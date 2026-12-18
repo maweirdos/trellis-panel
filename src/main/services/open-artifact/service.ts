@@ -1,9 +1,9 @@
-import { EventEmitter } from 'node:events'
 import type { ChildProcess } from 'node:child_process'
+import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join, relative } from 'node:path'
-import type { ArtifactView, SessionParams, ToolCallResult, TypeView } from '@open-artifact/protocol'
 import type { ArtifactReport, Harness, OpenRequest } from '@open-artifact/harness-kit'
+import type { ArtifactView, SessionParams, ToolCallResult, TypeView } from '@open-artifact/protocol'
 import {
   OPEN_ARTIFACT_TYPE_CATALOG,
   type OpenArtifactCreateInput,
@@ -19,10 +19,9 @@ import {
   type OpenArtifactThumbnailResult,
   type OpenArtifactTypeInfo,
   type OpenArtifactViewTarget
-} from '../../../shared/open-artifact'
-import { ArtifactMcpBridge, type ArtifactMcpDescriptor } from './mcp-bridge'
+} from '@shared/open-artifact'
 import { detectLocalArtifactIntent } from './intent'
-import { OpenArtifactThumbnailManager } from './thumbnail'
+import { ArtifactMcpBridge, type ArtifactMcpDescriptor } from './mcp-bridge'
 import {
   OPEN_ARTIFACT_CLI_VERSION,
   pickFreeLoopbackPort,
@@ -32,6 +31,7 @@ import {
   spawnManagedOpenArtifactDaemon,
   syncSharedOpenArtifactRuntimeCache
 } from './runtime'
+import { OpenArtifactThumbnailManager } from './thumbnail'
 
 type HarnessKitModule = typeof import('@open-artifact/harness-kit')
 

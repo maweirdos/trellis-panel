@@ -1,8 +1,8 @@
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { daemonErrorCodeSchema } from '../../shared/daemon/envelope.ts'
 import type { BootstrapSnapshot } from '../../shared/bootstrap'
+import { daemonErrorCodeSchema } from '../../shared/daemon/envelope.ts'
 import { readBounded, writeAtomic, writeExclusiveAtomic } from './files.ts'
 import { profileDirectory, profilePaths, type ProfileMode } from './storage-paths.ts'
 

@@ -1,12 +1,12 @@
-import type { JSX } from 'react'
 import { CircleDot, Ellipsis, ListFilter, UserRound } from 'lucide-react'
+import type { JSX } from 'react'
+import { api } from '@/api'
+import { memberOf, PRIORITY_LABEL, statusDisplayName, statusOf } from '@/crux/store'
+import { Button, Dropdown, DropdownItem } from '@/my/ui'
 import type { CruxPriority, CruxSnapshot, CruxTask } from '@shared/crux'
-import { getCruxTaskActions, getCruxTaskStageMetadata, isCruxTriageManager } from '@shared/crux-domain/workflow'
 import { getCruxLightweightTaskCapabilities } from '@shared/crux-domain/lightweight'
+import { getCruxTaskActions, getCruxTaskStageMetadata, isCruxTriageManager } from '@shared/crux-domain/workflow'
 import { canSetTaskStatusDirectly, type TeamTaskStatusView } from '@shared/team-task-inputs'
-import { api } from '../../../api'
-import { Button, Dropdown, DropdownItem } from '../../../my/ui'
-import { memberOf, PRIORITY_LABEL, statusDisplayName, statusOf } from '../../store'
 import type { TaskMutation } from './use-task-source'
 
 export function updatePostAssignmentOrStatus(task: CruxTask, patch: { statusId: string } | { assigneeIds: string[] }) {

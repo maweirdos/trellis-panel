@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Tooltip } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import type { CruxTask } from '@shared/crux'
-import { IpcErrorCode } from '@shared/ipc-errors'
 import { TASK_CARD_BATCH_SIZE, taskSignal, type TaskCardSummary } from '@shared/crux-task-sync'
-import { api } from '../api'
-import { Tooltip } from '../my/ui'
-import { useInteractionActive } from '../utils/interaction-scope'
-import { ACTIVITY_LABELS, executionLabel } from './task-progress-labels'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import { useCrux } from './store'
+import { ACTIVITY_LABELS, executionLabel } from './task-progress-labels'
 
 type Reading = { summary?: TaskCardSummary; serverTime: number }
 type Request = { workspaceKey: string; taskId: string; receive: (value: Reading | null | undefined) => void }

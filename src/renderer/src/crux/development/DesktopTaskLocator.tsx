@@ -1,11 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { Check, ChevronRight, Copy, Loader2 } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { taskActorId } from '@/crux/pages/task-detail/use-task-source'
+import { textareaClass } from '@/crux/ui'
+import { Button, DisclosureGrid } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
-import { api } from '../../api'
-import { Button, DisclosureGrid } from '../../my/ui'
-import { taskActorId } from '../pages/task-detail/use-task-source'
-import { textareaClass } from '../ui'
 
 function teamOrigin(value: string | undefined): string | null {
   try {

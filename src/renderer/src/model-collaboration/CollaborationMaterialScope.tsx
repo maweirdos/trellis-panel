@@ -1,4 +1,6 @@
 import type { JSX } from 'react'
+import type { ConversationModelCatalog } from '@/conversation-workbench/useConversationModelCatalog'
+import { Checkbox, LabeledDisclosure } from '@/my/ui'
 import { isCollaborationApi } from '@shared/collaboration-file-scope'
 import {
   collaborationDocumentNames, collaborationMaterialScope, requiresApprovedPlan, type CollaborationMaterial,
@@ -6,8 +8,6 @@ import {
 import type { CruxTaskStage } from '@shared/crux'
 import type { CollaborationPlan } from '@shared/model-collaboration'
 import type { TaskInputBundle } from '@shared/team-task-inputs'
-import type { ConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
-import { Checkbox, LabeledDisclosure } from '../my/ui'
 
 type ScopeProps = {
   plan: CollaborationPlan

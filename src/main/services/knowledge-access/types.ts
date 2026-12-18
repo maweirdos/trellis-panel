@@ -1,5 +1,5 @@
-import type { KnowledgeScope } from '../../../shared/knowledge-access'
-import { IntegrationError } from '../integrations/types'
+import { IntegrationError } from '@main/services/integrations/types'
+import type { KnowledgeScope } from '@shared/knowledge-access'
 
 /** Fixed host-authored guidance, safe to expose separately from upstream errors. */
 export class KnowledgeReadVersionError extends IntegrationError {

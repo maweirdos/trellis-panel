@@ -1,6 +1,6 @@
 import { create } from 'zustand'
-import { useApp } from '../store'
-import { projectRootKey } from '../my/navigation'
+import { projectRootKey } from '@/my/navigation'
+import { useApp } from '@/store'
 
 interface KnowledgeDiscussionState {
   root: string | null

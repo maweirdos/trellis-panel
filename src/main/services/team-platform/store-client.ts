@@ -1,10 +1,10 @@
-import type { Worker } from 'node:worker_threads'
+import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import type { Worker } from 'node:worker_threads'
 import { z } from 'zod'
-import { createBoundedWorker } from '../worker-limits'
-import { neighborWorkerFile } from '../worker-path'
+import { createBoundedWorker } from '@main/services/worker-limits'
+import { neighborWorkerFile } from '@main/services/worker-path'
 import { DesktopTeamError, MAX_PENDING_BYTES, MAX_PENDING_COUNT, MAX_RPC_BYTES, type WorkerOperation, type WorkerResponse } from './types'
 
 type Pending = { resolve(value: unknown): void; reject(error: Error): void; bytes: number; timer: NodeJS.Timeout; write: boolean }

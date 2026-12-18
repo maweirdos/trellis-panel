@@ -1,9 +1,9 @@
-import { profileRoot } from '../../platform/storage-paths'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { lstatSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, safeStorage } from 'electron'
-import { readBounded, writeAtomic, writeExclusiveAtomic } from '../../platform/files'
+import { readBounded, writeAtomic, writeExclusiveAtomic } from '@main/platform/files'
+import { profileRoot } from '@main/platform/storage-paths'
 
 const valid = /^[0-9a-f]{64}$/
 let cached: string | undefined

@@ -6,10 +6,10 @@
  * (`packages/team-service`) on Windows without better-sqlite3 or node-gyp.
  */
 
-import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Database, SQLiteValue, Statement } from "../upstream/db";
+import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
+import type { Database, SQLiteValue, Statement } from "@kb-engine/upstream/db";
 
 export interface OpenNodeSqliteOptions {
   /** Optional host hook (e.g. Crux desktop's `applyBoundedSqlitePragmas(db)`). */

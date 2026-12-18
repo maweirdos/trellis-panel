@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { ArrowDownToLine, FileText, MessageSquare, RefreshCw } from 'lucide-react'
-import type { DesktopTeamConnection, DesktopTeamConnectionContext, DesktopTeamDocument, DesktopTeamOutbox, DesktopTeamSnapshot } from '../../../shared/team-desktop'
-import type { TeamFeedback, TeamMaterialVersion } from '../../../shared/team-platform'
-import { api } from '../api'
-import { Button, LabeledDisclosure } from '../my/ui'
-import { Select } from '../components/Select'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Select } from '@/components/Select'
+import { Button, LabeledDisclosure } from '@/my/ui'
+import type { DesktopTeamConnection, DesktopTeamConnectionContext, DesktopTeamDocument, DesktopTeamOutbox, DesktopTeamSnapshot } from '@shared/team-desktop'
+import type { TeamFeedback, TeamMaterialVersion } from '@shared/team-platform'
 import { clearIntent, denied, errorText, exactQuote, intentDigest, kindLabel, saveIntent, timeLabel, valueOf, verifyDocument, visibilityLabel, type SavedIntent, TeamUiError } from '@workspace/team/model'
-import { TeamMarkdown } from './TeamMarkdown'
 import { useTeamOwner } from '@workspace/team/use-team-owner'
+import { TeamMarkdown } from './TeamMarkdown'
 
 type Props = { root: string | null; connection: DesktopTeamConnection; context: DesktopTeamConnectionContext | null; active: boolean; canUseLocalQueue?: boolean; onAccessLost: (message: string) => void }
 export function Documents({ root, connection: c, context, active, canUseLocalQueue = true, onAccessLost }: Props): JSX.Element {

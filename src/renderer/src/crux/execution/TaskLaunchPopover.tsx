@@ -1,11 +1,13 @@
-import { useMemo, useState, type JSX, type MouseEvent, type ReactNode } from 'react'
+import './task-execution.css'
 import { clsx } from 'clsx'
 import { FolderGit2, Loader2, Plus, Settings2, SlidersHorizontal, Users } from 'lucide-react'
-import type { CruxAgent, CruxCrew, CruxSnapshot, CruxTask } from '@shared/crux'
-import { personalCollaborationId } from '@shared/personal-workflow'
-import type { TaskExecutionSession } from '@shared/task-execution-session'
-import { selectedFixVersion } from '@shared/task-launch-branches'
-import { getRuntimeInventorySnapshot } from '../../acp/useRuntimeInventoryRefresh'
+import { useMemo, useState, type JSX, type MouseEvent, type ReactNode } from 'react'
+import { getRuntimeInventorySnapshot } from '@/acp/useRuntimeInventoryRefresh'
+import { AgentAvatar } from '@/crux/AgentAvatar'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { resolveRuntimeDisplayName, useLocalExecutionSlot } from '@/crux/local-execution-slot'
+import { CreateAgentModal } from '@/crux/pages/AgentModals'
+import { useCrux } from '@/crux/store'
 import {
   Button,
   Dropdown,
@@ -14,13 +16,15 @@ import {
   DropdownItem,
   SearchInput,
   Tooltip,
-} from '../../my/ui'
-import { AgentAvatar } from '../AgentAvatar'
-import { useCollaborationPlatform } from '../collaboration-platform-store'
+} from '@/my/ui'
+import type { CruxAgent, CruxCrew, CruxSnapshot, CruxTask } from '@shared/crux'
+import { personalCollaborationId } from '@shared/personal-workflow'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
+import { selectedFixVersion } from '@shared/task-launch-branches'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
-import { resolveRuntimeDisplayName, useLocalExecutionSlot } from '../local-execution-slot'
-import { CreateAgentModal } from '../pages/AgentModals'
-import { useCrux } from '../store'
+import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
+import { useTaskCollaboration } from './TaskCollaboration'
+import { TaskLaunchModal } from './TaskLaunchModal'
 import {
   compactBasename,
   countActiveForChoice,
@@ -36,11 +40,7 @@ import {
   resolvePolicyAgent,
   type ExecutorChoice,
 } from './launch-helpers'
-import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
-import { TaskLaunchModal } from './TaskLaunchModal'
-import { useTaskCollaboration } from './TaskCollaboration'
 import { useTaskExecutions } from './useTaskExecutions'
-import './task-execution.css'
 
 export { hasLaunchExecutors } from './launch-helpers'
 

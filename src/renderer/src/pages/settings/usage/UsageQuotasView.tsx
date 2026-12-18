@@ -1,14 +1,14 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
 import { ChevronRight, Plus, RefreshCw, RotateCcw, ShieldCheck, SlidersHorizontal, Wallet } from 'lucide-react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { Button, EmptyState, Segmented, Tooltip } from '@/my/ui'
 import type {
   LocalUsageSourceSummary,
   ProviderQuotaSnapshot,
   UsageCycleWindowSpec,
   UsageQuotasReport,
   UsageQuotaWindow,
-} from '../../../../../shared/model-usage'
-import { Button, EmptyState, Segmented, Tooltip } from '../../../my/ui'
-import { ToolBrandIcon } from '../../../components/ToolBrandIcon'
+} from '@shared/model-usage'
 import { UsageQuotasSkeleton } from './UsageSkeleton'
 import {
   formatCompactResetCountdown,

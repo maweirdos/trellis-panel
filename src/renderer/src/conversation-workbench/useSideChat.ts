@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { ConversationThreadCommand } from '../../../shared/conversation/command-runtime'
-import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
+import { registerChatColdParkBlocker } from '@/utils/memory-hygiene'
+import type { ConversationThreadCommand } from '@shared/conversation/command-runtime'
+import type { ConversationTaskLocator } from '@shared/conversation/task-scope'
 import { conversationThreadSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
-import { registerChatColdParkBlocker } from '../utils/memory-hygiene'
-import { applyConversationCommand, commandResult, readConversationCommandState, type ConversationApplyResult, type ConversationThreadController } from './useConversationThread'
 import type { ComposerModel } from './useComposerSend'
+import { applyConversationCommand, commandResult, readConversationCommandState, type ConversationApplyResult, type ConversationThreadController } from './useConversationThread'
 
 type ForkCommand = Extract<ConversationThreadCommand, { type: 'thread.fork' }>
 type FirstMessage = Extract<ConversationThreadCommand, { type: 'message.dispatch' }>

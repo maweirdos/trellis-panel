@@ -1,4 +1,3 @@
-import { useMemo, useState, type JSX, type KeyboardEvent } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -17,6 +16,13 @@ import {
   X,
   Zap,
 } from 'lucide-react'
+import { useMemo, useState, type JSX, type KeyboardEvent } from 'react'
+import { api } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { openFocusedConversationInHome } from '@/crux/execution/navigation'
+import { availableExecutionTargets, statusDisplayName, useCrux } from '@/crux/store'
+import { formatCollaborationTime } from '@/crux/ui'
+import { Button, Dropdown, DropdownItem, Modal, Switch, Tooltip } from '@/my/ui'
 import type { CruxAutomation, CruxTaskStatus } from '@shared/crux'
 import {
   PERMISSION_MODE_META,
@@ -33,12 +39,6 @@ import {
   nextAutomationRuns,
   normalizeAutomationSchedule,
 } from '@shared/crux-automation-schedule'
-import { api } from '../../api'
-import { confirmDialog } from '../../components/Dialogs'
-import { Button, Dropdown, DropdownItem, Modal, Switch, Tooltip } from '../../my/ui'
-import { openFocusedConversationInHome } from '../execution/navigation'
-import { availableExecutionTargets, statusDisplayName, useCrux } from '../store'
-import { formatCollaborationTime } from '../ui'
 import { AutomationDetailView } from './automations/AutomationDetailView'
 import { RunOutcomeIcon, runOutcomeMeta } from './automations/RunHistoryPanel'
 import { useAutomationRuntime } from './automations/useAutomationRuntime'

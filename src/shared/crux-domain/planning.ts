@@ -19,19 +19,18 @@ import type {
   CruxTriageDecision,
   CruxView,
   CruxViewFilter
-} from '../crux'
-import { loadSnapshot, mutate, nextId, nowIso, peekSnapshot } from './store'
-import { pushActivity, pushInbox } from './activity-inbox'
-import { cruxRecordVersionDeliveryInputSchema, cruxSaveMilestoneInputSchema, cruxMilestoneCommandInputSchema } from '../crux-schema'
+} from '@shared/crux'
 import {
   automationOccurrencesBetween,
   describeScheduleProblem,
   formatScheduleLabel,
   normalizeAutomationSchedule,
   validateAutomationSchedule
-} from '../crux-automation-schedule'
-
+} from '@shared/crux-automation-schedule'
+import { cruxRecordVersionDeliveryInputSchema, cruxSaveMilestoneInputSchema, cruxMilestoneCommandInputSchema } from '@shared/crux-schema'
+import { pushActivity, pushInbox } from './activity-inbox'
 import { fail } from './errors'
+import { mutate, nextId, nowIso, peekSnapshot } from './store'
 
 function taskOf(draft: CruxSnapshot, id: CruxID): CruxTask {
   return draft.tasks.find((t) => t.id === id) ?? fail('任务不存在')

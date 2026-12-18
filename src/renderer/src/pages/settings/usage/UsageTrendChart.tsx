@@ -1,5 +1,5 @@
 import { useMemo, useState, type JSX } from 'react'
-import type { UsageProviderBreakdown, UsageTimeBucket } from '../../../../../shared/model-usage'
+import type { UsageProviderBreakdown, UsageTimeBucket } from '@shared/model-usage'
 import {
   formatAxisTokens,
   formatAxisUsd,

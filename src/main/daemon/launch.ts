@@ -1,15 +1,15 @@
-import { profilePaths } from '../platform/storage-paths'
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
-import { getAppPath, getAppVersion, isPackagedApp } from '../platform/host-env'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeExclusiveAtomic } from '@main/platform/files'
+import { getAppPath, getAppVersion, isPackagedApp } from '@main/platform/host-env'
+import { profilePaths } from '@main/platform/storage-paths'
+import { fastDetachProcess } from '@main/platform/win32-fast'
+import { nativeResource, powershellPath, processIdentity, protectDirectory } from '@main/platform/windows-native'
 import { cachedGuardianExecutable } from './native'
-import { nativeResource, powershellPath, processIdentity, protectDirectory } from '../platform/windows-native'
-import { DaemonError } from '../platform/errors'
-import { readBounded, writeExclusiveAtomic } from '../platform/files'
-import { fastDetachProcess } from '../platform/win32-fast'
 
 const sameBirth = (a: string, b: string): boolean => {
   try { return BigInt(a) / 10n === BigInt(b) / 10n } catch { return false }

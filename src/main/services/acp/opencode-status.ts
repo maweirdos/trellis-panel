@@ -1,16 +1,16 @@
-import { createHash, randomBytes } from 'node:crypto'
 import { execFile } from 'node:child_process'
+import { createHash, randomBytes } from 'node:crypto'
+import { realpathSync, statSync } from 'node:fs'
 import { request } from 'node:http'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
-import { realpathSync, statSync } from 'node:fs'
-import type { AcpProcessLaunch, AcpProcessStarted } from './v2'
 import { z } from 'zod'
-import type { AcpRuntimeRetry } from '../../../shared/types'
-import { acpSpawnEnv } from '../../../shared/acp-launch-options'
-import { batchShell } from './setup'
+import { OwnedProbeCleanupError } from '@main/services/workcopy-use/owned-probe'
+import { acpSpawnEnv } from '@shared/acp-launch-options'
+import type { AcpRuntimeRetry } from '@shared/types'
 import { parseReleaseVersion } from './native-releases'
-import { OwnedProbeCleanupError } from '../workcopy-use/owned-probe'
+import { batchShell } from './setup'
+import type { AcpProcessLaunch, AcpProcessStarted } from './v2'
 
 const versionReads = new Map<string, Promise<boolean>>()
 

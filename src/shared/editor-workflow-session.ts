@@ -1,7 +1,7 @@
 import { z } from 'zod'
+import { executionContextManifestSchema } from './team-execution-input'
 import { teamDigestSchema, teamIdSchema } from './team-platform'
 import { teamTaskRefSchema } from './team-task-execution'
-import { executionContextManifestSchema } from './team-execution-input'
 import { workflowIdSchema } from './workflow/identity'
 
 export const editorWorkflowProviderSchema = z.enum(['claude', 'codex'])

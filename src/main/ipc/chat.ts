@@ -1,8 +1,8 @@
 import { app } from 'electron'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail } from '../../shared/ipc-errors'
-import { archiveQuerySchema, listSessions, openSession, sessionView } from '../services/chat-store'
-import { errorMessage } from '../../shared/errors'
+import { archiveQuerySchema, listSessions, openSession, sessionView } from '@main/services/chat-store'
+import { errorMessage } from '@shared/errors'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 /** Historical API conversations are available only for reading. */

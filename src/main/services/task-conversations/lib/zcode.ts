@@ -1,7 +1,7 @@
 import { join } from 'node:path'
+import type { NativeIdentity, NativeHistoryFile } from '@main/services/task-conversations/types'
+import type { ExternalConversation } from '@shared/task-conversations'
 import { projectRows, readNativeDatabase } from './native-sqlite'
-import type { ExternalConversation } from '../../../../shared/task-conversations'
-import type { NativeIdentity, NativeHistoryFile } from '../types'
 import { safeId } from './paths'
 
 export function readZcode(sourceRoot: string, root: string, requested: NativeIdentity[], histories: NativeHistoryFile[] = []): ExternalConversation[] {

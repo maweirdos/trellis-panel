@@ -1,8 +1,8 @@
 import { join } from 'node:path'
-import type { EditorProvider } from '../../../shared/editor-bridge'
-import { fileDigest } from '../workflow-cutover/files'
-import { providerHookPython, providerHookRegistrations } from '../workflow-cutover/provider-hooks'
-import type { CutoverFileChange } from '../workflow-cutover/types'
+import { fileDigest } from '@main/services/workflow-cutover/files'
+import { providerHookPython, providerHookRegistrations } from '@main/services/workflow-cutover/provider-hooks'
+import type { CutoverFileChange } from '@main/services/workflow-cutover/types'
+import type { EditorProvider } from '@shared/editor-bridge'
 
 export const editorProfileDirectory = '.crux/workflow/v1'
 export type EditorRuntime = { provider: EditorProvider; version: string; python: string; executable: string; args: string[] }

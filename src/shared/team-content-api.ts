@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import { teamCommandIdSchema, teamIdSchema } from './team-platform'
 import {
   TEAM_CONTENT_MAX_TEXT_BYTES, teamContentConfigureSchema, teamContentGenerateSchema,
   teamContentKindSchema, teamContentScopeIdSchema,
   type TeamContentConfig, type TeamContentJob, type TeamContentJobReply, type TeamContentReadiness
 } from './team-content'
+import { teamCommandIdSchema, teamIdSchema } from './team-platform'
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: string; outcomeUnknown?: boolean }
 export type TeamContentConfigure = z.infer<typeof teamContentConfigureSchema>

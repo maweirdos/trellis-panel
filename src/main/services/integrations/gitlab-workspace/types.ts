@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { integrationAccountSchema } from '../../../../shared/integration-work'
-import { gitlabBindingSchema, gitlabConflictSchema, gitlabFieldsSchema, gitlabIssueSchema, gitlabNoteSchema, gitlabPermissionSchema, gitlabPreviewSchema } from '../../../../shared/gitlab-integration'
+import { gitlabBindingSchema, gitlabConflictSchema, gitlabFieldsSchema, gitlabIssueSchema, gitlabNoteSchema, gitlabPermissionSchema, gitlabPreviewSchema } from '@shared/gitlab-integration'
+import { integrationAccountSchema } from '@shared/integration-work'
 
 const date = z.string().datetime({ offset: true })
 export const baselineSchema = z.object({ bindingId: z.string(), issue: gitlabIssueSchema, taskRef: z.string(), localRevision: z.string(), fields: gitlabFieldsSchema, noteCursor: z.number().int().positive(), notesAfter: date.nullable(), notesComplete: z.boolean() }).strict()

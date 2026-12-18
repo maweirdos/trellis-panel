@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { api } from '@/api'
+import { useCrux } from '@/crux/store'
+import { useInteractionGuard } from '@/utils/interaction-scope'
 import type { CreationApi, CreationList } from '@shared/creation-api'
 import type { CreationCommand, CreationCommandReply, CreationView } from '@shared/creations'
-import { api } from '../api'
-import { useCrux } from '../crux/store'
-import { useInteractionGuard } from '../utils/interaction-scope'
-import { mergeComments, mergeSummaries } from '@workspace/creations/creation-state'
 import { readCreationForm, recordCreationFormReceipt, releaseCreationFormCommand, retainCreationFormCommand, type CreationFormIdentity } from '@workspace/creations/creation-form-memory'
+import { mergeComments, mergeSummaries } from '@workspace/creations/creation-state'
 
 export type CreationFailure = { code: string; error: string; outcomeUnknown?: boolean }
 const unavailable = { code: 'UNAVAILABLE', error: '当前环境未连接创作服务' }

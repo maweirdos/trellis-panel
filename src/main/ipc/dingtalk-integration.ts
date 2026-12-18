@@ -1,9 +1,9 @@
-import type { ProviderSchemaParsers } from '../../shared/daemon-domains'
-import { DINGTALK_IPC, dingtalkRequests, dingtalkResults, type DingInput, type DingMethod, type DingOutput } from '../../shared/dingtalk-integration'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import { IntegrationError } from '../services/integrations/types'
-import { DaemonError } from '../platform/errors'
-import type { DingTalkActions } from '../services/integrations/dingtalk-workspace'
+import { DaemonError } from '@main/platform/errors'
+import type { DingTalkActions } from '@main/services/integrations/dingtalk-workspace'
+import { IntegrationError } from '@main/services/integrations/types'
+import type { ProviderSchemaParsers } from '@shared/daemon-domains'
+import { DINGTALK_IPC, dingtalkRequests, dingtalkResults, type DingInput, type DingMethod, type DingOutput } from '@shared/dingtalk-integration'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 /** Central main must declare DINGTALK_IPC in the common channel registry first.

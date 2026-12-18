@@ -1,7 +1,5 @@
 import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams, type SpawnOptions } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { makeSessionStart } from '../core/acp-session-start'
-import { sessionUpdateIsReplay } from '../core/runtime-model'
 import type {
   AgentCapabilities,
   CloseSessionRequest,
@@ -20,13 +18,23 @@ import type {
   SetProviderRequest,
   SetSessionConfigOptionResponse,
 } from '@agentclientprotocol/sdk/experimental/v2'
+import { makeSessionStart } from '@main/services/acp/core/acp-session-start'
+import { sessionUpdateIsReplay } from '@main/services/acp/core/runtime-model'
+import type { AcpJobOwner } from '@main/services/workcopy-use/acp-jobs'
 import { AcpV2Client, nativeConfigOptions, type AcpV2TimeoutPolicy } from './client'
 import type { AcpClientNotification, AcpClientRequest } from './contract'
 import { AcpProtocolError } from './errors'
-import { acceptsPromptIdle, applySessionUpdate, createSessionState, hasAcpCapability, normalizeSessionConfigOption, replaceSessionConfigOptions, type NormalizedSessionState } from './normalize'
-import type { SessionEntity } from './normalize'
+import {
+  acceptsPromptIdle,
+  applySessionUpdate,
+  createSessionState,
+  hasAcpCapability,
+  normalizeSessionConfigOption,
+  replaceSessionConfigOptions,
+  type NormalizedSessionState,
+  type SessionEntity,
+} from './normalize'
 import { emptyAggregate, envDigest, type AcpV2NativeAggregate, type AcpV2NativeRecord, type AcpV2NativeStore } from './persistence'
-import type { AcpJobOwner } from '../../workcopy-use/acp-jobs'
 import type { AcpV2McpServer, AcpV2PromptContent, AcpV2Runtime, AcpV2RuntimeEvent, AcpV2RuntimeHandle, AcpV2Turn, AcpV2TurnResult } from './types'
 
 const DEFAULT_TURN_TIMEOUT_MS = 30 * 60_000

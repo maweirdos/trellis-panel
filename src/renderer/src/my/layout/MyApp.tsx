@@ -1,35 +1,36 @@
 // 项目工作区：固定模块栏 + 按需上下文 + 稳定的来源页与任务阅读面。
 // 路由唯一事实是主 store 的 useApp.page，IPC 事件联动不受换壳影响。
-import { lazy, useEffect, useLayoutEffect, Suspense, useState, useRef, useTransition, type JSX, type ReactNode } from "react"
+import './knowledge-discussion.css'
 import { ArrowUpRight, X } from 'lucide-react'
-import { useApp, type Page } from '../../store'
-import { observeCollaborationWorkspace, useCrux } from '../../crux/store'
-import { observeDevelopmentNavigation } from '../../crux/local-work'
-import { DevelopmentContextBar } from '../../crux/development/DevelopmentContextBar'
-import { useMy } from '../store'
-import { rememberVisit } from '../personal-history'
-import { loadStartupNavigationLocation, saveNavigationLocation } from '../navigation-preferences'
-import { activeModule, getPageNavigation, hasContextNavigation, isSettingsRoute, projectRootKey } from '../navigation'
-import { LegacyContextSidebar, WorkspaceSidebar } from './WorkspaceSidebar'
+import { lazy, useEffect, useLayoutEffect, Suspense, useState, useRef, useTransition, type JSX, type ReactNode } from "react"
+import { ErrorBoundary } from '@/components/ErrorBoundary'
+import { DevelopmentContextBar } from '@/crux/development/DevelopmentContextBar'
+import { observeDevelopmentNavigation } from '@/crux/local-work'
+import { observeCollaborationWorkspace, useCrux } from '@/crux/store'
+import { StartupContentCommit, StartupContentRegion } from '@/daemon/StartupContext'
+import { useKnowledgeDiscussion } from '@/knowledge/discussion-panel'
+import { CommandPalette } from '@/my/CommandPalette'
+import { useGuideStore } from '@/my/guides/guide-store'
+import { resolveActiveGuideModule } from '@/my/guides/modules'
+import { readGuideContext } from '@/my/guides/router'
+import { MOTION_EXIT_MS, MOTION_PAGE_CROSSFADE_MS, prefersReducedMotion, usePresence } from '@/my/motion'
+import { activeModule, getPageNavigation, hasContextNavigation, isSettingsRoute, projectRootKey } from '@/my/navigation'
+import { loadStartupNavigationLocation, saveNavigationLocation } from '@/my/navigation-preferences'
+import { IssuePeek } from '@/my/pages/IssuePeek'
+import { CreateIssueModal } from '@/my/pages/work-items/CreateIssueModal'
+import { rememberVisit } from '@/my/personal-history'
+import { useMy } from '@/my/store'
+import { Button } from '@/my/ui'
+import { useApp, type Page } from '@/store'
+import { InteractionScope, useInteractionActive } from '@/utils/interaction-scope'
+import { isChatColdParkBlocked, registerColdParkHandler } from '@/utils/memory-hygiene'
+import { LazyStage } from '@workspace/controls/PageLoading'
+import { escLayerCount } from '@workspace/esc-layer'
 import { ModuleLinks } from './ModuleLinks'
-import { SettingsWorkspace, type SettingsRoutePage } from './SettingsWorkspace'
-import { CommandPalette } from '../CommandPalette'
-import { Button } from '../ui'
-import { useGuideStore } from '../guides/guide-store'
-import { resolveActiveGuideModule } from '../guides/modules'
-import { readGuideContext } from '../guides/router'
-import { IssuePeek } from '../pages/IssuePeek'
-import { CreateIssueModal } from '../pages/work-items/CreateIssueModal'
 import { PageFrame } from './PageFrame'
 import { PAGE_LAYOUTS, PageLayout } from './PageLayout'
-import { LazyStage } from '@workspace/controls/PageLoading'
-import { ErrorBoundary } from '../../components/ErrorBoundary'
-import { escLayerCount } from '../../../../../packages/workspace-ui/src/esc-layer'
-import { InteractionScope, useInteractionActive } from '../../utils/interaction-scope'
-import { isChatColdParkBlocked, registerColdParkHandler } from '../../utils/memory-hygiene'
-import { StartupContentCommit, StartupContentRegion } from '../../daemon/StartupContext'
-import { useKnowledgeDiscussion } from '../../knowledge/discussion-panel'
-import { MOTION_EXIT_MS, MOTION_PAGE_CROSSFADE_MS, prefersReducedMotion, usePresence } from '../motion'
+import { SettingsWorkspace, type SettingsRoutePage } from './SettingsWorkspace'
+import { LegacyContextSidebar, WorkspaceSidebar } from './WorkspaceSidebar'
 import {
   AcpConsolePage,
   ChannelsPage,
@@ -49,10 +50,9 @@ import {
   SpecPage,
   TaskDetail
 } from './page-registry'
-import './knowledge-discussion.css'
 
-const GuideCenterModal = lazy(() => import('../guides/GuideCenterModal'))
-const GuideSpotlightOverlay = lazy(() => import('../guides/GuideSpotlightOverlay'))
+const GuideCenterModal = lazy(() => import('@/my/guides/GuideCenterModal'))
+const GuideSpotlightOverlay = lazy(() => import('@/my/guides/GuideSpotlightOverlay'))
 
 function isTextEditingTarget(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('input, textarea, select, [role="textbox"], .monaco-editor, .cm-editor')))

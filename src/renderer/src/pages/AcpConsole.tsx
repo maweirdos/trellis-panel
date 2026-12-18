@@ -1,15 +1,15 @@
 import { lazy, useState, type JSX } from 'react'
-import type { ConversationProjectRole } from '../../../shared/conversation/project-role'
-import { TaskConversationWorkspace } from '../crux/TaskConversationWorkspace'
-import { projectRootKey } from '../my/navigation'
+import { TaskConversationWorkspace } from '@/crux/TaskConversationWorkspace'
+import { projectRootKey } from '@/my/navigation'
+import { useMy } from '@/my/store'
+import { EmptyState } from '@/my/ui'
+import { useApp } from '@/store'
+import { InteractionScope } from '@/utils/interaction-scope'
+import type { ConversationProjectRole } from '@shared/conversation/project-role'
 import { LazyStage } from '@workspace/controls/PageLoading'
-import { useMy } from '../my/store'
-import { EmptyState } from '../my/ui'
-import { useApp } from '../store'
-import { InteractionScope } from '../utils/interaction-scope'
 
-const NativeConversationWorkbench = lazy(() => import('../conversation-workbench/ConversationWorkbench').then(module => ({ default: module.ConversationWorkbench })))
-const ConversationRoles = lazy(() => import('../acp/ConversationRoles').then(module => ({ default: module.ConversationRoles })))
+const NativeConversationWorkbench = lazy(() => import('@/conversation-workbench/ConversationWorkbench').then(module => ({ default: module.ConversationWorkbench })))
+const ConversationRoles = lazy(() => import('@/acp/ConversationRoles').then(module => ({ default: module.ConversationRoles })))
 
 export function AcpConsolePage({ compact = false }: { compact?: boolean }): JSX.Element {
   const agentView = useMy((state) => state.agentTarget)

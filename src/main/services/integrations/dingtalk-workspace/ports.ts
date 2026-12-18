@@ -1,5 +1,5 @@
-import type { WorkspaceGrant } from '../../../../shared/daemon'
-import type { DingAccount, DingAssistant, DingExecution, DingInput, DingMethod, DingOutput } from '../../../../shared/dingtalk-integration'
+import type { WorkspaceGrant } from '@shared/daemon'
+import type { DingAccount, DingAssistant, DingExecution, DingInput, DingMethod, DingOutput } from '@shared/dingtalk-integration'
 import type { DingTalkRepository } from './repository'
 import type { DingTalkStreamFactory } from './stream'
 

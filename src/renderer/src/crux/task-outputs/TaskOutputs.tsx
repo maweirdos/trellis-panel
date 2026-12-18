@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { ChevronRight, FileUp, Loader2, RefreshCw } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { api as nativeApi } from '@/api'
+import { Select } from '@/components/Select'
+import { Button, Checkbox, DisclosureGrid, Modal, ModalPresence } from '@/my/ui'
+import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
 import { TASK_OUTPUT_FILES, TASK_OUTPUT_KINDS, type TaskOutputComparison, type TaskOutputPreview, type TaskOutputScope, type TaskOutputStatus, type TaskOutputsApi } from '@shared/crux-task-outputs'
-import { api as nativeApi } from '../../api'
-import { Select } from '../../components/Select'
-import { Button, Checkbox, DisclosureGrid, Modal, ModalPresence } from '../../my/ui'
 
 function PendingIntentDisclosure({ commandId, digest }: { commandId: string; digest: string }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -15,7 +16,6 @@ function PendingIntentDisclosure({ commandId, digest }: { commandId: string; dig
     <DisclosureGrid open={open}><p className="mt-1 break-all font-mono text-my-xs">{commandId} · {digest}</p></DisclosureGrid>
   </div>
 }
-import { useInteractionActive, useInteractionGuard } from '../../utils/interaction-scope'
 
 type Props = TaskOutputScope & { contextKey: string; api?: TaskOutputsApi; members?: { id: string; name: string }[] }
 const labels = { prd: '需求说明', design: '设计说明', implement: '实施计划', 'delivery-note': '交付说明' }

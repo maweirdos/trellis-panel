@@ -1,24 +1,42 @@
 import { randomUUID } from 'node:crypto'
-import { protectedStorage as safeStorage } from '../../platform/protected-storage'
-import { z } from 'zod'
-import type { KnowledgeArtifact, KnowledgeCollection, KnowledgeContext, KnowledgeDocument, KnowledgeFolderTree, KnowledgePublication, KnowledgeReadResult, KnowledgeScope, KnowledgeSearchResult, KnowledgeSource, KnowledgeSourceRange } from '../../../shared/knowledge-access'
-import { KNOWLEDGE_READ_PAGE_LIMIT } from '../../../shared/knowledge-access'
-import { IpcErrorCode, ipcFail, type IpcFail } from '../../../shared/ipc-errors'
-import { IntegrationError, type KnowledgePort, type ResolvedConnection } from '../integrations/types'
-import { readIntegrationState } from '../integrations/repository'
-import { kbSearch } from '../knowledge'
 import { readFileSync, statSync } from 'node:fs'
 import { relative } from 'node:path'
-import { computeRevision } from '../documents/controller'
-import { materialPath } from './materials'
+import { z } from 'zod'
+import { protectedStorage as safeStorage } from '@main/platform/protected-storage'
+import { computeRevision } from '@main/services/documents/controller'
+import { readIntegrationState } from '@main/services/integrations/repository'
+import * as integrations from '@main/services/integrations/service'
+import { IntegrationError, type KnowledgePort, type ResolvedConnection } from '@main/services/integrations/types'
+import { kbSearch } from '@main/services/knowledge'
+import { getSettings } from '@main/services/store'
+import { IpcErrorCode, ipcFail, type IpcFail } from '@shared/ipc-errors'
+import {
+  type KnowledgeArtifact,
+  type KnowledgeCollection,
+  type KnowledgeContext,
+  type KnowledgeDocument,
+  type KnowledgeFolderTree,
+  type KnowledgePublication,
+  type KnowledgeReadResult,
+  type KnowledgeScope,
+  type KnowledgeSearchResult,
+  type KnowledgeSource,
+  type KnowledgeSourceRange,
+  KNOWLEDGE_READ_PAGE_LIMIT,
+} from '@shared/knowledge-access'
+import type { KnowledgeConversationInput, KnowledgeConversationResult } from '@shared/knowledge-conversation'
+import { KnowledgeConversationWorkflow } from './conversation'
+import {
+  materialPath,
+  artifactRead,
+  assertArtifactCurrent,
+  handoffKnowledgeArtifact,
+  readTaskPrd,
+  saveKnowledgeArtifact,
+} from './materials'
 import { readKnowledgeState, updateKnowledgeState, knowledgeHash, type StoredKnowledgeSource } from './repository'
-import { artifactRead, assertArtifactCurrent, handoffKnowledgeArtifact, readTaskPrd, saveKnowledgeArtifact } from './materials'
 import { KnowledgeReadVersionError, type KnowledgeOwner, type KnowledgeReadInput } from './types'
 import { knowledgeWorkspaceRoot, knowledgeWorkspaceGeneration } from './workspace-host'
-import * as integrations from '../integrations/service'
-import { getSettings } from '../store'
-import { KnowledgeConversationWorkflow } from './conversation'
-import type { KnowledgeConversationInput, KnowledgeConversationResult } from '../../../shared/knowledge-conversation'
 
 const uuidSchema = z.string().uuid()
 const readWindowSchema = z.object({ offset: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), limit: z.number().int().min(1).max(KNOWLEDGE_READ_PAGE_LIMIT) })
@@ -180,7 +198,7 @@ export class KnowledgeAccessService {
     const seenPaths = new Set<string>()
     let kbV2EvidenceLevel: string | null = null
     try {
-      const { searchKbV2Local } = await import('../kb/kb-v2-core')
+      const { searchKbV2Local } = await import('@main/services/kb/kb-v2-core')
       const kbV2 = await searchKbV2Local(
         { query: input.query.trim(), mode: 'hybrid', scope: 'all', topK: limitOf(input.limit) },
         signal
@@ -271,7 +289,7 @@ export class KnowledgeAccessService {
       if (stored.source.kind === 'local') {
         if (stored.source.documentId.startsWith('kb-v2:')) {
           const kbDocId = stored.source.documentId.slice('kb-v2:'.length)
-          const { getKbV2DocumentLocal } = await import('../kb/kb-v2-core')
+          const { getKbV2DocumentLocal } = await import('@main/services/kb/kb-v2-core')
           const kbDoc = await getKbV2DocumentLocal(kbDocId)
           if (!kbDoc) throw new IntegrationError('知识库文档不存在或已被移除', 'io')
           const body = kbDoc.content ?? ''

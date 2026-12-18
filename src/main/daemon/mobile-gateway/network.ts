@@ -6,7 +6,7 @@ import {
   type MobileGatewayBindMode,
   type MobileGatewayConfig,
   type MobileGatewayEndpoint,
-} from '../../../shared/mobile-gateway'
+} from '@shared/mobile-gateway'
 
 const TAILSCALE_CACHE_MS = 30_000
 const TAILSCALE_TIMEOUT_MS = 1_500

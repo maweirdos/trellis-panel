@@ -1,23 +1,18 @@
-import { useShallow } from 'zustand/react/shallow'
-import { useMemo, useState, type JSX } from 'react'
 import {
   Bot, Check, Code2, Coffee, FolderGit2, Maximize2, Minimize2,
   Palette, Plus, Search, Users2, X
 } from 'lucide-react'
-import type { CruxAgentAvatarId, CruxCrewInput, CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
-import type { AcpAgentStatus } from '../../../../shared/types'
-import { api, hasIpc } from '../../api'
-import { Button, Checkbox, Modal, useRetainedValue } from '../../my/ui'
-import { useApp } from '../../store'
-import { AgentAvatarPicker } from '../AgentAvatar'
-import { identityTone } from '@workspace/collaboration/identity-tone'
+import { useMemo, useState, type JSX } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { api, hasIpc } from '@/api'
+import { AgentAvatarPicker } from '@/crux/AgentAvatar'
+import { hasAgentRuntimeCatalog, RuntimePicker, useAgentRuntimeSelection } from '@/crux/RuntimePicker'
 import {
   useCollaborationPlatform,
   type AgentApprovalMode,
   type AgentVisibility,
   type IsolationMode
-} from '../collaboration-platform-store'
-import { FlowIcon } from '@workspace/collaboration/icons'
+} from '@/crux/collaboration-platform-store'
 import {
   isAgentLocalPath,
   resolveRuntimeInstanceId,
@@ -25,10 +20,15 @@ import {
   toCruxRuntimeKind,
   useLocalExecutionSlot,
   WORKDIR_MODE_OPTIONS
-} from '../local-execution-slot'
-import { hasAgentRuntimeCatalog, RuntimePicker, useAgentRuntimeSelection } from '../RuntimePicker'
-import { statusOf, useCrux } from '../store'
-import { inputClass, MemberChip, Select, StatusBadge, textareaClass } from '../ui'
+} from '@/crux/local-execution-slot'
+import { statusOf, useCrux } from '@/crux/store'
+import { inputClass, MemberChip, Select, StatusBadge, textareaClass } from '@/crux/ui'
+import { Button, Checkbox, Modal, useRetainedValue } from '@/my/ui'
+import { useApp } from '@/store'
+import type { CruxAgentAvatarId, CruxCrewInput, CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
+import type { AcpAgentStatus } from '@shared/types'
+import { FlowIcon } from '@workspace/collaboration/icons'
+import { identityTone } from '@workspace/collaboration/identity-tone'
 
 interface ScenarioPreset {
   id: 'code' | 'daily' | 'design'

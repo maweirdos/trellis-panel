@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type JSX, type RefObject } from 'react'
+import './open-artifact.css'
 import {
   ArrowUpRight,
   BarChart3,
@@ -15,19 +15,19 @@ import {
   Table2,
   Trash2
 } from 'lucide-react'
+import { memo, useEffect, useRef, useState, type JSX, type RefObject } from 'react'
+import { api, hasIpc } from '@/api'
+import { Dropdown, DropdownDivider, DropdownItem } from '@/my/ui'
 import {
   OPEN_ARTIFACT_TYPE_CATALOG,
   type OpenArtifactSummary,
   type OpenArtifactThumbnailResult
-} from '../../../shared/open-artifact'
-import { api, hasIpc } from '../api'
+} from '@shared/open-artifact'
 import {
   badgeToneForArtifactType,
   CreationCardShell,
   CreationStageSchematic
 } from '@workspace/creations/CreationCardShell'
-import { Dropdown, DropdownDivider, DropdownItem } from '../my/ui'
-import './open-artifact.css'
 
 function iconForArtifactType(typeId: string) {
   switch (typeId) {

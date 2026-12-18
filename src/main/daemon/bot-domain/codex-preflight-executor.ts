@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import * as Effect from 'effect/Effect'
-import { DaemonError } from '../../platform/errors'
-import { CodexDriver } from '../../services/conversation/providers/codex/driver'
+import { DaemonError } from '@main/platform/errors'
+import { CodexDriver } from '@main/services/conversation/providers/codex/driver'
 import type {
   ConversationDriverEventListener,
   ConversationDriverOpenInput,
   ConversationDriverSession,
-} from '../../services/conversation/providers/registry'
+} from '@main/services/conversation/providers/registry'
 import type { PreflightAgentExecutor } from './preflight-worktree'
 
 export type CodexPreflightOpenDriver = (

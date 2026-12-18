@@ -1,9 +1,9 @@
 import { useContext, type JSX } from 'react'
+import { textareaClass } from '@/crux/ui'
+import { Button, SummaryDisclosure } from '@/my/ui'
 import type { GovernanceVersion } from '@shared/team-governance'
 import { requiresPlanReviewOnSwitch, requiresWorkflowCodeDelivery, type TaskInputBundle, type TaskInputRead } from '@shared/team-task-inputs'
 import { TASK_MATERIAL_LABELS } from '@workspace/collaboration/task-materials/material-presentation'
-import { Button, SummaryDisclosure } from '../../my/ui'
-import { textareaClass } from '../ui'
 import { TaskDocumentScope } from './task-document-scope'
 import { taskBriefChanged } from './task-document-suggestions'
 

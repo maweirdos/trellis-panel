@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { taskInputCanonical } from '@shared/team-canonical'
 import { PLATFORM_REFERENCE_BUDGET_BYTES, platformReferenceAggregateSchema, platformReferenceDeliveryReceiptSchema, platformReferenceScopeSchema,
-  executionInputResourceSchema, type ExecutionInput, type PlatformReferenceAggregate, type PlatformReferenceDeliveryReceipt, type PlatformReferenceScope } from '../../shared/team-execution-input'
-import { taskInputCanonical } from '../../shared/team-canonical'
-import { teamTaskIdentity } from '../../shared/team-task-execution'
-import type { FixedExecutionRules } from './crux/task-input-rules'
-import { composeFixedExecutionAgentRules } from './agent-rules'
+  executionInputResourceSchema, type ExecutionInput, type PlatformReferenceAggregate, type PlatformReferenceDeliveryReceipt, type PlatformReferenceScope } from '@shared/team-execution-input'
+import { teamTaskIdentity } from '@shared/team-task-execution'
 import { composeAcpExecutionContext } from './acp/execution-context'
+import { composeFixedExecutionAgentRules } from './agent-rules'
+import type { FixedExecutionRules } from './crux/task-input-rules'
 
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 const bytes = (text: string): number => Buffer.byteLength(text, 'utf8')

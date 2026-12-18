@@ -1,12 +1,12 @@
-import { JIRA_DAEMON, jiraRequests, jiraResults } from '../../shared/jira-integration'
-import type { IntegrationSource } from '../../shared/integration-work'
-import { createJiraWorkspace } from '../services/integrations/jira-workspace'
-import { createCurrentJiraBusinessHook, currentJiraBusinessSender } from '../services/integrations/jira-workspace/business-hooks'
-import { resolveBinding, resolveConnection } from '../services/integrations/service'
-import type { ResolvedConnection } from '../services/integrations/types'
+import { DaemonError } from '@main/platform/errors'
+import { createJiraWorkspace } from '@main/services/integrations/jira-workspace'
+import { createCurrentJiraBusinessHook, currentJiraBusinessSender } from '@main/services/integrations/jira-workspace/business-hooks'
+import { resolveBinding, resolveConnection } from '@main/services/integrations/service'
+import type { ResolvedConnection } from '@main/services/integrations/types'
+import type { IntegrationWorkspace } from '@main/services/integrations/work-ports'
+import type { IntegrationSource } from '@shared/integration-work'
+import { JIRA_DAEMON, jiraRequests, jiraResults } from '@shared/jira-integration'
 import type { WorkspaceInstallation } from './integration-workspaces'
-import type { IntegrationWorkspace } from '../services/integrations/work-ports'
-import { DaemonError } from '../platform/errors'
 
 export function installJiraDomain(input: WorkspaceInstallation): IntegrationWorkspace {
   const { context, repository, scheduler, scope, domain, assertOwner } = input

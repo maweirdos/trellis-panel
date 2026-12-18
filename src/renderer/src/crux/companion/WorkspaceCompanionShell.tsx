@@ -1,15 +1,14 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
+import './workspace-companion.css'
 import { ArrowLeft, ArrowUpRight, Bot, FileText, Image as ImageIcon, Maximize2, Minimize2, Monitor, MoreHorizontal, Palette, PanelRightClose, Send, Sparkles, X } from 'lucide-react'
-import { EmbeddedChat } from '../../../../../packages/workspace-ui/src/workspace-host'
-import { TaskExecutionStage } from '../execution/TaskExecutionStage'
-import { MOTION_EXIT_MS, usePresence } from '../../my/motion'
-import { useMy } from '../../my/store'
-import { Button, Dropdown, DropdownItem, Tooltip } from '../../my/ui'
-import { useEscLayer } from '../../utils/use-esc-layer'
-import { usePointerResize } from '../../utils/use-pointer-resize'
-import { useAgentChatBridge } from '../agent-chat-bridge'
-import { useCrux } from '../store'
-import { CompanionArtifactStage, openCompanionArtifactStandalone } from './CompanionArtifactStage'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
+import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
+import { TaskExecutionStage } from '@/crux/execution/TaskExecutionStage'
+import { useCrux } from '@/crux/store'
+import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
+import { useMy } from '@/my/store'
+import { Button, Dropdown, DropdownItem, Tooltip } from '@/my/ui'
+import { useEscLayer } from '@/utils/use-esc-layer'
+import { usePointerResize } from '@/utils/use-pointer-resize'
 import type {
   CompanionAgentLaunchOptions,
   CompanionArtifact,
@@ -17,7 +16,8 @@ import type {
   CompanionStageMode,
   CompanionTab
 } from '@workspace/collaboration/companion/types'
-import './workspace-companion.css'
+import { EmbeddedChat } from '@workspace/workspace-host'
+import { CompanionArtifactStage, openCompanionArtifactStandalone } from './CompanionArtifactStage'
 
 export interface WorkspaceCompanionShellProps {
   /** 是否打开右侧工作抽屉 */

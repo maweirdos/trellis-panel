@@ -8,8 +8,8 @@ import {
   jiraBusinessIntakeCommandSchema,
   jiraBusinessMappingCommandSchema,
   jiraBusinessMappingQuerySchema
-} from '../../../src/shared/jira-business-hooks'
-import { teamIdSchema } from '../../../src/shared/team-platform'
+} from '@shared/jira-business-hooks'
+import { teamIdSchema } from '@shared/team-platform'
 import type { TeamAuthentication } from './auth'
 import { TeamServiceError } from './errors'
 import type { TeamStore } from './store-client'

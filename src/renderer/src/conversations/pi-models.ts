@@ -1,5 +1,5 @@
-import type { AiConfig } from '@shared/types'
 import { defaultConfiguredModelId, modelIdWithinLimit } from '@shared/model-selection'
+import type { AiConfig } from '@shared/types'
 
 export function piModelChoices(ai: AiConfig): { models: Array<{ id: string; label: string; available: boolean }>; defaultId?: string } {
   if (ai.providers?.length) {

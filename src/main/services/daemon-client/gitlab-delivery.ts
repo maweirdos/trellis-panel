@@ -1,9 +1,9 @@
+import { DaemonError } from '@main/platform/errors'
+import { getProjectGeneration, getProjectRoot } from '@main/state'
 import {
   GITLAB_DELIVERY_DAEMON, gitlabDeliveryInputSchema, gitlabDeliveryReadSchema,
   gitlabDeliveryResultSchema, gitlabDeliveryWriteSchema, type GitlabDeliveryInput, type GitlabDeliveryResult,
-} from '../../../shared/gitlab-delivery'
-import { DaemonError } from '../../platform/errors'
-import { getProjectGeneration, getProjectRoot } from '../../state'
+} from '@shared/gitlab-delivery'
 import { workspaceForwarder } from './provider-workspaces'
 
 const forward = workspaceForwarder({ root: getProjectRoot, generation: getProjectGeneration })

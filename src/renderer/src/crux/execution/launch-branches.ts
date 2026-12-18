@@ -1,3 +1,8 @@
+import type {
+  TaskExecutionExternalRef,
+  TaskExecutionRepoInspection,
+  TaskExecutionWorkspace,
+} from '@shared/task-execution-session'
 import {
   additionalTargetProblem,
   businessRepositories,
@@ -12,13 +17,8 @@ import {
   type LaunchMember,
   type LaunchRepository,
 } from '@shared/task-launch-branches'
-import type {
-  TaskExecutionExternalRef,
-  TaskExecutionRepoInspection,
-  TaskExecutionWorkspace,
-} from '@shared/task-execution-session'
-import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { projectRepoMemoryKey } from '@workspace/collaboration/execution/agent-config'
+import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 
 export type BranchDraft = {
   versionId?: string

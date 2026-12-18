@@ -1,14 +1,14 @@
-import { taskInputCanonical } from '../../../shared/team-canonical'
+import { unlinkSync } from 'node:fs'
+import { userInfo } from 'node:os'
+import { z } from 'zod'
+import { checkedDirectory, components, hash, ownedDirectory, pathKey } from '@main/services/private-conversations/files'
+import { readOptional, writeRevision } from '@main/services/private-conversations/requirement-files'
 import {
   PERSONAL_PREFERENCE_LIMIT, PERSONAL_PREFERENCE_PROMPT_HEADER, PERSONAL_PREFERENCE_TEXT_LIMIT,
   personalPreferenceActionSchema, type PersonalPreferenceApplied, type PersonalPreferenceList, type PersonalPreferenceUsage,
-} from '../../../shared/conversation/preferences'
-import { checkedDirectory, components, hash, ownedDirectory, pathKey } from '../private-conversations/files'
-import { readOptional, writeRevision } from '../private-conversations/requirement-files'
-import { z } from 'zod'
-import { unlinkSync } from 'node:fs'
-import type { CruxWorkspaceContext } from '../../../shared/crux-remote'
-import { userInfo } from 'node:os'
+} from '@shared/conversation/preferences'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import { taskInputCanonical } from '@shared/team-canonical'
 
 const directory = 'conversation-v2-preferences'
 const fileLimit = 2 * 1024 * 1024

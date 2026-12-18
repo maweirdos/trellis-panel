@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { getSettings } from '../../store'
-import { IntegrationError } from '../types'
+import { IntegrationError } from '@main/services/integrations/types'
+import { getSettings } from '@main/services/store'
 import { authorizeDevice, refreshUserAccessToken, registerApplication, type FeishuRegistrationInput } from './vendor-auth'
 import {
   assertCredentials, assertNotAborted, FeishuHttp, openIdSchema, parseResponse,

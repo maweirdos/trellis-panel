@@ -1,8 +1,8 @@
-import { join, isAbsolute, relative, resolve } from 'node:path'
 import { realpathSync } from 'node:fs'
-import { scanKnownTaskDirs, taskRefFor, type KnownTaskDir } from '../../task-identity'
+import { join, isAbsolute, relative, resolve } from 'node:path'
+import { TaskConversationError } from '@main/services/task-conversations/types'
+import { scanKnownTaskDirs, taskRefFor, type KnownTaskDir } from '@main/services/task-identity'
 import { inside, ordinaryPath } from './paths'
-import { TaskConversationError } from '../types'
 
 export type TaskOwner = { key: string; taskRef: string; projectTaskId: string | null; currentDir: string; priorDirs: string[] }
 export function knownTasks(root: string): KnownTaskDir[] {

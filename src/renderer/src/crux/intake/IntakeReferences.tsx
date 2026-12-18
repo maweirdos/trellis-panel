@@ -1,7 +1,7 @@
-import { useRef, useState, type JSX } from 'react'
 import { ChevronRight, FileText, Paperclip } from 'lucide-react'
-import { api } from '../../api'
-import { Button, Checkbox, DisclosureGrid } from '../../my/ui'
+import { useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Button, Checkbox, DisclosureGrid } from '@/my/ui'
 import type { useRequirementIntake } from './use-requirement-intake'
 
 type Reference = { documentId: string; versionId: string; title: string; digest: string; byteLength: number }

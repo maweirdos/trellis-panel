@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
-import type { AcpHistorySummary, AcpHistoryUpdateResult } from '../../../shared/acp-history'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
+import type { AcpHistorySummary, AcpHistoryUpdateResult } from '@shared/acp-history'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
 import { compareAndSetSessionTitle, readSessionPreferences } from './session-preferences'
 
 export interface TitleMaterial { question: string; delivery: string; digest: string }

@@ -3,12 +3,11 @@ import { z } from 'zod'
 import type {
   CruxAgent, CruxSaveAgentInput, CruxCrew, CruxCrewInput,
   CruxCrewMemberRef, CruxID, CruxSnapshot
-} from '../crux'
-import { mutate, nextId, nowIso } from './store'
-import { cruxAgentAvatarIdSchema, cruxAgentAvatarPatchSchema, cruxCrewInputSchema } from '../crux-schema'
-import { refreshTaskDispatch } from './planning'
-
+} from '@shared/crux'
+import { cruxAgentAvatarIdSchema, cruxAgentAvatarPatchSchema, cruxCrewInputSchema } from '@shared/crux-schema'
 import { fail } from './errors'
+import { refreshTaskDispatch } from './planning'
+import { mutate, nextId, nowIso } from './store'
 
 const idSchema = z.string().min(1)
 const agentInputSchema = z.object({

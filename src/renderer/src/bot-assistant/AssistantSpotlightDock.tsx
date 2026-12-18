@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
-import { AlertCircle, Check, ChevronRight, GitBranch, Maximize2, Minus, Trash2 } from 'lucide-react'
-import type { BotNeedsYouItem, BotPreflightAdoptResult, BotPreflightView } from '../../../shared/bot-domain'
-import { Button, SummaryDisclosure } from '../my/ui'
-import { isPreflightReviewable } from './usePersonalAssistant'
 import './assistant.css'
+import { AlertCircle, Check, ChevronRight, GitBranch, Maximize2, Minus, Trash2 } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { Button, SummaryDisclosure } from '@/my/ui'
+import type { BotNeedsYouItem, BotPreflightAdoptResult, BotPreflightView } from '@shared/bot-domain'
+import { isPreflightReviewable } from './usePersonalAssistant'
 
 interface AssistantSpotlightDockProps {
   readonly preflights: readonly BotPreflightView[]

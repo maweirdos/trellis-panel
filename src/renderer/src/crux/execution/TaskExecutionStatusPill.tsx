@@ -1,9 +1,9 @@
+import './task-execution.css'
 import { useEffect, useMemo, type JSX } from 'react'
+import { useCrux } from '@/crux/store'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { executorDisplayName, pickPreferredTaskSession, statusToneLabel } from '@workspace/collaboration/execution/helpers'
 import { useTaskExecutions } from './useTaskExecutions'
-import { useCrux } from '../store'
-import './task-execution.css'
 
 export interface TaskExecutionStatusPillProps {
   taskId: string

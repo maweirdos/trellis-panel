@@ -1,11 +1,11 @@
 import { realpathSync, statSync } from 'node:fs'
-import { samePlanningPolicy } from '../acp/task-planning-policy'
 import { isAbsolute } from 'node:path'
-import { privateNativeReadSchema, privateNativeSendSchema, privateNativeControlSchema, type PrivateNativeOwner } from '../../../shared/private-conversations'
-import { ipcFail, IpcErrorCode } from '../../../shared/ipc-errors'
-import * as acp from '../acp'
-import { canonicalDirectory } from '../acp/metadata'
-import { withOrdinaryConnectionAdmission, withOrdinaryWorkflowAdmission } from '../workflow-desktop'
+import * as acp from '@main/services/acp'
+import { canonicalDirectory } from '@main/services/acp/metadata'
+import { samePlanningPolicy } from '@main/services/acp/task-planning-policy'
+import { withOrdinaryConnectionAdmission, withOrdinaryWorkflowAdmission } from '@main/services/workflow-desktop'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
+import { privateNativeReadSchema, privateNativeSendSchema, privateNativeControlSchema, type PrivateNativeOwner } from '@shared/private-conversations'
 
 function assertDirectory(owner: PrivateNativeOwner): void {
   if (owner.sessionId !== `acp-private-${owner.conversationId}` || !isAbsolute(owner.root) || realpathSync.native(owner.root) !== owner.root || !statSync(owner.root).isDirectory()) throw new Error('私有会话的原目录身份已变化')

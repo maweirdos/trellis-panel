@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
-import type { ConversationHistoryReference } from '../../../../shared/conversation/thread-relations'
-import { DaemonError } from '../../../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import type { ConversationAuthority } from '@shared/conversation/desktop'
+import type { ConversationHistoryReference } from '@shared/conversation/thread-relations'
 import type { ThreadCommands } from './ThreadCommands'
 
 export interface PortableMessage {

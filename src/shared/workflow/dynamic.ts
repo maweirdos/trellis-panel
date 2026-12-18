@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { taskInputCanonical } from '../team-canonical'
-import { containsPrivateLessonData } from '../team-rule-safety'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { containsPrivateLessonData } from '@shared/team-rule-safety'
 
 const source = z.string().max(100).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/)
 export const workflowExclusion = z.string().trim().min(1).max(60)

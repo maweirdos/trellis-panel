@@ -1,7 +1,7 @@
 import type { Worker } from 'node:worker_threads'
+import type { KbBrowseInput, KbBrowseSuccess, KbLibrary, KbSearchScope, KbSearchResult } from '@shared/types'
 import { createBoundedWorker } from './worker-limits'
 import { neighborWorkerFile } from './worker-path'
-import type { KbBrowseInput, KbBrowseSuccess, KbLibrary, KbSearchScope, KbSearchResult } from '../../shared/types'
 
 type Pending = { resolve: (result: KbBrowseSuccess | KbSearchResult) => void; reject: (error: Error) => void; timer: NodeJS.Timeout }
 const pending = new Map<number, Pending>()

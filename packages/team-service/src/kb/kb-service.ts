@@ -26,23 +26,23 @@ import {
   type KbWorkspaceStats,
   type MetadataFilter
 } from '@kb-engine'
-import { canReadCruxSpace } from '../../../../src/shared/crux-domain/commands'
-import type { CruxRemoteSnapshot } from '../../../../src/shared/crux-remote'
-import type { CreationSummary, CreationView } from '../../../../src/shared/creations'
+import type { CreationSummary, CreationView } from '@shared/creations'
+import { canReadCruxSpace } from '@shared/crux-domain/commands'
+import type { CruxRemoteSnapshot } from '@shared/crux-remote'
+import type {
+  KbBuildRagContextInput,
+  KbIngestNoteInput,
+  KbIngestUploadsInput
+} from '@shared/kb-v2'
 import type {
   TeamMaterialVersion,
   TeamPage,
   TeamProject,
   TeamPublishedDocument
-} from '../../../../src/shared/team-platform'
-import type {
-  KbBuildRagContextInput,
-  KbIngestNoteInput,
-  KbIngestUploadsInput
-} from '../../../../src/shared/kb-v2'
-import { TeamServiceError } from '../errors'
-import type { TeamStore } from '../store-client'
-import type { StorePrincipal } from '../store-types'
+} from '@shared/team-platform'
+import { TeamServiceError } from '@team-service/errors'
+import type { TeamStore } from '@team-service/store-client'
+import type { StorePrincipal } from '@team-service/store-types'
 
 const MAX_UPLOAD_FILE_BYTES = 16 * 1024 * 1024
 const MAX_UPLOAD_BATCH_COUNT = 25

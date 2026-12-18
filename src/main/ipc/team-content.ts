@@ -1,7 +1,7 @@
-import { profileRoot } from '../platform/storage-paths'
 import { app } from 'electron'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { CruxContentService } from '../services/crux/content-service'
+import { profileRoot } from '@main/platform/storage-paths'
+import { CruxContentService } from '@main/services/crux/content-service'
+import { ipcInvoke } from '@shared/ipc-channels'
 import { handle } from './registry'
 
 export function registerTeamContentIpc(): void {

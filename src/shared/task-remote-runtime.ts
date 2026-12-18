@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import { applicationIdSchema } from './app-runtime'
 import { applicationTaskScopeSchema } from './app-task-runtime'
-import { teamTaskRefSchema } from './team-task-execution'
 import type { IpcFail } from './ipc-errors'
 import { teamRemoteRuntimeOperationSchema, type TeamRemoteRuntimeOperation, type TeamRemoteRuntimeTarget } from './team-remote-runtime'
+import { teamTaskRefSchema } from './team-task-execution'
 
 // The renderer can select a reviewed plan or a remote target. Only main can bind,
 // claim and publish observations, using the native task and device credentials.

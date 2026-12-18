@@ -1,13 +1,16 @@
-import { useState, type JSX } from 'react'
 import { Check, Pause, Play, RefreshCw, RotateCcw, Send, Square } from 'lucide-react'
+import { useState, type JSX } from 'react'
+import { Field, textareaClass } from '@/crux/ui'
+import { Button, Checkbox, LabeledDisclosure, Modal, Tooltip } from '@/my/ui'
 import { isCollaborationApi, validCollaborationFiles } from '@shared/collaboration-api-models'
+import type {
+  CollaborationControl,
+  CollaborationItem,
+  CollaborationPolicy,
+  CollaborationRun,
+} from '@shared/model-collaboration'
 import { evaluateFlow } from '@shared/workflow/dynamic'
 import { matchingQuestions } from '@shared/workflow/dynamic-evidence'
-import type {
-  CollaborationControl, CollaborationItem, CollaborationPolicy, CollaborationRun, CollaborationTarget
-} from '@shared/model-collaboration'
-import { Field, textareaClass } from '../crux/ui'
-import { Button, Checkbox, LabeledDisclosure, Modal, Tooltip } from '../my/ui'
 import { dependsOn } from './StepFlow'
 import { StepModel, usePlanCatalog } from './StepModel'
 import { modelIssue } from './workbench-model'

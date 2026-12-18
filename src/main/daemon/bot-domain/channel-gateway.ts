@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { z } from 'zod'
-import { BoundedMap } from '../../../shared/collections/bounded-map'
-import type { ResourceTier } from '../../../shared/resource-tier'
+import { DaemonError } from '@main/platform/errors'
 import {
   computeEffectiveCapabilities,
   botChannelKindSchema,
@@ -9,8 +8,9 @@ import {
   type BotImChannelStatus,
   type BotMirroredDmEntry,
   type BotPreflightView,
-} from '../../../shared/bot-domain'
-import { DaemonError } from '../../platform/errors'
+} from '@shared/bot-domain'
+import { BoundedMap } from '@shared/collections/bounded-map'
+import type { ResourceTier } from '@shared/resource-tier'
 import type { BotStorage } from './storage'
 
 export type BotChannelKind = z.infer<typeof botChannelKindSchema>

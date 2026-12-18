@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
-import { ArrowLeft, ExternalLink, Layers, LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import './open-artifact.css'
 import { embedArtifact, type EmbeddedArtifact } from '@open-artifact/harness-kit/embed'
-import { OPEN_ARTIFACT_TYPE_CATALOG } from '../../../shared/open-artifact'
-import { api, hasIpc } from '../api'
-import { Button, ModalPresence } from '../my/ui'
+import { ArrowLeft, ExternalLink, Layers, LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { Button, ModalPresence } from '@/my/ui'
+import { OPEN_ARTIFACT_TYPE_CATALOG } from '@shared/open-artifact'
 import { OpenArtifactRenameModal } from './OpenArtifactManageModals'
 import type { OpenArtifactNativeComment, OpenArtifactFrameProps } from './frame-types'
-import './open-artifact.css'
 
 function currentHostTheme(): { readonly scheme: 'dark' | 'light'; readonly accent: string } {
   const dark = document.documentElement.classList.contains('dark')

@@ -1,11 +1,11 @@
-import { stripConversationAgentWirePrefix } from '../../../shared/conversation/agent-binding'
+import { stripConversationAgentWirePrefix } from '@shared/conversation/agent-binding'
 import {
   OPEN_ARTIFACT_TYPE_CATALOG,
   parseArtifactsSlashCommand as parseRawArtifactsSlashCommand,
   type OpenArtifactIntentInput,
   type OpenArtifactIntentSuggestion,
   type ParsedArtifactsSlashCommand
-} from '../../../shared/open-artifact'
+} from '@shared/open-artifact'
 
 export function parseArtifactsSlashCommand(text: string): ParsedArtifactsSlashCommand | null {
   const { body, offset } = stripConversationAgentWirePrefix(text)

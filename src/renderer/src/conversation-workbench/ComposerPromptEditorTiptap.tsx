@@ -1,3 +1,4 @@
+import './composer-prompt-editor.css'
 import { Extension, Node, type Editor, type JSONContent } from '@tiptap/core'
 import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history'
 import { Fragment, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model'
@@ -8,14 +9,13 @@ import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type 
 import StarterKit from '@tiptap/starter-kit'
 import { FileText } from 'lucide-react'
 import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, type ClipboardEventHandler, type ReactNode, type RefObject } from 'react'
-import type { ConversationDriverSkill } from '../../../shared/conversation/driverCatalog'
-import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
-import { collectAssistantCitations, serializeAssistantCitation, withAssistantCitationComment } from '../../../shared/conversation/assistantCitationText'
-import { parseLeadingSlashCommand } from '../../../shared/conversation/slashCommands'
+import { collectAssistantCitations, serializeAssistantCitation, withAssistantCitationComment } from '@shared/conversation/assistantCitationText'
+import type { AssistantCitation } from '@shared/conversation/assistantCitations'
+import type { ConversationDriverSkill } from '@shared/conversation/driverCatalog'
+import { parseLeadingSlashCommand } from '@shared/conversation/slashCommands'
 import { AssistantCitationChip, type OpenAssistantCitation } from './AssistantCitationChip'
 import { ChatProjectFileLinks, resolveChatProjectFile } from './chatProjectFileLinks'
 import { formatProviderSkillDisplayName } from './inlineSkills'
-import './composer-prompt-editor.css'
 
 const COMPOSER_UNDO_GROUP_DELAY = 1000
 const CLIPBOARD_EDIT_META = 'composerClipboardEdit'

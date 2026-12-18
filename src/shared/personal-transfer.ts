@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import type { GovernanceReply, TeamGovernanceApi } from './team-governance'
-import { taskInputScopeSchema } from './team-task-inputs'
 import { teamDigestSchema } from './team-platform'
+import { taskInputScopeSchema } from './team-task-inputs'
 
 const scope = taskInputScopeSchema.extend({
   workspaceKey: z.literal('local'), expectedEpoch: z.uuid(), connectionId: z.uuid()

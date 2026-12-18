@@ -1,11 +1,11 @@
-import { BrowserWindow, type IpcMainEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { ipcEvent, ipcInvoke } from '../../shared/ipc-channels'
-import { on } from '../ipc/registry'
+import { BrowserWindow, type IpcMainEvent } from 'electron'
+import { on } from '@main/ipc/registry'
+import { DOCX_PREVIEW_ERRORS, isDocxPreviewErrorCode } from '@shared/docx-preview'
+import { ipcEvent, ipcInvoke } from '@shared/ipc-channels'
 import { windowPreferences } from './window-preferences'
-import { DOCX_PREVIEW_ERRORS, isDocxPreviewErrorCode } from '../../shared/docx-preview'
 
 export class DocxConversionError extends Error {}
 

@@ -1,12 +1,12 @@
-import { profileRoot } from '../../platform/storage-paths'
-import { app } from 'electron'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, openSync, closeSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { resolveNodeRuntime, validateNodeExecutable, type NodeRuntime } from '../../platform/managed-node'
-import { findExecutable } from '../acp/setup'
-import { getSettings } from '../store'
+import { app } from 'electron'
+import { resolveNodeRuntime, validateNodeExecutable, type NodeRuntime } from '@main/platform/managed-node'
+import { profileRoot } from '@main/platform/storage-paths'
+import { findExecutable } from '@main/services/acp/setup'
+import { getSettings } from '@main/services/store'
 
 export const OPEN_ARTIFACT_CLI_VERSION = '0.17.0'
 

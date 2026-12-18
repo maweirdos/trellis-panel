@@ -1,15 +1,15 @@
 /** Local identities are private mappings, not team identity or observation grants. */
-import { projectRuntimePath } from '../../platform/storage-paths'
-import { promises as fs } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
+import { promises as fs } from 'node:fs'
 import { join, resolve, relative, sep, isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { workflowScopeSchema, type WorkflowScope } from '../../../shared/workflow'
-import { managedTaskDirSchema } from '../../../shared/workflow-application'
-import { readBinding, readInstallationIdentity, sameRoot } from '../observability/identity'
-import { taskRefFor } from '../task-identity'
-import type { WorkflowControlService } from '../workflow-control'
-import { resolveAuthorizedDocumentPath } from '../documents/paths'
+import { projectRuntimePath } from '@main/platform/storage-paths'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { readBinding, readInstallationIdentity, sameRoot } from '@main/services/observability/identity'
+import { taskRefFor } from '@main/services/task-identity'
+import type { WorkflowControlService } from '@main/services/workflow-control'
+import { workflowScopeSchema, type WorkflowScope } from '@shared/workflow'
+import { managedTaskDirSchema } from '@shared/workflow-application'
 import { WorkflowApplicationError } from './types'
 
 const identitySchema = z.object({

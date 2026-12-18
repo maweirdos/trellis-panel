@@ -1,7 +1,7 @@
+import { api } from '@/api'
+import { conversationClient, conversationValue } from '@/conversations/client'
 import type { CruxTask, CruxTaskSharedMaterial } from '@shared/crux'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
-import { api } from '../../../api'
-import { conversationClient, conversationValue } from '../../../conversations/client'
 import { bodyDigest } from '@workspace/collaboration/intake/requirements'
 
 const uuid = '[a-f\\d]{8}(?:-[a-f\\d]{4}){3}-[a-f\\d]{12}'

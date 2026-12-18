@@ -1,5 +1,5 @@
 import { BarChart3, Bot, CircleUser, Cpu, Database, Globe, Info, Mic, Palette, Plug, Server, Settings2, Smartphone, type LucideIcon } from 'lucide-react'
-import type { Page } from '../store'
+import type { Page } from '@/store'
 import type { SettingsView } from './navigation'
 
 export type SettingsGroup = '偏好设置' | '智能与连接' | '应用管理'

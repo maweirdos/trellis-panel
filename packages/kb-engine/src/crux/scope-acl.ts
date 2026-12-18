@@ -6,8 +6,8 @@
  * upstream `tobi/qmd`'s `compileMetadataFilter()` SQL AST.
  */
 
-import type { SQLiteValue } from "../upstream/db";
-import { compileMetadataFilter, parseMetadataFilter, type MetadataFilter } from "../upstream/metadata-filter";
+import type { SQLiteValue } from "@kb-engine/upstream/db";
+import { compileMetadataFilter, parseMetadataFilter, type MetadataFilter } from "@kb-engine/upstream/metadata-filter";
 import type { KbAccessContext, KbSearchQuery } from "./types";
 
 export interface CompiledScopeWhere {

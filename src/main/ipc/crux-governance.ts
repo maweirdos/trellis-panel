@@ -1,9 +1,9 @@
-import { profileRoot } from '../platform/storage-paths'
 import { app, dialog, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
-import type { DesktopTeamGovernanceApi } from '../../shared/team-governance'
-import { IpcErrorCode, ipcFail } from '../../shared/ipc-errors'
-import { createCruxGovernanceService } from '../services/crux/governance'
-import { captureAppWindowDocument } from '../services/window-navigation'
+import { profileRoot } from '@main/platform/storage-paths'
+import { createCruxGovernanceService } from '@main/services/crux/governance'
+import { captureAppWindowDocument } from '@main/services/window-navigation'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
+import type { DesktopTeamGovernanceApi } from '@shared/team-governance'
 import { handle } from './registry'
 
 export type CruxGovernanceChannels = { [K in keyof DesktopTeamGovernanceApi]: Parameters<typeof handle>[0] }

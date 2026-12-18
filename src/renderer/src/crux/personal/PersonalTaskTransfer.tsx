@@ -1,12 +1,12 @@
-import { useRef, useState, type JSX } from 'react'
 import { Share2 } from 'lucide-react'
+import { useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import type { TaskSourceOwner } from '@/crux/pages/task-detail/use-task-source'
+import { Drawer, Field, Select } from '@/crux/ui'
+import { Button, Checkbox } from '@/my/ui'
 import type { CruxTask } from '@shared/crux'
 import { transferPersonalTask, type PersonalTransferRequest, type PersonalTransferView } from '@shared/personal-transfer'
 import type { TeamGovernanceApi } from '@shared/team-governance'
-import { api } from '../../api'
-import { Button, Checkbox } from '../../my/ui'
-import { Drawer, Field, Select } from '../ui'
-import type { TaskSourceOwner } from '../pages/task-detail/use-task-source'
 
 type Target = { value: string; label: string }
 const initial = { includeDescription: false, includeCriteria: false, includeNotes: false }

@@ -1,11 +1,11 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
 import { z } from 'zod'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import type { CreationReply } from '../../shared/creation-api'
-import { whiteboardV2CapabilityInputSchema, whiteboardV2ClientListSchema, whiteboardV2ClientGetSchema, whiteboardV2ClientCommandInputSchema, whiteboardV2ClientRecoverSchema, type WhiteboardV2ClientCommand } from '../../shared/whiteboard-v2-api'
-import type { WhiteboardV2Command } from '../../shared/creation-whiteboard-v2'
-import { whiteboardV2Service } from '../services/creations'
-import { creationFailure } from '../services/creations/service'
+import { whiteboardV2Service } from '@main/services/creations'
+import { creationFailure } from '@main/services/creations/service'
+import type { CreationReply } from '@shared/creation-api'
+import type { WhiteboardV2Command } from '@shared/creation-whiteboard-v2'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
+import { whiteboardV2CapabilityInputSchema, whiteboardV2ClientListSchema, whiteboardV2ClientGetSchema, whiteboardV2ClientCommandInputSchema, whiteboardV2ClientRecoverSchema, type WhiteboardV2ClientCommand } from '@shared/whiteboard-v2-api'
 import { handle } from './registry'
 
 function bindIntent(command: WhiteboardV2ClientCommand): WhiteboardV2Command {

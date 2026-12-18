@@ -1,13 +1,13 @@
+import { api } from '@/api'
+import { projectRootKey } from '@/my/navigation'
+import { useMy } from '@/my/store'
+import { useApp } from '@/store'
 import type { CruxWorkLocal } from '@shared/crux-work'
-import { api } from '../api'
-import { useApp } from '../store'
-import { useMy } from '../my/store'
-import { projectRootKey } from '../my/navigation'
-import { useCrux } from './store'
-import { taskSourceKey } from './pages/task-detail/use-task-source'
 import { nativeDevelopmentApi } from './development/bridge'
 import { canReturnToDevelopmentSource, captureDevelopmentPosition, captureScrollPositions, forgetDevelopmentPositions, ownsDevelopmentSource, restoreDevelopmentScroll, restoreScrollPositions, retainedDevelopmentPosition } from './development/context'
 import type { WorkPageSnapshot, WorkReturnContext } from './development/types'
+import { taskSourceKey } from './pages/task-detail/use-task-source'
+import { useCrux } from './store'
 
 export function hasLocalWorkBridge(): boolean {
   return Boolean(api && Object.hasOwn(api, 'cruxWork') && api.cruxWork && Object.hasOwn(api.cruxWork, 'prepare') && typeof api.cruxWork.prepare === 'function')

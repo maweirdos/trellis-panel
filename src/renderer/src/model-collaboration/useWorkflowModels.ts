@@ -1,11 +1,11 @@
 import { useEffect } from 'react'
+import type { ConversationModelCatalog } from '@/conversation-workbench/useConversationModelCatalog'
+import { matchCatalogModelForRuntime } from '@/crux/agent-chat-bridge'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '@/crux/local-execution-slot'
+import { useCrux } from '@/crux/store'
+import { useApp } from '@/store'
 import type { CollaborationPlan, CollaborationPolicy } from '@shared/model-collaboration'
-import type { ConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
-import { matchCatalogModelForRuntime } from '../crux/agent-chat-bridge'
-import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
-import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '../crux/local-execution-slot'
-import { useCrux } from '../crux/store'
-import { useApp } from '../store'
 import { modelIssue } from './workbench-model'
 
 /** Resolve only the user's own bound native runtime. External model selection stays explicit. */

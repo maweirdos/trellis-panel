@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { Pause, Play } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Button } from '@/my/ui'
 import type { ApplicationInstanceTarget, ApplicationLogsResult } from '@shared/app-runtime'
-import { api } from '../api'
-import { Button } from '../my/ui'
 
 export function InstanceOutput({ target }: { target: ApplicationInstanceTarget }): JSX.Element {
   const [logs, setLogs] = useState<Extract<ApplicationLogsResult, { ok: true }> | null>(null)

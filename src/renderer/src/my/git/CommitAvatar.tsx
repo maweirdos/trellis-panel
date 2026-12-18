@@ -1,7 +1,7 @@
-import type { JSX } from 'react'
 import { clsx } from 'clsx'
+import type { JSX } from 'react'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
 import type { GitCommitCoAuthor } from '@shared/git-readonly'
-import { ToolBrandIcon } from '../../components/ToolBrandIcon'
 
 const AVATAR_TONES = [
   { bg: 'var(--my-bg-layer-3)', text: 'var(--my-txt-secondary)' },

@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { modelIdWithinLimit } from '@shared/model-selection'
 import { conversationTaskSource } from '@shared/conversation-task'
+import { modelIdWithinLimit } from '@shared/model-selection'
 
 const referenceVersions = z.record(z.string().min(1).max(256), z.number().int().nonnegative()).refine(value => Object.keys(value).length <= 256)
 const storedDraftSchema = z.object({

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { api } from '@/api'
 import type { CollaborationList, CollaborationResult, CollaborationRun } from '@shared/model-collaboration'
 import { taskInputCanonical } from '@shared/team-canonical'
-import { api } from '../api'
 import { matchesRun } from './workbench-scope'
 
 const pending = new Map<string, string>()

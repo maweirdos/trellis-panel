@@ -1,17 +1,16 @@
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { existsSync } from 'node:fs'
-import { taskRuntimeNodeId, type TaskRuntimeGroupNode, type TaskRuntimeGroupPlan, type TaskRuntimeGroupRule } from '../../../shared/task-runtime-group'
-import type { ApplicationTaskPlan, ApplicationTaskPlanResult } from '../../../shared/app-task-runtime'
-import { localTaskPage } from '../../../shared/app-task-runtime'
-import type { ApplicationConfig, ApplicationPort } from '../../../shared/app-runtime'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
-import { hash, pathKey } from '../private-conversations/files'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { hash, pathKey } from '@main/services/private-conversations/files'
+import type { ApplicationConfig, ApplicationPort } from '@shared/app-runtime'
+import { type ApplicationTaskPlan, type ApplicationTaskPlanResult, localTaskPage } from '@shared/app-task-runtime'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import { taskRuntimeNodeId, type TaskRuntimeGroupNode, type TaskRuntimeGroupPlan, type TaskRuntimeGroupRule } from '@shared/task-runtime-group'
 import { checkPorts } from './lib/ports'
+import { recommendRuntimeNodes, runtimeOrder, type RuntimeChanges } from './task-runtime-group-plan'
+import { describePortRules } from './task-runtime-group-ports'
+import { runtimeGroupStore, type RuntimeGroupStep } from './task-runtime-group-store'
 import type { TaskApplicationService } from './task-services'
 import { AppRuntimeError } from './types'
-import { recommendRuntimeNodes, runtimeOrder, type RuntimeChanges } from './task-runtime-group-plan'
-import { runtimeGroupStore, type RuntimeGroupStep } from './task-runtime-group-store'
-import { describePortRules } from './task-runtime-group-ports'
 
 type Member = Extract<ApplicationTaskPlanResult, { ok: true }>
 export type GroupInspection = Awaited<ReturnType<typeof inspectGroup>>
@@ -24,7 +23,7 @@ export function commandRevision(config: ApplicationConfig): string {
 async function observeChanges(root: string, base: string | undefined, exclude: string[]): Promise<RuntimeChanges> {
   if (!existsSync(join(root, '.git')) && exclude.length) return { files: [] }
   try {
-    const { snapshot, changedFiles } = await import('../task-execution/adoption-snapshot')
+    const { snapshot, changedFiles } = await import('@main/services/task-execution/adoption-snapshot')
     const state = await snapshot(root, exclude)
     const files = new Set(state.localFiles)
     const validBase = base && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(base)
@@ -118,8 +117,8 @@ function makeNode(rule: TaskRuntimeGroupRule, member: Member, plan: ApplicationT
 }
 
 export async function inspectGroup(service: TaskApplicationService, sessionId: string) {
-  const { resolveTaskMember, memberDirectories } = await import('../task-execution/member-context')
-  const { comparisonChildren } = await import('../task-execution/task-changes')
+  const { resolveTaskMember, memberDirectories } = await import('@main/services/task-execution/member-context')
+  const { comparisonChildren } = await import('@main/services/task-execution/task-changes')
   const ctx = await resolveTaskMember(sessionId, '.')
   const { session, taskKey } = ctx
   const store = runtimeGroupStore(ctx.projectRoot, taskKey)

@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { DaemonError } from '@main/platform/errors'
 import type {
   BotAssistantSnapshot,
   BotBriefItem,
   BotDailyBrief,
   BotNotificationEvent,
   BotSchedule,
-} from '../../../shared/bot-domain'
-import { DaemonError } from '../../platform/errors'
+} from '@shared/bot-domain'
 import type { ChannelGatewayPort } from './channel-gateway'
 import type { PreflightWorktreeCoordinator } from './preflight-worktree'
 import type { BotStorage } from './storage'

@@ -1,7 +1,7 @@
 import { basename } from 'node:path'
-import type { ConversationKnowledgeAttachment } from '../../../../shared/conversation/knowledge-reference'
-import { DaemonError } from '../../../platform/errors'
-import { prepareKnowledgeReferences } from '../../acp/knowledge-references'
+import { DaemonError } from '@main/platform/errors'
+import { prepareKnowledgeReferences } from '@main/services/acp/knowledge-references'
+import type { ConversationKnowledgeAttachment } from '@shared/conversation/knowledge-reference'
 
 export function prepareConversationKnowledge(root: string, pageId: string | undefined, knowledge: ConversationKnowledgeAttachment) {
   if (pageId !== knowledge.pageId) throw new DaemonError('E_CONFLICT', '所选资料的原项目或页面已变化，请重新选择。')

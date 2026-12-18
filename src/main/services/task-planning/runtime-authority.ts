@@ -1,15 +1,16 @@
-import { profileData } from '../../platform/storage-paths'
-import { join } from 'node:path'
 import { z } from 'zod'
-import { taskProgressPinSchema } from '../../../shared/crux-task-progress-native'
-import type { TaskPlanningRuntimeIdentity } from '../../../shared/conversation/task-planning-runtime'
-import { taskPlanningRuntimeSelection } from '../../../shared/conversation/task-planning-runtime'
-import { taskInputCanonical } from '../../../shared/team-canonical'
-import { teamTaskMaterialCommandSchema, teamTaskMaterialReceiptSchema } from '../../../shared/team-task-materials'
-import { DaemonError } from '../../platform/errors'
-import { NativeTaskProgressSender } from '../crux/task-progress-sender'
-import { cruxWorkProjectIdentity, inspectCruxWorkExecutionProject } from '../crux/work-project'
-import { checkedDirectory, hash, pathKey, readRegular } from '../private-conversations/files'
+import { DaemonError } from '@main/platform/errors'
+import { profileData } from '@main/platform/storage-paths'
+import { NativeTaskProgressSender } from '@main/services/crux/task-progress-sender'
+import { cruxWorkProjectIdentity, inspectCruxWorkExecutionProject } from '@main/services/crux/work-project'
+import { checkedDirectory, hash, pathKey, readRegular } from '@main/services/private-conversations/files'
+import {
+  type TaskPlanningRuntimeIdentity,
+  taskPlanningRuntimeSelection,
+} from '@shared/conversation/task-planning-runtime'
+import { taskProgressPinSchema } from '@shared/crux-task-progress-native'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { teamTaskMaterialCommandSchema, teamTaskMaterialReceiptSchema } from '@shared/team-task-materials'
 import { assertTaskPlanningSource, taskPlanningSourceSchema } from './source-schema'
 
 export const planningIntentDirectory = 'task-planning-v2'

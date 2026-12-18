@@ -1,12 +1,12 @@
 import { z } from 'zod'
 import type { CruxTask, CruxTaskStatus, CruxTransitionTaskInput } from './crux'
-import { governanceIdentityShape, governanceScopeSchema, governanceVersionSchema } from './team-governance'
 import { taskMaterialInputReferenceSchema } from './task-material-inputs'
+import { taskSourceFiles } from './task-source-files'
+import { taskInputCanonical } from './team-canonical'
+import { governanceIdentityShape, governanceScopeSchema, governanceVersionSchema } from './team-governance'
 import { teamCommandIdSchema, teamCommandReplySchema, teamDigestSchema, teamIdSchema } from './team-platform'
 import { teamTaskMaterialApprovalSchema, teamTaskMaterialScopeSchema } from './team-task-materials'
-import { taskSourceFiles } from './task-source-files'
 import { teamTaskProgressResourceIdSchema } from './team-task-progress'
-import { taskInputCanonical } from './team-canonical'
 
 const counter = z.number().int().nonnegative().safe()
 const serial = counter.min(1)

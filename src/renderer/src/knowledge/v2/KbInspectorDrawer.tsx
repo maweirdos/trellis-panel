@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   Check,
   Copy,
@@ -14,6 +13,15 @@ import {
   Trash2,
   X
 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { api } from '@/api'
+import { MarkdownView } from '@/components/MarkdownView'
+import { ActionMenu, type ActionMenuEntry } from '@/crux/ActionMenu'
+import { useCrux } from '@/crux/store'
+import { Button, Dropdown, DropdownHeader, DropdownItem, EmptyState, SearchInput, Segmented, Switch, Tabs, Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
+import { fmtBytes, relTime } from '@/utils/format'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import {
   kbFormatLabel,
   kbScopeLabel,
@@ -23,14 +31,6 @@ import {
   type KbDocument,
   type KbDocumentDetail
 } from '@shared/kb-v2'
-import { api } from '../../api'
-import { useApp } from '../../store'
-import { useCrux } from '../../crux/store'
-import { Button, Dropdown, DropdownHeader, DropdownItem, EmptyState, SearchInput, Segmented, Switch, Tabs, Tooltip } from '../../my/ui'
-import { ActionMenu, type ActionMenuEntry } from '../../crux/ActionMenu'
-import { MarkdownView } from '../../components/MarkdownView'
-import { useCopyFeedback } from '../../utils/use-copy-feedback'
-import { fmtBytes, relTime } from '../../utils/format'
 import {
   extractTocHeadings,
   formatDocIcon,

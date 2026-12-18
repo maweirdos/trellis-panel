@@ -5,33 +5,32 @@
  * 周期任务等全部收敛在这里，供 src/main/ipc/<domain>.ts 引用。反向依赖（托盘重建、
  * 主窗口聚焦）通过 setUiHooks / setMainWindow 由 index.ts 启动时注入。
  */
-import { app } from 'electron'
-import { join, resolve, relative, sep, extname } from 'path'
-import { readFileSync, writeFileSync, statSync, existsSync, mkdirSync, rmSync } from 'fs'
-import { BrowserWindow } from 'electron'
-import { scanProject, scanChangedTasks, invalidateTaskFile, clearScanCaches, clearScanCachesExceptRoot, TEXT_EXTS } from './services/scan'
-import { ProjectWatcher } from './services/watcher'
-import { clearDocumentCache } from './services/documents/controller'
-import { clearReaderDocuments, routeReaderDocumentChange } from './services/documents/change-bridge'
-import { resolveAuthorizedDocumentPath } from './services/documents/paths'
-import { getSettings, pushRecentProject } from './services/store'
-import { clearGitCache } from './services/git'
+import { readFileSync, statSync, rmSync } from 'node:fs'
+import { resolve, relative, sep, extname } from 'node:path'
+import { app, BrowserWindow } from 'electron'
+import { errorText, errorMessage } from '@shared/errors'
+import { ipcEvent } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject, notFound, type IpcFail } from '@shared/ipc-errors'
+import { formatMaterialToast } from '@shared/notifications'
+import { MAX_SNAPSHOT_CHANGES } from '@shared/project-snapshot'
+import type { AcpMaterialChange, MaterialUpdatedEvent, ProjectSnapshot, SpecNode, ToastEvent } from '@shared/types'
+import { registerLazySyncCleanup, trackLazyCleanupLoad } from './ipc/lazy-ipc'
+import { accessEventLog } from './services/access/event-log'
+import { eventTaskMaterial, verifyMaterialChange } from './services/acp/materials'
 import { recordActivity, resetActivity } from './services/activity'
 import { broadcastProjectSnapshot, broadcastToWindows } from './services/bridge'
-import { deliverToast } from './services/notifications'
-import { eventTaskMaterial, verifyMaterialChange } from './services/acp/materials'
 import { prewarmConversationWorkspace, selectRuntimeObservationRoot } from './services/daemon-client/runtime'
-import { createTaskRecordAt } from './services/task-record'
-import { registerLazySyncCleanup, trackLazyCleanupLoad } from './ipc/lazy-ipc'
+import { clearReaderDocuments, routeReaderDocumentChange } from './services/documents/change-bridge'
+import { clearDocumentCache } from './services/documents/controller'
+import { resolveAuthorizedDocumentPath } from './services/documents/paths'
+import { clearGitCache } from './services/git'
 import { startHttpApi, stopHttpApi } from './services/httpapi'
+import { deliverToast } from './services/notifications'
+import { scanProject, scanChangedTasks, invalidateTaskFile, clearScanCaches, clearScanCachesExceptRoot, TEXT_EXTS } from './services/scan'
+import { getSettings, pushRecentProject } from './services/store'
+import { createTaskRecordAt } from './services/task-record'
+import { ProjectWatcher } from './services/watcher'
 import { WeknoraSpecSyncer } from './services/weknora'
-import { accessEventLog } from './services/access/event-log'
-import { errorText, errorMessage } from '../shared/errors'
-import { ipcEvent } from '../shared/ipc-channels'
-import { MAX_SNAPSHOT_CHANGES } from '../shared/project-snapshot'
-import { formatMaterialToast } from '../shared/notifications'
-import { IpcErrorCode, ipcFail, noProject, notFound, type IpcFail } from '../shared/ipc-errors'
-import type { AcpMaterialChange, MaterialUpdatedEvent, ProjectSnapshot, SpecNode, ToastEvent } from '../shared/types'
 
 export const MAX_TEXT_BYTES = 5 * 1024 * 1024
 
@@ -513,7 +512,7 @@ export interface CreateTaskInput {
   /** 创建合同（PF-04）：随任务落盘的 prd.md 草稿；目录内已有 prd.md 时不覆盖 */
   prdContent?: string
   /** Exact personal requirement handoff identity; never task activation. */
-  conversationRequirement?: import('../shared/conversation-requirements').RequirementTaskOrigin
+  conversationRequirement?: import('@shared/conversation-requirements').RequirementTaskOrigin
 }
 
 export interface CreateTaskResult {

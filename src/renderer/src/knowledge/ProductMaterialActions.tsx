@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { CheckCircle2, FileText, Loader2, Send, ShieldAlert } from 'lucide-react'
-import { Button, Checkbox, LabeledDisclosure } from '../my/ui'
-import { Select } from '../components/Select'
-import { useApp } from '../store'
-import { api } from '../api'
-import { useInteractionGuard } from '../utils/interaction-scope'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Select } from '@/components/Select'
+import { projectRootKey } from '@/my/navigation'
+import { Button, Checkbox, LabeledDisclosure } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionGuard } from '@/utils/interaction-scope'
+import type { KnowledgeArtifact, KnowledgeCollection, KnowledgePublication, KnowledgeSource } from '@shared/knowledge-access'
 import { knowledgeBridge, knowledgeError, knowledgeUnavailableFor, onKnowledgeScope, requireKnowledge, useKnowledgeOwner } from './bridge'
-import { projectRootKey } from '../my/navigation'
-import type { KnowledgeArtifact, KnowledgeCollection, KnowledgePublication, KnowledgeSource } from '../../../shared/knowledge-access'
 
 function PublicationPreview({ item, onConfirm, disabled, readOnly = false }: { item: KnowledgePublication; onConfirm: () => void; disabled: boolean; readOnly?: boolean }): JSX.Element {
   return <section className="space-y-2 rounded-my-base border border-my-line-warning bg-my-warning-subtle p-3"><div className="flex items-center gap-2"><ShieldAlert size={14} className="text-my-warning-text" /><strong className="text-my-sm">发布预览</strong><span className="ml-auto text-my-2xs text-my-warning-text">{item.state}</span></div><p className="break-all text-my-xs text-my-tertiary">目标：{item.collectionName} · {item.collectionId} · {item.scope.instanceId || '实例未知'}</p><p className="text-my-sm font-medium">标题：{item.title}</p><pre className="my-scrollbar max-h-48 overflow-auto whitespace-pre-wrap rounded-my-base border border-my-line bg-my-layer-1 p-3 font-mono text-my-xs leading-5">{item.body}</pre><p className="text-my-2xs leading-relaxed text-my-warning-text">只会发送上述预览标题及正文；内容、目标或版本改变后必须重新预览。超时/无回执保持不确定，不会自动重发。</p>{!readOnly && item.state === 'previewed' && <Button size="sm" variant="primary" disabled={disabled} onClick={onConfirm}><Send size={12} />明确发布</Button>}{item.state === 'published' && <p role="status" className="flex items-center gap-1 text-my-xs text-my-success-text"><CheckCircle2 size={13} />已确认远端文档：{item.remoteDocumentId || '未提供'}；索引状态：尚未确认</p>}{item.state === 'uncertain' && <p role="alert" className="text-my-xs text-my-warning-text">远端结果不确定，请先在 WeKnora 侧核验；不要为了重试而另建预览。</p>}<p className="text-my-xs text-my-secondary">{item.detail}</p></section>

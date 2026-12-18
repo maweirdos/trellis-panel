@@ -1,6 +1,6 @@
 import type { ComponentType } from 'react'
-import type { IntegrationDirectoryEntry, IntegrationDirectoryId } from '../../../../../shared/integration-directory'
-import type { IntegrationBinding, IntegrationConnection, ProviderManifest } from '../../../../../shared/integrations'
+import type { IntegrationDirectoryEntry, IntegrationDirectoryId } from '@shared/integration-directory'
+import type { IntegrationBinding, IntegrationConnection, ProviderManifest } from '@shared/integrations'
 
 /** Explicit captured UI context. Provider code must still use native revision/owner checks. */
 export interface ProviderWorkspaceProps {

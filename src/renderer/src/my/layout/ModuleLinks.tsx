@@ -1,8 +1,8 @@
-import type { JSX } from 'react'
 import { Bot, BookOpen, FileText, Hash, MessageSquare, MessagesSquare, PanelsTopLeft, Sparkles } from 'lucide-react'
-import { useApp, type Page } from '../../store'
-import { useMy } from '../store'
-import type { AgentView, KnowledgeView } from '../navigation'
+import type { JSX } from 'react'
+import type { AgentView, KnowledgeView } from '@/my/navigation'
+import { useMy } from '@/my/store'
+import { useApp, type Page } from '@/store'
 
 export const contextButtonClass = (selected: boolean): string => `my-context-button my-nav-item flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm transition-colors ${selected ? 'is-selected font-medium text-my-primary' : 'text-my-secondary'}`
 

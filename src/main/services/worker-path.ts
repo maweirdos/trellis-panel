@@ -1,4 +1,4 @@
-import { dirname, join, sep } from 'path'
+import { dirname, join, sep } from 'node:path'
 
 /**
  * 主进程邻位 worker 产物定位（G1-B 打包验证修复）。

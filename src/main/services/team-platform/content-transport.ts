@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { teamContentPinSchema } from '../../../shared/team-content-transport'
-import { teamIdSchema } from '../../../shared/team-platform'
+import { teamContentPinSchema } from '@shared/team-content-transport'
+import { teamIdSchema } from '@shared/team-platform'
 
 export const nativeContentPinSchema = teamContentPinSchema.extend({
   connectionId: teamIdSchema, pairingId: teamIdSchema, deviceId: teamIdSchema,

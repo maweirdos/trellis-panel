@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { DesignConversationSummary, DesignDocument, DesignSummary, DesignResult } from '@shared/design-workspace'
+import type { TranscriptOwner } from '@/acp/conversation-transcript'
+import { conversationError, conversationValue } from '@/conversations/client'
+import type { WorkspaceEntry } from '@/conversations/workspace'
+import { projectRootKey } from '@/my/navigation'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import { DESIGN_PLACEHOLDER_DOCUMENT_ID, readDesignGenerationOutput } from '@shared/design-generation'
-import { projectRootKey } from '../my/navigation'
-import { conversationError, conversationValue } from '../conversations/client'
-import type { TranscriptOwner } from '../acp/conversation-transcript'
-import type { WorkspaceEntry } from '../conversations/workspace'
-import { useInteractionActive } from '../utils/interaction-scope'
+import type { DesignConversationSummary, DesignDocument, DesignSummary, DesignResult } from '@shared/design-workspace'
 import { designClient, notifyDesignChanged, requireDesignClient } from './client'
 
 interface DesignLibraryCache {

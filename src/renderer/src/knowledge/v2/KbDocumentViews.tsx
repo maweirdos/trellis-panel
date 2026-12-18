@@ -1,4 +1,3 @@
-import type { JSX, MouseEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { clsx } from 'clsx'
 import {
   BookOpen,
@@ -13,6 +12,10 @@ import {
   Trash2,
   Upload
 } from 'lucide-react'
+import type { JSX, MouseEvent, PointerEvent as ReactPointerEvent } from 'react'
+import { ActionMenu, type ActionMenuEntry } from '@/crux/ActionMenu'
+import { Button, Checkbox, EmptyState, SignalMeter, Tooltip } from '@/my/ui'
+import { fmtBytes, relTime } from '@/utils/format'
 import {
   kbFormatLabel,
   kbStatusLabel,
@@ -21,9 +24,7 @@ import {
   type KbScope,
   type KbSearchHit
 } from '@shared/kb-v2'
-import { Button, Checkbox, EmptyState, SignalMeter, Tooltip } from '../../my/ui'
-import { ActionMenu, type ActionMenuEntry } from '../../crux/ActionMenu'
-import { fmtBytes, relTime } from '../../utils/format'
+import type { KbDropState } from './KbDragOverlay'
 import {
   collectionIcon,
   formatDocIcon,
@@ -34,7 +35,6 @@ import {
   scoreToPercent,
   scoreToSignalLevel
 } from './kb-v2-helpers'
-import type { KbDropState } from './KbDragOverlay'
 import type { KbViewMode } from './kb-v2-store'
 
 export interface KbDocumentViewsProps {

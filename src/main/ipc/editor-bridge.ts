@@ -1,8 +1,8 @@
-import { editorBridgeChannel, editorBridgeRequestSchema, type EditorBridgeReply } from '../../shared/editor-bridge'
-import { taskInputCanonical } from '../../shared/team-canonical'
-import { getMainWindow } from '../state'
-import { IdempotencyCache } from '../services/access/idempotency'
-import { accessServer } from '../services/access/server'
+import { IdempotencyCache } from '@main/services/access/idempotency'
+import { accessServer } from '@main/services/access/server'
+import { getMainWindow } from '@main/state'
+import { editorBridgeChannel, editorBridgeRequestSchema, type EditorBridgeReply } from '@shared/editor-bridge'
+import { taskInputCanonical } from '@shared/team-canonical'
 import { handle } from './registry'
 
 export function registerEditorBridgeIpc(): void {
@@ -21,7 +21,7 @@ export function registerEditorBridgeIpc(): void {
       return original?.intent === intent ? original.reply : { ok: false, error: '原操作已绑定其他接入配置。' }
     }
     try {
-      const { editorInstallations } = await import('../services/access/editor-installation')
+      const { editorInstallations } = await import('@main/services/access/editor-installation')
       const reply: EditorBridgeReply = { ok: true, value: await editorInstallations.handle(request, accessServer.status().running) }
       if (key) receipts.put(key, { intent, reply })
       return reply

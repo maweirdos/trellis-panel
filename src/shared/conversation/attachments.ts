@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { conversationKnowledgeAttachmentSchema, conversationKnowledgeReferenceSchema } from './knowledge-reference'
 import {
   getProviderAttachmentLimitError,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -7,6 +6,7 @@ import {
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
 } from './attachment-limits'
 import type { ChatAttachment } from './chatAttachment'
+import { conversationKnowledgeAttachmentSchema, conversationKnowledgeReferenceSchema } from './knowledge-reference'
 
 export const CONVERSATION_ATTACHMENT_CONTENT_MAX_BYTES = 128 * 1024 * 1024
 export const ConversationAttachmentIdSchema = z.string().regex(/^[a-z0-9_-]{1,128}$/i)

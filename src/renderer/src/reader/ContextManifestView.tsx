@@ -1,7 +1,7 @@
-import type { JSX } from 'react'
-import { FolderOpen, FileText, FileQuestion, FileX2 } from 'lucide-react'
 import { clsx } from 'clsx'
-import type { ContextManifestParsed, ManifestEntry, ManifestReadability } from '../../../shared/documents'
+import { FolderOpen, FileText, FileQuestion, FileX2 } from 'lucide-react'
+import type { JSX } from 'react'
+import type { ContextManifestParsed, ManifestEntry, ManifestReadability } from '@shared/documents'
 
 /**
  * ContextManifestView（S0 G2，design §6.1/PRD FR1）：上下文清单条目视图——

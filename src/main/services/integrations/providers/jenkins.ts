@@ -1,6 +1,6 @@
-import { externalHttpUrl } from '../../../../shared/external-url'
-import { integrationFetch, recordOf } from '../transport'
-import { IntegrationError, type ResolvedConnection } from '../types'
+import { integrationFetch, recordOf } from '@main/services/integrations/transport'
+import { IntegrationError, type ResolvedConnection } from '@main/services/integrations/types'
+import { externalHttpUrl } from '@shared/external-url'
 
 export function validateJenkinsConnection(connection: ResolvedConnection) {
   const { user, baseUrl } = connection.public.config

@@ -1,5 +1,5 @@
-import type { CSSProperties } from 'react'
 import { Activity, Bot, Boxes, CalendarRange, Circle, CircleAlert, CircleCheck, CircleDashed, CircleDot, CircleX, ClipboardCheck, FileText, Filter, Inbox, KanbanSquare, Layers, Link2, ListTodo, MessageSquare, Sparkles, Users, Users2, Workflow, Wrench, type LucideIcon } from 'lucide-react'
+import type { CSSProperties } from 'react'
 import { COLLABORATION_GLYPHS, type CollaborationIconName } from '@shared/collaboration-icons'
 
 export type FlowIconName = CollaborationIconName

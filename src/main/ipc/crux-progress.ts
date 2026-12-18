@@ -1,8 +1,8 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail } from '../../shared/ipc-errors'
-import { CruxTaskProgressService } from '../services/crux/task-progress'
-import { handle } from './registry'
 import type { BrowserWindow } from 'electron'
+import { CruxTaskProgressService } from '@main/services/crux/task-progress'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
+import { handle } from './registry'
 
 /** Only the native application's top-level document gets the task-bound capability. */
 export function registerCruxProgressIpc(getMain: () => BrowserWindow | null): CruxTaskProgressService {

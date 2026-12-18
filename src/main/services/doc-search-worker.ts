@@ -1,5 +1,5 @@
 import { parentPort } from 'node:worker_threads'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
 import { clearDocSearchCache, searchDocs } from './doc-search'
 import type { DocSearchRequest } from './doc-search-service'
 

@@ -1,7 +1,7 @@
-import { useMemo, type JSX } from 'react'
 import { BookmarkPlus, Eye, Sparkles, X } from 'lucide-react'
-import { detectPersonalAssistantIntent, type PersonalAssistantIntent } from '../../../shared/bot-intent'
-import { Button } from '../my/ui'
+import { useMemo, type JSX } from 'react'
+import { Button } from '@/my/ui'
+import { detectPersonalAssistantIntent, type PersonalAssistantIntent } from '@shared/bot-intent'
 
 interface AssistantIntentHintProps {
   readonly draftText: string

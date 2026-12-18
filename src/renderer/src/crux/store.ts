@@ -3,10 +3,8 @@
  * 所有写操作走 run()：调 api.crux.* → 成功回填快照，失败 toast。
  */
 import { create } from 'zustand'
-import { api, hasIpc } from '../api'
-import { useApp } from '../store'
-import type { CruxWorkspaceContext } from '@shared/crux-remote'
-import type { TaskListLocation, WorkReturnContext } from './development/types'
+import { api, hasIpc } from '@/api'
+import { useApp } from '@/store'
 import type {
   CruxID,
   CruxInboxItem,
@@ -18,6 +16,8 @@ import type {
   CruxTaskStatus,
   CruxViewFilter
 } from '@shared/crux'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import type { TaskListLocation, WorkReturnContext } from './development/types'
 
 export type CruxModule =
   | 'overview' | 'tasks' | 'board' | 'inbox' | 'triage' | 'creations' | 'chat' | 'git'

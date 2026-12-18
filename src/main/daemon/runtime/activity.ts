@@ -1,5 +1,5 @@
-import type { DaemonActivity } from '../../../shared/daemon/lifecycle'
-import type { OwnedAcpSessionFacts } from '../../services/acp'
+import type { OwnedAcpSessionFacts } from '@main/services/acp'
+import type { DaemonActivity } from '@shared/daemon/lifecycle'
 
 /** Only current native facts establish idleness. Historical connection existence
  * and non-session integration jobs are not interruption consent. */

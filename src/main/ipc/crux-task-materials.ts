@@ -1,7 +1,7 @@
-import { profileRoot } from '../platform/storage-paths'
 import { app } from 'electron'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { createCruxTaskMaterialsService } from '../services/crux/task-materials'
+import { profileRoot } from '@main/platform/storage-paths'
+import { createCruxTaskMaterialsService } from '@main/services/crux/task-materials'
+import { ipcInvoke } from '@shared/ipc-channels'
 import { handle } from './registry'
 
 export function registerCruxTaskMaterialsIpc(): void {

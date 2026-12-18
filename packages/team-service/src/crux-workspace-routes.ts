@@ -1,19 +1,19 @@
-import { setTimeout as delay } from 'node:timers/promises'
 import { performance } from 'node:perf_hooks'
+import { setTimeout as delay } from 'node:timers/promises'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { teamIdSchema } from '../../../src/shared/team-platform'
-import { cruxRemoteSnapshotSchema } from '../../../src/shared/crux-remote'
+import { cruxRemoteSnapshotSchema } from '@shared/crux-remote'
 import {
   cruxChangePageSchema, cruxChangeQuerySchema, cruxConnectionHeadSchema, taskReadDevice, taskReadDeviceHeader,
   taskReadScope, taskReadScopeHeader, taskReadVerifiedHeader, taskScopeVerifiedHeader
-} from '../../../src/shared/crux-task-sync'
-import type { TeamTaskCodeResourceDto } from '../../../src/shared/team-code-resources'
-import { teamTaskDevelopmentContextSchema } from '../../../src/shared/team-task-development'
-import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
+} from '@shared/crux-task-sync'
+import type { TeamTaskCodeResourceDto } from '@shared/team-code-resources'
+import { teamIdSchema } from '@shared/team-platform'
+import { teamTaskDevelopmentContextSchema } from '@shared/team-task-development'
+import { teamTaskProgressResourceIdSchema } from '@shared/team-task-progress'
 import type { TeamAuthentication } from './auth'
-import type { TeamStore } from './store-client'
 import { TeamServiceError } from './errors'
+import type { TeamStore } from './store-client'
 
 const MAX_WAIT_MS = 10_000
 const RECHECK_INTERVAL_MS = 150

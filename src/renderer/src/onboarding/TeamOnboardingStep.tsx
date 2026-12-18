@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ForwardedRef, type JSX, type KeyboardEvent } from 'react'
 import {
   AlertCircle,
   Building2,
@@ -15,6 +14,15 @@ import {
   Plus,
   Users
 } from 'lucide-react'
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ForwardedRef, type JSX, type KeyboardEvent } from 'react'
+import { api, hasIpc } from '@/api'
+import { renderTemplateIcon } from '@/crux/account/SpaceSetupWizard'
+import {
+  desktopAccountAdapter,
+  type DesktopAccountAdapter
+} from '@/crux/account/desktop-account-adapter'
+import { useCrux } from '@/crux/store'
+import { Button, DisclosureGrid } from '@/my/ui'
 import type { CruxSpace, CruxSpaceTemplate } from '@shared/crux'
 import {
   DEFAULT_SPACE_MODULES,
@@ -36,14 +44,6 @@ import {
   type DesktopScopeInvitation,
   type DesktopWorkspaceChoice
 } from '@workspace/collaboration/account/model'
-import { api, hasIpc } from '../api'
-import { Button, DisclosureGrid } from '../my/ui'
-import { useCrux } from '../crux/store'
-import {
-  desktopAccountAdapter,
-  type DesktopAccountAdapter
-} from '../crux/account/desktop-account-adapter'
-import { renderTemplateIcon } from '../crux/account/SpaceSetupWizard'
 import {
   extractInvitationOrigin,
   formatOriginHost,

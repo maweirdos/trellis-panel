@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import type { WorkcopyLease } from '../../../shared/workcopy-use'
-import { acquireWorkcopyUse, assertWorkcopyUse, releaseWorkcopyUse } from '../workcopy-use/client'
-import { resolveWorkcopy } from '../workcopy-use/identity'
+import { acquireWorkcopyUse, assertWorkcopyUse, releaseWorkcopyUse } from '@main/services/workcopy-use/client'
+import { resolveWorkcopy } from '@main/services/workcopy-use/identity'
+import type { WorkcopyLease } from '@shared/workcopy-use'
 
 /** A parent tree-change lease also fences all nested consumers and writers. */
 export async function withTreeChanges<T>(

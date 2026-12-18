@@ -1,4 +1,3 @@
-import type { JSX } from 'react'
 import { clsx } from 'clsx'
 import {
   BookOpen,
@@ -13,6 +12,7 @@ import {
   Trash2,
   X
 } from 'lucide-react'
+import type { JSX } from 'react'
 import type { KbCollection, KbWorkspaceStats } from '@shared/kb-v2'
 import { Button, Dropdown, DropdownItem, Tooltip } from '@workspace/controls/ui'
 import type { TwKbDropState } from './KbDragOverlay'

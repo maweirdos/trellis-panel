@@ -1,12 +1,12 @@
-import { promises as fs } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { legacyFlowSchema, workflowDefinitionSchema, canonicalWorkflowJson, executorBindingSchema, capabilityFactSchema, type WorkflowDefinition } from '../../../shared/workflow'
-import { resolveAuthorizedDocumentPath } from '../documents/paths'
-import { WorkflowApplicationError, type ApplicationNodePolicy, type ResolvedApplicationDefinition, type VerifiedApplicationExecutor } from './types'
+import { promises as fs } from 'node:fs'
 import { z } from 'zod'
-import { portableWorkflowDefinitionSchema, type PortableWorkflowDefinition } from '../../../shared/workflow/portable-definition'
-import { executionInputViewSchema, executionInputDigestText, type ExecutionInputSource } from '../../../shared/team-execution-input'
-import { taskInputCanonical } from '../../../shared/team-canonical'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { executionInputViewSchema, executionInputDigestText, type ExecutionInputSource } from '@shared/team-execution-input'
+import { legacyFlowSchema, workflowDefinitionSchema, canonicalWorkflowJson, executorBindingSchema, capabilityFactSchema, type WorkflowDefinition } from '@shared/workflow'
+import { portableWorkflowDefinitionSchema, type PortableWorkflowDefinition } from '@shared/workflow/portable-definition'
+import { WorkflowApplicationError, type ApplicationNodePolicy, type ResolvedApplicationDefinition, type VerifiedApplicationExecutor } from './types'
 
 export interface PortableDefinitionSource {
   read(): Promise<PortableWorkflowDefinition>

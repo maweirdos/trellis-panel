@@ -1,10 +1,10 @@
-import type { Worker } from 'node:worker_threads'
 import { resolve } from 'node:path'
-import { creationCommandReplySchema, type CreationCommandReply } from '../../../shared/creations'
-import { whiteboardV2ListInputSchema, whiteboardV2ListSchema, whiteboardV2ViewInputSchema, whiteboardV2ViewSchema, type WhiteboardV2Command, type WhiteboardV2List, type WhiteboardV2View } from '../../../shared/creation-whiteboard-v2'
+import type { Worker } from 'node:worker_threads'
 import type { z } from 'zod'
-import { createBoundedWorker } from '../worker-limits'
-import { neighborWorkerFile } from '../worker-path'
+import { createBoundedWorker } from '@main/services/worker-limits'
+import { neighborWorkerFile } from '@main/services/worker-path'
+import { whiteboardV2ListInputSchema, whiteboardV2ListSchema, whiteboardV2ViewInputSchema, whiteboardV2ViewSchema, type WhiteboardV2Command, type WhiteboardV2List, type WhiteboardV2View } from '@shared/creation-whiteboard-v2'
+import { creationCommandReplySchema, type CreationCommandReply } from '@shared/creations'
 import type { PendingWhiteboardV2 } from './whiteboard-v2-store'
 import { WHITEBOARD_WORKER_MAX_MESSAGE_BYTES, WHITEBOARD_WORKER_MAX_PENDING_BYTES, WHITEBOARD_WORKER_MAX_PENDING_COUNT,
   isWhiteboardWrite, whiteboardWorkerOperationSchema, whiteboardWorkerPendingSchema, whiteboardWorkerResponseSchema, whiteboardWriteId,

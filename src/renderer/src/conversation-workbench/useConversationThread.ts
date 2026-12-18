@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { api } from '@/api'
+import { registerChatColdParkBlocker, registerHiddenCacheCleaner } from '@/utils/memory-hygiene'
 import type {
   ConversationRuntimeRequest,
   ConversationThreadCommand,
   ConversationThreadCommandState,
   ConversationThreadHistoryPage,
   ConversationThreadSnapshot,
-} from '../../../shared/conversation/command-runtime'
-import { CONVERSATION_READ_PAGE_LIMIT } from '../../../shared/conversation/desktop'
-import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conversation/providerPolicy'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
-import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
-import { api } from '../api'
-import { registerChatColdParkBlocker, registerHiddenCacheCleaner } from '../utils/memory-hygiene'
+} from '@shared/conversation/command-runtime'
+import { CONVERSATION_READ_PAGE_LIMIT } from '@shared/conversation/desktop'
+import type { ProviderInteractionMode, RuntimeMode } from '@shared/conversation/providerPolicy'
+import type { ConversationTaskLocator } from '@shared/conversation/task-scope'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import { conversationError } from './conversation-error'
 import { ThreadProjectionCache } from './threadProjectionCache'
 import {

@@ -1,28 +1,30 @@
+import { useCollaborationPlatform, type RuntimeLaunchConfig } from '@/crux/collaboration-platform-store'
+import { useLocalExecutionSlot, type LocalExecutionSlot } from '@/crux/local-execution-slot'
+import { useCrux } from '@/crux/store'
 import type { CruxAgent, CruxCrew, CruxSnapshot, CruxTask } from '@shared/crux'
-import type {
-  TaskExecutionEngineChoice,
-  TaskExecutionEngineOption,
-  TaskExecutionExecutor,
-  TaskExecutionIntent,
-  TaskExecutionIsolation,
-  TaskExecutionLaunchRequest,
-  TaskExecutionModelOptionSelection,
-  TaskExecutionRepoInspection,
-  TaskExecutionResult,
-  TaskExecutionRuntimeMode,
-  TaskExecutionSession,
-} from '@shared/task-execution-session'
 import {
-  isActiveTaskExecutionStatus, isExternalPanelTask, panelSelectionError, PANEL_READONLY_UNAVAILABLE,
-  PANEL_TEAM_UNAVAILABLE, sameTaskExternalRef,
+  type TaskExecutionEngineChoice,
+  type TaskExecutionEngineOption,
+  type TaskExecutionExecutor,
+  type TaskExecutionIntent,
+  type TaskExecutionIsolation,
+  type TaskExecutionLaunchRequest,
+  type TaskExecutionModelOptionSelection,
+  type TaskExecutionRepoInspection,
+  type TaskExecutionResult,
+  type TaskExecutionRuntimeMode,
+  type TaskExecutionSession,
+  isActiveTaskExecutionStatus,
+  isExternalPanelTask,
+  panelSelectionError,
+  PANEL_READONLY_UNAVAILABLE,
+  PANEL_TEAM_UNAVAILABLE,
+  sameTaskExternalRef,
 } from '@shared/task-execution-session'
-import { useCollaborationPlatform, type RuntimeLaunchConfig } from '../collaboration-platform-store'
-import { useLocalExecutionSlot, type LocalExecutionSlot } from '../local-execution-slot'
-import { useCrux } from '../store'
-import { useTaskExecutions } from './useTaskExecutions'
-import { planLaunchBranches, type BranchPlan } from './launch-branches'
 import { projectRepoMemoryKey, resolveAgentBoundRepo } from '@workspace/collaboration/execution/agent-config'
 import { cruxTaskToLaunchSubject, type TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
+import { planLaunchBranches, type BranchPlan } from './launch-branches'
+import { useTaskExecutions } from './useTaskExecutions'
 
 export type ExecutorChoice =
   | { key: string; kind: 'defined_agent'; agent: CruxAgent }

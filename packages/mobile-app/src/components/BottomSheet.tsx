@@ -1,9 +1,9 @@
+import { X } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { X } from 'lucide-react'
+import { haptics } from '@mobile/native/bridge'
 import { MOTION_EXIT_MS, usePresence } from '@workspace/controls/presence'
 import { useEscLayer } from '@workspace/controls/use-esc-layer'
-import { haptics } from '../native/bridge'
 
 export interface BottomSheetProps {
   readonly open: boolean

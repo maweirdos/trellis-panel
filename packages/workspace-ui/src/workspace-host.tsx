@@ -1,7 +1,7 @@
 import { createContext, useContext, type ComponentType, type ReactNode } from 'react'
-import type { OpenArtifactFrameProps } from './frame-types'
-import { EmptyState } from './controls/ui'
 import { LazyStage } from './controls/PageLoading'
+import { EmptyState } from './controls/ui'
+import type { OpenArtifactFrameProps } from './frame-types'
 
 export interface EmbeddedCruxChatConfig {
   onClose: () => void

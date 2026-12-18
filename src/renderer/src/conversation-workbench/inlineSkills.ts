@@ -1,4 +1,4 @@
-import type { ConversationDriverSkill } from '../../../shared/conversation/driverCatalog'
+import type { ConversationDriverSkill } from '@shared/conversation/driverCatalog'
 
 export function formatProviderSkillDisplayName(skill: ConversationDriverSkill): string {
   return skill.displayName?.trim() || skill.name

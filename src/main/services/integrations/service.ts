@@ -1,26 +1,43 @@
 import { randomUUID } from 'node:crypto'
-import { resolve } from 'node:path'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
-import type { BindingRequest, Capability, ConnectionRequest, DeliveryReceipt, IntegrationBinding, IntegrationConnection, IntegrationSnapshot, JiraContext, NotificationPreview, SaveBindingInput, SaveConnectionInput } from '../../../shared/integrations'
-import { classifyJiraOAuthRedirectUri, JIRA_OAUTH_REDIRECT_URI, connectionAuthentication, connectionFields, externalObjectSchema, providerIdSchema } from '../../../shared/integrations'
-import type { ExternalLink, ExternalObject } from '../../../shared/integrations'
-import { parseJenkinsBinding } from '../../../shared/jenkins-delivery'
-import { integrationWorkspaceRoot, integrationWorkspaceSnapshot } from './workspace-host'
-import type { NotificationFormatter } from './notification-format'
-import { getSettings, setSettings } from '../store'
-import { clearGitlabTokenCache, clearGitlabStatusCache } from '../gitlab'
-import { jiraInstanceIdFor } from '../jira-instance'
-import { LocalControlStore, localRuntimeDirOf, workspaceIdForRoot } from '../local-task'
-import { taskRefFor, toRepoRelativeDir } from '../task-identity'
-import { integrationRegistry } from './providers'
+import { resolve, join } from 'node:path'
+import { clearGitlabTokenCache, clearGitlabStatusCache } from '@main/services/gitlab'
+import { jiraInstanceIdFor } from '@main/services/jira-instance'
+import { LocalControlStore, localRuntimeDirOf, workspaceIdForRoot } from '@main/services/local-task'
+import { getSettings, setSettings } from '@main/services/store'
+import { taskRefFor, toRepoRelativeDir } from '@main/services/task-identity'
+import {
+  type BindingRequest,
+  type Capability,
+  type ConnectionRequest,
+  type DeliveryReceipt,
+  type IntegrationBinding,
+  type IntegrationConnection,
+  type IntegrationSnapshot,
+  type JiraContext,
+  type NotificationPreview,
+  type SaveBindingInput,
+  type SaveConnectionInput,
+  classifyJiraOAuthRedirectUri,
+  JIRA_OAUTH_REDIRECT_URI,
+  connectionAuthentication,
+  connectionFields,
+  externalObjectSchema,
+  providerIdSchema,
+  type ExternalLink,
+  type ExternalObject,
+} from '@shared/integrations'
+import { parseJenkinsBinding } from '@shared/jenkins-delivery'
+import type { JiraOAuthRelay } from '@shared/jira-auth'
 import { protectSecret, revealSecret } from './credentials'
 import { jiraConfig, legacyConnections, resolveLegacy } from './legacy'
-import { readIntegrationState, updateIntegrationState, type StoredConnection } from './repository'
-import { IntegrationError, teamGitlabBindingSchema, type TeamGitlabBinding, type AuthorizationPort, type IntegrationProvider, type KnowledgePort, type ResolvedConnection } from './types'
-import { remoteUrl } from './transport'
-import type { JiraOAuthRelay } from '../../../shared/jira-auth'
+import type { NotificationFormatter } from './notification-format'
+import { integrationRegistry } from './providers'
 import { authorizeGitlabForIdentity } from './providers/gitlab-authorization'
+import { readIntegrationState, updateIntegrationState, type StoredConnection } from './repository'
+import { remoteUrl } from './transport'
+import { IntegrationError, teamGitlabBindingSchema, type TeamGitlabBinding, type AuthorizationPort, type IntegrationProvider, type KnowledgePort, type ResolvedConnection } from './types'
+import { integrationWorkspaceRoot, integrationWorkspaceSnapshot } from './workspace-host'
 
 export function canonicalRoot(root: string): string { const normalized = resolve(root); return process.platform === 'win32' ? normalized.toLowerCase() : normalized }
 export function requireProject(expectedRoot: string): string {

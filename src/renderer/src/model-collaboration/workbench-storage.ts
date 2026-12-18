@@ -1,7 +1,7 @@
+import { normalizeFeedbackDiagnostic } from '@/my/FeedbackNotice'
 import { BoundedMap } from '@shared/collections/bounded-map'
 import type { CollaborationPlan, CollaborationStep, CollaborationTarget } from '@shared/model-collaboration'
 import { flowIssue, stepFlowSchema } from '@shared/workflow/dynamic'
-import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
 
 export interface WorkbenchDraft {
   cwd: string

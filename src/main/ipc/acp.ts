@@ -1,8 +1,7 @@
-import { profileRoot } from '../platform/storage-paths'
-import { ipcInvoke } from '../../shared/ipc-channels'
 import { app } from 'electron'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import { getMainWindow, getProjectRoot } from '../state'
+import { profileRoot } from '@main/platform/storage-paths'
+import { deleteLocalProvider, listLocalProviders, saveLocalProvider } from '@main/services/acp/local-providers'
+import { listAcpRegistryCatalog, searchAcpRegistryCatalog, providerCapabilityMatrix } from '@main/services/acp/provider-registry'
 import {
   deleteAcpProfile,
   getAcpRuntimeSetupStatus,
@@ -13,10 +12,11 @@ import {
   saveAcpProfile,
   setupAcpRuntime,
   testAcpRuntimeConnection
-} from '../services/daemon-client/acp'
+} from '@main/services/daemon-client/acp'
+import { getMainWindow, getProjectRoot } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
 import { handle } from './registry'
-import { listAcpRegistryCatalog, searchAcpRegistryCatalog, providerCapabilityMatrix } from '../services/acp/provider-registry'
-import { deleteLocalProvider, listLocalProviders, saveLocalProvider } from '../services/acp/local-providers'
 
 export function registerAcpIpc(): void {
   const trustedProviderSender = (event: Electron.IpcMainInvokeEvent): boolean => !event.sender.isDestroyed()

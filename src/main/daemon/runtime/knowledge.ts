@@ -1,10 +1,10 @@
-import { knowledgeRuntimeInputs, knowledgeRuntimeBody } from '../../../shared/daemon-runtime-knowledge'
-import { knowledgeAccess } from '../../services/knowledge-access/service'
-import { withKnowledgeOwner } from '../../services/knowledge-access/workspace-host'
-import { canonicalDirectory } from '../../platform/path-utils'
-import { DaemonError } from '../../platform/errors'
-import type { KnowledgeOwner } from '../../services/knowledge-access/types'
-import type { OwnedAcpSessionFacts } from '../../services/acp'
+import { DaemonError } from '@main/platform/errors'
+import { canonicalDirectory } from '@main/platform/path-utils'
+import type { OwnedAcpSessionFacts } from '@main/services/acp'
+import { knowledgeAccess } from '@main/services/knowledge-access/service'
+import type { KnowledgeOwner } from '@main/services/knowledge-access/types'
+import { withKnowledgeOwner } from '@main/services/knowledge-access/workspace-host'
+import { knowledgeRuntimeInputs, knowledgeRuntimeBody } from '@shared/daemon-runtime-knowledge'
 
 /** GUI and MCP share the same knowledge service, scopes and publication in-flight authority. */
 export function createRuntimeKnowledge(

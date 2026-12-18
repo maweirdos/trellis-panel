@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import {
   AlertTriangle,
@@ -23,6 +22,21 @@ import {
   Wrench,
   X
 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { MarkdownView } from '@/components/MarkdownView'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import {
+  TaskLaunchAction,
+  externalWorkToLaunchSubject,
+  useTaskExecutions,
+} from '@/crux/execution'
+import { useCrux } from '@/crux/store'
+import { PriorityIcon } from '@/my/icons'
+import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
+import { Button, Checkbox, CopyMorphIcon, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
+import type { CruxStatusCategory } from '@shared/crux'
 import {
   hasExternalWorkApi,
   type ExternalCodeActivity,
@@ -36,33 +50,7 @@ import {
   type ExternalWorkStatusCategory
 } from '@shared/external-work'
 import { PANEL_READONLY_UNAVAILABLE, sameTaskExternalRef, type TaskExecutionSession } from '@shared/task-execution-session'
-import type { CruxStatusCategory } from '@shared/crux'
-import { api, hasIpc } from '../api'
-import { MarkdownView } from '../components/MarkdownView'
-import { useApp } from '../store'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
-import {
-  TaskLaunchAction,
-  externalWorkToLaunchSubject,
-  useTaskExecutions,
-} from '../crux/execution'
-import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
-import { useCrux } from '../crux/store'
-import { PriorityIcon } from '../my/icons'
-import { IntegrationProductIcon } from '../my/pages/integrations/IntegrationProductIcon'
-import { Button, Checkbox, CopyMorphIcon, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip } from '../my/ui'
-import {
-  matchSpacesForExternalItem,
-  promoteExternalItemToSpace,
-  resolveEffectiveAutoPromote,
-  resolveEffectiveJiraMilestones
-} from './jira-space-routing'
-import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
-import {
-  getCachedExternalAttachment,
-  invalidateCachedExternalAttachment,
-  loadExternalAttachment
-} from './attachment-cache'
 import {
   ExternalDeliveryPanel,
   ExternalDocPreview,
@@ -70,7 +58,19 @@ import {
 } from './ExternalCompanionPanels'
 import { ExternalImageLightbox } from './ExternalImageViewer'
 import { ExternalLinkSummaryCard } from './ExternalLinkCard'
+import {
+  getCachedExternalAttachment,
+  invalidateCachedExternalAttachment,
+  loadExternalAttachment
+} from './attachment-cache'
 import { formatAttachmentSize, formatDateTime } from './format'
+import {
+  matchSpacesForExternalItem,
+  promoteExternalItemToSpace,
+  resolveEffectiveAutoPromote,
+  resolveEffectiveJiraMilestones
+} from './jira-space-routing'
+import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
 import type { ExternalWorkFrontendPlugin, ExternalWorkSourceDescriptor } from './types'
 
 function statusDotClass(category: ExternalWorkStatusCategory): string {

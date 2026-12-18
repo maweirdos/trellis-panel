@@ -8,7 +8,7 @@
 import { existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, isAbsolute, join } from 'node:path'
-import type { ProcessOwner } from '../../shared/daemon'
+import type { ProcessOwner } from '@shared/daemon'
 
 /** Windows FILETIME (1601-01-01) 到 .NET DateTime UTC Ticks (0001-01-01) 的精确偏移 */
 const FILETIME_TO_DOTNET_TICKS = 504911232000000000n

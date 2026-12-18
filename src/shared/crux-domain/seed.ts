@@ -20,7 +20,7 @@ import type {
   CruxTaskStatus,
   CruxTaskType,
   CruxView
-} from '../crux'
+} from '@shared/crux'
 
 const T0 = '2026-10-19T09:00:00.000Z'
 const T1 = '2026-10-20T09:00:00.000Z'

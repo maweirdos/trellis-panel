@@ -1,10 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
 import { Check, ChevronRight, FileUp, Link, Loader2, Moon, Play, RefreshCw, Unlink } from 'lucide-react'
-import type { ApplicationTaskPlanResult, ApplicationTaskRuntimeApi, ApplicationTaskPlanRequest, ApplicationTaskPlan } from '@shared/app-task-runtime'
+import { useEffect, useRef, useState } from 'react'
+import { api, hasIpc } from '@/api'
+import { Button, DisclosureGrid, LazyStage } from '@/my/ui'
 import type { ApplicationInstanceTarget, ApplicationRuntimeApi, ApplicationTaskServiceUse } from '@shared/app-runtime'
-import { localTaskPage as localPage } from '@shared/app-task-runtime'
-import { api, hasIpc } from '../api'
-import { Button, DisclosureGrid, LazyStage } from '../my/ui'
+import {
+  type ApplicationTaskPlanResult,
+  type ApplicationTaskRuntimeApi,
+  type ApplicationTaskPlanRequest,
+  type ApplicationTaskPlan,
+  localTaskPage as localPage,
+} from '@shared/app-task-runtime'
 import { ApplicationSnapshotFacts } from './ApplicationRunFacts'
 import { ProcessStatus, ReadinessStatus } from './ApplicationStatus'
 import { MemberReferences, MemberServiceRow, type ServiceAction } from './MemberServiceRow'

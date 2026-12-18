@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import { teamTaskMaterialCommandSchema, teamTaskMaterialReceiptSchema } from '../../../../shared/team-task-materials'
-import { teamDigestSchema, teamCommandIdSchema } from '../../../../shared/team-platform'
-import { cruxMaterialPendingSchema } from '../../../../shared/crux-task-materials'
-import type { CruxWorkspaceContext } from '../../../../shared/crux-remote'
-import type { DesktopTeamConnection } from '../../../../shared/team-desktop'
-import { taskMaterialTransportPinSchema, type TaskMaterialTransportPin, type TaskMaterialsTransport } from '../../team-platform/task-materials-transport'
+import { taskMaterialTransportPinSchema, type TaskMaterialTransportPin, type TaskMaterialsTransport } from '@main/services/team-platform/task-materials-transport'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import { cruxMaterialPendingSchema } from '@shared/crux-task-materials'
+import type { DesktopTeamConnection } from '@shared/team-desktop'
+import { teamDigestSchema, teamCommandIdSchema } from '@shared/team-platform'
+import { teamTaskMaterialCommandSchema, teamTaskMaterialReceiptSchema } from '@shared/team-task-materials'
 
 export const materialCommandFileSchema = z.object({
   version: z.literal(1), pin: taskMaterialTransportPinSchema, generation: z.number().int().nonnegative().safe(),

@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
-import { EnvironmentId, MessageId, ThreadId } from "./baseSchemas.ts";
 import { validCitationFields } from "./assistantCitationFields.ts";
+import { EnvironmentId, MessageId, ThreadId } from "./baseSchemas.ts";
 export * from "./assistantCitationFields.ts";
 
 /** Positions are UTF-16 offsets, not Markdown offsets. */

@@ -1,16 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 import { FolderOpen, Loader2, MessageCircle, Search, Sparkles, SquarePen, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { formatRelativeTime } from '@/acp/conversation-selection'
+import { AgentAvatar } from '@/crux/AgentAvatar'
+import { Modal } from '@/my/ui'
 import {
   displayConversationThreadTitle,
   resolveConversationThreadAgent,
   type ConversationAggregatedThread,
   type ConversationKnownAgent,
-} from '../../../shared/conversation/agent-binding'
-import type { ConversationAggregatedSearchMatch } from '../../../shared/conversation/desktop'
-import { formatRelativeTime } from '../acp/conversation-selection'
-import { AgentAvatar } from '../crux/AgentAvatar'
-import { Modal } from '../my/ui'
+} from '@shared/conversation/agent-binding'
+import type { ConversationAggregatedSearchMatch } from '@shared/conversation/desktop'
 
 type QuickSearchTab = 'all' | 'actions' | 'chats' | 'work' | 'code' | 'agent'
 

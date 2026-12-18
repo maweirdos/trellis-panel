@@ -1,10 +1,10 @@
-import { DatabaseSync } from 'node:sqlite'
-import { join } from 'node:path'
-import { mkdirSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { registerSqliteDatabase } from '@main/services/sqlite-pragmas'
+import { enableIncrementalAutoVacuumIfFresh } from '@main/services/storage/zstd-codec'
 import { CONVERSATION_DDL, CONVERSATION_SCHEMA_VERSION } from './schema'
-import { enableIncrementalAutoVacuumIfFresh } from '../../storage/zstd-codec'
-import { registerSqliteDatabase } from '../../sqlite-pragmas'
 
 export interface ConversationDatabase extends DatabaseSync {}
 

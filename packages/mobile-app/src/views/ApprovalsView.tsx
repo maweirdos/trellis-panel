@@ -1,10 +1,10 @@
-import type { JSX } from 'react'
 import { CheckCircle2, RefreshCw } from 'lucide-react'
+import type { JSX } from 'react'
+import { ApprovalCard, fromInboxApprovalItem } from '@mobile/components/ApprovalCard'
+import { randomUuid } from '@mobile/lib/format'
+import { haptics } from '@mobile/native/bridge'
+import { useMobileStore } from '@mobile/store/mobileStore'
 import { EmptyState } from '@workspace/controls/ui'
-import { ApprovalCard, fromInboxApprovalItem } from '../components/ApprovalCard'
-import { useMobileStore } from '../store/mobileStore'
-import { randomUuid } from '../lib/format'
-import { haptics } from '../native/bridge'
 
 export function ApprovalsView(): JSX.Element {
   const approvals = useMobileStore((s) => s.approvals)

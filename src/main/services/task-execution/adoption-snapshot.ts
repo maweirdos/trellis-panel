@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { ensureNoActiveWorktreeFilters } from '../git-filter-safety'
-import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from '../private-conversations/files'
+import { ensureNoActiveWorktreeFilters } from '@main/services/git-filter-safety'
+import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from '@main/services/private-conversations/files'
 import { adoptionGit as git } from './worktree-manager'
 
 const environment = { GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' }

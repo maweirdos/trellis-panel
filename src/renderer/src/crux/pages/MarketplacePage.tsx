@@ -1,5 +1,4 @@
-import { useShallow } from 'zustand/react/shallow'
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import './marketplace.css'
 import {
   ArrowRight,
   Bot,
@@ -16,16 +15,28 @@ import {
   ShoppingBag,
   Wrench
 } from 'lucide-react'
-import type { CruxAgent, CruxSkill } from '@shared/crux'
-import type { AcpAgentStatus } from '../../../../shared/types'
-import { api } from '../../api'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import {
   ensureRuntimeInventoryLoaded,
   getRuntimeInventorySnapshot,
   subscribeRuntimeInventory
-} from '../../acp/useRuntimeInventoryRefresh'
-import { ToolBrandIcon } from '../../components/ToolBrandIcon'
-import { usePresence } from '../../my/motion'
+} from '@/acp/useRuntimeInventoryRefresh'
+import { api } from '@/api'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { AgentAvatar } from '@/crux/AgentAvatar'
+import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
+import {
+  AGENT_MARKET_TEMPLATES,
+  SKILL_MARKET_PRESETS,
+  useCollaborationPlatform,
+  type AgentMarketTemplate,
+  type SkillMarketPreset
+} from '@/crux/collaboration-platform-store'
+import { matchDetectedRuntime, runtimeKindLabel } from '@/crux/local-execution-slot'
+import { useCrux } from '@/crux/store'
+import { Select } from '@/crux/ui'
+import { usePresence } from '@/my/motion'
 import {
   Button,
   EmptyState,
@@ -34,22 +45,18 @@ import {
   Tabs,
   Tooltip,
   useRetainedValue
-} from '../../my/ui'
-import { useApp } from '../../store'
-import { useCopyFeedback } from '../../utils/use-copy-feedback'
-import { useEscLayer } from '../../utils/use-esc-layer'
-import { AgentAvatar } from '../AgentAvatar'
-import { useAgentChatBridge } from '../agent-chat-bridge'
+} from '@/my/ui'
+import { useApp } from '@/store'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
+import { useEscLayer } from '@/utils/use-esc-layer'
+import type { CruxAgent, CruxSkill } from '@shared/crux'
+import type { AcpAgentStatus } from '@shared/types'
 import {
-  AGENT_MARKET_TEMPLATES,
-  SKILL_MARKET_PRESETS,
-  useCollaborationPlatform,
-  type AgentMarketTemplate,
-  type SkillMarketPreset
-} from '../collaboration-platform-store'
-import { matchDetectedRuntime, runtimeKindLabel } from '../local-execution-slot'
-import { useCrux } from '../store'
-import { Select } from '../ui'
+  MarketplaceInspector,
+  MarketConnectorVisual,
+  MarketSkillIcon,
+  type TemplateInstallCustomization
+} from './MarketplaceInspector'
 import {
   CONNECTOR_PRESETS,
   getSkillVisualMeta,
@@ -68,13 +75,6 @@ import {
   type MarketViewMode,
   type SelectedMarketItem
 } from './marketplace-catalog'
-import {
-  MarketplaceInspector,
-  MarketConnectorVisual,
-  MarketSkillIcon,
-  type TemplateInstallCustomization
-} from './MarketplaceInspector'
-import './marketplace.css'
 
 const INSPECTOR_EXIT_MS = 210
 

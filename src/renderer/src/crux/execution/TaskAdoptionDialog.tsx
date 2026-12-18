@@ -1,8 +1,8 @@
-import { useEffect, useLayoutEffect, useState, type JSX } from 'react'
 import { ArrowRight, Check, ChevronRight, FileDiff, Folder, GitBranch, Loader2, RefreshCw, TriangleAlert, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useState, type JSX } from 'react'
+import { Button, Checkbox, DisclosureGrid, LazyStage, Modal, SummaryDisclosure } from '@/my/ui'
 import type { TaskAdoptionMember, TaskAdoptionPreview } from '@shared/task-adoption'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
-import { Button, Checkbox, DisclosureGrid, LazyStage, Modal, SummaryDisclosure } from '../../my/ui'
 import { taskExecutionApi } from './api'
 import { useTaskExecutions } from './useTaskExecutions'
 

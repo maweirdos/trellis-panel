@@ -1,9 +1,9 @@
 import { join, resolve } from 'node:path'
-import type { CodeDeliveryIntegrationCopy, CodeDeliveryRecord } from '../../../shared/task-code-delivery'
-import type { TaskExecutionSession } from '../../../shared/task-execution-session'
-import { hostPaths } from '../../platform/host-env'
-import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from '../private-conversations/files'
-import { resolveWorkcopy } from '../workcopy-use/identity'
+import { hostPaths } from '@main/platform/host-env'
+import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from '@main/services/private-conversations/files'
+import { resolveWorkcopy } from '@main/services/workcopy-use/identity'
+import type { CodeDeliveryIntegrationCopy, CodeDeliveryRecord } from '@shared/task-code-delivery'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
 
 export function deliveryChoices(session: TaskExecutionSession, version = session.externalRef?.selectedFixVersionId) {
   const state = session.codeDelivery

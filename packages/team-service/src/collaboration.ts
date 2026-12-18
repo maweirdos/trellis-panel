@@ -6,10 +6,10 @@ import {
   collaborationActorSchema, collaborationHistorySchema, collaborationReplySchema, collaborationExecutionReportSchema,
   collaborationReanchorSchema, collaborationDispositionSchema, type CollaborationRecord, type CollaborationActor, type CollaborationVersionRef,
   type CollaborationCommand, type CollaborationView
-} from '../../../src/shared/team-collaboration'
-import { teamIdSchema, teamPageInputSchema, type TeamCommandReply, type TeamPage, type TeamVisibility } from '../../../src/shared/team-platform'
-import type { StoreActor, StorePrincipal } from './store-types'
+} from '@shared/team-collaboration'
+import { teamIdSchema, teamPageInputSchema, type TeamCommandReply, type TeamPage, type TeamVisibility } from '@shared/team-platform'
 import { TeamServiceError, requireValue } from './errors'
+import type { StoreActor, StorePrincipal } from './store-types'
 
 type Row = Record<string, SQLOutputValue>
 type Version = { materialId: string; version: number; bodyDigest: string; projectId: string; teamId: string; ownerId: string; visibility: TeamVisibility }

@@ -1,14 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-  type JSX,
-  type MouseEvent,
-  type ReactNode
-} from 'react'
+import './external-work.css'
 import { clsx } from 'clsx'
 import {
   AlertTriangle,
@@ -42,25 +32,25 @@ import {
   X
 } from 'lucide-react'
 import {
-  hasExternalWorkApi,
-  type ExternalWorkAction,
-  type ExternalWorkCapabilities,
-  type ExternalWorkItem,
-  type ExternalWorkPriority,
-  type ExternalWorkProject,
-  type ExternalWorkStatusCategory
-} from '@shared/external-work'
-import { api, hasIpc } from '../api'
-import { useApp } from '../store'
-import { sameTaskExternalRef } from '@shared/task-execution-session'
-import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
-import { useCrux } from '../crux/store'
-import { WorkspaceCompanionShell } from '../crux/companion/WorkspaceCompanionShell'
-import { TaskExecutionStatusPill, useTaskExecutions } from '../crux/execution'
-import { PriorityIcon, StateGroupIcon } from '../my/icons'
-import { PAGE_LAYOUTS, PageHeader, PageLayout } from '../my/layout/PageLayout'
-import { IntegrationProductIcon } from '../my/pages/integrations/IntegrationProductIcon'
-import type { StateGroup } from '../my/types'
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type JSX,
+  type MouseEvent,
+  type ReactNode
+} from 'react'
+import { api, hasIpc } from '@/api'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { WorkspaceCompanionShell } from '@/crux/companion/WorkspaceCompanionShell'
+import { TaskExecutionStatusPill, useTaskExecutions } from '@/crux/execution'
+import { useCrux } from '@/crux/store'
+import { PriorityIcon, StateGroupIcon } from '@/my/icons'
+import { PAGE_LAYOUTS, PageHeader, PageLayout } from '@/my/layout/PageLayout'
+import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
+import type { StateGroup } from '@/my/types'
 import {
   Button,
   CopyMorphIcon,
@@ -76,7 +66,18 @@ import {
   SkeletonGroup,
   Tooltip,
   useFlipList
-} from '../my/ui'
+} from '@/my/ui'
+import { useApp } from '@/store'
+import {
+  hasExternalWorkApi,
+  type ExternalWorkAction,
+  type ExternalWorkCapabilities,
+  type ExternalWorkItem,
+  type ExternalWorkPriority,
+  type ExternalWorkProject,
+  type ExternalWorkStatusCategory
+} from '@shared/external-work'
+import { sameTaskExternalRef } from '@shared/task-execution-session'
 import { ExternalWorkDrawer } from './ExternalWorkDrawer'
 import { prefetchExternalWorkItem } from './attachment-cache'
 import {
@@ -96,7 +97,6 @@ import {
 import { getExternalWorkPlugin } from './registry'
 import { useExternalWorkNav } from './store'
 import type { ExternalWorkQueryState, ExternalWorkSourceDescriptor } from './types'
-import './external-work.css'
 
 type ExternalLayout = 'board' | 'list' | 'split'
 type ExternalGroupBy = 'status' | 'module' | 'priority' | 'version' | 'type'

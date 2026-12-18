@@ -1,8 +1,8 @@
+import type { MobileConversationPort } from '@main/daemon/capabilities/ports'
 import {
   mobileWsClientFrameSchema,
   type MobileWsServerFrame,
-} from '../../../shared/mobile-gateway'
-import type { MobileConversationPort } from '../capabilities/ports'
+} from '@shared/mobile-gateway'
 import type { WsConnection } from './ws-server'
 
 const COALESCE_MS = 30

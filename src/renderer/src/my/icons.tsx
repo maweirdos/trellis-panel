@@ -1,5 +1,4 @@
 // 状态/优先级/布局/导航签名图标：统一使用 lucide-react（ISC 许可）绘制。
-import type { JSX } from 'react'
 import {
   Box,
   Blocks,
@@ -30,6 +29,7 @@ import {
   Table2,
   type LucideIcon
 } from 'lucide-react'
+import type { JSX } from 'react'
 import type { Priority, StateGroup } from './types'
 
 interface IconProps {

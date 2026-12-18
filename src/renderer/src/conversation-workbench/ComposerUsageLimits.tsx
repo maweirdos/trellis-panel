@@ -1,18 +1,18 @@
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import './conversation-enhancements.css'
 import { ArrowUpRight, ChevronLeft, RefreshCw, RotateCcw } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { useMy } from '@/my/store'
+import { DropdownDivider, Tooltip } from '@/my/ui'
+import { resolveQuotaMeterTone, type MeterSemanticTone } from '@/pages/settings/usage/usage-cache'
+import { useApp } from '@/store'
 import type {
   ConversationProviderUsageSnapshot,
   ConversationUsageLimitsReport,
   ConversationUsageWindow,
-} from '../../../shared/conversation/usageLimits'
-import type { UsageQuotasReport } from '../../../shared/model-usage'
-import { api, hasIpc } from '../api'
-import { ToolBrandIcon } from '../components/ToolBrandIcon'
-import { DropdownDivider, Tooltip } from '../my/ui'
-import { useApp } from '../store'
-import { useMy } from '../my/store'
-import { resolveQuotaMeterTone, type MeterSemanticTone } from '../pages/settings/usage/usage-cache'
-import './conversation-enhancements.css'
+} from '@shared/conversation/usageLimits'
+import type { UsageQuotasReport } from '@shared/model-usage'
 
 const POLL_INTERVAL_MS = 90_000
 const POPOVER_LED_SEGMENTS = 16

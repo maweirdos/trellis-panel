@@ -1,9 +1,9 @@
-import { useEffect, useState, type JSX } from 'react'
-import { Check, ChevronDown, ChevronUp, Copy, Download, ListChecks, Network, Play, TriangleAlert } from 'lucide-react'
-import { Button } from '../my/ui'
-import { useCopyFeedback } from '../utils/use-copy-feedback'
-import { ChatMarkdown } from './ChatMarkdown'
 import './conversation-enhancements.css'
+import { Check, ChevronDown, ChevronUp, Copy, Download, ListChecks, Network, Play, TriangleAlert } from 'lucide-react'
+import { useEffect, useState, type JSX } from 'react'
+import { Button } from '@/my/ui'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
+import { ChatMarkdown } from './ChatMarkdown'
 
 const COLLAPSE_LINE_THRESHOLD = 14
 

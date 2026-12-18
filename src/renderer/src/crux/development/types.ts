@@ -1,9 +1,9 @@
+import type { CruxModule, CruxTaskFilterState } from '@/crux/store'
+import type { GroupBy, OrderBy, StateGroup, WorkItemLayout } from '@/my/types'
+import type { TaskMaterialGroup } from '@/reader/task-materials'
+import type { Page } from '@/store'
 import type { CruxWorkLocal } from '@shared/crux-work'
-import type { Page } from '../../store'
 import type { TaskPatch } from '@shared/types'
-import type { TaskMaterialGroup } from '../../reader/task-materials'
-import type { GroupBy, OrderBy, StateGroup, WorkItemLayout } from '../../my/types'
-import type { CruxModule, CruxTaskFilterState } from '../store'
 
 export interface ScrollPosition { top: number; left: number }
 export interface TaskListLocation {

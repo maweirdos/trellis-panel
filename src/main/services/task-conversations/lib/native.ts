@@ -1,14 +1,14 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { TaskConversationSource } from '../../../../shared/task-conversations'
-import type { LaunchPorts, NativeReader, NativeReadResult, TaskConversationsOptions, NativeHistoryFile } from '../types'
-import { readCodex } from './codex'
+import type { LaunchPorts, NativeReader, NativeReadResult, TaskConversationsOptions, NativeHistoryFile } from '@main/services/task-conversations/types'
+import type { TaskConversationSource } from '@shared/task-conversations'
 import { readClaude } from './claude'
+import { readCodex } from './codex'
+import { NativeHistoryScanner } from './history'
+import { applyCapability } from './launch'
+import { MAX_ITEMS } from './paths'
 import { readZcode } from './zcode'
 import { resolveZcodeRoot } from './zcode-root'
-import { MAX_ITEMS } from './paths'
-import { applyCapability } from './launch'
-import { NativeHistoryScanner } from './history'
 
 export const SOURCES: TaskConversationSource[] = ['codex', 'claude-code', 'zcode']
 export function nativeReader(options: TaskConversationsOptions, launch: LaunchPorts): NativeReader {

@@ -1,20 +1,20 @@
 import { BrowserWindow } from 'electron'
-import { windowPreferences } from './window-preferences'
-import { monitorWindowBridge, WindowUnavailable } from './window-readiness'
+import type { DaemonContext } from '@main/daemon/context'
+import { handle } from '@main/ipc/registry'
 import {
   daemonLifecycleConfirmationSchema,
   daemonLifecycleDecisionSchema,
   type DaemonLifecycleAppearance,
   type DaemonLifecycleConfirmation,
   type DaemonLifecycleDialogState
-} from '../../shared/daemon-lifecycle-dialog'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { ipcFail } from '../../shared/ipc-errors'
-import { handle } from '../ipc/registry'
+} from '@shared/daemon-lifecycle-dialog'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail } from '@shared/ipc-errors'
+import { LifecycleCancelled, runDaemonLifecycle, type LifecycleAttempt, type LifecycleOptions } from './daemon-client/lifecycle'
 import { APPLICATION_ICON } from './notifications'
 import { mainWindowAppearance } from './window-appearance'
-import type { DaemonContext } from '../daemon/context'
-import { LifecycleCancelled, runDaemonLifecycle, type LifecycleAttempt, type LifecycleOptions } from './daemon-client/lifecycle'
+import { windowPreferences } from './window-preferences'
+import { monitorWindowBridge, WindowUnavailable } from './window-readiness'
 
 interface DialogPorts {
   load(window: BrowserWindow): void

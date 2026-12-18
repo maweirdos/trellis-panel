@@ -1,6 +1,6 @@
-import { projectRuntimePath } from '../../platform/storage-paths'
-import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
-import { join, resolve, sep } from 'path'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
+import { projectRuntimePath } from '@main/platform/storage-paths'
 
 /**
  * 任务身份纯函数层（design §2/§3.1，S0 G3 第一片）：

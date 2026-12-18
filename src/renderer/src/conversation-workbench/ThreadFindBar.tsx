@@ -1,6 +1,6 @@
-import { useEffect, useRef, type JSX, type KeyboardEvent } from 'react'
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
-import { Button } from '../my/ui'
+import { useEffect, useRef, type JSX, type KeyboardEvent } from 'react'
+import { Button } from '@/my/ui'
 
 export interface ThreadFindBarProps {
   readonly open: boolean

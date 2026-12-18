@@ -1,29 +1,36 @@
 /** Explicit, pinned adapter provisioning. Discovery and Start never install. */
-import { getUserDataPath, isPackagedApp, showHostOpenDialog } from '../../platform/host-env'
-import { execFile, spawn, type ChildProcess } from 'child_process'
-import { readFileSync, realpathSync, statSync } from 'fs'
-import { dirname, isAbsolute, join, normalize } from 'path'
-import type { AcpAgentConfig, AcpAgentStatus, AcpCliUpdateStatus, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress, Settings } from '../../../shared/types'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
-import { getSettings, setSettings } from '../store'
-import { acpDataPath, writeJson } from './metadata'
-import { errorMessage, objectValue } from './types'
-import { resolveNodeRuntime, validateNodeExecutable, type NodeExecutable, type NodeRuntime } from '../../platform/managed-node'
-import { resolveZcodeInstallation } from './zcode-installation'
+import { execFile, spawn, type ChildProcess } from 'node:child_process'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { dirname, isAbsolute, join, normalize } from 'node:path'
+import { getUserDataPath, isPackagedApp, showHostOpenDialog } from '@main/platform/host-env'
+import { resolveNodeRuntime, validateNodeExecutable, type NodeExecutable, type NodeRuntime } from '@main/platform/managed-node'
+import { piEngineAvailable, piEngineEntry, piRuntimeDefinition } from '@main/services/pi/catalog'
+import { PI_VERSION } from '@main/services/pi/protocol'
+import { getSettings, setSettings } from '@main/services/store'
+import { acpExtraArgv, acpLaunchEnvironment, acpProcessEnv, acpSpawnEnv, resolveAcpLaunchOptions } from '@shared/acp-launch-options'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
+import type {
+  AcpAgentConfig,
+  AcpAgentStatus,
+  AcpCliUpdateStatus,
+  AcpRuntimeSetupPhase,
+  AcpRuntimeSetupProgress,
+  Settings,
+  AcpRuntimeDefaults,
+} from '@shared/types'
 import { builtinCli, findExecutable, regularFile, resolveZcodeExecutableFor } from './builtin-executables'
 import { builtinRuntimeEnvironment, resolveAdapterEntry, resolveBuiltinAcpLaunch, selectedPiCli, validateBuiltinAcpLaunch, validatePiSetup } from './builtin-launch'
-import { ACP_PRESETS, CLI_UPDATE_TARGETS, MANAGED_ADAPTERS, isAcpPresetId, isCliUpdateTargetId, type AcpPresetId, type CliUpdateTargetId, type ManagedAdapterId } from './runtime-catalog'
-import { prepareBundledZcodeStartup } from './zcode-startup'
-import { piEngineAvailable, piEngineEntry, piRuntimeDefinition } from '../pi/catalog'
-import { PI_VERSION } from '../pi/protocol'
-import { applyRuntimeVerification, hasRuntimeVerification, readRuntimeVerificationHistory, runtimeVerificationEvidenceForLaunch, runtimeVerificationIdentity } from './runtime-verification'
-import { acpExtraArgv, acpLaunchEnvironment, acpProcessEnv, acpSpawnEnv, resolveAcpLaunchOptions } from '../../../shared/acp-launch-options'
-import type { AcpRuntimeDefaults } from '../../../shared/types'
+import { discoverLocalProviders, localProviderLaunchEnvironment, resolveAdmittedLocalProvider } from './local-providers'
+import { inspectManagedRuntime, MANAGED_RUNTIME_RECEIPT, MANAGED_RUNTIME_SETUP_TIMEOUT_MS, prepareManagedStagingDirectory, promoteStagedDirectory, removeDirectoryQuietly, type ManagedRuntimeInspection } from './managed-runtime-installation'
+import { acpDataPath, writeJson } from './metadata'
 import { compareReleaseVersions, openCodeRelease, OPENCODE_V2_VERSION, parseReleaseVersion } from './native-releases'
 import { openCodeInstallConflict, openCodeNpmEntry, resolveOpenCodeExecutable } from './opencode-executable'
+import { ACP_PRESETS, CLI_UPDATE_TARGETS, MANAGED_ADAPTERS, isAcpPresetId, isCliUpdateTargetId, type AcpPresetId, type CliUpdateTargetId, type ManagedAdapterId } from './runtime-catalog'
 import { BUILTINS, BUNDLED, NATIVES, isBuiltinAcpPreset, isManaged, isNative, isBundled, runtimeProtocolVersions, isSupportedRuntimeSnapshot as supportsRuntimeSnapshot, type BuiltinId, type NativeId, type BundledId } from './runtime-definitions'
-import { inspectManagedRuntime, MANAGED_RUNTIME_RECEIPT, MANAGED_RUNTIME_SETUP_TIMEOUT_MS, prepareManagedStagingDirectory, promoteStagedDirectory, removeDirectoryQuietly, type ManagedRuntimeInspection } from './managed-runtime-installation'
-import { discoverLocalProviders, localProviderLaunchEnvironment, resolveAdmittedLocalProvider } from './local-providers'
+import { applyRuntimeVerification, hasRuntimeVerification, readRuntimeVerificationHistory, runtimeVerificationEvidenceForLaunch, runtimeVerificationIdentity } from './runtime-verification'
+import { errorMessage, objectValue } from './types'
+import { resolveZcodeInstallation } from './zcode-installation'
+import { prepareBundledZcodeStartup } from './zcode-startup'
 
 export { BUILTINS, findExecutable, resolveAdapterEntry }
 

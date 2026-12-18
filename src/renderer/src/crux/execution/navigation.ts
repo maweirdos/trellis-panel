@@ -1,10 +1,10 @@
+import { useConversationNavigation } from '@/conversation-workbench/conversation-navigation-store'
+import { useAgentChatBridge, type FocusedConversationTarget } from '@/crux/agent-chat-bridge'
+import { useCrux } from '@/crux/store'
+import { openExternalWorkItemInMyTasks } from '@/external-work/store'
+import { useMy } from '@/my/store'
+import { useApp } from '@/store'
 import { isExternalPanelTask, type TaskExecutionSession } from '@shared/task-execution-session'
-import { useConversationNavigation } from '../../conversation-workbench/conversation-navigation-store'
-import { openExternalWorkItemInMyTasks } from '../../external-work/store'
-import { useMy } from '../../my/store'
-import { useApp } from '../../store'
-import { useAgentChatBridge, type FocusedConversationTarget } from '../agent-chat-bridge'
-import { useCrux } from '../store'
 import { useTaskExecutions } from './useTaskExecutions'
 
 /** 直接在全局「对话」页打开任意工作区或目录的历史会话（不切换全局顶部工程）。 */

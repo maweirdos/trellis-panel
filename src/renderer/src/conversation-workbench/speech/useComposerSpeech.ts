@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { CONVERSATION_TEXT_LIMIT } from '@/conversation-workbench/useComposerDraft'
 import type { SpeechDownloadProgressEvent, SpeechModelItem, SpeechStatus } from '@shared/speech'
 import { chooseSetupSpeechModel, preferredSpeechLanguages } from '@shared/speech-utils'
-import { CONVERSATION_TEXT_LIMIT } from '../useComposerDraft'
 import { resolveRecordingMicrophone } from './browserMicrophones'
 import { startPcmCapture } from './browserPcmCapture'
 import { getCachedSpeechSettings, updateSpeechSettingsRemote, useSpeechSettings } from './useSpeechSettings'

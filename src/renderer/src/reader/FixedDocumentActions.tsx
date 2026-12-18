@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
-import { documentKindLabels } from '@workspace/team/document-labels'
 import { Columns2, ExternalLink, X } from 'lucide-react'
-import type { FixedDocumentComparison, FixedDocumentVersion, ReaderOrigin } from '../../../shared/document-windows'
-import { api } from '../api'
-import { Button, Modal } from '../my/ui'
-import { Select } from '../components/Select'
-import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Select } from '@/components/Select'
+import { Button, Modal } from '@/my/ui'
+import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
+import type { FixedDocumentComparison, FixedDocumentVersion, ReaderOrigin } from '@shared/document-windows'
+import { documentKindLabels } from '@workspace/team/document-labels'
 import { DocumentDiffPanel } from './DocumentDiffPanel'
 
 const label = (version: FixedDocumentVersion): string => `${documentKindLabels[version.kind]} · ${version.relativePath} · ${version.revision.slice(0, 10)} · ${new Date(version.capturedAt).toLocaleString()}`

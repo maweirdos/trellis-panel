@@ -2,7 +2,7 @@ import { lstatSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize } from 'node:path'
 import { z } from 'zod'
-import { TaskConversationError } from '../types'
+import { TaskConversationError } from '@main/services/task-conversations/types'
 import { readBounded } from './paths'
 
 const MAX_BOOTSTRAP_BYTES = 256 * 1024

@@ -1,6 +1,4 @@
-import { ModuleLinks } from '../my/layout/ModuleLinks'
-import { PageContent, PageSection } from '../my/layout/PageLayout'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { clsx } from 'clsx'
 import {
   RefreshCw,
   Send,
@@ -13,18 +11,19 @@ import {
   RadioTower,
   X
 } from 'lucide-react'
-import { useApp } from '../store'
-import { Select } from '../components/Select'
-import { api, hasIpc } from '../api'
-import { clsx } from 'clsx'
-import { Button, Modal } from '../my/ui'
-import { useMy } from '../my/store'
-import { SidebarResizeHandle, useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
-import { fmtIso } from '../utils/format'
-import { confirmDialog, promptDialog } from '../components/Dialogs'
-import { MarkdownView } from '../components/MarkdownView'
-import type { ChannelEvent, ChannelSummary } from '../../../shared/types'
-import type { JSX } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { confirmDialog, promptDialog } from '@/components/Dialogs'
+import { MarkdownView } from '@/components/MarkdownView'
+import { Select } from '@/components/Select'
+import { ModuleLinks } from '@/my/layout/ModuleLinks'
+import { PageContent, PageSection } from '@/my/layout/PageLayout'
+import { SidebarResizeHandle, useSidebarWidthStyle } from '@/my/layout/SidebarResizeHandle'
+import { useMy } from '@/my/store'
+import { Button, Modal } from '@/my/ui'
+import { useApp } from '@/store'
+import { fmtIso } from '@/utils/format'
+import type { ChannelEvent, ChannelSummary } from '@shared/types'
 
 export function ChannelsPage(): JSX.Element {
   const sidebarStyle = useSidebarWidthStyle()

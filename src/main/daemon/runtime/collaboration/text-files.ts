@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { validCollaborationFiles } from '../../../../shared/collaboration-api-models'
-import { DaemonError } from '../../../platform/errors'
-import { assertTeamContent } from '../../../services/model-collaboration/content'
+import { DaemonError } from '@main/platform/errors'
+import { assertTeamContent } from '@main/services/model-collaboration/content'
+import { validCollaborationFiles } from '@shared/collaboration-api-models'
 
 const suggestion = z.strictObject({
   summary: z.string().trim().min(1).max(8000),

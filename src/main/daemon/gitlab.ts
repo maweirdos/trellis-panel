@@ -1,20 +1,25 @@
 import { randomUUID } from 'node:crypto'
-import { GITLAB_DAEMON, gitlabRequests, gitlabResults } from '../../shared/gitlab-integration'
-import { GITLAB_DELIVERY_DAEMON, gitlabDeliveryReadSchema, gitlabDeliveryWriteSchema, gitlabDeliveryResultSchema } from '../../shared/gitlab-delivery'
-import { createGitlabDelivery } from '../services/integrations/gitlab-workspace/delivery'
-import type { GitlabWorkspacePorts } from '../services/integrations/gitlab-workspace'
-import type { DaemonRequest, WorkspaceGrant } from '../../shared/daemon'
-import { createGitlabWorkspace, GitlabWorkspaceRepository, createGitlabTaskAdapter, authorizeGitlabWritesThroughOwner } from '../services/integrations/gitlab-workspace'
-import { resolveConnection } from '../services/integrations/service'
-import { protectSecret } from '../services/integrations/credentials'
-import { updateIntegrationState } from '../services/integrations/repository'
-import { gitlabOAuthAccessToken } from '../services/integrations/providers/gitlab-authorization'
-import { getGitlabAccessToken } from '../services/gitlab'
-import { getSettings } from '../services/store'
-import { scanProject } from '../services/scan'
+import { DaemonError } from '@main/platform/errors'
+import { getGitlabAccessToken } from '@main/services/gitlab'
+import { protectSecret } from '@main/services/integrations/credentials'
+import {
+  type GitlabWorkspacePorts,
+  createGitlabWorkspace,
+  GitlabWorkspaceRepository,
+  createGitlabTaskAdapter,
+  authorizeGitlabWritesThroughOwner,
+} from '@main/services/integrations/gitlab-workspace'
+import { createGitlabDelivery } from '@main/services/integrations/gitlab-workspace/delivery'
+import { gitlabOAuthAccessToken } from '@main/services/integrations/providers/gitlab-authorization'
+import { updateIntegrationState } from '@main/services/integrations/repository'
+import { resolveConnection } from '@main/services/integrations/service'
+import type { IntegrationWorkspace } from '@main/services/integrations/work-ports'
+import { scanProject } from '@main/services/scan'
+import { getSettings } from '@main/services/store'
+import type { DaemonRequest, WorkspaceGrant } from '@shared/daemon'
+import { GITLAB_DELIVERY_DAEMON, gitlabDeliveryReadSchema, gitlabDeliveryWriteSchema, gitlabDeliveryResultSchema } from '@shared/gitlab-delivery'
+import { GITLAB_DAEMON, gitlabRequests, gitlabResults } from '@shared/gitlab-integration'
 import type { WorkspaceInstallation } from './integration-workspaces'
-import type { IntegrationWorkspace } from '../services/integrations/work-ports'
-import { DaemonError } from '../platform/errors'
 
 export function installGitlabDomain(input: WorkspaceInstallation): IntegrationWorkspace {
   const { context, repository, scheduler, scope, domain, assertOwner } = input

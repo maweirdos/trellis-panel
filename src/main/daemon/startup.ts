@@ -1,8 +1,8 @@
+import { DaemonError } from '@main/platform/errors'
+import { getHostUiLoginItemCapabilities, isPackagedApp } from '@main/platform/host-env'
+import { fastGetWindowsLoginItem, fastSetWindowsLoginItem } from '@main/platform/win32-fast'
 import type { DaemonContext } from './context'
-import { DaemonError } from '../platform/errors'
-import { getHostUiLoginItemCapabilities, isPackagedApp } from '../platform/host-env'
 import type { StartupRegistration } from './repository'
-import { fastGetWindowsLoginItem, fastSetWindowsLoginItem } from '../platform/win32-fast'
 
 /** An independent named Windows login entry; never overwrites the GUI's autoStart value. */
 export class WindowsDaemonStartup {

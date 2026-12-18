@@ -1,10 +1,10 @@
 import { useRef, useState, type JSX } from 'react'
+import { useTaskDraft, useTaskDraftField } from '@/crux/pages/task-detail/task-drafts'
+import { Field, textareaClass } from '@/crux/ui'
+import { Button, LabeledDisclosure } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
 import type { ProductTaskApi, ProductTaskResults, ProductTaskView } from '@shared/product-task-entry'
-import { Button, LabeledDisclosure } from '../../my/ui'
-import { Field, textareaClass } from '../ui'
-import { useTaskDraft, useTaskDraftField } from '../pages/task-detail/task-drafts'
 
 export function TaskContinuation({ value }: { value: NonNullable<ProductTaskView['continuation']> }): JSX.Element {
   const transfer = value.selection.mode === 'device'

@@ -1,4 +1,3 @@
-import type { JSX } from 'react'
 import {
   AlertCircle,
   ArrowUp,
@@ -11,15 +10,16 @@ import {
   LayoutGrid,
   Mail
 } from 'lucide-react'
-import { BrandMark } from '../my/BrandMark'
-import { ToolBrandIcon } from '../components/ToolBrandIcon'
+import type { JSX } from 'react'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { BrandMark } from '@/my/BrandMark'
 import {
   DeepSeekWhaleIcon,
   KimiIcon,
   OllamaIcon,
   OpenAiIcon,
   ZhipuGlmIcon
-} from '../pages/settings/model-brands'
+} from '@/pages/settings/model-brands'
 import type { TeamStageVisual } from './TeamOnboardingStep'
 
 export interface StageAgentItem {

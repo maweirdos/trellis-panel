@@ -1,7 +1,7 @@
 import { existsSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { applicationRunSnapshotSchema, type ApplicationRunSnapshot } from '../../../../shared/app-runtime'
-import type { StoredApplication } from '../types'
+import type { StoredApplication } from '@main/services/app-runtime/types'
+import { applicationRunSnapshotSchema, type ApplicationRunSnapshot } from '@shared/app-runtime'
 import type { LaunchPlan } from './launch'
 
 /** Metadata never contains argv, a shell body, environment values or their hashes. */

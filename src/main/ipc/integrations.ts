@@ -1,22 +1,24 @@
 import { randomUUID } from 'node:crypto'
 import { resolve } from 'node:path'
-import { ipcInvoke, ipcEvent } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail } from '../../shared/ipc-errors'
+import { DaemonError } from '@main/platform/errors'
+import { broadcastToWindows } from '@main/services/bridge'
+import { legacyIntegrationCall } from '@main/services/daemon-client/integration-legacy'
+import { jiraRelayRequest } from '@main/services/integrations/providers/jira-authorization'
+import { withDesktopTeamService } from '@main/services/team-desktop'
+import { DesktopTeamError } from '@main/services/team-platform/types'
+import { getMainWindow, getProjectRoot, getProjectGeneration } from '@main/state'
 import {
-  LEGACY_INTEGRATION_MUTATIONS, legacyIntegrationRequests,
-  type LegacyIntegrationOperation, type LegacyIntegrationInput
-} from '../../shared/integration-native'
+  LEGACY_INTEGRATION_MUTATIONS,
+  legacyIntegrationRequests,
+  type LegacyIntegrationOperation,
+  type LegacyIntegrationInput,
+  legacyIntegrationResults,
+} from '@shared/integration-native'
+import { authorizationRequestSchema, classifyJiraOAuthRedirectUri } from '@shared/integrations'
+import { ipcInvoke, ipcEvent } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
+import type { JiraOAuthRelay } from '@shared/jira-auth'
 import { handle } from './registry'
-import { legacyIntegrationCall } from '../services/daemon-client/integration-legacy'
-import { broadcastToWindows } from '../services/bridge'
-import { getMainWindow, getProjectRoot, getProjectGeneration } from '../state'
-import { DaemonError } from '../platform/errors'
-import { authorizationRequestSchema, classifyJiraOAuthRedirectUri } from '../../shared/integrations'
-import type { JiraOAuthRelay } from '../../shared/jira-auth'
-import { withDesktopTeamService } from '../services/team-desktop'
-import { DesktopTeamError } from '../services/team-platform/types'
-import { jiraRelayRequest } from '../services/integrations/providers/jira-authorization'
-import { legacyIntegrationResults } from '../../shared/integration-native'
 
 const canonical = (root: string): string => process.platform === 'win32' ? resolve(root).toLowerCase() : resolve(root)
 

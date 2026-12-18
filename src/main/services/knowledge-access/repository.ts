@@ -1,12 +1,17 @@
-import { getUserDataPath } from '../../platform/host-env'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
-import type { KnowledgeArtifact, KnowledgePublication, KnowledgeScope, KnowledgeSource } from '../../../shared/knowledge-access'
-import { KNOWLEDGE_READ_PAGE_LIMIT } from '../../../shared/knowledge-access'
-import { atomicWriteText } from '../local-task/prd'
-import { IntegrationError } from '../integrations/types'
+import { getUserDataPath } from '@main/platform/host-env'
+import { IntegrationError } from '@main/services/integrations/types'
+import { atomicWriteText } from '@main/services/local-task/prd'
+import {
+  type KnowledgeArtifact,
+  type KnowledgePublication,
+  type KnowledgeScope,
+  type KnowledgeSource,
+  KNOWLEDGE_READ_PAGE_LIMIT,
+} from '@shared/knowledge-access'
 
 export function knowledgeHash(value: string): string { return createHash('sha256').update(value).digest('hex') }
 const identifier = z.string().min(1).max(256)

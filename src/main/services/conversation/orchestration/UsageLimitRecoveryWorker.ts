@@ -1,7 +1,7 @@
-import { DaemonError } from '../../../platform/errors'
-import type { ConversationUsageLimitRecovery } from '../../../../shared/conversation/command-runtime'
-import type { ConversationFailureClass } from '../../../../shared/conversation/failure-taxonomy'
-import type { ConversationProjectionStore } from '../persistence/ProjectionStore'
+import { DaemonError } from '@main/platform/errors'
+import type { ConversationProjectionStore } from '@main/services/conversation/persistence/ProjectionStore'
+import type { ConversationUsageLimitRecovery } from '@shared/conversation/command-runtime'
+import type { ConversationFailureClass } from '@shared/conversation/failure-taxonomy'
 import type { ConversationEventSink } from './EventSink'
 import { lifecycleEvent } from './ThreadCommands'
 

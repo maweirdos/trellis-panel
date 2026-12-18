@@ -1,4 +1,4 @@
-import type { DocumentChangedEvent } from '../../../shared/documents'
+import type { DocumentChangedEvent } from '@shared/documents'
 
 /**
  * 文档会话集线器（S0 G2 第三片）：渲染端对 document:changed 定向事件的按会话分发。

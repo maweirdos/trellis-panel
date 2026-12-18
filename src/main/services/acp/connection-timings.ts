@@ -1,8 +1,8 @@
 import { statSync } from 'node:fs'
 import { basename, dirname } from 'node:path'
-import { readBounded } from '../../platform/files'
-import { acpConnectionTimingsSchema, type AcpConnectionTimings } from '../../../shared/acp-connection'
-import { resolveAuthorizedDocumentPath } from '../documents/paths'
+import { readBounded } from '@main/platform/files'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { acpConnectionTimingsSchema, type AcpConnectionTimings } from '@shared/acp-connection'
 
 export function readConnectionTimings(directory: string, startedAt: number): AcpConnectionTimings | undefined {
   try {

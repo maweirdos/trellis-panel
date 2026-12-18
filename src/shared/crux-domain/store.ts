@@ -1,5 +1,5 @@
-import type { CruxSnapshot } from '../crux'
-import { cruxSnapshotSchema } from '../crux-schema'
+import type { CruxSnapshot } from '@shared/crux'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
 
 export interface CruxDomainStore {
   loadSnapshot(): CruxSnapshot

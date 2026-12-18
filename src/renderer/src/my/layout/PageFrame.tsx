@@ -1,8 +1,8 @@
 import type { JSX, ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { useApp, type Page } from '../../store'
-import { useMy } from '../store'
-import { getPageNavigation, navigationScopeLabel, type ToolView } from '../navigation'
+import { getPageNavigation, navigationScopeLabel, type ToolView } from '@/my/navigation'
+import { useMy } from '@/my/store'
+import { useApp, type Page } from '@/store'
 import { PAGE_LAYOUTS, PageBody, PageContent, PageHeader, PageLayout, PageNotice } from './PageLayout'
 
 /** Framed pages that fill the window: fixed bands above one internal scroll owner. */

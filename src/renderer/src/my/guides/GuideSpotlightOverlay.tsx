@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
-import { createPortal } from 'react-dom'
 import { autoUpdate, computePosition, flip, offset, shift, type Placement } from '@floating-ui/dom'
 import { AlertCircle, ChevronRight, Info, Sparkles, X, type LucideIcon } from 'lucide-react'
-import { useEscLayer } from '../../utils/use-esc-layer'
-import { prefersReducedMotion } from '../motion'
-import { Button } from '../ui'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { createPortal } from 'react-dom'
+import { prefersReducedMotion } from '@/my/motion'
+import { Button } from '@/my/ui'
+import { useEscLayer } from '@/utils/use-esc-layer'
 import { GuideCelebrationBurst } from './GuideMotionScenes'
 import {
   collectStepAnchorIds,

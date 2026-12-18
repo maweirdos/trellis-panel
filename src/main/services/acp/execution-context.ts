@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import { executionContextPacketSchema, executionContextManifestSchema, type ExecutionContextManifest } from '../../../shared/team-execution-input'
-import type { PreparedExecutionAgentRules } from '../agent-rules'
-import { taskInputCanonical } from '../../../shared/team-canonical'
-import { executionContextEnvelopeBytes, executionInputUri, FIXED_EXECUTION_CONTEXT_MIME } from '../execution-context-budget'
+import type { PreparedExecutionAgentRules } from '@main/services/agent-rules'
+import { executionContextEnvelopeBytes, executionInputUri, FIXED_EXECUTION_CONTEXT_MIME } from '@main/services/execution-context-budget'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { executionContextPacketSchema, executionContextManifestSchema, type ExecutionContextManifest } from '@shared/team-execution-input'
 
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')
 export type ExecutionContextResource = { uri: string; mimeType: typeof FIXED_EXECUTION_CONTEXT_MIME; text: string }

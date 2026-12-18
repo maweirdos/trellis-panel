@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { clsx } from 'clsx'
 import {
   AlertTriangle,
   ChevronRight,
@@ -12,23 +12,23 @@ import {
   ShieldCheck,
   Play
 } from 'lucide-react'
-import { useApp } from '../store'
-import { api, hasIpc } from '../api'
-import { clsx } from 'clsx'
-import { Button, Checkbox, DisclosureGrid, Modal, ModalPresence } from '../my/ui'
-import { relTime } from '../utils/format'
-import { errorMessage } from '../../../shared/errors'
-import { knowledgeStatusLabel, useProjectKnowledge } from '../knowledge/bridge'
-import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
-import { useCopyFeedback } from '../utils/use-copy-feedback'
-import { useInteractionGuard } from '../utils/interaction-scope'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { api, hasIpc } from '@/api'
+import { knowledgeStatusLabel, useProjectKnowledge } from '@/knowledge/bridge'
+import { Button, Checkbox, DisclosureGrid, Modal, ModalPresence } from '@/my/ui'
+import { useApp } from '@/store'
+import { relTime } from '@/utils/format'
+import { useInteractionGuard } from '@/utils/interaction-scope'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
+import { errorMessage } from '@shared/errors'
 import type {
   GatewaySecurityConfig,
   GatewayStatus,
   GatewayTestToolResult,
   GatewayToolDef,
   KbMcpInstallResult
-} from '../../../shared/types'
+} from '@shared/types'
+import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 
 function GatewayDisclosure({ label, ariaLabel, className = 'text-my-xs text-my-tertiary', labelClassName = '', children }: { label: string; ariaLabel?: string; className?: string; labelClassName?: string; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)

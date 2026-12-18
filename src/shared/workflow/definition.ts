@@ -1,16 +1,21 @@
 /** The existing Flow v1 shape remains the definition source; this wrapper pins it. */
 import { z } from 'zod'
 import {
-  WORKFLOW_CONTRACT_VERSION, definitionRefSchema, workflowIdSchema,
-  workflowJsonSchema, workflowScopeIdentity, workflowNodeIdentity,
-  type DefinitionRef, type WorkflowJson
-} from './identity'
-import {
   agentRoleRevisionSchema, contextManifestSchema, executorBindingSchema,
   workflowCommandSchema, type ContextManifest, type ExecutorBinding, type WorkflowCommand
 } from './contracts'
-import { workflowDigestSchema } from './identity'
 import type { FlowDef } from './flow-v1'
+import {
+  WORKFLOW_CONTRACT_VERSION,
+  definitionRefSchema,
+  workflowIdSchema,
+  workflowJsonSchema,
+  workflowScopeIdentity,
+  workflowNodeIdentity,
+  type DefinitionRef,
+  type WorkflowJson,
+  workflowDigestSchema,
+} from './identity'
 export { portableWorkflowDefinitionSchema, portableWorkflowNodeSchema, portableOutputSchema, executionStageSchema, type PortableWorkflowDefinition } from './portable-definition'
 
 const commonStep = { id: workflowIdSchema, name: z.string().min(1) }

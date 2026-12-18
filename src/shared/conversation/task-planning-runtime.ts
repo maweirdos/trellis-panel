@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { modelSelectionIdSchema } from '../model-selection'
+import { modelSelectionIdSchema } from '@shared/model-selection'
 import { conversationModelOptionsSchema } from './command-runtime'
 import type { ConversationDriverDescriptor, ConversationDriverSummary } from './driverCatalog'
 

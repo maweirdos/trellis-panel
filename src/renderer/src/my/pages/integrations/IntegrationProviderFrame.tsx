@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, type JSX, type ReactNode } from 'react'
-import type { IntegrationDirectoryEntry } from '../../../../../shared/integration-directory'
-import { useInteractionGuard } from '../../../utils/interaction-scope'
-import { GUIDE_ANCHORS, guideAnchorProps } from '../../guides/anchors'
+import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
+import { useInteractionGuard } from '@/utils/interaction-scope'
+import type { IntegrationDirectoryEntry } from '@shared/integration-directory'
 import { IntegrationProductIcon } from './IntegrationProductIcon'
 
 /** 右栏集成详情容器：统一呈现产品标识头与分区内容，导航切换由常驻左栏承接。 */

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import './jira.css'
+import { clsx } from 'clsx'
 import {
   RefreshCw,
   Download,
@@ -15,21 +16,19 @@ import {
   Wand2,
   FolderPlus
 } from 'lucide-react'
-import { useApp } from '../store'
-import { Select } from '../components/Select'
-import { api, hasIpc } from '../api'
-import { clsx } from 'clsx'
-import { Button, EmptyState } from '../my/ui'
-import { PageContent, PageToolbar } from '../my/layout/PageLayout'
-import { JIRA_CATEGORY_STATUS, statusLabel } from '../utils/labels'
-import { PlanningModal, type PlanningSeed } from '../components/PlanningModal'
-import type { JSX } from 'react'
-import type { JiraIssue, JiraIssueDetail, JiraPagedSearchMeta, ProjectSnapshot, Settings, TaskInfo } from '../../../shared/types'
-import type { JiraContext } from '../../../shared/integrations'
-import { jiraSourceMatch } from '../../../shared/jira-source'
-import { integrationBridgeMessage, integrationBridgeState } from '../my/pages/integrations/bridge'
-import { useKnowledgeRequest } from '../knowledge/request-intake'
-import './jira.css'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { PlanningModal, type PlanningSeed } from '@/components/PlanningModal'
+import { Select } from '@/components/Select'
+import { useKnowledgeRequest } from '@/knowledge/request-intake'
+import { PageContent, PageToolbar } from '@/my/layout/PageLayout'
+import { integrationBridgeMessage, integrationBridgeState } from '@/my/pages/integrations/bridge'
+import { Button, EmptyState } from '@/my/ui'
+import { useApp } from '@/store'
+import { statusLabel } from '@/utils/labels'
+import type { JiraContext } from '@shared/integrations'
+import { jiraSourceMatch } from '@shared/jira-source'
+import type { JiraIssue, JiraIssueDetail, JiraPagedSearchMeta, ProjectSnapshot, Settings, TaskInfo } from '@shared/types'
 import { JiraBrowseWorkspace } from './JiraBrowseWorkspace'
 
 function priorityOf(name: string): string {

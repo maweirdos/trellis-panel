@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
-import { IntegrationError } from '../types'
+import { IntegrationError } from '@main/services/integrations/types'
 import {
   appIdSchema, assertCredentials, assertNotAborted, authorizationUrl, FEISHU_ACCOUNTS,
   FEISHU_AUTHORIZATION_TIMEOUT_MS, FEISHU_OPEN, FEISHU_SOURCE, FeishuHttp, openIdSchema, parseResponse,

@@ -1,5 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { projectCli } from '@shared/contracts/project-tools'
+import { clsx } from 'clsx'
 import {
   X,
   Wand2,
@@ -16,16 +15,16 @@ import {
   AlertTriangle,
   Library
 } from 'lucide-react'
-import { useApp } from '../store'
-import { api } from '../api'
-import { clsx } from 'clsx'
-import { MarkdownView } from '../components/MarkdownView'
+import { useCallback, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { MarkdownView } from '@/components/MarkdownView'
+import { projectRootKey } from '@/my/navigation'
+import { Button, Modal } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
+import { projectCli } from '@shared/contracts/project-tools'
+import type { JiraIssue, PlanResult, TaskPlan } from '@shared/types'
 import { Select } from './Select'
-import { Button, Modal } from '../my/ui'
-import { projectRootKey } from '../my/navigation'
-import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
-import type { JiraIssue, PlanResult, TaskPlan } from '../../../shared/types'
-import type { JSX } from 'react'
 
 const LIB_ICON: Record<string, JSX.Element> = {
   requirements: <ScrollText size={11} />,

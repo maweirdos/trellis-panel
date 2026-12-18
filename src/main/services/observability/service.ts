@@ -1,5 +1,9 @@
-import type { Worker } from 'node:worker_threads'
 import { randomUUID } from 'node:crypto'
+import type { Worker } from 'node:worker_threads'
+import { readProjectTaskId, scanKnownTaskDirs, taskRefFor, observationRuntimeExists } from '@main/services/task-identity'
+import { createBoundedWorker } from '@main/services/worker-limits'
+import { neighborWorkerFile } from '@main/services/worker-path'
+import { IpcErrorCode, ipcFail, type IpcFail } from '@shared/ipc-errors'
 import {
   observationQueryRequestSchema,
   observationScopeSchema,
@@ -12,8 +16,7 @@ import {
   type ObservationStatusResult,
   type ObservationSubscriptionEvent,
   type ObservationSubscribeResult
-} from '../../../shared/observability/store'
-import { IpcErrorCode, ipcFail, type IpcFail } from '../../../shared/ipc-errors'
+} from '@shared/observability/store'
 import {
   createOrVerifyBinding,
   ensureInstallationIdentity,
@@ -26,11 +29,8 @@ import {
   type InstallationIdentity,
   type PanelBinding
 } from './identity'
-import { redactText, type StoreBindingContext, type StoreLimits, type VerifyAliasesResult } from './store-core'
-import { createBoundedWorker } from '../worker-limits'
-import { neighborWorkerFile } from '../worker-path'
 import type { ObservationWorkerRequest, ObservationWorkerResponse } from './observation-worker'
-import { readProjectTaskId, scanKnownTaskDirs, taskRefFor, observationRuntimeExists } from '../task-identity'
+import { redactText, type StoreBindingContext, type StoreLimits, type VerifyAliasesResult } from './store-core'
 
 /**
  * 观测存储主进程服务（S0 G3 第一片，design §4/§5.1/§5.2）：

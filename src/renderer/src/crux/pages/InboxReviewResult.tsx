@@ -1,9 +1,9 @@
 import { useEffect, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { useCrux } from '@/crux/store'
 import type { CruxTask } from '@shared/crux'
 import type { CruxMaterialScope } from '@shared/crux-task-materials'
 import { TASK_MATERIAL_LABELS } from '@workspace/collaboration/task-materials/material-presentation'
-import { api } from '../../api'
-import { useCrux } from '../store'
 
 const reviewPrefix = 'task-material-review:'
 

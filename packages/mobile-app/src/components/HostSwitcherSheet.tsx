@@ -1,10 +1,10 @@
-import type { JSX } from 'react'
 import { Check, Laptop, Plus, RefreshCw, Unlink } from 'lucide-react'
+import type { JSX } from 'react'
+import { endpointKindLabel, latencySignalLevel } from '@mobile/lib/format'
+import { haptics } from '@mobile/native/bridge'
+import { useMobileStore } from '@mobile/store/mobileStore'
 import { Button, HoldToConfirmButton, SignalMeter } from '@workspace/controls/ui'
 import { BottomSheet } from './BottomSheet'
-import { useMobileStore } from '../store/mobileStore'
-import { endpointKindLabel, latencySignalLevel } from '../lib/format'
-import { haptics } from '../native/bridge'
 
 export function HostSwitcherSheet(): JSX.Element {
   const open = useMobileStore((s) => s.hostSheetOpen)

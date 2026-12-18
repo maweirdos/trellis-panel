@@ -1,7 +1,7 @@
+import { api } from '@/api'
+import { openConversationInGlobalChat } from '@/crux/execution/navigation'
+import { useCrux } from '@/crux/store'
 import type { CruxTask } from '@shared/crux'
-import { api } from '../api'
-import { useCrux } from '../crux/store'
-import { openConversationInGlobalChat } from '../crux/execution/navigation'
 
 export async function openTaskWorkThread(task: CruxTask, threadId: string, current: () => boolean): Promise<void> {
   const context = useCrux.getState().workspaceContext

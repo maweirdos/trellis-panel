@@ -1,10 +1,10 @@
 import { lstatSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import type { ConversationRuntimePermissionRequest } from '@main/services/pi/runtime-port'
 import {
   captureAcpPermissionToolFacts, formatAcpPermissionReview, hasNativeEditContent, isAcpPermissionReviewable,
   type AcpPermissionReview, type AcpPermissionToolFacts,
-} from '../../../shared/acp-permission-review'
-import type { ConversationRuntimePermissionRequest } from '../pi/runtime-port'
+} from '@shared/acp-permission-review'
 
 type ToolEvent = AcpPermissionToolFacts & {
   toolCallId: string

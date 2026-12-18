@@ -1,12 +1,12 @@
-import { getUserDataPath } from '../../platform/host-env'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { checkedDirectory, directoryIdentity, pathKey } from './files'
+import { getUserDataPath } from '@main/platform/host-env'
+import { IntegrationError } from '@main/services/integrations/types'
+import { requirementKnowledgeSourceSnapshotSchema } from '@shared/conversation-requirement-knowledge'
 import { localPrivateCreatorIdentity } from './creator-identity'
-import { ConversationStorage } from './storage'
+import { checkedDirectory, directoryIdentity, pathKey } from './files'
 import { RequirementKnowledgeService } from './requirement-knowledge'
-import { IntegrationError } from '../integrations/types'
-import { requirementKnowledgeSourceSnapshotSchema } from '../../../shared/conversation-requirement-knowledge'
+import { ConversationStorage } from './storage'
 
 const identitySchema = z.object({ conversationId: z.string().uuid(), creatorId: z.string().min(1).max(256) }).strict()
 

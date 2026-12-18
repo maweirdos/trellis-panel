@@ -1,7 +1,7 @@
-import type { JSX } from 'react'
 import { Box, Server } from 'lucide-react'
+import type { JSX } from 'react'
+import { DisclosureGrid, Segmented, SummaryDisclosure, Switch } from '@/my/ui'
 import { formatJenkinsBinding, jenkinsBindingSchema, jenkinsRepositorySchema, parseJenkinsBinding } from '@shared/jenkins-delivery'
-import { DisclosureGrid, Segmented, SummaryDisclosure, Switch } from '../../ui'
 
 export function jenkinsDraft(scope?: string) {
   const saved = scope ? parseJenkinsBinding(scope) : null

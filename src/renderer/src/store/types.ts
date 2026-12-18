@@ -1,3 +1,11 @@
+import type { StateCreator } from 'zustand'
+import type { api } from '@/api'
+import type {
+  ObservationCursor,
+  ObservationHealth,
+  ObservationItem,
+  ObservationStatusResult
+} from '@shared/observability/store'
 import type {
   InboxItem,
   ProjectSnapshot,
@@ -5,17 +13,9 @@ import type {
   TaskInfo,
   ToastEvent,
   TodoItem
-} from '../../../shared/types'
-import type {
-  ObservationCursor,
-  ObservationHealth,
-  ObservationItem,
-  ObservationStatusResult
-} from '../../../shared/observability/store'
-import type { api } from '../api'
-import type { StateCreator } from 'zustand'
-import type { ReadingSessionState, ReadingVersion } from '@workspace/reader/reading-session'
+} from '@shared/types'
 import type { ReaderWidthPref } from '@workspace/reader/reader-prefs'
+import type { ReadingSessionState, ReadingVersion } from '@workspace/reader/reading-session'
 
 /* ---------------- 公共类型（store.ts 原样再导出，页面零改动） ---------------- */
 

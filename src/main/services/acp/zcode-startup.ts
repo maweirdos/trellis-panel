@@ -1,10 +1,10 @@
-import { getAppPath, hostPaths, isPackagedApp } from '../../platform/host-env'
-import { profileDirectory } from '../../platform/storage-paths'
 import { execFile } from 'node:child_process'
 import { lstatSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
 import { z } from 'zod'
-import { writeAtomic } from '../../platform/files'
+import { writeAtomic } from '@main/platform/files'
+import { getAppPath, hostPaths, isPackagedApp } from '@main/platform/host-env'
+import { profileDirectory } from '@main/platform/storage-paths'
 
 const preparations = new Map<string, Promise<void>>()
 const resultSchema = z.object({ version: z.literal(1), status: z.enum(['prepared', 'unsupported', 'degraded', 'fallback']) }).passthrough()

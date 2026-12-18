@@ -1,4 +1,3 @@
-import { useEffect, useMemo, useRef, type JSX } from 'react'
 import {
   AlertCircle,
   ChevronDown,
@@ -9,12 +8,13 @@ import {
   Settings,
   ShieldAlert,
 } from 'lucide-react'
+import { useEffect, useMemo, useRef, type JSX } from 'react'
+import { BrandMark } from '@mobile/components/BrandMark'
+import { formatRelativeTime, middleTruncate } from '@mobile/lib/format'
+import { haptics } from '@mobile/native/bridge'
+import { useMobileStore } from '@mobile/store/mobileStore'
 import type { MobileThreadFilter, MobileThreadSummary } from '@shared/mobile-gateway'
 import { Button, EmptyState, SearchInput } from '@workspace/controls/ui'
-import { BrandMark } from '../components/BrandMark'
-import { useMobileStore } from '../store/mobileStore'
-import { formatRelativeTime, middleTruncate } from '../lib/format'
-import { haptics } from '../native/bridge'
 
 const FILTERS: ReadonlyArray<{ readonly id: MobileThreadFilter; readonly label: string }> = [
   { id: 'all', label: '全部' },

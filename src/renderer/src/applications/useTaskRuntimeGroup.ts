@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { api } from '@/api'
+import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
 import type { TaskRuntimeGroupNode, TaskRuntimeGroupPlan, TaskRuntimeGroupRequest } from '@shared/task-runtime-group'
-import { api } from '../api'
-import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '../utils/interaction-scope'
 
 type Operation = Exclude<TaskRuntimeGroupRequest, { action: 'plan' }>
 type Pending = Operation['action'] | 'sleep' | 'page'

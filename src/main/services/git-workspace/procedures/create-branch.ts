@@ -1,9 +1,9 @@
-import { gitWorkspaceCreateBranchSchema, type GitWorkspaceMutationResult } from '../../../../shared/git-workspace'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext } from '../types'
-import { parse, checkScope, guardContext, validBranch, assertSwitchable } from '../lib/helpers'
-import { runGit } from '../lib/git'
-import { repositoryState } from '../lib/state'
+import { runGit } from '@main/services/git-workspace/lib/git'
+import { parse, checkScope, guardContext, validBranch, assertSwitchable } from '@main/services/git-workspace/lib/helpers'
+import { repositoryState } from '@main/services/git-workspace/lib/state'
+import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext } from '@main/services/git-workspace/types'
+import { gitWorkspaceCreateBranchSchema, type GitWorkspaceMutationResult } from '@shared/git-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
 
 export async function createBranch(context: GitWorkspaceProcedureContext, root: string, input: unknown, options: GitWorkspaceOperationOptions): Promise<GitWorkspaceMutationResult> {
   try {

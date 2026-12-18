@@ -1,17 +1,17 @@
 /** Typed team bridge; machine credentials/trusted source adapters are never IPC options. */
 import { realpath } from 'node:fs/promises'
-import { z } from 'zod'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { projectFileSourceKind } from '../../shared/contracts/document-material'
-import { desktopWorkflowPublicationSchema, type TeamDesktopReply } from '../../shared/team-desktop-bridge'
-import type { DesktopTeamApi } from '../../shared/team-desktop'
-import { getProjectRoot, getProjectGeneration } from '../state'
-import { resolveTeamPublicationSource } from '../services/team-publication-source'
-import { withDesktopTeamService, notifyDesktopTeamChanged } from '../services/team-desktop'
-import { cruxWorkspaceStatus, selectCruxWorkspace } from '../services/crux/connection-service'
-import { handle } from './registry'
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
+import { z } from 'zod'
+import { cruxWorkspaceStatus, selectCruxWorkspace } from '@main/services/crux/connection-service'
+import { withDesktopTeamService, notifyDesktopTeamChanged } from '@main/services/team-desktop'
+import { resolveTeamPublicationSource } from '@main/services/team-publication-source'
+import { getProjectRoot, getProjectGeneration } from '@main/state'
+import { projectFileSourceKind } from '@shared/contracts/document-material'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
+import type { DesktopTeamApi } from '@shared/team-desktop'
+import { desktopWorkflowPublicationSchema, type TeamDesktopReply } from '@shared/team-desktop-bridge'
+import { handle } from './registry'
 
 async function reply<T>(work: () => Promise<T>): Promise<TeamDesktopReply<T>> {
   try { return { ok: true, value: await work() } }

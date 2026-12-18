@@ -1,4 +1,3 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
 import {
   ArrowRight,
   Bug,
@@ -27,6 +26,24 @@ import {
   Terminal,
   X
 } from 'lucide-react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { AgentAvatar, AgentAvatarPicker } from '@/crux/AgentAvatar'
+import { AppBrandIcon } from '@/crux/AppBrandIcon'
+import type {
+  AgentExtendedMeta,
+  AgentMarketTemplate,
+  IsolationMode,
+  SkillMarketPreset
+} from '@/crux/collaboration-platform-store'
+import {
+  matchDetectedRuntime,
+  RUNTIME_KIND_OPTIONS,
+  runtimeKindLabel
+} from '@/crux/local-execution-slot'
+import { Field, inputClass, Select } from '@/crux/ui'
+import { Button, Checkbox, DisclosureGrid, Segmented, Switch, Tooltip } from '@/my/ui'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import type {
   CruxAgent,
   CruxAgentAvatarId,
@@ -34,24 +51,7 @@ import type {
   CruxSkill,
   CruxSpace
 } from '@shared/crux'
-import type { AcpAgentStatus } from '../../../../shared/types'
-import { ToolBrandIcon } from '../../components/ToolBrandIcon'
-import { Button, Checkbox, DisclosureGrid, Segmented, Switch, Tooltip } from '../../my/ui'
-import { useCopyFeedback } from '../../utils/use-copy-feedback'
-import { AgentAvatar, AgentAvatarPicker } from '../AgentAvatar'
-import { AppBrandIcon } from '../AppBrandIcon'
-import type {
-  AgentExtendedMeta,
-  AgentMarketTemplate,
-  IsolationMode,
-  SkillMarketPreset
-} from '../collaboration-platform-store'
-import {
-  matchDetectedRuntime,
-  RUNTIME_KIND_OPTIONS,
-  runtimeKindLabel
-} from '../local-execution-slot'
-import { Field, inputClass, Select } from '../ui'
+import type { AcpAgentStatus } from '@shared/types'
 import {
   getSkillVisualMeta,
   isolationModeLabel,

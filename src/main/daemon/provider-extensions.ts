@@ -1,6 +1,6 @@
-import type { ProviderId } from '../../shared/integrations'
-import { DaemonError } from '../platform/errors'
-import { ExtensionHost, type ExtensionScope } from '../platform/extension-host'
+import { DaemonError } from '@main/platform/errors'
+import { ExtensionHost, type ExtensionScope } from '@main/platform/extension-host'
+import type { ProviderId } from '@shared/integrations'
 import type { ProviderContribution } from './provider-contributions'
 import type { ProviderDomain, ProviderRegistration } from './provider-domain'
 

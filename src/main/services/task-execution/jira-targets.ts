@@ -1,9 +1,9 @@
+import { createExternalWorkClient } from '@main/services/daemon-client/provider-workspaces'
+import { getProjectGeneration, getProjectRoot } from '@main/state'
+import type { TaskExecutionExternalRef, TaskExecutionSession } from '@shared/task-execution-session'
 import {
   additionalTargetProblem, conflictsWithRelease, launchRepositories, matchingTargets, selectedFixVersion, targetNames, type FixVersion,
-} from '../../../shared/task-launch-branches'
-import type { TaskExecutionExternalRef, TaskExecutionSession } from '../../../shared/task-execution-session'
-import { getProjectGeneration, getProjectRoot } from '../../state'
-import { createExternalWorkClient } from '../daemon-client/provider-workspaces'
+} from '@shared/task-launch-branches'
 import { inspectRepository } from './worktree-manager'
 
 function verifiedVersion(ref: TaskExecutionExternalRef, live: FixVersion[] | undefined, versionId?: string): FixVersion | null {

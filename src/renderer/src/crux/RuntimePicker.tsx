@@ -1,19 +1,19 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { ChevronDown, RefreshCw, Settings2 } from 'lucide-react'
-import { cleanModelDisplayName } from '@shared/model-selection'
-import type { AcpAgentStatus } from '../../../shared/types'
-import { api, hasIpc } from '../api'
-import { runtimeIssue, runtimeSettingsState, useRuntimeSettingsCatalog } from '../acp/runtime-settings'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { runtimeIssue, runtimeSettingsState, useRuntimeSettingsCatalog } from '@/acp/runtime-settings'
 import {
   ensureRuntimeInventoryLoaded,
   getRuntimeInventorySnapshot,
   publishRuntimeInventorySnapshot,
   subscribeRuntimeInventory
-} from '../acp/useRuntimeInventoryRefresh'
-import { ToolBrandIcon } from '../components/ToolBrandIcon'
-import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '../my/ui'
-import { useApp } from '../store'
-import { useInteractionActive } from '../utils/interaction-scope'
+} from '@/acp/useRuntimeInventoryRefresh'
+import { api, hasIpc } from '@/api'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionActive } from '@/utils/interaction-scope'
+import { cleanModelDisplayName } from '@shared/model-selection'
+import type { AcpAgentStatus } from '@shared/types'
 import { matchCatalogModelForRuntime } from './agent-chat-bridge'
 import { resolveRuntimeDisplayName, toCruxRuntimeKind, type LocalExecutionSlot } from './local-execution-slot'
 import { useCrux } from './store'

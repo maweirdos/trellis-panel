@@ -1,8 +1,8 @@
 import { useEffect, useSyncExternalStore } from 'react'
+import { api, hasIpc } from '@/api'
+import { projectRootKey } from '@/my/navigation'
+import { useApp } from '@/store'
 import type { ApplicationDefinition, ApplicationFailure, ApplicationResult, ApplicationRun, ApplicationRuntimeEvent, ApplicationSaveInput, ApplicationSummary } from '@shared/app-runtime'
-import { api, hasIpc } from '../api'
-import { useApp } from '../store'
-import { projectRootKey } from '../my/navigation'
 import { beginRunReceipt, finishRunReceipt } from './useApplicationInstances'
 
 export type ApplicationEditor = { kind: 'new'; npm?: boolean } | { kind: 'edit' | 'remove'; definition: ApplicationDefinition }

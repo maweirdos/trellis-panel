@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { Loader2 } from 'lucide-react'
-import { api, hasIpc } from '../api'
-import { Button, Checkbox } from '../my/ui'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { Button, Checkbox } from '@/my/ui'
+import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
+import { acpSkillPathSchema } from '@shared/acp-context'
 import { relativePathUnderRoot, sameRelativeDocumentPath } from '@workspace/reader/reader-paths'
-import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
-import { acpSkillPathSchema } from '../../../shared/acp-context'
 
 interface ProjectSkill { relativePath: string; name: string; description: string }
 interface SkillScan { root: string; loading: boolean; skills: ProjectSkill[]; error: string; complete: boolean }

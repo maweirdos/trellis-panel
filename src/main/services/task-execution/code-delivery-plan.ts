@@ -1,15 +1,21 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { CodeDeliveryChoice, CodeDeliveryIntegrationCopy, CodeDeliveryMember, CodeDeliveryPreview, CodeDeliveryPreviewRequest } from '../../../shared/task-code-delivery'
-import { codeDeliveryChoiceSchema } from '../../../shared/task-code-delivery'
-import type { TaskExecutionSession } from '../../../shared/task-execution-session'
-import { hash, pathKey } from '../private-conversations/files'
-import { resolveWorkcopy } from '../workcopy-use/identity'
-import { activeIntegrations, deliveryChoices, deliveryRecords, integrationIdentity } from './code-delivery-copies'
-import { checkRelease, localTarget } from './code-delivery-worktree'
-import { planFixes, reviewExternalMerge } from './code-delivery-fixes'
+import { hash, pathKey } from '@main/services/private-conversations/files'
+import { resolveWorkcopy } from '@main/services/workcopy-use/identity'
+import {
+  type CodeDeliveryChoice,
+  type CodeDeliveryIntegrationCopy,
+  type CodeDeliveryMember,
+  type CodeDeliveryPreview,
+  type CodeDeliveryPreviewRequest,
+  codeDeliveryChoiceSchema,
+} from '@shared/task-code-delivery'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { changedFiles, mergedTree, selectedTree } from './adoption-snapshot'
+import { activeIntegrations, deliveryChoices, deliveryRecords, integrationIdentity } from './code-delivery-copies'
+import { planFixes, reviewExternalMerge } from './code-delivery-fixes'
 import { contains, deliveryCopy, deliveryEffect, divergence, integrationTree, remoteIdentity, type DeliveryCopy } from './code-delivery-git'
+import { checkRelease, localTarget } from './code-delivery-worktree'
 import { memberDirectories } from './member-context'
 import { reviewPage } from './review-links'
 import { inspectDeliveryVerification } from './verification'

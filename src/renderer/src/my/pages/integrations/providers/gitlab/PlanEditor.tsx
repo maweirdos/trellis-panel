@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ChevronRight, Search } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { Select } from '@/components/Select'
+import { IntegrationMappingEditor, type IntegrationMappingRow } from '@/my/pages/integrations/IntegrationSections'
+import { Button, Checkbox, DisclosureGrid } from '@/my/ui'
+import { useInteractionGuard } from '@/utils/interaction-scope'
 import { gitlabMappingSchema, type GitlabBinding, type GitlabField, type GitlabInput, type GitlabOutput, type GitlabProject, type GitlabUser } from '@shared/gitlab-integration'
-import { useInteractionGuard } from '../../../../../utils/interaction-scope'
-import { Select } from '../../../../../components/Select'
-import { Button, Checkbox, DisclosureGrid } from '../../../../ui'
-import { IntegrationMappingEditor, type IntegrationMappingRow } from '../../IntegrationSections'
 
 function GitlabPlanDisclosure({ label, children }: { label: string; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)

@@ -1,4 +1,3 @@
-import { useState, type JSX } from 'react'
 import {
   AlertCircle,
   ArrowUpRight,
@@ -14,6 +13,11 @@ import {
   Terminal,
   XCircle,
 } from 'lucide-react'
+import { useState, type JSX } from 'react'
+import { openFocusedConversationInHome } from '@/crux/execution/navigation'
+import { useCrux } from '@/crux/store'
+import { formatCollaborationTime } from '@/crux/ui'
+import { Button } from '@/my/ui'
 import type { CruxAutomation, CruxAutomationRun, CruxAutomationRunOutcome } from '@shared/crux'
 import { isActiveAutomationOutcome, type CruxAutomationLiveRun } from '@shared/crux-automation-runtime'
 import {
@@ -23,10 +27,6 @@ import {
   nextAutomationRuns,
   normalizeAutomationSchedule,
 } from '@shared/crux-automation-schedule'
-import { Button } from '../../../my/ui'
-import { openFocusedConversationInHome } from '../../execution/navigation'
-import { useCrux } from '../../store'
-import { formatCollaborationTime } from '../../ui'
 
 export function runOutcomeMeta(outcome: CruxAutomationRunOutcome): {
   readonly label: string

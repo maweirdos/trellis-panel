@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { jenkinsDeliveryResultSchema, type JenkinsBinding, type JenkinsDeliveryInput, type JenkinsDeliveryResult } from '../../../../shared/jenkins-delivery'
-import { recordOf, rowsOf } from '../transport'
+import { recordOf, rowsOf } from '@main/services/integrations/transport'
+import { jenkinsDeliveryResultSchema, type JenkinsBinding, type JenkinsDeliveryInput, type JenkinsDeliveryResult } from '@shared/jenkins-delivery'
 import { requireJenkinsMatch, type JenkinsJob } from './jenkins-job'
 
 const label = jenkinsDeliveryResultSchema.shape.build.unwrap().shape.artifact.unwrap()

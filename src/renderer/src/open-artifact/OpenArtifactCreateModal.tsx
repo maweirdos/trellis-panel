@@ -1,13 +1,13 @@
-import { useState, type JSX } from 'react'
+import './open-artifact.css'
 import { BarChart3, Clapperboard, FileText, Globe, Layers, LayoutGrid, Palette, Presentation, Table2 } from 'lucide-react'
+import { useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Button, Modal } from '@/my/ui'
 import {
   OPEN_ARTIFACT_TYPE_CATALOG,
   type OpenArtifactBuiltinTypeId,
   type OpenArtifactViewTarget
-} from '../../../shared/open-artifact'
-import { api } from '../api'
-import { Button, Modal } from '../my/ui'
-import './open-artifact.css'
+} from '@shared/open-artifact'
 
 const ICON_BY_TYPE: Record<OpenArtifactBuiltinTypeId, typeof FileText> = {
   docs: FileText,

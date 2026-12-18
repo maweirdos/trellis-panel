@@ -1,5 +1,3 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
-import { createPortal } from 'react-dom'
 import { clsx } from 'clsx'
 import {
   Bot,
@@ -12,12 +10,14 @@ import {
   Star,
   User
 } from 'lucide-react'
-import { useApp } from '../../../store'
-import { MOTION_POP_EXIT_MS, usePresence } from '../../motion'
-import { Avatar, DropdownDivider, DropdownHeader, DropdownItem } from '../../ui'
-import { PriorityIcon, StateGroupIcon } from '../../icons'
-import { useEscLayer } from '../../../utils/use-esc-layer'
-import type { Issue, Member, Priority, WorkItemState } from '../../types'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { createPortal } from 'react-dom'
+import { PriorityIcon, StateGroupIcon } from '@/my/icons'
+import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
+import type { Issue, Member, Priority, WorkItemState } from '@/my/types'
+import { Avatar, DropdownDivider, DropdownHeader, DropdownItem } from '@/my/ui'
+import { useApp } from '@/store'
+import { useEscLayer } from '@/utils/use-esc-layer'
 import {
   canEditWorkItem,
   issueAssigneeIds,

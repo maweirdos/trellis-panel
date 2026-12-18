@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { IpcErrorCode, ipcFail, type IpcFail } from './ipc-errors'
 import { integrationAccountSchema, integrationJobSchema, integrationSourceSchema, syncPlanSchema } from './integration-work'
+import { IpcErrorCode, ipcFail, type IpcFail } from './ipc-errors'
 
 export const GITLAB_WORKSPACE_VERSION = 1 as const
 export const GITLAB_WRITE_SCOPES = ['api'] as const

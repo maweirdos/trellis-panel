@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { feishuAppIdSchema } from '../../../../shared/feishu-integration'
-import { integrationFetch } from '../transport'
-import { IntegrationError } from '../types'
+import { integrationFetch } from '@main/services/integrations/transport'
+import { IntegrationError } from '@main/services/integrations/types'
+import { feishuAppIdSchema } from '@shared/feishu-integration'
 
 export const FEISHU_OPEN = 'https://open.feishu.cn'
 export const FEISHU_ACCOUNTS = 'https://accounts.feishu.cn'

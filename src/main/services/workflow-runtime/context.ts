@@ -1,13 +1,13 @@
 /** Clean-room context selection: immutable baseline + relevant delta, never full chat history. */
-import { projectFileSourceKind } from '../../../shared/contracts/document-material'
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { createHash } from 'crypto'
+import type { PreparedMaterials } from '@main/services/acp/materials'
+import { projectFileSourceKind } from '@shared/contracts/document-material'
+import type { AcpMaterialSource } from '@shared/types'
 import {
   contextManifestSchema, materialVersionSchema, versionedAssetRefSchema,
   workflowJsonSchema, workflowScopeSchema, type ContextManifest, type ContextMaterial
-} from '../../../shared/workflow'
-import type { AcpMaterialSource } from '../../../shared/types'
-import type { PreparedMaterials } from '../acp/materials'
+} from '@shared/workflow'
 import { WorkflowMaterialStore } from './materials'
 import { materialOwnerSchema, workflowMaterialRefSchema, WorkflowRuntimeError, type StoredWorkflowMaterial } from './types'
 

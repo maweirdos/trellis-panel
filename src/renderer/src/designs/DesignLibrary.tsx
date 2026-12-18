@@ -1,4 +1,5 @@
-import { memo, useEffect, useRef, useState, type JSX, type RefObject } from 'react'
+import './design-workspace.css'
+import './design-library.css'
 import {
   ArrowUpRight,
   FileText,
@@ -9,14 +10,13 @@ import {
   PanelsTopLeft,
   Presentation
 } from 'lucide-react'
+import { memo, useEffect, useRef, useState, type JSX, type RefObject } from 'react'
+import { conversationValue } from '@/conversations/client'
+import { Button } from '@/my/ui'
+import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '@/utils/intent-prewarm'
 import type { DesignConversationSummary, DesignSummary, DesignThumbnailResult } from '@shared/design-workspace'
-import { conversationValue } from '../conversations/client'
 import { CreationCardShell, CreationStageSchematic } from '@workspace/creations/CreationCardShell'
-import { Button } from '../my/ui'
-import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '../utils/intent-prewarm'
 import { designClient } from './client'
-import './design-workspace.css'
-import './design-library.css'
 
 export function formatRelativeTime(timestamp: number | string | Date): string {
   const time = typeof timestamp === 'number' ? timestamp : new Date(timestamp).getTime()

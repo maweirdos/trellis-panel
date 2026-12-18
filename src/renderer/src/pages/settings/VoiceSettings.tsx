@@ -1,5 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import './voice-settings.css'
 import { ChevronRight, Plus, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { Select } from '@/components/Select'
+import { useSpeechSettings } from '@/conversation-workbench/speech/useSpeechSettings'
+import { Button, DisclosureGrid, EmptyState, Switch } from '@/my/ui'
+import { useApp } from '@/store'
 import {
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   type SpeechAcceleration,
@@ -12,14 +17,9 @@ import {
   type SpeechStatus,
 } from '@shared/speech'
 import { effectiveSpeechLanguage, normalizeSpeechTerm, speechLanguageLabel } from '@shared/speech-utils'
-import { Button, DisclosureGrid, EmptyState, Switch } from '../../my/ui'
-import { Select } from '../../components/Select'
-import { useApp } from '../../store'
-import { useSpeechSettings } from '../../conversation-workbench/speech/useSpeechSettings'
 import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 import { VoiceMicrophoneSection } from './VoiceMicrophoneSection'
 import { VoiceModelBrowser } from './VoiceModelBrowser'
-import './voice-settings.css'
 
 function VoiceDisclosure({ label, children }: { label: string; children: JSX.Element[] }): JSX.Element {
   const [open, setOpen] = useState(false)

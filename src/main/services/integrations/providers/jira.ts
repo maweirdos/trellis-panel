@@ -1,7 +1,7 @@
-import { jiraComment, jiraSearchPaged, jiraTransitions, jiraTransitionVerified } from '../../jira'
-import { jiraConfig } from '../legacy'
+import { jiraConfig } from '@main/services/integrations/legacy'
+import { IntegrationError, type TaskSourcePort } from '@main/services/integrations/types'
+import { jiraComment, jiraSearchPaged, jiraTransitions, jiraTransitionVerified } from '@main/services/jira'
 import { jiraOptions } from './jira-auth'
-import { IntegrationError, type TaskSourcePort } from '../types'
 
 /** Reuses the Server 8.1 REST v2/recovery implementation; no replacement Cloud SDK. */
 export const jiraSourcePort: TaskSourcePort = {

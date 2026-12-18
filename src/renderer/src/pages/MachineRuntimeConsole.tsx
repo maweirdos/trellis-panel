@@ -1,42 +1,37 @@
-import { useShallow } from 'zustand/react/shallow'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import './machines.css'
 import {
   Activity, AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Coffee, Copy,
   Download, ExternalLink, Eye, EyeOff, FolderOpen, Globe, HardDrive, Layers, Loader2, LocateFixed, Lock, Monitor,
   Play, Plus, Redo2, RefreshCw, RotateCcw, Search, Server, Settings2, Square, Star, Terminal, Trash2, Undo2, UsersRound, X, Zap
 } from 'lucide-react'
-import type { CruxAgent, CruxWorkingDirectoryMode } from '@shared/crux'
-import { BUILTINS, BUNDLED, MANAGED_ADAPTERS, NATIVES } from '@shared/acp-runtime-catalog'
-import type { DesktopTeamConnection } from '@shared/team-desktop'
-import type { AcpAgentStatus, AcpProfileArg, AcpProfileEnvVar, AcpRuntimeDefaults, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress } from '../../../shared/types'
-import { isDaemonVersionError } from '../../../shared/daemon/health-errors'
-import { api, hasIpc } from '../api'
-import { useDaemonRecoveryEffect } from '../daemon/useDaemonHealth'
-import { cleanRuntimeConfig, runtimeConfigError } from '../acp/runtime-config'
-import { runtimeConnectionState } from '../acp/runtime-status'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { cleanRuntimeConfig, runtimeConfigError } from '@/acp/runtime-config'
 import {
   canInstallRuntime, canTestRuntime, conversationSource, openLocalProviders, runtimeInstanceId, runtimeIssue,
   runtimeSettingsState, useRuntimeSettingsCatalog
-} from '../acp/runtime-settings'
-import { getRuntimeInventorySnapshot, publishRuntimeInventorySnapshot, subscribeRuntimeInventory, useRuntimeInventoryRefresh } from '../acp/useRuntimeInventoryRefresh'
+} from '@/acp/runtime-settings'
+import { runtimeConnectionState } from '@/acp/runtime-status'
 import {
   consumeFocusRuntimeRequest,
   dismissAgentUpdateTask,
   retryAgentUpdate,
   startAgentUpdate,
   useAgentUpdateCenter
-} from '../acp/useAgentUpdateCenter'
-import { useInteractionActive, useInteractionSignal } from '../utils/interaction-scope'
-import { useCopyFeedback } from '../utils/use-copy-feedback'
-import { confirmDialog } from '../components/Dialogs'
-import { Select } from '../components/Select'
-import { ToolBrandIcon } from '../components/ToolBrandIcon'
-import { FeedbackNotice, normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
+} from '@/acp/useAgentUpdateCenter'
+import { getRuntimeInventorySnapshot, publishRuntimeInventorySnapshot, subscribeRuntimeInventory, useRuntimeInventoryRefresh } from '@/acp/useRuntimeInventoryRefresh'
+import { api, hasIpc } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { Select } from '@/components/Select'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { AgentAvatar } from '@/crux/AgentAvatar'
+import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
 import {
   useCollaborationPlatform,
   type CustomRuntimeConfig,
   type IsolationMode
-} from '../crux/collaboration-platform-store'
+} from '@/crux/collaboration-platform-store'
+import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import {
   APPROVAL_OPTIONS_BY_RUNTIME,
   resolveRuntimeInstanceId,
@@ -45,20 +40,25 @@ import {
   WORKDIR_MODE_OPTIONS,
   type LocalApprovalPolicy,
   type MachineVisibilityScope
-} from '../crux/local-execution-slot'
+} from '@/crux/local-execution-slot'
+import { customRuntimeBrand, runtimePresets, type BrandedRuntime } from '@/crux/runtime-presets'
+import { useCrux } from '@/crux/store'
+import { useDaemonRecoveryEffect } from '@/daemon/useDaemonHealth'
+import { FeedbackNotice, normalizeFeedbackDiagnostic } from '@/my/FeedbackNotice'
+import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
+import { ContextSidebarPane } from '@/my/layout/ContextRegion'
+import { Button, Dropdown, EmptyState, Modal, ModalPresence, Switch, Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionActive, useInteractionSignal } from '@/utils/interaction-scope'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
+import { BUILTINS, BUNDLED, MANAGED_ADAPTERS, NATIVES } from '@shared/acp-runtime-catalog'
+import type { CruxAgent, CruxWorkingDirectoryMode } from '@shared/crux'
+import { isDaemonVersionError } from '@shared/daemon/health-errors'
 import { isActiveTaskExecutionStatus } from '@shared/task-execution-session'
-import { useTaskExecutions } from '../crux/execution/useTaskExecutions'
-import { useCrux } from '../crux/store'
-import { AgentAvatar } from '../crux/AgentAvatar'
-import { useAgentChatBridge } from '../crux/agent-chat-bridge'
-import { customRuntimeBrand, runtimePresets, type BrandedRuntime } from '../crux/runtime-presets'
+import type { DesktopTeamConnection } from '@shared/team-desktop'
+import type { AcpAgentStatus, AcpProfileArg, AcpProfileEnvVar, AcpRuntimeDefaults, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress } from '@shared/types'
 import { RuntimeEffort, RuntimeEffortPicker, useRuntimeAppearance } from './RuntimeEffort'
 import { RuntimeChip, RuntimeSignal, RuntimeDiagnostics, type RuntimeProbe } from './RuntimeSignal'
-import { ContextSidebarPane } from '../my/layout/ContextRegion'
-import { Button, Dropdown, EmptyState, Modal, ModalPresence, Switch, Tooltip } from '../my/ui'
-import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
-import { useApp } from '../store'
-import './machines.css'
 
 interface DaemonSummary {
   running: boolean

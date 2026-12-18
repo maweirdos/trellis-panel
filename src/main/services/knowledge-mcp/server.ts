@@ -1,16 +1,20 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { McpServer as McpServerInstance } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { StreamableHTTPServerTransport as StreamableHTTPServerTransportInstance } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
-import type { KnowledgeReadResult, KnowledgeScope, KnowledgeSearchResult } from '../../../shared/knowledge-access'
-import { KNOWLEDGE_READ_PAGE_LIMIT } from '../../../shared/knowledge-access'
-import { KnowledgeReadVersionError, type KnowledgeOwner, type KnowledgeReadInput, type KnowledgeSearchInput } from '../knowledge-access/types'
-import { IntegrationError } from '../integrations/types'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
-import type { KnowledgeConversationInput, KnowledgeConversationResult, KnowledgeOperation } from '../../../shared/knowledge-conversation'
-import { conversationOperationId } from './operation'
+import { IntegrationError } from '@main/services/integrations/types'
+import { KnowledgeReadVersionError, type KnowledgeOwner, type KnowledgeReadInput, type KnowledgeSearchInput } from '@main/services/knowledge-access/types'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import {
+  type KnowledgeReadResult,
+  type KnowledgeScope,
+  type KnowledgeSearchResult,
+  KNOWLEDGE_READ_PAGE_LIMIT,
+} from '@shared/knowledge-access'
+import type { KnowledgeConversationInput, KnowledgeConversationResult, KnowledgeOperation } from '@shared/knowledge-conversation'
 import { KNOWLEDGE_CONVERSATION_INSTRUCTIONS } from './instructions'
+import { conversationOperationId } from './operation'
 import { formatKnowledgeResult, KNOWLEDGE_SEARCH_LIMIT } from './results'
 
 const MAX_BODY_BYTES = 1024 * 1024
@@ -527,7 +531,7 @@ export class KnowledgeMcpConnection {
     timer.unref()
     try {
       this.assertTurn(turn)
-      const { buildKbV2RagContextLocal } = await import('../kb/kb-v2-core')
+      const { buildKbV2RagContextLocal } = await import('@main/services/kb/kb-v2-core')
       const pack = await buildKbV2RagContextLocal(
         {
           query: input.query,

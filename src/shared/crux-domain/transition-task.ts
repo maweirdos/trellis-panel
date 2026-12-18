@@ -1,16 +1,20 @@
-import type {
-  CruxSnapshot, CruxTaskAction, CruxTaskStage,
-  CruxTaskWorkflowArtifact, CruxTransitionTaskInput
-} from '../crux'
-import { cruxTransitionTaskInputSchema } from '../crux-schema'
-import { currentPostInput, fixedPostInput } from '../crux'
-import { taskInputCanonical } from '../team-canonical'
+import {
+  type CruxSnapshot,
+  type CruxTaskAction,
+  type CruxTaskStage,
+  type CruxTaskWorkflowArtifact,
+  type CruxTransitionTaskInput,
+  currentPostInput,
+  fixedPostInput,
+} from '@shared/crux'
+import { cruxTransitionTaskInputSchema } from '@shared/crux-schema'
+import type { TaskDeliveryDependencies } from '@shared/task-delivery'
+import { taskInputCanonical } from '@shared/team-canonical'
 import { pushActivity, pushInbox } from './activity-inbox'
 import { validateExecutor } from './core'
 import { fail } from './errors'
 import { evaluateAutomationsForStatus, refreshTaskDispatch, setTaskIterations, taskStatusForCategory } from './planning'
 import { mutate, nextId, nowIso } from './store'
-import type { TaskDeliveryDependencies } from '../task-delivery'
 import { applyTaskDeliveryTransition } from './task-delivery'
 import { canStartAssignedTaskPlan, getCruxTaskActions, getCruxTaskStageMetadata, isCruxTriageManager } from './workflow'
 

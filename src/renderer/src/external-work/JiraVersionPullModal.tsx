@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { Download, Loader2, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { Select } from '@/components/Select'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { Button, Checkbox, EmptyState, Modal } from '@/my/ui'
+import { useApp } from '@/store'
 import type { CruxIteration, CruxSnapshot, CruxSpace } from '@shared/crux'
 import { hasExternalWorkApi, type ExternalWorkItem } from '@shared/external-work'
 import { sameTaskExternalRef } from '@shared/task-execution-session'
-import { api, hasIpc } from '../api'
-import { Select } from '../components/Select'
-import { useApp } from '../store'
-import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
-import { Button, Checkbox, EmptyState, Modal } from '../my/ui'
 import {
   buildSpaceVersionJql,
   promoteExternalItemToSpace,

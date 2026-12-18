@@ -2,7 +2,7 @@ import { constants, copyFileSync, mkdirSync, readFileSync, realpathSync, statSyn
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { SessionManager } from '@earendil-works/pi-coding-agent'
 import { z } from 'zod'
-import type { PiInitialize } from '../protocol'
+import type { PiInitialize } from '@main/services/pi/protocol'
 
 export function isWithin(root: string, path: string): boolean {
   const part = relative(root, path)

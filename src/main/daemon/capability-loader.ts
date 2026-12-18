@@ -1,7 +1,7 @@
-import { DAEMON_CAPABILITY_IDS, type DaemonCapabilityId } from '../../shared/daemon/method-manifest'
-import type { ResourceTier } from '../../shared/resource-tier'
-import { DaemonError } from '../platform/errors'
-import { ExtensionHost } from '../platform/extension-host'
+import { DaemonError } from '@main/platform/errors'
+import { ExtensionHost } from '@main/platform/extension-host'
+import { DAEMON_CAPABILITY_IDS, type DaemonCapabilityId } from '@shared/daemon/method-manifest'
+import type { ResourceTier } from '@shared/resource-tier'
 import type { DaemonCapabilityKernelPorts, DaemonCapabilityMap } from './capabilities/ports'
 
 type Capability = DaemonCapabilityMap[DaemonCapabilityId]

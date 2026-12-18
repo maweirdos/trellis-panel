@@ -1,12 +1,12 @@
 import { existsSync } from 'node:fs'
-import type { ProviderDaemonMethod } from '../../shared/daemon-domains'
-import type { ProviderId } from '../../shared/integrations'
-import {
-  DINGTALK_WORKSPACE_METHODS, FEISHU_WORKSPACE_METHODS, GITLAB_WORKSPACE_METHODS, JIRA_WORKSPACE_METHODS
-} from '../../shared/daemon/method-manifest'
 import {
   dingtalkWorkspaceFile, feishuWorkspaceFile, gitlabWorkspaceFile, jiraPolicyFile, jiraWorkspaceDirectory
-} from '../services/integrations/workspace-state'
+} from '@main/services/integrations/workspace-state'
+import type { ProviderDaemonMethod } from '@shared/daemon-domains'
+import {
+  DINGTALK_WORKSPACE_METHODS, FEISHU_WORKSPACE_METHODS, GITLAB_WORKSPACE_METHODS, JIRA_WORKSPACE_METHODS
+} from '@shared/daemon/method-manifest'
+import type { ProviderId } from '@shared/integrations'
 
 export interface ProviderContribution {
   readonly id: ProviderId

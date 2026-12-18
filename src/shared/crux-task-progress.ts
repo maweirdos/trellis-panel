@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import type { IpcFail } from './ipc-errors'
-import { cruxWorkQuerySchema } from './crux-work'
-import { teamTaskProgressDtoSchema, teamTaskProgressStateSchema } from './team-task-progress'
 import { taskCardIdsSchema, type TaskCardSummary } from './crux-task-sync'
-import type { ExecutionArtifactRef, ExecutionCodeSource, ExecutionTestDelivery } from './team-execution-artifacts'
+import { cruxWorkQuerySchema } from './crux-work'
+import type { IpcFail } from './ipc-errors'
 import type { ProductTaskResults } from './product-task-entry'
+import type { ExecutionArtifactRef, ExecutionCodeSource, ExecutionTestDelivery } from './team-execution-artifacts'
+import { teamTaskProgressDtoSchema, teamTaskProgressStateSchema } from './team-task-progress'
 
 export const cruxProgressQuerySchema = cruxWorkQuerySchema
 export const cruxTaskCardsQuerySchema = cruxWorkQuerySchema.pick({ workspaceKey: true }).extend({ taskIds: taskCardIdsSchema }).strict()

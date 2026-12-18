@@ -1,6 +1,6 @@
-import { createPortal } from 'react-dom'
-import type { CSSProperties, JSX } from 'react'
 import { Ban, Folder, Loader2, Upload } from 'lucide-react'
+import type { CSSProperties, JSX } from 'react'
+import { createPortal } from 'react-dom'
 import type { KbCollection, KbDocument } from '@shared/kb-v2'
 import { formatBytes, formatCompactTime, kbFormatIcon, kbFormatTone } from './kb-helpers'
 

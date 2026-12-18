@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import type { ProcessOwner } from '../../shared/daemon'
-import type { LegacyIntegrationData, LegacyIntegrationInput } from '../../shared/integration-native'
-import { connectTeamGitlabThroughOwner } from '../services/integrations/team-gitlab-owner'
-import { IntegrationError } from '../services/integrations/types'
+import { connectTeamGitlabThroughOwner } from '@main/services/integrations/team-gitlab-owner'
+import { IntegrationError } from '@main/services/integrations/types'
+import type { ProcessOwner } from '@shared/daemon'
+import type { LegacyIntegrationData, LegacyIntegrationInput } from '@shared/integration-native'
 
 type Check = LegacyIntegrationData<'teamGitlabCheck'>
 type Attempt = {

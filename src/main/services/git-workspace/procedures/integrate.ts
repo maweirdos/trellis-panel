@@ -1,12 +1,12 @@
 import { existsSync, lstatSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { gitWorkspaceIntegrateSchema, GIT_WORKSPACE_LIMITS, type GitWorkspaceMutationResult } from '../../../../shared/git-workspace'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { changedTreePaths, createCommitObject, signingRequired } from '../lib/commit-object'
-import { runGit } from '../lib/git'
-import { assertSwitchable, checkScope, guardContext, indexTransaction, parse } from '../lib/helpers'
-import { canonicalDirectory, readSnapshotFile, validatePath } from '../lib/state'
-import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext, type RepositoryState } from '../types'
+import { changedTreePaths, createCommitObject, signingRequired } from '@main/services/git-workspace/lib/commit-object'
+import { runGit } from '@main/services/git-workspace/lib/git'
+import { assertSwitchable, checkScope, guardContext, indexTransaction, parse } from '@main/services/git-workspace/lib/helpers'
+import { canonicalDirectory, readSnapshotFile, validatePath } from '@main/services/git-workspace/lib/state'
+import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext, type RepositoryState } from '@main/services/git-workspace/types'
+import { gitWorkspaceIntegrateSchema, GIT_WORKSPACE_LIMITS, type GitWorkspaceMutationResult } from '@shared/git-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
 
 function manual(reason: string): never {
   throw new GitWorkspaceError(IpcErrorCode.Conflict, `${reason}，请在 IDE 中完成合并后刷新核对`)

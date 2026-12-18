@@ -1,5 +1,5 @@
-import catalog from '../../../shared/speech-catalog.json'
-import type { SpeechModelCatalogEntry } from '../../../shared/speech'
+import type { SpeechModelCatalogEntry } from '@shared/speech'
+import catalog from '@shared/speech-catalog.json'
 
 export interface SpeechBinaryAsset {
   readonly id: string

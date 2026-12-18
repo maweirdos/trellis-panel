@@ -1,5 +1,5 @@
-import type { TeamRemoteRuntimeInput, TeamRemoteRuntimeView } from '../../../shared/team-remote-runtime'
-import { sameTeamTaskRef } from '../../../shared/team-task-execution'
+import type { TeamRemoteRuntimeInput, TeamRemoteRuntimeView } from '@shared/team-remote-runtime'
+import { sameTeamTaskRef } from '@shared/team-task-execution'
 import { canonicalTeamJson } from './codec'
 import { DesktopTeamError } from './types'
 

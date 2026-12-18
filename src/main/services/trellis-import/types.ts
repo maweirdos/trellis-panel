@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { ImportOwnerEvidence } from '../../../shared/team-import'
+import type { ImportOwnerEvidence } from '@shared/team-import'
 
 export const nativeImportIdentitySchema = z.object({
   root: z.string().min(1), device: z.string(), inode: z.string(), birthtime: z.string()

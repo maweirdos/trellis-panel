@@ -1,19 +1,19 @@
 /** Main-window-owned native session discovery, durable association and navigation. */
 import { resolve } from 'node:path'
 import { z } from 'zod'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail, type IpcFail } from '../../shared/ipc-errors'
+import { TaskConversationsService } from '@main/services/task-conversations'
+import { getProjectRoot, getProjectGeneration } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, type IpcFail } from '@shared/ipc-errors'
 import {
   taskConversationProjectInputSchema,
   taskConversationBindInputSchema,
   taskConversationBindingInputSchema,
   taskConversationTaskInputSchema,
   taskConversationContinueInputSchema
-} from '../../shared/task-conversations'
-import { TaskConversationsService } from '../services/task-conversations'
-import { getProjectRoot, getProjectGeneration } from '../state'
-import { handle } from './registry'
+} from '@shared/task-conversations'
 import type { WindowDeps } from './deps'
+import { handle } from './registry'
 
 export type TaskConversationsPort = Pick<TaskConversationsService, 'list' | 'discover' | 'bind' | 'setPrimary' | 'unbind' | 'open' | 'prepare' | 'continue' | 'preview' | 'inspect'>
 type Owner = { root: string; generation: number; sender: Electron.WebContents; frame: Electron.WebFrameMain }

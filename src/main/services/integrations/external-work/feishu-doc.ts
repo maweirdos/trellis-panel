@@ -1,6 +1,6 @@
-import type { ExternalLinkPreview } from '../../../../shared/external-work'
-import type { FeishuHttp } from '../feishu-workspace/vendor-http'
-import { recordOf, rowsOf, textOf } from '../transport'
+import type { FeishuHttp } from '@main/services/integrations/feishu-workspace/vendor-http'
+import { recordOf, rowsOf, textOf } from '@main/services/integrations/transport'
+import type { ExternalLinkPreview } from '@shared/external-work'
 
 export type FeishuDocumentReadContext =
   | { configured: false; hasAccount: false; docsReadGranted: false }

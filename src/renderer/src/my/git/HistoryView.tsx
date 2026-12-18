@@ -1,12 +1,16 @@
-import {
-  useCallback, useEffect, useMemo, useRef, useState,
-  type CSSProperties, type JSX, type PointerEvent as ReactPointerEvent, type ReactNode
-} from 'react'
 import { clsx } from 'clsx'
 import {
   ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Copy, FileCode2,
   GitCommitHorizontal, Loader2, Maximize2, Minimize2, RefreshCw, Search, X
 } from 'lucide-react'
+import {
+  useCallback, useEffect, useMemo, useRef, useState,
+  type CSSProperties, type JSX, type PointerEvent as ReactPointerEvent, type ReactNode
+} from 'react'
+import { api } from '@/api'
+import { projectRootKey } from '@/my/navigation'
+import { Button, Tooltip } from '@/my/ui'
+import { useEscLayer } from '@/utils/use-esc-layer'
 import {
   GIT_HISTORY_LIMIT,
   type GitCommitDiffResult,
@@ -17,13 +21,13 @@ import {
   type GitHistoryUncommitted
 } from '@shared/git-readonly'
 import { IpcErrorCode } from '@shared/ipc-errors'
-import { api } from '../../api'
-import { projectRootKey } from '../navigation'
-import { useEscLayer } from '../../utils/use-esc-layer'
-import { Button, Tooltip } from '../ui'
 import { BranchActionsDropdown, type GitQuickActionHandlers } from './BranchActionsDropdown'
 import type { BranchTreeSection } from './BranchTree'
 import { CommitAvatar, primaryAiCoAuthor } from './CommitAvatar'
+import { GraphLegendPopover } from './GraphLegendPopover'
+import { HistoryGraph } from './HistoryGraph'
+import { UnifiedDiff } from './UnifiedDiff'
+import { codeLabel, splitPathDisplay, statusTone } from './file-status'
 import {
   fetchHistoryDedup,
   getCachedCommitDetail,
@@ -33,11 +37,7 @@ import {
   setCachedCommitDiff,
   setCachedHistory
 } from './git-cache'
-import { GraphLegendPopover } from './GraphLegendPopover'
 import { formatReadableRelativeTime, type CommitGraph } from './graph'
-import { HistoryGraph } from './HistoryGraph'
-import { UnifiedDiff } from './UnifiedDiff'
-import { codeLabel, splitPathDisplay, statusTone } from './file-status'
 
 type HistoryPage = Extract<GitHistoryResult, { ok: true }>
 type CommitDetail = Extract<GitCommitResult, { ok: true }>

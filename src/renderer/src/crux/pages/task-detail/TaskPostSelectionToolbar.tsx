@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type JSX, type KeyboardEvent } from 'react'
-import { BubbleMenu } from '@tiptap/react/menus'
-import { TextSelection } from '@tiptap/pm/state'
-import type { Editor } from '@tiptap/core'
-import { Bold, Check, ChevronDown, CodeXml, Italic, Link2, List, Quote, RemoveFormatting, Sparkles, SquareCode, Strikethrough, TextQuote, Underline, Unlink2, type LucideIcon } from 'lucide-react'
-import { externalHttpUrl } from '@shared/external-url'
-import { Button, DropdownItem } from '../../../my/ui'
 import './TaskPostSelectionToolbar.css'
+import type { Editor } from '@tiptap/core'
+import { TextSelection } from '@tiptap/pm/state'
+import { BubbleMenu } from '@tiptap/react/menus'
+import { Bold, Check, ChevronDown, CodeXml, Italic, Link2, List, Quote, RemoveFormatting, Sparkles, SquareCode, Strikethrough, TextQuote, Underline, Unlink2, type LucideIcon } from 'lucide-react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type JSX, type KeyboardEvent } from 'react'
+import { Button, DropdownItem } from '@/my/ui'
+import { externalHttpUrl } from '@shared/external-url'
 
 type Panel = 'style' | 'list' | 'link'
 interface Props {

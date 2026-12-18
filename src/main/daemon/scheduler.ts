@@ -1,10 +1,10 @@
-import type { WorkspaceGrant } from '../../shared/daemon'
-import { DAEMON_LIMITS } from '../../shared/daemon/core'
-import { integrationSourceSchema, type IntegrationJob, type IntegrationSource, type IntegrationWorkInput } from '../../shared/integration-work'
-import type { ResolveIntegrationWork } from '../services/integrations/work-ports'
-import type { ResolvedConnection } from '../services/integrations/types'
+import { DaemonError } from '@main/platform/errors'
+import type { ResolvedConnection } from '@main/services/integrations/types'
+import type { ResolveIntegrationWork } from '@main/services/integrations/work-ports'
+import type { WorkspaceGrant } from '@shared/daemon'
+import { DAEMON_LIMITS } from '@shared/daemon/core'
+import { integrationSourceSchema, type IntegrationJob, type IntegrationSource, type IntegrationWorkInput } from '@shared/integration-work'
 import { DaemonRepository } from './repository'
-import { DaemonError } from '../platform/errors'
 
 export class IntegrationScheduler {
   private readonly running = new Map<string, AbortController>()

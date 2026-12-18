@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api, hasIpc } from '../api'
-import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
-import type { AcpAgentStatus } from '../../../shared/types'
+import { api, hasIpc } from '@/api'
+import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
+import type { AcpAgentStatus } from '@shared/types'
 
 const INVENTORY_INTERVAL_MS = 30_000
 const FOCUS_BURST_MS = 1_000

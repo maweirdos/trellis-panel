@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { teamCommandIdSchema, teamIdSchema, teamMembershipRoleSchema, teamRoleSchema } from './team-platform'
 import { teamLocalUsernameSchema } from './team-auth'
+import { teamCommandIdSchema, teamIdSchema, teamMembershipRoleSchema, teamRoleSchema } from './team-platform'
 
 export const teamInvitationTokenSchema = z.string().regex(/^ti_[A-Za-z0-9_-]{43}$/)
 /** `link` 为通用邀请链接：有效期内任何已登录该服务的账号均可加入，仅允许授予普通成员权限。 */

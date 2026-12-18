@@ -1,12 +1,12 @@
-import type { AppSlice, ReaderSlice } from '../types'
-import type { ReadingSessionState } from '@workspace/reader/reading-session'
+import type { AppSlice, ReaderSlice } from '@/store/types'
+import { parseReaderWidthPref, READER_WIDTH_STORAGE_KEY } from '@workspace/reader/reader-prefs'
 import {
+  type ReadingSessionState,
   externalChangeDetected,
   readNewVersion,
   rebaseToCurrent,
-  sessionOpened
+  sessionOpened,
 } from '@workspace/reader/reading-session'
-import { parseReaderWidthPref, READER_WIDTH_STORAGE_KEY } from '@workspace/reader/reader-prefs'
 
 /** 每个阅读会话最多持有 3 份文档全文（base/displayed/latest），设 LRU 上界防止长时间阅读后无限累积。 */
 export const READER_MAX_SESSIONS = 16

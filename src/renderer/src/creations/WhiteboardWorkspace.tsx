@@ -1,11 +1,11 @@
+import './whiteboard-workspace.css'
 import { useEffect, useRef, useState, type JSX } from 'react'
-import type { CreationCommandReply } from '@shared/creations'
+import { Button, Dropdown, DropdownItem } from '@/my/ui'
 import { createEmptyWhiteboard, whiteboardDocumentSchema, type WhiteboardDocument } from '@shared/creation-whiteboard'
 import { whiteboardV2CapabilitiesSchema, whiteboardV2ListSchema, whiteboardV2ViewSchema, type WhiteboardV2Capabilities, type WhiteboardV2List, type WhiteboardV2View } from '@shared/creation-whiteboard-v2'
+import type { CreationCommandReply } from '@shared/creations'
 import { whiteboardV2ClientCommandSchema, type WhiteboardV2Api, type WhiteboardV2ClientCommand } from '@shared/whiteboard-v2-api'
-import { Button, Dropdown, DropdownItem } from '../my/ui'
 import { WhiteboardEditor } from './WhiteboardEditor'
-import './whiteboard-workspace.css'
 
 /** The host must supply an authorization generation that changes on every authority transition. */
 export type WhiteboardWorkspaceOwner = {

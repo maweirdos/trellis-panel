@@ -1,7 +1,7 @@
 /** Main-facade observation only; this bridge never owns a native session or permission. */
-import type { TimelineEvent } from '../../../shared/types'
+import { isAbsolute, resolve } from 'node:path'
+import type { TimelineEvent } from '@shared/types'
 import type { WorkflowAcpObserver, WorkflowAcpState } from './types'
-import { isAbsolute, resolve } from 'path'
 
 const observers = new Set<WorkflowAcpObserver>()
 const MAX_OBSERVERS = 32

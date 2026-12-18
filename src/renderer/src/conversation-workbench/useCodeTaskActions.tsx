@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { CodeTaskActionValue, CodeTaskSummary, ComposerCodeTaskSelection } from '../../../shared/conversation/code-task-action'
-import { api, hasIpc } from '../api'
-import { Select } from '../components/Select'
-import { projectRootKey } from '../my/navigation'
-import { useApp } from '../store'
-import { FeedbackNotice } from '../my/FeedbackNotice'
-import { Button, Modal, ModalPresence } from '../my/ui'
-import { useInteractionGuard } from '../utils/interaction-scope'
+import { api, hasIpc } from '@/api'
+import { Select } from '@/components/Select'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { projectRootKey } from '@/my/navigation'
+import { Button, Modal, ModalPresence } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionGuard } from '@/utils/interaction-scope'
+import type { CodeTaskActionValue, CodeTaskSummary, ComposerCodeTaskSelection } from '@shared/conversation/code-task-action'
 import type { ComposerTaskSection } from './ComposerAddMenu'
 
 interface CodeTaskActionsInput {
@@ -243,7 +243,6 @@ function CodeTaskDialog({
   onBound: (value: BoundValue) => void
   onIssue: (detail: string) => void
 }) {
-  const bridge = hasIpc ? api.conversationCodeTaskAction : undefined
   const authority = projectRootKey(root) ?? root
   const [tasks, setTasks] = useState<readonly CodeTaskSummary[]>()
   const [truncated, setTruncated] = useState(false)

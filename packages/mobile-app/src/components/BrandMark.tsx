@@ -1,7 +1,7 @@
-import type { CSSProperties, JSX } from 'react'
 import { clsx } from 'clsx'
-import markUrl from '@brand/mark.svg?url'
+import type { CSSProperties, JSX } from 'react'
 import compactMarkUrl from '@brand/mark-compact.svg?url'
+import markUrl from '@brand/mark.svg?url'
 
 export function BrandMark({
   size = 20,

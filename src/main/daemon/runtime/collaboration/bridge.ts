@@ -1,5 +1,5 @@
+import { DaemonError } from '@main/platform/errors'
 import type { CollaborationHost, CollaborationRuntime } from './runtime'
-import { DaemonError } from '../../../platform/errors'
 
 export function collaborationBridge(host: CollaborationHost) {
   let pending: Promise<CollaborationRuntime> | undefined

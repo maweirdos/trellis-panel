@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import './usage-settings.css'
 import { CalendarClock, RefreshCw, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { Select } from '@/components/Select'
+import { useMy } from '@/my/store'
+import { Button, EmptyState, ErrorState, Segmented, Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionSignal } from '@/utils/interaction-scope'
 import {
   USAGE_TIME_RANGES,
   type CustomModelPricingEntry,
@@ -13,20 +21,7 @@ import {
   type UsageOverviewReport,
   type UsageQuotasReport,
   type UsageTimeRange,
-} from '../../../../../shared/model-usage'
-import { api, hasIpc } from '../../../api'
-import { confirmDialog } from '../../../components/Dialogs'
-import { Select } from '../../../components/Select'
-import { Button, EmptyState, ErrorState, Segmented, Tooltip } from '../../../my/ui'
-import { useApp } from '../../../store'
-import { useMy } from '../../../my/store'
-import { useInteractionSignal } from '../../../utils/interaction-scope'
-import {
-  formatResetCountdown,
-  formatShortDateTime,
-  USAGE_RANGE_LABELS,
-  type UsageMetricMode,
-} from './format'
+} from '@shared/model-usage'
 import { UsageContextHealthView } from './UsageContextHealthView'
 import {
   buildSubscriptionCycleItems,
@@ -40,6 +35,12 @@ import { UsageContextSkeleton, UsageOverviewSkeleton } from './UsageSkeleton'
 import { UsageSourceModal } from './UsageSourceModal'
 import { UsageSourcesView } from './UsageSourcesView'
 import {
+  formatResetCountdown,
+  formatShortDateTime,
+  USAGE_RANGE_LABELS,
+  type UsageMetricMode,
+} from './format'
+import {
   getCachedOverview,
   getCachedQuotas,
   getCachedUsageConfig,
@@ -47,7 +48,6 @@ import {
   setCachedQuotas,
   setCachedUsageConfig,
 } from './usage-cache'
-import './usage-settings.css'
 
 type UsageTab = 'overview' | 'context' | 'quotas' | 'sources'
 

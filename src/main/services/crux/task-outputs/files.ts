@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { resolveAuthorizedDocumentPath } from '../../documents/paths'
-import { nativeRootKey } from '../task-workspace-records'
+import { nativeRootKey } from '@main/services/crux/task-workspace-records'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
 import { MAX_OUTPUT_BYTES, TaskOutputError } from './types'
 
 export const outputHash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')

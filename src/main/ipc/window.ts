@@ -1,13 +1,13 @@
+import { resolve } from 'node:path'
 import { BrowserWindow, screen } from 'electron'
-import { resolve } from 'path'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
-import { errorText } from '../../shared/errors'
-import { getProjectGeneration, getProjectRoot, getSnapshot, pushFocusTask } from '../state'
-import { captureAppWindowDocument } from '../services/window-navigation'
-import { on, handle } from './registry'
+import { captureAppWindowDocument } from '@main/services/window-navigation'
+import { getProjectGeneration, getProjectRoot, getSnapshot, pushFocusTask } from '@main/state'
+import { errorText } from '@shared/errors'
+import { FLOATING_TASK_WINDOWS } from '@shared/floating-window'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject } from '@shared/ipc-errors'
 import type { WindowDeps } from './deps'
-import { FLOATING_TASK_WINDOWS } from '../../shared/floating-window'
+import { on, handle } from './registry'
 
 export function registerWindowIpc(deps: WindowDeps): void {
   handle(ipcInvoke.win.quit, event => {

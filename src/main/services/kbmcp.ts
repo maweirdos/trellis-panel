@@ -1,7 +1,7 @@
-import { profileRoot } from '../platform/storage-paths'
+import { existsSync, readFileSync, writeFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { app } from 'electron'
-import { join } from 'path'
-import { existsSync, readFileSync, writeFileSync, statSync } from 'fs'
+import { profileRoot } from '@main/platform/storage-paths'
 
 /**
  * 知识库 MCP stdio 服务器（独立运行，零依赖）。

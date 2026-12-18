@@ -1,12 +1,12 @@
 import { useEffect, useRef } from 'react'
 import { create } from 'zustand'
+import { api, hasIpc } from '@/api'
 import {
   INITIAL_DAEMON_HEALTH,
   isDaemonUnavailableError,
   isDaemonVersionError,
   type DaemonHealthSnapshot,
-} from '../../../shared/daemon'
-import { api, hasIpc } from '../api'
+} from '@shared/daemon'
 
 interface DaemonHealthState {
   readonly snapshot: DaemonHealthSnapshot

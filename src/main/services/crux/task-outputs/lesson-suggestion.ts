@@ -1,6 +1,6 @@
-import { lessonSuggestionSchema, type LessonSuggestion } from '../../../../shared/team-lessons'
-import { teamRelativePathSchema } from '../../../../shared/team-platform'
-import { containsPrivateLessonData } from '../../../../shared/team-rule-safety'
+import { lessonSuggestionSchema, type LessonSuggestion } from '@shared/team-lessons'
+import { teamRelativePathSchema } from '@shared/team-platform'
+import { containsPrivateLessonData } from '@shared/team-rule-safety'
 
 const precision = /^(?<action>[\p{L}\p{N}][\p{L}\p{N} /_-]{1,119}?)(?:需要|必须|应当|应|须|要)?(?:保留|留|精确到|显示)\s*(?<digits>\d{1,2})\s*位(?<unit>小数)?$/u
 

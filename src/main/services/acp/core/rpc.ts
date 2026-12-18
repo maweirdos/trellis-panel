@@ -1,10 +1,9 @@
+import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
-import * as Schema from "effect/Schema";
-
+import { AGENT_METHODS, CLIENT_METHODS } from "./_generated/meta.gen.ts";
 import * as AcpSchema from "./_generated/schema.gen.ts";
 import * as V1 from "./schema-v1.ts";
-import { AGENT_METHODS, CLIENT_METHODS } from "./_generated/meta.gen.ts";
 
 export const V1_AGENT_METHODS = {
   authenticate: "authenticate",

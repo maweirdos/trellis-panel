@@ -1,6 +1,6 @@
-import type { JSX, ReactNode } from 'react'
 import { MoreHorizontal } from 'lucide-react'
-import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '../my/ui'
+import type { JSX, ReactNode } from 'react'
+import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '@/my/ui'
 
 export type ActionMenuEntry =
   | {

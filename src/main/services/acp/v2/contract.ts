@@ -8,9 +8,8 @@ import type {
   RequestPermissionRequest,
   ResumeSessionResponse,
 } from '@agentclientprotocol/sdk/experimental/v2'
-
-import { AGENT_METHODS, CLIENT_METHODS, PROTOCOL_VERSION } from '../core/_generated/meta.gen'
-import type { ProtocolVersion, SessionModelState, SessionNotification, ToolCallUpdate } from '../core/compat'
+import { AGENT_METHODS, CLIENT_METHODS, PROTOCOL_VERSION } from '@main/services/acp/core/_generated/meta.gen'
+import type { ProtocolVersion, SessionModelState, SessionNotification, ToolCallUpdate } from '@main/services/acp/core/compat'
 
 export const ACP_V2_PROTOCOL_VERSION = PROTOCOL_VERSION
 export const ACP_V2_METHODS = {

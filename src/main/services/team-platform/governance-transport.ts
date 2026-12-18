@@ -1,20 +1,20 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import type { TaskMaterialInputReference } from '@shared/task-material-inputs'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { teamTaskCodeResourceDtoSchema } from '@shared/team-code-resources'
 import {
   governanceCommandReplySchema, governanceCommandSchema, governanceListSchema, governanceReceiptSchema,
   governanceScopeSchema, governanceViewSchema, type GovernanceCommand, type GovernanceReceipt
-} from '../../../shared/team-governance'
-import { taskInputCanonical } from '../../../shared/team-canonical'
+} from '@shared/team-governance'
+import { lessonCommandSchema, lessonCommandReplySchema, lessonListSchema, lessonReceiptSchema, lessonRecordSchema,
+  type LessonCommand, type LessonReceipt, type LessonRecord } from '@shared/team-lessons'
+import { TEAM_MAX_REQUEST_BYTES, teamCommandIdSchema, teamIdSchema } from '@shared/team-platform'
 import {
   taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandReplySchema, taskInputCommandSchema, taskInputReadSchema,
   taskInputReceiptSchema, taskInputScopeSchema, taskInputBundleDigestText, taskInputDocumentViewSchema, matchesTaskApproval, type TaskInputCommand, type TaskInputReceipt, type TaskInputScope
-} from '../../../shared/team-task-inputs'
-import { teamTaskCodeResourceDtoSchema } from '../../../shared/team-code-resources'
-import { TEAM_MAX_REQUEST_BYTES, teamCommandIdSchema, teamIdSchema } from '../../../shared/team-platform'
-import { lessonCommandSchema, lessonCommandReplySchema, lessonListSchema, lessonReceiptSchema, lessonRecordSchema,
-  type LessonCommand, type LessonReceipt, type LessonRecord } from '../../../shared/team-lessons'
+} from '@shared/team-task-inputs'
 import { DesktopTeamError } from './types'
-import type { TaskMaterialInputReference } from '../../../shared/task-material-inputs'
 
 export const governanceTransportPinSchema = governanceScopeSchema.extend({ connectionId: teamIdSchema, actorId: teamIdSchema, projectId: teamIdSchema, deviceId: teamIdSchema, pairingId: teamIdSchema, origin: z.string().url().max(2048), instanceId: teamIdSchema, epoch: teamIdSchema }).strict()
 export type GovernanceTransportPin = z.infer<typeof governanceTransportPinSchema>

@@ -1,17 +1,17 @@
 import { existsSync } from 'node:fs'
-import { EXTERNAL_WORK_METHODS, JENKINS_WORKSPACE_METHODS } from '../../../shared/daemon/method-manifest'
-import { runtimeWireSchema } from '../../../shared/daemon/wire'
-import { legacyIntegrationRequestSchema, legacyIntegrationResultSchema, LEGACY_INTEGRATION_MUTATIONS } from '../../../shared/integration-native'
-import { feishuWorkspaceFile } from '../../services/integrations/workspace-state'
-import { notificationCapability } from '../../../shared/contracts/plugin.mts'
-import { ExtensionHost } from '../../platform/extension-host'
-import type { NotificationFormatter } from '../../services/integrations/notification-format'
-import { DaemonError } from '../../platform/errors'
-import { installExternalWorkDomain } from '../external-work'
-import { installJenkinsDomain } from '../jenkins'
-import { createIntegrationWorkspaces } from '../integration-workspaces'
-import { workspaceContributions } from '../provider-contributions'
-import { createLegacyIntegrationActions } from '../integration-legacy'
+import { installExternalWorkDomain } from '@main/daemon/external-work'
+import { createLegacyIntegrationActions } from '@main/daemon/integration-legacy'
+import { createIntegrationWorkspaces } from '@main/daemon/integration-workspaces'
+import { installJenkinsDomain } from '@main/daemon/jenkins'
+import { workspaceContributions } from '@main/daemon/provider-contributions'
+import { DaemonError } from '@main/platform/errors'
+import { ExtensionHost } from '@main/platform/extension-host'
+import type { NotificationFormatter } from '@main/services/integrations/notification-format'
+import { feishuWorkspaceFile } from '@main/services/integrations/workspace-state'
+import { notificationCapability } from '@shared/contracts/plugin.mts'
+import { EXTERNAL_WORK_METHODS, JENKINS_WORKSPACE_METHODS } from '@shared/daemon/method-manifest'
+import { runtimeWireSchema } from '@shared/daemon/wire'
+import { legacyIntegrationRequestSchema, legacyIntegrationResultSchema, LEGACY_INTEGRATION_MUTATIONS } from '@shared/integration-native'
 import type { DaemonCapabilityKernelPorts, IntegrationsCapability } from './ports'
 
 export async function install(ports: DaemonCapabilityKernelPorts): Promise<IntegrationsCapability> {
@@ -19,7 +19,7 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Integ
     id: notificationCapability,
     apiVersion: 1,
     async activate(lifetime) {
-      const { installNotificationFormatter } = await import('../../services/integrations/notification-format')
+      const { installNotificationFormatter } = await import('@main/services/integrations/notification-format')
       lifetime.signal.throwIfAborted()
       return installNotificationFormatter(lifetime, ports.metrics, {
         root: ports.context.userData, mode: ports.context.identity.mode

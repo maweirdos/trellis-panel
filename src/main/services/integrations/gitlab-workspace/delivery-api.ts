@@ -1,7 +1,7 @@
-import type { GitlabDeliveryInput, GitlabDeliveryResult } from '../../../../shared/gitlab-delivery'
-import { DaemonError } from '../../../platform/errors'
-import { integrationFetch, recordOf, rowsOf, textOf } from '../transport'
-import type { ResolvedConnection } from '../types'
+import { DaemonError } from '@main/platform/errors'
+import { integrationFetch, recordOf, rowsOf, textOf } from '@main/services/integrations/transport'
+import type { ResolvedConnection } from '@main/services/integrations/types'
+import type { GitlabDeliveryInput, GitlabDeliveryResult } from '@shared/gitlab-delivery'
 import { gitlabNumericId, type GitlabCredentialPort } from './adapter'
 
 export function objectId(value: unknown): string {

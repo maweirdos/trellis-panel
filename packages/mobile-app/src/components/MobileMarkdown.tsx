@@ -1,9 +1,9 @@
+import { Check, Copy } from 'lucide-react'
 import { memo, useState, type JSX, type ReactNode } from 'react'
 import Markdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import rehypeSanitize from 'rehype-sanitize'
-import { Check, Copy } from 'lucide-react'
-import { haptics } from '../native/bridge'
+import remarkGfm from 'remark-gfm'
+import { haptics } from '@mobile/native/bridge'
 
 function extractText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)

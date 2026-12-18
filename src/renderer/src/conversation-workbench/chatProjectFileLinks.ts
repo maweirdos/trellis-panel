@@ -1,5 +1,5 @@
 import { createContext } from 'react'
-import { projectRootKey } from '../my/navigation'
+import { projectRootKey } from '@/my/navigation'
 
 export interface ChatProjectFile {
   readonly path: string

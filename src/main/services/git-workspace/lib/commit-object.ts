@@ -1,6 +1,6 @@
-import { GIT_WORKSPACE_LIMITS } from '../../../../shared/git-workspace'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { GitWorkspaceError, type GitWorkspaceOperationOptions } from '../types'
+import { GitWorkspaceError, type GitWorkspaceOperationOptions } from '@main/services/git-workspace/types'
+import { GIT_WORKSPACE_LIMITS } from '@shared/git-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import { runGit } from './git'
 import { guardContext } from './helpers'
 

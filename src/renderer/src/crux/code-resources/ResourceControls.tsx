@@ -1,7 +1,7 @@
-import type { JSX } from 'react'
 import { Code2, Loader2, RotateCcw } from 'lucide-react'
+import type { JSX } from 'react'
+import { Button, SummaryDisclosure } from '@/my/ui'
 import type { TeamCodeResource } from '@shared/team-code-resources'
-import { Button, SummaryDisclosure } from '../../my/ui'
 import type { ResourceCommands } from './resource-state'
 
 export function ResourceSummary({ resource }: { resource: TeamCodeResource }): JSX.Element {

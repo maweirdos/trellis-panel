@@ -1,7 +1,7 @@
 import { join } from 'node:path'
-import type { AcpAgentConfig, AcpSessionMeta } from '../../../shared/types'
-import { ACP_PRESETS, BUILTINS, BUNDLED, NATIVES, isAcpPresetId, type AcpPresetId, type BuiltinId, type BundledId, type NativeId } from './runtime-catalog'
+import type { AcpAgentConfig, AcpSessionMeta } from '@shared/types'
 import { validateLocalProviderSnapshot } from './local-providers'
+import { ACP_PRESETS, BUILTINS, BUNDLED, NATIVES, isAcpPresetId, type AcpPresetId, type BuiltinId, type BundledId, type NativeId } from './runtime-catalog'
 import { AcpV2FileStore, type AcpV2NativeRecord } from './v2/persistence'
 
 export { BUILTINS, BUNDLED, NATIVES } from './runtime-catalog'

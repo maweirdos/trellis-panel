@@ -1,5 +1,5 @@
-import type { AppSlice, ObservationSlice, ObservationScopeKey, ObservationScopeState } from '../types'
-import type { ObservationHealth } from '../../../../shared/observability/store'
+import type { AppSlice, ObservationSlice, ObservationScopeKey, ObservationScopeState } from '@/store/types'
+import type { ObservationHealth } from '@shared/observability/store'
 
 function sameObservationHealth(a: ObservationHealth, b: ObservationHealth): boolean {
   if (a === b) return true

@@ -1,15 +1,15 @@
+import { DaemonError } from '@main/platform/errors'
+import type { NativeTaskPreparationAuthority } from '@main/services/team-platform/types'
+import type { WorkspaceGrant } from '@shared/daemon'
 import {
   RUNTIME_MUTATING_METHODS,
   runtimeBodies,
   type RuntimeMethod,
   type RuntimeBodyMethod,
-} from '../../../shared/daemon-runtime'
-import { KNOWLEDGE_MUTATIONS as LEGACY_KNOWLEDGE_MUTATIONS, knowledgeRuntimeBody as legacyKnowledgeRuntimeBody } from '../../../shared/daemon-runtime-knowledge'
-import { LIFECYCLE_RUNTIME_CONTROLS, LIFECYCLE_SESSION_ADMISSIONS } from '../../../shared/daemon/lifecycle'
-import { isBoundedNativeTaskControl } from '../../../shared/native-task-execution'
-import type { WorkspaceGrant } from '../../../shared/daemon'
-import type { NativeTaskPreparationAuthority } from '../../services/team-platform/types'
-import { DaemonError } from '../../platform/errors'
+} from '@shared/daemon-runtime'
+import { KNOWLEDGE_MUTATIONS as LEGACY_KNOWLEDGE_MUTATIONS, knowledgeRuntimeBody as legacyKnowledgeRuntimeBody } from '@shared/daemon-runtime-knowledge'
+import { LIFECYCLE_RUNTIME_CONTROLS, LIFECYCLE_SESSION_ADMISSIONS } from '@shared/daemon/lifecycle'
+import { isBoundedNativeTaskControl } from '@shared/native-task-execution'
 
 export interface RuntimeDispatchContext {
   workspace?: WorkspaceGrant

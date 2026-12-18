@@ -1,7 +1,7 @@
-import type { JSX } from 'react'
-import { clsx } from 'clsx'
-import wordmark from '../../../../resources/brand/wordmark.svg?url'
 import './brand-motion.css'
+import { clsx } from 'clsx'
+import type { JSX } from 'react'
+import wordmark from '../../../../resources/brand/wordmark.svg?url'
 
 export interface BrandWordmarkProps {
   width?: number | string

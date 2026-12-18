@@ -1,11 +1,11 @@
-import { app, session, shell } from 'electron'
 import { lstatSync, realpathSync, unlinkSync } from 'node:fs'
 import { lstat, opendir } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { readBounded } from '../platform/files'
-import { modelCatalogPath, profileDirectory, profilePaths, profileRoot } from '../platform/storage-paths'
+import { app, session, shell } from 'electron'
 import { z } from 'zod'
-import type { StorageCacheItem, StorageCleanItem, StorageCleanResult, StorageScanResult } from '../../shared/storage'
+import { readBounded } from '@main/platform/files'
+import { modelCatalogPath, profileDirectory, profilePaths, profileRoot } from '@main/platform/storage-paths'
+import type { StorageCacheItem, StorageCleanItem, StorageCleanResult, StorageScanResult } from '@shared/storage'
 
 const cleanInput = z.object({
   ids: z.array(z.enum(['electron-session', 'model-catalog', 'zcode'])).max(3),

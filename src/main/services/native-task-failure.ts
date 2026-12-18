@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { nativeTaskFailureSchema, teamTransportFailureSchema, type NativeTaskFailure } from '../../shared/native-task-failure'
+import { nativeTaskFailureSchema, teamTransportFailureSchema, type NativeTaskFailure } from '@shared/native-task-failure'
 import { DesktopTeamError } from './team-platform/types'
 
 /** Preserve a typed local cause across ACP without retaining arbitrary error text. */

@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { cruxTaskActionSchema } from '../../../../shared/crux-schema'
-import { cruxMutationInputSchemas } from '../../../../shared/crux-domain/commands'
-import { defaultConfiguredModelId } from '../../../../shared/model-selection'
-import type { AiConfig } from '../../../../shared/types'
-import { aiChat } from '../../ai'
+import { aiChat } from '@main/services/ai'
+import { cruxMutationInputSchemas } from '@shared/crux-domain/commands'
+import { cruxTaskActionSchema } from '@shared/crux-schema'
+import { defaultConfiguredModelId } from '@shared/model-selection'
+import type { AiConfig } from '@shared/types'
 
 const evidence = z.string().trim().min(1).max(2000)
 const detail = z.string().trim().min(1).max(8_000)

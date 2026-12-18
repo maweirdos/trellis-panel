@@ -1,12 +1,12 @@
-import { useRef, useState, type JSX } from 'react'
 import { Loader2, Plus } from 'lucide-react'
+import { useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { useTaskDraft, useTaskDraftField } from '@/crux/pages/task-detail/task-drafts'
+import { useTaskSource } from '@/crux/pages/task-detail/use-task-source'
+import { useCrux } from '@/crux/store'
+import { Field, inputClass, textareaClass, Select } from '@/crux/ui'
+import { Button } from '@/my/ui'
 import type { CruxRuntimeKind, CruxSnapshot, CruxTask } from '@shared/crux'
-import { api } from '../../api'
-import { Button } from '../../my/ui'
-import { useCrux } from '../store'
-import { Field, inputClass, textareaClass, Select } from '../ui'
-import { useTaskDraft, useTaskDraftField } from '../pages/task-detail/task-drafts'
-import { useTaskSource } from '../pages/task-detail/use-task-source'
 
 /** An inline configuration detour keeps the original task and handoff draft mounted. */
 export function WorkflowAgentSetup({ snapshot, task, onCreated, onClose }: {

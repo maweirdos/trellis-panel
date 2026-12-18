@@ -1,6 +1,6 @@
+import { existsSync, mkdirSync, renameSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { app, shell, type BrowserWindow, type ShortcutDetails } from 'electron'
-import { existsSync, mkdirSync, renameSync } from 'fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import identity from '../../../resources/brand/identity.json'
 
 export const APPLICATION_ID = 'com.crux.desktop'

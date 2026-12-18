@@ -1,4 +1,4 @@
-import { proxiedFetch } from '../proxy'
+import { proxiedFetch } from '@main/services/proxy'
 import { IntegrationError } from './types'
 
 /** Same app/Undici instance, bounded body, no credential-bearing redirects. */

@@ -1,6 +1,6 @@
-import { projectRootKey } from '../my/navigation'
-import { useMy, type ChatWorkdirMode } from '../my/store'
-import { useApp } from '../store'
+import { projectRootKey } from '@/my/navigation'
+import { useMy, type ChatWorkdirMode } from '@/my/store'
+import { useApp } from '@/store'
 import { useConversationNavigation } from './conversation-navigation-store'
 
 /** Only continue the chat switch after the requested project has actually opened. */

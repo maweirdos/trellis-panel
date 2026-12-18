@@ -36,7 +36,7 @@ let brandCjkFontRequested = false
 export function ensureBrandCjkFontLoaded(): void {
   if (brandCjkFontRequested || typeof document === 'undefined' || typeof FontFace !== 'function' || !document.fonts) return
   brandCjkFontRequested = true
-  void import('../assets/fonts/SourceHanSansSC-VF.common.woff2?url')
+  void import('@/assets/fonts/SourceHanSansSC-VF.common.woff2?url')
     .then(async ({ default: commonUrl }) => {
       const face = new FontFace('Source Han Sans SC', `url("${commonUrl}") format("woff2")`, {
         style: 'normal',

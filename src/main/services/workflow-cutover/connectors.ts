@@ -1,8 +1,8 @@
-import { reviewedScriptDigests } from '../../../shared/trellis-reviewed-sources'
 import { z } from 'zod'
-import { NATIVE_PROVIDER_HOOK_PATH, NATIVE_PROVIDER_HOOK_PYTHON, nativeProviderSettings, isNativeProviderHookSource, requiredProviderSources, convertNativeProviderSettings, validNativeAccessDescriptor } from './provider-hooks'
-import { teamTaskIdentity, teamTaskRefSchema, type TeamTaskRef } from '../../../shared/team-task-execution'
+import { teamTaskIdentity, teamTaskRefSchema, type TeamTaskRef } from '@shared/team-task-execution'
+import { reviewedScriptDigests } from '@shared/trellis-reviewed-sources'
 import { fileDigest, validateRelativePath } from './files'
+import { NATIVE_PROVIDER_HOOK_PATH, NATIVE_PROVIDER_HOOK_PYTHON, nativeProviderSettings, isNativeProviderHookSource, requiredProviderSources, convertNativeProviderSettings, validNativeAccessDescriptor } from './provider-hooks'
 import { CUTOVER_FILE_LIMITS, CutoverInstallerError, type CutoverFileChange } from './types'
 
 export const NATIVE_WORKFLOW_CONNECTOR_VERSION = 1 as const

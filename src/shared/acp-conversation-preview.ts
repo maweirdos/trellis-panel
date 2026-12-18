@@ -1,5 +1,5 @@
-import type { TimelineEvent } from './types'
 import { replayConversationTextEvents } from './acp-text-blocks'
+import type { TimelineEvent } from './types'
 
 export interface AcpConversationPreview {
   text: string

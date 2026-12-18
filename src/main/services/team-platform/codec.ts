@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { publicationInputSchema, TEAM_MAX_DOCUMENT_BYTES, teamPublishedDocumentSchema, type TeamPublishedDocument } from '../../../shared/team-platform'
+import { publicationInputSchema, TEAM_MAX_DOCUMENT_BYTES, teamPublishedDocumentSchema, type TeamPublishedDocument } from '@shared/team-platform'
 import { DesktopTeamError } from './types'
 
 /** JSON wire semantics: absent undefined properties cannot change a retry hash. */

@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import type { AcpSessionMeta, ProjectSnapshot } from './types'
 import type { RequirementTask } from './conversation-requirements'
+import type { AcpSessionMeta, ProjectSnapshot } from './types'
 
 export const requirementExecutionPrepareSchema = z.object({
   commandId: z.string().uuid(), expectedHandoffCommandId: z.string().uuid(), expectedPlanRevision: z.string().uuid(),

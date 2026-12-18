@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { cruxSnapshotSchema } from './crux-schema'
-import { cruxMutationNameSchema } from './crux-domain/commands'
 import type { CruxSnapshot, CruxMember } from './crux'
+import { cruxMutationNameSchema } from './crux-domain/commands'
+import { cruxSnapshotSchema } from './crux-schema'
 import type { CruxTaskSignals } from './crux-task-sync'
 
 export const cruxRemoteCommandSchema = z.object({ commandId: z.string().uuid(), expectedEpoch: z.string().uuid(), expectedRevision: z.number().int().nonnegative(), expectedAuthorizationRevision: z.number().int().nonnegative().safe().optional(), operation: cruxMutationNameSchema, input: z.unknown() }).strict()

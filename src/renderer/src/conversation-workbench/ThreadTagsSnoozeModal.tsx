@@ -1,9 +1,9 @@
-import { useEffect, useState, type JSX } from 'react'
-import { BellOff, Clock, Plus, Tag, X } from 'lucide-react'
-import { isSystemConversationTag } from '../../../shared/conversation/agent-binding'
-import { FeedbackNotice } from '../my/FeedbackNotice'
-import { Button, Modal } from '../my/ui'
 import './conversation-enhancements.css'
+import { BellOff, Clock, Plus, Tag, X } from 'lucide-react'
+import { useEffect, useState, type JSX } from 'react'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { Button, Modal } from '@/my/ui'
+import { isSystemConversationTag } from '@shared/conversation/agent-binding'
 
 export interface ThreadTagsSnoozeModalProps {
   readonly open: boolean

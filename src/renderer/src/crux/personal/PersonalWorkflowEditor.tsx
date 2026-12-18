@@ -1,12 +1,12 @@
 import type { JSX } from 'react'
-import type { GovernancePackage, GovernanceSettings } from '@shared/team-governance'
+import { CollaborationPolicyEditor, collaborationPolicyError } from '@/crux/governance/CollaborationPolicyEditor'
+import { useCrux } from '@/crux/store'
+import { Field, Select, inputClass, textareaClass } from '@/crux/ui'
+import { Button, Checkbox, SummaryDisclosure } from '@/my/ui'
 import type { CollaborationPolicy } from '@shared/model-collaboration'
 import { workflowRoleIssue } from '@shared/team-collaboration-policy'
+import type { GovernancePackage, GovernanceSettings } from '@shared/team-governance'
 import { workflowDraftFields, type WorkflowFields } from '@shared/workflow/draft'
-import { Button, Checkbox, SummaryDisclosure } from '../../my/ui'
-import { CollaborationPolicyEditor, collaborationPolicyError } from '../governance/CollaborationPolicyEditor'
-import { useCrux } from '../store'
-import { Field, Select, inputClass, textareaClass } from '../ui'
 
 export type PersonalDraft = {
   base: GovernancePackage | null

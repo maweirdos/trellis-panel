@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { dialog, type BrowserWindow } from 'electron'
-import type { CruxDevelopmentRef, CruxWorkLocal, CruxWorkQuery } from '../../shared/crux-work'
-import type { TaskProgressPin } from '../../shared/crux-task-progress-native'
 import { taskOutputReadInputSchema, taskOutputPreviewInputSchema, taskOutputConfirmInputSchema, taskOutputCompareInputSchema, taskOutputRecoverInputSchema,
   taskOutputStatusSchema, taskOutputPreviewSchema, taskOutputComparisonSchema,
-  type TaskOutputNativeInput, type TaskOutputPreview, type TaskOutputReply } from '../../shared/crux-task-outputs'
+  type TaskOutputNativeInput, type TaskOutputPreview, type TaskOutputReply } from '@shared/crux-task-outputs'
+import type { TaskProgressPin } from '@shared/crux-task-progress-native'
+import type { CruxDevelopmentRef, CruxWorkLocal, CruxWorkQuery } from '@shared/crux-work'
 import { handle } from './registry'
 
 type ResolvedContext = { local: CruxWorkLocal; ownerId: string; spaceId: string; authority?: string; selectionGeneration?: number }

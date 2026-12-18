@@ -1,12 +1,3 @@
-import * as Effect from 'effect/Effect'
-import * as Exit from 'effect/Exit'
-import * as Option from 'effect/Option'
-import * as PlatformError from 'effect/PlatformError'
-import * as Scope from 'effect/Scope'
-import * as Sink from 'effect/Sink'
-import * as Stdio from 'effect/Stdio'
-import * as Stream from 'effect/Stream'
-
 import type {
   AgentCapabilities,
   CancelSessionNotification,
@@ -38,11 +29,18 @@ import type {
   SetSessionConfigOptionRequest,
   SetSessionConfigOptionResponse,
 } from '@agentclientprotocol/sdk/experimental/v2'
-
-import type { AcpClient as CoreAcpClient, AcpPromptOptions } from '../core/client'
-import type * as CoreSchema from '../core/compat'
-import type { AcpError as CoreAcpError, AcpTransportError as CoreAcpTransportError } from '../core/errors'
-import type { AcpStdio } from '../core/protocol'
+import * as Effect from 'effect/Effect'
+import * as Exit from 'effect/Exit'
+import * as Option from 'effect/Option'
+import * as PlatformError from 'effect/PlatformError'
+import * as Scope from 'effect/Scope'
+import * as Sink from 'effect/Sink'
+import * as Stdio from 'effect/Stdio'
+import * as Stream from 'effect/Stream'
+import type { AcpClient as CoreAcpClient, AcpPromptOptions } from '@main/services/acp/core/client'
+import type * as CoreSchema from '@main/services/acp/core/compat'
+import type { AcpError as CoreAcpError, AcpTransportError as CoreAcpTransportError } from '@main/services/acp/core/errors'
+import type { AcpStdio } from '@main/services/acp/core/protocol'
 import {
   ACP_V2_METHODS,
   type AcpClientNotification,
@@ -55,12 +53,12 @@ import { AcpProtocolError, incompatibleVersionError, invalidInitializeError } fr
 
 type CoreService = CoreAcpClient['Service']
 
-type AcpCoreRuntime = typeof import('../core/runtime')
+type AcpCoreRuntime = typeof import('@main/services/acp/core/runtime')
 let acpCoreCache: AcpCoreRuntime | undefined
 let acpCorePromise: Promise<AcpCoreRuntime> | undefined
 function loadAcpCoreRuntime(): Promise<AcpCoreRuntime> {
   if (!acpCorePromise) {
-    acpCorePromise = import('../core/runtime')
+    acpCorePromise = import('@main/services/acp/core/runtime')
       .then((mod) => { acpCoreCache = mod; return mod })
       .catch((error) => { acpCorePromise = undefined; throw error })
   }
@@ -158,7 +156,6 @@ export class AcpV2Client {
   private pendingRequests = 0
 
   private constructor(
-    private readonly handlers: AcpV2ClientHandlers,
     timeouts: AcpV2TimeoutPolicy,
     private readonly sanitizeStartupError?: AcpStartup['sanitizeError'],
   ) {
@@ -172,7 +169,7 @@ export class AcpV2Client {
   ): Promise<AcpV2Client> {
     const { startup } = stream
     const core = await loadAcpCoreRuntime().catch(error => { startup?.dispose(); throw error })
-    const client = new AcpV2Client(handlers, { ...ACP_V2_DEFAULT_TIMEOUTS, ...timeouts }, startup?.sanitizeError)
+    const client = new AcpV2Client({ ...ACP_V2_DEFAULT_TIMEOUTS, ...timeouts }, startup?.sanitizeError)
     let frameBytes = 0
     const stdio = Stdio.make({
       args: Effect.succeed([]),

@@ -1,5 +1,5 @@
-import { KNOWLEDGE_MUTATIONS, knowledgeRuntimeBody } from '../../../shared/daemon-runtime-knowledge'
-import { createRuntimeKnowledge } from '../runtime/knowledge'
+import { createRuntimeKnowledge } from '@main/daemon/runtime/knowledge'
+import { KNOWLEDGE_MUTATIONS, knowledgeRuntimeBody } from '@shared/daemon-runtime-knowledge'
 import type { DaemonCapabilityKernelPorts, KnowledgeCapability } from './ports'
 
 export async function install(ports: DaemonCapabilityKernelPorts): Promise<KnowledgeCapability> {

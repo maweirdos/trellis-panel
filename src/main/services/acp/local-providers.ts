@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { accessSync, constants, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { extname, isAbsolute, parse, resolve } from 'node:path'
-import { RESERVED_RUNTIME_IDS } from './runtime-catalog'
-import { acpLocalProviderSaveSchema, type AcpLocalProviderRecord, type AcpLocalProviderSaveInput, type AcpProviderLaunchProvenance } from '../../../shared/acp-provider-ecosystem'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
+import { acpLocalProviderSaveSchema, type AcpLocalProviderRecord, type AcpLocalProviderSaveInput, type AcpProviderLaunchProvenance } from '@shared/acp-provider-ecosystem'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
 import { readLocalProviderStore, writeLocalProviderStore } from './provider-store'
+import { RESERVED_RUNTIME_IDS } from './runtime-catalog'
 
 const MAX_PROVIDERS = 64
 const RESERVED_PROVIDER_IDS = RESERVED_RUNTIME_IDS

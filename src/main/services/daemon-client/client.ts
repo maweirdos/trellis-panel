@@ -1,19 +1,19 @@
-import { createConnection, type Socket } from 'node:net'
 import { randomUUID } from 'node:crypto'
-import { authenticatedSchema, challengeSchema, daemonNotificationSchema, daemonResponseSchema, type DaemonNotification, type DaemonResult } from '../../../shared/daemon/envelope'
-import { DAEMON_LIMITS } from '../../../shared/daemon/core'
-import type { DaemonData, DaemonMethod, DaemonPayload, WorkspaceGrant, ProcessOwner } from '../../../shared/daemon/protocol'
-import type { DaemonContext } from '../../daemon/context'
-import { readLease, verifiedLease, type DaemonLease } from '../../daemon/lease'
-import { sameOwner } from '../../platform/windows-native'
-import { authenticationProof, equalProof, serverProof } from '../../daemon/auth'
-import { FrameDecoder, encodeFrame } from '../../daemon/framing'
-import { DaemonError, daemonFailure } from '../../platform/errors'
-import { loadNativeGuiGrant } from '../../daemon/native-gui-grant'
+import { createConnection, type Socket } from 'node:net'
+import { authenticationProof, equalProof, serverProof } from '@main/daemon/auth'
+import type { DaemonContext } from '@main/daemon/context'
+import { FrameDecoder, encodeFrame } from '@main/daemon/framing'
+import { readLease, verifiedLease, type DaemonLease } from '@main/daemon/lease'
+import { loadNativeGuiGrant } from '@main/daemon/native-gui-grant'
+import { DaemonError, daemonFailure } from '@main/platform/errors'
+import { sameOwner } from '@main/platform/windows-native'
+import { DAEMON_LIMITS } from '@shared/daemon/core'
+import { authenticatedSchema, challengeSchema, daemonNotificationSchema, daemonResponseSchema, type DaemonNotification, type DaemonResult } from '@shared/daemon/envelope'
+import type { DaemonData, DaemonMethod, DaemonPayload, WorkspaceGrant, ProcessOwner } from '@shared/daemon/protocol'
 
 export interface DaemonRequestOptions { workspace?: WorkspaceGrant; commandId?: string; timeoutMs?: number }
 type Pending = { method: DaemonMethod; bytes: number; commandId?: string; timer: ReturnType<typeof setTimeout>; complete: (value: DaemonResult<unknown>) => void }
-type WireProtocol = typeof import('../../../shared/daemon/protocol')
+type WireProtocol = typeof import('@shared/daemon/protocol')
 
 /**
  * 完整业务线协议（按方法的结果 schema 与变更方法表，连带 effect）不进入 GUI 启动静态闭包：
@@ -23,7 +23,7 @@ let wireProtocol: WireProtocol | undefined
 let wireProtocolLoad: Promise<WireProtocol> | undefined
 function loadWireProtocol(): Promise<WireProtocol> {
   if (wireProtocol) return Promise.resolve(wireProtocol)
-  wireProtocolLoad ??= import('../../../shared/daemon/protocol').then((mod) => { wireProtocol = mod; return mod }, (error: unknown) => { wireProtocolLoad = undefined; throw error })
+  wireProtocolLoad ??= import('@shared/daemon/protocol').then((mod) => { wireProtocol = mod; return mod }, (error: unknown) => { wireProtocolLoad = undefined; throw error })
   return wireProtocolLoad
 }
 function requireWireProtocol(): WireProtocol {

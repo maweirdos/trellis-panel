@@ -1,6 +1,6 @@
 import type { HttpInstance } from '@larksuiteoapi/node-sdk'
 import { z } from 'zod'
-import { IntegrationError } from '../types'
+import { IntegrationError } from '@main/services/integrations/types'
 import { loadFeishuSdk } from './vendor-auth'
 import { assertCredentials, assertNotAborted, FEISHU_OPEN, FEISHU_REQUEST_TIMEOUT_MS, FEISHU_SOURCE, FeishuHttp, type FeishuCredentials } from './vendor-http'
 import { normalizeFeishuMessage, type FeishuMessage } from './vendor-messages'

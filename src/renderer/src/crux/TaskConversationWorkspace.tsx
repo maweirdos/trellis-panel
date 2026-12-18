@@ -1,12 +1,12 @@
 import { lazy } from 'react'
-import { useApp } from '../store'
-import { useMy } from '../my/store'
-import { Button } from '../my/ui'
+import { useMy } from '@/my/store'
+import { Button } from '@/my/ui'
+import { useApp } from '@/store'
 import { LazyStage } from '@workspace/controls/PageLoading'
-import { ownsTaskConversation, returnToConversationTask, type TaskConversationTarget } from './task-conversation'
 import { useCrux } from './store'
+import { ownsTaskConversation, returnToConversationTask, type TaskConversationTarget } from './task-conversation'
 
-const ConversationWorkbench = lazy(() => import('../conversation-workbench/ConversationWorkbench')
+const ConversationWorkbench = lazy(() => import('@/conversation-workbench/ConversationWorkbench')
   .then(module => ({ default: module.ConversationWorkbench })))
 
 export function TaskConversationWorkspace({ target }: { target: TaskConversationTarget }): JSX.Element {

@@ -1,19 +1,19 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type JSX } from 'react'
 import { CircleAlert, FileUp, RefreshCw } from 'lucide-react'
-import { isCollaborationApi } from '@shared/collaboration-api-models'
-import type { CollaborationPlan, CollaborationPolicy, CollaborationStep, CollaborationTarget } from '@shared/model-collaboration'
-import type { ConversationDriverDescriptor, ConversationDriverOption } from '@shared/conversation/driverCatalog'
-import { hasIpc } from '../api'
-import { Select } from '../components/Select'
-import { ConversationModelPicker } from '../conversation-workbench/ConversationModelPicker'
+import { useEffect, useLayoutEffect, useMemo, useRef, type JSX } from 'react'
+import { hasIpc } from '@/api'
+import { Select } from '@/components/Select'
+import { ConversationModelPicker } from '@/conversation-workbench/ConversationModelPicker'
+import type { ComposerModel } from '@/conversation-workbench/useComposerSend'
 import {
   turnOptionsForModel, unavailableModelReason, useConversationModelCatalog,
   type ConversationInstanceCatalog, type ConversationModelCatalog
-} from '../conversation-workbench/useConversationModelCatalog'
-import type { ComposerModel } from '../conversation-workbench/useComposerSend'
-import { Button } from '../my/ui'
-import { useApp } from '../store'
-import { useInteractionActive } from '../utils/interaction-scope'
+} from '@/conversation-workbench/useConversationModelCatalog'
+import { Button } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionActive } from '@/utils/interaction-scope'
+import { isCollaborationApi } from '@shared/collaboration-api-models'
+import type { ConversationDriverDescriptor, ConversationDriverOption } from '@shared/conversation/driverCatalog'
+import type { CollaborationPlan, CollaborationPolicy, CollaborationStep, CollaborationTarget } from '@shared/model-collaboration'
 import { collaborationApiCatalog } from './api-models'
 
 type PolicyStep = CollaborationPolicy['steps'][number]

@@ -1,10 +1,10 @@
 import { clsx } from 'clsx'
 import { ChevronDown } from 'lucide-react'
 import type { JSX } from 'react'
+import { AgentAvatar } from '@/crux/AgentAvatar'
+import { availableExecutionTargets } from '@/crux/store'
+import { Dropdown, DropdownHeader, DropdownItem, Tooltip } from '@/my/ui'
 import type { CruxExecutorRef, CruxSnapshot } from '@shared/crux'
-import { Dropdown, DropdownHeader, DropdownItem, Tooltip } from '../../../my/ui'
-import { AgentAvatar } from '../../AgentAvatar'
-import { availableExecutionTargets } from '../../store'
 
 export interface TaskAllocation {
   assigneeIds: string[]

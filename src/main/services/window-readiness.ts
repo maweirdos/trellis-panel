@@ -1,5 +1,5 @@
 import type { BrowserWindow } from 'electron'
-import { DaemonError } from '../platform/errors'
+import { DaemonError } from '@main/platform/errors'
 
 export class WindowUnavailable extends DaemonError {
   constructor() {

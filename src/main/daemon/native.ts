@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { nativeResource } from '../platform/windows-native'
-import { fastIsDirectoryProtected, fastProtectDirectory } from '../platform/win32-fast'
+import { fastIsDirectoryProtected, fastProtectDirectory } from '@main/platform/win32-fast'
+import { nativeResource } from '@main/platform/windows-native'
 import { resolveRustGuardianExecutable, resolveRustPipeExecutable } from './native-rust-bin'
 
 let cachedGuardianHash: string | null | undefined

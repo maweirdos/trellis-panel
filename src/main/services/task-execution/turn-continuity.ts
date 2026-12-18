@@ -1,6 +1,6 @@
-import type { ConversationThreadSnapshot } from '../../../shared/conversation/command-runtime'
-import type { TaskExecutionSession, TaskTurnDelivery } from '../../../shared/task-execution-session'
-import { pathKey } from '../private-conversations/files'
+import { pathKey } from '@main/services/private-conversations/files'
+import type { ConversationThreadSnapshot } from '@shared/conversation/command-runtime'
+import type { TaskExecutionSession, TaskTurnDelivery } from '@shared/task-execution-session'
 import { toIsoTimestamp } from './projection'
 
 type Run = ConversationThreadSnapshot['runs'][number]

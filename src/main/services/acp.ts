@@ -1,84 +1,89 @@
 /** crux application facade. Native ACP framing, turns, controls and child cleanup are project-owned. */
-import { getUserDataPath, hostPaths } from '../platform/host-env'
-import { profileDirectory } from '../platform/storage-paths'
-import { taskPlanningPolicySchema, type TaskPlanningPolicy } from '../../shared/private-conversations'
-import { isAcpPermissionReviewable } from '../../shared/acp-permission-review'
-import { ProductPermissionTools } from './acp/product-permissions'
-import { acpConfigOptionAcknowledgement, acpModelSelection, assertPlanningObservation, establishPlanningPolicy, taskPlanningModelSelection, verifyPlanningPolicy, rejectPlanningPermission, planningPermissionReview, samePlanningPolicy, type AcpConfigOptionAcknowledgement, type PlanningPolicyPort, type PlanningObservation } from './acp/task-planning-policy'
-import { assertRuntimeExecutionHost, registerLegacyRuntimeDrainer } from './runtime-host'
-import { DaemonError } from '../platform/errors'
-import { nativeTaskFailure } from './native-task-failure'
-import { createHash, randomUUID } from 'crypto'
-import { existsSync, readFileSync, statSync } from 'fs'
-import { join, relative } from 'path'
-import { broadcastHostEvent as broadcastToWindows, forwardNonDaemonTimeline } from './host-event-sink'
-import { noteTaskDir } from './observability/service'
-import { parseProjectTaskPath } from './task-identity'
-import { ipcEvent } from '../../shared/ipc-channels'
-import { publishWorkflowAcpEvent, publishWorkflowAcpState, type WorkflowObserverFailure } from './workflow-runtime/acp-events'
-import type { WorkflowPreparedPrompt } from './workflow-runtime/types'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../shared/ipc-errors'
-import type { AcpAgentConfig, AcpAgentProfile, AcpBindTaskInput, AcpConfigureInput, AcpMaterialChange, AcpPermissionPayload, AcpPromptOptions, AcpSessionRecord, AcpSessionStatus, TimelineEvent, TimelineEventKind } from '../../shared/types'
-import { ACP_RECOVERY_COMMIT_PENDING_MESSAGE, type AcpRecoverModelInput, type AcpRecoverModelResult } from '../../shared/acp-recovery'
-import { modelIdWithinLimit } from '../../shared/model-selection'
-import type { AcpHandoffOrigin, AcpHandoffOperationResult, AcpHandoffPreviewResult } from '../../shared/acp-handoff'
-import { acpDataPath, canonicalDirectory, persistRecord, readProfiles, readRecords, saveProfiles } from './acp/metadata'
-import { bindTaskSchema, configureSchema, errorMessage, idSchema, newSessionSchema, objectValue, profileSchema, promptOptionsSchema } from './acp/types'
-import { activeTaskExists, preparePromptMaterials, sourceBelongs } from './acp/materials'
-import { canAccessPrivateAcpRecord } from './private-conversations/private-acp-scope'
-import { resolveAuthorizedDocumentPath } from './documents/paths'
-import { launchArgv, LEGACY_CUSTOM_RUNTIME_ERROR, resolveAcpRuntimeLaunch, NATIVE_TOOLS_DIAGNOSTIC, runtimeProcessEnv } from './acp/setup'
-import { verifyAcpLaunch } from './acp/connection-probe'
-import { isRecoverableRuntimeRecord, isSupportedRuntimeRecord } from './acp/runtime-definitions'
-import { archiveAcpEvent, ensureAcpHistory, flushAcpHistory, historyPersistence, onHistoryPersistence, readAcpHandoffArchive, readAcpHistoryEvents, readAcpHistorySession, retryAcpHistory, stopAcpHistory, drainAcpHistory, deleteAcpHistoryArchive, readAcpTitleMaterial } from './acp/history-service'
-import { acpHistoryUpdateInputSchema, type AcpHistoryEventPage, type AcpHistorySummary, type AcpHistoryUpdateResult } from '../../shared/acp-history'
-import { snapshotHistoryEvents, snapshotHistorySession } from './acp/history-fallback'
-import { applySessionPreferences, readSessionPreferences, updateSessionPreferences, compareAndSetSessionTitle } from './acp/session-preferences'
-import { readHistoryDeletion } from './acp/history-deletion'
-import { SessionDeletion, pendingDeletionSummary, type DeletionAuthority } from './acp/session-deletion'
-import { SessionTitles } from './acp/session-title'
-import { piConfiguredModels } from './pi/models'
-import { aiChatStream } from './ai'
-import { ModelMetadataContext } from './acp/cc-switch-models'
+import { createHash, randomUUID } from 'node:crypto'
+import { existsSync, readFileSync, statSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { DaemonError } from '@main/platform/errors'
+import { getUserDataPath, hostPaths } from '@main/platform/host-env'
+import { profileDirectory } from '@main/platform/storage-paths'
+import { nativeResource, processIdentity, sameOwner as sameProcessOwner } from '@main/platform/windows-native'
+import type { AcpHandoffOrigin, AcpHandoffOperationResult, AcpHandoffPreviewResult } from '@shared/acp-handoff'
+import { acpHistoryUpdateInputSchema, type AcpHistoryEventPage, type AcpHistorySummary, type AcpHistoryUpdateResult } from '@shared/acp-history'
+import { readAcpStoredImages } from '@shared/acp-images'
+import { acpExtraArgv, acpProcessEnv, acpSpawnEnv, resolveAcpLaunchOptions, sessionAcpLaunchOptions } from '@shared/acp-launch-options'
+import { isAcpPermissionReviewable } from '@shared/acp-permission-review'
+import { ACP_RECOVERY_COMMIT_PENDING_MESSAGE, type AcpRecoverModelInput, type AcpRecoverModelResult } from '@shared/acp-recovery'
+import { agentRulesManifestSchema } from '@shared/agent-rules'
+import type { CruxProgressSession } from '@shared/crux-task-progress'
+import { ipcEvent } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
+import { modelIdWithinLimit } from '@shared/model-selection'
+import { readPiWebPreviewArtifact } from '@shared/pi-web-preview'
+import { taskPlanningPolicySchema, type TaskPlanningPolicy } from '@shared/private-conversations'
+import type { PlatformReferenceDeliveryReceipt } from '@shared/team-execution-input'
+import type { AcpAgentConfig, AcpAgentProfile, AcpBindTaskInput, AcpConfigureInput, AcpMaterialChange, AcpPermissionPayload, AcpPromptOptions, AcpSessionRecord, AcpSessionStatus, TimelineEvent, TimelineEventKind } from '@shared/types'
+import type { WorkcopyLease, WorkcopyOwner, WorkcopyObservation } from '@shared/workcopy-use'
 import { prepareAgentContext, type PreparedAgentContext } from './acp/agent-context'
+import { ModelMetadataContext } from './acp/cc-switch-models'
+import { verifyAcpLaunch } from './acp/connection-probe'
 import { readConnectionTimings } from './acp/connection-timings'
-import { zcodeStartupCacheDirectory } from './acp/zcode-startup'
-import { knowledgeMcpBridge, type KnowledgeMcpConnection } from './knowledge-mcp'
-import { prepareKnowledgeReferences } from './acp/knowledge-references'
-import { knowledgeReferenceDeliveryAvailable } from './acp/knowledge-reference-admission'
+import { composeAcpExecutionContext } from './acp/execution-context'
 import { AcpHandoffs, portableSourceReferences, type HandoffSource, type HandoffTargetPlan, type PreparedHandoff } from './acp/handoff'
 import { handoffDigest } from './acp/handoff-store'
+import { readHistoryDeletion } from './acp/history-deletion'
+import { snapshotHistoryEvents, snapshotHistorySession } from './acp/history-fallback'
+import { archiveAcpEvent, ensureAcpHistory, flushAcpHistory, historyPersistence, onHistoryPersistence, readAcpHandoffArchive, readAcpHistoryEvents, readAcpHistorySession, retryAcpHistory, stopAcpHistory, drainAcpHistory, deleteAcpHistoryArchive, readAcpTitleMaterial } from './acp/history-service'
+import { knowledgeReferenceDeliveryAvailable } from './acp/knowledge-reference-admission'
+import { prepareKnowledgeReferences } from './acp/knowledge-references'
+import { activeTaskExists, preparePromptMaterials, sourceBelongs } from './acp/materials'
+import { acpDataPath, canonicalDirectory, persistRecord, readProfiles, readRecords, saveProfiles } from './acp/metadata'
+import { isOpenCodeV1, OpenCodeStatus } from './acp/opencode-status'
+import { ProductPermissionTools } from './acp/product-permissions'
+import { isRecoverableRuntimeRecord, isSupportedRuntimeRecord } from './acp/runtime-definitions'
+import { disconnectTelemetry, IDLE_RELEASE_POLL_MS, RuntimeSessionManager, runtimeFailureCause, runtimeTelemetryCause, type AcpRuntimeCapacityFailure, type AcpRuntimeCapacityOwnerView, type AcpRuntimeProviderFamily, type AcpRuntimeReleaseReason, type AcpRuntimeReservationView, type AcpRuntimeTelemetryEvent } from './acp/runtime-session-manager'
+import { SessionDeletion, pendingDeletionSummary, type DeletionAuthority } from './acp/session-deletion'
+import { applySessionPreferences, readSessionPreferences, updateSessionPreferences, compareAndSetSessionTitle } from './acp/session-preferences'
+import { SessionTitles } from './acp/session-title'
+import { launchArgv, LEGACY_CUSTOM_RUNTIME_ERROR, resolveAcpRuntimeLaunch, NATIVE_TOOLS_DIAGNOSTIC, runtimeProcessEnv } from './acp/setup'
+import { acpConfigOptionAcknowledgement, acpModelSelection, assertPlanningObservation, establishPlanningPolicy, taskPlanningModelSelection, verifyPlanningPolicy, rejectPlanningPermission, planningPermissionReview, samePlanningPolicy, type AcpConfigOptionAcknowledgement, type PlanningPolicyPort, type PlanningObservation } from './acp/task-planning-policy'
+import { bindTaskSchema, configureSchema, errorMessage, idSchema, newSessionSchema, objectValue, profileSchema, promptOptionsSchema } from './acp/types'
+import { AcpV2ConversationRuntime, AcpV2FileStore, normalizeSessionConfigOption } from './acp/v2'
+import { AcpProtocolError } from './acp/v2/errors'
+import { hasAcpCapability } from './acp/v2/normalize'
+import { zcodeStartupCacheDirectory } from './acp/zcode-startup'
+import { prepareAgentRules, assertAgentRulesCurrent, assertCompleteExecutionAgentRules } from './agent-rules'
+import { aiChatStream } from './ai'
+import { taskRule } from './crux/task-progress-context'
+import { assertTaskProgressCurrent, observeTaskProgressState } from './crux/task-progress-events'
+import { resolveAuthorizedDocumentPath } from './documents/paths'
+import { broadcastHostEvent as broadcastToWindows, forwardNonDaemonTimeline } from './host-event-sink'
+import { knowledgeMcpBridge, type KnowledgeMcpConnection } from './knowledge-mcp'
+import { nativeTaskFailure } from './native-task-failure'
+import { noteTaskDir } from './observability/service'
+import { readPiImage } from './pi/images'
+import { projectPiState } from './pi/metadata'
+import { piConfiguredModels } from './pi/models'
 import { PiConversationRuntime } from './pi/runtime'
 import type { ConversationRuntime } from './pi/runtime-port'
-import { AcpV2ConversationRuntime, AcpV2FileStore, normalizeSessionConfigOption } from './acp/v2'
-import { hasAcpCapability } from './acp/v2/normalize'
-import { projectPiState } from './pi/metadata'
-import { readPiImage } from './pi/images'
-import { readAcpStoredImages } from '../../shared/acp-images'
-import { readPiWebPreviewArtifact } from '../../shared/pi-web-preview'
-import { nativeResource, processIdentity, sameOwner as sameProcessOwner } from '../platform/windows-native'
-import { acpExtraArgv, acpProcessEnv, acpSpawnEnv, resolveAcpLaunchOptions, sessionAcpLaunchOptions } from '../../shared/acp-launch-options'
-import { getSettings } from './store'
-import { isOpenCodeV1, OpenCodeStatus } from './acp/opencode-status'
-import { prepareAgentRules, assertAgentRulesCurrent } from './agent-rules'
-import { assertTaskProgressCurrent, observeTaskProgressState } from './crux/task-progress-events'
-import { taskRule } from './crux/task-progress-context'
-import type { CruxProgressSession } from '../../shared/crux-task-progress'
-import { agentRulesManifestSchema } from '../../shared/agent-rules'
-import { composeAcpExecutionContext } from './acp/execution-context'
-import { assertCompleteExecutionAgentRules } from './agent-rules'
 import { beginPlatformExecutionSend, composePlatformExecutionPrompt, transitionPlatformDelivery } from './platform-reference-delivery'
-import type { PlatformReferenceDeliveryReceipt } from '../../shared/team-execution-input'
-import type { WorkcopyLease, WorkcopyOwner, WorkcopyObservation } from '../../shared/workcopy-use'
+import { canAccessPrivateAcpRecord } from './private-conversations/private-acp-scope'
+import { assertRuntimeExecutionHost, registerLegacyRuntimeDrainer } from './runtime-host'
+import { getSettings } from './store'
+import { parseProjectTaskPath } from './task-identity'
 import { workcopyUseRegistry, workcopyUseDirectory, resolveWorkcopy, assertWorkcopyObservation, WorkcopyUseConflict } from './workcopy-use'
-import { createAcpJobOwner, shutdownAcpJobs, type AcpJobOwner } from './workcopy-use/acp-jobs'
+import {
+  createAcpJobOwner,
+  shutdownAcpJobs,
+  type AcpJobOwner,
+  hasAcpJobOwner,
+  isAcpJobOwnerCleaned,
+  recoverAcpJobOwner,
+} from './workcopy-use/acp-jobs'
 import { hasLegacyAcpCleanupReceipt, recoverInactiveAcpUses } from './workcopy-use/acp-recovery'
-import { readWorkcopyOwnerJournal, workcopyOwnerJournalPath } from './workcopy-use/owner-journal'
 import { runOwnedProbe } from './workcopy-use/owned-probe'
-import { hasAcpJobOwner, isAcpJobOwnerCleaned, recoverAcpJobOwner } from './workcopy-use/acp-jobs'
-import { AcpProtocolError } from './acp/v2/errors'
-import { disconnectTelemetry, IDLE_RELEASE_POLL_MS, RuntimeSessionManager, runtimeFailureCause, runtimeTelemetryCause, type AcpRuntimeCapacityFailure, type AcpRuntimeCapacityOwnerView, type AcpRuntimeProviderFamily, type AcpRuntimeReleaseReason, type AcpRuntimeReservationView, type AcpRuntimeTelemetryEvent } from './acp/runtime-session-manager'
+import { readWorkcopyOwnerJournal, workcopyOwnerJournalPath } from './workcopy-use/owner-journal'
 import { reserveTaskSessionIntent, claimTaskSessionIntent, completeTaskSessionIntent, enterTaskSessionNativeBoundary, readTaskSessionIntent, saveTaskSessionIntent, markTaskSessionPrompt, taskSessionExpectedSchema, type TaskSessionExpected } from './workcopy-use/task-session-intent'
+import { publishWorkflowAcpEvent, publishWorkflowAcpState, type WorkflowObserverFailure } from './workflow-runtime/acp-events'
+import type { WorkflowPreparedPrompt } from './workflow-runtime/types'
 export type { TaskSessionExpected } from './workcopy-use/task-session-intent'
 export { listAcpAgents, setupAcpRuntime, getAcpRuntimeSetupStatus, pickAcpNode, pickAcpRuntimePath } from './acp/setup'
 export { testAcpRuntimeConnection } from './acp/connection-probe'
@@ -349,9 +354,9 @@ interface ActiveSession {
   platformOwner?: PlatformAcpOwner
   platformLaunch?: PlatformAcpLaunch
   nativeStatus?: OpenCodeStatus
-  runtimeRetry?: import('../../shared/types').AcpRuntimeRetry
+  runtimeRetry?: import('@shared/types').AcpRuntimeRetry
   nativeCancelReason?: { turnId: string; text: string; connectionGeneration: string; backendSessionId: string; requestedAt: number; cause?: 'planning-policy-changed' }
-  hostPolicyOutcome?: import('../../shared/types').AcpHostPolicyOutcome
+  hostPolicyOutcome?: import('@shared/types').AcpHostPolicyOutcome
   meta: AcpSessionRecord
   runtime: ConversationRuntime
   restoreCommit?: Promise<void>
@@ -937,7 +942,7 @@ export async function getAcpHistoryEvents(root: string, id: string, input?: unkn
     return { ...result, session, historyPersistence: session.historyPersistence }
   } catch (error) { return ipcFail(IpcErrorCode.Io, errorMessage(error)) }
 }
-export async function getAcpPiImage(root: string, id: string, imageId: string): Promise<{ ok: true; image: { mimeType: import('../../shared/acp-images').AcpImageMimeType; data: string } } | IpcFail> {
+export async function getAcpPiImage(root: string, id: string, imageId: string): Promise<{ ok: true; image: { mimeType: import('@shared/acp-images').AcpImageMimeType; data: string } } | IpcFail> {
   assertRuntimeExecutionHost()
   if (!root || !idSchema.safeParse(id).success || !/^[a-f0-9]{64}$/.test(imageId)) return ipcFail(IpcErrorCode.InvalidArg, '图片标识无效')
   const active = sessions.get(id)
@@ -956,7 +961,7 @@ export async function getAcpPiImage(root: string, id: string, imageId: string): 
     return { ok: true, image: readPiImage(directory, imageId) }
   } catch { return ipcFail(IpcErrorCode.Io, '图片不存在或无法通过校验') }
 }
-export async function retryAcpHistorySession(root: string, id: string): Promise<{ ok: true; historyPersistence: import('../../shared/acp-history').AcpHistoryPersistence } | IpcFail> {
+export async function retryAcpHistorySession(root: string, id: string): Promise<{ ok: true; historyPersistence: import('@shared/acp-history').AcpHistoryPersistence } | IpcFail> {
   assertRuntimeExecutionHost()
   if (!root || !idSchema.safeParse(id).success) return ipcFail(IpcErrorCode.InvalidArg, '项目或会话 ID 无效')
   const active = sessions.get(id)
@@ -1638,7 +1643,7 @@ interface HandoffNewSession {
 export interface PlatformAcpLaunch {
   agentId: 'pi' | 'codex' | 'claude'
   profile?: AcpAgentProfile
-  options: import('../../shared/types').AcpRuntimeDefaults
+  options: import('@shared/types').AcpRuntimeDefaults
   config: AcpAgentConfig
   argv: string[]
   digest: string
@@ -2261,7 +2266,7 @@ async function promptOwnedAcpSession(projectRoot: string, sessionId: string, tex
         const policy = session.nativeCancelReason
         const nativeCancelReason = policy && policy.turnId === turnId && policy.connectionGeneration === generation
           && policy.backendSessionId === backendSessionId ? policy.text : undefined
-        const hostPolicyOutcome: import('../../shared/types').AcpHostPolicyOutcome | undefined = nativeCancelReason && policy
+        const hostPolicyOutcome: import('@shared/types').AcpHostPolicyOutcome | undefined = nativeCancelReason && policy
           ? { authority: 'host-policy', status: 'cancelled', cause: policy.cause ?? 'retry-beyond-turn-budget', turnId,
             connectionGeneration: policy.connectionGeneration, backendSessionId: policy.backendSessionId,
             requestedAt: policy.requestedAt, message: nativeCancelReason, nativeCancellationAcknowledged: result.status === 'cancelled' } : undefined
@@ -2811,7 +2816,7 @@ export async function configureAcpSession(projectRoot: string, sessionId: string
 }
 
 export function closeAcpAdmission(): void { shuttingDown = true }
-export async function quiesceAcp(tier: import('../../shared/resource-tier').ResourceTier): Promise<void> {
+export async function quiesceAcp(tier: import('@shared/resource-tier').ResourceTier): Promise<void> {
   if (tier === 'active' || shuttingDown) return
   await releaseVerifiedIdleRuntimes().catch(() => [])
 }

@@ -1,17 +1,35 @@
 /** Only the owned worker opens this private team-client database. */
-import { DatabaseSync } from 'node:sqlite'
-import { applyBoundedSqlitePragmas, runBoundedIncrementalVacuum } from '../sqlite-pragmas'
+import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { createHash, randomUUID } from 'node:crypto'
+import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { TEAM_MAX_DOCUMENT_BYTES, TEAM_MAX_REQUEST_BYTES, publicationInputSchema, teamDeviceSchema, teamFeedbackInputSchema, teamFeedbackSchema, teamMaterialVersionSchema, teamPublishedDocumentSchema } from '../../../shared/team-platform'
-import { desktopTeamAccountIdSchema } from '../../../shared/team-desktop-account'
-import { teamInvitationSchema } from '../../../shared/team-invitations'
-import { type DesktopTeamOutboxPage, type DesktopTeamSnapshot } from '../../../shared/team-desktop'
-import { DesktopTeamError, MAX_CACHE_BYTES, MAX_OUTBOX_BYTES, accountRecordSchema, bindingSchema, connectionRecordSchema, invitationIntentRecordSchema, organizationIntentRecordSchema, outboxInputSchema, publicOutbox, type AccountRecord, type CachedDocument, type ConnectionRecord, type InvitationIntentRecord, type OrganizationIntentRecord, type OutboxBinding, type OutboxRecord, type WorkerOperation } from './types'
+import { applyBoundedSqlitePragmas, runBoundedIncrementalVacuum } from '@main/services/sqlite-pragmas'
+import { type DesktopTeamOutboxPage, type DesktopTeamSnapshot } from '@shared/team-desktop'
+import { desktopTeamAccountIdSchema } from '@shared/team-desktop-account'
+import { teamInvitationSchema } from '@shared/team-invitations'
+import { TEAM_MAX_DOCUMENT_BYTES, TEAM_MAX_REQUEST_BYTES, publicationInputSchema, teamDeviceSchema, teamFeedbackInputSchema, teamFeedbackSchema, teamMaterialVersionSchema, teamPublishedDocumentSchema } from '@shared/team-platform'
+import { desktopExecutionIntentSchema, desktopExecutionPendingInputSchema, desktopExecutionPendingPageSchema, DESKTOP_EXECUTION_PENDING_MAX_BYTES, teamTaskIdentity } from '@shared/team-task-execution'
 import { canonicalTeamJson, verifyTeamDocument } from './codec'
-import { desktopExecutionIntentSchema, desktopExecutionPendingInputSchema, desktopExecutionPendingPageSchema, DESKTOP_EXECUTION_PENDING_MAX_BYTES, teamTaskIdentity } from '../../../shared/team-task-execution'
+import {
+  DesktopTeamError,
+  MAX_CACHE_BYTES,
+  MAX_OUTBOX_BYTES,
+  accountRecordSchema,
+  bindingSchema,
+  connectionRecordSchema,
+  invitationIntentRecordSchema,
+  organizationIntentRecordSchema,
+  outboxInputSchema,
+  publicOutbox,
+  type AccountRecord,
+  type ConnectionRecord,
+  type InvitationIntentRecord,
+  type OrganizationIntentRecord,
+  type OutboxBinding,
+  type OutboxRecord,
+  type WorkerOperation,
+} from './types'
 
 const id = z.string().uuid(), timestamp = z.number().int().nonnegative().safe()
 const digest = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex')

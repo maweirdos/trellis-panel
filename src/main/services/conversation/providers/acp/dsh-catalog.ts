@@ -1,5 +1,5 @@
-import { DaemonError } from '../../../../platform/errors'
-import { AcpProtocolError, type AcpV2Client } from '../../../acp/v2'
+import { DaemonError } from '@main/platform/errors'
+import { AcpProtocolError, type AcpV2Client } from '@main/services/acp/v2'
 import { AcpSessionConfig, type ThoughtLevelCodec } from './session-config'
 
 type Catalog = ReturnType<AcpSessionConfig['catalog']>

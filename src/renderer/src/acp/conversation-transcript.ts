@@ -1,7 +1,7 @@
-import type { AcpSessionRecord, TimelineEvent } from '../../../shared/types'
-import { projectRootKey } from '../my/navigation'
-import { asObject, isConnectionTimelineEvent, isRoutineRuntimeEvent, type RenderItem } from './timeline'
+import { projectRootKey } from '@/my/navigation'
+import type { AcpSessionRecord, TimelineEvent } from '@shared/types'
 import { isConversationRuntimeEvent } from './runtime-events'
+import { asObject, isConnectionTimelineEvent, isRoutineRuntimeEvent, type RenderItem } from './timeline'
 
 export type MessagePresentation = 'process' | 'final'
 

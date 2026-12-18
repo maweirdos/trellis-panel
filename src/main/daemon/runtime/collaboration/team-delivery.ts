@@ -1,24 +1,24 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import type { CollaborationAttempt, CollaborationRun } from '../../../../shared/model-collaboration'
-import { taskInputCanonical } from '../../../../shared/team-canonical'
-import { dynamicProgress, verifyDynamicEvidence } from '../../../../shared/workflow/dynamic-evidence'
-import { workflowPlanText } from '../../../../shared/workflow/dynamic'
-import type { ExecutionArtifactRef, ExecutionCodeSource } from '../../../../shared/team-execution-artifacts'
-import {
-  teamExecutionCommandSchema, teamExecutionReceiptSchema, type TeamExecutionCommand, type TeamExecutionReceipt,
-} from '../../../../shared/team-task-execution'
-import { DaemonError } from '../../../platform/errors'
-import { profileData } from '../../../platform/storage-paths'
-import { NativeTaskProgressSender } from '../../../services/crux/task-progress-sender'
+import { DaemonError } from '@main/platform/errors'
+import { profileData } from '@main/platform/storage-paths'
+import { NativeTaskProgressSender } from '@main/services/crux/task-progress-sender'
 import {
   assertGuard, checkTeamSelection, readTeamClaim, readTeamScope, retainTeamFile, teamFile, teamIntent, teamTerminal, type TeamGuard,
-} from '../../../services/model-collaboration/team-record'
+} from '@main/services/model-collaboration/team-record'
 import {
   assertTeamContent, assertTeamRepository, assertTeamScope, collaborationTeamFacts, matchesTeamFacts, teamDigest,
-} from '../../../services/model-collaboration/team-source'
-import { hash, pathKey } from '../../../services/private-conversations/files'
-import type { TaskExecutionTransport } from '../../../services/team-platform/task-execution-transport'
+} from '@main/services/model-collaboration/team-source'
+import { hash, pathKey } from '@main/services/private-conversations/files'
+import type { TaskExecutionTransport } from '@main/services/team-platform/task-execution-transport'
+import type { CollaborationAttempt, CollaborationRun } from '@shared/model-collaboration'
+import { taskInputCanonical } from '@shared/team-canonical'
+import type { ExecutionArtifactRef, ExecutionCodeSource } from '@shared/team-execution-artifacts'
+import {
+  teamExecutionCommandSchema, teamExecutionReceiptSchema, type TeamExecutionCommand, type TeamExecutionReceipt,
+} from '@shared/team-task-execution'
+import { workflowPlanText } from '@shared/workflow/dynamic'
+import { dynamicProgress, verifyDynamicEvidence } from '@shared/workflow/dynamic-evidence'
 import { commandScope, currentTeamWriter, releaseCollaborationTeam, teamTransport } from './team-owner'
 import { inspectCheckout, observe, withScratch } from './workspaces-git'
 

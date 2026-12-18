@@ -1,4 +1,4 @@
-import type { AppSlice, ViewerSlice } from '../types'
+import type { AppSlice, ViewerSlice } from '@/store/types'
 
 /** 产物查看器最大保留标签数，防止连续固定大量文件后无限增长。 */
 export const VIEWER_MAX_TABS = 24

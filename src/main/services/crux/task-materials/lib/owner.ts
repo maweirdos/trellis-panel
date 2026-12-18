@@ -1,8 +1,8 @@
-import type { CruxMaterialScope } from '../../../../../shared/crux-task-materials'
-import type { CruxWorkspaceContext } from '../../../../../shared/crux-remote'
-import { DesktopTeamError } from '../../../team-platform/types'
-import { taskMaterialTransportPinSchema } from '../../../team-platform/task-materials-transport'
-import type { MaterialHost, MaterialOwner, MaterialTeamSession } from '../types'
+import type { MaterialHost, MaterialOwner, MaterialTeamSession } from '@main/services/crux/task-materials/types'
+import { taskMaterialTransportPinSchema } from '@main/services/team-platform/task-materials-transport'
+import { DesktopTeamError } from '@main/services/team-platform/types'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import type { CruxMaterialScope } from '@shared/crux-task-materials'
 
 const changed = (): never => { throw new DesktopTeamError('BINDING_CHANGED', '原材料工作区或身份已经改变，请回原来源核对。') }
 const selectedFields = (context: CruxWorkspaceContext): unknown[] => [context.key, context.connectionId, context.actorId, context.projectId, context.origin, context.instanceId, context.epoch]

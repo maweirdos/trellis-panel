@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import type { ConversationAttachmentDraftTarget, ConversationAttachmentReferences } from '../../../../shared/conversation/attachments'
-import type { ChatAttachment } from '../../../../shared/conversation/chatAttachment'
-import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
-import { DaemonError } from '../../../platform/errors'
 import type { ConversationAttachmentStore, ConversationAttachmentDraftScope } from '.'
+import { DaemonError } from '@main/platform/errors'
+import type { ConversationAttachmentDraftTarget, ConversationAttachmentReferences } from '@shared/conversation/attachments'
+import type { ChatAttachment } from '@shared/conversation/chatAttachment'
+import type { ConversationAuthority } from '@shared/conversation/desktop'
 
 export function conversationAttachmentDraftScope(authority: ConversationAuthority, target: ConversationAttachmentDraftTarget): ConversationAttachmentDraftScope {
   const { ownerId, spaceId, cwd: root, projectId, binding } = authority

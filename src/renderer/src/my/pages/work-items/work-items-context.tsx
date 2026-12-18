@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react'
-import type { MyStore } from '../../store'
-import type { Issue, Label, Member } from '../../types'
+import type { MyStore } from '@/my/store'
+import type { Issue, Label, Member } from '@/my/types'
 
 export type WorkItemsTab = MyStore['workItemsTab']
 

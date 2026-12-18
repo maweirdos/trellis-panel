@@ -1,13 +1,13 @@
 import '@shared/csp-validation'
-import { useEffect, useLayoutEffect, useState, type JSX } from 'react'
-import { X } from 'lucide-react'
-import { clsx } from 'clsx'
-import type { DaemonQuitApi, DaemonQuitState } from '../../../shared/daemon-quit'
-import { Button, Checkbox } from '../my/ui'
-import { BrandMark } from '../my/BrandMark'
-import { normalizeUiFontSize, readStoredUiFontSize, readWindowTheme, UI_PREFERENCES_KEY, type UiFontSize } from '../my/appearance'
-import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
 import './quit.css'
+import { clsx } from 'clsx'
+import { X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useState, type JSX } from 'react'
+import { BrandMark } from '@/my/BrandMark'
+import { normalizeUiFontSize, readStoredUiFontSize, readWindowTheme, UI_PREFERENCES_KEY, type UiFontSize } from '@/my/appearance'
+import { Button, Checkbox } from '@/my/ui'
+import type { DaemonQuitApi, DaemonQuitState } from '@shared/daemon-quit'
+import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
 
 declare global {
   interface Window {

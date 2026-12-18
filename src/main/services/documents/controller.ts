@@ -1,7 +1,9 @@
-import { createHash } from 'crypto'
-import { readFileSync, statSync } from 'fs'
-import { basename, extname, relative, sep } from 'path'
-import { BoundedMap } from '../../../shared/collections/bounded-map'
+import { createHash } from 'node:crypto'
+import { readFileSync, statSync } from 'node:fs'
+import { basename, extname, relative, sep } from 'node:path'
+import { registerIdleCleanup } from '@main/services/idle-resources'
+import { TEXT_EXTS } from '@main/services/scan'
+import { BoundedMap } from '@shared/collections/bounded-map'
 import {
   DOCUMENT_READ_LIMIT_BYTES,
   documentReadRequestSchema,
@@ -10,12 +12,10 @@ import {
   type DocumentReadOutcome,
   type DocumentReadSuccess,
   type DocumentSource
-} from '../../../shared/documents'
-import { IpcErrorCode, ipcFail } from '../../../shared/ipc-errors'
-import { TEXT_EXTS } from '../scan'
-import { registerIdleCleanup } from '../idle-resources'
-import { resolveAuthorizedDocumentPath, realRootOf } from './paths'
+} from '@shared/documents'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
 import { parseContextManifest, parseTaskJsonText } from './parse'
+import { resolveAuthorizedDocumentPath, realRootOf } from './paths'
 
 /**
  * DocumentController（S0 G2 地基，design §5.1/§5.2）：

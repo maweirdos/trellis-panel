@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, type JSX } from 'react'
 import { Activity, CircleAlert, CircleCheck, Cpu } from 'lucide-react'
-import { ToolBrandIcon } from '../components/ToolBrandIcon'
+import { useEffect, useId, useRef, type JSX } from 'react'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
 
 export interface RuntimeProbe {
   at: number

@@ -1,8 +1,8 @@
-import { useCallback, useMemo, type JSX } from 'react'
 import { FolderGit2 } from 'lucide-react'
-import { EmptyState } from '../../my/ui'
-import { GitWorkbench } from '../../my/git/GitWorkbench'
-import { useCrux } from '../store'
+import { useCallback, useMemo, type JSX } from 'react'
+import { useCrux } from '@/crux/store'
+import { GitWorkbench } from '@/my/git/GitWorkbench'
+import { EmptyState } from '@/my/ui'
 import { useSpaceGitRepos } from './space-git-repos'
 
 export function SpaceGitPage({ host = 'desktop' }: { host?: 'desktop' | 'web' }): JSX.Element {

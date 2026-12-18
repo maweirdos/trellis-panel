@@ -1,12 +1,12 @@
 import { z } from 'zod'
-import type { JiraConfig } from '../../../../../shared/types'
-import { JIRA_LIMITS, jiraIssueSchema, jiraMetadataSchema, jiraNumericIdSchema, jiraCapabilitiesSchema, type JiraIssueRecord, type JiraData, type JiraCapabilities } from '../../../../../shared/jira-integration'
-import { jiraV2Assignable, jiraV2Comments, jiraV2Fields, jiraV2Issue, jiraV2Myself, jiraV2Permissions, jiraV2Priorities, jiraV2Projects, jiraV2ProjectStatuses, jiraV2SearchPage, jiraV2ServerInfo, type JiraFetchOptions } from '../../../jira'
-import { jiraOptions } from '../../providers/jira-auth'
-import { jiraConfig } from '../../legacy'
-import { recordOf, rowsOf, textOf } from '../../transport'
-import type { ResolvedConnection } from '../../types'
-import { JiraWorkspaceError } from '../types'
+import { JiraWorkspaceError } from '@main/services/integrations/jira-workspace/types'
+import { jiraConfig } from '@main/services/integrations/legacy'
+import { jiraOptions } from '@main/services/integrations/providers/jira-auth'
+import { recordOf, rowsOf, textOf } from '@main/services/integrations/transport'
+import type { ResolvedConnection } from '@main/services/integrations/types'
+import { jiraV2Assignable, jiraV2Comments, jiraV2Fields, jiraV2Issue, jiraV2Myself, jiraV2Permissions, jiraV2Priorities, jiraV2Projects, jiraV2ProjectStatuses, jiraV2SearchPage, jiraV2ServerInfo, type JiraFetchOptions } from '@main/services/jira'
+import { JIRA_LIMITS, jiraIssueSchema, jiraMetadataSchema, jiraNumericIdSchema, jiraCapabilitiesSchema, type JiraIssueRecord, type JiraData, type JiraCapabilities } from '@shared/jira-integration'
+import type { JiraConfig } from '@shared/types'
 
 const pageSchema = z.object({ startAt: z.number().int().nonnegative(), total: z.number().int().nonnegative().optional(), issues: z.array(z.unknown()).max(50) })
 function date(value: unknown): number | null { const ms = typeof value === 'string' ? Date.parse(value) : NaN; return Number.isFinite(ms) && ms >= 0 ? ms : null }

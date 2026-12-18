@@ -1,11 +1,11 @@
-import { useContext, type JSX } from 'react'
 import { Code2, Palette, Pencil } from 'lucide-react'
+import { useContext, type JSX } from 'react'
+import { api } from '@/api'
+import { useTaskMutation, type TaskSourceOwner } from '@/crux/pages/task-detail/use-task-source'
+import { TaskDocumentScope } from '@/crux/task-materials/task-document-scope'
+import { Button } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import { requiresWorkflowCodeDelivery } from '@shared/team-task-inputs'
-import { api } from '../../api'
-import { Button } from '../../my/ui'
-import { useTaskMutation, type TaskSourceOwner } from '../pages/task-detail/use-task-source'
-import { TaskDocumentScope } from '../task-materials/task-document-scope'
 
 export function AssignedTaskNextStep({ task, source, disabled, onCompleted, designFirst }: {
   task: CruxTask; source: TaskSourceOwner; disabled: boolean; onCompleted(snapshot: CruxSnapshot): void; designFirst: boolean

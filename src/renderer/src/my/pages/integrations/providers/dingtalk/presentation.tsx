@@ -1,7 +1,7 @@
-import { useState, type JSX, type ReactNode } from 'react'
 import { ChevronRight, X } from 'lucide-react'
-import { Button, DisclosureGrid, Modal } from '../../../../ui'
-import { IntegrationProductIcon } from '../../IntegrationProductIcon'
+import { useState, type JSX, type ReactNode } from 'react'
+import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
+import { DisclosureGrid, Modal } from '@/my/ui'
 
 /** Keep provider dialogs inside the shared themed, scoped Modal. */
 export function DingTalkDialog({ title, subtitle, open = true, busy = false, onClose, children, footer }: { title: string; subtitle?: string; open?: boolean; busy?: boolean; onClose(): void; children: ReactNode; footer?: ReactNode }): JSX.Element {

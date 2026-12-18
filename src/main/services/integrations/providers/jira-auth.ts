@@ -1,6 +1,6 @@
-import type { JiraFetchOptions } from '../../jira'
-import { integrationFetch } from '../transport'
-import type { ResolvedConnection } from '../types'
+import { integrationFetch } from '@main/services/integrations/transport'
+import type { ResolvedConnection } from '@main/services/integrations/types'
+import type { JiraFetchOptions } from '@main/services/jira'
 import { jiraAuthorizationHeader } from './jira-authorization'
 
 /** Keep the captured connection revision, but resolve its protected grant per HTTP request. */

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type PointerEvent as ReactPointerEvent } from 'react'
 import { GripHorizontal, Maximize, Minus, Move, Plus } from 'lucide-react'
-import { designFrameSchema, type DesignFrame, type DesignPage, type DesignSelection } from '@shared/design-workspace'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type PointerEvent as ReactPointerEvent } from 'react'
+import { Button } from '@/my/ui'
+import { useInteractionGuard } from '@/utils/interaction-scope'
 import { DESIGN_GENERATION_DIMENSION_MIN, DESIGN_GENERATION_DIMENSION_MAX } from '@shared/design-generation'
-import { Button } from '../my/ui'
-import { useInteractionGuard } from '../utils/interaction-scope'
+import { designFrameSchema, type DesignFrame, type DesignPage, type DesignSelection } from '@shared/design-workspace'
 import { DesignPreview, type DesignCanvasWheel, type DesignPreviewPort } from './DesignPreview'
 import type { DesignElementPick } from './preview-bridge'
 

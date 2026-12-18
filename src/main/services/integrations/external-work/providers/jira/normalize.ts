@@ -1,4 +1,10 @@
 import {
+  buildExternalWorkSignals,
+  cleanMarkupToText,
+  extractExternalDocReferences,
+  synthesizeWorkItemBrief
+} from '@main/services/integrations/external-work/enrich'
+import {
   EXTERNAL_WORK_LIMITS,
   type ExternalWorkAction,
   type ExternalWorkAttachment,
@@ -8,13 +14,7 @@ import {
   type ExternalWorkItemKind,
   type ExternalWorkPriority,
   type ExternalWorkStatusCategory
-} from '../../../../../../shared/external-work'
-import {
-  buildExternalWorkSignals,
-  cleanMarkupToText,
-  extractExternalDocReferences,
-  synthesizeWorkItemBrief
-} from '../../enrich'
+} from '@shared/external-work'
 
 function recordOf(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}

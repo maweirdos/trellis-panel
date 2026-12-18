@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { taskProgressPinSchema } from '../../../../shared/crux-task-progress-native'
-import { taskOutputBindingViewSchema, TASK_OUTPUT_FILES } from '../../../../shared/crux-task-outputs'
-import { teamTaskMaterialCommandSchema, teamTaskMaterialReceiptSchema, teamTaskMaterialReferenceSchema } from '../../../../shared/team-task-materials'
+import { taskOutputBindingViewSchema, TASK_OUTPUT_FILES } from '@shared/crux-task-outputs'
+import { taskProgressPinSchema } from '@shared/crux-task-progress-native'
+import { teamTaskMaterialCommandSchema, teamTaskMaterialReceiptSchema, teamTaskMaterialReferenceSchema } from '@shared/team-task-materials'
 
 export const OUTPUT_STABLE_MS = 1500
 export const MAX_OUTPUT_BYTES = 1024 * 1024

@@ -1,6 +1,6 @@
 import { memo, useContext, useMemo } from 'react'
-import { ChatCodeBlock } from '../components/ChatCodeBlock'
-import { MarkdownView } from '../components/MarkdownView'
+import { ChatCodeBlock } from '@/components/ChatCodeBlock'
+import { MarkdownView } from '@/components/MarkdownView'
 import { ChatProjectFileLinks, resolveChatProjectFile } from './chatProjectFileLinks'
 import { splitMarkdownBlocks } from './markdownStreamBlocks'
 

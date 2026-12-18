@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
-import type { JSX } from 'react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
 
 /**
  * 可折叠 JSON 树视图 —— 产物查看器的"图形化优先"模式。

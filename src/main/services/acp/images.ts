@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { ACP_IMAGE_MAX_BASE64, ACP_IMAGE_MAX_BYTES, ACP_IMAGE_MAX_COUNT, ACP_IMAGE_MIME_TYPES, ACP_IMAGES_MAX_BYTES, acpImageBytes, detectAcpImageMime } from '../../../shared/acp-images'
+import { ACP_IMAGE_MAX_BASE64, ACP_IMAGE_MAX_BYTES, ACP_IMAGE_MAX_COUNT, ACP_IMAGE_MIME_TYPES, ACP_IMAGES_MAX_BYTES, acpImageBytes, detectAcpImageMime } from '@shared/acp-images'
 
 export const promptImagesSchema = z.array(z.object({
   id: z.string().min(1).max(200).regex(/^[\w.-]+$/),

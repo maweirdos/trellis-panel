@@ -1,18 +1,18 @@
-import { app } from 'electron'
 import { existsSync, watch, type FSWatcher } from 'node:fs'
 import { basename, dirname } from 'node:path'
+import { app } from 'electron'
+import { currentDaemonBuild, daemonBuildFreshness, daemonBundleFilePath } from '@main/daemon/build-identity'
+import { createLifecycleControlContext } from '@main/daemon/context'
+import { readLease } from '@main/daemon/lease'
+import { DaemonError, daemonFailure } from '@main/platform/errors'
+import { processIdentity, sameOwner } from '@main/platform/windows-native'
+import type { DaemonResult, DaemonStatus } from '@shared/daemon'
 import {
   INITIAL_DAEMON_HEALTH,
   type DaemonHealthReason,
   type DaemonHealthSession,
   type DaemonHealthSnapshot,
-} from '../../../shared/daemon/health'
-import type { DaemonResult, DaemonStatus } from '../../../shared/daemon'
-import { currentDaemonBuild, daemonBuildFreshness, daemonBundleFilePath } from '../../daemon/build-identity'
-import { createLifecycleControlContext } from '../../daemon/context'
-import { DaemonError, daemonFailure } from '../../platform/errors'
-import { readLease } from '../../daemon/lease'
-import { processIdentity, sameOwner } from '../../platform/windows-native'
+} from '@shared/daemon/health'
 import { subscribeDaemonHealthSignal } from './health-signal'
 import { daemonManager, upgradeDaemonInPlace } from './manager'
 
@@ -169,7 +169,7 @@ class DaemonHealthCoordinator {
       if (!result.ok) {
         const failedDetail = sanitizeDetail(result.error)
         const cancelledByBusy = result.code === 'E_UNAVAILABLE' && /已取消重启/.test(result.error)
-        const next = await this.probe({
+        await this.probe({
           allowAutoSwap: false,
           overrideReason: cancelledByBusy ? 'busy' : 'restart-failed',
           overrideDetail: failedDetail,

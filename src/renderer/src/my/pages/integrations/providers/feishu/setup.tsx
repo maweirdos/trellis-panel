@@ -1,11 +1,16 @@
-import { useId, useRef, useState, type FormEvent, type JSX, type ReactNode } from 'react'
 import { ExternalLink } from 'lucide-react'
-import type { FeishuApi, FeishuConnection, FeishuInput, FeishuOutput } from '@shared/feishu-integration'
-import { feishuRequests } from '@shared/feishu-integration'
-import { api as desktop } from '../../../../../api'
-import { Select } from '../../../../../components/Select'
-import { Button, Switch } from '../../../../ui'
-import { useIntegrationAction } from '../../hooks'
+import { useId, useRef, useState, type FormEvent, type JSX, type ReactNode } from 'react'
+import { api as desktop } from '@/api'
+import { Select } from '@/components/Select'
+import { useIntegrationAction } from '@/my/pages/integrations/hooks'
+import { Button, Switch } from '@/my/ui'
+import {
+  type FeishuApi,
+  type FeishuConnection,
+  type FeishuInput,
+  type FeishuOutput,
+  feishuRequests,
+} from '@shared/feishu-integration'
 import { FeishuDialog, FeishuError } from './presentation'
 
 export interface FeishuModel {

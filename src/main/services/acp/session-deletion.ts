@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
-import type { AcpSessionMeta } from '../../../shared/types'
-import type { AcpHistoryDeletePreview, AcpHistoryDeleteResult, AcpHistorySummary } from '../../../shared/acp-history'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
+import type { AcpHistoryDeletePreview, AcpHistoryDeleteResult, AcpHistorySummary } from '@shared/acp-history'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
+import type { AcpSessionMeta } from '@shared/types'
 import { consumeNativeHistoryDeletion, deletionDigest, deletionFilesFence, deletionRoot, eraseHistoryFiles, historyDeletionTargets, readHistoryDeletion, saveHistoryDeletion } from './history-deletion'
 import { removeSessionPreferences, readSessionPreferences } from './session-preferences'
 

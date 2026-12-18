@@ -1,11 +1,14 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { ArchiveRestore, ArrowUpRight, ChevronRight, RefreshCw, Square } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { projectRootKey } from '@/my/navigation'
+import { Button, DisclosureGrid, Modal } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
+import { stableCommandId } from '@/utils/stable-command-id'
 import type { RunRef } from '@shared/workflow'
 import type { WorkflowWorkspaceRecovery } from '@shared/workflow-recovery'
-import { api, hasIpc } from '../../api'
-import { confirmDialog } from '../../components/Dialogs'
-import { projectRootKey } from '../../my/navigation'
-import { Button, DisclosureGrid, Modal } from '../../my/ui'
 
 function WorkflowReceiptDisclosure({ hasPending, children }: { hasPending: boolean; children: JSX.Element }): JSX.Element {
   const [open, setOpen] = useState(hasPending)
@@ -18,9 +21,6 @@ function WorkflowReceiptDisclosure({ hasPending, children }: { hasPending: boole
     <DisclosureGrid open={open}>{children}</DisclosureGrid>
   </div>
 }
-import { useApp } from '../../store'
-import { useInteractionGuard, useInteractionSignal } from '../../utils/interaction-scope'
-import { stableCommandId } from '../../utils/stable-command-id'
 
 const states: Record<string, string> = {
   planned: '已规划', queued: '排队中', dispatched: '已派发', running: '运行中', waiting: '等待中',

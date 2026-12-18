@@ -1,8 +1,8 @@
-import { spawn } from 'child_process'
-import { existsSync } from 'fs'
-import { join } from 'path'
-import { isGitRepo } from '../git'
-import { DOCUMENT_DIFF_SIDE_LIMIT_BYTES } from '../../../shared/documents'
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { isGitRepo } from '@main/services/git'
+import { DOCUMENT_DIFF_SIDE_LIMIT_BYTES } from '@shared/documents'
 import { computeRevision } from './controller'
 
 /**

@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import * as DateTime from 'effect/DateTime'
 import * as Schema from 'effect/Schema'
-import type { ConversationCommandReceipt, ConversationRunEvidence } from '../../../../shared/conversation/desktop'
+import type { ConversationAttachmentStore } from '@main/services/conversation/attachments'
+import { prepareConversationAttachmentClaim } from '@main/services/conversation/attachments/claims'
+import { commandPayloadDigest } from '@main/services/conversation/persistence/event-store'
+import type { ProjectRoleSnapshot } from '@main/services/conversation/project-role'
+import { assertPromptAttachments, type ConversationPromptAttachmentSupport } from '@main/services/conversation/providers/core/attachment-input'
+import type { ConversationThreadSummary } from '@shared/conversation/agent-binding'
+import type { ConversationAttachmentReferences } from '@shared/conversation/attachments'
+import type { ConversationThreadSnapshot } from '@shared/conversation/command-runtime'
 import {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
@@ -13,19 +20,11 @@ import {
   OrchestrationV2ConversationMessageJson,
   type ModelSelection,
   type ProviderDriverKind,
-} from '../../../../shared/conversation/contracts'
-import { commandPayloadDigest } from '../persistence/event-store'
+} from '@shared/conversation/contracts'
+import type { ConversationCommandReceipt, ConversationAuthority } from '@shared/conversation/desktop'
+import type { ConversationProjectRoleSelection } from '@shared/conversation/project-role'
 import { ConversationEventSink } from './EventSink'
 import { ThreadCommands } from './ThreadCommands'
-import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
-import type { ConversationThreadSnapshot } from '../../../../shared/conversation/command-runtime'
-import type { ConversationThreadSummary } from '../../../../shared/conversation/agent-binding'
-import type { ConversationAttachmentReferences } from '../../../../shared/conversation/attachments'
-import type { ConversationProjectRoleSelection } from '../../../../shared/conversation/project-role'
-import type { ProjectRoleSnapshot } from '../project-role'
-import type { ConversationAttachmentStore } from '../attachments'
-import { prepareConversationAttachmentClaim } from '../attachments/claims'
-import { assertPromptAttachments, type ConversationPromptAttachmentSupport } from '../providers/core/attachment-input'
 
 const newId = (prefix: string): string => `${prefix}_${randomUUID()}`
 

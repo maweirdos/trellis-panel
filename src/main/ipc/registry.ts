@@ -3,7 +3,7 @@
  * dev 模式下注册未声明通道立即抛错，杜绝"handler 绕过注册表"的回归。
  */
 import { ipcMain } from 'electron'
-import { allIpcChannels } from '../../shared/ipc-channels'
+import { allIpcChannels } from '@shared/ipc-channels'
 
 export type IpcInvokeHandler = (event: Electron.IpcMainInvokeEvent, ...args: any[]) => unknown
 

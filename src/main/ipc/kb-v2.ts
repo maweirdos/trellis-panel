@@ -4,9 +4,11 @@
  */
 import { dialog } from 'electron'
 import { z } from 'zod'
-import { errorText } from '../../shared/errors'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail, type IpcFail } from '../../shared/ipc-errors'
+import { KbServiceError, kbV2Service } from '@main/services/kb/kb-v2-service'
+import { getMainWindow, getProjectRoot, sendSnapshot } from '@main/state'
+import { errorText } from '@shared/errors'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, type IpcFail } from '@shared/ipc-errors'
 import {
   KB_BATCH_DOCUMENT_ACTIONS,
   KB_DOCUMENT_STATUSES,
@@ -17,9 +19,7 @@ import {
   KB_VISIBILITIES,
   type KbPickAndIngestResult,
   type KbV2Result
-} from '../../shared/kb-v2'
-import { KbServiceError, kbV2Service } from '../services/kb/kb-v2-service'
-import { getMainWindow, getProjectRoot, sendSnapshot } from '../state'
+} from '@shared/kb-v2'
 import { handle } from './registry'
 
 const scopeSchema = z.enum(KB_SCOPES)

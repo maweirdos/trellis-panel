@@ -1,14 +1,14 @@
-import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
-import { collaborationTargetSchema, type CollaborationAttempt, type CollaborationTarget } from '../../../../shared/model-collaboration'
-import { DaemonError } from '../../../platform/errors'
-import { commandPayloadDigest } from '../../../services/conversation/persistence/event-store'
-import type { ConversationDriverRegistry } from '../../../services/conversation/providers/registry'
-import { directoryIdentity, pathKey } from '../../../services/private-conversations/files'
-import type { WorkcopyUseRegistry } from '../../../services/workcopy-use/registry'
-import type { ConversationRuntime } from '../conversation'
+import type { ConversationRuntime } from '@main/daemon/runtime/conversation'
+import { DaemonError } from '@main/platform/errors'
+import { commandPayloadDigest } from '@main/services/conversation/persistence/event-store'
+import type { ConversationDriverRegistry } from '@main/services/conversation/providers/registry'
+import { directoryIdentity, pathKey } from '@main/services/private-conversations/files'
+import type { WorkcopyUseRegistry } from '@main/services/workcopy-use/registry'
+import type { ConversationAuthority } from '@shared/conversation/desktop'
+import { collaborationTargetSchema, type CollaborationAttempt, type CollaborationTarget } from '@shared/model-collaboration'
 import { targetConfiguration, targetSource } from './worker-target'
-import type { CollaborationWorkspace } from './workspaces'
 import { collaborationWorkspace, reconcileWriter } from './worker-workspace'
+import type { CollaborationWorkspace } from './workspaces'
 
 export type WorkerScope = {
   ownerId: string

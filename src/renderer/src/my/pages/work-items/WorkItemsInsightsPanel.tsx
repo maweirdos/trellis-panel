@@ -1,9 +1,9 @@
-import { useMemo, useState, type JSX, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 import { User, X } from 'lucide-react'
-import { Avatar, Segmented } from '../../ui'
-import { StateGroupIcon } from '../../icons'
-import type { Issue, Member, Priority, WorkItemState } from '../../types'
+import { useMemo, useState, type JSX, type ReactNode } from 'react'
+import { StateGroupIcon } from '@/my/icons'
+import type { Issue, Member, Priority, WorkItemState } from '@/my/types'
+import { Avatar, Segmented } from '@/my/ui'
 import { issueAssigneeIds, useWorkItems, useWorkItemsSource } from './work-items-context'
 
 type InsightSlice = 'status' | 'assignee'

@@ -9,7 +9,7 @@
 import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { IpcErrorCode } from '../../shared/ipc-errors'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import { GitReadError, readGit } from './git-readonly-reader'
 
 export interface FastRepoMeta {

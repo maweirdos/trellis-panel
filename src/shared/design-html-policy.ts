@@ -1,5 +1,5 @@
-import { parse as parseHtml, type DefaultTreeAdapterTypes } from 'parse5'
 import { ident, parse as parseCss, walk, type CssNode } from 'css-tree'
+import { parse as parseHtml, type DefaultTreeAdapterTypes } from 'parse5'
 import { DESIGN_GENERATION_PAGE_MAX_BYTES } from './design-generation'
 
 const ASCII_SPACE = /[\t\n\f\r ]/

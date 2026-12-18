@@ -1,8 +1,8 @@
-import type { JSX } from 'react'
+import '@/open-artifact/open-artifact.css'
 import { ArrowUpRight, Layers, MessageSquareWarning, Sparkles, X } from 'lucide-react'
-import type { OpenArtifactIntentSuggestion, OpenArtifactPushEvent } from '../../../shared/open-artifact'
-import { Button } from '../my/ui'
-import '../open-artifact/open-artifact.css'
+import type { JSX } from 'react'
+import { Button } from '@/my/ui'
+import type { OpenArtifactIntentSuggestion, OpenArtifactPushEvent } from '@shared/open-artifact'
 
 export function ArtifactIntentBanner({
   suggestion,

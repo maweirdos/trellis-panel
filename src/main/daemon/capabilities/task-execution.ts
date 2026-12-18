@@ -1,13 +1,17 @@
-import { profileData } from '../../platform/storage-paths'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { runtimeBodies } from '../../../shared/daemon-runtime'
-import { BUILTINS } from '../../services/acp/runtime-definitions'
-import type { TaskReadRecovery } from '../../services/crux/task-progress-sender'
-import { prepareAcpRecovery, recoverExactAcpWorkcopyUse } from '../../services/workcopy-use/acp-recovery'
-import { WorkflowCutoverCoordinator } from '../../services/workflow-cutover/coordinator'
+import { NativeTaskExecutions } from '@main/daemon/runtime/task-execution'
+import { NativeTaskPreparation } from '@main/daemon/runtime/task-preparation'
+import { DaemonError } from '@main/platform/errors'
+import { writeExclusiveAtomic } from '@main/platform/files'
+import { profileData } from '@main/platform/storage-paths'
+import { processIdentity } from '@main/platform/windows-native'
+import { BUILTINS } from '@main/services/acp/runtime-definitions'
+import type { TaskReadRecovery } from '@main/services/crux/task-progress-sender'
+import { prepareAcpRecovery, recoverExactAcpWorkcopyUse } from '@main/services/workcopy-use/acp-recovery'
+import { WorkflowCutoverCoordinator } from '@main/services/workflow-cutover/coordinator'
 import {
   assertNativePreparationAvailable,
   checkRequirementPredecessor,
@@ -21,12 +25,8 @@ import {
   withOrdinaryConnectionAdmission,
   withOrdinaryWorkflowAdmission,
   workflowDesktopTemplates
-} from '../../services/workflow-desktop'
-import { DaemonError } from '../../platform/errors'
-import { writeExclusiveAtomic } from '../../platform/files'
-import { processIdentity } from '../../platform/windows-native'
-import { NativeTaskExecutions } from '../runtime/task-execution'
-import { NativeTaskPreparation } from '../runtime/task-preparation'
+} from '@main/services/workflow-desktop'
+import { runtimeBodies } from '@shared/daemon-runtime'
 import type { DaemonCapabilityKernelPorts, TaskExecutionCapability } from './ports'
 
 export async function install(ports: DaemonCapabilityKernelPorts): Promise<TaskExecutionCapability> {

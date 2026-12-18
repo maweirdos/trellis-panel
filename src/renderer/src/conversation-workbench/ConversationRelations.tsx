@@ -1,12 +1,12 @@
-import { useId, useState, type CSSProperties, type JSX } from 'react'
-import { ArrowUpRight, Bot, Check, ChevronRight, CircleAlert, CircleHelp, GitBranch, LoaderCircle, MessageSquare, Minus, Square, X } from 'lucide-react'
-import type { ConversationThreadRelation, ConversationThreadRelations } from '../../../shared/conversation/thread-relations'
-import { getToolBrand } from '../../../shared/tool-brands'
-import { ToolBrandIcon } from '../components/ToolBrandIcon'
-import { Button, DisclosureGrid, Modal, ModalPresence } from '../my/ui'
-import { conversationThreadSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
-import { formatDayAwareTimestamp } from './chatTimestamp'
 import './conversation-relations.css'
+import { ArrowUpRight, Bot, Check, ChevronRight, CircleAlert, CircleHelp, GitBranch, LoaderCircle, MessageSquare, Minus, Square, X } from 'lucide-react'
+import { useId, useState, type CSSProperties, type JSX } from 'react'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { Button, DisclosureGrid, Modal, ModalPresence } from '@/my/ui'
+import type { ConversationThreadRelation, ConversationThreadRelations } from '@shared/conversation/thread-relations'
+import { getToolBrand } from '@shared/tool-brands'
+import { formatDayAwareTimestamp } from './chatTimestamp'
+import { conversationThreadSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
 
 export type ConversationThreadTab = ConversationThreadSurface
 

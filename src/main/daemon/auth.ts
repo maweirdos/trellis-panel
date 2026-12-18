@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto'
-import { canonicalWorkflowJson } from '../../shared/workflow'
-import type { ProcessOwner } from '../../shared/daemon'
+import type { ProcessOwner } from '@shared/daemon'
+import { canonicalWorkflowJson } from '@shared/workflow'
 
 export function authenticationProof(secret: string, challenge: unknown, client: ProcessOwner): string {
   return createHmac('sha256', secret).update(canonicalWorkflowJson({ version: 1, purpose: 'native-client', challenge, client })).digest('hex')

@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { DaemonError } from '../../platform/errors'
-import { PI_VERSION } from '../../services/pi/protocol'
-import { createPiDriverRegistration } from '../../services/conversation/providers/pi/driver'
+import { DaemonError } from '@main/platform/errors'
+import { createPiDriverRegistration } from '@main/services/conversation/providers/pi/driver'
+import { PI_VERSION } from '@main/services/pi/protocol'
 import type { DaemonCapabilityKernelPorts, PiCapability } from './ports'
 
 const piImageInputSchema = z.object({

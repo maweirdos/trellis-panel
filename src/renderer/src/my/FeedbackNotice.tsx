@@ -1,13 +1,13 @@
-import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
-import { Check, ChevronRight, CircleAlert, Copy, Loader2, TriangleAlert } from 'lucide-react'
 import { clsx } from 'clsx'
+import { Check, ChevronRight, CircleAlert, Copy, Loader2, TriangleAlert } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import {
   DAEMON_UNAVAILABLE_PATTERN,
   DAEMON_VERSION_MISMATCH_PATTERN,
   isDaemonVersionError,
-} from '../../../shared/daemon/health-errors'
+} from '@shared/daemon/health-errors'
 import { Button, DisclosureGrid } from './ui'
-import { useCopyFeedback } from '../utils/use-copy-feedback'
 
 const MAX_DIAGNOSTIC_LENGTH = 32_768
 const REDACTED = '[已脱敏]'

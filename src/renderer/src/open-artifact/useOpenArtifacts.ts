@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { OpenArtifactStatus, OpenArtifactSummary } from '../../../shared/open-artifact'
-import { api, hasIpc } from '../api'
+import { api, hasIpc } from '@/api'
+import type { OpenArtifactStatus, OpenArtifactSummary } from '@shared/open-artifact'
 
 interface OpenArtifactsCache {
   items: readonly OpenArtifactSummary[]

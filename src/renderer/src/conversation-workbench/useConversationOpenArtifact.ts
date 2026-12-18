@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { OpenArtifactIntentSuggestion, OpenArtifactPushEvent } from '../../../shared/open-artifact'
-import { api, hasIpc } from '../api'
+import { api, hasIpc } from '@/api'
+import type { OpenArtifactIntentSuggestion, OpenArtifactPushEvent } from '@shared/open-artifact'
 import { isOpenArtifactUrl } from './chatProjectFileLinks'
 import { conversationArtifactSurface, type ConversationArtifactSurface } from './conversationRightPanelStore'
 

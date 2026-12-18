@@ -1,18 +1,36 @@
 import { z } from 'zod'
-import { cruxAgentAvatarIdSchema, cruxAgentAvatarPatchSchema, cruxConversationLinkSchema, cruxFeishuSourceSchema, cruxTaskOutputReviewPatchSchema, cruxTaskSharedMaterialSchema } from '../crux-schema'
-import { externalWorkItemRefSchema } from '../external-work'
-import { taskSourceFiles } from '../task-source-files'
-import type { CruxSnapshot, CruxSpace } from '../crux'
-import { withCruxDomainSnapshot } from './store'
+import type { CruxSnapshot, CruxSpace } from '@shared/crux'
+import {
+  cruxAgentAvatarIdSchema,
+  cruxAgentAvatarPatchSchema,
+  cruxConversationLinkSchema,
+  cruxFeishuSourceSchema,
+  cruxTaskOutputReviewPatchSchema,
+  cruxTaskSharedMaterialSchema,
+  cruxAutomationExecutionSchema,
+  cruxAutomationScheduleSchema,
+  cruxTaskHandoffSchema,
+  cruxCrewInputSchema,
+  cruxTaskWorkKindSchema,
+  cruxTransitionTaskInputSchema,
+  cruxRecordVersionDeliveryInputSchema,
+  cruxSaveMilestoneInputSchema,
+  cruxMilestoneCommandInputSchema,
+  cruxInitialTaskTypesSchema,
+  cruxSpaceTemplateSchema,
+  cruxSpaceModulesPatchSchema,
+} from '@shared/crux-schema'
+import { externalWorkItemRefSchema } from '@shared/external-work'
+import { recordTaskDeliveryInputSchema, type TaskDeliveryDependencies } from '@shared/task-delivery'
+import { taskSourceFiles } from '@shared/task-source-files'
+import * as agents from './agents'
 import * as core from './core'
 import { CruxError } from './errors'
 import * as planning from './planning'
-import * as agents from './agents'
-import { isCruxTriageManager } from './workflow'
-import { transitionTask } from './transition-task'
+import { withCruxDomainSnapshot } from './store'
 import { recordTaskDelivery } from './task-delivery'
-import { recordTaskDeliveryInputSchema, type TaskDeliveryDependencies } from '../task-delivery'
-import { cruxAutomationExecutionSchema, cruxAutomationScheduleSchema, cruxTaskHandoffSchema, cruxCrewInputSchema, cruxTaskWorkKindSchema, cruxTransitionTaskInputSchema, cruxRecordVersionDeliveryInputSchema, cruxSaveMilestoneInputSchema, cruxMilestoneCommandInputSchema, cruxInitialTaskTypesSchema, cruxSpaceTemplateSchema, cruxSpaceModulesPatchSchema } from '../crux-schema'
+import { transitionTask } from './transition-task'
+import { isCruxTriageManager } from './workflow'
 
 const id = z.string().min(1).max(256)
 const ids = z.array(id).max(2000)

@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { readIntegrationState } from './repository'
+import { teamGitlabOwnerSchema as ownerSchema, teamGitlabStatusSchema as statusSchema } from '@shared/integration-native'
 import { normalizedGitlabIdentity } from './providers/gitlab-authorization'
+import { readIntegrationState } from './repository'
 import { connectTeamGitlabThroughOwner, teamGitlabBindingFor } from './team-gitlab-owner'
 import type { TeamGitlabBinding, VerifiedGitlabIdentity } from './types'
+
 export { connectTeamGitlabThroughOwner }
-import { teamGitlabOwnerSchema as ownerSchema, teamGitlabStatusSchema as statusSchema } from '../../../shared/integration-native'
 
 /** Main-owned generation and a fresh protected team access check, never IPC input. */
 export type TeamGitlabOwnerBinding = z.infer<typeof ownerSchema> & { assertCurrent: () => Promise<void> }
@@ -89,7 +90,7 @@ async function ensure(raw: VerifiedGitlabIdentity, owner: TeamGitlabOwnerBinding
     if (activeSignal.aborted || attempts.get(owner.connectionId) !== attempt || digest(ownerSchema.parse(owner)) !== ownerFingerprint) throw new Error('Team binding changed')
   }
   attempt.promise = (async () => {
-    const { teamGitlabCall } = await import('../daemon-client/team-gitlab')
+    const { teamGitlabCall } = await import('@main/services/daemon-client/team-gitlab')
     return teamGitlabCall(identity, ownerSchema.parse(owner), activeSignal, assertCurrent, retry)
   })().then(({ status, revision }) => {
     attempt.revision = revision ?? undefined

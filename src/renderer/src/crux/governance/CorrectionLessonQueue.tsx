@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { StickyNote } from 'lucide-react'
-import type { LessonCommand, LessonRecord } from '@shared/team-lessons'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { api as desktopApi } from '@/api'
+import { Field, Select, textareaClass } from '@/crux/ui'
+import { Button, Modal, ModalPresence, SummaryDisclosure } from '@/my/ui'
+import { useInteractionGuard } from '@/utils/interaction-scope'
 import type { DesktopTeamGovernanceApi, GovernancePackage } from '@shared/team-governance'
-import { api as desktopApi } from '../../api'
-import { Button, Modal, ModalPresence, SummaryDisclosure } from '../../my/ui'
-import { useInteractionGuard } from '../../utils/interaction-scope'
-import { Field, Select, textareaClass } from '../ui'
+import type { LessonCommand, LessonRecord } from '@shared/team-lessons'
 import { GovernanceRecovery, useGovernanceCommands } from './governance-state'
 
 type QueueProps = { api: DesktopTeamGovernanceApi; workspaceKey: string; spaceId: string; spaceName?: string; actorId: string; canManage: boolean;

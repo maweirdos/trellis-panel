@@ -4,14 +4,14 @@ import { existsSync, lstatSync, mkdirSync, realpathSync, renameSync, statSync, u
 import { dirname, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
-import { processOwnerSchema, type ProcessOwner } from '../../../shared/daemon/identity'
+import { DaemonError } from '@main/platform/errors'
+import { fileVersion, readBounded, writeExclusive, writeExclusiveAtomic } from '@main/platform/files'
+import { powershellPath, processIdentity, sameOwner } from '@main/platform/windows-native'
+import { processOwnerSchema, type ProcessOwner } from '@shared/daemon/identity'
 import {
   workcopyIdentitySchema, workcopyLeaseSchema, workcopyObservationSchema, workcopyOwnerSchema,
   type WorkcopyLease, type WorkcopyObservation, type WorkcopyRelease,
-} from '../../../shared/workcopy-use'
-import { DaemonError } from '../../platform/errors'
-import { fileVersion, readBounded, writeExclusive, writeExclusiveAtomic } from '../../platform/files'
-import { powershellPath, processIdentity, sameOwner } from '../../platform/windows-native'
+} from '@shared/workcopy-use'
 import { resolveWorkcopy } from './identity'
 import { workcopyJobLauncher } from './job-launcher'
 import type { WorkcopyUseRegistry } from './registry'

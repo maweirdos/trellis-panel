@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
+import { api } from '@/api'
+import { projectRootKey } from '@/my/navigation'
+import { useApp } from '@/store'
+import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
+import { registerBoundedMap } from '@/utils/memory-hygiene'
 import { BoundedMap } from '@shared/collections/bounded-map'
-import { api } from '../../../api'
-import { useApp } from '../../../store'
-import { projectRootKey } from '../../navigation'
-import type { IntegrationResult, IntegrationSnapshot } from '../../../../../shared/integrations'
-import { integrationBridgeMessage, integrationBridgeState, missingIntegrationHandler } from './bridge'
-import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '../../../utils/interaction-scope'
-import { registerBoundedMap } from '../../../utils/memory-hygiene'
+import type { IntegrationResult, IntegrationSnapshot } from '@shared/integrations'
 import type { IntegrationResource } from './IntegrationSections'
+import { integrationBridgeMessage, integrationBridgeState, missingIntegrationHandler } from './bridge'
 
 function estimateSnapshotBytes(snapshot: IntegrationSnapshot, key: string): number {
   try {

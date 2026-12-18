@@ -1,5 +1,5 @@
-import type { IntegrationWorkspace } from '../services/integrations/work-ports'
-import { DaemonError } from '../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import type { IntegrationWorkspace } from '@main/services/integrations/work-ports'
 import type { DaemonCapabilityKernelPorts } from './capabilities/ports'
 import { workspaceContributions } from './provider-contributions'
 import type { ProviderRegistration } from './provider-domain'

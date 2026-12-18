@@ -1,9 +1,9 @@
 import { useCallback, useMemo, useRef, useState, type JSX } from 'react'
 import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import rehypeSanitize from 'rehype-sanitize'
-import { externalHttpUrl } from '../../../shared/external-url'
-import { api } from '../api'
+import remarkGfm from 'remark-gfm'
+import { api } from '@/api'
+import { externalHttpUrl } from '@shared/external-url'
 import { useTeamOwner } from '@workspace/team/use-team-owner'
 
 /** Published text has no local filesystem or automatically mirrored image grant. */

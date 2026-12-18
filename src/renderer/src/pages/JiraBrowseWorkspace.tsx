@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState, type JSX } from 'react'
-import { ChevronRight, CircleAlert, ExternalLink, FolderPlus, Link2, RefreshCw, Search, X } from 'lucide-react'
-import { api } from '../api'
-import { Select } from '../components/Select'
-import { Button, EmptyState } from '../my/ui'
-import type { JiraIssueDetail, ProjectSnapshot, Settings } from '../../../shared/types'
 import './jira.css'
+import { ChevronRight, CircleAlert, ExternalLink, FolderPlus, Link2, RefreshCw, Search, X } from 'lucide-react'
+import { useCallback, useEffect, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Select } from '@/components/Select'
+import { Button, EmptyState } from '@/my/ui'
+import type { JiraIssueDetail, ProjectSnapshot, Settings } from '@shared/types'
 
 type JiraBrowseConnection = { id: string; revision: number; name: string; instanceId?: string; baseUrl?: string; enabled?: boolean; check?: string }
 type JiraBrowseProject = { id: string; key: string; name: string }

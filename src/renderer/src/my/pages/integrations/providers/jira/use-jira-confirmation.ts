@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { confirmDialog, type ConfirmDialogOptions } from '../../../../../components/Dialogs'
-import { useInteractionSignal } from '../../../../../utils/interaction-scope'
+import { confirmDialog, type ConfirmDialogOptions } from '@/components/Dialogs'
+import { useInteractionSignal } from '@/utils/interaction-scope'
 
 /** A dialog/source replacement also retires its imperative confirmation. */
 export function useJiraConfirmation(owner: string): (options: ConfirmDialogOptions) => Promise<boolean> {

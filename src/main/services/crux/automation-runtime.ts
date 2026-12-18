@@ -8,6 +8,27 @@
  */
 import { randomUUID } from 'node:crypto'
 import { app, dialog, powerMonitor, type BrowserWindow } from 'electron'
+import { profileRoot } from '@main/platform/storage-paths'
+import { broadcastToWindows } from '@main/services/bridge'
+import {
+  applyConversationCommand,
+  createConversationThread,
+  describeConversationDriver,
+  listConversationDrivers,
+  readConversationThread,
+} from '@main/services/daemon-client/conversation'
+import { daemonManager } from '@main/services/daemon-client/manager'
+import { observeConversationWorkspace } from '@main/services/daemon-client/runtime'
+import { deliverToast } from '@main/services/notifications'
+import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '@main/services/private-conversations/files'
+import { getSettings } from '@main/services/store'
+import { extractMessageText, extractRunFailureMessage } from '@main/services/task-execution/projection'
+import {
+  encodeConversationAgentTags,
+  encodeConversationOriginTags,
+} from '@shared/conversation/agent-binding'
+import type { ConversationThreadSnapshot } from '@shared/conversation/command-runtime'
+import type { ConversationDriverSummary } from '@shared/conversation/driverCatalog'
 import type {
   CruxAgent,
   CruxAutomation,
@@ -16,14 +37,7 @@ import type {
   CruxID,
   CruxSnapshot,
   CruxTask,
-} from '../../../shared/crux'
-import {
-  automationOccurrencesBetween,
-  formatScheduleLabel,
-  nextAutomationRuns,
-  normalizeAutomationSchedule,
-  systemTimeZone,
-} from '../../../shared/crux-automation-schedule'
+} from '@shared/crux'
 import {
   DEFAULT_AUTOMATION_TIME_LIMIT_MINUTES,
   DEFAULT_PRECHECK_TIMEOUT_SECONDS,
@@ -34,30 +48,16 @@ import {
   type CruxAutomationLiveRun,
   type CruxAutomationRuntimeEvent,
   type CruxAutomationRuntimeState,
-} from '../../../shared/crux-automation-runtime'
+} from '@shared/crux-automation-runtime'
 import {
-  encodeConversationAgentTags,
-  encodeConversationOriginTags,
-} from '../../../shared/conversation/agent-binding'
-import type { ConversationThreadSnapshot } from '../../../shared/conversation/command-runtime'
-import type { ConversationDriverSummary } from '../../../shared/conversation/driverCatalog'
-import { ipcEvent } from '../../../shared/ipc-channels'
-import { pushInbox } from '../../../shared/crux-domain/activity-inbox'
-import { profileRoot } from '../../platform/storage-paths'
-import { broadcastToWindows } from '../bridge'
-import {
-  applyConversationCommand,
-  createConversationThread,
-  describeConversationDriver,
-  listConversationDrivers,
-  readConversationThread,
-} from '../daemon-client/conversation'
-import { daemonManager } from '../daemon-client/manager'
-import { observeConversationWorkspace } from '../daemon-client/runtime'
-import { deliverToast } from '../notifications'
-import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '../private-conversations/files'
-import { getSettings } from '../store'
-import { extractMessageText, extractRunFailureMessage } from '../task-execution/projection'
+  automationOccurrencesBetween,
+  formatScheduleLabel,
+  nextAutomationRuns,
+  normalizeAutomationSchedule,
+  systemTimeZone,
+} from '@shared/crux-automation-schedule'
+import { pushInbox } from '@shared/crux-domain/activity-inbox'
+import { ipcEvent } from '@shared/ipc-channels'
 import { runAutomationPrecheck } from './automation-precheck'
 import { loadSnapshot, mutate, nextId, nowIso, onLocalCruxSnapshotMutated, peekSnapshot } from './store'
 

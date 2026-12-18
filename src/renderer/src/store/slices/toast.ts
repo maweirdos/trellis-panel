@@ -1,4 +1,4 @@
-import type { AppSlice, ToastSlice } from '../types'
+import type { AppSlice, ToastSlice } from '@/store/types'
 
 let toastSeq = 1
 

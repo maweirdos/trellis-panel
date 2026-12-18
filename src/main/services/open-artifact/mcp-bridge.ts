@@ -1,9 +1,9 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { McpServer as McpServerInstance } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { StreamableHTTPServerTransport as StreamableHTTPServerTransportInstance } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import { z } from 'zod'
 import type { SessionParams, ToolCallResult } from '@open-artifact/protocol'
+import { z } from 'zod'
 
 type ArtifactMcpSdk = {
   readonly McpServer: typeof import('@modelcontextprotocol/sdk/server/mcp.js').McpServer

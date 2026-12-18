@@ -1,15 +1,15 @@
 import { mkdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { z } from 'zod'
-import { processOwnerSchema, workspaceGrantSchema } from '../../../shared/daemon/identity'
-import { nativeWorkflowCutoverPreviewRequestSchema } from '../../../shared/native-workflow-cutover'
-import { cutoverCommandSchema, cutoverReceiptSchema, cutoverRecordSchema, type CutoverAdmission } from '../../../shared/team-cutover'
-import { importAssetSchema, importTaskSourceSchema } from '../../../shared/team-import'
-import { teamTaskIdentity, type TeamTaskRef, type TeamExecutionCommand } from '../../../shared/team-task-execution'
-import { DesktopTeamError } from '../team-platform/types'
+import { DesktopTeamError } from '@main/services/team-platform/types'
+import { processOwnerSchema, workspaceGrantSchema } from '@shared/daemon/identity'
+import { nativeWorkflowCutoverPreviewRequestSchema } from '@shared/native-workflow-cutover'
+import { cutoverCommandSchema, cutoverReceiptSchema, cutoverRecordSchema, type CutoverAdmission } from '@shared/team-cutover'
+import { importAssetSchema, importTaskSourceSchema } from '@shared/team-import'
+import { teamTaskIdentity, type TeamTaskRef, type TeamExecutionCommand } from '@shared/team-task-execution'
 import { assertDirectories, boundedEntries, captureDirectory, captureDirectoryTree, captureParents, fileDigest, fileStat, publishPrivate, readPrivate, readRegular, targetPath, within } from './files'
-import { cutoverDigest, CutoverTransport } from './transport'
 import { WorkflowCutoverInstaller, cutoverManifestDigest } from './installer'
+import { cutoverDigest, CutoverTransport } from './transport'
 
 const physical = z.object({ path: z.string(), device: z.string(), inode: z.string(), birthtime: z.string() }).strict()
 const preview = nativeWorkflowCutoverPreviewRequestSchema

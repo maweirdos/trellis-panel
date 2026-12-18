@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import type { DingApp } from '../../../../shared/dingtalk-integration'
-import { integrationFetch } from '../transport'
-import { IntegrationError } from '../types'
+import { integrationFetch } from '@main/services/integrations/transport'
+import { IntegrationError } from '@main/services/integrations/types'
+import type { DingApp } from '@shared/dingtalk-integration'
 
 const tokenSchema = z.object({ accessToken: z.string().min(1).max(8192), expireIn: z.number().int().positive().max(86400) })
 export class DingTalkRemoteError extends IntegrationError {

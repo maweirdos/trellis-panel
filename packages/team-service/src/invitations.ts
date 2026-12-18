@@ -1,17 +1,23 @@
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { SQLInputValue, SQLOutputValue } from 'node:sqlite'
+import { z } from 'zod'
+import type { CruxSnapshot } from '@shared/crux'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
+import { TEAM_LOCAL_ISSUER } from '@shared/team-auth'
 import {
   teamInvitationCreateSchema, teamInvitationAcceptSchema, teamInvitationInspectSchema, teamInvitationListSchema,
   teamInvitationRevokeSchema, teamInvitationSchema, teamInvitationRecipientSchema, isOpenInvitationRoleSafe, type TeamInvitation
-} from '../../../src/shared/team-invitations'
-import { teamIdSchema, type TeamCommandReply, type TeamPage, type TeamVisibility } from '../../../src/shared/team-platform'
-import type { StoreActor, StorePrincipal } from './store-types'
+} from '@shared/team-invitations'
+import {
+  teamIdSchema,
+  type TeamCommandReply,
+  type TeamPage,
+  type TeamVisibility,
+  teamRoleSchema,
+  TEAM_MAX_RESPONSE_BYTES,
+} from '@shared/team-platform'
 import { TeamServiceError, requireValue } from './errors'
-import { TEAM_LOCAL_ISSUER } from '../../../src/shared/team-auth'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
-import type { CruxSnapshot } from '../../../src/shared/crux'
-import { teamRoleSchema, TEAM_MAX_RESPONSE_BYTES } from '../../../src/shared/team-platform'
-import { z } from 'zod'
+import type { StoreActor, StorePrincipal } from './store-types'
 
 type Row = Record<string, SQLOutputValue>
 export interface InvitationHost {

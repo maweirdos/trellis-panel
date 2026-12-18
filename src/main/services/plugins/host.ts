@@ -1,7 +1,7 @@
-import { pluginLimits, type NotificationText, type PluginBundle, type PluginReply } from '../../../shared/contracts/plugin.mts'
-import type { ExtensionMetrics } from '../../platform/extension-metrics.mts'
-import { managedNodePath } from '../../platform/managed-node'
-import { neighborWorkerFile } from '../worker-path'
+import type { ExtensionMetrics } from '@main/platform/extension-metrics.mts'
+import { managedNodePath } from '@main/platform/managed-node'
+import { neighborWorkerFile } from '@main/services/worker-path'
+import { pluginLimits, type NotificationText, type PluginBundle, type PluginReply } from '@shared/contracts/plugin.mts'
 import { invokePlugin, type PluginRuntime } from './process.mts'
 
 async function installedRuntime(production: boolean): Promise<PluginRuntime> {

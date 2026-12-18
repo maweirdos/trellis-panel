@@ -1,5 +1,5 @@
-import type { DaemonData, DaemonResult, DaemonPreferences, DaemonStatus } from './protocol'
 import type { DaemonHealthSnapshot, DaemonHealthSwitchInput } from './health'
+import type { DaemonData, DaemonResult, DaemonPreferences, DaemonStatus } from './protocol'
 
 /** Renderer facade intentionally has no generic request, credential or workspace-grant endpoint. */
 export interface DaemonApi {

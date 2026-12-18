@@ -1,7 +1,6 @@
 import { z } from 'zod'
-import type { DingApp, DingAssistant } from '../../../../shared/dingtalk-integration'
-import { DINGTALK_STREAM_VERSION } from '../../../../shared/dingtalk-integration'
-import { IntegrationError } from '../types'
+import { IntegrationError } from '@main/services/integrations/types'
+import { type DingApp, type DingAssistant, DINGTALK_STREAM_VERSION } from '@shared/dingtalk-integration'
 import type { DingTalkRest } from './rest'
 
 const topic = '/v1.0/im/bot/messages/get'

@@ -2,8 +2,8 @@ import { z } from 'zod'
 import type { CruxWorkspaceContext } from './crux-remote'
 import type { IpcFail } from './ipc-errors'
 import { IMPORT_LIMITS, importCandidateSchema, importHistoryEntrySchema, importTaskSourceSchema, type ImportHistoryEntry } from './team-import'
-import { sameTeamTaskRef, teamTaskRefSchema } from './team-task-execution'
 import { teamDigestSchema, teamIdSchema, teamPageSchema, type TeamPage } from './team-platform'
+import { sameTeamTaskRef, teamTaskRefSchema } from './team-task-execution'
 
 export const personalImportMappingSchema = z.object({
   source: teamDigestSchema, task: teamTaskRefSchema, location: z.string(),

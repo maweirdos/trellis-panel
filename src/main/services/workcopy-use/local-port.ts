@@ -1,9 +1,9 @@
-import type { ProcessOwner } from '../../../shared/daemon/identity'
-import { workcopyCleanupRequestSchema, workcopyUseRequestSchema, workcopyUseResultSchema, type WorkcopyUseResult } from '../../../shared/workcopy-use'
-import { DaemonError } from '../../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import type { ProcessOwner } from '@shared/daemon/identity'
+import { workcopyCleanupRequestSchema, workcopyUseRequestSchema, workcopyUseResultSchema, type WorkcopyUseResult } from '@shared/workcopy-use'
+import { installWorkcopyUseClientPort, type WorkcopyUseClientContext, type WorkcopyUseClientPort } from './client'
 import { resolveWorkcopy } from './identity'
 import type { WorkcopyUseRegistry } from './registry'
-import { installWorkcopyUseClientPort, type WorkcopyUseClientContext, type WorkcopyUseClientPort } from './client'
 
 /** Daemon 进程内本地执行工作副本请求，零 IPC、零 daemon-client 依赖。 */
 export function executeWorkcopyUseRequest(registry: WorkcopyUseRegistry, root: string, raw: unknown): WorkcopyUseResult {

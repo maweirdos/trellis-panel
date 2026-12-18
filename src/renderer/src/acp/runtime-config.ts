@@ -1,4 +1,4 @@
-import type { AcpAgentProfile, AcpAgentStatus, AcpRuntimeDefaults, AiConfig } from '../../../shared/types'
+import type { AcpAgentProfile, AcpAgentStatus, AcpRuntimeDefaults, AiConfig } from '@shared/types'
 
 export type RuntimeConfigValue = Pick<AcpAgentProfile, 'modelId' | 'env' | 'args'>
 export interface RuntimeConfigOptions { role?: boolean; launchKind?: AcpAgentStatus['launchKind'] }

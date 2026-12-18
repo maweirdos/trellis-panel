@@ -1,5 +1,5 @@
-import type { CollaborationPolicy } from './model-collaboration'
 import type { CruxSnapshot, CruxTask } from './crux'
+import type { CollaborationPolicy } from './model-collaboration'
 import { containsRuleCredential } from './team-rule-safety'
 
 export function workflowRoleIssue(policy: CollaborationPolicy, spaceId: string, snapshot: Pick<CruxSnapshot, 'agents' | 'skills'>): string {

@@ -1,5 +1,5 @@
 import { Menu, shell, type BrowserWindow, type IpcMainInvokeEvent, type MenuItemConstructorOptions, type WebContents } from 'electron'
-import { externalHttpUrl } from '../../shared/external-url'
+import { externalHttpUrl } from '@shared/external-url'
 
 const trustedDocuments = new WeakMap<WebContents, { matches: (url: string) => boolean; generation: number }>()
 

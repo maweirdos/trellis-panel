@@ -1,14 +1,5 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import {
-  LOCAL_USAGE_PROVIDER_IDS,
-  USAGE_TIME_RANGES,
-  type CustomUsageSourceKind,
-  type LocalUsageProviderId,
-} from '../../shared/model-usage'
-import { captureAppWindowDocument } from '../services/window-navigation'
 import {
   deleteCustomUsageSource,
   getUsageConfig,
@@ -18,7 +9,16 @@ import {
   saveUsageConfig,
   syncUsagePricingCatalog,
   testCustomUsageSource,
-} from '../services/model-usage/service'
+} from '@main/services/model-usage/service'
+import { captureAppWindowDocument } from '@main/services/window-navigation'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
+import {
+  LOCAL_USAGE_PROVIDER_IDS,
+  USAGE_TIME_RANGES,
+  type CustomUsageSourceKind,
+  type LocalUsageProviderId,
+} from '@shared/model-usage'
 import { handle } from './registry'
 
 const rangeSchema = z.enum(USAGE_TIME_RANGES as [typeof USAGE_TIME_RANGES[number], ...typeof USAGE_TIME_RANGES[number][]])

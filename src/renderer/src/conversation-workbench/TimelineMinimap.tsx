@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type JSX, type MouseEvent } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX, type MouseEvent } from 'react'
 import {
   resolveTimelineMinimapHeightStyle,
   resolveTimelineMinimapIndexFromPointer,

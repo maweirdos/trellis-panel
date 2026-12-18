@@ -1,4 +1,7 @@
-import { effectiveTaskDescription } from '../../../shared/crux'
+import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '@main/services/crux/connection-service'
+import { peekSnapshot } from '@main/services/crux/store'
+import { checkedDirectory, directoryIdentity, hash, pathKey } from '@main/services/private-conversations/files'
+import { effectiveTaskDescription } from '@shared/crux'
 import {
   isExternalPanelTask,
   sameTaskExternalRef,
@@ -7,10 +10,7 @@ import {
   type TaskExecutionLaunchRequest,
   type TaskExecutionSession,
   type TaskExecutionWorkspace,
-} from '../../../shared/task-execution-session'
-import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../crux/connection-service'
-import { peekSnapshot } from '../crux/store'
-import { checkedDirectory, directoryIdentity, hash, pathKey } from '../private-conversations/files'
+} from '@shared/task-execution-session'
 
 type Source = TaskExecutionLaunchRequest | TaskExecutionSession
 

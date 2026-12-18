@@ -1,5 +1,5 @@
+import { api } from '@/api'
 import type { CruxWorkApi } from '@shared/crux-work'
-import { api } from '../../api'
 
 /** Browser adapters may be proxies; only an explicitly exposed native capability counts. */
 export function nativeDevelopmentApi(): CruxWorkApi | null {

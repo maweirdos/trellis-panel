@@ -1,5 +1,5 @@
 import { posix } from 'node:path'
-import type { TaskRuntimeGroupNode } from '../../../shared/task-runtime-group'
+import type { TaskRuntimeGroupNode } from '@shared/task-runtime-group'
 
 export interface RuntimeChanges {
   files: string[]

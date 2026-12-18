@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { canonicalWorkflowJson, runRefSchema, type RunRef } from '../../../shared/workflow'
-import type { RequirementPredecessor } from '../../../shared/conversation-requirements'
+import type { RequirementPredecessor } from '@shared/conversation-requirements'
+import { canonicalWorkflowJson, runRefSchema, type RunRef } from '@shared/workflow'
 import { directoryIdentity, hash, readRegular } from './files'
 import { readOptional, utf8 } from './requirement-files'
 

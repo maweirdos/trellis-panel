@@ -1,10 +1,10 @@
-import type { JSX, ReactNode, UIEventHandler } from 'react'
-import { X } from 'lucide-react'
 import { clsx } from 'clsx'
-import { Button } from '../my/ui'
-import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
-import { SidebarResizeHandle } from '../my/layout/SidebarResizeHandle'
-import { RuntimeUpdateDock } from '../my/layout/RuntimeUpdateCard'
+import { X } from 'lucide-react'
+import type { JSX, ReactNode, UIEventHandler } from 'react'
+import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
+import { RuntimeUpdateDock } from '@/my/layout/RuntimeUpdateCard'
+import { SidebarResizeHandle } from '@/my/layout/SidebarResizeHandle'
+import { Button } from '@/my/ui'
 
 export interface ConversationSidebarProps {
   title: ReactNode

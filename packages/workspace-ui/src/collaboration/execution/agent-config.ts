@@ -1,8 +1,8 @@
-import type { CruxAgent, CruxWorkingDirectoryMode } from '@shared/crux'
 import type { RuntimeMode } from '@shared/conversation/providerPolicy'
+import type { CruxAgent, CruxWorkingDirectoryMode } from '@shared/crux'
 import type { TaskExecutionRuntimeMode } from '@shared/task-execution-session'
-import type { AgentExtendedMeta } from '../collaboration-platform-store'
-import type { LocalExecutionSlot } from '../local-execution-slot'
+import type { AgentExtendedMeta } from '@workspace/collaboration/collaboration-platform-store'
+import type { LocalExecutionSlot } from '@workspace/collaboration/local-execution-slot'
 import type { TaskLaunchSubject } from './subjects'
 
 const ABSOLUTE_PATH_PATTERN = /^(?:[A-Za-z]:[\\/]|\/)/

@@ -1,9 +1,16 @@
 /** Read-only clean-room adapters; never rewrite legacy files or infer business success. */
 import { z } from 'zod'
-import { localTaskRefSchema, workflowIdSchema, workflowJsonSchema, type LocalTaskRef, type WorkflowJson } from './identity'
-import { legacyFlowSchema, workflowDefinitionSchema, type WorkflowDefinition } from './definition'
 import { executorBindingSchema, type ExecutorBinding } from './contracts'
-import { definitionRefSchema, type DefinitionRef } from './identity'
+import { legacyFlowSchema, workflowDefinitionSchema, type WorkflowDefinition } from './definition'
+import {
+  localTaskRefSchema,
+  workflowIdSchema,
+  workflowJsonSchema,
+  type LocalTaskRef,
+  type WorkflowJson,
+  definitionRefSchema,
+  type DefinitionRef,
+} from './identity'
 import { portableWorkflowDefinitionSchema, type PortableWorkflowDefinition } from './portable-definition'
 
 export const legacyTaskRecordSchema = z.object({ id: workflowIdSchema, status: z.string() }).catchall(workflowJsonSchema)

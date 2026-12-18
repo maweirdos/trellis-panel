@@ -1,7 +1,7 @@
 import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { OnboardingOutcome, OnboardingStatus } from '../shared/onboarding'
+import type { OnboardingOutcome, OnboardingStatus } from '@shared/onboarding'
 import { readBounded, writeAtomic, writeExclusiveAtomic } from './platform/files'
 
 const stateSchema = z.object({ version: z.literal(1), state: z.enum(['pending', 'completed', 'skipped']) }).strict()

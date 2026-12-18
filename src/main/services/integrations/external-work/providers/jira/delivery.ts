@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import type { DeliveryHistory } from '../../../../../../shared/external-work/delivery'
-import { recordOf, rowsOf, textOf } from '../../../transport'
+import { recordOf, rowsOf, textOf } from '@main/services/integrations/transport'
+import type { DeliveryHistory } from '@shared/external-work/delivery'
 
 /** Only surface the evidence needed for reconciliation, never the full changelog or raw comment bodies. */
 export function jiraDeliveryHistory(issue: unknown, comments: unknown): DeliveryHistory {

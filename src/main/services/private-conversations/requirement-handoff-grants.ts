@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { requirementDesignEvidenceSchema, requirementDesignGrantSchema, requirementKnowledgeGrantSchema } from '../../../shared/conversation-requirements'
-import { requirementKnowledgeSourceSnapshotSchema } from '../../../shared/conversation-requirement-knowledge'
+import { requirementKnowledgeSourceSnapshotSchema } from '@shared/conversation-requirement-knowledge'
+import { requirementDesignEvidenceSchema, requirementDesignGrantSchema, requirementKnowledgeGrantSchema } from '@shared/conversation-requirements'
 
 /** A knowledge snapshot is eligible only when the fixed manifest identifies its explicit selection. */
 export function assertRequirementHandoffGrants(raw: unknown): void {

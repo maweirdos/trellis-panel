@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { api } from '../api'
-import type { PersonalPreference, PersonalPreferenceList, PersonalPreferenceUsage } from '../../../shared/conversation/preferences'
-import { PERSONAL_PREFERENCE_LIMIT, PERSONAL_PREFERENCE_TEXT_LIMIT } from '../../../shared/conversation/preferences'
-import { useCrux } from '../crux/store'
+import { api } from '@/api'
+import { useCrux } from '@/crux/store'
+import {
+  type PersonalPreference,
+  type PersonalPreferenceList,
+  type PersonalPreferenceUsage,
+  PERSONAL_PREFERENCE_LIMIT,
+  PERSONAL_PREFERENCE_TEXT_LIMIT,
+} from '@shared/conversation/preferences'
 
 export type PersonalPreferencesState = {
   readonly available: boolean

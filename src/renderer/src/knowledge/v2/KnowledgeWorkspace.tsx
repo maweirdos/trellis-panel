@@ -1,15 +1,4 @@
-import {
-  lazy,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-  type JSX,
-  type PointerEvent as ReactPointerEvent,
-  type ReactNode
-} from 'react'
+import './kb-v2.css'
 import { clsx } from 'clsx'
 import {
   Columns2,
@@ -26,6 +15,38 @@ import {
   X
 } from 'lucide-react'
 import {
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type JSX,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode
+} from 'react'
+import { api, hasIpc } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { useCrux } from '@/crux/store'
+import { SpaceKnowledgeHub } from '@/knowledge/SpaceKnowledgeHub'
+import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
+import { preloadPage } from '@/my/layout/page-registry'
+import { useMy } from '@/my/store'
+import {
+  Button,
+  Dropdown,
+  DropdownDivider,
+  DropdownHeader,
+  DropdownItem,
+  SearchInput,
+  Segmented,
+  Tabs,
+  Tooltip
+} from '@/my/ui'
+import { useApp } from '@/store'
+import { useEscLayer } from '@/utils/use-esc-layer'
+import {
   kbFormatLabel,
   kbRetrievalModeLabel,
   kbStatusLabel,
@@ -40,36 +61,15 @@ import {
   type KbWorkspaceStats
 } from '@shared/kb-v2'
 import { LazyStage } from '@workspace/controls/PageLoading'
-import { api, hasIpc } from '../../api'
-import { useApp } from '../../store'
-import { useMy } from '../../my/store'
-import { GUIDE_ANCHORS, guideAnchorProps } from '../../my/guides/anchors'
-import { useCrux } from '../../crux/store'
-import { preloadPage } from '../../my/layout/page-registry'
-import { confirmDialog } from '../../components/Dialogs'
-import { useEscLayer } from '../../utils/use-esc-layer'
-import {
-  Button,
-  Dropdown,
-  DropdownDivider,
-  DropdownHeader,
-  DropdownItem,
-  SearchInput,
-  Segmented,
-  Tabs,
-  Tooltip
-} from '../../my/ui'
-import { SpaceKnowledgeHub } from '../SpaceKnowledgeHub'
-import { KbSidebar } from './KbSidebar'
 import { KbDocumentViews } from './KbDocumentViews'
-import { KbInspectorDrawer } from './KbInspectorDrawer'
-import { KbHitTestView } from './KbHitTestView'
 import {
   KbDragOverlay,
   type KbActiveDrag,
   type KbDropState,
   type KbPeekState
 } from './KbDragOverlay'
+import { KbHitTestView } from './KbHitTestView'
+import { KbInspectorDrawer } from './KbInspectorDrawer'
 import {
   KbAdoptTaskModal,
   KbCollectionModal,
@@ -77,6 +77,8 @@ import {
   KbQuickCaptureModal,
   KbShareTeamModal
 } from './KbModals'
+import { KbSidebar } from './KbSidebar'
+import { isLocalFileUri } from './kb-v2-helpers'
 import {
   countActiveFilters,
   formatsForTab,
@@ -86,11 +88,9 @@ import {
   type KbSection,
   type KbViewMode
 } from './kb-v2-store'
-import { isLocalFileUri } from './kb-v2-helpers'
-import './kb-v2.css'
 
 const CreationWorkspace = lazy(() =>
-  import('../../creations/CreationWorkspace').then((module) => ({ default: module.CreationWorkspace }))
+  import('@/creations/CreationWorkspace').then((module) => ({ default: module.CreationWorkspace }))
 )
 
 const FORMAT_FILTER_OPTIONS: readonly KbDocumentFormat[] = [

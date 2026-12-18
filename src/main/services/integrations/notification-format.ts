@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
-import type { NotificationText } from '../../../shared/contracts/plugin.mts'
-import type { NotificationPreview } from '../../../shared/integrations'
-import { notificationGrant, type PluginProfile } from '../plugins/authorization.mts'
-import type { ExtensionScope } from '../../platform/extension-host'
-import type { ExtensionMetrics } from '../../platform/extension-metrics.mts'
-import { PluginHost } from '../plugins/host'
+import type { ExtensionScope } from '@main/platform/extension-host'
+import type { ExtensionMetrics } from '@main/platform/extension-metrics.mts'
+import { notificationGrant, type PluginProfile } from '@main/services/plugins/authorization.mts'
+import { PluginHost } from '@main/services/plugins/host'
+import type { NotificationText } from '@shared/contracts/plugin.mts'
+import type { NotificationPreview } from '@shared/integrations'
 import { IntegrationError } from './types'
 
 export interface NotificationFormatter {

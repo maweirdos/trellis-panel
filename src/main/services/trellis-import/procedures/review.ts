@@ -1,13 +1,13 @@
-import type { ImportAsset, ImportPreview } from '../../../../shared/team-import'
-import type { CutoverManifest } from '../../../../shared/team-cutover'
-import type { MigrationView } from '../../../../shared/trellis-migration'
-import { getNativeBaselineConversion } from '../../workflow-cutover/connectors'
-import { nativeProviderSettings, isNativeProviderHookSource } from '../../workflow-cutover/provider-hooks'
-import { fileDigest } from '../../workflow-cutover/files'
-import { readSource } from '../lib/files'
-import { ProjectImportError, type NativeImportIdentity } from '../types'
-import { isInventoryMetadata } from './discovery'
 import { setImmediate as yieldIO } from 'node:timers/promises'
+import { readSource } from '@main/services/trellis-import/lib/files'
+import { ProjectImportError, type NativeImportIdentity } from '@main/services/trellis-import/types'
+import { getNativeBaselineConversion } from '@main/services/workflow-cutover/connectors'
+import { fileDigest } from '@main/services/workflow-cutover/files'
+import { nativeProviderSettings, isNativeProviderHookSource } from '@main/services/workflow-cutover/provider-hooks'
+import type { CutoverManifest } from '@shared/team-cutover'
+import type { ImportAsset, ImportPreview } from '@shared/team-import'
+import type { MigrationView } from '@shared/trellis-migration'
+import { isInventoryMetadata } from './discovery'
 
 type Conversion = CutoverManifest['conversions'][number]
 export interface ReviewedSources {

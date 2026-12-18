@@ -1,6 +1,6 @@
 import { clsx } from 'clsx'
 import type { JSX } from 'react'
-import { EVIDENCE_UNOBSERVED, evidenceWording, type EvidenceTone, type ReceiptEvidenceLevel } from '../../../shared/observability/receipt'
+import { EVIDENCE_UNOBSERVED, evidenceWording, type EvidenceTone, type ReceiptEvidenceLevel } from '@shared/observability/receipt'
 
 /**
  * EvidenceBadge（S0 G3 第二片，review/03 场景 B）：证据等级徽标。

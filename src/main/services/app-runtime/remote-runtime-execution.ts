@@ -1,9 +1,9 @@
-import type { ApplicationLaunchPreview, ApplicationSummary } from '../../../shared/app-runtime'
-import type { RemoteAppPlan } from '../../../shared/task-remote-runtime'
+import type { ApplicationLaunchPreview, ApplicationSummary } from '@shared/app-runtime'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import type { RemoteAppPlan } from '@shared/task-remote-runtime'
 import type {
   TeamRemoteRuntimeObservation, TeamRemoteRuntimeOperation, TeamRemoteRuntimeRequest, TeamRemoteRuntimeView,
-} from '../../../shared/team-remote-runtime'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
+} from '@shared/team-remote-runtime'
 import type { ApplicationRuntime } from './lib/controller'
 import type { RemoteReceiver } from './remote-runtime-store'
 import { AppRuntimeError, type ApplicationLaunchInspection, type ApplicationTaskReferenceOwner } from './types'

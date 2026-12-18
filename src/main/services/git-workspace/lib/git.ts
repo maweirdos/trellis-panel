@@ -1,11 +1,11 @@
 import { spawn } from 'node:child_process'
-import { StringDecoder } from 'node:string_decoder'
 import { join } from 'node:path'
-import { GIT_WORKSPACE_LIMITS } from '../../../../shared/git-workspace'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { GitWorkspaceError } from '../types'
-import { nextWorkcopyCommand } from '../../workcopy-use/command-scope'
-import { runNativeWorkcopyCommand } from '../../workcopy-use/native-command'
+import { StringDecoder } from 'node:string_decoder'
+import { GitWorkspaceError } from '@main/services/git-workspace/types'
+import { nextWorkcopyCommand } from '@main/services/workcopy-use/command-scope'
+import { runNativeWorkcopyCommand } from '@main/services/workcopy-use/native-command'
+import { GIT_WORKSPACE_LIMITS } from '@shared/git-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
 
 export interface GitCommandOptions {
   input?: string | Buffer

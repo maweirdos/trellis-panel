@@ -1,14 +1,14 @@
-import { useMemo, useState, type JSX } from 'react'
 import { AlertTriangle, Check, ChevronRight, ShieldAlert, X } from 'lucide-react'
+import { useMemo, useState, type JSX } from 'react'
+import { assessApprovalRisk, formatApprovalPresentation } from '@mobile/lib/approvalRisk'
+import { formatRelativeTime, middleTruncate } from '@mobile/lib/format'
+import { haptics } from '@mobile/native/bridge'
 import type {
   ConversationRuntimeQuestion,
   ConversationRuntimeRequest,
 } from '@shared/conversation/command-runtime'
 import type { MobileApprovalItem, MobileApprovalOption } from '@shared/mobile-gateway'
 import { Button, HoldToConfirmButton } from '@workspace/controls/ui'
-import { assessApprovalRisk, formatApprovalPresentation } from '../lib/approvalRisk'
-import { formatRelativeTime, middleTruncate } from '../lib/format'
-import { haptics } from '../native/bridge'
 
 export interface UnifiedApprovalModel {
   readonly requestId: string

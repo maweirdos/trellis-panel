@@ -1,8 +1,8 @@
 import type { Node as ProseMirrorNode, Schema as ProseMirrorSchema } from '@tiptap/pm/model'
 import { z } from 'zod'
-import * as dto from '../../../shared/conversation-requirements'
-import { requirementKnowledgeSourceSnapshotSchema } from '../../../shared/conversation-requirement-knowledge'
-import { requirementDesignContextSchema } from '../../../shared/requirement-design-context'
+import { requirementKnowledgeSourceSnapshotSchema } from '@shared/conversation-requirement-knowledge'
+import * as dto from '@shared/conversation-requirements'
+import { requirementDesignContextSchema } from '@shared/requirement-design-context'
 import { hash, readRegular } from './files'
 import { RequirementError, utf8 } from './requirement-files'
 

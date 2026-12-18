@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, type JSX } from 'react'
-import { Modal } from '../ui'
+import { Modal } from '@/my/ui'
 import type { GitWorkbenchTab } from './GitWorkbench'
 import type { GitRepoChoice } from './types'
 

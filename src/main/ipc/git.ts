@@ -1,8 +1,7 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
-import { isGitRepo, taskGitInfo } from '../services/git'
-import { createBranch } from '../services/git'
-import { getProjectRoot, findTask } from '../state'
+import { isGitRepo, taskGitInfo, createBranch } from '@main/services/git'
+import { getProjectRoot, findTask } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 export function registerGitIpc(): void {

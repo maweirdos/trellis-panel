@@ -1,5 +1,5 @@
-import type { ProviderOptionSelections } from '../../../../../shared/conversation/model'
-import type { ProviderInteractionMode, RuntimeMode } from '../../../../../shared/conversation/providerPolicy'
+import type { ProviderOptionSelections } from '@shared/conversation/model'
+import type { ProviderInteractionMode, RuntimeMode } from '@shared/conversation/providerPolicy'
 
 export type CanonicalReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 

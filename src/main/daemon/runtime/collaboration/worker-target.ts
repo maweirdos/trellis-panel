@@ -1,7 +1,7 @@
-import type { CollaborationTarget } from '../../../../shared/model-collaboration'
-import { DaemonError } from '../../../platform/errors'
-import { commandPayloadDigest } from '../../../services/conversation/persistence/event-store'
-import type { ConversationDriverDescriptor, ConversationDriverRegistration } from '../../../services/conversation/providers/registry'
+import { DaemonError } from '@main/platform/errors'
+import { commandPayloadDigest } from '@main/services/conversation/persistence/event-store'
+import type { ConversationDriverDescriptor, ConversationDriverRegistration } from '@main/services/conversation/providers/registry'
+import type { CollaborationTarget } from '@shared/model-collaboration'
 
 export function targetConfiguration(registration: ConversationDriverRegistration, target: CollaborationTarget, write: boolean, cwd?: string): string {
   const configuration = registration.configurationKey?.(undefined, undefined, cwd)

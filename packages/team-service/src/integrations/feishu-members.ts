@@ -1,16 +1,16 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import type { SQLInputValue, SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
+import { cruxRemoteSnapshotSchema, type CruxRemoteSnapshot } from '@shared/crux-remote'
 import {
   feishuMemberBindingSchema, feishuMemberClaimSchema, feishuMemberCodeTtlMs, feishuMemberCommandSchema,
   feishuMemberReceiptSchema, feishuMemberRevokeSchema, feishuMemberSnapshotSchema, feishuMemberSpaceSchema,
   type FeishuMemberIdentity
-} from '../../../../src/shared/feishu-member'
-import { cruxRemoteSnapshotSchema, type CruxRemoteSnapshot } from '../../../../src/shared/crux-remote'
-import { teamIdSchema, type TeamCommandReply, type TeamPerson } from '../../../../src/shared/team-platform'
-import type { TeamCruxWorkspace } from '../crux-workspace'
-import { TeamServiceError } from '../errors'
-import type { StorePrincipal } from '../store-types'
+} from '@shared/feishu-member'
+import { teamIdSchema, type TeamCommandReply, type TeamPerson } from '@shared/team-platform'
+import type { TeamCruxWorkspace } from '@team-service/crux-workspace'
+import { TeamServiceError } from '@team-service/errors'
+import type { StorePrincipal } from '@team-service/store-types'
 
 type Row = Record<string, SQLOutputValue>
 export type FeishuMemberOperation = 'feishuMemberCode' | 'feishuMemberBindings' | 'feishuMemberRevoke' | 'feishuMemberClaim'

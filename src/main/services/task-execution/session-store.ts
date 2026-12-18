@@ -1,9 +1,9 @@
 import { readdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { isActiveTaskExecutionStatus, taskExecutionSessionSchema, type TaskExecutionSession } from '../../../shared/task-execution-session'
-import { fileVersion, readBounded, writeAtomic, writeExclusiveAtomic } from '../../platform/files'
-import { profileData, profileDirectory } from '../../platform/storage-paths'
+import { fileVersion, readBounded, writeAtomic, writeExclusiveAtomic } from '@main/platform/files'
+import { profileData, profileDirectory } from '@main/platform/storage-paths'
+import { isActiveTaskExecutionStatus, taskExecutionSessionSchema, type TaskExecutionSession } from '@shared/task-execution-session'
 
 const maxBytes = 64 * 1024 * 1024
 

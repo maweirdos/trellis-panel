@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { clipUtf8, estimateMaterialTokens, utf8ByteLength } from './material-budget'
 import type { CreationComment, CreationView } from './creations'
+import { clipUtf8, estimateMaterialTokens, utf8ByteLength } from './material-budget'
 
 export const CREATION_AI_INPUT_BYTES = 12 * 1024
 export const CREATION_AI_FRAGMENT_BYTES = 3 * 1024

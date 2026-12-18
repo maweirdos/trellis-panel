@@ -1,5 +1,5 @@
-import { useMy } from '../my/store'
-import { useApp } from '../store'
+import { useMy } from '@/my/store'
+import { useApp } from '@/store'
 import type { ConversationKind } from './workspace'
 
 export function showPrivateConversation(kind: ConversationKind): void {

@@ -1,11 +1,11 @@
-import React from 'react'
-import { createRoot } from 'react-dom/client'
-import { BootstrapGate } from './daemon/BootstrapGate'
-import { ErrorBoundary } from './components/ErrorBoundary'
-import { readWindowTheme } from './my/appearance'
-import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
 import './my/my.css'
 import './styles.css'
+import React from 'react'
+import { createRoot } from 'react-dom/client'
+import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import { BootstrapGate } from './daemon/BootstrapGate'
+import { readWindowTheme } from './my/appearance'
 import { installScrollEdgeFades } from './my/scroll-edge-fade'
 
 installScrollEdgeFades()

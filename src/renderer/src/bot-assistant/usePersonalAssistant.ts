@@ -1,4 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, hasIpc } from '@/api'
+import {
+  notifyRendererDaemonIssue,
+  shouldSuppressDaemonCascadeError,
+  useDaemonHealth,
+  useDaemonRecoveryEffect,
+} from '@/daemon/useDaemonHealth'
 import type {
   BotAdoptedThreadView,
   BotAssistantSnapshot,
@@ -7,15 +14,8 @@ import type {
   BotPreflightView,
   BotSchedule,
   BotTakeOverResult,
-} from '../../../shared/bot-domain'
-import { formatBotErrorForUser, type BotErrorRecovery } from '../../../shared/bot-error-copy'
-import { api, hasIpc } from '../api'
-import {
-  notifyRendererDaemonIssue,
-  shouldSuppressDaemonCascadeError,
-  useDaemonHealth,
-  useDaemonRecoveryEffect,
-} from '../daemon/useDaemonHealth'
+} from '@shared/bot-domain'
+import { formatBotErrorForUser, type BotErrorRecovery } from '@shared/bot-error-copy'
 
 const PINNED_MAIN_THREAD_KEY = 'crux.bot.personalMainThread.v1'
 const ATTENTION_EVENT = 'crux:assistant-attention'

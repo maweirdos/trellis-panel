@@ -1,5 +1,5 @@
+import { sha256Hex } from '@main/services/local-task/operations'
 import type { CruxWorkSource } from './task-workspace-source'
-import { sha256Hex } from '../local-task/operations'
 
 type TaskIdentity = Pick<CruxWorkSource, 'workspaceKey' | 'actorId' | 'spaceId' | 'taskId' | 'taskCreatedAt'>
 

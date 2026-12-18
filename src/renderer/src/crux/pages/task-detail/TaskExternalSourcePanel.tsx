@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import {
   AlertTriangle,
@@ -13,29 +12,29 @@ import {
   RotateCcw,
   Send
 } from 'lucide-react'
-import type { CruxSnapshot, CruxTask } from '@shared/crux'
-import { hasExternalWorkApi } from '@shared/external-work'
-import { api, hasIpc } from '../../../api'
-import { useApp } from '../../../store'
-import { openExternalWorkItemInMyTasks } from '../../../external-work'
-import { ExternalDeliveryPanel } from '../../../external-work/ExternalCompanionPanels'
-import { ExternalImageLightbox } from '../../../external-work/ExternalImageViewer'
-import { formatDateTime } from '../../../external-work/format'
-import {
-  resolveTargetCruxStatusId
-} from '../../../external-work/jira-space-routing'
+import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { statusOf, useCrux } from '@/crux/store'
+import { openExternalWorkItemInMyTasks } from '@/external-work'
+import { ExternalDeliveryPanel } from '@/external-work/ExternalCompanionPanels'
+import { ExternalImageLightbox } from '@/external-work/ExternalImageViewer'
 import {
   getCachedExternalAttachment,
   invalidateCachedExternalAttachment,
   loadExternalAttachment
-} from '../../../external-work/attachment-cache'
-import { externalLiveKey, useExternalWorkLiveCache } from '../../../external-work/live-cache'
-import { getExternalWorkPlugin } from '../../../external-work/registry'
-import { refreshSingleLinkedTask, resolveSourceForExternalRef } from '../../../external-work/useActiveExternalRefresh'
-import { useExternalWorkSources } from '../../../external-work/useExternalWorkSources'
-import { IntegrationProductIcon } from '../../../my/pages/integrations/IntegrationProductIcon'
-import { Button, DisclosureGrid, Modal, Tooltip } from '../../../my/ui'
-import { statusOf, useCrux } from '../../store'
+} from '@/external-work/attachment-cache'
+import { formatDateTime } from '@/external-work/format'
+import {
+  resolveTargetCruxStatusId
+} from '@/external-work/jira-space-routing'
+import { externalLiveKey, useExternalWorkLiveCache } from '@/external-work/live-cache'
+import { getExternalWorkPlugin } from '@/external-work/registry'
+import { refreshSingleLinkedTask, resolveSourceForExternalRef } from '@/external-work/useActiveExternalRefresh'
+import { useExternalWorkSources } from '@/external-work/useExternalWorkSources'
+import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
+import { Button, DisclosureGrid, Modal, Tooltip } from '@/my/ui'
+import type { CruxSnapshot, CruxTask } from '@shared/crux'
+import { hasExternalWorkApi } from '@shared/external-work'
 
 export interface TaskExternalSourcePanelProps {
   task: CruxTask

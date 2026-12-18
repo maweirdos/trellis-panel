@@ -2,32 +2,32 @@
  * crux 核心服务：空间、成员、任务配置（类型/状态/标签）、任务、评论、活动、收件箱。
  * 业务规则来源：docs/prd-crux 3.1~3.2、4.1~4.5、2.5~2.6、2.2（派发边界内）。
  */
-import type {
-  CruxComment,
-  CruxID,
-  CruxInboxItem,
-  CruxInboxSection,
-  CruxInitialTaskType,
-  CruxMember,
-  CruxRole,
-  CruxSnapshot,
-  CruxSpace,
-  CruxSpaceModules,
-  CruxSpaceTemplate,
-  CruxStatusCategory,
-  CruxTask,
-  CruxTaskInput,
-  CruxTaskPatchInput,
-  CruxTaskRelation
-} from '../crux'
-import { cruxInitialTaskTypesSchema, cruxSpaceModulesPatchSchema, cruxSpaceTemplateSchema } from '../crux-schema'
-import { DEFAULT_SPACE_MODULES, getSpaceTemplatePreset } from '../crux-space-presets'
-import { canConfirmTaskClarification } from '../crux'
+import {
+  type CruxComment,
+  type CruxID,
+  type CruxInboxItem,
+  type CruxInboxSection,
+  type CruxInitialTaskType,
+  type CruxMember,
+  type CruxRole,
+  type CruxSnapshot,
+  type CruxSpace,
+  type CruxSpaceModules,
+  type CruxSpaceTemplate,
+  type CruxStatusCategory,
+  type CruxTask,
+  type CruxTaskInput,
+  type CruxTaskPatchInput,
+  type CruxTaskRelation,
+  canConfirmTaskClarification,
+} from '@shared/crux'
+import { cruxInitialTaskTypesSchema, cruxSpaceModulesPatchSchema, cruxSpaceTemplateSchema } from '@shared/crux-schema'
+import { DEFAULT_SPACE_MODULES, getSpaceTemplatePreset } from '@shared/crux-space-presets'
 import { pushActivity, pushInbox } from './activity-inbox'
-import { mutate, nextId, nowIso } from './store'
-import { evaluateAutomationsForComment, evaluateAutomationsForStatus, evaluateAutomationsForTaskCreated, refreshTaskDispatch as refreshDispatch, setTaskIterations } from './planning'
-import { canRestoreLightweightTask, getCruxLightweightTaskCapabilities } from './lightweight'
 import { fail } from './errors'
+import { canRestoreLightweightTask, getCruxLightweightTaskCapabilities } from './lightweight'
+import { evaluateAutomationsForComment, evaluateAutomationsForStatus, evaluateAutomationsForTaskCreated, refreshTaskDispatch as refreshDispatch, setTaskIterations } from './planning'
+import { mutate, nextId, nowIso } from './store'
 
 function spaceOf(draft: CruxSnapshot, id: CruxID): CruxSpace {
   return draft.spaces.find((s) => s.id === id) ?? fail('空间不存在')

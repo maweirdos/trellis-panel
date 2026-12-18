@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
+import { useApp } from '@/store'
+import { registerBoundedMap } from '@/utils/memory-hygiene'
 import { BoundedMap } from '@shared/collections/bounded-map'
-import { useApp } from '../store'
-import { registerBoundedMap } from '../utils/memory-hygiene'
 import { projectRootKey } from './navigation'
 
 export interface PersonalVisit {

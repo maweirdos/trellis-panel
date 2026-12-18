@@ -1,20 +1,20 @@
 // 置顶文档小窗：主进程拉起的 OS 级独立阅读窗（可拖出主窗口、always-on-top、多开）。
 // 样式与任务弹窗同源（my 令牌）；文档为打开时刻的只读快照，重开即最新。
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { Copy, FileText, Minus, Pin, PinOff, Square, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { MarkdownView } from '@/components/MarkdownView'
+import { PageContent } from '@/my/layout/PageLayout'
+import { projectRootKey } from '@/my/navigation'
+import { Button, DisclosureGrid } from '@/my/ui'
+import { DocumentReaderSurface } from '@/reader/DocumentReader'
+import { attachDocumentChangedSource } from '@/reader/document-session-hub'
+import { computeHeadingAnchors } from '@/reader/heading-anchors'
+import { useDocumentReader } from '@/reader/use-document-reader'
+import { PublishWorkflowVersionButton } from '@/team/PublishWorkflowVersionButton'
+import type { DocumentWindowBootstrap } from '@shared/document-windows'
+import { dispatchEscKey } from '@workspace/esc-layer'
 import { documentKindLabels } from '@workspace/team/document-labels'
-import { api } from '../../api'
-import { MarkdownView } from '../../components/MarkdownView'
-import { PageContent } from '../layout/PageLayout'
-import type { DocumentWindowBootstrap } from '../../../../shared/document-windows'
-import { DocumentReaderSurface } from '../../reader/DocumentReader'
-import { useDocumentReader } from '../../reader/use-document-reader'
-import { attachDocumentChangedSource } from '../../reader/document-session-hub'
-import { computeHeadingAnchors } from '../../reader/heading-anchors'
-import { dispatchEscKey } from '../../../../../packages/workspace-ui/src/esc-layer'
-import { Button, DisclosureGrid } from '../ui'
-import { projectRootKey } from '../navigation'
-import { PublishWorkflowVersionButton } from '../../team/PublishWorkflowVersionButton'
 
 export function DocWindowApp(): JSX.Element {
   return new URLSearchParams(window.location.search).has('viewId') ? <RegisteredDocWindow /> : <LegacyDocWindowApp />

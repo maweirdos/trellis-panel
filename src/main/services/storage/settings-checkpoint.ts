@@ -1,9 +1,9 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { processOwnerSchema } from '../../../shared/daemon/identity'
-import { DaemonError } from '../../platform/errors'
-import { readBounded } from '../../platform/files'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded } from '@main/platform/files'
+import { processOwnerSchema } from '@shared/daemon/identity'
 
 export const settingsCheckpointSchema = z.object({
   version: z.literal(1), phase: z.enum(['prepared', 'daemon']), commandId: z.string().uuid(),

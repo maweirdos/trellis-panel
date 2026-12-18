@@ -1,5 +1,5 @@
-import type { TimelineEvent } from '../../../shared/types'
-import { isProjectEventSource } from '../../../shared/contracts/project-events'
+import { isProjectEventSource } from '@shared/contracts/project-events'
+import type { TimelineEvent } from '@shared/types'
 
 const PAGE_BYTES = 2 * 1024 * 1024
 

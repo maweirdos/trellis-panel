@@ -1,8 +1,8 @@
-import { useState, type JSX, type ReactNode } from 'react'
 import { ArrowRight, ChevronRight, CircleAlert, Cloud, GitBranch, Tag } from 'lucide-react'
+import { useState, type JSX, type ReactNode } from 'react'
+import { Select } from '@/components/Select'
+import { Checkbox, DisclosureGrid } from '@/my/ui'
 import { localBranchNames } from '@shared/task-launch-branches'
-import { Select } from '../../components/Select'
-import { Checkbox, DisclosureGrid } from '../../my/ui'
 import type { BranchDraft, BranchPlan } from './launch-branches'
 
 type Props = {

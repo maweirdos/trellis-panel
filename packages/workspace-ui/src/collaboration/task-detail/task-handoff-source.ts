@@ -1,7 +1,7 @@
-import type { CruxTask, CruxTaskInput } from '@shared/crux'
-import type { CruxWorkspaceContext } from '@shared/crux-remote'
 import { z } from 'zod'
+import type { CruxTask, CruxTaskInput } from '@shared/crux'
 import { cruxMutationInputSchemas } from '@shared/crux-domain/commands'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
 
 const materialSchema = z.object({ title: z.string().max(300), body: z.string().max(1024 * 1024), versionLabel: z.string().max(300) })
 const intentSchema = z.object({

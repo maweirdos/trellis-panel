@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState, type JSX } from 'react'
-import type { ConversationKnowledgeReference } from '../../../shared/conversation/knowledge-reference'
-import { useKnowledgeReferenceHandoff } from '../acp/knowledge-reference-handoff'
-import { projectRootKey } from '../my/navigation'
-import { Button } from '../my/ui'
+import { useKnowledgeReferenceHandoff } from '@/acp/knowledge-reference-handoff'
+import { projectRootKey } from '@/my/navigation'
+import { Button } from '@/my/ui'
+import type { ConversationKnowledgeReference } from '@shared/conversation/knowledge-reference'
 import { requirementsDraftText, useKnowledgeRequest } from './request-intake'
 
 export function ProjectConversationIntake({ root, enabled, canAppend, canAddReference, onAppend, onAddReference }: {

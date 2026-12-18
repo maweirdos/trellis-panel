@@ -1,7 +1,7 @@
-import type { JSX } from 'react'
 import { AlertCircle } from 'lucide-react'
-import type { BotErrorRecovery } from '../../../shared/bot-error-copy'
-import { Button, SummaryDisclosure } from '../my/ui'
+import type { JSX } from 'react'
+import { Button, SummaryDisclosure } from '@/my/ui'
+import type { BotErrorRecovery } from '@shared/bot-error-copy'
 
 interface AssistantHealthStripProps {
   readonly message: string | null

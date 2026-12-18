@@ -7,23 +7,24 @@
  * - 其余低频、重型、纯 handle 业务域统一经 lazy-ipc 按需动态 import() 注册，
  *   由 Rollup 自动拆出独立动态 chunk，压降首屏加载体积与 V8 初始堆。
  */
-import { profileRoot } from '../platform/storage-paths'
-import { ownedDirectory } from '../services/private-conversations/files'
-import { prewarmDaemonIntent } from '../services/daemon-client/manager'
 import { app, session } from 'electron'
-import { registerProjectIpc } from './project'
+import { profileRoot } from '@main/platform/storage-paths'
+import { appRuntime, createTaskApplicationService } from '@main/services/app-runtime'
+import type { CruxCodeResourceService } from '@main/services/crux/code-resources'
+import type { CruxTaskProgressService } from '@main/services/crux/task-progress'
+import type { CruxTaskWorkspaceService } from '@main/services/crux/task-workspace'
+import { prewarmDaemonIntent } from '@main/services/daemon-client/manager'
+import { ownedDirectory } from '@main/services/private-conversations/files'
+import type { PrivateConversations } from '@main/services/private-conversations/service'
+import { getGuiResourceTier } from '@main/services/resource-governor'
+import { getProjectGeneration, getProjectRoot } from '@main/state'
+import type { TaskOutputReply, TaskOutputNativeInput } from '@shared/crux-task-outputs'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
+import { registerAppRuntimeIpc } from './app-runtime'
 import { registerDaemonIpc } from './daemon'
 import { registerDaemonQuitIpc } from './daemon-quit'
-import type { TaskOutputReply, TaskOutputNativeInput } from '../../shared/crux-task-outputs'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { getProjectGeneration, getProjectRoot } from '../state'
-import { registerAppRuntimeIpc } from './app-runtime'
-import { appRuntime, createTaskApplicationService } from '../services/app-runtime'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import { getGuiResourceTier } from '../services/resource-governor'
-import { registerWindowIpc } from './window'
-import { registerTrayIpc } from './tray'
-import { handle } from './registry'
+import type { WindowDeps } from './deps'
 import {
   collectChannels,
   ensureLazyDomainLoaded,
@@ -32,11 +33,10 @@ import {
   registerLazySyncCleanup,
   trackLazyCleanupLoad
 } from './lazy-ipc'
-import type { WindowDeps } from './deps'
-import type { CruxCodeResourceService } from '../services/crux/code-resources'
-import type { CruxTaskWorkspaceService } from '../services/crux/task-workspace'
-import type { CruxTaskProgressService } from '../services/crux/task-progress'
-import type { PrivateConversations } from '../services/private-conversations/service'
+import { registerProjectIpc } from './project'
+import { handle } from './registry'
+import { registerTrayIpc } from './tray'
+import { registerWindowIpc } from './window'
 
 function excludeChannels(all: readonly string[], excluded: readonly string[]): string[] {
   const skip = new Set(excluded)
@@ -53,7 +53,7 @@ export function registerIpc(deps: WindowDeps): void {
   registerProjectIpc(deps)
 
   const loadCreationsService = () => {
-    const pending = import('../services/creations').then((mod) => {
+    const pending = import('@main/services/creations').then((mod) => {
       registerLazyAsyncCleanup('creations', mod.closeCreationService)
       return mod
     })
@@ -138,7 +138,7 @@ export function registerIpc(deps: WindowDeps): void {
     async () => {
       const pending = Promise.all([
         import('./private-conversations'),
-        import('../services/private-conversations/service')
+        import('@main/services/private-conversations/service')
       ])
       trackLazyCleanupLoad('private-conversations', pending)
       const [ipcMod, serviceMod] = await pending
@@ -167,7 +167,7 @@ export function registerIpc(deps: WindowDeps): void {
     async () => {
       const [ipcMod, acpClientMod] = await Promise.all([
         import('./pi-web-preview'),
-        import('../services/daemon-client/acp')
+        import('@main/services/daemon-client/acp')
       ])
       return { ipcMod, getAcpHistorySession: acpClientMod.getAcpHistorySession }
     },
@@ -202,7 +202,7 @@ export function registerIpc(deps: WindowDeps): void {
     }
     try {
       if (rawIntent === 'conversation.compose') {
-        const { prewarmConversationWorkspace } = await import('../services/daemon-client/runtime')
+        const { prewarmConversationWorkspace } = await import('@main/services/daemon-client/runtime')
         const targetRoot = getProjectRoot() || ownedDirectory(profileRoot(app), 'conversation-v2-workspace')
         void prewarmConversationWorkspace(targetRoot)
         void prewarmDaemonIntent('conversation.compose')
@@ -238,7 +238,7 @@ export function registerIpc(deps: WindowDeps): void {
     'docs',
     collectChannels(ipcInvoke.doc),
     async () => {
-      const pending = Promise.all([import('./docs'), import('../services/documents/diff-service')])
+      const pending = Promise.all([import('./docs'), import('@main/services/documents/diff-service')])
       trackLazyCleanupLoad('diff-worker', pending)
       const [ipcMod, diffMod] = await pending
       registerLazySyncCleanup('diff-worker', diffMod.stopDiffWorker)
@@ -254,7 +254,7 @@ export function registerIpc(deps: WindowDeps): void {
       const pending = Promise.all([
         docsLazy.ensureLoaded(),
         import('./documents'),
-        import('../services/documents/diff-service')
+        import('@main/services/documents/diff-service')
       ])
       trackLazyCleanupLoad('diff-worker', pending)
       const [, ipcMod, diffMod] = await pending
@@ -268,7 +268,7 @@ export function registerIpc(deps: WindowDeps): void {
     'observability',
     collectChannels(ipcInvoke.observation),
     async () => {
-      const pending = Promise.all([import('./observability'), import('../services/observability')])
+      const pending = Promise.all([import('./observability'), import('@main/services/observability')])
       trackLazyCleanupLoad('observation', pending)
       const [ipcMod, obsMod] = await pending
       registerLazySyncCleanup('observation', obsMod.stopObservationWorker)
@@ -356,7 +356,7 @@ export function registerIpc(deps: WindowDeps): void {
       const [workspace, progress, progressMod, mod] = await Promise.all([
         ensureTaskWorkspace(),
         ensureTaskProgress(),
-        import('../services/crux/task-progress'),
+        import('@main/services/crux/task-progress'),
         import('./crux-task-outputs')
       ])
       return { workspace, progress, taskProgressNativeCall: progressMod.taskProgressNativeCall, mod }
@@ -398,7 +398,7 @@ export function registerIpc(deps: WindowDeps): void {
     async () => {
       const pending = Promise.all([
         import('./open-artifact'),
-        import('../services/open-artifact/service')
+        import('@main/services/open-artifact/service')
       ])
       trackLazyCleanupLoad('open-artifact', pending)
       const [ipcMod, serviceMod] = await pending
@@ -470,7 +470,7 @@ export function registerIpc(deps: WindowDeps): void {
     'knowledge',
     [...collectChannels(ipcInvoke.kb), ...collectChannels(ipcInvoke.kbmcp)],
     async () => {
-      const pending = Promise.all([import('./knowledge'), import('../services/knowledge-browse-service')])
+      const pending = Promise.all([import('./knowledge'), import('@main/services/knowledge-browse-service')])
       trackLazyCleanupLoad('knowledge-browse', pending)
       const [ipcMod, browseMod] = await pending
       registerLazySyncCleanup('knowledge-browse', browseMod.stopKnowledgeBrowseWorker)
@@ -547,7 +547,7 @@ export function registerIpc(deps: WindowDeps): void {
       ipcInvoke.desktop.setExplorerMenu
     ],
     async () => {
-      const pending = Promise.all([import('./settings'), import('../services/access/server')])
+      const pending = Promise.all([import('./settings'), import('@main/services/access/server')])
       trackLazyCleanupLoad('access-server', pending)
       const [ipcMod, accessMod] = await pending
       registerLazySyncCleanup('access-server', () => accessMod.accessServer.stop())
@@ -560,7 +560,7 @@ export function registerIpc(deps: WindowDeps): void {
     'cli',
     collectChannels(ipcInvoke.cli),
     async () => {
-      const pending = Promise.all([import('./cli'), import('../services/cli')])
+      const pending = Promise.all([import('./cli'), import('@main/services/cli')])
       trackLazyCleanupLoad('cli', pending)
       const [ipcMod, cliMod] = await pending
       registerLazySyncCleanup('cli', cliMod.abortAll)
@@ -614,7 +614,7 @@ export function registerIpc(deps: WindowDeps): void {
     'httpapi',
     [...collectChannels(ipcInvoke.mcp), ...collectChannels(ipcInvoke.access)],
     async () => {
-      const pending = Promise.all([import('./httpapi'), import('../services/access/server')])
+      const pending = Promise.all([import('./httpapi'), import('@main/services/access/server')])
       trackLazyCleanupLoad('access-server', pending)
       const [ipcMod, accessMod] = await pending
       registerLazySyncCleanup('access-server', () => accessMod.accessServer.stop())
@@ -730,7 +730,7 @@ export function registerIpc(deps: WindowDeps): void {
     async () => {
       const pending = Promise.all([
         import('./model-usage'),
-        import('../services/model-usage/service')
+        import('@main/services/model-usage/service')
       ])
       trackLazyCleanupLoad('model-usage', pending)
       const [ipcMod, serviceMod] = await pending

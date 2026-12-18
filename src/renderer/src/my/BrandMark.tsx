@@ -1,10 +1,10 @@
-import type { CSSProperties, JSX } from 'react'
+import './brand-motion.css'
 import { clsx } from 'clsx'
-import mark from '../../../../resources/brand/mark.svg?url'
-import compactMark from '../../../../resources/brand/mark-compact.svg?url'
+import type { CSSProperties, JSX } from 'react'
 import smallMark from '../../../../resources/brand/mark-16.svg?url'
 import mediumMark from '../../../../resources/brand/mark-20.svg?url'
-import './brand-motion.css'
+import compactMark from '../../../../resources/brand/mark-compact.svg?url'
+import mark from '../../../../resources/brand/mark.svg?url'
 
 export interface BrandMarkProps {
   size?: number | string

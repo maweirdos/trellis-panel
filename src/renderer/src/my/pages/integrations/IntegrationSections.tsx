@@ -1,8 +1,8 @@
-import { useId, useState, type JSX, type ReactNode } from 'react'
 import { AlertCircle, ChevronRight, LoaderCircle, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
-import type { IntegrationAccount, IntegrationJob, IntegrationJobState, SyncPlan } from '../../../../../shared/integration-work'
-import { Select } from '../../../components/Select'
-import { Button, DisclosureGrid, Dropdown, DropdownItem } from '../../ui'
+import { useId, useState, type JSX, type ReactNode } from 'react'
+import { Select } from '@/components/Select'
+import { Button, DisclosureGrid, Dropdown, DropdownItem } from '@/my/ui'
+import type { IntegrationAccount, IntegrationJob, IntegrationJobState, SyncPlan } from '@shared/integration-work'
 
 function JobRecordDisclosure({ children }: { children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)

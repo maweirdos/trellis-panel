@@ -1,6 +1,6 @@
 import { join } from 'node:path'
+import { DaemonError } from '@main/platform/errors'
 import { WorkcopyUseRegistry } from './registry'
-import { DaemonError } from '../../platform/errors'
 
 const WORKCOPY_USE_KEY = Symbol.for('crux.workcopyUse')
 interface SharedWorkcopyUseState {

@@ -1,13 +1,13 @@
 import '@shared/csp-validation'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
-import { ChevronRight, LoaderCircle, X } from 'lucide-react'
-import type { DaemonLifecycleDecision, DaemonLifecycleDialogApi, DaemonLifecycleDialogState } from '@shared/daemon-lifecycle-dialog'
-import { Button, DisclosureGrid } from '../my/ui'
-import { BrandMark } from '../my/BrandMark'
-import { normalizeUiFontSize } from '../my/appearance'
-import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
 import './quit.css'
 import './lifecycle.css'
+import { ChevronRight, LoaderCircle, X } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { BrandMark } from '@/my/BrandMark'
+import { normalizeUiFontSize } from '@/my/appearance'
+import { Button, DisclosureGrid } from '@/my/ui'
+import type { DaemonLifecycleDecision, DaemonLifecycleDialogApi, DaemonLifecycleDialogState } from '@shared/daemon-lifecycle-dialog'
+import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
 
 function LifecycleFailureDetails({ failure, commandId }: { failure?: string; commandId?: string }): JSX.Element {
   const [open, setOpen] = useState(false)

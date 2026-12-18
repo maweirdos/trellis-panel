@@ -1,6 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { PageContent, PageLayout } from '../my/layout/PageLayout'
-import { Select } from '../components/Select'
+import { clsx } from 'clsx'
 import {
   X,
   FolderOpen,
@@ -18,44 +16,33 @@ import {
   GitMerge,
   ArrowUpRight,
   ArrowDownLeft,
-  Check,
   Plus,
   Settings2,
   Copy,
   Maximize2,
   Paperclip,
   ArrowLeft,
-  PanelRightOpen
+  PanelRightOpen,
 } from 'lucide-react'
-import { useApp } from '../store'
-import { api, hasIpc } from '../api'
-import { WorkItemIntegrations } from '../my/pages/integrations/WorkItemIntegrations'
-import { clsx } from 'clsx'
-import { PriorityBadge, StatusBadge, JiraChip } from '../components/badges'
-import { Button, Checkbox } from '../my/ui'
-import { confirmDialog } from '../components/Dialogs'
-import { fmtBytes, parseSubtask, taskDateLabel } from '../utils/format'
-import { DocumentReader } from '../reader/DocumentReader'
-import { readingSessionKey } from '@workspace/reader/reading-session'
+import React, { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { Select } from '@/components/Select'
+import { PriorityBadge, StatusBadge, JiraChip } from '@/components/badges'
+import { developmentPanelPosition, saveDevelopmentPanelPosition } from '@/crux/development/context'
+import { PageContent, PageLayout } from '@/my/layout/PageLayout'
+import { WorkItemIntegrations } from '@/my/pages/integrations/WorkItemIntegrations'
+import { Button, Checkbox } from '@/my/ui'
+import { ObservationPanel } from '@/observation/ObservationPanel'
+import { DocumentReader } from '@/reader/DocumentReader'
+import { TASK_MATERIAL_GROUPS, taskMaterialGroup, type TaskMaterialGroup } from '@/reader/task-materials'
+import { useApp } from '@/store'
+import { fmtBytes, parseSubtask, taskDateLabel } from '@/utils/format'
+import { useEscLayer } from '@/utils/use-esc-layer'
+import type { FileEntry, GitLabTaskStatus, TaskGitInfo, TaskInfo, TaskPatch } from '@shared/types'
 import { relativePathUnderRoot } from '@workspace/reader/reader-paths'
-import { TASK_MATERIAL_GROUPS, taskMaterialGroup, type TaskMaterialGroup } from '../reader/task-materials'
-import { ObservationPanel } from '../observation/ObservationPanel'
-import { useEscLayer } from '../utils/use-esc-layer'
+import { readingSessionKey } from '@workspace/reader/reading-session'
 import { DiffModal } from './DiffModal'
-import type { JSX } from 'react'
-import type { FileEntry, GitLabTaskStatus, TaskGitInfo, TaskInfo, TaskPatch } from '../../../shared/types'
-import { developmentPanelPosition, saveDevelopmentPanelPosition } from '../crux/development/context'
-
-const FIELD_LABEL: Record<string, string> = {
-  title: '标题',
-  description: '描述',
-  status: '状态',
-  priority: '优先级',
-  assignee: '负责人',
-  notes: '备注',
-  branch: '分支',
-  pr_url: 'PR 链接'
-}
 
 function Row({ label, modified, children }: { label: string; modified?: boolean; children: React.ReactNode }): JSX.Element {
   return (

@@ -1,9 +1,9 @@
 /** Whole-workcopy activation. Native inventory, installation and process evidence remain local. */
 import { z } from 'zod'
+import { canonicalImportJson } from './team-import'
 import { teamCommandIdSchema, teamDigestSchema, teamIdSchema, teamOpaqueIdSchema, teamRelativePathSchema } from './team-platform'
 import { teamExecutionBundleRefSchema, teamTaskIdentity, teamTaskRefSchema } from './team-task-execution'
 import { teamTaskProgressResourceIdSchema } from './team-task-progress'
-import { canonicalImportJson } from './team-import'
 
 export const TEAM_CUTOVER_VERSION = 1 as const
 export const CUTOVER_LIMITS = Object.freeze({ tasks: 1000, files: 64, conversions: 1000 })

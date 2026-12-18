@@ -1,6 +1,6 @@
-import { useMemo, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import { ArrowDownLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Tag } from 'lucide-react'
+import { useMemo, useState, type JSX } from 'react'
 
 export interface BranchTreeLeaf {
   id: string

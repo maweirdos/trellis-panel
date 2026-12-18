@@ -1,14 +1,14 @@
-import { protectedStorage as safeStorage } from '../platform/protected-storage'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { processOwnerSchema, type ProcessOwner } from '../../shared/daemon/identity'
-import { readBounded, writeAtomic } from '../platform/files'
-import { DaemonError } from '../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { protectedStorage as safeStorage } from '@main/platform/protected-storage'
+import { sameOwner, processIdentity } from '@main/platform/windows-native'
+import type { LegacyRuntimeRelease } from '@main/services/runtime-host'
+import { processOwnerSchema, type ProcessOwner } from '@shared/daemon/identity'
 import type { DaemonContext } from './context'
-import { sameOwner, processIdentity } from '../platform/windows-native'
-import type { LegacyRuntimeRelease } from '../services/runtime-host'
 
 const releaseSchema = z.object({
   version: z.literal(1), profileId: z.string().length(64), commandId: z.string().uuid(), owner: processOwnerSchema,

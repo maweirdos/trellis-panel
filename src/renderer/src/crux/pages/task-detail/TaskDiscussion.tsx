@@ -1,17 +1,21 @@
-import { Fragment, useId, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
-import { ArrowRight, Bot, ChevronDown, CircleDot, CornerUpLeft, MoreHorizontal, Plus, RotateCcw, Send, UserRound } from 'lucide-react'
-import type { CruxActivity, CruxComment, CruxSnapshot, CruxTask } from '@shared/crux'
-import { canConfirmTaskClarification } from '@shared/crux'
-import { api } from '../../../api'
-import { TaskPostFiles } from './TaskPostFiles'
-import { useCrux } from '../../store'
-import { useTaskDraftField, type TaskDraft } from './task-drafts'
-import { useTaskSource } from './use-task-source'
-import { Avatar, Button, Dropdown, DropdownItem } from '../../../my/ui'
-import { promptDialog } from '../../../components/Dialogs'
-import { formatCollaborationTime } from '../../ui'
-import type { TaskMutation, TaskSourceOwner } from './use-task-source'
 import './task-discussion.css'
+import { ArrowRight, Bot, ChevronDown, CircleDot, CornerUpLeft, MoreHorizontal, Plus, RotateCcw, Send, UserRound } from 'lucide-react'
+import { Fragment, useId, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { api } from '@/api'
+import { promptDialog } from '@/components/Dialogs'
+import { useCrux } from '@/crux/store'
+import { formatCollaborationTime } from '@/crux/ui'
+import { Avatar, Button, Dropdown, DropdownItem } from '@/my/ui'
+import {
+  type CruxActivity,
+  type CruxComment,
+  type CruxSnapshot,
+  type CruxTask,
+  canConfirmTaskClarification,
+} from '@shared/crux'
+import { TaskPostFiles } from './TaskPostFiles'
+import { useTaskDraftField, type TaskDraft } from './task-drafts'
+import { useTaskSource, type TaskMutation, type TaskSourceOwner } from './use-task-source'
 
 interface DiscussionAuthor {
   name: string

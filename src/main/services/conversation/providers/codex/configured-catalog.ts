@@ -1,10 +1,10 @@
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
-import type { ConversationDriverDescriptor } from '../../../../../shared/conversation/driverCatalog'
-import { readBounded } from '../../../../platform/files'
-import { driverActionEvidence } from '../core/catalog'
-import { createCodexProvenanceResolver, readCodexConfig } from '../core/model-provenance'
+import { readBounded } from '@main/platform/files'
+import { driverActionEvidence } from '@main/services/conversation/providers/core/catalog'
+import { createCodexProvenanceResolver, readCodexConfig } from '@main/services/conversation/providers/core/model-provenance'
+import type { ConversationDriverDescriptor } from '@shared/conversation/driverCatalog'
 
 export const reasoningEffortLabels: Readonly<Record<string, string>> = {
   none: '关', minimal: '极低', low: '低', medium: '中', high: '高', xhigh: '超高', max: '最高',

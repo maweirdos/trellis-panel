@@ -1,10 +1,10 @@
-import { useEffect, useState, type JSX } from 'react'
 import { Bot, CheckCircle2, Clock, CopyCheck, Plus } from 'lucide-react'
+import { useEffect, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { availableExecutionTargets, PRIORITY_LABEL, useCrux } from '@/crux/store'
+import { Field, formatCollaborationTime, PageHeader, PriorityBadge, Select, textareaClass } from '@/crux/ui'
+import { Button, EmptyState, Tooltip } from '@/my/ui'
 import type { CruxApi, CruxExecutorRef, CruxPriority, CruxSnapshot, CruxTriageDisposition } from '@shared/crux'
-import { api } from '../../api'
-import { Button, EmptyState, Tooltip } from '../../my/ui'
-import { availableExecutionTargets, PRIORITY_LABEL, useCrux } from '../store'
-import { Field, formatCollaborationTime, PageHeader, PriorityBadge, Select, textareaClass } from '../ui'
 
 type QueueItem = Extract<Awaited<ReturnType<CruxApi['triageQueue']>>, { ok: true }>['data'][number]
 

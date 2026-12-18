@@ -1,8 +1,8 @@
-import { useCallback, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { PackagePlus, Plus, Terminal, Trash2, X } from 'lucide-react'
+import { useCallback, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { Button, Modal, Tooltip } from '@/my/ui'
+import { useEscLayer } from '@/utils/use-esc-layer'
 import type { ApplicationDefinition } from '@shared/app-runtime'
-import { Button, Modal, Tooltip } from '../my/ui'
-import { useEscLayer } from '../utils/use-esc-layer'
 import { ApplicationConfigForm, initialApplicationDraft, type ApplicationDraft } from './ApplicationConfigForm'
 import { applicationById, removeApplication, runConfiguredApplication, selectApplication, useApplications } from './useApplications'
 

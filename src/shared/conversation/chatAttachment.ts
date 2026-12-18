@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-
+import { PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "./attachment-limits.ts";
 import {
   IsoDateTime,
   MessageId,
@@ -9,8 +9,6 @@ import {
   TrimmedNonEmptyString,
   TrimmedString,
 } from "./baseSchemas.ts";
-
-import { PROVIDER_SEND_TURN_MAX_FILE_BYTES, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "./attachment-limits.ts";
 export * from "./attachment-limits.ts";
 
 const PROVIDER_SEND_TURN_MAX_IMAGE_DATA_URL_CHARS = 14_000_000;

@@ -2,8 +2,8 @@
  * 会话编排重启续接模块（RestartContinuation + RestartBackgroundNote）：
  * 负责定义续接提示词、被中断后台/工具工作摘要、防崩溃死循环预算与安全护栏。
  */
-import type { OrchestrationV2Notification } from '../../../../shared/conversation/contracts'
-import type { ConversationRuntimeRequest } from '../../../../shared/conversation/command-runtime'
+import type { ConversationRuntimeRequest } from '@shared/conversation/command-runtime'
+import type { OrchestrationV2Notification } from '@shared/conversation/contracts'
 
 export const RESTART_CONTINUATION_EFFECT_TYPE = 'provider-runtime.continue'
 

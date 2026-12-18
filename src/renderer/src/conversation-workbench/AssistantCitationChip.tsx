@@ -1,12 +1,12 @@
+import './assistant-citation.css'
 import { Popover } from '@base-ui/react/popover'
 import { ArrowUpRight, Pencil, Quote } from 'lucide-react'
 import { useRef, useState } from 'react'
-import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
-import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from '../../../shared/conversation/assistantCitationFields'
-import { assistantCitationLabel } from '../../../shared/conversation/assistantCitationText'
-import { Button } from '../my/ui'
-import { useInteractionActive } from '../utils/interaction-scope'
-import './assistant-citation.css'
+import { Button } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
+import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from '@shared/conversation/assistantCitationFields'
+import { assistantCitationLabel } from '@shared/conversation/assistantCitationText'
+import type { AssistantCitation } from '@shared/conversation/assistantCitations'
 
 export type OpenAssistantCitation = (citation: AssistantCitation) => Promise<boolean>
 

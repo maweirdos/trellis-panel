@@ -10,8 +10,8 @@
  * - Pure-SQLite Float32Array BLOB column on `content_vectors` (zero sqlite-vec DLLs)
  */
 
-import type { Database } from "../upstream/db";
-import { initializeMetadataSchema } from "../upstream/metadata-store";
+import type { Database } from "@kb-engine/upstream/db";
+import { initializeMetadataSchema } from "@kb-engine/upstream/metadata-store";
 
 export const KB_SCHEMA_VERSION = 1;
 

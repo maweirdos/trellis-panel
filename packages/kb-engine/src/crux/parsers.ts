@@ -8,16 +8,16 @@
  * natively without desktop dependencies.
  */
 
-import { basename, extname, join } from "node:path";
 import { createRequire } from "node:module";
+import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { inflateRawSync } from "node:zlib";
 import {
   getFrontmatterYaml,
   parseSimpleYaml,
   stripFrontmatter,
-} from "../upstream/metadata";
-import type { DocumentProcessor } from "../upstream/processors";
+} from "@kb-engine/upstream/metadata";
+import type { DocumentProcessor } from "@kb-engine/upstream/processors";
 import type { KbDocumentFormat } from "./types";
 
 export const PARSER_PIPELINE_FINGERPRINT = "crux-parsers-v1";

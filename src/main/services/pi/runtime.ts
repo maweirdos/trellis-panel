@@ -3,25 +3,43 @@ import { randomUUID, createHash } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { delimiter, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import type { AcpRuntimeEvent, AcpRuntimeHandle, AcpRuntimeTurn, AcpRuntimeTurnResult, AcpPermissionDecision } from './runtime-port'
-import type { AcpSessionRecord } from '../../../shared/types'
-import { assertPiToolPath } from './tool-paths'
+import { z } from 'zod'
+import { prepareAgentRules, assertAgentRulesCurrent } from '@main/services/agent-rules'
+import { taskRule } from '@main/services/crux/task-progress-context'
+import { reportTaskProgress } from '@main/services/crux/task-progress-events'
+import { ownedDirectory } from '@main/services/private-conversations/files'
+import type { AcpJobOwner } from '@main/services/workcopy-use/acp-jobs'
+import { readAcpStoredImages } from '@shared/acp-images'
+import { acpProcessEnv, acpSpawnEnv, sessionAcpLaunchOptions } from '@shared/acp-launch-options'
+import { DESIGN_GENERATION_DIRECTORY, designGenerationSourcePathSchema, readDesignGenerationOutput } from '@shared/design-generation'
+import { readPiWebPreviewArtifact } from '@shared/pi-web-preview'
+import type { AcpSessionRecord } from '@shared/types'
+import { inspectPiWebPreviewEntry } from './engine/web-preview-entry'
 import type { PiFileWrites } from './file-writes'
 import { piConfiguredModels, piProjectMcp } from './models'
-import { PI_FRAME_BYTES, PI_VERSION, piInitializeSchema, piOperationReceiptSchema, piPermissionSchema, piRequestIdSchema, piStateSchema, piTextMetaSchema, type PiActivity, type PiOperationReceipt, type PiState } from './protocol'
-import { z } from 'zod'
-import type { ConversationRuntime, ConversationRuntimeStatus } from './runtime-port'
-import { acpProcessEnv, acpSpawnEnv, sessionAcpLaunchOptions } from '../../../shared/acp-launch-options'
-import { readAcpStoredImages } from '../../../shared/acp-images'
-import { readPiWebPreviewArtifact } from '../../../shared/pi-web-preview'
-import { DESIGN_GENERATION_DIRECTORY, designGenerationSourcePathSchema, readDesignGenerationOutput } from '../../../shared/design-generation'
-import { inspectPiWebPreviewEntry } from './engine/web-preview-entry'
-import { prepareAgentRules, assertAgentRulesCurrent } from '../agent-rules'
 import { composePiPromptPacket } from './prompt-context'
-import { taskRule } from '../crux/task-progress-context'
-import { reportTaskProgress } from '../crux/task-progress-events'
-import type { AcpJobOwner } from '../workcopy-use/acp-jobs'
-import { ownedDirectory } from '../private-conversations/files'
+import {
+  PI_FRAME_BYTES,
+  piInitializeSchema,
+  piOperationReceiptSchema,
+  piPermissionSchema,
+  piRequestIdSchema,
+  piStateSchema,
+  piTextMetaSchema,
+  type PiActivity,
+  type PiOperationReceipt,
+  type PiState,
+} from './protocol'
+import type {
+  AcpRuntimeEvent,
+  AcpRuntimeHandle,
+  AcpRuntimeTurn,
+  AcpRuntimeTurnResult,
+  AcpPermissionDecision,
+  ConversationRuntime,
+  ConversationRuntimeStatus,
+} from './runtime-port'
+import { assertPiToolPath } from './tool-paths'
 
 interface PiRuntimeOptions {
   assertExecutionCurrent?(): Promise<void>

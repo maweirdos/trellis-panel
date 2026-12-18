@@ -1,13 +1,13 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { StickyNote } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { useTaskDraft, useTaskDraftField } from '@/crux/pages/task-detail/task-drafts'
+import { Field, inputClass, textareaClass } from '@/crux/ui'
+import { Button, Modal, ModalPresence, SummaryDisclosure } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
-import { LESSON_TEXT_LIMIT, lessonSourceRefSchema, type LessonRecord, type LessonSourceInput, type LessonSuggestion } from '@shared/team-lessons'
 import type { DesktopTeamGovernanceApi } from '@shared/team-governance'
+import { LESSON_TEXT_LIMIT, lessonSourceRefSchema, type LessonRecord, type LessonSourceInput, type LessonSuggestion } from '@shared/team-lessons'
 import { containsPrivateLessonData } from '@shared/team-rule-safety'
-import { Button, Modal, ModalPresence, SummaryDisclosure } from '../../my/ui'
-import { useTaskDraft, useTaskDraftField } from '../pages/task-detail/task-drafts'
-import { Field, inputClass, textareaClass } from '../ui'
 import { GovernanceRecovery, useGovernanceCommands } from './governance-state'
 
 type DraftFields = { title: string; text: string; repos: string; paths: string; actions: string; exclusions: string; base: number | null }

@@ -1,7 +1,7 @@
 import { dialog, type BrowserWindow } from 'electron'
-import type { TaskExecutionSession } from '../../../shared/task-execution-session'
-import type { WorktreeResourceRequest, WorktreeResourceView } from '../../../shared/task-worktree-resources'
-import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../crux/connection-service'
+import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '@main/services/crux/connection-service'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
+import type { WorktreeResourceRequest, WorktreeResourceView } from '@shared/task-worktree-resources'
 import { eligibleAt, projectRetention } from './worktree-policy'
 import { inspectResources, reclaimResources, retentionBlocker } from './worktree-resources'
 

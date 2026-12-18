@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { isActiveRun, type ConversationThreadProjection } from './threadProjectionModel'
 import { notifyThreadEvent } from './threadNotifications'
+import { isActiveRun, type ConversationThreadProjection } from './threadProjectionModel'
 
 interface ObservedThreadState {
   readonly threadId: string

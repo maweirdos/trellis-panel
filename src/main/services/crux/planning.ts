@@ -1,2 +1,2 @@
 import './store'
-export * from '../../../shared/crux-domain/planning'
+export * from '@shared/crux-domain/planning'

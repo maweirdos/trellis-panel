@@ -1,5 +1,5 @@
-import { GUIDE_ANCHOR_ID_SET } from '../anchors'
-import { reconcileModuleProgress } from '../storage'
+import { GUIDE_ANCHOR_ID_SET } from '@/my/guides/anchors'
+import { reconcileModuleProgress } from '@/my/guides/storage'
 import type {
   GuideAvailability,
   GuideContext,
@@ -10,7 +10,7 @@ import type {
   GuideRankTier,
   GuideSceneId,
   GuideXpSummary
-} from '../types'
+} from '@/my/guides/types'
 import { chatGuide } from './chat'
 import { integrationsGuide } from './integrations'
 import { knowledgeGuide } from './knowledge'

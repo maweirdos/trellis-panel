@@ -1,10 +1,10 @@
+import { api, hasIpc } from '@/api'
+import { projectRootKey } from '@/my/navigation'
+import { ByteBoundedLruCache, registerBoundedMap, registerHiddenCacheCleaner } from '@/utils/memory-hygiene'
 import { BoundedMap } from '@shared/collections/bounded-map'
 import type { GitCommitDiffResult, GitCommitResult, GitHistoryResult } from '@shared/git-readonly'
 import type { GitWorkspaceDiffResult, GitWorkspaceSnapshot, GitWorkspaceStatusResult } from '@shared/git-workspace'
 import type { TaskExecutionRepoInspection } from '@shared/task-execution-session'
-import { api, hasIpc } from '../../api'
-import { ByteBoundedLruCache, registerBoundedMap, registerHiddenCacheCleaner } from '../../utils/memory-hygiene'
-import { projectRootKey } from '../navigation'
 
 export type CachedHistoryPage = Extract<GitHistoryResult, { ok: true }>
 export type CachedCommitDetail = Extract<GitCommitResult, { ok: true }>

@@ -1,9 +1,16 @@
-import type { CruxCodeResourceApi, CruxResourceReply } from '../../../src/shared/crux-code-resources'
-import { cruxResourceCommandSchema, cruxResourceListSchema, cruxResourcePendingSchema, cruxResourceRecoverySchema, cruxResourceTaskSchema } from '../../../src/shared/crux-code-resources'
-import { teamCodeResourceListSchema, teamCodeResourceReceiptSchema, teamTaskCodeResourceDtoSchema, type TeamCodeResourceCommand, type TeamCodeResourceCommandReply, type TeamCodeResourceReceipt } from '../../../src/shared/team-code-resources'
-import type { CruxWorkspaceContext } from '../../../src/shared/crux-remote'
-import type { TeamSession } from './contracts'
+import {
+  type CruxCodeResourceApi,
+  type CruxResourceReply,
+  cruxResourceCommandSchema,
+  cruxResourceListSchema,
+  cruxResourcePendingSchema,
+  cruxResourceRecoverySchema,
+  cruxResourceTaskSchema,
+} from '@shared/crux-code-resources'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import { teamCodeResourceListSchema, teamCodeResourceReceiptSchema, teamTaskCodeResourceDtoSchema, type TeamCodeResourceCommand, type TeamCodeResourceCommandReply, type TeamCodeResourceReceipt } from '@shared/team-code-resources'
 import { ApiError, isClientSession, pendingCommands, prepareCommand, reconcileCommand, request, sendCommand, type PendingCommand, type PreparedCommand } from './client'
+import type { TeamSession } from './contracts'
 
 type Options = { projectId: string; session: TeamSession; context(): CruxWorkspaceContext; isCurrent(): boolean }
 const retained = new Map<string, PreparedCommand<TeamCodeResourceReceipt>>()

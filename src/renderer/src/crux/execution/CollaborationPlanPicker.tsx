@@ -1,13 +1,13 @@
-import { useMemo, useState, type JSX } from 'react'
 import { RefreshCw } from 'lucide-react'
+import { useMemo, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Field, Select } from '@/crux/ui'
+import { useCollaborationRuns } from '@/model-collaboration/useCollaborationRuns'
+import { matchesRun, useWorkbenchScope } from '@/model-collaboration/workbench-scope'
+import { projectChoices, projectRootKey } from '@/my/navigation'
+import { Button, Modal } from '@/my/ui'
+import { useApp } from '@/store'
 import type { CollaborationRun, CollaborationTeamRef } from '@shared/model-collaboration'
-import { api } from '../../api'
-import { useCollaborationRuns } from '../../model-collaboration/useCollaborationRuns'
-import { matchesRun, useWorkbenchScope } from '../../model-collaboration/workbench-scope'
-import { projectChoices, projectRootKey } from '../../my/navigation'
-import { Button, Modal } from '../../my/ui'
-import { useApp } from '../../store'
-import { Field, Select } from '../ui'
 
 interface Props {
   team: CollaborationTeamRef

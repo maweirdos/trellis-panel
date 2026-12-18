@@ -1,6 +1,5 @@
-import { KnowledgeMcpBridge } from './server'
-import type { KnowledgeMcpIdentity, KnowledgeMcpObservation } from './server'
-import { withKnowledgeOwner } from '../knowledge-access/workspace-host'
+import { withKnowledgeOwner } from '@main/services/knowledge-access/workspace-host'
+import { KnowledgeMcpBridge, type KnowledgeMcpIdentity, type KnowledgeMcpObservation } from './server'
 
 const KNOWLEDGE_MCP_BRIDGE_KEY = Symbol.for('crux.knowledgeMcpBridge')
 interface SharedKnowledgeMcpState { bridge?: KnowledgeMcpBridge }
@@ -15,7 +14,7 @@ export const knowledgeMcpBridge = {
   async connect(identity: KnowledgeMcpIdentity, observe: (observation: KnowledgeMcpObservation) => void) {
     const state = getBridgeState()
     if (!state.bridge) {
-      const { knowledgeAccess } = await import('../knowledge-access/service')
+      const { knowledgeAccess } = await import('@main/services/knowledge-access/service')
       state.bridge ??= new KnowledgeMcpBridge({
         capture: owner => withKnowledgeOwner(owner, () => knowledgeAccess.capture(owner)),
         search: (owner, scope, input, signal) => withKnowledgeOwner(owner, () => knowledgeAccess.search(owner, scope, input, signal)),

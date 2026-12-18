@@ -1,9 +1,9 @@
-import { installationRoot, profileDirectory, projectRuntimePath } from '../../platform/storage-paths'
-import { readBounded, writeAtomic, writeExclusiveAtomic } from '../../platform/files'
-import { spawnSync } from 'child_process'
-import { randomUUID } from 'crypto'
-import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'fs'
-import { join, resolve } from 'path'
+import { spawnSync } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { lstatSync, mkdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { readBounded, writeAtomic, writeExclusiveAtomic } from '@main/platform/files'
+import { installationRoot, profileDirectory, projectRuntimePath } from '@main/platform/storage-paths'
 
 /**
  * installationId 由桌面独占创建，工程钩子只读同一身份文件。

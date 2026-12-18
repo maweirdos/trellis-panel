@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { ipcEvent, ipcInvoke } from '../shared/contracts/window-channels'
-import type { TrayMenuApi } from '../shared/tray-menu'
+import { ipcEvent, ipcInvoke } from '@shared/contracts/window-channels'
+import type { TrayMenuApi } from '@shared/tray-menu'
 import { subscribe } from './subscribe'
 
 const trayBridge: TrayMenuApi = {

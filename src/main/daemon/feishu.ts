@@ -1,13 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { WorkspaceGrant } from '../../shared/daemon'
-import type { FeishuActions, FeishuAttempt, FeishuConnection, FeishuInput, FeishuOutput } from '../../shared/feishu-integration'
-import { DaemonError } from '../platform/errors'
-import { FeishuStateOwner, type FeishuState, type StoredFeishuConnection } from './feishu-state'
-import type { FeishuMessage, createFeishuVendor } from '../services/integrations/feishu-workspace/vendor'
-import { hasFeishuDocReadScope } from '../services/integrations/feishu-workspace/vendor-auth'
-import { IntegrationError } from '../services/integrations/types'
-import { feishuMemberCodeSchema } from '../../shared/feishu-member'
+import { DaemonError } from '@main/platform/errors'
+import type { FeishuMessage, createFeishuVendor } from '@main/services/integrations/feishu-workspace/vendor'
+import { hasFeishuDocReadScope } from '@main/services/integrations/feishu-workspace/vendor-auth'
+import { IntegrationError } from '@main/services/integrations/types'
+import type { WorkspaceGrant } from '@shared/daemon'
+import type { FeishuActions, FeishuAttempt, FeishuConnection, FeishuInput, FeishuOutput } from '@shared/feishu-integration'
+import { feishuMemberCodeSchema } from '@shared/feishu-member'
 import type { ChannelGatewayPort, FlushedGroupBurst } from './bot-domain/channel-gateway'
+import { FeishuStateOwner, type FeishuState, type StoredFeishuConnection } from './feishu-state'
 
 type Vendor = ReturnType<typeof createFeishuVendor>
 type FeishuMessageIdentity = { tenantKey: string; appId: string; senderOpenId: string }

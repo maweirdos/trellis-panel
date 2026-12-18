@@ -1,10 +1,10 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
-import { Background, Handle, Position, ReactFlow, type Connection, type Edge, type Node, type NodeChange, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
-import { Maximize, Minus, Plus } from 'lucide-react'
-import { WHITEBOARD_COORDINATE_LIMIT, WHITEBOARD_MAX_EDGES, WHITEBOARD_MAX_NODES, WHITEBOARD_MAX_TEXT, whiteboardDocumentSchema, type WhiteboardDocument } from '../../../shared/creation-whiteboard'
-import { Select } from '../components/Select'
 import '@xyflow/react/dist/style.css'
 import './whiteboard-editor.css'
+import { Background, Handle, Position, ReactFlow, type Connection, type Edge, type Node, type NodeChange, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
+import { Maximize, Minus, Plus } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { Select } from '@/components/Select'
+import { WHITEBOARD_COORDINATE_LIMIT, WHITEBOARD_MAX_EDGES, WHITEBOARD_MAX_NODES, WHITEBOARD_MAX_TEXT, whiteboardDocumentSchema, type WhiteboardDocument } from '@shared/creation-whiteboard'
 
 type TextNode = Node<{ text: string; readonly: boolean }, 'text'>
 

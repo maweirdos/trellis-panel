@@ -1,19 +1,19 @@
-import { CutoverTransport } from '../workflow-cutover/transport'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { taskInputCanonical } from '../../../shared/team-canonical'
-import { cancelledClaimSchema, teamExecutionCommandSchema, teamExecutionCommandReplySchema, teamExecutionRecordSchema, teamExecutionReceiptSchema,
-  teamExecutionViewSchema, teamTaskIdentity, type TeamTaskRef, type TeamExecutionCommand, type TeamExecutionReceipt } from '../../../shared/team-task-execution'
-import { ExecutionInputTransport } from './execution-input-transport'
-import type { ExecutionInputCommand } from '../../../shared/team-execution-input'
-import { DesktopTeamError } from './types'
-import { executionArtifactRefSchema, executionArtifactViewSchema, type ExecutionArtifactRef } from '../../../shared/team-execution-artifacts'
+import { CutoverTransport } from '@main/services/workflow-cutover/transport'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { executionArtifactRefSchema, executionArtifactViewSchema, type ExecutionArtifactRef } from '@shared/team-execution-artifacts'
+import type { ExecutionInputCommand } from '@shared/team-execution-input'
+import { teamCommandReplySchema } from '@shared/team-platform'
 import {
   teamRuleDeliveryHistoryReadSchema, teamRuleDeliveryReceiptSchema, teamRuleDeliveryReviewCommandSchema,
   teamRuleDeliverySyncCommandSchema, type TeamRuleDeliveryReceipt,
   type TeamRuleDeliveryReviewCommand, type TeamRuleDeliverySyncCommand,
-} from '../../../shared/team-rule-delivery-history'
-import { teamCommandReplySchema } from '../../../shared/team-platform'
+} from '@shared/team-rule-delivery-history'
+import { cancelledClaimSchema, teamExecutionCommandSchema, teamExecutionCommandReplySchema, teamExecutionRecordSchema, teamExecutionReceiptSchema,
+  teamExecutionViewSchema, teamTaskIdentity, type TeamTaskRef, type TeamExecutionCommand, type TeamExecutionReceipt } from '@shared/team-task-execution'
+import { ExecutionInputTransport } from './execution-input-transport'
+import { DesktopTeamError } from './types'
 
 type Request = <S extends z.ZodType>(path: string, schema: S, body?: unknown) => Promise<z.output<S>>
 export type TeamRuleDeliveryReply = { status: 'committed' | 'duplicate'; commandId: string; result: TeamRuleDeliveryReceipt }

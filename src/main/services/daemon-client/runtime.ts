@@ -1,30 +1,30 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
 import { z } from 'zod'
-import type { RuntimeBody, RuntimeBodyMethod } from '../../../shared/daemon-runtime'
-import type { ConversationThreadEventCursor, ConversationThreadEventPage } from '../../../shared/conversation/command-runtime'
-import { CONVERSATION_READ_PAGE_LIMIT } from '../../../shared/conversation/desktop'
-import { CONVERSATION_METHOD_SET } from '../../../shared/daemon/method-manifest'
-import { RUNTIME_BULK, runtimeWireSchema, type RuntimeBlob, type RuntimeWire, runtimeCursorSchema, type RuntimeCursor } from '../../../shared/daemon/wire'
-import type { DaemonStatus, WorkspaceGrant } from '../../../shared/daemon'
-import { daemonClientContext } from './manager'
-import { DaemonError } from '../../platform/errors'
-import { requireCurrentDaemonBuild } from '../../daemon/build-identity'
-import { readLease } from '../../daemon/lease'
+import { requireCurrentDaemonBuild } from '@main/daemon/build-identity'
+import { readLease } from '@main/daemon/lease'
+import { DaemonError } from '@main/platform/errors'
+import { canonicalDirectory } from '@main/services/acp/metadata'
+import { broadcastHostEvent as broadcastToWindows } from '@main/services/host-event-sink'
+import type { ConversationThreadEventCursor, ConversationThreadEventPage } from '@shared/conversation/command-runtime'
+import { CONVERSATION_READ_PAGE_LIMIT } from '@shared/conversation/desktop'
+import type { DaemonStatus, WorkspaceGrant } from '@shared/daemon'
+import type { RuntimeBody, RuntimeBodyMethod } from '@shared/daemon-runtime'
+import { CONVERSATION_METHOD_SET } from '@shared/daemon/method-manifest'
+import { MUTATING_DAEMON_METHODS, type DaemonMethod, type DaemonPayload } from '@shared/daemon/protocol'
+import { isBoundedNativeTaskControl } from '@shared/daemon/task-control-guard'
+import { RUNTIME_BULK, runtimeWireSchema, type RuntimeBlob, type RuntimeWire, runtimeCursorSchema, type RuntimeCursor } from '@shared/daemon/wire'
+import { DINGTALK_DAEMON } from '@shared/dingtalk-integration'
+import { GITLAB_DAEMON } from '@shared/gitlab-integration'
+import { LEGACY_INTEGRATION_MUTATIONS, legacyIntegrationRequestSchema } from '@shared/integration-native'
+import { ipcEvent } from '@shared/ipc-channels'
+import { JIRA_DAEMON } from '@shared/jira-integration'
+import type { NativeWorkflowCutoverRequest } from '@shared/native-workflow-cutover'
+import { PROVIDER_READ_LIMITS, providerReadControlSchema, providerReadTimeout, type ProviderReadControl, type ProviderReadMethod } from '@shared/provider-cancellation'
+import { isBoundedWorkcopyCleanup } from '@shared/workcopy-use'
 import { DaemonClient } from './client'
+import { daemonClientContext } from './manager'
 import { DAEMON_OBSERVATION, daemonConnectionPool, nativeGuiDaemonConnectionPool, disposeDaemonPools, observePooledWorkspace } from './pool'
-import { broadcastHostEvent as broadcastToWindows } from '../host-event-sink'
-import { ipcEvent } from '../../../shared/ipc-channels'
-import { canonicalDirectory } from '../acp/metadata'
-import { MUTATING_DAEMON_METHODS, type DaemonMethod, type DaemonPayload } from '../../../shared/daemon/protocol'
-import { LEGACY_INTEGRATION_MUTATIONS, legacyIntegrationRequestSchema } from '../../../shared/integration-native'
-import { PROVIDER_READ_LIMITS, providerReadControlSchema, providerReadTimeout, type ProviderReadControl, type ProviderReadMethod } from '../../../shared/provider-cancellation'
-import { JIRA_DAEMON } from '../../../shared/jira-integration'
-import { GITLAB_DAEMON } from '../../../shared/gitlab-integration'
-import { DINGTALK_DAEMON } from '../../../shared/dingtalk-integration'
-import { isBoundedWorkcopyCleanup } from '../../../shared/workcopy-use'
-import { isBoundedNativeTaskControl } from '../../../shared/daemon/task-control-guard'
-import type { NativeWorkflowCutoverRequest } from '../../../shared/native-workflow-cutover'
 
 /** Cleanup actions only. Status/workspace lookup are reserved server preflight
  * methods, not feature operations that can bypass GUI admission closure. Literal
@@ -260,20 +260,20 @@ export async function nativeDomainCall<T>(root: string, method: DaemonMethod, bo
   try {
     if (admissionClosed && !cleanup) throw new DaemonError('E_UNAVAILABLE', '桌面正在退出，尚未接纳新操作。')
     if (method === 'runtime.workflowCutover') {
-      const { nativeWorkflowCutoverRequestSchema } = await import('../../../shared/native-workflow-cutover')
+      const { nativeWorkflowCutoverRequestSchema } = await import('@shared/native-workflow-cutover')
       const cutover = nativeWorkflowCutoverRequestSchema.parse(body)
       body = cutover
       if (cutover.operation === 'preview' || cutover.operation === 'propose') {
-        const { withDesktopTeamService } = await import('../team-desktop')
+        const { withDesktopTeamService } = await import('@main/services/team-desktop')
         await withDesktopTeamService(service => service.authorizeTaskProgress(cutover.pin.connectionId))
       }
     }
     if (method === 'runtime.taskPreparation') {
-      const { nativeTaskPreparationRequestSchema } = await import('../../../shared/native-task-preparation')
+      const { nativeTaskPreparationRequestSchema } = await import('@shared/native-task-preparation')
       const preparation = nativeTaskPreparationRequestSchema.parse(body)
       body = preparation
       if (preparation.operation === 'prepare') {
-        const { withDesktopTeamService } = await import('../team-desktop')
+        const { withDesktopTeamService } = await import('@main/services/team-desktop')
         await withDesktopTeamService(service => service.authorizeTaskProgress(preparation.pin.connectionId))
       }
     }

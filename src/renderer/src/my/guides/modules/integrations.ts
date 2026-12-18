@@ -1,6 +1,6 @@
 import { LayoutGrid } from 'lucide-react'
-import { GUIDE_ANCHORS } from '../anchors'
-import type { GuideModuleManifest } from '../types'
+import { GUIDE_ANCHORS } from '@/my/guides/anchors'
+import type { GuideModuleManifest } from '@/my/guides/types'
 
 export const integrationsGuide: GuideModuleManifest = {
   id: 'integrations',

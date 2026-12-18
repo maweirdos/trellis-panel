@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { dialog, type BrowserWindow } from 'electron'
-import type { JenkinsBinding, JenkinsDeliveryResult } from '../../../shared/jenkins-delivery'
-import type { CodeDeliveryRecord } from '../../../shared/task-code-delivery'
-import type { TaskExecutionSession } from '../../../shared/task-execution-session'
+import { DaemonError } from '@main/platform/errors'
+import { jenkinsDelivery } from '@main/services/daemon-client/jenkins-delivery'
+import type { JenkinsBinding, JenkinsDeliveryResult } from '@shared/jenkins-delivery'
+import type { CodeDeliveryRecord } from '@shared/task-code-delivery'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
 import {
   currentPush, pendingPlatformRecords, sameBinding,
   type TaskReleaseRecord, type TaskReleaseRequest, type TaskReleaseResult,
-} from '../../../shared/task-release'
-import { DaemonError } from '../../platform/errors'
-import { jenkinsDelivery } from '../daemon-client/jenkins-delivery'
+} from '@shared/task-release'
 import { recheckJiraTargets } from './jira-targets'
 
 interface JenkinsRelease {

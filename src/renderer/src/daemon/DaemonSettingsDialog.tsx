@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
-import type { DaemonApi } from '../../../shared/daemon'
-import { api } from '../api'
-import { Button, Modal } from '../my/ui'
+import { api } from '@/api'
+import { Button, Modal } from '@/my/ui'
+import { InteractionScope } from '@/utils/interaction-scope'
+import type { DaemonApi } from '@shared/daemon'
 import { DaemonSettings } from './DaemonSettings'
-import { InteractionScope } from '../utils/interaction-scope'
 
 /** Reuses the settings controls without changing the selected conversation/page. */
 export function DaemonSettingsDialog(): JSX.Element {

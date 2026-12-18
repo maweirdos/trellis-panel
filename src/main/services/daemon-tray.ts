@@ -1,6 +1,6 @@
 import { dialog, type BrowserWindow, type MenuItemConstructorOptions, type MessageBoxOptions, type MessageBoxReturnValue } from 'electron'
-import type { DaemonFailure, DaemonStatus } from '../../shared/daemon'
-import type { TrayService } from '../../shared/tray-menu'
+import type { DaemonFailure, DaemonStatus } from '@shared/daemon'
+import type { TrayService } from '@shared/tray-menu'
 import { daemonIsAbsent, daemonManager } from './daemon-client/manager'
 
 type Action = 'start' | 'stop' | 'restart'

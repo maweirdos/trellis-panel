@@ -1,5 +1,5 @@
-import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
 import { clsx } from 'clsx'
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
 import { CRUX_GRID_QUADRANTS, CRUX_LOGO_CORE_PIXELS, CRUX_LOGO_ZONES } from './brand-geometry'
 import {
   MOTION_EXIT_MS,

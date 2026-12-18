@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { workcopyLeaseSchema, type WorkcopyOwner } from '../../../shared/workcopy-use'
-import { processOwnerSchema } from '../../../shared/daemon/identity'
-import { readBounded, writeAtomic } from '../../platform/files'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { processOwnerSchema } from '@shared/daemon/identity'
+import { workcopyLeaseSchema, type WorkcopyOwner } from '@shared/workcopy-use'
 
 export const retainedWorkcopyUseSchema = z.object({
   version: z.literal(1), root: z.string().min(1).max(4096), lease: workcopyLeaseSchema,

@@ -1,10 +1,10 @@
 import { lstatSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { ApplicationConfig } from '../../../../shared/app-runtime'
-import { tokenizeSimpleShell } from '../../../../shared/conversation/command-summary'
-import type { WorkcopyIdentity } from '../../../../shared/workcopy-use'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { AppRuntimeError, type RuntimeEntry, type StoredApplication } from '../types'
+import { AppRuntimeError, type RuntimeEntry, type StoredApplication } from '@main/services/app-runtime/types'
+import type { ApplicationConfig } from '@shared/app-runtime'
+import { tokenizeSimpleShell } from '@shared/conversation/command-summary'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import type { WorkcopyIdentity } from '@shared/workcopy-use'
 import { canonicalDirectory } from './persistence'
 
 export type MemberRoots = { root: string; originalRoot: string; projectRoot: string; copy: WorkcopyIdentity }

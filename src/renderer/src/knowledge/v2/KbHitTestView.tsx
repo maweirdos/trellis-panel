@@ -1,4 +1,3 @@
-import { useCallback, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   Crosshair,
   ExternalLink,
@@ -7,6 +6,11 @@ import {
   Sparkles,
   X
 } from 'lucide-react'
+import { useCallback, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { api } from '@/api'
+import { Select } from '@/components/Select'
+import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
+import { Button, EmptyState, Segmented, SignalMeter } from '@/my/ui'
 import {
   kbEvidenceLevelLabel,
   kbFormatLabel,
@@ -17,10 +21,6 @@ import {
   type KbSearchHit,
   type KbSearchResponse
 } from '@shared/kb-v2'
-import { api } from '../../api'
-import { GUIDE_ANCHORS, guideAnchorProps } from '../../my/guides/anchors'
-import { Button, EmptyState, Segmented, SignalMeter } from '../../my/ui'
-import { Select } from '../../components/Select'
 import {
   formatDocIcon,
   renderHighlightedSnippet,

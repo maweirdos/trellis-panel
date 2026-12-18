@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { resolve } from 'node:path'
-import type { PrivateNativeOwner } from '../../../shared/private-conversations'
+import type { PrivateNativeOwner } from '@shared/private-conversations'
 
 export type PrivateAcpRecordOwner = {
   projectRoot: string

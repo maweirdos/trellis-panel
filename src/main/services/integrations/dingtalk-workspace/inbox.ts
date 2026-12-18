@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { dingExecutionSchema, dingInboxSchema, type DingAssistant, type DingInbox } from '../../../../shared/dingtalk-integration'
-import type { IntegrationWorkPort } from '../work-ports'
-import { IntegrationError } from '../types'
-import { dingMessageSchema, digest, type StoredInbox, type DingMessage } from './repository'
-import { createDingTalkTasks } from './tasks'
-import { DingTalkRemoteError, type DingTalkRest } from './rest'
+import { IntegrationError } from '@main/services/integrations/types'
+import type { IntegrationWorkPort } from '@main/services/integrations/work-ports'
+import { dingExecutionSchema, dingInboxSchema, type DingAssistant, type DingInbox } from '@shared/dingtalk-integration'
 import type { DingTalkPorts } from './ports'
+import { dingMessageSchema, digest, type StoredInbox, type DingMessage } from './repository'
+import { DingTalkRemoteError, type DingTalkRest } from './rest'
+import { createDingTalkTasks } from './tasks'
 
 type Command = { kind: 'create'; text: string; run: boolean } | { kind: 'query' | 'cancel' | 'execution'; receipt: string } | { kind: 'update'; receipt: string; priority: 'P0' | 'P1' | 'P2' | 'P3'; title: string }
 function command(text: string): Command {

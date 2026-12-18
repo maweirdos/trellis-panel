@@ -1,5 +1,5 @@
-import type { ButtonHTMLAttributes, JSX, ReactNode } from 'react'
 import { clsx } from 'clsx'
+import type { ButtonHTMLAttributes, JSX, ReactNode } from 'react'
 
 /** Shared chrome for transparent desktop utilities; only the header is draggable. */
 export function FloatingFrame({ children, strip = false }: { children: ReactNode; strip?: boolean }): JSX.Element {

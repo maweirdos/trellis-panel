@@ -1,11 +1,11 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { TextDecoder } from 'node:util'
 import { z } from 'zod'
-import { DAEMON_LIMITS } from '../../shared/daemon/core'
-import { processOwnerSchema, type ProcessOwner } from '../../shared/daemon/identity'
+import { DaemonError } from '@main/platform/errors'
+import { nativeResource, powershellPath } from '@main/platform/windows-native'
+import { DAEMON_LIMITS } from '@shared/daemon/core'
+import { processOwnerSchema, type ProcessOwner } from '@shared/daemon/identity'
 import { cachedPipeExecutable } from './native'
-import { nativeResource, powershellPath } from '../platform/windows-native'
-import { DaemonError } from '../platform/errors'
 
 export interface NativePeer {
   id: number

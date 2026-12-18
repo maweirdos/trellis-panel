@@ -1,12 +1,12 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { startHttpApi, stopHttpApi, httpApiStatus } from '../services/httpapi'
-import { accessServer } from '../services/access/server'
-import { getAccessToken, rotateAccessToken } from '../services/access/token'
-import { getSettings } from '../services/store'
-import { writeNativeSettings } from '../services/daemon-client/native-state'
-import { getSnapshot } from '../state'
-import { handle } from './registry'
+import { accessServer } from '@main/services/access/server'
+import { getAccessToken, rotateAccessToken } from '@main/services/access/token'
+import { writeNativeSettings } from '@main/services/daemon-client/native-state'
+import { startHttpApi, stopHttpApi, httpApiStatus } from '@main/services/httpapi'
+import { getSettings } from '@main/services/store'
+import { getSnapshot } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
 import { registerEditorBridgeIpc } from './editor-bridge'
+import { handle } from './registry'
 
 export function registerHttpApiIpc(): void {
   registerEditorBridgeIpc()

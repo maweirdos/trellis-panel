@@ -1,13 +1,11 @@
 /**
  * crux 模块内共享 UI 基件：沿用 my 设计令牌与组件，补充域内徽章/抽屉。
  */
-import { cloneElement, isValidElement, useId, type ReactNode } from 'react'
 import { Info, X } from 'lucide-react'
-import { Button, Modal, Tooltip } from '../my/ui'
-import { PriorityIcon as MyPriorityIcon, StateGroupIcon } from '../my/icons'
-import { Select, type SelectOption } from '../components/Select'
-import { FlowIcon } from '@workspace/collaboration/icons'
-import type { FlowIconName } from '@workspace/collaboration/icons'
+import { cloneElement, isValidElement, useId, type ReactNode } from 'react'
+import { Select, type SelectOption } from '@/components/Select'
+import { PriorityIcon as MyPriorityIcon, StateGroupIcon } from '@/my/icons'
+import { Modal, Tooltip } from '@/my/ui'
 import type {
   CruxMember,
   CruxPriority,
@@ -15,6 +13,7 @@ import type {
   CruxTaskLabel,
   CruxTaskStatus
 } from '@shared/crux'
+import { FlowIcon } from '@workspace/collaboration/icons'
 import { PRIORITY_ICON_CLASS, PRIORITY_LABEL, statusDisplayName } from './store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from './task-workspace-adapter'
 

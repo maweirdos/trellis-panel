@@ -1,5 +1,5 @@
 import { StringDecoder } from 'node:string_decoder'
-import { APP_RUNTIME_LIMITS } from '../../../../shared/app-runtime'
+import { APP_RUNTIME_LIMITS } from '@shared/app-runtime'
 
 export function boundedTail(value: string, cap = APP_RUNTIME_LIMITS.outputBytes): { value: string; truncated: boolean } {
   const bytes = Buffer.from(value)

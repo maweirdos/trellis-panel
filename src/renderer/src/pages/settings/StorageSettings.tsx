@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
 import { FolderOpen, RefreshCw } from 'lucide-react'
-import { api, hasIpc } from '../../api'
-import { confirmDialog } from '../../components/Dialogs'
-import { Button, Checkbox } from '../../my/ui'
-import { ConversationArchiveManager } from '../../conversation-workbench/ConversationArchiveManager'
-import { useInteractionSignal } from '../../utils/interaction-scope'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, hasIpc } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { ConversationArchiveManager } from '@/conversation-workbench/ConversationArchiveManager'
+import { Button, Checkbox } from '@/my/ui'
+import { useInteractionSignal } from '@/utils/interaction-scope'
+import type { StorageCacheId, StorageCleanItem, StorageScanResult } from '@shared/storage'
 import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 import { TrellisMigrationSettings } from './TrellisMigrationSettings'
-import type { StorageCacheId, StorageCleanItem, StorageScanResult } from '../../../../shared/storage'
 
 const CACHE_CONTENT: Record<StorageCacheId, { label: string; hint: string }> = {
   'electron-session': { label: '界面缓存', hint: '应用界面加载时产生的缓存，清理后会按需重新获取。' },

@@ -1,12 +1,12 @@
 import { execFile } from 'node:child_process'
 import { createRequire } from 'node:module'
-import { isAbsolute } from 'node:path'
 import { tmpdir } from 'node:os'
+import { isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { acpProcessEnv, acpSpawnEnv, resolveAcpLaunchOptions } from '../../../../shared/acp-launch-options'
-import { resolveAcpRuntimeLaunch } from '../../acp/setup'
-import { getSettings } from '../../store'
-import { integrationFetch } from '../transport'
+import { resolveAcpRuntimeLaunch } from '@main/services/acp/setup'
+import { integrationFetch } from '@main/services/integrations/transport'
+import { getSettings } from '@main/services/store'
+import { acpProcessEnv, acpSpawnEnv, resolveAcpLaunchOptions } from '@shared/acp-launch-options'
 
 const stringMap = z.record(z.string(), z.string()).nullish()
 const provider = z.object({

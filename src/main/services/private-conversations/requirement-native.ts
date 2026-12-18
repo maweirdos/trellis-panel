@@ -1,10 +1,10 @@
-import type { RequirementOperation } from '../../../shared/conversation-requirements'
-import type { TimelineEvent } from '../../../shared/types'
-import { replayConversationTextEvents } from '../../../shared/acp-text-blocks'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
+import { replayConversationTextEvents } from '@shared/acp-text-blocks'
+import type { RequirementOperation } from '@shared/conversation-requirements'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import type { TimelineEvent } from '@shared/types'
+import { hash, pathKey } from './files'
 import type { RequirementNativeObservation } from './requirements'
 import { PrivateConversations, ConversationError } from './service'
-import { hash, pathKey } from './files'
 
 /** Observe the original native receipt and turn; an idle connection is not a result. */
 export async function observeRequirementNative(service: PrivateConversations, conversationId: string, operation: Pick<RequirementOperation, 'requestId' | 'sessionId' | 'turnId' | 'connectionGeneration'>, assertCurrent: () => void, readFinalText = false): Promise<RequirementNativeObservation & { finalText?: string }> {

@@ -1,6 +1,5 @@
 import * as Schema from "effect/Schema";
-import { IsoDateTime, ProviderThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
-import { ThreadId } from "./baseSchemas.ts";
+import { IsoDateTime, ProviderThreadId, TrimmedNonEmptyString, ThreadId } from "./baseSchemas.ts";
 import {
   getProviderAttachmentLimitError,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,

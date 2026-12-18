@@ -1,9 +1,9 @@
 import { lstatSync } from 'node:fs'
 import { dirname, isAbsolute, relative, resolve } from 'node:path'
-import type { OrchestrationV2FileChangeDetail } from '../../../../../shared/conversation/orchestrationV2'
-import { checkedDirectory } from '../../../private-conversations/files'
-import { workbenchPath } from '../../../project-workbench/files'
-import type { ConversationDriverWorkItem } from '../registry'
+import type { ConversationDriverWorkItem } from '@main/services/conversation/providers/registry'
+import { checkedDirectory } from '@main/services/private-conversations/files'
+import { workbenchPath } from '@main/services/project-workbench/files'
+import type { OrchestrationV2FileChangeDetail } from '@shared/conversation/orchestrationV2'
 
 type Changes = NonNullable<Extract<ConversationDriverWorkItem, { kind: 'tool' }>['fileChanges']>
 

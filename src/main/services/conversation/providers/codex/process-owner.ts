@@ -3,12 +3,12 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, realpathSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
-import type { WorkcopyObservation, WorkcopyOwner } from '../../../../../shared/workcopy-use'
-import { DaemonError } from '../../../../platform/errors'
-import { readBounded, writeAtomic } from '../../../../platform/files'
-import type { AcpProcessLaunch } from '../../../acp/v2'
-import { createAcpJobOwner, isAcpJobOwnerCleaned, recoverAcpJobOwner } from '../../../workcopy-use/acp-jobs'
-import type { WorkcopyUseRegistry } from '../../../workcopy-use/registry'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import type { AcpProcessLaunch } from '@main/services/acp/v2'
+import { createAcpJobOwner, isAcpJobOwnerCleaned, recoverAcpJobOwner } from '@main/services/workcopy-use/acp-jobs'
+import type { WorkcopyUseRegistry } from '@main/services/workcopy-use/registry'
+import type { WorkcopyObservation, WorkcopyOwner } from '@shared/workcopy-use'
 
 export interface CodexWorktreeWriter {
   readonly registry: WorkcopyUseRegistry

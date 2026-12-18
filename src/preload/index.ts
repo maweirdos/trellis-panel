@@ -1,9 +1,14 @@
-import '../shared/csp-validation'
+import '@shared/csp-validation'
 import { contextBridge, ipcRenderer, webFrame, webUtils } from 'electron'
-import { ipcEvent, ipcInvoke } from '../shared/ipc-channels'
-import type { PrewarmIntent, ResourceTierEvent } from '../shared/resource-tier'
-import { subscribe } from './subscribe'
-import type { DocumentWindowApi, DocumentOriginReturn } from '../shared/document-windows'
+import type { ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationRuntimeEvent } from '@shared/app-runtime'
+import type { ApplicationTaskRuntimeApi } from '@shared/app-task-runtime'
+import type { BootstrapApi } from '@shared/bootstrap'
+import type { CruxApi } from '@shared/crux'
+import type { CruxWorkApi } from '@shared/crux-work'
+import type { DaemonApi } from '@shared/daemon'
+import type { DesignWorkspaceApi, DesignWorkspacePushEvent } from '@shared/design-workspace'
+import { createDingTalkBridge } from '@shared/dingtalk-integration'
+import type { DocumentWindowApi, DocumentOriginReturn } from '@shared/document-windows'
 import type {
   DocumentChangedEvent,
   DocumentDiffOutcome,
@@ -12,7 +17,18 @@ import type {
   DocumentReadRequest,
   DocumentReadScope,
   DocumentWatchOutcome
-} from '../shared/documents'
+} from '@shared/documents'
+import { createExternalWorkBridge } from '@shared/external-work'
+import { createFeishuBridge } from '@shared/feishu-integration'
+import type { GitHistoryRequest, GitCommitRequest, GitCommitDiffRequest } from '@shared/git-readonly'
+import type { GitWorkspaceApi } from '@shared/git-workspace'
+import { createGitlabWorkspaceBridge } from '@shared/gitlab-integration'
+import type { IntegrationApi } from '@shared/integrations'
+import { ipcEvent, ipcInvoke } from '@shared/ipc-channels'
+import type { IpcFail } from '@shared/ipc-errors'
+import { createJiraWorkspaceBridge } from '@shared/jira-integration'
+import { KB_V2_EVENTS, KB_V2_IPC, type KbIndexProgressEvent, type KbV2Api } from '@shared/kb-v2'
+import type { KnowledgeApi } from '@shared/knowledge-access'
 import type {
   ObservationCursor,
   ObservationQueryRequest,
@@ -21,38 +37,17 @@ import type {
   ObservationStatusResult,
   ObservationSubscribeResult,
   ObservationSubscriptionEvent
-} from '../shared/observability/store'
-import type { IpcFail } from '../shared/ipc-errors'
-import type { IntegrationApi } from '../shared/integrations'
-import { createJiraWorkspaceBridge } from '../shared/jira-integration'
-import { createExternalWorkBridge } from '../shared/external-work'
-import { createGitlabWorkspaceBridge } from '../shared/gitlab-integration'
-import { createDingTalkBridge } from '../shared/dingtalk-integration'
-import { createFeishuBridge } from '../shared/feishu-integration'
-import type { DaemonApi } from '../shared/daemon'
-import type { BootstrapApi } from '../shared/bootstrap'
-import type { KnowledgeApi } from '../shared/knowledge-access'
-import { KB_V2_EVENTS, KB_V2_IPC, type KbIndexProgressEvent, type KbV2Api } from '../shared/kb-v2'
-import type { DesktopApi } from '../shared/types'
-import type { ProjectSnapshotDelta, ProjectSnapshotSync } from '../shared/project-snapshot'
-import type { TaskConversationsApi } from '../shared/task-conversations'
-import type { ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationRuntimeEvent } from '../shared/app-runtime'
-import type { ApplicationTaskRuntimeApi } from '../shared/app-task-runtime'
-import type { TaskRuntimeGroupApi } from '../shared/task-runtime-group'
-import type { TaskRemoteRuntimeApi } from '../shared/task-remote-runtime'
-import type { GitHistoryRequest, GitCommitRequest, GitCommitDiffRequest } from '../shared/git-readonly'
-import type { GitWorkspaceApi } from '../shared/git-workspace'
-import type { CruxApi } from '../shared/crux'
-import type { CruxWorkApi } from '../shared/crux-work'
-import type { ConversationApi } from '../shared/private-conversations'
-import type { DesignWorkspaceApi, DesignWorkspacePushEvent } from '../shared/design-workspace'
-import type { OpenArtifactApi, OpenArtifactPushEvent } from '../shared/open-artifact'
-import type { TaskExecutionApi, TaskExecutionEvent } from '../shared/task-execution-session'
-import { speech } from './speech'
-
-/** 订阅推送信封（subscriptionId 关联；backend/ipc/observability.ts 广播口径） */
-type ObservationSubscriptionPush = { subscriptionId: string; event: ObservationSubscriptionEvent }
+} from '@shared/observability/store'
+import type { OpenArtifactApi, OpenArtifactPushEvent } from '@shared/open-artifact'
+import type { ConversationApi } from '@shared/private-conversations'
+import type { ProjectSnapshotDelta, ProjectSnapshotSync } from '@shared/project-snapshot'
+import type { PrewarmIntent, ResourceTierEvent } from '@shared/resource-tier'
+import type { TaskConversationsApi } from '@shared/task-conversations'
+import type { TaskExecutionApi, TaskExecutionEvent } from '@shared/task-execution-session'
+import type { TaskRemoteRuntimeApi } from '@shared/task-remote-runtime'
+import type { TaskRuntimeGroupApi } from '@shared/task-runtime-group'
 import type {
+  DesktopApi,
   AiConfig,
   ChatMessage,
   ExtKind,
@@ -70,8 +65,13 @@ import type {
   ToastEvent,
   WeknoraConfig,
   MaterialUpdatedEvent,
-  ContextExpectEntry
-} from '../shared/types'
+  ContextExpectEntry,
+} from '@shared/types'
+import { speech } from './speech'
+import { subscribe } from './subscribe'
+
+/** 订阅推送信封（subscriptionId 关联；backend/ipc/observability.ts 广播口径） */
+type ObservationSubscriptionPush = { subscriptionId: string; event: ObservationSubscriptionEvent }
 
 const applicationApi: ApplicationRuntimeApi & ApplicationInstanceApi & ApplicationTaskRuntimeApi & TaskRuntimeGroupApi & TaskRemoteRuntimeApi = {
   appRuntimeTaskRemote: input => ipcRenderer.invoke(ipcInvoke.appRuntime.taskRemote, input),
@@ -146,13 +146,13 @@ const api = {
     customSourceTest: (input) => ipcRenderer.invoke(ipcInvoke.modelUsage.customSourceTest, input),
     rebuildCache: () => ipcRenderer.invoke(ipcInvoke.modelUsage.rebuildCache),
     pricingSync: () => ipcRenderer.invoke(ipcInvoke.modelUsage.pricingSync),
-  } satisfies import('../shared/model-usage').ModelUsageApi,
+  } satisfies import('@shared/model-usage').ModelUsageApi,
   modelCollaboration: {
     start: input => ipcRenderer.invoke(ipcInvoke.conversation.collaborationStart, input),
     list: input => ipcRenderer.invoke(ipcInvoke.conversation.collaborationList, input),
     control: input => ipcRenderer.invoke(ipcInvoke.conversation.collaborationControl, input),
     onChanged: listener => subscribe<void>(ipcEvent.collaborationChanged, listener),
-  } satisfies import('../shared/model-collaboration').ModelCollaborationApi,
+  } satisfies import('@shared/model-collaboration').ModelCollaborationApi,
   taskExecution: {
     list: (filter) => ipcRenderer.invoke(ipcInvoke.taskExecution.list, filter),
     get: (sessionId) => ipcRenderer.invoke(ipcInvoke.taskExecution.get, sessionId),
@@ -290,7 +290,7 @@ const api = {
     pending: input => ipcRenderer.invoke(ipcInvoke.cruxMaterials.pending, input),
     reconcile: input => ipcRenderer.invoke(ipcInvoke.cruxMaterials.reconcile, input),
     retry: input => ipcRenderer.invoke(ipcInvoke.cruxMaterials.retry, input)
-  } satisfies import('../shared/crux-task-materials').CruxTaskMaterialsApi,
+  } satisfies import('@shared/crux-task-materials').CruxTaskMaterialsApi,
   cruxResources: {
     list: (input) => ipcRenderer.invoke(ipcInvoke.cruxResources.list, input),
     task: (input) => ipcRenderer.invoke(ipcInvoke.cruxResources.task, input),
@@ -298,15 +298,15 @@ const api = {
     pending: (input) => ipcRenderer.invoke(ipcInvoke.cruxResources.pending, input),
     reconcile: (input) => ipcRenderer.invoke(ipcInvoke.cruxResources.reconcile, input),
     retry: (input) => ipcRenderer.invoke(ipcInvoke.cruxResources.retry, input)
-  } satisfies import('../shared/crux-code-resources').CruxCodeResourceApi,
+  } satisfies import('@shared/crux-code-resources').CruxCodeResourceApi,
   storage: {
     scan: () => ipcRenderer.invoke(ipcInvoke.storage.scan),
-    clean: (input: import('../shared/storage').StorageCleanInput) => ipcRenderer.invoke(ipcInvoke.storage.clean, input),
+    clean: (input: import('@shared/storage').StorageCleanInput) => ipcRenderer.invoke(ipcInvoke.storage.clean, input),
     openDataDirectory: () => ipcRenderer.invoke(ipcInvoke.storage.openDataDirectory)
   },
   onboarding: {
     status: () => ipcRenderer.invoke(ipcInvoke.onboarding.status),
-    complete: (outcome: import('../shared/onboarding').OnboardingOutcome) => ipcRenderer.invoke(ipcInvoke.onboarding.complete, outcome)
+    complete: (outcome: import('@shared/onboarding').OnboardingOutcome) => ipcRenderer.invoke(ipcInvoke.onboarding.complete, outcome)
   },
   tray: {
     onRequest: listener => subscribe(ipcEvent.trayRequest, listener),
@@ -365,7 +365,7 @@ const api = {
     listDevices: () => ipcRenderer.invoke(ipcInvoke.mobileGateway.listDevices),
     revokeDevice: (deviceId) => ipcRenderer.invoke(ipcInvoke.mobileGateway.revokeDevice, deviceId),
     revokeAllDevices: () => ipcRenderer.invoke(ipcInvoke.mobileGateway.revokeAllDevices),
-    subscribe: (listener) => subscribe<import('../shared/mobile-gateway').MobileGatewayStatusEvent>(ipcEvent.mobileGatewayChanged, listener),
+    subscribe: (listener) => subscribe<import('@shared/mobile-gateway').MobileGatewayStatusEvent>(ipcEvent.mobileGatewayChanged, listener),
   } satisfies NonNullable<DesktopApi['mobileGateway']>,
   crux: {
     workspaceStatus: () => invokeCrux('workspaceStatus'),
@@ -373,7 +373,7 @@ const api = {
     discardWorkspaceCommand: (input) => invokeCrux('discardWorkspaceCommand', input),
     selectWorkspace: (input) => invokeCrux('selectWorkspace', input),
     retryWorkspaceCommand: (input) => invokeCrux('retryWorkspaceCommand', input),
-    onWorkspaceChanged: (callback) => subscribe<import('../shared/crux-remote').CruxWorkspaceContext>(ipcEvent.cruxWorkspaceChanged, callback),
+    onWorkspaceChanged: (callback) => subscribe<import('@shared/crux-remote').CruxWorkspaceContext>(ipcEvent.cruxWorkspaceChanged, callback),
     snapshot: () => invokeCrux('snapshot'),
     resetDemo: () => invokeCrux('resetDemo'),
     triageQueue: (spaceId) => invokeCrux('triageQueue', spaceId),
@@ -437,7 +437,7 @@ const api = {
     stopRun: (input) => ipcRenderer.invoke(ipcInvoke.cruxAutomation.stopRun, input),
     markSeen: (input) => ipcRenderer.invoke(ipcInvoke.cruxAutomation.markSeen, input),
     onEvent: (listener) => subscribe(ipcEvent.cruxAutomationChanged, listener)
-  } satisfies import('../shared/crux-automation-runtime').CruxAutomationDesktopApi,
+  } satisfies import('@shared/crux-automation-runtime').CruxAutomationDesktopApi,
   taskPlanning: {
     catalog: input => ipcRenderer.invoke(ipcInvoke.taskPlanning.catalog, input),
     read: input => ipcRenderer.invoke(ipcInvoke.taskPlanning.read, input),
@@ -449,7 +449,7 @@ const api = {
     stop: input => ipcRenderer.invoke(ipcInvoke.taskPlanning.stop, input),
     saveDraft: input => ipcRenderer.invoke(ipcInvoke.taskPlanning.saveDraft, input),
     recoverSave: input => ipcRenderer.invoke(ipcInvoke.taskPlanning.recoverSave, input)
-  } satisfies import('../shared/task-planning').TaskPlanningApi,
+  } satisfies import('@shared/task-planning').TaskPlanningApi,
   productTask: {
     read: input => ipcRenderer.invoke(ipcInvoke.productTask.read, input),
     prepare: input => ipcRenderer.invoke(ipcInvoke.productTask.prepare, input),
@@ -463,7 +463,7 @@ const api = {
     results: input => ipcRenderer.invoke(ipcInvoke.productTask.results, input),
     artifact: input => ipcRenderer.invoke(ipcInvoke.productTask.artifact, input),
     finish: input => ipcRenderer.invoke(ipcInvoke.productTask.finish, input)
-  } satisfies import('../shared/product-task-entry').ProductTaskApi,
+  } satisfies import('@shared/product-task-entry').ProductTaskApi,
   cruxWork: {
     status: (input) => ipcRenderer.invoke(ipcInvoke.cruxWork.status, input),
     prepare: (input) => ipcRenderer.invoke(ipcInvoke.cruxWork.prepare, input),
@@ -480,7 +480,7 @@ const api = {
     config: input => ipcRenderer.invoke(ipcInvoke.teamContent.config, input),
     configure: input => ipcRenderer.invoke(ipcInvoke.teamContent.configure, input),
     probe: input => ipcRenderer.invoke(ipcInvoke.teamContent.probe, input)
-  } satisfies import('../shared/team-content-api').TeamContentApi,
+  } satisfies import('@shared/team-content-api').TeamContentApi,
   cruxGovernance: {
     readDocument: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.readDocument, input),
     list: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.list, input),
@@ -496,25 +496,25 @@ const api = {
     lessons: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.lessons, input),
     lessonRead: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.lessonRead, input),
     lessonCommand: input => ipcRenderer.invoke(ipcInvoke.cruxGovernance.lessonCommand, input)
-  } satisfies import('../shared/team-governance').DesktopTeamGovernanceApi,
+  } satisfies import('@shared/team-governance').DesktopTeamGovernanceApi,
   taskOutputs: {
     read: input => ipcRenderer.invoke(ipcInvoke.taskOutputs.read, input),
     preview: input => ipcRenderer.invoke(ipcInvoke.taskOutputs.preview, input),
     confirm: input => ipcRenderer.invoke(ipcInvoke.taskOutputs.confirm, input),
     compare: input => ipcRenderer.invoke(ipcInvoke.taskOutputs.compare, input),
     recover: input => ipcRenderer.invoke(ipcInvoke.taskOutputs.recover, input)
-  } satisfies import('../shared/crux-task-outputs').TaskOutputsApi,
+  } satisfies import('@shared/crux-task-outputs').TaskOutputsApi,
   cruxProgress: {
     cards: input => ipcRenderer.invoke(ipcInvoke.cruxProgress.cards, input),
     status: input => ipcRenderer.invoke(ipcInvoke.cruxProgress.status, input),
     report: input => ipcRenderer.invoke(ipcInvoke.cruxProgress.report, input),
     retry: input => ipcRenderer.invoke(ipcInvoke.cruxProgress.retry, input),
     detach: input => ipcRenderer.invoke(ipcInvoke.cruxProgress.detach, input)
-  } satisfies import('../shared/crux-task-progress').CruxProgressApi,
+  } satisfies import('@shared/crux-task-progress').CruxProgressApi,
   trellisMigration: {
     run: input => ipcRenderer.invoke(ipcInvoke.trellisMigration.run, input)
-  } satisfies import('../shared/trellis-migration').TrellisMigrationApi,
-  trellisTaskHistory: ((input) => ipcRenderer.invoke(ipcInvoke.trellisMigration.history, input)) satisfies import('../shared/trellis-task-history').TaskHistoryReader,
+  } satisfies import('@shared/trellis-migration').TrellisMigrationApi,
+  trellisTaskHistory: ((input) => ipcRenderer.invoke(ipcInvoke.trellisMigration.history, input)) satisfies import('@shared/trellis-task-history').TaskHistoryReader,
   creations: {
     list: (input) => ipcRenderer.invoke(ipcInvoke.creations.list, input),
     get: (input) => ipcRenderer.invoke(ipcInvoke.creations.get, input),
@@ -524,14 +524,14 @@ const api = {
     generateCandidate: (input) => ipcRenderer.invoke(ipcInvoke.creations.generateCandidate, input),
     cancelCandidate: (input) => ipcRenderer.invoke(ipcInvoke.creations.cancelCandidate, input),
     onChanged: (callback) => subscribe(ipcEvent.creationsChanged, callback)
-  } satisfies import('../shared/creation-api').CreationApi,
+  } satisfies import('@shared/creation-api').CreationApi,
   whiteboardV2: {
     capabilities: (input) => ipcRenderer.invoke(ipcInvoke.whiteboardV2.capabilities, input),
     list: (input) => ipcRenderer.invoke(ipcInvoke.whiteboardV2.list, input),
     get: (input) => ipcRenderer.invoke(ipcInvoke.whiteboardV2.get, input),
     command: (input) => ipcRenderer.invoke(ipcInvoke.whiteboardV2.command, input),
     recover: (input) => ipcRenderer.invoke(ipcInvoke.whiteboardV2.recover, input)
-  } satisfies import('../shared/whiteboard-v2-api').WhiteboardV2Api,
+  } satisfies import('@shared/whiteboard-v2-api').WhiteboardV2Api,
   gitWorkspace: {
     status: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.status, input),
     diff: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.diff, input),
@@ -712,7 +712,7 @@ const api = {
   /* S0 G3 第二片：启用/停用采集（需已有绑定） */
   observationSetEnabled: (enabled: boolean) =>
     ipcRenderer.invoke(ipcInvoke.observation.setEnabled, enabled) as Promise<
-      { ok: true; health: import('../shared/observability/store').ObservationHealth } | IpcFail
+      { ok: true; health: import('@shared/observability/store').ObservationHealth } | IpcFail
     >,
   /* S0 G3 第二片：清理观测（retention=保留策略；all=清空观测记录，epoch 更换） */
   observationCleanup: (mode: 'retention' | 'all') =>
@@ -780,12 +780,12 @@ const api = {
   conversationAttachmentRelease: (input: Parameters<DesktopApi['conversationAttachmentRelease']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.attachmentRelease, input),
   conversationAttachmentRead: (input: Parameters<DesktopApi['conversationAttachmentRead']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.attachmentRead, input),
   acpAgents: () => ipcRenderer.invoke(ipcInvoke.acp.agents),
-  acpPiWebPreviewOpen: (input: import('../shared/pi-web-preview').PiWebPreviewOpenInput) => ipcRenderer.invoke(ipcInvoke.acp.piWebPreviewOpen, input),
+  acpPiWebPreviewOpen: (input: import('@shared/pi-web-preview').PiWebPreviewOpenInput) => ipcRenderer.invoke(ipcInvoke.acp.piWebPreviewOpen, input),
   acpPiWebPreviewStatus: (id: string) => ipcRenderer.invoke(ipcInvoke.acp.piWebPreviewStatus, id),
   acpPiWebPreviewClose: (id: string) => ipcRenderer.invoke(ipcInvoke.acp.piWebPreviewClose, id),
   acpPiWebPreviewOpenExternal: (id: string) => ipcRenderer.invoke(ipcInvoke.acp.piWebPreviewOpenExternal, id),
   acpProfiles: () => ipcRenderer.invoke(ipcInvoke.acp.profiles),
-  acpProfileSave: (profile: import('../shared/types').AcpAgentProfile) => ipcRenderer.invoke(ipcInvoke.acp.profileSave, profile),
+  acpProfileSave: (profile: import('@shared/types').AcpAgentProfile) => ipcRenderer.invoke(ipcInvoke.acp.profileSave, profile),
   acpProfileDelete: (id: string) => ipcRenderer.invoke(ipcInvoke.acp.profileDelete, id),
   acpRuntimeRefresh: () => ipcRenderer.invoke(ipcInvoke.acp.runtimeRefresh),
   acpRuntimeSetup: (runtimeId: string) => ipcRenderer.invoke(ipcInvoke.acp.runtimeSetup, runtimeId),
@@ -799,9 +799,9 @@ const api = {
   acpLocalProviderSave: (input: Parameters<DesktopApi['acpLocalProviderSave']>[0]) => ipcRenderer.invoke(ipcInvoke.acp.localProviderSave, input),
   acpLocalProviderDelete: (id: string) => ipcRenderer.invoke(ipcInvoke.acp.localProviderDelete, id),
   acpProviderCapabilities: (runtimeId: string) => ipcRenderer.invoke(ipcInvoke.acp.providerCapabilities, runtimeId),
-  onAcpState: (cb: (e: import('../shared/types').AcpStateEvent) => void) => subscribe(ipcEvent.acpState, cb),
-  onAcpOutput: (cb: (e: import('../shared/types').TimelineEvent) => void) => subscribe(ipcEvent.acpOutput, cb),
-  onAcpDone: (cb: (e: import('../shared/types').AcpDoneEvent) => void) =>
+  onAcpState: (cb: (e: import('@shared/types').AcpStateEvent) => void) => subscribe(ipcEvent.acpState, cb),
+  onAcpOutput: (cb: (e: import('@shared/types').TimelineEvent) => void) => subscribe(ipcEvent.acpOutput, cb),
+  onAcpDone: (cb: (e: import('@shared/types').AcpDoneEvent) => void) =>
     subscribe(ipcEvent.acpDone, cb),
 
   gitTaskInfo: (dirName: string) => ipcRenderer.invoke(ipcInvoke.git.taskInfo, dirName),
@@ -828,8 +828,8 @@ const api = {
     ipcRenderer.invoke(ipcInvoke.studio.createExtension, kind, platform, name),
   studioDeleteFile: (absPath: string) => ipcRenderer.invoke(ipcInvoke.studio.delete, absPath),
 
-  kbSearch: (library: KbLibrary | 'all', query: string, scope?: import('../shared/types').KbSearchScope) => ipcRenderer.invoke(ipcInvoke.kb.search, library, query, scope),
-  kbBrowse: (input: import('../shared/types').KbBrowseInput) => ipcRenderer.invoke(ipcInvoke.kb.browse, input),
+  kbSearch: (library: KbLibrary | 'all', query: string, scope?: import('@shared/types').KbSearchScope) => ipcRenderer.invoke(ipcInvoke.kb.search, library, query, scope),
+  kbBrowse: (input: import('@shared/types').KbBrowseInput) => ipcRenderer.invoke(ipcInvoke.kb.browse, input),
   kbSaveNote: (fileName: string, content: string) => ipcRenderer.invoke(ipcInvoke.kb.saveNote, fileName, content),
   kbDeleteNote: (fileName: string) => ipcRenderer.invoke(ipcInvoke.kb.deleteNote, fileName),
   kbQaHistory: () => ipcRenderer.invoke(ipcInvoke.kb.qaHistory),
@@ -882,7 +882,7 @@ const api = {
     cachedSnapshot: (id) => ipcRenderer.invoke(ipcInvoke.teamDesktop.cachedSnapshot, id),
     queueWorkflowMaterial: (root, input) => ipcRenderer.invoke(ipcInvoke.teamDesktop.queueWorkflowMaterial, root, input),
     onChanged: (callback) => subscribe(ipcEvent.teamDesktopChanged, callback)
-  } satisfies import('../shared/team-desktop-bridge').TeamDesktopBridgeApi,
+  } satisfies import('@shared/team-desktop-bridge').TeamDesktopBridgeApi,
   managedWorkflow: {
     templates: (root) => ipcRenderer.invoke(ipcInvoke.workflow.templates, root),
     preview: (root, input) => ipcRenderer.invoke(ipcInvoke.workflow.preview, root, input),
@@ -901,18 +901,18 @@ const api = {
     unsubscribe: (leaseId) => ipcRenderer.invoke(ipcInvoke.workflow.unsubscribe, leaseId),
     onOutput: (callback) => subscribe(ipcEvent.workflowOutput, callback),
     onDone: (callback) => subscribe(ipcEvent.workflowDone, callback)
-  } satisfies import('../shared/workflow-desktop').WorkflowDesktopApi,
+  } satisfies import('@shared/workflow-desktop').WorkflowDesktopApi,
   flowList: () => ipcRenderer.invoke(ipcInvoke.flow.list),
   flowRead: (id: string) => ipcRenderer.invoke(ipcInvoke.flow.read, id),
-  flowSave: (def: import('../shared/types').FlowDef) => ipcRenderer.invoke(ipcInvoke.flow.save, def),
+  flowSave: (def: import('@shared/types').FlowDef) => ipcRenderer.invoke(ipcInvoke.flow.save, def),
   flowDelete: (id: string) => ipcRenderer.invoke(ipcInvoke.flow.delete, id),
   flowGenerate: (description: string) => ipcRenderer.invoke(ipcInvoke.flow.generate, description),
   flowTemplates: () => ipcRenderer.invoke(ipcInvoke.flow.templates),
-  flowInstallTemplate: (def: import('../shared/types').FlowDef) => ipcRenderer.invoke(ipcInvoke.flow.installTemplate, def),
+  flowInstallTemplate: (def: import('@shared/types').FlowDef) => ipcRenderer.invoke(ipcInvoke.flow.installTemplate, def),
   flowRun: (id: string, input: Record<string, string>) => ipcRenderer.invoke(ipcInvoke.flow.run, id, input),
   flowAbort: (runId: string) => ipcRenderer.invoke(ipcInvoke.flow.abort, runId),
   flowRuns: (limit?: number) => ipcRenderer.invoke(ipcInvoke.flow.runs, limit),
-  onFlowOutput: (cb: (e: import('../shared/types').FlowRunEvent) => void) => subscribe(ipcEvent.flowOutput, cb),
+  onFlowOutput: (cb: (e: import('@shared/types').FlowRunEvent) => void) => subscribe(ipcEvent.flowOutput, cb),
   onFlowDone: (cb: (e: { runId: string; flowId: string; status: string; error?: string; flowName?: string }) => void) =>
     subscribe(ipcEvent.flowDone, cb),
 
@@ -1015,7 +1015,7 @@ const api = {
   gatewayUpdateSecurity: (security: GatewaySecurityConfig) =>
     ipcRenderer.invoke(ipcInvoke.gateway.updateSecurity, security),
 
-  editorBridge: (input: import('../shared/editor-bridge').EditorBridgeRequest) => ipcRenderer.invoke(ipcInvoke.access.editorBridge, input),
+  editorBridge: (input: import('@shared/editor-bridge').EditorBridgeRequest) => ipcRenderer.invoke(ipcInvoke.access.editorBridge, input),
   accessStatus: () => ipcRenderer.invoke(ipcInvoke.access.status),
   accessRotateToken: () => ipcRenderer.invoke(ipcInvoke.access.rotateToken),
 

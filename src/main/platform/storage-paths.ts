@@ -1,5 +1,5 @@
-import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { readBounded, writeExclusiveAtomic } from './files.ts'

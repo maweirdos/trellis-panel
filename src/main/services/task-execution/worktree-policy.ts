@@ -1,11 +1,11 @@
 import { join } from 'node:path'
 import { z } from 'zod'
-import { retentionDays } from '../../../shared/task-worktree-resources'
-import { isExternalPanelTask, sameTaskExternalRef, type TaskExecutionSession } from '../../../shared/task-execution-session'
-import { fileVersion, readBounded, writeAtomic } from '../../platform/files'
-import { profileDirectory } from '../../platform/storage-paths'
-import { peekSnapshot } from '../crux/store'
-import { hash, pathKey } from '../private-conversations/files'
+import { fileVersion, readBounded, writeAtomic } from '@main/platform/files'
+import { profileDirectory } from '@main/platform/storage-paths'
+import { peekSnapshot } from '@main/services/crux/store'
+import { hash, pathKey } from '@main/services/private-conversations/files'
+import { isExternalPanelTask, sameTaskExternalRef, type TaskExecutionSession } from '@shared/task-execution-session'
+import { retentionDays } from '@shared/task-worktree-resources'
 
 const policy = z.strictObject({ version: z.literal(1), project: z.string(), days: retentionDays })
 

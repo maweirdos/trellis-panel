@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { api, hasIpc } from '@/api'
+import { useCrux } from '@/crux/store'
+import { useApp } from '@/store'
 import type {
   CruxAutomationEngineChoice,
   CruxAutomationLiveRun,
   CruxAutomationRuntimeState,
 } from '@shared/crux-automation-runtime'
 import { systemTimeZone } from '@shared/crux-automation-schedule'
-import { api, hasIpc } from '../../../api'
-import { useApp } from '../../../store'
-import { useCrux } from '../../store'
 
 const EMPTY_STATE: CruxAutomationRuntimeState = {
   managedWorkspacePath: '',

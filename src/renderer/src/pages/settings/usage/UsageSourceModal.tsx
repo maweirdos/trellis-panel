@@ -1,13 +1,13 @@
-import { useEffect, useState, type JSX } from 'react'
 import { CheckCircle2, XCircle } from 'lucide-react'
+import { useEffect, useState, type JSX } from 'react'
+import { Select } from '@/components/Select'
+import { Button, Modal, Switch } from '@/my/ui'
 import type {
   CustomUsageSourceInput,
   CustomUsageSourceKind,
   CustomUsageSourceProjection,
   ProviderQuotaSnapshot,
-} from '../../../../../shared/model-usage'
-import { Select } from '../../../components/Select'
-import { Button, Modal, Switch } from '../../../my/ui'
+} from '@shared/model-usage'
 import { CUSTOM_SOURCE_KIND_META, formatCurrencyAmount } from './format'
 
 export interface UsageSourceModalProps {

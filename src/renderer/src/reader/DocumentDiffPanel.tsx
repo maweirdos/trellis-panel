@@ -1,13 +1,12 @@
-import { useEffect, useId, useMemo, useRef } from 'react'
-import type { JSX, RefObject } from 'react'
-import { X, GitCommitHorizontal, ArrowRight, Loader2, CircleAlert, Info } from 'lucide-react'
 import { clsx } from 'clsx'
+import { X, GitCommitHorizontal, ArrowRight, Loader2, CircleAlert, Info } from 'lucide-react'
+import { useEffect, useId, useMemo, useRef, type JSX, type RefObject } from 'react'
+import { computeInlineLineDiffs, InlineDiffText } from '@/my/git/inline-diff'
+import { useEscLayer } from '@/utils/use-esc-layer'
 import type {
   DocumentDiffDiagnostic,
   DocumentDiffResult
-} from '../../../shared/documents'
-import { useEscLayer } from '../utils/use-esc-layer'
-import { computeInlineLineDiffs, InlineDiffText } from '../my/git/inline-diff'
+} from '@shared/documents'
 import type { ReaderDiffState } from './use-document-reader'
 
 /**

@@ -1,3 +1,9 @@
+import { MobileGatewayAuthStore } from '@main/daemon/mobile-gateway/auth-store'
+import { MobileGatewayHttpServer } from '@main/daemon/mobile-gateway/http-server'
+import { discoverMobileEndpoints } from '@main/daemon/mobile-gateway/network'
+import { MobileStreamHub } from '@main/daemon/mobile-gateway/stream-hub'
+import { DaemonError } from '@main/platform/errors'
+import { getSettings } from '@main/services/store'
 import {
   MOBILE_GATEWAY_DAEMON,
   mobileGatewayRequests,
@@ -6,14 +12,8 @@ import {
   type MobileGatewayDaemonMethod,
   type MobileGatewayStatus,
   type MobileTheme,
-} from '../../../shared/mobile-gateway'
-import { isResolvedThemeMode } from '../../../shared/theme'
-import { DaemonError } from '../../platform/errors'
-import { getSettings } from '../../services/store'
-import { MobileGatewayAuthStore } from '../mobile-gateway/auth-store'
-import { MobileGatewayHttpServer } from '../mobile-gateway/http-server'
-import { discoverMobileEndpoints } from '../mobile-gateway/network'
-import { MobileStreamHub } from '../mobile-gateway/stream-hub'
+} from '@shared/mobile-gateway'
+import { isResolvedThemeMode } from '@shared/theme'
 import type { DaemonCapabilityKernelPorts, MobileGatewayCapability } from './ports'
 
 function readCurrentTheme(): MobileTheme {

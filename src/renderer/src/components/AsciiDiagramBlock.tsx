@@ -1,7 +1,6 @@
-import React, { useMemo } from 'react'
 import { LayoutTemplate, Copy, Check } from 'lucide-react'
-import type { JSX } from 'react'
-import { useCopyFeedback } from '../utils/use-copy-feedback'
+import React, { useMemo, type JSX } from 'react'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 
 /**
  * 高亮 ASCII 线框图中的 UI 语义元素（边框、按钮、复选框、状态圆点等）

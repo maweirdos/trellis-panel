@@ -4,8 +4,8 @@
  * 幂等（/f 覆盖）；关闭即删除键。命令走 crux:// 深链，
  * 由既有的 second-instance → parseDeepLink → 上溯找 .trellis 链路接手。
  */
+import { execFile } from 'node:child_process'
 import { app } from 'electron'
-import { execFile } from 'child_process'
 
 const REG_KEY = 'HKCU\\Software\\Classes\\Directory\\shell\\CruxOpen'
 const LABEL = '用 crux 阅读'

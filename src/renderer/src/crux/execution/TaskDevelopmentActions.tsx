@@ -1,20 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import './task-development.css'
 import {
   Check, ChevronRight, CircleCheck, CircleX, ClipboardCheck, FileDiff, FolderGit2,
   GitBranch, GitCommitHorizontal, Network, Play, RefreshCw, SquareArrowOutUpRight, X,
 } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { TaskMemberApplications } from '@/applications/TaskMemberApplications'
+import { TaskRuntimeGroup, supportsRuntimeGroup } from '@/applications/TaskRuntimeGroup'
+import { Select } from '@/components/Select'
+import { Button, LazyStage, Modal, Segmented, SummaryDisclosure } from '@/my/ui'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import type { TaskVerificationRecord, TaskVerificationSnapshot } from '@shared/task-verification'
-import { TaskMemberApplications } from '../../applications/TaskMemberApplications'
-import { TaskRuntimeGroup, supportsRuntimeGroup } from '../../applications/TaskRuntimeGroup'
-import { Select } from '../../components/Select'
-import { Button, LazyStage, Modal, Segmented, SummaryDisclosure } from '../../my/ui'
-import { taskExecutionApi } from './api'
 import { TaskAdoptionDialog } from './TaskAdoptionDialog'
 import { TaskCodeDeliveryDialog } from './TaskCodeDeliveryDialog'
 import { TaskEditorActions } from './TaskEditorActions'
+import { taskExecutionApi } from './api'
 import { useTaskExecutions } from './useTaskExecutions'
-import './task-development.css'
 
 function Verification({ session, active }: { session: TaskExecutionSession; active: boolean }): JSX.Element {
   const save = useTaskExecutions(state => state.recordVerification)

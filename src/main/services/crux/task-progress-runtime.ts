@@ -1,29 +1,27 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { profileData } from '../../platform/storage-paths'
 import { existsSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { CruxProgressQuery, CruxProgressSession, CruxProgressValue } from '../../../shared/crux-task-progress'
-import { cruxProgressSessionSchema } from '../../../shared/crux-task-progress'
-import { taskProgressNativeSchema, taskProgressPinSchema, taskProgressPlanSchema, taskProgressSummarySchema, type TaskProgressNativeInput } from '../../../shared/crux-task-progress-native'
-import { teamTaskProgressCommandSchema, teamTaskProgressDtoSchema, type TeamTaskProgressCommand, type TeamTaskProgressDto } from '../../../shared/team-task-progress'
-import { readBounded, writeAtomic } from '../../platform/files'
-import { installTaskProgressEvents } from './task-progress-events'
-import type { AcpSessionRecord, AcpSessionStatus } from '../../../shared/types'
-import { CruxWorkBindings, reconcileCruxWork } from './task-workspace-records'
-import { projectTeamTaskToLocal } from './team-task-projection'
-import { NativeTaskProgressSender } from './task-progress-sender'
-import { DesktopTeamError } from '../team-platform/types'
-import { readCruxWorkSource, type CruxWorkWorkspaceView } from './task-workspace-source'
-import { cruxWorkProjectIdentity, inspectCruxWorkExecutionProject } from './work-project'
-import { materialRead } from '../knowledge-access/materials'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { profileData } from '@main/platform/storage-paths'
+import { materialRead } from '@main/services/knowledge-access/materials'
+import { DesktopTeamError } from '@main/services/team-platform/types'
+import { workcopyUseDirectory } from '@main/services/workcopy-use'
+import { readTaskSessionIntent, type TaskSessionExpected } from '@main/services/workcopy-use/task-session-intent'
+import { type CruxProgressQuery, type CruxProgressValue, cruxProgressSessionSchema } from '@shared/crux-task-progress'
+import { taskProgressNativeSchema, taskProgressPinSchema, taskProgressPlanSchema, taskProgressSummarySchema, type TaskProgressNativeInput } from '@shared/crux-task-progress-native'
+import { teamTaskProgressCommandSchema, teamTaskProgressDtoSchema, type TeamTaskProgressCommand, type TeamTaskProgressDto } from '@shared/team-task-progress'
+import type { AcpSessionRecord, AcpSessionStatus } from '@shared/types'
 import { legacyTaskDevelopmentKey, taskDevelopmentKey } from './task-development-identity'
 import { installTaskInputRulesAuthority, type TaskInputRulesInput, type TaskInputRulesAuthority } from './task-input-rules'
-import type { CruxWorkSource } from './task-workspace-source'
 import { TaskOutputCoordinator } from './task-outputs'
-import { DaemonError } from '../../platform/errors'
-import { resolveWorkcopy, workcopyUseDirectory, workcopyUseRegistry } from '../workcopy-use'
-import { readTaskSessionIntent, type TaskSessionExpected } from '../workcopy-use/task-session-intent'
+import { installTaskProgressEvents } from './task-progress-events'
+import { NativeTaskProgressSender } from './task-progress-sender'
+import { CruxWorkBindings, reconcileCruxWork } from './task-workspace-records'
+import { readCruxWorkSource, type CruxWorkWorkspaceView, type CruxWorkSource } from './task-workspace-source'
+import { projectTeamTaskToLocal } from './team-task-projection'
+import { cruxWorkProjectIdentity, inspectCruxWorkExecutionProject } from './work-project'
 
 const rowSchema = z.object({
   pin: taskProgressPinSchema, plan: taskProgressPlanSchema.nullable(),
@@ -38,7 +36,6 @@ const rowSchema = z.object({
 }).strict()
 const storeSchema = z.object({ version: z.literal(1), rows: z.array(rowSchema).max(128) }).strict()
 type Row = z.infer<typeof rowSchema>
-type QueueItem = Row['queue'][number]
 export type TaskProgressDelivery = { pin: Row['pin']; command: TeamTaskProgressCommand }
 export type TaskProgressNativeView = { value: CruxProgressValue; pin: Row['pin'] }
 const key = (q: CruxProgressQuery): string => JSON.stringify([q.workspaceKey, q.taskId])
@@ -58,7 +55,7 @@ export class CruxTaskProgressRuntime {
   private pumping = false
   private offset = 0
   private failures = 0
-  constructor(private readonly dataDir: string, private readonly userData: string = dataDir, private readonly assertOwner: () => void = () => {}, private readonly assertSending: () => void = assertOwner) {
+  constructor(dataDir: string, private readonly userData: string = dataDir, private readonly assertOwner: () => void = () => {}, private readonly assertSending: () => void = assertOwner) {
     this.outputs = new TaskOutputCoordinator({ directory: dataDir, userData, sender: pin => this.sender(pin), assertOwner })
     this.file = join(dataDir, 'crux-progress', 'state.json')
     this.rows = existsSync(this.file) ? storeSchema.parse(JSON.parse(readBounded(this.file, MAX_STORE_BYTES))).rows : []
@@ -153,7 +150,6 @@ export class CruxTaskProgressRuntime {
   private async inputCurrent(row: Row, sender: NativeTaskProgressSender): Promise<void> {
     if (!row.plan) return
     if (row.plan.managedDirectory && readBounded(join(row.plan.root, 'task-input.json'), 270 * 1024) !== JSON.stringify({ inputVersion: row.plan.inputVersion, material: row.plan.material })) throw new DesktopTeamError('TASK_INPUT_CHANGED', '本机冻结任务材料已改变，请核对原版本后建立新会话')
-    const query = { workspaceKey: row.pin.workspaceKey, taskId: row.pin.taskId }
     const source = await this.pinnedSource(row, sender)
     if (source.closed || !row.plan.managedDirectory && !source.canCreate) throw new DesktopTeamError('TASK_PROGRESS_FORBIDDEN', '原任务已结束或已交接到不可执行阶段，未继续原会话的新写入')
     if (source.revision !== row.plan.sourceVersion) throw new DesktopTeamError('TASK_INPUT_CHANGED', '中心需求、验收或设计材料已变化，请审阅后显式重新绑定新会话；旧输入版本已保留')
@@ -202,7 +198,7 @@ export class CruxTaskProgressRuntime {
       change(original)
     })
     try {
-      const acp = await import('../acp')
+      const acp = await import('@main/services/acp')
       await acp.closeRetiredTaskSession(row.plan.root, row.nativeAlias, this.recoveryExpected(row), row.session)
       editOriginal(original => {
         original.nativeCleanupConfirmed = true

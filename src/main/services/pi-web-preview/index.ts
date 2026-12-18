@@ -1,9 +1,9 @@
 import { randomBytes, createHash } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { basename, relative } from 'node:path'
 import type { Socket } from 'node:net'
-import { piWebPreviewOpenSchema, type PiWebPreviewOpenResult, type PiWebPreviewStatusResult } from '../../../shared/pi-web-preview'
-import { IpcErrorCode, ipcFail, type IpcFail } from '../../../shared/ipc-errors'
+import { basename, relative } from 'node:path'
+import { IpcErrorCode, ipcFail, type IpcFail } from '@shared/ipc-errors'
+import { piWebPreviewOpenSchema, type PiWebPreviewOpenResult, type PiWebPreviewStatusResult } from '@shared/pi-web-preview'
 import { MAX_TRACKED_BYTES, PreviewError, clearPreviewMetadata, previewEntry, readPreviewFile, resourcePath, samePath } from './paths'
 
 const MAX_LEASES = 8

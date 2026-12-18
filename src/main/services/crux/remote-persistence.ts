@@ -2,8 +2,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { z } from 'zod'
-import { cruxRemoteCommandSchema, cruxRemoteSnapshotSchema } from '../../../shared/crux-remote'
-import { writeAtomic } from '../../platform/files'
+import { writeAtomic } from '@main/platform/files'
+import { cruxRemoteCommandSchema, cruxRemoteSnapshotSchema } from '@shared/crux-remote'
 
 export const remoteBindingSchema = z.object({
   connectionId: z.string().uuid(), origin: z.string().url(), pairingId: z.string().uuid(),

@@ -1,7 +1,7 @@
-import { ACP_IMAGE_MAX_COUNT, ACP_IMAGES_MAX_BYTES, detectAcpImageMime, type AcpImageMimeType } from '../../../../../shared/acp-images'
-import type { ConversationAttachmentContent } from '../../../../../shared/conversation/attachments'
-import { isProviderSendTurnSupportedImageMimeType, type ChatAttachment } from '../../../../../shared/conversation/chatAttachment'
-import { DaemonError } from '../../../../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import { ACP_IMAGE_MAX_COUNT, ACP_IMAGES_MAX_BYTES, detectAcpImageMime, type AcpImageMimeType } from '@shared/acp-images'
+import type { ConversationAttachmentContent } from '@shared/conversation/attachments'
+import { isProviderSendTurnSupportedImageMimeType, type ChatAttachment } from '@shared/conversation/chatAttachment'
 
 export interface ConversationPromptAttachmentSupport {
   readonly text?: true

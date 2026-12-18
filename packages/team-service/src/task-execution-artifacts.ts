@@ -1,19 +1,30 @@
 import { createHash, randomUUID } from 'node:crypto'
-import type { TeamTaskRef, TeamExecutionRecord, TeamExecutionCommand } from '../../../src/shared/team-task-execution'
-import { teamTaskIdentity } from '../../../src/shared/team-task-execution'
-import { executionArtifactDigestText, executionArtifactVersionSchema, executionDeliveryManifestSchema, executionHandoffCheckpointSchema,
-  type ExecutionArtifactVersion, type ExecutionDeliveryManifest, type executionDeliveryEntrySchema } from '../../../src/shared/team-execution-artifacts'
 import type { z } from 'zod'
-import type { executionOutputRefSchema } from '../../../src/shared/team-execution-artifacts'
-import { taskInputCanonical } from '../../../src/shared/team-canonical'
-import { verifiedExecutionCheckpoint } from '../../../src/shared/execution-continuation'
-import { workflowOutputNames } from '../../../src/shared/workflow/portable-definition'
-import type { StorePrincipal } from './store-types'
-import { TeamServiceError } from './errors'
+import { verifiedExecutionCheckpoint } from '@shared/execution-continuation'
+import { taskInputCanonical } from '@shared/team-canonical'
+import {
+  executionArtifactDigestText,
+  executionArtifactVersionSchema,
+  executionDeliveryManifestSchema,
+  executionHandoffCheckpointSchema,
+  type ExecutionArtifactVersion,
+  type ExecutionDeliveryManifest,
+  type executionDeliveryEntrySchema,
+  type executionOutputRefSchema,
+} from '@shared/team-execution-artifacts'
+import { executionInputSchema } from '@shared/team-execution-input'
+import { TEAM_MAX_RESPONSE_BYTES } from '@shared/team-platform'
+import {
+  type TeamTaskRef,
+  type TeamExecutionRecord,
+  type TeamExecutionCommand,
+  teamTaskIdentity,
+} from '@shared/team-task-execution'
+import { workflowOutputNames } from '@shared/workflow/portable-definition'
 import { admittedBlobBytes, BLOB_EXISTS_SQL, BLOB_USAGE_SQL } from './blob-quota'
+import { TeamServiceError } from './errors'
 import type { GovernanceHost } from './governance'
-import { executionInputSchema } from '../../../src/shared/team-execution-input'
-import { TEAM_MAX_RESPONSE_BYTES } from '../../../src/shared/team-platform'
+import type { StorePrincipal } from './store-types'
 
 type Ref = z.infer<typeof executionOutputRefSchema>
 type Host = Pick<GovernanceHost, 'get' | 'run' | 'body' | 'persistBody'> & {

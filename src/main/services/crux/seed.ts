@@ -1,1 +1,1 @@
-export * from '../../../shared/crux-domain/seed'
+export * from '@shared/crux-domain/seed'

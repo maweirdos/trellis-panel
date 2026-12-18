@@ -1,12 +1,12 @@
 import { useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { useTaskDraft, useTaskDraftField } from '@/crux/pages/task-detail/task-drafts'
+import { taskActorId, useTaskSource } from '@/crux/pages/task-detail/use-task-source'
+import { useCrux } from '@/crux/store'
+import { Field, textareaClass, Select } from '@/crux/ui'
+import { Button, Checkbox } from '@/my/ui'
 import type { CruxMember, CruxSnapshot, CruxTask } from '@shared/crux'
 import { isCruxTriageManager } from '@shared/crux-domain/workflow'
-import { api } from '../../api'
-import { Button, Checkbox } from '../../my/ui'
-import { useCrux } from '../store'
-import { taskActorId, useTaskSource } from '../pages/task-detail/use-task-source'
-import { useTaskDraft, useTaskDraftField } from '../pages/task-detail/task-drafts'
-import { Field, inputClass, textareaClass, Select } from '../ui'
 
 const PROJECT_ROLE_LABEL = { product: '产品', pm: '项目经理', developer: '开发', tester: '测试', admin: '管理员' }
 export function spaceMemberResponsibilities(member: CruxMember): string {

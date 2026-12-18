@@ -1,14 +1,14 @@
-import { DatabaseSync } from 'node:sqlite'
 import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { workflowRunSchema, workflowScopeSchema, workflowScopeIdentity } from '../../../shared/workflow'
-import { DaemonError } from '../../platform/errors'
-import { readBounded } from '../../platform/files'
-import { workspaceProjects } from '../workflow-admission'
-import { resolveWorkcopy } from '../workcopy-use/identity'
-import { sameWorkcopy } from '../workcopy-use/registry'
-import { resolveAuthorizedDocumentPath } from '../documents/paths'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded } from '@main/platform/files'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { resolveWorkcopy } from '@main/services/workcopy-use/identity'
+import { sameWorkcopy } from '@main/services/workcopy-use/registry'
+import { workspaceProjects } from '@main/services/workflow-admission'
+import { workflowRunSchema, workflowScopeSchema, workflowScopeIdentity } from '@shared/workflow'
 
 const identitySchema = z.object({ schemaVersion: z.literal(1), canonicalRoot: z.string().min(1), projectId: z.string().min(1), repositoryId: z.string().min(1), workspaceId: z.string().min(1) }).strict()
 const ownerSchema = z.object({ workspaceKey: z.string(), scopeKey: z.string(), scopeJson: z.string(), ownerId: z.string().min(1), pid: z.number().int().positive(), fencingToken: z.number().int().positive(), leaseUntil: z.number().int().nonnegative(), state: z.enum(['active', 'released', 'recovery-required']), updatedAt: z.number().int().nonnegative() }).strict()

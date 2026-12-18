@@ -1,10 +1,10 @@
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { ExternalConversation } from '../../../../shared/task-conversations'
-import type { NativeIdentity, NativeHistoryFile } from '../types'
-import { boundedEntries, MAX_ITEMS, ownedPath, pathKey, projectCwd, readBounded, readEdges, safeId, nativeSessionId, timestamp } from './paths'
+import type { NativeIdentity, NativeHistoryFile } from '@main/services/task-conversations/types'
+import type { ExternalConversation } from '@shared/task-conversations'
 import { conversation } from './native-sqlite'
+import { boundedEntries, MAX_ITEMS, ownedPath, pathKey, projectCwd, readBounded, readEdges, safeId, nativeSessionId, timestamp } from './paths'
 
 const metadataSchema = z.object({
   type: z.string().optional(), sessionId: z.string().optional(), cwd: z.string().optional(),

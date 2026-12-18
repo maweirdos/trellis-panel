@@ -1,8 +1,8 @@
+import { Check, Copy, GitBranch } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Copy, GitBranch } from 'lucide-react'
+import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
 import type { GitCommitStats, GitHistoryCommit, GitHistoryRef, GitHistoryUncommitted } from '@shared/git-readonly'
-import { MOTION_POP_EXIT_MS, usePresence } from '../motion'
 import { CommitAvatar, primaryAiCoAuthor } from './CommitAvatar'
 import { formatReadableRelativeTime } from './graph'
 

@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync } from 'node:fs'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import { readBounded, writeExclusive } from '../../platform/files'
-import { profileDirectory } from '../../platform/storage-paths'
+import { readBounded, writeExclusive } from '@main/platform/files'
+import { profileDirectory } from '@main/platform/storage-paths'
 
 function directoryKey(path: string): string {
   const stat = lstatSync(path, { bigint: true })

@@ -1,6 +1,4 @@
-import { ipcEvent, ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail, noProject, type IpcFail } from '../../shared/ipc-errors'
-import type { ObservationCursor, ObservationHealth } from '../../shared/observability/store'
+import { broadcastToWindows } from '@main/services/bridge'
 import {
   cleanupObservationRetention,
   clearObservationEvents,
@@ -12,9 +10,11 @@ import {
   subscribeObservations,
   unsubscribeObservations,
   type ObservationPushEnvelope
-} from '../services/observability'
-import { getProjectRoot } from '../state'
-import { broadcastToWindows } from '../services/bridge'
+} from '@main/services/observability'
+import { getProjectRoot } from '@main/state'
+import { ipcEvent, ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject, type IpcFail } from '@shared/ipc-errors'
+import type { ObservationCursor, ObservationHealth } from '@shared/observability/store'
 import { handle } from './registry'
 
 /**

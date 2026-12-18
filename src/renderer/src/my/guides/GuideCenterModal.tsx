@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -13,10 +12,11 @@ import {
   Trophy,
   X
 } from 'lucide-react'
-import { useCrux } from '../../crux/store'
-import { useApp } from '../../store'
-import { useMy } from '../store'
-import { Button, DisclosureGrid, Modal, Segmented } from '../ui'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCrux } from '@/crux/store'
+import { useMy } from '@/my/store'
+import { Button, DisclosureGrid, Modal, Segmented } from '@/my/ui'
+import { useApp } from '@/store'
 import {
   GuideCelebrationBurst,
   GuideModuleScene,

@@ -1,9 +1,9 @@
-import { lazy, Suspense, useRef, useState } from 'react'
-import { Globe } from 'lucide-react'
-import { hasIpc } from '../api'
-import { Modal } from '../my/ui'
-import { useCrux } from './store'
 import './collaboration.css'
+import { Globe } from 'lucide-react'
+import { lazy, Suspense, useRef, useState } from 'react'
+import { hasIpc } from '@/api'
+import { Modal } from '@/my/ui'
+import { useCrux } from './store'
 
 const AccountFlow = lazy(() => import('./account/AccountFlow').then(module => ({ default: module.AccountFlow })))
 

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { AcpHistoryEventPage } from '../../../shared/acp-history'
-import type { TimelineEvent } from '../../../shared/types'
-import { readConversationTextBlock } from '../../../shared/acp-text-blocks'
+import type { AcpHistoryEventPage } from '@shared/acp-history'
+import { readConversationTextBlock } from '@shared/acp-text-blocks'
+import type { TimelineEvent } from '@shared/types'
 import { readHistoryText } from './history-text'
 
 function messages(events: TimelineEvent[]): TimelineEvent[] {

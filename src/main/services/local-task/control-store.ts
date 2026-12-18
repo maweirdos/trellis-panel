@@ -1,8 +1,7 @@
-import { projectRuntimePath } from '../../platform/storage-paths'
+import { existsSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { existsSync, mkdirSync } from 'fs'
-import { join } from 'path'
-import { applyBoundedSqlitePragmas } from '../sqlite-pragmas'
+import { projectRuntimePath } from '@main/platform/storage-paths'
 import {
   CONTROL_SCHEMA_V1_DDL,
   STORE_DB_VERSION,
@@ -10,7 +9,8 @@ import {
   redactText,
   upsertTaskAliasRecord,
   type TaskAliasRecord
-} from '../observability/store-core'
+} from '@main/services/observability/store-core'
+import { applyBoundedSqlitePragmas } from '@main/services/sqlite-pragmas'
 import type { LocalOperationKey, LocalOperationPayload, LocalOperationRow, LocalTaskStage } from './types'
 
 /** Legacy operations run on main: fail boundedly instead of blocking behind the workflow writer. */

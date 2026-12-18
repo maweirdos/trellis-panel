@@ -1,14 +1,14 @@
-import { profileRoot } from '../platform/storage-paths'
-import { app, dialog, type BrowserWindow } from 'electron'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail } from '../../shared/ipc-errors'
-import { CruxTaskWorkspaceService, type CruxTaskWorkspaceDependencies } from '../services/crux/task-workspace'
+import { app, dialog, type BrowserWindow } from 'electron'
+import { profileRoot } from '@main/platform/storage-paths'
+import { readAgentAttachments } from '@main/services/crux/post-attachments'
+import { readTaskExecutionSource } from '@main/services/crux/task-execution-source'
+import { createTaskMaterialInputs } from '@main/services/crux/task-material-inputs'
+import { createCruxTaskMaterialsService } from '@main/services/crux/task-materials'
+import { CruxTaskWorkspaceService, type CruxTaskWorkspaceDependencies } from '@main/services/crux/task-workspace'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
 import { handle } from './registry'
-import { createTaskMaterialInputs } from '../services/crux/task-material-inputs'
-import { readTaskExecutionSource } from '../services/crux/task-execution-source'
-import { createCruxTaskMaterialsService } from '../services/crux/task-materials'
-import { readAgentAttachments } from '../services/crux/post-attachments'
 
 export type CruxWorkIpcDependencies = Pick<CruxTaskWorkspaceDependencies, 'getProjectRoot' | 'getProjectGeneration' | 'creationReferences' | 'creationFiles' | 'taskCodeResource'> & { getMain(): BrowserWindow | null }
 

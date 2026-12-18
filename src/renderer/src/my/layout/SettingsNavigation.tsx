@@ -1,10 +1,10 @@
-import { useId, useRef, useState, type JSX, type KeyboardEvent } from 'react'
+import '@/pages/settings/settings-navigation.css'
 import { Search, X } from 'lucide-react'
-import { useApp } from '../../store'
-import { useMy } from '../store'
-import { GUIDE_ANCHORS, guideAnchorProps } from '../guides/anchors'
-import { getSettingsDestination, SETTINGS_DESTINATIONS, type SettingsDestination } from '../settings-catalog'
-import '../../pages/settings/settings-navigation.css'
+import { useId, useRef, useState, type JSX, type KeyboardEvent } from 'react'
+import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
+import { getSettingsDestination, SETTINGS_DESTINATIONS, type SettingsDestination } from '@/my/settings-catalog'
+import { useMy } from '@/my/store'
+import { useApp } from '@/store'
 
 const SETTINGS_GROUPS = [...new Set(SETTINGS_DESTINATIONS.map((destination) => destination.group))]
 

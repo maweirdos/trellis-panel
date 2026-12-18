@@ -1,10 +1,10 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
-import { jiraOAuthRelayCreateSchema } from '../../../../src/shared/jira-auth'
-import type { TeamAuthentication } from '../auth'
-import type { TeamServiceConfig } from '../config'
-import { TeamServiceError } from '../errors'
-import type { TeamStore } from '../store-client'
+import { jiraOAuthRelayCreateSchema } from '@shared/jira-auth'
+import type { TeamAuthentication } from '@team-service/auth'
+import type { TeamServiceConfig } from '@team-service/config'
+import { TeamServiceError } from '@team-service/errors'
+import type { TeamStore } from '@team-service/store-client'
 import { JIRA_OAUTH_CALLBACK_PATH, jiraRelayRedirect, parseJiraRelayCallback } from './jira-oauth-relay'
 
 const relayParams = z.object({ relayId: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict()

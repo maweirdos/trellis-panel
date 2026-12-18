@@ -1,4 +1,3 @@
-import type { JSX, ReactNode } from 'react'
 import { clsx } from 'clsx'
 import {
   BookOpen,
@@ -16,16 +15,17 @@ import {
   Trash2,
   Upload
 } from 'lucide-react'
+import type { JSX, ReactNode } from 'react'
+import { Select } from '@/components/Select'
+import { ActionMenu, type ActionMenuEntry } from '@/crux/ActionMenu'
+import { useCrux } from '@/crux/store'
+import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
+import { ContextSidebarPane } from '@/my/layout/ContextRegion'
+import { Dropdown, DropdownDivider, DropdownItem, Segmented, Tooltip } from '@/my/ui'
 import type { KbCollection, KbScope, KbWorkspaceStats } from '@shared/kb-v2'
-import { ContextSidebarPane } from '../../my/layout/ContextRegion'
-import { GUIDE_ANCHORS, guideAnchorProps } from '../../my/guides/anchors'
-import { Dropdown, DropdownDivider, DropdownItem, Segmented, Tooltip } from '../../my/ui'
-import { Select } from '../../components/Select'
-import { ActionMenu, type ActionMenuEntry } from '../../crux/ActionMenu'
-import { useCrux } from '../../crux/store'
+import type { KbDropState } from './KbDragOverlay'
 import { collectionIcon } from './kb-v2-helpers'
 import { useKbV2Ui, type KbSection } from './kb-v2-store'
-import type { KbDropState } from './KbDragOverlay'
 
 export interface KbSidebarProps {
   collections: readonly KbCollection[]

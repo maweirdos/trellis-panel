@@ -1,8 +1,8 @@
-import { collaborationMaterialScope, type CollaborationMaterial } from '../../../shared/collaboration-materials'
-import type { CruxTaskStage, CruxTaskWorkKind } from '../../../shared/crux'
-import type { CollaborationPlan, CollaborationStep } from '../../../shared/model-collaboration'
-import type { TaskInputBundle } from '../../../shared/team-task-inputs'
-import { DaemonError } from '../../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import { collaborationMaterialScope, type CollaborationMaterial } from '@shared/collaboration-materials'
+import type { CruxTaskStage, CruxTaskWorkKind } from '@shared/crux'
+import type { CollaborationPlan, CollaborationStep } from '@shared/model-collaboration'
+import type { TaskInputBundle } from '@shared/team-task-inputs'
 
 export function selectedMaterials(
   bundle: TaskInputBundle | null, stage: CruxTaskStage | undefined, step: CollaborationStep,

@@ -1,16 +1,16 @@
+import { DaemonError } from '@main/platform/errors'
+import type { FeishuDocumentReadContext } from '@main/services/integrations/external-work/feishu-doc'
+import { resolveExternalLink } from '@main/services/integrations/external-work/link-resolver'
+import { ExternalWorkError, type TaskTrackerPort } from '@main/services/integrations/external-work/types'
+import { integrationRegistry } from '@main/services/integrations/providers'
+import { resolveConnection } from '@main/services/integrations/service'
+import { IntegrationError, type ResolvedConnection } from '@main/services/integrations/types'
 import {
   EXTERNAL_WORK_DAEMON,
   externalWorkRequests,
   externalWorkResults,
   type ExternalWorkScope
-} from '../../shared/external-work'
-import { ExternalWorkError, type TaskTrackerPort } from '../services/integrations/external-work/types'
-import { integrationRegistry } from '../services/integrations/providers'
-import type { FeishuDocumentReadContext } from '../services/integrations/external-work/feishu-doc'
-import { resolveExternalLink } from '../services/integrations/external-work/link-resolver'
-import { resolveConnection } from '../services/integrations/service'
-import { IntegrationError, type ResolvedConnection } from '../services/integrations/types'
-import { DaemonError } from '../platform/errors'
+} from '@shared/external-work'
 import type { ProviderRegistration } from './provider-domain'
 
 function toDaemonError(error: unknown): DaemonError {

@@ -1,8 +1,7 @@
 // 全应用共享命令面板骨架：分类滑动页签 + 实体钻取胶囊 + 平滑高度过渡 + 分离式右侧悬浮预览卡。
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
-import { clsx } from 'clsx'
 import { Command, CornerDownLeft, Search, X } from 'lucide-react'
-import { useEscLayer } from '../utils/use-esc-layer'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useEscLayer } from '@/utils/use-esc-layer'
 import { prefersReducedMotion } from './motion'
 import { Modal, Tabs, useGlideHighlight } from './ui'
 

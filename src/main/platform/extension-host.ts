@@ -1,4 +1,4 @@
-import { extensionIdPattern } from '../../shared/contracts/extension-id'
+import { extensionIdPattern } from '@shared/contracts/extension-id'
 
 export interface ExtensionScope {
   readonly signal: AbortSignal

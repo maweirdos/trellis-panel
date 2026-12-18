@@ -1,8 +1,8 @@
-import type { ProviderApprovalDecision } from '../../../../../shared/conversation/providerPolicy'
-import { DaemonError } from '../../../../platform/errors'
-import { ACP_V2_METHODS, type AcpClientRequest } from '../../../acp/v2'
-import { nativeTextAttachment } from '../core/attachment-input'
-import type { ConversationDriverRuntimeRequest, ConversationRuntimeResponse } from '../registry'
+import { DaemonError } from '@main/platform/errors'
+import { ACP_V2_METHODS, type AcpClientRequest } from '@main/services/acp/v2'
+import { nativeTextAttachment } from '@main/services/conversation/providers/core/attachment-input'
+import type { ConversationDriverRuntimeRequest, ConversationRuntimeResponse } from '@main/services/conversation/providers/registry'
+import type { ProviderApprovalDecision } from '@shared/conversation/providerPolicy'
 
 type Request = Extract<AcpClientRequest, { requestId: unknown }>
 type Pending = {

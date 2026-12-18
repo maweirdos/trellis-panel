@@ -1,5 +1,5 @@
-import type { OrchestrationV2DomainEventJson } from './orchestrationV2'
 import type { ConversationFailureClass } from './failure-taxonomy'
+import type { OrchestrationV2DomainEventJson } from './orchestrationV2'
 import type { ConversationTaskBinding } from './task-scope'
 
 export interface ConversationCommandReceipt {

@@ -1,43 +1,43 @@
-import { profileRoot } from '../platform/storage-paths'
-import { app, dialog, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
+import { app, dialog, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
-import { workspaceGrantSchema } from '../../shared/daemon/identity'
-import { desktopConversationTaskFields, runtimeBodies } from '../../shared/daemon-runtime'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { ipcFail, IpcErrorCode, noProject, type IpcFail } from '../../shared/ipc-errors'
-import { modelSelectionIdSchema } from '../../shared/model-selection'
-import type { ConversationAggregatedThread } from '../../shared/conversation/agent-binding'
-import { ConversationAttachmentBytesInputSchema } from '../../shared/conversation/attachments'
-import { conversationKnowledgeReferenceSchema } from '../../shared/conversation/knowledge-reference'
-import { conversationTaskLocatorSchema, sameConversationTaskLocator, type ConversationTaskLocator } from '../../shared/conversation/task-scope'
-import type { NativeConversationTask } from '../../shared/conversation/task-native'
-import { DaemonError } from '../platform/errors'
-import { getProjectGeneration, getProjectRoot } from '../state'
-import { getSettings } from '../services/store'
+import { DaemonError } from '@main/platform/errors'
+import { profileRoot } from '@main/platform/storage-paths'
+import { readHostConversationAttachmentFile } from '@main/services/conversation/attachments'
+import { personalPreferenceScope } from '@main/services/conversation/personal-preferences'
+import { readConversationUsageLimits } from '@main/services/conversation/providers/usage-limits'
+import { captureDesktopConversationTask, conversationTaskDirectoryName } from '@main/services/conversation/task-scope'
+import { cruxAutomationRuntime } from '@main/services/crux/automation-runtime'
+import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '@main/services/crux/connection-service'
 import {
   applyConversationCommand, createConversationThread, describeConversationDriver, listAllConversationThreads, listConversationDrivers, listConversationModels,
   listConversationThreads, readConversationCommand, readConversationEventDelta, readConversationEvents, readConversationHistory,
   readConversationThread, readConversationThreadCommand, listConversationAttachments, readConversationAttachment,
   readConversationTaskScope, releaseConversationAttachment, readConversationCheckpointDiff, searchAllConversationThreads, searchConversationThreads, stageConversationAttachment,
-} from '../services/daemon-client/conversation'
-import { readHostConversationAttachmentFile } from '../services/conversation/attachments'
-import { readConversationUsageLimits } from '../services/conversation/providers/usage-limits'
-import { captureDesktopConversationTask, conversationTaskDirectoryName } from '../services/conversation/task-scope'
-import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '../services/private-conversations/files'
-import { getTaskExecutionOrchestrator } from '../services/task-execution/orchestrator'
-import { cruxAutomationRuntime } from '../services/crux/automation-runtime'
-import { captureAppWindowDocument } from '../services/window-navigation'
-import { registerProjectWorkbenchIpc } from './project-workbench'
-import { registerModelCollaborationIpc } from './model-collaboration'
-import { openArtifactService } from '../services/open-artifact/service'
-import { parseArtifactsSlashCommand } from '../services/open-artifact/intent'
-import { personalPreferenceScope } from '../services/conversation/personal-preferences'
-import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../services/crux/connection-service'
-import type { PersonalPreferenceSend } from '../../shared/conversation/preferences'
-import { handle } from './registry'
+} from '@main/services/daemon-client/conversation'
+import { parseArtifactsSlashCommand } from '@main/services/open-artifact/intent'
+import { openArtifactService } from '@main/services/open-artifact/service'
+import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '@main/services/private-conversations/files'
+import { getSettings } from '@main/services/store'
+import { getTaskExecutionOrchestrator } from '@main/services/task-execution/orchestrator'
+import { captureAppWindowDocument } from '@main/services/window-navigation'
+import { getProjectGeneration, getProjectRoot } from '@main/state'
+import type { ConversationAggregatedThread } from '@shared/conversation/agent-binding'
+import { ConversationAttachmentBytesInputSchema } from '@shared/conversation/attachments'
+import { conversationKnowledgeReferenceSchema } from '@shared/conversation/knowledge-reference'
+import type { PersonalPreferenceSend } from '@shared/conversation/preferences'
+import type { NativeConversationTask } from '@shared/conversation/task-native'
+import { conversationTaskLocatorSchema, sameConversationTaskLocator, type ConversationTaskLocator } from '@shared/conversation/task-scope'
+import { desktopConversationTaskFields, runtimeBodies } from '@shared/daemon-runtime'
+import { workspaceGrantSchema } from '@shared/daemon/identity'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode, noProject, type IpcFail } from '@shared/ipc-errors'
+import { modelSelectionIdSchema } from '@shared/model-selection'
 import { losesConversationReadAccess, registerConversationObservations } from './conversation-observation'
+import { registerModelCollaborationIpc } from './model-collaboration'
+import { registerProjectWorkbenchIpc } from './project-workbench'
+import { handle } from './registry'
 
 const rootSchema = workspaceGrantSchema.shape.root.regex(/^[^\u0000-\u001f\u007f]+$/u)
 const createBody = runtimeBodies['runtime.conversationCreate'].omit({ knowledgePageId: true, artifactMcp: true, personalPreferences: true })
@@ -123,6 +123,7 @@ async function personalPreferenceOwner(scope: ConversationScope, cwd: string): P
 type ConversationScope = {
   root: string
   isProject: boolean
+  isRecentProject?: boolean
   canObserve: boolean
   matchesRoot: (value: unknown) => boolean
   isCurrent: () => boolean
@@ -231,6 +232,7 @@ function captureScope(
     return {
       root,
       isProject,
+      isRecentProject,
       canObserve: !taskGrant && (isWork || isProject),
       matchesRoot: value => {
         const parsed = rootSchema.safeParse(value)
@@ -257,7 +259,8 @@ async function inScope<T extends { ok: boolean }>(scope: ConversationScope, requ
 export function registerConversationIpc(getMain: () => BrowserWindow | null): void {
   registerModelCollaborationIpc(getMain, (event, cwd) => captureScope(getMain(), event, getMain, cwd, undefined, true))
   const readWithObservation = registerConversationObservations(getMain)
-  registerProjectWorkbenchIpc(getMain, (event, cwd, task) => captureScope(getMain(), event, getMain, cwd, task))
+  registerProjectWorkbenchIpc(getMain, (event, cwd, task) =>
+    captureScope(getMain(), event, getMain, cwd, task, task === undefined))
   handle(ipcInvoke.conversation.workRoot, (event, ...args: unknown[]) => {
     const window = getMain()
     if (!window || !captureAppWindowDocument(window, event)) return ipcFail(IpcErrorCode.Denied, '请从应用主页面访问会话。')

@@ -1,20 +1,20 @@
 import * as nodeModule from 'node:module'
-import { exitHost, onHostBeforeQuit, onHostWindowAllClosed, whenHostReady } from '../platform/host-env'
-import { createDaemonContext, ensureDaemonCredential } from './context'
-import { acquireLease, assertLease, releaseLease } from './lease'
-import { DaemonRepository } from './repository'
-import { ProtectedSettingsOwner } from './settings-owner'
-import { IntegrationScheduler } from './scheduler'
-import { DaemonLog } from './log'
-import { profileDirectory, profilePaths } from '../platform/storage-paths'
-import { DaemonDispatcher } from './dispatcher'
-import { startDaemonServer } from './server'
-import type { NativeServer } from './transport'
-import type { ResolveIntegrationWork } from '../services/integrations/work-ports'
+import { exitHost, onHostBeforeQuit, onHostWindowAllClosed, whenHostReady } from '@main/platform/host-env'
+import { profileDirectory, profilePaths } from '@main/platform/storage-paths'
+import type { ResolveIntegrationWork } from '@main/services/integrations/work-ports'
 import { createDaemonApplication } from './application'
 import { captureDaemonBuild, publishDaemonBuild } from './build-identity'
+import { createDaemonContext, ensureDaemonCredential } from './context'
+import { DaemonDispatcher } from './dispatcher'
+import { acquireLease, assertLease, releaseLease } from './lease'
+import { DaemonLog } from './log'
 import { ensureNativeGuiGrant } from './native-gui-grant'
+import { DaemonRepository } from './repository'
 import { createDaemonResourceGovernor, type DaemonResourceController } from './resource-governor'
+import { IntegrationScheduler } from './scheduler'
+import { startDaemonServer } from './server'
+import { ProtectedSettingsOwner } from './settings-owner'
+import type { NativeServer } from './transport'
 
 // Capture before the first readiness/native await, never when a GUI attaches.
 const loadedBuild = captureDaemonBuild()
@@ -111,7 +111,7 @@ export async function runDaemonHost(ports: DaemonHostPorts = {}): Promise<void> 
     } catch { /* ignore */ }
     if (stopping) return
     application.activatePersistedCapabilities()
-    void import('../services/workcopy-use/kernel-lifetime').then(m => m.kernelLifetime()).catch(() => {})
+    void import('@main/services/workcopy-use/kernel-lifetime').then(m => m.kernelLifetime()).catch(() => {})
   })
   onHostWindowAllClosed(() => {})
   onHostBeforeQuit((event) => { event.preventDefault() })

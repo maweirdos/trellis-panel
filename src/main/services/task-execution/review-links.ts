@@ -1,4 +1,4 @@
-import { launchMemberSchema } from '../../../shared/task-launch-branches'
+import { launchMemberSchema } from '@shared/task-launch-branches'
 
 const branch = launchMemberSchema.shape.baseBranch.unwrap().refine(name => name !== 'HEAD' && !/\p{Cs}/u.test(name))
 

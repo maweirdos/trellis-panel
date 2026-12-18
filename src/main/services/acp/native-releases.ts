@@ -1,5 +1,5 @@
-import { OPENCODE_V2_PACKAGE } from '../../../shared/acp-runtime-catalog'
-export { OPENCODE_V2_PACKAGE, OPENCODE_V2_VERSION } from '../../../shared/acp-runtime-catalog'
+import { OPENCODE_V2_PACKAGE } from '@shared/acp-runtime-catalog'
+export { OPENCODE_V2_PACKAGE, OPENCODE_V2_VERSION } from '@shared/acp-runtime-catalog'
 
 /** Strict SemVer precedence; build metadata has no ordering significance. */
 export function parseReleaseVersion(value: string | undefined): { major: number; core: number[]; prerelease: string[] } | undefined {

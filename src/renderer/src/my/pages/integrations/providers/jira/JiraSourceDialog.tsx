@@ -1,10 +1,10 @@
 import { useEffect, useState, type JSX } from 'react'
-import type { IntegrationBinding, IntegrationConnection } from '@shared/integrations'
+import { Select } from '@/components/Select'
+import { useIntegrationAction } from '@/my/pages/integrations/hooks'
+import { Button, Checkbox, Modal } from '@/my/ui'
 import type { IntegrationSource } from '@shared/integration-work'
+import type { IntegrationBinding, IntegrationConnection } from '@shared/integrations'
 import type { JiraData, JiraIntegrationApi } from '@shared/jira-integration'
-import { Select } from '../../../../../components/Select'
-import { Button, Checkbox, Modal } from '../../../../ui'
-import { useIntegrationAction } from '../../hooks'
 import { useJiraReads } from './use-jira-reads'
 
 export type JiraPreparedSource = { source: IntegrationSource; metadata: JiraData<'discover'> }

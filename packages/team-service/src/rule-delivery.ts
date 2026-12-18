@@ -1,18 +1,18 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { executionInputDigestText, executionInputSchema, type ExecutionInput, type ExecutionInputResource } from '@shared/team-execution-input'
+import { teamIdSchema } from '@shared/team-platform'
 import {
   teamRuleDeliveryHistoryReadSchema, teamRuleDeliveryReceiptSchema, teamRuleDeliveryReviewCommandSchema,
   teamRuleDeliverySyncCommandSchema, teamRuleDeliveryHistorySchema, teamRuleDeliveryReviewSchema,
   type TeamRuleDeliveryHistory, type TeamRuleDeliveryReceipt, type TeamRuleDeliveryReview,
-} from '../../../src/shared/team-rule-delivery-history'
-import { taskInputCanonical } from '../../../src/shared/team-canonical'
-import { teamIdSchema } from '../../../src/shared/team-platform'
-import { teamTaskRefSchema, teamTaskIdentity, type TeamExecutionRecord, type TeamTaskRef } from '../../../src/shared/team-task-execution'
-import { executionInputDigestText, executionInputSchema, type ExecutionInput, type ExecutionInputResource } from '../../../src/shared/team-execution-input'
-import { governanceFail, governanceHash, governanceStored, type GovernanceHost, type TeamGovernance } from './governance'
+} from '@shared/team-rule-delivery-history'
+import { teamTaskRefSchema, teamTaskIdentity, type TeamExecutionRecord, type TeamTaskRef } from '@shared/team-task-execution'
+import { taskInputBundleDigestText, taskInputBundleSchema } from '@shared/team-task-inputs'
 import { TeamServiceError } from './errors'
-import { taskInputBundleDigestText, taskInputBundleSchema } from '../../../src/shared/team-task-inputs'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
+import { governanceFail, governanceHash, governanceStored, type GovernanceHost, type TeamGovernance } from './governance'
 import type { StoreActor, StorePrincipal } from './store-types'
 import type { TeamTaskExecutions } from './task-executions'
 

@@ -1,5 +1,5 @@
-import { statSync } from 'fs'
-import { isAbsolute, relative, resolve } from 'path'
+import { statSync } from 'node:fs'
+import { isAbsolute, relative, resolve } from 'node:path'
 import type {
   ContextManifestParsed,
   ContextManifestTotals,
@@ -8,7 +8,7 @@ import type {
   ManifestReadability,
   TaskJsonFields,
   TaskJsonParsed
-} from '../../../shared/documents'
+} from '@shared/documents'
 
 /**
  * task.json / 上下文清单（jsonl）解析器（S0 G2 数据层，design §5.1/§6.1）。

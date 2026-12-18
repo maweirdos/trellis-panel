@@ -1,10 +1,10 @@
-import type { TimelineEvent } from '../../../shared/types'
-import { designGenerationManifestSchema, designGenerationOutputSchema, DESIGN_GENERATION_MANIFEST_MAX_BYTES, DESIGN_GENERATION_PAGE_MAX_BYTES } from '../../../shared/design-generation'
-import { designPagesSchema, type DesignPage } from '../../../shared/design-workspace'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
-import { hash, pathKey, readRegular } from '../private-conversations/files'
-import { utf8 } from '../private-conversations/requirement-files'
-import type { PrivateConversations } from '../private-conversations/service'
+import { hash, pathKey, readRegular } from '@main/services/private-conversations/files'
+import { utf8 } from '@main/services/private-conversations/requirement-files'
+import type { PrivateConversations } from '@main/services/private-conversations/service'
+import { designGenerationManifestSchema, designGenerationOutputSchema, DESIGN_GENERATION_MANIFEST_MAX_BYTES, DESIGN_GENERATION_PAGE_MAX_BYTES } from '@shared/design-generation'
+import { designPagesSchema, type DesignPage } from '@shared/design-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import type { TimelineEvent } from '@shared/types'
 import { DesignWorkspaceError, type DesignOwner, type DesignSource } from './types'
 
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -105,10 +105,10 @@ export async function readGeneration(owner: DesignOwner, event: TimelineEvent): 
     pages: designPagesSchema.parse(pages), baseRevision: manifest.baseRevision, placeholderIdentity: details.placeholderIdentity === true
   }
 }
-let designHtmlPolicyPromise: Promise<typeof import('../../../shared/design-html-policy')> | undefined
-function loadDesignHtmlPolicy(): Promise<typeof import('../../../shared/design-html-policy')> {
+let designHtmlPolicyPromise: Promise<typeof import('@shared/design-html-policy')> | undefined
+function loadDesignHtmlPolicy(): Promise<typeof import('@shared/design-html-policy')> {
   if (!designHtmlPolicyPromise) {
-    designHtmlPolicyPromise = import('../../../shared/design-html-policy').catch((error) => {
+    designHtmlPolicyPromise = import('@shared/design-html-policy').catch((error) => {
       designHtmlPolicyPromise = undefined
       throw error
     })

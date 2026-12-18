@@ -1,5 +1,23 @@
 import { create } from 'zustand'
-import type { ResolvedThemeMode } from '@shared/theme'
+import { randomUuid } from '@mobile/lib/format'
+import { applyThreadEventPage, prependThreadHistory } from '@mobile/lib/threadReducer'
+import {
+  defaultDeviceName,
+  detectMobilePlatform,
+  haptics,
+  readSecureItem,
+  setHapticsEnabled,
+  writeSecureItem,
+} from '@mobile/native/bridge'
+import {
+  inferEndpointKind,
+  MobileApiRequestError,
+  mobileApi,
+  pairExchangeAcrossUrls,
+  pollPairStatus,
+  type SavedHost,
+} from '@mobile/transport/client'
+import { MobileWsManager, type WsConnectionState } from '@mobile/transport/ws'
 import type {
   ConversationDriverDescriptor,
   ConversationDriverSummary,
@@ -16,25 +34,7 @@ import type {
   MobileThreadSummary,
   MobileWsServerFrame,
 } from '@shared/mobile-gateway'
-import {
-  defaultDeviceName,
-  detectMobilePlatform,
-  haptics,
-  readSecureItem,
-  setHapticsEnabled,
-  writeSecureItem,
-} from '../native/bridge'
-import {
-  inferEndpointKind,
-  MobileApiRequestError,
-  mobileApi,
-  pairExchangeAcrossUrls,
-  pollPairStatus,
-  type SavedHost,
-} from '../transport/client'
-import { MobileWsManager, type WsConnectionState } from '../transport/ws'
-import { applyThreadEventPage, prependThreadHistory } from '../lib/threadReducer'
-import { randomUuid } from '../lib/format'
+import type { ResolvedThemeMode } from '@shared/theme'
 
 export type MobileTab = 'sessions' | 'approvals' | 'tasks'
 export type MobileThemePref = 'host' | ResolvedThemeMode

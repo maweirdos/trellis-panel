@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import type { CollaborationItem, CollaborationRun } from '../model-collaboration'
-import { taskInputCanonical } from '../team-canonical'
+import type { CollaborationItem, CollaborationRun } from '@shared/model-collaboration'
+import { taskInputCanonical } from '@shared/team-canonical'
 import { evaluateFlow, readObservation, workflowSelectionSchema, workObjectSchema, type WorkflowStep } from './dynamic'
 
 const uuid = z.string().uuid()

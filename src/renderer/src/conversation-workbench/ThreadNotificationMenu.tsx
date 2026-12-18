@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { Bell, BellOff, Bot, MoreHorizontal, Play, Tag, Volume2, VolumeX } from 'lucide-react'
-import { prefersReducedMotion } from '../my/motion'
-import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '../my/ui'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { prefersReducedMotion } from '@/my/motion'
+import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '@/my/ui'
 import {
   playAttentionChime,
   playCompletionChime,

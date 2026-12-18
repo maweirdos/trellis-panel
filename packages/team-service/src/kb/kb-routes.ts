@@ -11,11 +11,11 @@ import {
   KB_SCOPES,
   KB_SOURCE_KINDS,
   KB_VISIBILITIES
-} from '../../../../src/shared/kb-v2'
-import { teamIdSchema } from '../../../../src/shared/team-platform'
-import type { TeamAuthentication } from '../auth'
-import type { TeamServiceConfig } from '../config'
-import type { TeamStore } from '../store-client'
+} from '@shared/kb-v2'
+import { teamIdSchema } from '@shared/team-platform'
+import type { TeamAuthentication } from '@team-service/auth'
+import type { TeamServiceConfig } from '@team-service/config'
+import type { TeamStore } from '@team-service/store-client'
 import { TeamKbService } from './kb-service'
 
 const UPLOAD_ROUTE_BODY_LIMIT = 24 * 1024 * 1024

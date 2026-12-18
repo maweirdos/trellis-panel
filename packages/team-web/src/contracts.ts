@@ -1,1 +1,1 @@
-export * from '../../../src/shared/team-platform'
+export * from '@shared/team-platform'

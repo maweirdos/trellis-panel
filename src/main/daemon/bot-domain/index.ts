@@ -1,28 +1,28 @@
 import { createHash } from 'node:crypto'
-import type { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+import { DaemonError } from '@main/platform/errors'
+import type { WorkcopyUseRegistry } from '@main/services/workcopy-use/registry'
 import {
   BOT_DAEMON,
   BOT_MUTATING_METHODS,
   botRequests,
   botResults,
   type BotDaemonMethod,
-} from '../../../shared/bot-domain'
-import type { DaemonRequest, ProcessOwner } from '../../../shared/daemon'
-import { BOT_LIFECYCLE_CONTROLS, type DaemonActivity } from '../../../shared/daemon/lifecycle'
-import { DaemonError } from '../../platform/errors'
-import { DaemonBotRelayServer } from './loopback-relay'
-import { BotStorage } from './storage'
-import { TwoStageBotScheduler, type ScheduleProbeFn } from './two-stage-scheduler'
+} from '@shared/bot-domain'
+import type { DaemonRequest, ProcessOwner } from '@shared/daemon'
+import { BOT_LIFECYCLE_CONTROLS, type DaemonActivity } from '@shared/daemon/lifecycle'
 import { AdoptedThreadDriver, type BotConversationPort } from './adopted-thread-driver'
 import { BotChannelGateway } from './channel-gateway'
+import { DaemonBotRelayServer } from './loopback-relay'
 import { PersonalAssistantCoordinator, type ExternalBotNotifier } from './personal-assistant'
 import {
   PreflightWorktreeCoordinator,
   type PreflightAgentExecutor,
   type PreflightHostVerifier,
 } from './preflight-worktree'
-import type { WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
+import { BotStorage } from './storage'
+import { TwoStageBotScheduler, type ScheduleProbeFn } from './two-stage-scheduler'
 
 export { DaemonBotRelayServer, RelayRedirectBlockedError } from './loopback-relay'
 export { BotStorage, BOT_MAX_AUDIT_RECEIPTS, BOT_HARD_MAX_AUTONOMOUS_TURNS } from './storage'

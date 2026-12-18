@@ -1,10 +1,10 @@
-import { existsSync, readdirSync } from 'fs'
-import { join } from 'path'
-import type { AiChatResult, AiConfig, PlanResult, PlanSource, TaskPlan } from '../../shared/types'
-import { kbSearch } from './knowledge'
-import { aiChat } from './ai'
-import { knowledgeAccess } from './knowledge-access/service'
 import { randomUUID } from 'node:crypto'
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import type { AiChatResult, AiConfig, PlanResult, PlanSource, TaskPlan } from '@shared/types'
+import { aiChat } from './ai'
+import { kbSearch } from './knowledge'
+import { knowledgeAccess } from './knowledge-access/service'
 
 /**
  * 任务规划管线：Jira issue / 需求描述 → 知识库检索（spec/wiki/需求/归档）
@@ -87,7 +87,7 @@ export async function aiPlanTask(
     if (s.path.endsWith('.task.json') || s.path.endsWith('task.json')) continue
     try {
       // 延迟 require 避免 ai.ts 与主进程耦合
-      const { readFileSync, statSync } = require('fs') as typeof import('fs')
+      const { readFileSync, statSync } = require('node:fs') as typeof import('node:fs')
       const st = statSync(s.path)
       if (st.size > 512 * 1024) continue
       let text = readFileSync(s.path, 'utf-8')

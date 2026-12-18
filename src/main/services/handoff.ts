@@ -6,10 +6,10 @@
  * 如实汇总——本次变化（Git，归属以 git 为准）、检查记录与未完成子任务、
  * PRD 内待确认问题；缺哪块就说未发现，不冒充已有结论。
  */
-import { existsSync, readFileSync } from 'fs'
-import { join, relative } from 'path'
+import { existsSync, readFileSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import type { TaskInfo } from '@shared/types'
 import { isGitRepo, runGit } from './git'
-import type { TaskInfo } from '../../shared/types'
 
 export interface HandoffBuildResult {
   ok: boolean

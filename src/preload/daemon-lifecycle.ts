@@ -1,7 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { DaemonLifecycleDialogApi } from '../shared/daemon-lifecycle-dialog'
-import { ipcInvoke } from '../shared/contracts/window-channels'
-import { normalizeThemePreference } from '../shared/theme'
+import { ipcInvoke } from '@shared/contracts/window-channels'
+import type { DaemonLifecycleDialogApi } from '@shared/daemon-lifecycle-dialog'
+import { normalizeThemePreference } from '@shared/theme'
 
 const theme = process.argv.find(value => value.startsWith('--daemon-lifecycle-theme='))?.split('=')[1]
 const density = process.argv.find(value => value.startsWith('--daemon-lifecycle-density='))?.split('=')[1]

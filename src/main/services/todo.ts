@@ -1,7 +1,7 @@
-import { readdirSync, readFileSync, writeFileSync, unlinkSync, mkdirSync, existsSync } from 'fs'
-import { join, resolve } from 'path'
+import { readdirSync, readFileSync, writeFileSync, unlinkSync, mkdirSync, existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import yaml from 'js-yaml'
-import type { TodoItem } from '../../shared/types'
+import type { TodoItem } from '@shared/types'
 
 function todosDir(projectRoot: string): string {
   return join(resolve(projectRoot), '.trellis', 'todos')

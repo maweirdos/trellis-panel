@@ -1,13 +1,13 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail } from '../../shared/ipc-errors'
-import type { AiConfig, ChatMessage, ModelProvider } from '../../shared/types'
-import { aiChat, aiTest, aiTaskPrompt, fetchModelsFromProvider, testConnection, testSingleModel, enrichModelsWithCatalog } from '../services/ai'
-import { aiCommitMsg, aiPrDesc } from '../services/plan'
-import { getSettings } from '../services/store'
-import { isGitRepo, taskGitInfo } from '../services/git'
-import { getProjectRoot, getSnapshot, findTask, flattenSpecNames } from '../state'
-import { handle } from './registry'
 import { app } from 'electron'
+import { aiChat, aiTest, aiTaskPrompt, fetchModelsFromProvider, testConnection, testSingleModel, enrichModelsWithCatalog } from '@main/services/ai'
+import { isGitRepo, taskGitInfo } from '@main/services/git'
+import { aiCommitMsg, aiPrDesc } from '@main/services/plan'
+import { getSettings } from '@main/services/store'
+import { getProjectRoot, getSnapshot, findTask, flattenSpecNames } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
+import type { AiConfig, ChatMessage, ModelProvider } from '@shared/types'
+import { handle } from './registry'
 
 export function registerAiIpc(): void {
   handle(ipcInvoke.ai.chat, (_e, messages: ChatMessage[]) => {

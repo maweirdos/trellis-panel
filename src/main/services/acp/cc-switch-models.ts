@@ -1,10 +1,10 @@
 /** Read-only client metadata. Native advertised IDs/current state remain authoritative. */
-import { closeSync, existsSync, fstatSync, openSync, readSync } from 'fs'
-import { homedir } from 'os'
-import { dirname, isAbsolute, join, resolve } from 'path'
-import { createHash } from 'crypto'
+import { createHash } from 'node:crypto'
+import { closeSync, existsSync, fstatSync, openSync, readSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
-import type { AcpModelCatalogMetadata, AcpSessionRecord } from '../../../shared/types'
+import type { AcpModelCatalogMetadata, AcpSessionRecord } from '@shared/types'
 
 const MAX_METADATA_BYTES = 2 * 1024 * 1024
 const text = z.string().min(1).max(512).regex(/^[^\u0000-\u001f\u007f]+$/)

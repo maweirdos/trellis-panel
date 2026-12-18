@@ -1,5 +1,7 @@
-import type { Worker } from 'node:worker_threads'
 import { relative as pathRelative, sep } from 'node:path'
+import type { Worker } from 'node:worker_threads'
+import { createBoundedWorker } from '@main/services/worker-limits'
+import { neighborWorkerFile } from '@main/services/worker-path'
 import {
   DOCUMENT_DIFF_CONTEXT_LINES,
   DOCUMENT_DIFF_SIDE_LIMIT_BYTES,
@@ -8,15 +10,12 @@ import {
   documentReadScopeSchema,
   type DocumentDiffDiagnostic,
   type DocumentDiffOutcome,
-  type DocumentDiffResult,
-  type DocumentDiffResultSide
-} from '../../../shared/documents'
-import { IpcErrorCode, ipcFail } from '../../../shared/ipc-errors'
+  type DocumentDiffResultSide,
+} from '@shared/documents'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
+import type { DiffWorkerRequest, DiffWorkerResponse, UnifiedDiffCore } from './diff-worker'
 import { latestCommitBaseline, type GitBaseline, type GitBaselineFailureStatus } from './git-baseline'
 import { realRootOf, resolveAuthorizedDocumentPath } from './paths'
-import { createBoundedWorker } from '../worker-limits'
-import { neighborWorkerFile } from '../worker-path'
-import type { DiffWorkerRequest, DiffWorkerResponse, UnifiedDiffCore } from './diff-worker'
 
 /**
  * document:diff 服务（S0 G2，design §6.2）：

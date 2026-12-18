@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { taskProgressPinSchema } from '../crux-task-progress-native'
+import { taskProgressPinSchema } from '@shared/crux-task-progress-native'
 import { conversationTaskLocatorSchema } from './task-scope'
 
 export const nativeConversationTaskSchema = z.object({

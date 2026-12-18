@@ -1,8 +1,8 @@
-import { memo, useEffect, useRef, type CSSProperties, type JSX } from 'react'
+import './brand-motion.css'
 import { clsx } from 'clsx'
+import { memo, useEffect, useRef, type CSSProperties, type JSX } from 'react'
 import { coreIds, geometry, pixelTarget, type BrandMotionState } from './brand/geometry'
 import { observeBrandMotion } from './brand/motion-visibility'
-import './brand-motion.css'
 
 export type { BrandMotionState } from './brand/geometry'
 

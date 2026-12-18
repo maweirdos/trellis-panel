@@ -1,8 +1,8 @@
-import type { JSX } from 'react'
 import { CheckCircle2, FileText, Loader2, RotateCcw } from 'lucide-react'
+import type { JSX } from 'react'
+import type { TaskMaterialReviewState } from '@/crux/task-materials/TaskMaterials'
+import { Button } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
-import { Button } from '../../my/ui'
-import type { TaskMaterialReviewState } from '../task-materials/TaskMaterials'
 
 export function WorkflowReviewBanner({ state, snapshot, task, actorId, writable, showEmpty = true, onOpen, onInputs }: {
   state: TaskMaterialReviewState

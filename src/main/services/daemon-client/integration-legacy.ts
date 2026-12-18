@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { DaemonError } from '@main/platform/errors'
 import {
   legacyIntegrationRequestSchema, legacyIntegrationResults, legacyIntegrationResultSchema,
   type LegacyIntegrationOperation, type LegacyIntegrationInput, type LegacyIntegrationData
-} from '../../../shared/integration-native'
-import type { IntegrationResult } from '../../../shared/integrations'
-import { DaemonError } from '../../platform/errors'
+} from '@shared/integration-native'
+import type { IntegrationResult } from '@shared/integrations'
 import { nativeDomainCall } from './runtime'
 
 /** Called only by native feature IPC; the renderer cannot choose an RPC method,

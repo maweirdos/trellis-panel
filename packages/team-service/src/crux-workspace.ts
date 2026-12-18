@@ -1,22 +1,29 @@
 import type { SQLInputValue, SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
-import type { CruxInboxItem, CruxMember, CruxSnapshot, CruxSpace, CruxTask, CruxTransitionTaskInput } from '../../../src/shared/crux'
-import type { CruxTaskOutputReviewOutput } from '../../../src/shared/crux'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
-import { executeCruxDomain, canReadCruxSpace, CruxSpaceAccessError, cruxMutationNames, cruxMutationInputSchemas, type CruxMutationName } from '../../../src/shared/crux-domain/commands'
-import { hasOnlyIntakeHistory } from '../../../src/shared/crux-domain/lightweight'
-import { buildInitialSnapshot } from '../../../src/shared/crux-domain/seed'
-import { CruxError } from '../../../src/shared/crux-domain/errors'
-import { tickScheduledAutomations } from '../../../src/shared/crux-domain/planning'
-import { withCruxDomainSnapshot } from '../../../src/shared/crux-domain/store'
-import { cruxRemoteCommandSchema, cruxRemoteSnapshotSchema, type CruxRemoteSnapshot } from '../../../src/shared/crux-remote'
-import { teamIdSchema, teamRoleSchema, TEAM_MAX_RESPONSE_BYTES, type TeamCommandReply } from '../../../src/shared/team-platform'
-import { teamTaskMaterialMetadataSchema, teamTaskMaterialSubmissionSchema, teamTaskMaterialVersionSchema, type TeamTaskMaterialKind } from '../../../src/shared/team-task-materials'
-import type { StoreActor, StorePrincipal } from './store-types'
+import type {
+  CruxInboxItem,
+  CruxMember,
+  CruxSnapshot,
+  CruxSpace,
+  CruxTask,
+  CruxTransitionTaskInput,
+  CruxTaskOutputReviewOutput,
+} from '@shared/crux'
+import { executeCruxDomain, canReadCruxSpace, CruxSpaceAccessError, cruxMutationNames, cruxMutationInputSchemas, type CruxMutationName } from '@shared/crux-domain/commands'
+import { CruxError } from '@shared/crux-domain/errors'
+import { hasOnlyIntakeHistory } from '@shared/crux-domain/lightweight'
+import { tickScheduledAutomations } from '@shared/crux-domain/planning'
+import { buildInitialSnapshot } from '@shared/crux-domain/seed'
+import { withCruxDomainSnapshot } from '@shared/crux-domain/store'
+import { cruxRemoteCommandSchema, cruxRemoteSnapshotSchema, type CruxRemoteSnapshot } from '@shared/crux-remote'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
+import type { FeishuMemberTaskCommand } from '@shared/feishu-member'
+import { teamIdSchema, teamRoleSchema, TEAM_MAX_RESPONSE_BYTES, type TeamCommandReply } from '@shared/team-platform'
+import type { TeamTaskRef } from '@shared/team-task-execution'
+import type { TeamTaskStatusView } from '@shared/team-task-inputs'
+import { teamTaskMaterialMetadataSchema, teamTaskMaterialSubmissionSchema, teamTaskMaterialVersionSchema, type TeamTaskMaterialKind } from '@shared/team-task-materials'
 import { TeamServiceError, requireValue } from './errors'
-import type { TeamTaskRef } from '../../../src/shared/team-task-execution'
-import type { TeamTaskStatusView } from '../../../src/shared/team-task-inputs'
-import type { FeishuMemberTaskCommand } from '../../../src/shared/feishu-member'
+import type { StoreActor, StorePrincipal } from './store-types'
 import { codeDeliveryTaskIds, validateTaskCompletions } from './task-inputs'
 
 type Row = Record<string, SQLOutputValue>

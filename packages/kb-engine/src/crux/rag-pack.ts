@@ -6,7 +6,7 @@
  * deterministic `evidenceLevel` grading (`high | medium | low | insufficient`).
  */
 
-import { adjustSurrogateBoundary } from "../upstream/chunking";
+import { adjustSurrogateBoundary } from "@kb-engine/upstream/chunking";
 import type { KbEvidenceLevel, KbRagEvidencePack, KbSearchHit } from "./types";
 
 export function classifyEvidenceLevel(hits: readonly KbSearchHit[]): KbEvidenceLevel {

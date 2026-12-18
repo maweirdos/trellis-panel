@@ -12,6 +12,12 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { KbEngine } from '@kb-engine'
+import { cruxWorkspaceCurrentView, cruxWorkspaceGeneration, cruxWorkspaceStatus } from '@main/services/crux/connection-service'
+import { loadSnapshot } from '@main/services/crux/store'
+import { withDesktopTeamService } from '@main/services/team-desktop'
+import { nativeContentPinSchema, type NativeContentPin } from '@main/services/team-platform/content-transport'
+import type { DocumentMaterialKind } from '@shared/contracts/document-material'
+import type { CruxSnapshot } from '@shared/crux'
 import type {
   KbAdoptToTaskInput,
   KbAdoptToTaskResult,
@@ -30,13 +36,7 @@ import type {
   KbSyncResult,
   KbSyncTeamSpaceInput,
   KbVisibility
-} from '../../../shared/kb-v2'
-import type { CruxSnapshot } from '../../../shared/crux'
-import type { DocumentMaterialKind } from '../../../shared/contracts/document-material'
-import { cruxWorkspaceCurrentView, cruxWorkspaceGeneration, cruxWorkspaceStatus } from '../crux/connection-service'
-import { loadSnapshot } from '../crux/store'
-import { withDesktopTeamService } from '../team-desktop'
-import { nativeContentPinSchema, type NativeContentPin } from '../team-platform/content-transport'
+} from '@shared/kb-v2'
 import { emitKbProgress, withKbProgressJob } from './kb-v2-core'
 
 const TEAM_COL_PREFIX = 'team:'

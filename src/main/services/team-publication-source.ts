@@ -1,8 +1,8 @@
 /** Main-only selected-source adapter; server publication authority is separate. */
-import { desktopWorkflowPublicationSchema, type DesktopWorkflowPublicationInput } from '../../shared/team-desktop-bridge'
-import type { StoredWorkflowMaterial } from './workflow-runtime/types'
-import { getDocumentViews } from './document-views'
+import { desktopWorkflowPublicationSchema, type DesktopWorkflowPublicationInput } from '@shared/team-desktop-bridge'
 import { getWorkflowApplication } from './daemon-client/workflow'
+import { getDocumentViews } from './document-views'
+import type { StoredWorkflowMaterial } from './workflow-runtime/types'
 
 export async function resolveTeamPublicationSource(root: string, raw: DesktopWorkflowPublicationInput['source']): Promise<StoredWorkflowMaterial> {
   const source = desktopWorkflowPublicationSchema.shape.source.parse(raw)

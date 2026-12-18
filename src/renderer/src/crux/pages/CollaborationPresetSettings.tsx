@@ -1,13 +1,13 @@
-import { useState, type JSX } from 'react'
 import { Network } from 'lucide-react'
+import { useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import type { LocalExecutionSlot } from '@/crux/local-execution-slot'
+import { useCrux } from '@/crux/store'
+import { CollaborationWorkbench } from '@/model-collaboration/Workbench'
+import { createCollaborationPlan } from '@/model-collaboration/presets'
+import { Button } from '@/my/ui'
 import type { CruxAgent, CruxCrew } from '@shared/crux'
 import { canReadTaskSpace } from '@workspace/collaboration/task-detail/task-access'
-import { api, hasIpc } from '../../api'
-import { CollaborationWorkbench } from '../../model-collaboration/Workbench'
-import { createCollaborationPlan } from '../../model-collaboration/presets'
-import { Button } from '../../my/ui'
-import type { LocalExecutionSlot } from '../local-execution-slot'
-import { useCrux } from '../store'
 
 type Props = { agent: CruxAgent; slot: LocalExecutionSlot } | { crew: CruxCrew }
 

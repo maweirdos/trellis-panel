@@ -1,10 +1,10 @@
-import { DatabaseSync } from 'node:sqlite'
-import { statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { statSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { externalConversationSchema, type ExternalConversation, type TaskConversationSource } from '../../../../shared/task-conversations'
+import type { NativeIdentity } from '@main/services/task-conversations/types'
+import { externalConversationSchema, type ExternalConversation, type TaskConversationSource } from '@shared/task-conversations'
 import { MAX_ITEMS, NATIVE_BUSY_MS, ownedPath, pathKey, projectCwd, safeId, nativeSessionId, timestamp } from './paths'
-import type { NativeIdentity } from '../types'
 
 const rowSchema = z.object({
   sessionId: z.string().max(256), cwd: z.string().max(4096), title: z.string().max(4096).nullable(),

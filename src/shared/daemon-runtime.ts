@@ -1,24 +1,12 @@
 /** Native allowlist. Workspace authority comes from the authenticated host, never these bodies. */
 import { z } from 'zod'
-import { conversationProjectRoleSelectionSchema } from './conversation/project-role'
-import { acpHistoryEventsInputSchema, acpHistoryUpdateInputSchema, acpHistoryDeleteInputSchema } from './acp-history'
-import { workflowPreviewInputSchema, workflowStartInputSchema, workflowSnapshotInputSchema, workflowEventsInputSchema, workflowStopInputSchema, workflowArtifactInputSchema } from './workflow-application'
-import { workflowRevisionPreviewInputSchema, workflowRevisionAcceptInputSchema, workflowRevisionStatusInputSchema } from './workflow-revisions'
-import { workflowWorkspaceRecoveryInputSchema, workflowRecoveryArtifactInputSchema } from './workflow-recovery'
-import { knowledgeRuntimeBody } from './daemon-runtime-knowledge'
 import { acpHandoffPreviewInputSchema, acpHandoffCreateInputSchema, acpHandoffCancelInputSchema } from './acp-handoff'
-import { taskProgressNativeSchema } from './crux-task-progress-native'
-import { workcopyUseRequestSchema, workcopyCleanupRequestSchema } from './workcopy-use'
-import { privateNativeReadSchema, privateNativeSendSchema, privateNativeControlSchema } from './private-conversations'
-import { modelSelectionIdSchema } from './model-selection'
-import { privateNativeConfigureSchema, privateNativeRecoverModelSchema } from './private-conversation-controls'
+import { acpHistoryEventsInputSchema, acpHistoryUpdateInputSchema, acpHistoryDeleteInputSchema } from './acp-history'
 import { requirementPredecessorSchema } from './conversation-requirements'
-import { runRefSchema } from './workflow'
-import { nativeWorkflowCutoverRequestSchema } from './native-workflow-cutover'
-import { nativeTaskPreparationRequestSchema } from './native-task-preparation'
-import { nativeTaskExecutionRequestSchema, nativeTaskStartSchema } from './native-task-execution'
-import { personalPreferenceSendSchema } from './conversation/preferences'
-import { workTaskDraftReadSchema, workTaskDraftStartSchema, workTaskSourceTextSchema } from './conversation/work-task-action'
+import {
+  ConversationAttachmentDraftTargetSchema, ConversationAttachmentIdSchema, ConversationAttachmentReadSchema,
+  ConversationAttachmentWireBytesSchema, ConversationAttachmentWireKnowledgeSchema, conversationAttachmentReferenceFields,
+} from './conversation/attachments'
 import {
   conversationInteractionModeSchema,
   conversationModelOptionsSchema,
@@ -26,18 +14,29 @@ import {
   conversationThreadCommandSchema,
 } from './conversation/command-runtime'
 import { CONVERSATION_READ_PAGE_LIMIT } from './conversation/desktop'
-import { conversationTaskLocatorSchema } from './conversation/task-scope'
+import { personalPreferenceSendSchema } from './conversation/preferences'
+import { conversationProjectRoleSelectionSchema } from './conversation/project-role'
 import { nativeConversationTaskSchema } from './conversation/task-native'
 import { taskPlanningRuntimeBodies } from './conversation/task-planning-runtime'
-import { collaborationControlSchema, collaborationListSchema, collaborationStartSchema } from './model-collaboration'
-import { openArtifactMcpGrantSchema } from './open-artifact'
-import {
-  ConversationAttachmentDraftTargetSchema, ConversationAttachmentIdSchema, ConversationAttachmentReadSchema,
-  ConversationAttachmentWireBytesSchema, ConversationAttachmentWireKnowledgeSchema, conversationAttachmentReferenceFields,
-} from './conversation/attachments'
-
-import { runtimeCursorSchema } from './daemon/wire'
+import { conversationTaskLocatorSchema } from './conversation/task-scope'
+import { workTaskDraftReadSchema, workTaskDraftStartSchema, workTaskSourceTextSchema } from './conversation/work-task-action'
+import { taskProgressNativeSchema } from './crux-task-progress-native'
+import { knowledgeRuntimeBody } from './daemon-runtime-knowledge'
 import type { RUNTIME_BODY_METHOD_NAMES } from './daemon/method-manifest'
+import { runtimeCursorSchema } from './daemon/wire'
+import { collaborationControlSchema, collaborationListSchema, collaborationStartSchema } from './model-collaboration'
+import { modelSelectionIdSchema } from './model-selection'
+import { nativeTaskExecutionRequestSchema, nativeTaskStartSchema } from './native-task-execution'
+import { nativeTaskPreparationRequestSchema } from './native-task-preparation'
+import { nativeWorkflowCutoverRequestSchema } from './native-workflow-cutover'
+import { openArtifactMcpGrantSchema } from './open-artifact'
+import { privateNativeConfigureSchema, privateNativeRecoverModelSchema } from './private-conversation-controls'
+import { privateNativeReadSchema, privateNativeSendSchema, privateNativeControlSchema } from './private-conversations'
+import { workcopyUseRequestSchema, workcopyCleanupRequestSchema } from './workcopy-use'
+import { runRefSchema } from './workflow'
+import { workflowPreviewInputSchema, workflowStartInputSchema, workflowSnapshotInputSchema, workflowEventsInputSchema, workflowStopInputSchema, workflowArtifactInputSchema } from './workflow-application'
+import { workflowWorkspaceRecoveryInputSchema, workflowRecoveryArtifactInputSchema } from './workflow-recovery'
+import { workflowRevisionPreviewInputSchema, workflowRevisionAcceptInputSchema, workflowRevisionStatusInputSchema } from './workflow-revisions'
 export { RUNTIME_BULK, runtimeBlobSchema, runtimeCursorSchema, runtimeStatusSchema, runtimeWireSchema, type RuntimeBlob, type RuntimeCursor, type RuntimeWire } from './daemon/wire'
 export { runtimeRequests, runtimeResults, type RuntimeMethod, type RuntimeRequest, type RuntimeResult, RUNTIME_MUTATING_METHODS } from './daemon/runtime-protocol'
 export { CONVERSATION_METHOD_SET as CONVERSATION_RUNTIME_METHODS } from './daemon/method-manifest'
@@ -119,6 +118,7 @@ export const runtimeBodies = {
   'runtime.conversationCheckpointDiff': taskConversation.extend({
     threadId: id,
     runId: id,
+    fromRunId: id.optional(),
     fromPhase: z.enum(['before', 'after']).optional(),
     toPhase: z.enum(['before', 'after', 'workspace']).optional(),
     ignoreWhitespace: z.boolean().optional(),

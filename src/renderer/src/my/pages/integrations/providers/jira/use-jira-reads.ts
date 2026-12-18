@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef } from 'react'
+import { useInteractionSignal } from '@/utils/interaction-scope'
 import type { JiraIntegrationApi } from '@shared/jira-integration'
-import { useInteractionSignal } from '../../../../../utils/interaction-scope'
 
 /** Cancels only this view's transient reads; admitted daemon jobs have separate explicit controls. */
 export function useJiraReads(api: JiraIntegrationApi, scope: { expectedRoot: string; workspaceId: string } | null) {

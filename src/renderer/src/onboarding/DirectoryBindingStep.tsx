@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { Check, FolderGit2, FolderPlus, LoaderCircle } from 'lucide-react'
-import { hasIpc } from '../api'
-import { taskExecutionApi } from '../crux/execution/api'
-import { useSpaceGitRepos } from '../crux/git/space-git-repos'
-import { projectRootKey } from '../my/navigation'
+import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { hasIpc } from '@/api'
+import { taskExecutionApi } from '@/crux/execution/api'
+import { useSpaceGitRepos } from '@/crux/git/space-git-repos'
+import { projectRootKey } from '@/my/navigation'
 import { folderBaseName } from './space-utils'
 
 export interface DirectoryBindingStepProps {

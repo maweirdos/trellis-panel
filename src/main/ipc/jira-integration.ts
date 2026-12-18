@@ -1,6 +1,6 @@
-import { JIRA_INTEGRATION_CHANNELS as channels, type JiraIntegrationApi } from '../../shared/jira-integration'
+import { ipcFail } from '@shared/ipc-errors'
+import { JIRA_INTEGRATION_CHANNELS as channels, type JiraIntegrationApi } from '@shared/jira-integration'
 import { handle } from './registry'
-import { ipcFail } from '../../shared/ipc-errors'
 
 export type JiraIpcClientFactory = (context: { senderId: number; signal: AbortSignal }) => JiraIntegrationApi
 /** Main centrally declares channels and supplies a real sender-scoped daemon facade. */

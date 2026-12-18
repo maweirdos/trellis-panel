@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import { CheckCircle2, Copy, FileCode2, FileText, FlaskConical, Wrench } from 'lucide-react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
+import { Button, Checkbox } from '@/my/ui'
+import { useApp } from '@/store'
 import type { GitReadonlyFileDiff, GitReadonlyStatus } from '@shared/types'
-import { useApp } from '../../store'
-import { Button, Checkbox } from '../ui'
 import { UnifiedDiff, type DiffInlineComment } from './UnifiedDiff'
 
 type FileCategory = 'impl' | 'test' | 'config'

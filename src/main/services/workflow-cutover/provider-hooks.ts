@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { taskInputCanonical } from '../../../shared/team-canonical'
+import { taskInputCanonical } from '@shared/team-canonical'
 import { fileDigest } from './files'
 
 export const NATIVE_PROVIDER_HOOK_PATH = '.crux/workflow/v1/provider-hook.py'

@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { AcpAgentProfile, AiConfig, ModelItem, ModelProvider } from '../../../shared/types'
-import { getSettings } from '../store'
-import { decryptKeyOf, resolveEndpoint } from '../ai'
-import { resolveAuthorizedDocumentPath } from '../documents/paths'
+import { readBoundedBytes } from '@main/platform/files'
+import { decryptKeyOf, resolveEndpoint } from '@main/services/ai'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { getSettings } from '@main/services/store'
+import { defaultConfiguredModelId } from '@shared/model-selection'
+import type { AcpAgentProfile, AiConfig, ModelItem, ModelProvider } from '@shared/types'
 import { piModelSchema, type PiModel } from './protocol'
-import { readBoundedBytes } from '../../platform/files'
-import { defaultConfiguredModelId } from '../../../shared/model-selection'
 
 function contextWindow(model: ModelItem): number {
   const match = /^\s*(\d+(?:\.\d+)?)\s*([km])?\s*$/i.exec(model.contextWindow ?? '')

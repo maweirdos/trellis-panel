@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { cruxGovernanceInputSchema, type CruxTeamInputSelection, type CruxWorkQuery } from '../../../shared/crux-work'
-import { taskInputBundleDigestText, type TaskInputRead } from '../../../shared/team-task-inputs'
+import { cruxGovernanceInputSchema, type CruxTeamInputSelection, type CruxWorkQuery } from '@shared/crux-work'
+import { taskInputBundleDigestText, type TaskInputRead } from '@shared/team-task-inputs'
 import { CruxWorkError } from './task-workspace-source'
 
 type Scope = CruxWorkQuery & { spaceId: string; taskCreatedAt: string }

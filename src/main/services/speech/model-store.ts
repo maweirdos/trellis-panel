@@ -1,5 +1,3 @@
-import { profileData, profileRoot } from '../../platform/storage-paths'
-import { app } from 'electron'
 import { createHash, randomUUID } from 'node:crypto'
 import {
   createReadStream,
@@ -12,11 +10,13 @@ import {
 } from 'node:fs'
 import { copyFile, link, mkdir, readdir, readlink, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import type { SpeechDownloadSource } from '../../../shared/speech'
-import { proxiedFetch } from '../proxy'
+import { app } from 'electron'
+import { profileData, profileRoot } from '@main/platform/storage-paths'
+import { proxiedFetch } from '@main/services/proxy'
+import type { SpeechDownloadSource } from '@shared/speech'
 import type { SpeechBinaryAsset } from './catalog'
 
 const DOWNLOAD_ATTEMPTS = 3

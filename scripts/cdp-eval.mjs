@@ -54,7 +54,7 @@ async function evaluate(expression) {
 
 async function shot(file) {
   const res = await send('Page.captureScreenshot', { format: 'png' })
-  const { writeFileSync } = await import('fs')
+  const { writeFileSync } = await import('node:fs')
   writeFileSync(file, Buffer.from(res.data, 'base64'))
   console.log('saved', file)
 }

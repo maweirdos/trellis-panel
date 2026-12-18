@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto'
 import { relative } from 'node:path'
 import { databaseDeliveryDescriptorSchema, databaseDeliveryEvidenceSchema, databaseDeliveryFileSchema, databaseDeliveryRuleRefSchema,
   inspectDatabaseDeliveryRegistrations, type DatabaseDeliveryDescriptor, type DatabaseDeliveryEvidence, type DatabaseDeliveryFile,
-  type DatabaseDeliveryReport, type DatabaseDeliveryRuleRef } from '../../../../shared/database-delivery'
-import { nativeTaskBindingSchema, type NativeTaskBinding } from '../../../../shared/native-task-preparation'
-import { executionArtifactRefSchema, executionCodeSourceSchema, executionDocumentRefSchema, type ExecutionArtifactRef, type ExecutionCodeSource } from '../../../../shared/team-execution-artifacts'
-import { executionInputDigestText } from '../../../../shared/team-execution-input'
-import { taskInputCanonical } from '../../../../shared/team-canonical'
-import { teamTaskIdentity } from '../../../../shared/team-task-execution'
+  type DatabaseDeliveryReport, type DatabaseDeliveryRuleRef } from '@shared/database-delivery'
+import { nativeTaskBindingSchema, type NativeTaskBinding } from '@shared/native-task-preparation'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { executionArtifactRefSchema, executionCodeSourceSchema, executionDocumentRefSchema, type ExecutionArtifactRef, type ExecutionCodeSource } from '@shared/team-execution-artifacts'
+import { executionInputDigestText } from '@shared/team-execution-input'
+import { teamTaskIdentity } from '@shared/team-task-execution'
 import { captureSelectedFile, verifyHandoffSource } from './handoff-source'
 
 const hash = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex')

@@ -1,20 +1,16 @@
-import { join, resolve } from 'path'
-import { writeFileSync, readFileSync, statSync } from 'fs'
+import { writeFileSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { clipboard } from 'electron'
-import { runReadonlyReview, runPlannerDispatch, abortDispatch } from '../services/channel-dispatch'
-import { broadcastToWindows } from '../services/bridge'
-import { ipcInvoke, ipcEvent } from '../../shared/ipc-channels'
-import { errorText, errorMessage } from '../../shared/errors'
-import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
-import { updateTaskRecordAt } from '../services/scan'
-import { buildHandoffPackage, readPrdContent } from '../services/handoff'
-import { getSettings } from '../services/store'
-import { createOrOpenTaskFromJira } from '../services/local-task'
-import { runTaskSubtaskCli } from '../services/local-task/cli-runner'
-import { jiraInstanceIdFor } from '../services/jira-instance'
-import { resolveBinding, requireProject } from '../services/integrations/service'
-import { jiraConfig } from '../services/integrations/legacy'
-import { bindingRequestSchema } from '../../shared/integrations'
+import { broadcastToWindows } from '@main/services/bridge'
+import { runReadonlyReview, runPlannerDispatch, abortDispatch } from '@main/services/channel-dispatch'
+import { buildHandoffPackage, readPrdContent } from '@main/services/handoff'
+import { jiraConfig } from '@main/services/integrations/legacy'
+import { resolveBinding, requireProject } from '@main/services/integrations/service'
+import { jiraInstanceIdFor } from '@main/services/jira-instance'
+import { createOrOpenTaskFromJira } from '@main/services/local-task'
+import { runTaskSubtaskCli } from '@main/services/local-task/cli-runner'
+import { updateTaskRecordAt } from '@main/services/scan'
+import { getSettings } from '@main/services/store'
 import {
   getProjectRoot,
   getSnapshot,
@@ -25,7 +21,11 @@ import {
   deleteTaskRecord,
   slugifyTitle,
   markPanelWrite
-} from '../state'
+} from '@main/state'
+import { errorText, errorMessage } from '@shared/errors'
+import { bindingRequestSchema } from '@shared/integrations'
+import { ipcInvoke, ipcEvent } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 /* R0（09-30-r0-trusted-boundary）：task:archive 直写归档（renameSync + 补写 completedAt）

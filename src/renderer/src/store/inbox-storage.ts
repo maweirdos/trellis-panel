@@ -1,5 +1,5 @@
+import type { ProjectSnapshot } from '@shared/types'
 import type { InboxEntry } from './types'
-import type { ProjectSnapshot } from '../../../shared/types'
 
 /**
  * 将收件箱数据与项目最新快照进行对齐（Reconciliation）：

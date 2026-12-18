@@ -1,11 +1,11 @@
-import { useEffect, useState } from 'react'
 import { X } from 'lucide-react'
-import { PrototypePreview } from '../creations/PrototypePreview'
-import { PREVIEW_LIMITS } from '../creations/preview-bridge'
-import { Button } from '../my/ui'
-import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
-import { useOpenCodePreview, type CodePreviewLanguage } from './CodePreviewContext'
+import { useEffect, useState } from 'react'
+import { PrototypePreview } from '@/creations/PrototypePreview'
+import { PREVIEW_LIMITS } from '@/creations/preview-bridge'
+import { Button } from '@/my/ui'
+import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
 import { ArtifactCopyButton } from './ArtifactCopyButton'
+import { useOpenCodePreview, type CodePreviewLanguage } from './CodePreviewContext'
 
 export function GeneratedCodePreviewContent({ source, language, fill = false }: { source: string; language: CodePreviewLanguage; fill?: boolean }): JSX.Element {
   const [imageError, setImageError] = useState(false)

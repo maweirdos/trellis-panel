@@ -1,12 +1,12 @@
-import type { CruxTaskStage } from '../../../../shared/crux'
-import { requiresApprovedPlan, type CollaborationMaterial } from '../../../../shared/collaboration-materials'
-import type { CollaborationStep } from '../../../../shared/model-collaboration'
-import { matchesCollaborationApproval } from '../../../../shared/team-collaboration-policy'
-import type { TaskInputBundle } from '../../../../shared/team-task-inputs'
-import { DaemonError } from '../../../platform/errors'
-import { assertTeamContent } from '../../../services/model-collaboration/content'
-import { selectedMaterials } from '../../../services/model-collaboration/materials'
-import { hash } from '../../../services/private-conversations/files'
+import { DaemonError } from '@main/platform/errors'
+import { assertTeamContent } from '@main/services/model-collaboration/content'
+import { selectedMaterials } from '@main/services/model-collaboration/materials'
+import { hash } from '@main/services/private-conversations/files'
+import { requiresApprovedPlan, type CollaborationMaterial } from '@shared/collaboration-materials'
+import type { CruxTaskStage } from '@shared/crux'
+import type { CollaborationStep } from '@shared/model-collaboration'
+import { matchesCollaborationApproval } from '@shared/team-collaboration-policy'
+import type { TaskInputBundle } from '@shared/team-task-inputs'
 
 export type PreparedRole = { agentId: string; name?: string; skills: string[] }
 type PreparedStep = { text: string; role?: PreparedRole }

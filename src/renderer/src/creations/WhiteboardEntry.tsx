@@ -1,9 +1,9 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { ArrowLeft } from 'lucide-react'
-import { api } from '../api'
-import { useCrux } from '../crux/store'
-import { PageBody, PageHeader, PageLayout } from '../my/layout/PageLayout'
-import { Button } from '../my/ui'
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { useCrux } from '@/crux/store'
+import { PageBody, PageHeader, PageLayout } from '@/my/layout/PageLayout'
+import { Button } from '@/my/ui'
 import { WhiteboardWorkspace, type WhiteboardWorkspaceAdapter } from './WhiteboardWorkspace'
 
 type WorkspaceState = ReturnType<typeof useCrux.getState>

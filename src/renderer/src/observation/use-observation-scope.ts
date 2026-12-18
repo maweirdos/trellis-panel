@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api } from '../api'
-import { useApp } from '../store'
-import { observationScopeKey } from '../store/slices/observation'
-import { projectReceipts, type ReceiptProjectionResult } from '../../../shared/observability/receipt'
-import type { ObservationCursor, ObservationHealth, ObservationItem, ObservationScope } from '../../../shared/observability/store'
+import { api } from '@/api'
+import { useApp } from '@/store'
+import { observationScopeKey } from '@/store/slices/observation'
+import { projectReceipts, type ReceiptProjectionResult } from '@shared/observability/receipt'
+import type { ObservationCursor, ObservationItem, ObservationScope } from '@shared/observability/store'
 
 const EMPTY_OBSERVATION_EVENTS: readonly ObservationItem[] = []
 
@@ -37,7 +37,7 @@ export interface ObservationScopeController {
   scopeKey: string
   status: 'connecting' | 'live' | 'closed' | 'error'
   error: string | null
-  events: Array<import('../../../shared/observability/store').ObservationItem>
+  events: Array<import('@shared/observability/store').ObservationItem>
   cursor: ObservationCursor | null
   lastResetAtMs: number | null
   receipts: ReceiptProjectionResult

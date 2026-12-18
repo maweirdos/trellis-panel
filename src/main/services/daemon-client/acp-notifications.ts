@@ -1,7 +1,7 @@
 import { relative } from 'node:path'
-import type { RuntimeBody, RuntimeBodyMethod } from '../../../shared/daemon-runtime'
-import type { AcpMaterialChange, TimelineEventKind } from '../../../shared/types'
-import { installNonDaemonTimelineForwarder } from '../host-event-sink'
+import { installNonDaemonTimelineForwarder } from '@main/services/host-event-sink'
+import type { RuntimeBody, RuntimeBodyMethod } from '@shared/daemon-runtime'
+import type { AcpMaterialChange, TimelineEventKind } from '@shared/types'
 import { runtimeCall } from './runtime'
 
 /** Watcher/bridge projections carry no ownership claim; failures stay observable. */

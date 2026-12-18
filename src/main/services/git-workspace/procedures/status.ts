@@ -1,7 +1,7 @@
-import { gitWorkspaceStatusSchema, type GitWorkspaceStatusResult } from '../../../../shared/git-workspace'
-import { workspaceFailure } from '../types'
-import { parse, checkScope } from '../lib/helpers'
-import { repositoryState } from '../lib/state'
+import { parse, checkScope } from '@main/services/git-workspace/lib/helpers'
+import { repositoryState } from '@main/services/git-workspace/lib/state'
+import { workspaceFailure } from '@main/services/git-workspace/types'
+import { gitWorkspaceStatusSchema, type GitWorkspaceStatusResult } from '@shared/git-workspace'
 
 export async function status(root: string, input?: unknown): Promise<GitWorkspaceStatusResult> {
   try {

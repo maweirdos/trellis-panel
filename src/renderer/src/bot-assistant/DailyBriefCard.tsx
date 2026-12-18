@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { AlertTriangle, ChevronDown, ChevronRight, RefreshCw, Sparkles } from 'lucide-react'
-import type { BotBriefItem, BotDailyBrief } from '../../../shared/bot-domain'
-import { Button, DisclosureGrid } from '../my/ui'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { Button, DisclosureGrid } from '@/my/ui'
+import type { BotBriefItem, BotDailyBrief } from '@shared/bot-domain'
 
 interface DailyBriefCardProps {
   readonly brief: BotDailyBrief | null | undefined

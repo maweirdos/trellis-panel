@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import { fixVersionDetailsSchema } from './task-launch-branches'
 import { deliveryExpectationSchema } from './external-work/delivery'
 import { providerIdSchema } from './integrations'
 import { ipcFail, IpcErrorCode, type IpcFail } from './ipc-errors'
+import { fixVersionDetailsSchema } from './task-launch-branches'
 
 /**
  * 外部任务源通用契约（External Task Tracker Framework）。

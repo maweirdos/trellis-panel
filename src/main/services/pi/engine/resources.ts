@@ -3,9 +3,9 @@ import { devNull } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { DefaultResourceLoader, loadSkills, type ExtensionFactory, type McpServerConfig, type SettingsManager } from '@earendil-works/pi-coding-agent'
 import { z } from 'zod'
-import type { PiInitialize } from '../protocol'
+import type { PiInitialize } from '@main/services/pi/protocol'
+import { DESIGN_GENERATION_TOOL_INSTRUCTIONS } from '@shared/design-generation'
 import { isWithin } from './storage'
-import { DESIGN_GENERATION_TOOL_INSTRUCTIONS } from '../../../../shared/design-generation'
 
 const literalValue = z.string().refine(value => !value.startsWith('!'), 'MCP command-valued credentials are disabled')
 const interactiveDeliveryInstructions = `Follow the user's requested deliverable, interaction, and behavior requirements. Choose the implementation from the whole request and conversation, without requiring special keywords or a rewritten prompt.

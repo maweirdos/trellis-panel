@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { readdirSync } from 'node:fs'
-import type { KnowledgeArtifact, KnowledgeScope } from '../../../shared/knowledge-access'
-import type { KnowledgeConversationContext, KnowledgeConversationInput, KnowledgeConversationResult } from '../../../shared/knowledge-conversation'
-import { createKnowledgePlanningTask } from './workspace-host'
-import { IntegrationError } from '../integrations/types'
+import { IntegrationError } from '@main/services/integrations/types'
+import { conversationOperationId, conversationPayloadHash } from '@main/services/knowledge-mcp/operation'
+import type { KnowledgeArtifact, KnowledgeScope } from '@shared/knowledge-access'
+import type { KnowledgeConversationContext, KnowledgeConversationInput, KnowledgeConversationResult } from '@shared/knowledge-conversation'
 import { artifactRead, assertArtifactCurrent, handoffKnowledgeArtifact, materialPath, materialRead, readTaskPrd, saveKnowledgeArtifact } from './materials'
 import { knowledgeHash, readKnowledgeState, readConversationActions, updateConversationActions, type ConversationAction } from './repository'
-import { conversationOperationId, conversationPayloadHash } from '../knowledge-mcp/operation'
 import type { KnowledgeAccessService } from './service'
 import type { KnowledgeOwner } from './types'
+import { createKnowledgePlanningTask } from './workspace-host'
 
 type Action = ConversationAction
 type Mutation = Exclude<KnowledgeConversationInput, { kind: 'context' | 'read_document' | 'read_task' }>

@@ -1,19 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import * as Effect from 'effect/Effect'
-import { DaemonError } from '../../../platform/errors'
-import type { ConversationRunEvidence } from '../../../../shared/conversation/desktop'
+import * as Schema from 'effect/Schema'
+import { DaemonError } from '@main/platform/errors'
+import { parseArtifactsSlashCommand } from '@main/services/open-artifact/intent'
 import type {
   ConversationLifecycleEvent,
   ConversationNativeTerminalEvidence,
   ConversationProjectedWorkItem,
   ConversationRuntimeRequest,
-} from '../../../../shared/conversation/command-runtime'
-import * as Schema from 'effect/Schema'
-import { OrchestrationV2DomainEventJson, type OrchestrationV2DomainEvent } from '../../../../shared/conversation/contracts'
-import { parseArtifactsSlashCommand } from '../../open-artifact/intent'
+} from '@shared/conversation/command-runtime'
+import { OrchestrationV2DomainEventJson, type OrchestrationV2DomainEvent } from '@shared/conversation/contracts'
 import type { ConversationEventSink } from './EventSink'
-import { lifecycleEvent, type ThreadEffectRow } from './ThreadCommands'
 import {
   RESTART_CONTINUATION_EFFECT_TYPE,
   cancelledWorkFromTurnItem,
@@ -26,6 +24,7 @@ import {
   type RestartCancelledWork,
   type RestartContinuationEffectPayload,
 } from './RestartContinuation'
+import { lifecycleEvent, type ThreadEffectRow } from './ThreadCommands'
 
 export interface DispatchAttempt {
   readonly attempt_id: string

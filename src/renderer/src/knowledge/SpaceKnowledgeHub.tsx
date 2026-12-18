@@ -1,15 +1,15 @@
-import { lazy, useEffect, type JSX } from 'react'
-import { SlidersHorizontal } from 'lucide-react'
-import { resolveSpaceModules } from '@shared/crux-space-presets'
-import { api } from '../api'
-import { useCrux } from '../crux/store'
-import { useApp } from '../store'
-import { Button } from '../my/ui'
-import { LazyStage } from '@workspace/controls/PageLoading'
 import './space-knowledge.css'
+import { SlidersHorizontal } from 'lucide-react'
+import { lazy, useEffect, type JSX } from 'react'
+import { api } from '@/api'
+import { useCrux } from '@/crux/store'
+import { Button } from '@/my/ui'
+import { useApp } from '@/store'
+import { resolveSpaceModules } from '@shared/crux-space-presets'
+import { LazyStage } from '@workspace/controls/PageLoading'
 
 const CreationWorkspace = lazy(() =>
-  import('../creations/CreationWorkspace').then((module) => ({ default: module.CreationWorkspace }))
+  import('@/creations/CreationWorkspace').then((module) => ({ default: module.CreationWorkspace }))
 )
 
 export function SpaceKnowledgeHub({

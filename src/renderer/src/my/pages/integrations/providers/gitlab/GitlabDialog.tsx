@@ -1,8 +1,8 @@
-import type { JSX, ReactNode } from 'react'
-import { LoaderCircle, X } from 'lucide-react'
-import { Modal } from '../../../../ui'
-import { IntegrationProductIcon } from '../../IntegrationProductIcon'
 import './gitlab.css'
+import { LoaderCircle, X } from 'lucide-react'
+import type { JSX, ReactNode } from 'react'
+import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
+import { Modal } from '@/my/ui'
 
 /** Keep provider dialogs inside the shared theme, focus and interaction owner. */
 export function GitlabDialog({ title, subtitle, busy, error, close, children, drawer = false }: {

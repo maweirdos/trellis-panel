@@ -8,7 +8,7 @@ import * as Sse from 'effect/encoding/Sse'
 import * as FetchHttpClient from 'effect/http/FetchHttpClient'
 import * as HttpClient from 'effect/http/HttpClient'
 import * as HttpClientRequest from 'effect/http/HttpClientRequest'
-import { DaemonError } from '../../../../platform/errors'
+import { DaemonError } from '@main/platform/errors'
 
 export type OpenCodeNativeEvent = typeof OpenCodeEvent.Type
 type UnreadableExecution = { readonly type: 'unreadable-execution'; readonly sessionId: string }

@@ -9,7 +9,7 @@ import type {
   ProviderQuotaSnapshot,
   UsageOverviewReport,
   UsageQuotasReport,
-} from '../../../shared/model-usage'
+} from '@shared/model-usage'
 import { UsageLedgerCache } from './cache'
 import {
   applyModelUsageConfigPatch,

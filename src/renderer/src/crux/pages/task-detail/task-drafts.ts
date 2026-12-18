@@ -1,7 +1,7 @@
 import { useCallback, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
+import { useCrux } from '@/crux/store'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
-import { useCrux } from '../../store'
 import { canReadTaskSpace, taskSourceKey } from './use-task-source'
 
 interface DraftScope {

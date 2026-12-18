@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, realpathSync, statSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
-import type { WorkcopyIdentity, WorkcopyObservation } from '../../../shared/workcopy-use'
-import { DaemonError } from '../../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import type { WorkcopyIdentity, WorkcopyObservation } from '@shared/workcopy-use'
 
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 function physical(path: string): { path: string; id: string } {

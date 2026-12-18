@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { requirementPredecessorSchema, requirementTaskOriginSchema, type RequirementPredecessor } from '../../../shared/conversation-requirements'
-import { runRefSchema, type RunRef } from '../../../shared/workflow'
-import { runtimeCall } from '../daemon-client/runtime'
+import { runtimeCall } from '@main/services/daemon-client/runtime'
+import { requirementPredecessorSchema, requirementTaskOriginSchema, type RequirementPredecessor } from '@shared/conversation-requirements'
+import { runRefSchema, type RunRef } from '@shared/workflow'
 import { directoryIdentity, readRegular } from './files'
 import { RequirementError, utf8 } from './requirement-files'
 

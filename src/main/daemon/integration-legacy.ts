@@ -1,15 +1,15 @@
 import type { z } from 'zod'
+import type { NotificationFormatter } from '@main/services/integrations/notification-format'
+import * as service from '@main/services/integrations/service'
+import { IntegrationError } from '@main/services/integrations/types'
+import type { ProcessOwner } from '@shared/daemon'
 import {
   legacyIntegrationRequestSchema, legacyIntegrationResults, legacyIntegrationResultSchema,
   type LegacyIntegrationRequest
-} from '../../shared/integration-native'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import * as service from '../services/integrations/service'
-import type { NotificationFormatter } from '../services/integrations/notification-format'
-import { IntegrationError } from '../services/integrations/types'
-import type { DaemonWorkspaceScope } from './workspace-scope'
-import type { ProcessOwner } from '../../shared/daemon'
+} from '@shared/integration-native'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
 import { createTeamGitlabAuthorizations } from './team-gitlab'
+import type { DaemonWorkspaceScope } from './workspace-scope'
 
 type Result = z.infer<typeof legacyIntegrationResultSchema>
 

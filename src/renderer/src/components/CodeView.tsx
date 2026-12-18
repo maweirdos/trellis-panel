@@ -1,5 +1,4 @@
-import { useMemo } from 'react'
-import type { JSX } from 'react'
+import { useMemo, type JSX } from 'react'
 
 /**
  * 轻量语法高亮 —— 面向产物预览的"够用即可"实现：

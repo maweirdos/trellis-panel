@@ -1,4 +1,4 @@
-import type { ExternalConversation, TaskConversationSource, TaskConversationSourceStatus } from '../../../shared/task-conversations'
+import type { ExternalConversation, TaskConversationSource, TaskConversationSourceStatus } from '@shared/task-conversations'
 
 /** Main-only evidence; never spread these fields into renderer responses. */
 export type NativeTaskEvidence = NativeIdentity & { taskDir: string; projectTaskId: string | null; occurredAt: number }

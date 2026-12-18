@@ -1,15 +1,15 @@
 import { createHmac, randomBytes } from 'node:crypto'
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
-import type { ApplicationConfig } from '../../../../shared/app-runtime'
-import type { WorkcopyIdentity } from '../../../../shared/workcopy-use'
-import { AppRuntimeError, type RuntimePortAssignment, type StoredApplication } from '../types'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
+import { rewriteVite } from '@main/services/app-runtime/task-runtime-group-ports'
+import { AppRuntimeError, type RuntimePortAssignment, type StoredApplication } from '@main/services/app-runtime/types'
+import { resolveWorkcopy } from '@main/services/workcopy-use'
+import type { ApplicationConfig } from '@shared/app-runtime'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import type { WorkcopyIdentity } from '@shared/workcopy-use'
 import { loadEnvironment, mergeEnvironment } from './env'
-import { canonicalDirectory, reveal } from './persistence'
-import { resolveWorkcopy } from '../../workcopy-use'
 import { assertMemberPaths, requireMemberPath } from './member-applications'
-import { rewriteVite } from '../task-runtime-group-ports'
+import { canonicalDirectory, reveal } from './persistence'
 
 export interface LaunchPlan { executable: string; args: string[]; cwd: string; workcopy: WorkcopyIdentity; env: NodeJS.ProcessEnv; secrets: string[]; fingerprint: string; inputFingerprint: string; command: string; envFiles: string[]; portAssignment?: RuntimePortAssignment }
 // Approval comparisons are private to this native session. Persisted outputs are

@@ -1,9 +1,9 @@
-import { getHostNetFetch } from '../../../platform/host-env'
-import { proxiedFetch } from '../../proxy'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { IntegrationError, type KnowledgePort, type ResolvedConnection } from '../types'
-import type { KnowledgeFolder } from '../../../../shared/knowledge-access'
+import { getHostNetFetch } from '@main/platform/host-env'
+import { IntegrationError, type KnowledgePort, type ResolvedConnection } from '@main/services/integrations/types'
+import { proxiedFetch } from '@main/services/proxy'
+import type { KnowledgeFolder } from '@shared/knowledge-access'
 
 const MAX_RESPONSE = 2 * 1024 * 1024
 const id = z.string().min(1).max(256)

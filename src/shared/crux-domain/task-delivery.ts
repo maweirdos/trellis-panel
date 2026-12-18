@@ -1,11 +1,11 @@
-import type { CruxSnapshot, CruxTask, CruxTaskWorkflow, CruxTransitionTaskInput } from '../crux'
+import type { CruxSnapshot, CruxTask, CruxTaskWorkflow, CruxTransitionTaskInput } from '@shared/crux'
 import {
   recordTaskDeliveryInputSchema,
   type AdoptTaskDeliveryProtocol, type RecordTaskDeliveryInput, type RequirementBaselineInput,
   type TaskDelivery, type TaskDeliveryAuthorityContext, type TaskDeliveryDependencies, type TaskDeliveryEventLinks,
   type TaskDeliveryInput, type TaskDeliveryIssueDecisionInput, type TaskDeliveryIssueInput, type TaskDeliveryRoles,
   type TaskDeliveryState, type TaskMaterialReference, type TaskTestRun, type TaskTestRunInput
-} from '../task-delivery'
+} from '@shared/task-delivery'
 import { pushActivity, pushInbox } from './activity-inbox'
 import { CruxError } from './errors'
 import { mutate, nextId } from './store'

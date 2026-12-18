@@ -1,9 +1,9 @@
-import type { JiraFields } from '../../../../../shared/jira-integration'
-import { jiraV2AddComment, jiraV2Create, jiraV2CreateMeta, jiraV2EditMeta, jiraV2Transitions, jiraV2Update, jiraTransitionVerified, type JiraV2WriteFields } from '../../../jira'
-import { recordOf, rowsOf, textOf } from '../../transport'
-import { JiraWorkspaceError } from '../types'
-import { JiraRemote } from './remote'
+import { JiraWorkspaceError } from '@main/services/integrations/jira-workspace/types'
+import { recordOf, rowsOf, textOf } from '@main/services/integrations/transport'
+import { jiraV2AddComment, jiraV2Create, jiraV2CreateMeta, jiraV2EditMeta, jiraV2Transitions, jiraV2Update, jiraTransitionVerified, type JiraV2WriteFields } from '@main/services/jira'
+import type { JiraFields } from '@shared/jira-integration'
 import { commentReceiptMarker } from './comment-receipt'
+import { JiraRemote } from './remote'
 
 const fieldNames = { title: 'summary', description: 'description', priority: 'priority', assignee: 'assignee', labels: 'labels', type: 'issuetype' } as const
 /** Only mapped supported fields are translated; status/comments have separate guarded operations. */

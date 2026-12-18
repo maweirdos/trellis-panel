@@ -1,7 +1,7 @@
-import { useRef, useId, type JSX, type ReactNode, type RefObject, type KeyboardEvent, type FocusEvent } from 'react'
-import { Check, ChevronDown } from 'lucide-react'
 import { clsx } from 'clsx'
-import { Dropdown } from '../my/ui'
+import { Check, ChevronDown } from 'lucide-react'
+import { useRef, useId, type JSX, type ReactNode, type RefObject, type KeyboardEvent, type FocusEvent } from 'react'
+import { Dropdown } from '@/my/ui'
 
 export interface SelectOption<T extends string = string> {
   value: T

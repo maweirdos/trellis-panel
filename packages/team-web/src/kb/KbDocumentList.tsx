@@ -1,4 +1,3 @@
-import type { JSX, PointerEvent as ReactPointerEvent } from 'react'
 import { clsx } from 'clsx'
 import {
   FileUp,
@@ -13,8 +12,10 @@ import {
   Search,
   Trash2
 } from 'lucide-react'
+import type { JSX, PointerEvent as ReactPointerEvent } from 'react'
 import type { KbCollection, KbDocument, KbSearchHit, KbSearchResponse } from '@shared/kb-v2'
 import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, EmptyState, SignalMeter } from '@workspace/controls/ui'
+import type { TwKbDropState } from './KbDragOverlay'
 import {
   formatBytes,
   formatCompactTime,
@@ -25,7 +26,6 @@ import {
   renderHighlightedSnippet,
   scoreToSignalLevel
 } from './kb-helpers'
-import type { TwKbDropState } from './KbDragOverlay'
 
 export type KbViewMode = 'grid' | 'list'
 

@@ -1,6 +1,6 @@
-import type { ProjectSnapshot } from '../../../shared/types'
+import type { ResourceTier } from '@shared/resource-tier'
+import type { ProjectSnapshot } from '@shared/types'
 import type { IntegrationRegistry } from './registry'
-import type { ResourceTier } from '../../../shared/resource-tier'
 
 /** Native composition only; the implementation must resolve an already authorized scope. */
 export interface IntegrationWorkspaceHost {

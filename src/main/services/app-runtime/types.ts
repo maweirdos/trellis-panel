@@ -1,11 +1,27 @@
-import { z } from 'zod'
 import type { ChildProcess } from 'node:child_process'
-import type { ApplicationConfig, ApplicationFailure, ApplicationLaunchPreview, ApplicationPortState, ApplicationReadinessState, ApplicationRun, ApplicationProcessState, ApplicationEnvironmentCheck, ApplicationTaskServiceUse, ApplicationRunSnapshot, ApplicationSummary } from '../../../shared/app-runtime'
-import { applicationConfigSchema, applicationPortSchema, applicationReadinessSchema, applicationRunSnapshotSchema, applicationTaskServiceUseSchema } from '../../../shared/app-runtime'
-import { IpcErrorCode, ipcFail } from '../../../shared/ipc-errors'
-import { workcopyLeaseSchema, workcopyOwnerSchema } from '../../../shared/workcopy-use'
-import type { AcpJobOwner } from '../workcopy-use/acp-jobs'
-import { DaemonError } from '../../platform/errors'
+import { z } from 'zod'
+import { DaemonError } from '@main/platform/errors'
+import type { AcpJobOwner } from '@main/services/workcopy-use/acp-jobs'
+import {
+  type ApplicationConfig,
+  type ApplicationFailure,
+  type ApplicationLaunchPreview,
+  type ApplicationPortState,
+  type ApplicationReadinessState,
+  type ApplicationRun,
+  type ApplicationProcessState,
+  type ApplicationEnvironmentCheck,
+  type ApplicationTaskServiceUse,
+  type ApplicationRunSnapshot,
+  type ApplicationSummary,
+  applicationConfigSchema,
+  applicationPortSchema,
+  applicationReadinessSchema,
+  applicationRunSnapshotSchema,
+  applicationTaskServiceUseSchema,
+} from '@shared/app-runtime'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
+import { workcopyLeaseSchema, workcopyOwnerSchema } from '@shared/workcopy-use'
 
 export const processIdentitySchema = z.object({ pid: z.number().int().positive(), parentPid: z.number().int().nonnegative(), createdAt: z.string(), executable: z.string().nullable(), commandHash: z.string() })
 export type ProcessIdentity = z.infer<typeof processIdentitySchema>

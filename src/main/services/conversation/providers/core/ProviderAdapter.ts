@@ -1,5 +1,10 @@
-import type { OrchestrationV2HistoricalMessage } from "../../../../../shared/conversation/contracts.ts";
+import * as Context from "effect/Context";
+import type * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import type * as Stream from "effect/Stream";
 import {
+  type OrchestrationV2HistoricalMessage,
   type AgentFeedbackMode,
   ChatAttachment,
   CheckpointId,
@@ -36,13 +41,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-} from "../../../../../shared/conversation/contracts.ts";
-import * as Context from "effect/Context";
-import * as Schema from "effect/Schema";
-import type * as Effect from "effect/Effect";
-import type * as Scope from "effect/Scope";
-import type * as Stream from "effect/Stream";
-
+} from "@shared/conversation/contracts.ts";
 import type {
   ProviderSelectionTransitionInput,
   ProviderSelectionTransitionPlan,

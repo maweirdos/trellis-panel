@@ -1,10 +1,10 @@
-import { useState, type JSX } from 'react'
 import { ChevronRight } from 'lucide-react'
-import { SOURCE_PART_BYTES, taskSourceFiles, type TaskSourceFile } from '@shared/task-source-files'
+import { useState, type JSX } from 'react'
+import { api } from '@/api'
+import { conversationClient, conversationValue } from '@/conversations/client'
+import { Button, Checkbox, DisclosureGrid } from '@/my/ui'
 import type { CruxMaterialScope } from '@shared/crux-task-materials'
-import { api } from '../../../api'
-import { Button, Checkbox, DisclosureGrid } from '../../../my/ui'
-import { conversationClient, conversationValue } from '../../../conversations/client'
+import { SOURCE_PART_BYTES, taskSourceFiles, type TaskSourceFile } from '@shared/task-source-files'
 import type { TaskHandoffSource } from '@workspace/collaboration/task-detail/task-handoff-source'
 
 type Captured = { file: TaskSourceFile; bytes: Uint8Array<ArrayBuffer> }

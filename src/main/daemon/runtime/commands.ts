@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { runtimeWireSchema, type RuntimeWire } from '../../../shared/daemon/wire'
-import { DaemonError } from '../../platform/errors'
-import { readBounded, writeAtomic } from '../../platform/files'
-import { canonicalWorkflowJson } from '../../../shared/workflow'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { runtimeWireSchema, type RuntimeWire } from '@shared/daemon/wire'
+import { canonicalWorkflowJson } from '@shared/workflow'
 
 const receipt = z.object({ version: z.literal(1), epoch: z.string().uuid(), originalEpoch: z.string().uuid().optional(), root: z.string(), method: z.string(), digest: z.string().length(64), state: z.enum(['dispatching', 'completed', 'unknown']), result: runtimeWireSchema.optional() }).strict()
 /** Write-ahead dispatch receipts. A lost/restarted result never repeats native writes. */

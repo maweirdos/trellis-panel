@@ -1,18 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { prepareExecutionAgentRules } from '@main/services/agent-rules'
+import type { withDesktopTeamService } from '@main/services/team-desktop'
 import {
   editorWorkflowHookContextSchema, editorWorkflowHookReadySchema, editorWorkflowSessionBindSchema,
   editorWorkflowSessionBindingSchema, editorWorkflowSessionKeySchema, editorWorkflowSessionProofSchema,
   type EditorWorkflowHookContext, type EditorWorkflowSessionBind, type EditorWorkflowSessionKey,
   type EditorWorkflowSessionProof, type EditorWorkflowSessionBinding, type EditorWorkflowUnavailableReason
-} from '../../../shared/editor-workflow-session'
+} from '@shared/editor-workflow-session'
+import { taskInputCanonical } from '@shared/team-canonical'
 import {
   executionContextPacketSchema, executionInputResourceViewSchema, executionInputViewSchema,
   type ExecutionInputSource, type ExecutionInputView
-} from '../../../shared/team-execution-input'
-import { teamExecutionViewSchema, teamTaskIdentity, type TeamTaskRef } from '../../../shared/team-task-execution'
-import { taskInputCanonical } from '../../../shared/team-canonical'
-import { prepareExecutionAgentRules } from '../agent-rules'
-import type { withDesktopTeamService } from '../team-desktop'
+} from '@shared/team-execution-input'
+import { teamExecutionViewSchema, teamTaskIdentity, type TeamTaskRef } from '@shared/team-task-execution'
 
 const MAX_BINDINGS = 64
 

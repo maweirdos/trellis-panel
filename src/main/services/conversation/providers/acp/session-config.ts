@@ -1,9 +1,9 @@
 import type { SessionConfigOption } from '@agentclientprotocol/sdk/experimental/v2'
 import { z } from 'zod'
-import type { ConversationDriverModel, ConversationDriverOption } from '../../../../../shared/conversation/driverCatalog'
-import type { ProviderOptionSelections } from '../../../../../shared/conversation/model'
-import { DaemonError } from '../../../../platform/errors'
-import { AcpProtocolError, normalizeSessionConfigOption, type AcpV2Client } from '../../../acp/v2'
+import { DaemonError } from '@main/platform/errors'
+import { AcpProtocolError, normalizeSessionConfigOption, type AcpV2Client } from '@main/services/acp/v2'
+import type { ConversationDriverModel, ConversationDriverOption } from '@shared/conversation/driverCatalog'
+import type { ProviderOptionSelections } from '@shared/conversation/model'
 
 export type SessionResult = {
   readonly sessionId?: string

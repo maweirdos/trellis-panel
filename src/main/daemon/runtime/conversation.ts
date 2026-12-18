@@ -3,57 +3,33 @@ import { existsSync, statSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
 import * as Effect from 'effect/Effect'
 import * as Schema from 'effect/Schema'
-import type { BotConversationPort, BotTurnSettledEvent } from '../bot-domain/adopted-thread-driver'
-import { collaborationFollowUp, collaborationQuestion } from './collaboration/worker-control'
-import type { WorkerScope } from './collaboration/worker'
-import type { CollaborationWriter } from './collaboration/worker-workspace'
-import { openConversationDatabase } from '../../services/conversation/persistence/database'
-import { ConversationProjectionStore } from '../../services/conversation/persistence/ProjectionStore'
-import { ConversationSearchIndex } from '../../services/conversation/persistence/SearchIndex'
-import { ConversationAttachmentStore } from '../../services/conversation/attachments'
-import { conversationAttachmentDraftScope } from '../../services/conversation/attachments/claims'
-import { prepareConversationKnowledge } from '../../services/conversation/attachments/knowledge'
-import type { ConversationKnowledgeAttachment } from '../../../shared/conversation/knowledge-reference'
-import type { ConversationProjectRoleSelection } from '../../../shared/conversation/project-role'
-import type { ProjectRoleSnapshot } from '../../services/conversation/project-role'
-import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conversation/providerPolicy'
-import type { OpenArtifactMcpGrant } from '../../../shared/open-artifact'
-import { expandAssistantCitationsForProvider } from '../../../shared/conversation/assistantCitationText'
-import { CONVERSATION_AGENT_WIRE_PREFIX_HEADER, CONVERSATION_TASK_EXECUTION_TAG, resolveConversationThreadAgent } from '../../../shared/conversation/agent-binding'
-import { classifyConversationFailure } from '../../../shared/conversation/failure-taxonomy'
-import { ThreadMessageIntake } from '../../services/conversation/orchestration/ThreadMessageIntake'
-import { ConversationEventSink } from '../../services/conversation/orchestration/EventSink'
-import { ThreadCommands, lifecycleEvent, type ThreadEffectRow } from '../../services/conversation/orchestration/ThreadCommands'
-import { completeThreadDeletion, recordThreadDeletionDetach } from '../../services/conversation/orchestration/ThreadDeletion'
-import { compactSqliteDatabase } from '../../services/storage/zstd-codec'
-import { ThreadRelations } from '../../services/conversation/orchestration/ThreadRelations'
-import { compactionFromPayload, ThreadContinuation } from '../../services/conversation/orchestration/ThreadContinuation'
-import { ContextHandoff, renderPortableHistory, type PortableHistory } from '../../services/conversation/orchestration/ContextHandoff'
+import type { BotConversationPort, BotTurnSettledEvent } from '@main/daemon/bot-domain/adopted-thread-driver'
+import { DaemonError } from '@main/platform/errors'
+import { ConversationAttachmentStore } from '@main/services/conversation/attachments'
+import { conversationAttachmentDraftScope } from '@main/services/conversation/attachments/claims'
+import { prepareConversationKnowledge } from '@main/services/conversation/attachments/knowledge'
+import { CheckpointService } from '@main/services/conversation/orchestration/CheckpointService'
+import { CommandRouter } from '@main/services/conversation/orchestration/CommandRouter'
+import { ContextHandoff, renderPortableHistory, type PortableHistory } from '@main/services/conversation/orchestration/ContextHandoff'
+import {
+  completionIntent, planDelegatedCompletionDelivery, requireUnchangedCompletion, type DelegatedCompletionIntent,
+} from '@main/services/conversation/orchestration/DelegatedCompletion'
 import {
   DEFAULT_DELEGATION_WAIT_MS, MAX_DELEGATION_WAIT_MS, DelegatedWork, delegateTaskArguments, delegationOperationId,
   taskRespondArguments, taskStatusArguments,
-} from '../../services/conversation/orchestration/DelegatedWork'
-import {
-  completionIntent, planDelegatedCompletionDelivery, requireUnchangedCompletion, type DelegatedCompletionIntent,
-} from '../../services/conversation/orchestration/DelegatedCompletion'
-import { ConversationDeadlineError, ConversationEffectWorker, awaitDeadline, runBounded } from '../../services/conversation/orchestration/EffectWorker'
-import {
-  ProviderSessionManager, driverSlotKey, type DriverIdentity,
-} from '../../services/conversation/orchestration/ProviderSessionManager'
-import { CommandRouter } from '../../services/conversation/orchestration/CommandRouter'
-import { ProviderTurnControlService } from '../../services/conversation/orchestration/ProviderTurnControlService'
-import { ProviderTurnStartService } from '../../services/conversation/orchestration/ProviderTurnStartService'
-import { RuntimeRequestService } from '../../services/conversation/orchestration/RuntimeRequestService'
+} from '@main/services/conversation/orchestration/DelegatedWork'
+import { prepareDelegatedWorktree, recoverDelegatedWorktreePreparation, verifyDelegatedWorktree } from '@main/services/conversation/orchestration/DelegatedWorktree'
+import { ConversationDeadlineError, ConversationEffectWorker, awaitDeadline, runBounded } from '@main/services/conversation/orchestration/EffectWorker'
+import { ConversationEventSink } from '@main/services/conversation/orchestration/EventSink'
+import { IdleCompactionService } from '@main/services/conversation/orchestration/IdleCompactionService'
 import {
   ProviderEventIngestor, buildDelegatedCompletionDeliveryUpdates,
-} from '../../services/conversation/orchestration/ProviderEventIngestor'
-import { RunFinalizationService } from '../../services/conversation/orchestration/RunFinalizationService'
-import { UsageLimitRecoveryWorker } from '../../services/conversation/orchestration/UsageLimitRecoveryWorker'
-import { IdleCompactionService } from '../../services/conversation/orchestration/IdleCompactionService'
-import { CheckpointService } from '../../services/conversation/orchestration/CheckpointService'
-import { ThreadSearchService, type ThreadInlineMatch } from '../../services/conversation/orchestration/ThreadSearchService'
-import { ThreadTitleService, type ThreadTitleGenerator } from '../../services/conversation/orchestration/ThreadTitleService'
-import { normalizeTurnConfig } from '../../services/conversation/providers/registry'
+} from '@main/services/conversation/orchestration/ProviderEventIngestor'
+import {
+  ProviderSessionManager, driverSlotKey, type DriverIdentity,
+} from '@main/services/conversation/orchestration/ProviderSessionManager'
+import { ProviderTurnControlService } from '@main/services/conversation/orchestration/ProviderTurnControlService'
+import { ProviderTurnStartService } from '@main/services/conversation/orchestration/ProviderTurnStartService'
 import {
   RESTART_CONTINUATION_EFFECT_TYPE,
   buildManualContinuationText,
@@ -69,21 +45,60 @@ import {
   restartContinuationNotification,
   type RestartCancelledWork,
   type RestartContinuationRunRecord,
-} from '../../services/conversation/orchestration/RestartContinuation'
-import { decideThreadResume, THREAD_RESUME_MAX_REPLAY_EVENTS } from '../../services/conversation/orchestration/ThreadStream'
-import { ANSWER_ATTACHMENT_MAX_BYTES, assertPromptAttachments, nativeTextAttachment } from '../../services/conversation/providers/core/attachment-input'
+} from '@main/services/conversation/orchestration/RestartContinuation'
+import { RunFinalizationService } from '@main/services/conversation/orchestration/RunFinalizationService'
+import { RuntimeRequestService } from '@main/services/conversation/orchestration/RuntimeRequestService'
+import { ThreadCommands, lifecycleEvent, type ThreadEffectRow } from '@main/services/conversation/orchestration/ThreadCommands'
+import { compactionFromPayload, ThreadContinuation } from '@main/services/conversation/orchestration/ThreadContinuation'
+import { completeThreadDeletion, recordThreadDeletionDetach } from '@main/services/conversation/orchestration/ThreadDeletion'
+import { ThreadMessageIntake } from '@main/services/conversation/orchestration/ThreadMessageIntake'
+import { ThreadRelations } from '@main/services/conversation/orchestration/ThreadRelations'
+import { ThreadSearchService, type ThreadInlineMatch } from '@main/services/conversation/orchestration/ThreadSearchService'
+import { decideThreadResume, THREAD_RESUME_MAX_REPLAY_EVENTS } from '@main/services/conversation/orchestration/ThreadStream'
+import { ThreadTitleService, type ThreadTitleGenerator } from '@main/services/conversation/orchestration/ThreadTitleService'
+import { UsageLimitRecoveryWorker } from '@main/services/conversation/orchestration/UsageLimitRecoveryWorker'
+import { ConversationProjectionStore } from '@main/services/conversation/persistence/ProjectionStore'
+import { ConversationSearchIndex } from '@main/services/conversation/persistence/SearchIndex'
+import { openConversationDatabase } from '@main/services/conversation/persistence/database'
+import type { ProjectRoleSnapshot } from '@main/services/conversation/project-role'
+import { ANSWER_ATTACHMENT_MAX_BYTES, assertPromptAttachments, nativeTextAttachment } from '@main/services/conversation/providers/core/attachment-input'
 import {
-  conversationDriverRegistry, ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError,
-  type ConversationDriverDescriptor, type ConversationDriverModel, type ConversationDriverRegistration, type ConversationDriverRegistry,
-  type ConversationDriverSession, type ConversationDriverTurnEvent, type ConversationRuntimeResponse, type ConversationThreadSelection,
-} from '../../services/conversation/providers/registry'
-import type { ResourceTier } from '../../../shared/resource-tier'
-import { DaemonError } from '../../platform/errors'
-import { sameWorkcopy, type WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
-import type { WorkcopyIdentity, WorkcopyOwner } from '../../../shared/workcopy-use'
-import { assertWorkcopyObservation, resolveWorkcopy } from '../../services/workcopy-use/identity'
-import { prepareDelegatedWorktree, recoverDelegatedWorktreePreparation, verifyDelegatedWorktree } from '../../services/conversation/orchestration/DelegatedWorktree'
-import { pathKey } from '../../services/task-conversations/lib/paths'
+  normalizeTurnConfig,
+  conversationDriverRegistry,
+  ConversationTurnOutcomeUnknownError,
+  ConversationTurnRejectedError,
+  type ConversationDriverDescriptor,
+  type ConversationDriverModel,
+  type ConversationDriverRegistration,
+  type ConversationDriverRegistry,
+  type ConversationDriverSession,
+  type ConversationDriverTurnEvent,
+  type ConversationRuntimeResponse,
+  type ConversationThreadSelection,
+} from '@main/services/conversation/providers/registry'
+import { compactSqliteDatabase } from '@main/services/storage/zstd-codec'
+import { pathKey } from '@main/services/task-conversations/lib/paths'
+import { assertWorkcopyObservation, resolveWorkcopy } from '@main/services/workcopy-use/identity'
+import { sameWorkcopy, type WorkcopyUseRegistry } from '@main/services/workcopy-use/registry'
+import { CONVERSATION_AGENT_WIRE_PREFIX_HEADER, CONVERSATION_TASK_EXECUTION_TAG, resolveConversationThreadAgent } from '@shared/conversation/agent-binding'
+import { expandAssistantCitationsForProvider } from '@shared/conversation/assistantCitationText'
+import {
+  type ConversationAttachmentBytesInput,
+  type ConversationAttachmentContent,
+  type ConversationAttachmentDraftTarget,
+  type ConversationAttachmentLocator,
+  type ConversationAttachmentReferences,
+  conversationAttachmentLimitError,
+} from '@shared/conversation/attachments'
+import type { ChatAttachment } from '@shared/conversation/chatAttachment'
+import {
+  type ConversationRuntimeRequest, type ConversationRuntimeRequestResponse,
+  type ConversationThreadCommand, type ConversationThreadCommandState, type ConversationThreadEventCursor, type ConversationThreadEventPage,
+  type ConversationThreadHistoryCursor, type ConversationThreadHistoryPage, type ConversationThreadSnapshot,
+  type ConversationNativeTerminalEvidence, type ConversationProjectedWorkItem, type ConversationHandoff,
+} from '@shared/conversation/command-runtime'
+import { ModelSelection, OrchestrationV2DomainEventJson, ProviderDriverKind, RunId,
+  type OrchestrationV2ConversationMessage, type OrchestrationV2DomainEvent, type OrchestrationV2Run } from '@shared/conversation/contracts'
 import type {
   ConversationAuthority,
   ConversationCheckpointDiffResult,
@@ -91,25 +106,21 @@ import type {
   ConversationEventPage,
   ConversationRunEvidence,
   ConversationSearchMatch,
-} from '../../../shared/conversation/desktop'
-import type {
-  ConversationAttachmentBytesInput, ConversationAttachmentContent, ConversationAttachmentDraftTarget,
-  ConversationAttachmentLocator, ConversationAttachmentReferences,
-} from '../../../shared/conversation/attachments'
-import { conversationAttachmentLimitError } from '../../../shared/conversation/attachments'
-import type { ChatAttachment } from '../../../shared/conversation/chatAttachment'
-import type { ConversationDelegationCall, ConversationDelegationReply, ConversationNativeSubagentEvent } from '../../../shared/conversation/thread-relations'
-import type { ProviderOptionSelections } from '../../../shared/conversation/model'
-import { PERSONAL_PREFERENCE_PROMPT_HEADER, type PersonalPreferenceApplied } from '../../../shared/conversation/preferences'
-import { WORK_TASK_SOURCE_TEXT_LIMIT, type WorkTaskDraftResult } from '../../../shared/conversation/work-task-action'
-import { ModelSelection, OrchestrationV2DomainEventJson, ProviderDriverKind, RunId,
-  type OrchestrationV2ConversationMessage, type OrchestrationV2DomainEvent, type OrchestrationV2Run } from '../../../shared/conversation/contracts'
-import {
-  type ConversationRuntimeRequest, type ConversationRuntimeRequestResponse,
-  type ConversationThreadCommand, type ConversationThreadCommandState, type ConversationThreadEventCursor, type ConversationThreadEventPage,
-  type ConversationThreadHistoryCursor, type ConversationThreadHistoryPage, type ConversationThreadSnapshot,
-  type ConversationNativeTerminalEvidence, type ConversationProjectedWorkItem, type ConversationHandoff,
-} from '../../../shared/conversation/command-runtime'
+} from '@shared/conversation/desktop'
+import { classifyConversationFailure } from '@shared/conversation/failure-taxonomy'
+import type { ConversationKnowledgeAttachment } from '@shared/conversation/knowledge-reference'
+import type { ProviderOptionSelections } from '@shared/conversation/model'
+import { PERSONAL_PREFERENCE_PROMPT_HEADER, type PersonalPreferenceApplied } from '@shared/conversation/preferences'
+import type { ConversationProjectRoleSelection } from '@shared/conversation/project-role'
+import type { ProviderInteractionMode, RuntimeMode } from '@shared/conversation/providerPolicy'
+import type { ConversationDelegationCall, ConversationDelegationReply, ConversationNativeSubagentEvent } from '@shared/conversation/thread-relations'
+import { WORK_TASK_SOURCE_TEXT_LIMIT, type WorkTaskDraftResult } from '@shared/conversation/work-task-action'
+import type { OpenArtifactMcpGrant } from '@shared/open-artifact'
+import type { ResourceTier } from '@shared/resource-tier'
+import type { WorkcopyIdentity, WorkcopyOwner } from '@shared/workcopy-use'
+import type { WorkerScope } from './collaboration/worker'
+import { collaborationFollowUp, collaborationQuestion } from './collaboration/worker-control'
+import type { CollaborationWriter } from './collaboration/worker-workspace'
 
 export interface ConversationRuntimePorts {
   directory: string
@@ -2916,6 +2927,7 @@ export class ConversationRuntime {
     input: {
       readonly threadId: string
       readonly runId: string
+      readonly fromRunId?: string
       readonly fromPhase?: 'before' | 'after'
       readonly toPhase?: 'before' | 'after' | 'workspace'
       readonly ignoreWhitespace?: boolean

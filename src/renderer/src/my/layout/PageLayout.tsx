@@ -1,6 +1,6 @@
-import { forwardRef, type ComponentPropsWithoutRef, type JSX } from 'react'
 import { clsx } from 'clsx'
-import type { Page } from '../../store'
+import { forwardRef, type ComponentPropsWithoutRef, type JSX } from 'react'
+import type { Page } from '@/store'
 
 export type PageLayoutVariant = 'full' | 'centered'
 

@@ -1,7 +1,7 @@
-import { DINGTALK_DAEMON, dingtalkRequests, dingtalkResults } from '../../shared/dingtalk-integration'
+import type { ExtensionScope } from '@main/platform/extension-host'
+import { DINGTALK_DAEMON, dingtalkRequests, dingtalkResults } from '@shared/dingtalk-integration'
 import { createDingTalkComposition, type DingTalkCompositionInput } from './dingtalk'
 import type { ProviderRegistration } from './provider-domain'
-import type { ExtensionScope } from '../platform/extension-host'
 
 export function installDingTalkDomain(input: DingTalkCompositionInput & { domain: ProviderRegistration; lifetime: ExtensionScope }) {
   const dingtalk = createDingTalkComposition(input)

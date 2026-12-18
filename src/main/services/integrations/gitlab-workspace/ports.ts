@@ -1,10 +1,10 @@
-import type { IntegrationJob, IntegrationSource, IntegrationWorkInput } from '../../../../shared/integration-work'
-import type { WorkspaceGrant } from '../../../../shared/daemon'
-import type { GitlabInput, GitlabBinding } from '../../../../shared/gitlab-integration'
-import type { ResolvedConnection } from '../types'
-import type { GitlabTaskPort } from './tasks'
+import type { ResolvedConnection } from '@main/services/integrations/types'
+import type { WorkspaceGrant } from '@shared/daemon'
+import type { GitlabInput, GitlabBinding } from '@shared/gitlab-integration'
+import type { IntegrationJob, IntegrationSource, IntegrationWorkInput } from '@shared/integration-work'
 import type { GitlabCredentialPort } from './adapter'
 import type { GitlabWorkspaceRepository } from './repository'
+import type { GitlabTaskPort } from './tasks'
 
 /** All methods are installed by the single authenticated daemon composition.
  * GUI IPC forwards typed requests to it; it must not construct another store. */

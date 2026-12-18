@@ -1,7 +1,7 @@
 import { create } from 'zustand'
-import { useApp } from '../store'
-import { useMy } from '../my/store'
-import { useCrux } from '../crux/store'
+import { useCrux } from '@/crux/store'
+import { useMy } from '@/my/store'
+import { useApp } from '@/store'
 
 export type CreationLocation = {
   workspaceKey: string

@@ -1,5 +1,5 @@
-import { designSelectionSchema, type DesignPage, type DesignSelection } from '@shared/design-workspace'
 import { designGenerationPageIdSchema } from '@shared/design-generation'
+import { designSelectionSchema, type DesignPage, type DesignSelection } from '@shared/design-workspace'
 import { DESIGN_PREVIEW_CHANNEL, type DesignPreviewIdentity } from './preview-runtime'
 
 export interface DesignElementPick extends DesignSelection { canEditText: boolean; hasParent: boolean; path: string; previewNonce: string }

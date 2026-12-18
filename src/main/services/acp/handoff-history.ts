@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { AcpHistorySummary } from '../../../shared/acp-history'
+import type { AcpHistorySummary } from '@shared/acp-history'
 import { readHistoryText } from './history-text'
 
 export interface HandoffArchive {

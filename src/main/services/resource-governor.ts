@@ -1,6 +1,6 @@
-import { BrowserWindow, powerMonitor, session } from 'electron'
 import { freemem } from 'node:os'
-import { ipcEvent } from '../../shared/ipc-channels'
+import { BrowserWindow, powerMonitor, session } from 'electron'
+import { ipcEvent } from '@shared/ipc-channels'
 import {
   createResourceGovernor,
   RESOURCE_SAMPLE_INTERVAL_MS,
@@ -8,7 +8,7 @@ import {
   type ResourceParticipant,
   type ResourceTier,
   type ResourceTierEvent
-} from '../../shared/resource-tier'
+} from '@shared/resource-tier'
 import { reclaimSqliteMemory, restoreSqliteCacheBudgets } from './sqlite-pragmas'
 
 /** Windows / 跨平台低可用内存压力滞回阈值（进入 < 400 MiB，解除 >= 520 MiB）。 */

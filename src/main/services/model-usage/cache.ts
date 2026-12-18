@@ -1,5 +1,6 @@
-import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { applyBoundedSqlitePragmas } from '@main/services/sqlite-pragmas'
 import type {
   LocalUsageProviderId,
   UsageActivitySummary,
@@ -12,8 +13,7 @@ import type {
   UsageTimeBucketProviderSlice,
   UsageTimeRange,
   UsageTokenTotals,
-} from '../../../shared/model-usage'
-import { applyBoundedSqlitePragmas } from '../sqlite-pragmas'
+} from '@shared/model-usage'
 import {
   computeActivitySummary,
   computeActivitySummaryFromAggregates,

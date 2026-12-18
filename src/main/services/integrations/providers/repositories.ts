@@ -1,10 +1,9 @@
 import type { FormattedResponse, ResponseBodyTypes } from '@gitbeaker/requester-utils'
-import { externalObjectSchema, type ExternalObject, type PageResult, type RemoteRepository } from '../../../../shared/integrations'
-import type { RepositoryPort, ResolvedConnection } from '../types'
-import { IntegrationError } from '../types'
-import { integrationFetch, readRemoteJson, recordOf, remoteUrl, rowsOf, textOf } from '../transport'
-import { getGitlabAccessToken } from '../../gitlab'
-import { getSettings } from '../../store'
+import { getGitlabAccessToken } from '@main/services/gitlab'
+import { integrationFetch, readRemoteJson, recordOf, remoteUrl, rowsOf, textOf } from '@main/services/integrations/transport'
+import { type RepositoryPort, type ResolvedConnection, IntegrationError } from '@main/services/integrations/types'
+import { getSettings } from '@main/services/store'
+import { externalObjectSchema, type ExternalObject, type PageResult, type RemoteRepository } from '@shared/integrations'
 import { gitlabOAuthAccessToken } from './gitlab-authorization'
 
 const SIZE = 30

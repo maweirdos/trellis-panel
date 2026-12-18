@@ -1,9 +1,9 @@
 import type { ComponentProps, JSX, ReactNode } from 'react'
-import { DialogHost } from '../../components/Dialogs'
-import { Toasts } from '../../components/Toasts'
-import { CruxApp } from '../../crux/CruxApp'
-import { attachWorkspaceSession } from '../../crux/store'
-import { useMy } from '../../my/store'
+import { DialogHost } from '@/components/Dialogs'
+import { Toasts } from '@/components/Toasts'
+import { CruxApp } from '@/crux/CruxApp'
+import { attachWorkspaceSession } from '@/crux/store'
+import { useMy } from '@/my/store'
 import type { WorkspaceSession } from '@workspace/workspace'
 
 export function attachBrowserWorkspace(workspace: WorkspaceSession): () => void {

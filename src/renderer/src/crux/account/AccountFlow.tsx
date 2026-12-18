@@ -1,17 +1,15 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import './organization-create.css'
 import {
   AlertCircle, ArrowLeft, ArrowRight, Building2, Check, ChevronRight, Eye, EyeOff,
   FolderKanban, KeyRound, Laptop, Link2, LoaderCircle, LogIn, Plus, RefreshCw,
   ShieldCheck, Shuffle, Sparkles, UserPlus, X
 } from 'lucide-react'
-import type { DesktopTeamAuthOptions } from '@shared/team-desktop-account'
-import { teamLocalUsernameSchema } from '@shared/team-auth'
-import { teamAuthFailure } from '@shared/team-auth-feedback'
-import { deriveSpaceKeyFromName, getSpaceTemplatePreset, SPACE_MODULE_META } from '@shared/crux-space-presets'
-import { useApp } from '../../store'
-import { BrandMark } from '../../my/BrandMark'
-import { BrandWordmark } from '../../my/BrandWordmark'
-import { Button, DisclosureGrid, Segmented, Tooltip } from '../../my/ui'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useCrux } from '@/crux/store'
+import { inputClass } from '@/crux/ui'
+import { BrandMark } from '@/my/BrandMark'
+import { BrandWordmark } from '@/my/BrandWordmark'
+import { Button, DisclosureGrid, Segmented, Tooltip } from '@/my/ui'
 import {
   defaultUserAvatarId,
   pickRandomUserAvatarId,
@@ -21,24 +19,14 @@ import {
   userAvatarStorageKey,
   writeUserAvatar,
   type UserAvatarId
-} from '../../my/user-profile'
-import { inputClass } from '../ui'
-import { identityTone, orgMonogram } from '@workspace/collaboration/identity-tone'
-import { useCrux } from '../store'
+} from '@/my/user-profile'
+import { useApp } from '@/store'
+import { deriveSpaceKeyFromName, getSpaceTemplatePreset, SPACE_MODULE_META } from '@shared/crux-space-presets'
+import { teamLocalUsernameSchema } from '@shared/team-auth'
+import { teamAuthFailure } from '@shared/team-auth-feedback'
+import type { DesktopTeamAuthOptions } from '@shared/team-desktop-account'
 import { readRememberedUsername, rememberAccountUsername } from '@workspace/collaboration/account/account-hints'
 import { releaseCommandId, retainCommandId } from '@workspace/collaboration/account/command-identity'
-import { DesktopAccountReplyError, desktopAccountAdapter, type DesktopAccountAdapter } from './desktop-account-adapter'
-import { MemberInvitationDialog, type InvitationTarget } from './MemberInvitationDialog'
-import {
-  renderModuleIcon,
-  renderTaskTypeIcon,
-  renderTemplateIcon,
-  SPACE_MODULE_VISUALS,
-  SPACE_TEMPLATE_TONES,
-  SpaceSetupWizard,
-  TASK_TYPE_VISUALS,
-  type SpaceWizardPreview
-} from './SpaceSetupWizard'
 import {
   createInitialDraft,
   emptyConnectedSnapshot,
@@ -52,7 +40,19 @@ import {
   type DesktopScopeInvitation,
   type DesktopWorkspaceChoice
 } from '@workspace/collaboration/account/model'
-import './organization-create.css'
+import { identityTone, orgMonogram } from '@workspace/collaboration/identity-tone'
+import { MemberInvitationDialog, type InvitationTarget } from './MemberInvitationDialog'
+import {
+  renderModuleIcon,
+  renderTaskTypeIcon,
+  renderTemplateIcon,
+  SPACE_MODULE_VISUALS,
+  SPACE_TEMPLATE_TONES,
+  SpaceSetupWizard,
+  TASK_TYPE_VISUALS,
+  type SpaceWizardPreview
+} from './SpaceSetupWizard'
+import { DesktopAccountReplyError, desktopAccountAdapter, type DesktopAccountAdapter } from './desktop-account-adapter'
 
 export interface AccountFlowProps {
   open: boolean

@@ -1,9 +1,9 @@
-import { useId, useState, type JSX } from 'react'
 import { BookOpen, CheckCircle2, ChevronRight, FileText, Send } from 'lucide-react'
+import { useId, useState, type JSX } from 'react'
+import { Field, inputClass, textareaClass } from '@/crux/ui'
+import { Button, DisclosureGrid, SummaryDisclosure, Tabs } from '@/my/ui'
+import { TeamMarkdown } from '@/team/TeamMarkdown'
 import type { TeamTaskMaterialView } from '@shared/team-task-materials'
-import { Button, DisclosureGrid, SummaryDisclosure, Tabs } from '../../my/ui'
-import { TeamMarkdown } from '../../team/TeamMarkdown'
-import { Field, inputClass, textareaClass } from '../ui'
 import { TASK_MATERIAL_LABELS, taskMaterialTime } from '@workspace/collaboration/task-materials/material-presentation'
 
 export type MaterialSaveState = 'clean' | 'dirty' | 'saving' | 'saved' | 'unknown' | 'error' | 'conflict'

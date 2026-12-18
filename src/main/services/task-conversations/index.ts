@@ -1,18 +1,24 @@
 import { createRequire } from 'node:module'
-import { externalConversationSchema, type ExternalConversation, type TaskConversationsSnapshot, type TaskConversationCandidates, type TaskConversationOpenResult, type TaskConversationContinuation, type TaskConversationContinueResult, type TaskConversationPreview } from '../../../shared/task-conversations'
-import { TaskConversationError, type NativeReadResult, type NativeReader, type TaskConversationsOptions, type LaunchPorts } from './types'
-import { canonicalRoot, pathKey, projectCwd } from './lib/paths'
+import { externalConversationSchema, type ExternalConversation, type TaskConversationsSnapshot, type TaskConversationCandidates, type TaskConversationOpenResult, type TaskConversationContinuation, type TaskConversationContinueResult, type TaskConversationPreview } from '@shared/task-conversations'
+import { isCodexSubagent } from './lib/codex'
+import { importHistory } from './lib/history-import'
+import { knownTasks, resolveTask, sameTask, displayTaskDir, type TaskOwner } from './lib/identity'
 import { defaultLaunchPorts, applyCapability, launchTarget } from './lib/launch'
 import { nativeReader } from './lib/native'
-import { ConversationStore, type StoredBinding } from './lib/store'
-import { knownTasks, resolveTask, sameTask, displayTaskDir, type TaskOwner } from './lib/identity'
-import { importRuntime, runtimeHints, runtimeRequested } from './lib/runtime'
-import { importHistory } from './lib/history-import'
-import { readRetainedReceiptEvidence } from './lib/retained-receipts'
-import type { NativeIdentity } from './types'
-import { isCodexSubagent } from './lib/codex'
 import { continuationPacket, readContinuationTask, verifyContinuationTask, type ContinuationTask } from './lib/packet'
+import { canonicalRoot, pathKey, projectCwd } from './lib/paths'
 import { nativePreview } from './lib/preview'
+import { readRetainedReceiptEvidence } from './lib/retained-receipts'
+import { importRuntime, runtimeHints, runtimeRequested } from './lib/runtime'
+import { ConversationStore, type StoredBinding } from './lib/store'
+import {
+  TaskConversationError,
+  type NativeReadResult,
+  type NativeReader,
+  type TaskConversationsOptions,
+  type LaunchPorts,
+  type NativeIdentity,
+} from './types'
 
 export { TaskConversationError } from './types'
 export type { TaskConversationsOptions, NativeReadResult, NativeReader, NativeIdentity, LaunchPorts, LaunchTarget, LaunchCapability } from './types'

@@ -1,12 +1,12 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { readBoundedBytes, writeAtomic, writeExclusiveAtomic } from '../../../../platform/files'
-import { resolveAuthorizedDocumentPath } from '../../../documents/paths'
-import { DesktopTeamError } from '../../../team-platform/types'
-import { taskMaterialTextDigest, validateTaskMaterialCommand, validateTaskMaterialReceipt } from '../../../team-platform/task-materials-transport'
-import { materialCommandFileSchema, materialJournalSchema, type MaterialJournal, type MaterialJournalRow, type MaterialOwner } from '../types'
-import type { TeamTaskMaterialCommand, TeamTaskMaterialReceipt } from '../../../../../shared/team-task-materials'
-import { teamCommandIdSchema, TEAM_MAX_REQUEST_BYTES } from '../../../../../shared/team-platform'
+import { readBoundedBytes, writeAtomic, writeExclusiveAtomic } from '@main/platform/files'
+import { materialCommandFileSchema, materialJournalSchema, type MaterialJournal, type MaterialJournalRow, type MaterialOwner } from '@main/services/crux/task-materials/types'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { taskMaterialTextDigest, validateTaskMaterialCommand, validateTaskMaterialReceipt } from '@main/services/team-platform/task-materials-transport'
+import { DesktopTeamError } from '@main/services/team-platform/types'
+import { teamCommandIdSchema, TEAM_MAX_REQUEST_BYTES } from '@shared/team-platform'
+import type { TeamTaskMaterialCommand, TeamTaskMaterialReceipt } from '@shared/team-task-materials'
 
 const MAX_INDEX_BYTES = 4 * 1024 * 1024
 const MAX_COMMAND_BYTES = TEAM_MAX_REQUEST_BYTES + 16 * 1024

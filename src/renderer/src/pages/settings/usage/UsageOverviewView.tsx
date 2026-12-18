@@ -1,9 +1,11 @@
-import { useMemo, useState, type JSX } from 'react'
 import { ArrowRight, Info, X } from 'lucide-react'
-import type { UsageOverviewReport } from '../../../../../shared/model-usage'
-import { Button, EmptyState, Segmented, Tooltip } from '../../../my/ui'
-import { ToolBrandIcon } from '../../../components/ToolBrandIcon'
-import { getModelBrand } from '../model-brands'
+import { useMemo, useState, type JSX } from 'react'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { Button, EmptyState, Segmented, Tooltip } from '@/my/ui'
+import { getModelBrand } from '@/pages/settings/model-brands'
+import type { UsageOverviewReport } from '@shared/model-usage'
+import { UsageActivitySection } from './UsageActivitySection'
+import { UsageTrendChart } from './UsageTrendChart'
 import {
   formatCompactTokens,
   formatDeltaPercent,
@@ -13,8 +15,6 @@ import {
   formatUsd,
   type UsageMetricMode,
 } from './format'
-import { UsageActivitySection } from './UsageActivitySection'
-import { UsageTrendChart } from './UsageTrendChart'
 
 export interface UsageOverviewViewProps {
   readonly report: UsageOverviewReport

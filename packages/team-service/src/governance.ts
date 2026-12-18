@@ -1,23 +1,23 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
-import { collaborationPolicyForStage, workflowRoleIssue } from '../../../src/shared/team-collaboration-policy'
-import type { CruxSpace } from '../../../src/shared/crux'
+import type { CruxSpace } from '@shared/crux'
+import { canReadCruxSpace } from '@shared/crux-domain/commands'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
+import { collaborationPolicyForStage, workflowRoleIssue } from '@shared/team-collaboration-policy'
 import {
   governanceCommandSchema, governanceListQuerySchema, governancePackageSchema, governanceReceiptSchema, governanceVersionSchema,
   type GovernanceCommand, type GovernancePackage, type GovernanceReceipt, type GovernanceVersion, type GovernanceLessonOrigin
-} from '../../../src/shared/team-governance'
-import type { LessonCommand, LessonRecord } from '../../../src/shared/team-lessons'
-import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '../../../src/shared/team-platform'
-import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
-import { TeamServiceError } from './errors'
-import { createStoredDecoder } from './stored-decoder'
-import { workcopyRestricted } from './rule-storage'
-import type { TaskMaterialsHost } from './task-materials'
+} from '@shared/team-governance'
+import type { LessonCommand, LessonRecord } from '@shared/team-lessons'
+import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '@shared/team-platform'
+import { teamTaskProgressResourceIdSchema } from '@shared/team-task-progress'
 import { admittedBlobBytes, BLOB_EXISTS_SQL, BLOB_USAGE_SQL } from './blob-quota'
+import { TeamServiceError } from './errors'
+import { workcopyRestricted } from './rule-storage'
 import type { StoreActor, StorePrincipal } from './store-types'
+import { createStoredDecoder } from './stored-decoder'
 import type { TeamTaskExecutions } from './task-executions'
+import type { TaskMaterialsHost } from './task-materials'
 
 export type GovernanceHost = TaskMaterialsHost
 export type GovernanceContext = { principal: StorePrincipal; projectId: string; space: CruxSpace; workspaceRevision: number }

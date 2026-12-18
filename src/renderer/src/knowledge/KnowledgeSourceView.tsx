@@ -1,10 +1,10 @@
-import { useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { ChevronRight, FileText, Loader2 } from 'lucide-react'
-import { Button, DisclosureGrid } from '../my/ui'
-import { MarkdownView } from '../components/MarkdownView'
-import { useInteractionGuard } from '../utils/interaction-scope'
+import { useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { MarkdownView } from '@/components/MarkdownView'
+import { Button, DisclosureGrid } from '@/my/ui'
+import { useInteractionGuard } from '@/utils/interaction-scope'
+import type { KnowledgeSource } from '@shared/knowledge-access'
 import { knowledgeBridge, knowledgeError, knowledgeStatusLabel, knowledgeUnavailableFor, requireKnowledge, useKnowledgeOwner } from './bridge'
-import type { KnowledgeSource } from '../../../shared/knowledge-access'
 
 export function KnowledgeSourceView({ root, sessionId, initial, onUseSource }: { root: string; sessionId?: string; initial: KnowledgeSource; onUseSource?: (source: KnowledgeSource) => void }): JSX.Element {
   const owner = useKnowledgeOwner(root, sessionId)

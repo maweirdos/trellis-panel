@@ -1,4 +1,4 @@
-import type { CruxSnapshot, CruxStatusCategory, CruxTask, CruxTaskAction, CruxTaskStage } from '../crux'
+import type { CruxSnapshot, CruxStatusCategory, CruxTask, CruxTaskAction, CruxTaskStage } from '@shared/crux'
 
 export function currentTaskTestSubmission(task: CruxTask) {
   const last = task.workflow?.history.slice().reverse().find(event =>

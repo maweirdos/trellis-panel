@@ -1,6 +1,6 @@
 /** 域模块的窗口能力注入：窗口创建/托盘仍归 index.ts，域模块只经此接口触碰窗口 */
 import type { BrowserWindow } from 'electron'
-import type { TrayMenu } from '../services/tray-menu'
+import type { TrayMenu } from '@main/services/tray-menu'
 
 export interface CapsuleApi {
   onTop(): boolean

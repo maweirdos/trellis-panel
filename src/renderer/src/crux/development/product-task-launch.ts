@@ -1,6 +1,6 @@
 import { nativeTaskOutputSelectionSchema, type NativeTaskStart } from '@shared/native-task-execution'
-import { taskInputCanonical } from '@shared/team-canonical'
 import type { ProductTaskEngine, ProductTaskView } from '@shared/product-task-entry'
+import { taskInputCanonical } from '@shared/team-canonical'
 import { workflowOutputNames as outputNames } from '@shared/workflow/portable-definition'
 
 export { outputNames }

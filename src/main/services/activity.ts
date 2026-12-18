@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto'
 import { appendFileSync, lstatSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { app } from 'electron'
-import { readBounded, writeAtomic } from '../platform/files'
-import { profileDirectory, profilePaths, profileRoot, projectRuntimePath } from '../platform/storage-paths'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { profileDirectory, profilePaths, profileRoot, projectRuntimePath } from '@main/platform/storage-paths'
+import type { ActivityEntry, AnalyticsResult } from '@shared/contracts/activity'
+import { statusLabelShared as statusLabel } from '@shared/labels-shared'
+import type { ProjectSnapshot, TaskInfo } from '@shared/types'
 import { readBinding } from './observability/identity'
-import type { ActivityEntry, AnalyticsResult } from '../../shared/contracts/activity'
-import type { ProjectSnapshot, TaskInfo } from '../../shared/types'
-import { statusLabelShared as statusLabel } from '../../shared/labels-shared'
 
 const MAX_BYTES = 2 * 1024 * 1024
 

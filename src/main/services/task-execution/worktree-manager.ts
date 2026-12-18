@@ -14,15 +14,13 @@ import {
   rmSync,
   statSync,
 } from 'node:fs'
-import { temporaryRoot } from '../../platform/temporary.mts'
-import { hostPaths } from '../../platform/host-env'
-import { foreignWorktreeDirectories } from '../../platform/legacy-layout'
-import { collectRetiredWorktrees, deferWorktreeRemoval } from './worktree-retirement'
-import { checkedDirectory, components, directoryIdentity, pathKey } from '../private-conversations/files'
-import { workbenchPath } from '../project-workbench/files'
-import { parseNumstat } from '../git-readonly-reader'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
-import { launchRepositories, type LaunchMember } from '../../../shared/task-launch-branches'
+import { hostPaths } from '@main/platform/host-env'
+import { foreignWorktreeDirectories } from '@main/platform/legacy-layout'
+import { temporaryRoot } from '@main/platform/temporary.mts'
+import { parseNumstat } from '@main/services/git-readonly-reader'
+import { checkedDirectory, components, directoryIdentity, pathKey } from '@main/services/private-conversations/files'
+import { workbenchPath } from '@main/services/project-workbench/files'
 import type {
   TaskExecutionArtifact,
   TaskExecutionCheckResult,
@@ -33,7 +31,9 @@ import type {
   TaskExecutionDiffFile,
   TaskExecutionRepoInspection,
   TaskExecutionSession,
-} from '../../../shared/task-execution-session'
+} from '@shared/task-execution-session'
+import { launchRepositories, type LaunchMember } from '@shared/task-launch-branches'
+import { collectRetiredWorktrees, deferWorktreeRemoval } from './worktree-retirement'
 
 export const SAFE_GIT_OPTIONS = [
   '--no-optional-locks',

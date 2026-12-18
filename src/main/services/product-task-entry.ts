@@ -1,36 +1,63 @@
-import { currentPostInput, fixedPostInput } from '../../shared/crux'
-import type { CruxTaskMaterialsApi } from '../../shared/crux-task-materials'
-import { agentAttachment, readAgentAttachments, verifyAgentAttachments, type AgentAttachment } from './crux/post-attachments'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, realpathSync, readdirSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { z } from 'zod'
-import { cruxWorkQuerySchema, type CruxWorkQuery } from '../../shared/crux-work'
-import { productTaskControlSchema, productTaskRetryPrepareSchema, productTaskPermissionSchema, productTaskPrepareSchema, productTaskStartSchema, productTaskCorrectSchema, productTaskViewSchema, productTaskEngineSchema, productTaskContextPreflightSchema, type ProductTaskEngine, type ProductTaskView } from '../../shared/product-task-entry'
-import { productTaskResultsQuerySchema, productTaskArtifactQuerySchema, productTaskFinishSchema, productTaskResultsSchema, productTaskReadSchema,
-  productTaskSuccessorSchema, productTaskReturnSchema, PRODUCT_TASK_RULE_HISTORY_EXECUTIONS, PRODUCT_TASK_RULE_HISTORY_ROWS,
-  PRODUCT_TASK_RULE_HISTORY_REVIEWS, type ProductTaskResults } from '../../shared/product-task-entry'
-import { nativePreparationPinSchema, nativeTaskBindingSchema, nativeTaskPrepareSchema, type NativeTaskBinding } from '../../shared/native-task-preparation'
-import { nativeTaskExecutionResultSchema, nativeTaskStartSchema, type NativeTaskExecutionRequest, type NativeTaskExecutionResult } from '../../shared/native-task-execution'
-import { executionInputAgentDigestText, executionInputCommandSchema, executionInputViewSchema, executionInputDigestText, type ExecutionInputCommand } from '../../shared/team-execution-input'
-import { executionInputResourceViewSchema, type ExecutionInputSource } from '../../shared/team-execution-input'
-import { executionArtifactKindSchema, executionVersionRefSchema, executionOutputRefSchema, executionCodeSourceSchema, type ExecutionHandoffCheckpoint } from '../../shared/team-execution-artifacts'
-import { teamExecutionCommandSchema, teamExecutionReceiptSchema, teamTaskIdentity, type TeamTaskRef, type TeamExecutionView, type TeamExecutionRecord } from '../../shared/team-task-execution'
-import { teamTaskDevelopmentContextSchema, type TeamTaskDevelopmentContext } from '../../shared/team-task-development'
-import { taskInputCanonical } from '../../shared/team-canonical'
-import { readBounded, writeAtomic } from '../platform/files'
-import type { DesktopTeamService } from './team-platform/service'
-import type { WorkcopyObservation } from '../../shared/workcopy-use'
-import { RUNTIME_BULK } from '../../shared/daemon/wire'
-import { isAcpPermissionReviewable } from '../../shared/acp-permission-review'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { isAcpPermissionReviewable } from '@shared/acp-permission-review'
+import { currentPostInput, fixedPostInput } from '@shared/crux'
+import type { CruxTaskMaterialsApi } from '@shared/crux-task-materials'
+import { cruxWorkQuerySchema, type CruxWorkQuery } from '@shared/crux-work'
+import { RUNTIME_BULK } from '@shared/daemon/wire'
+import { nativeTaskExecutionResultSchema, nativeTaskStartSchema, type NativeTaskExecutionRequest, type NativeTaskExecutionResult } from '@shared/native-task-execution'
+import { nativePreparationPinSchema, nativeTaskBindingSchema, nativeTaskPrepareSchema, type NativeTaskBinding } from '@shared/native-task-preparation'
+import {
+  productTaskControlSchema,
+  productTaskRetryPrepareSchema,
+  productTaskPermissionSchema,
+  productTaskPrepareSchema,
+  productTaskStartSchema,
+  productTaskCorrectSchema,
+  productTaskViewSchema,
+  productTaskEngineSchema,
+  productTaskContextPreflightSchema,
+  type ProductTaskEngine,
+  type ProductTaskView,
+  productTaskResultsQuerySchema,
+  productTaskArtifactQuerySchema,
+  productTaskFinishSchema,
+  productTaskResultsSchema,
+  productTaskReadSchema,
+  productTaskSuccessorSchema,
+  productTaskReturnSchema,
+  PRODUCT_TASK_RULE_HISTORY_EXECUTIONS,
+  PRODUCT_TASK_RULE_HISTORY_ROWS,
+  PRODUCT_TASK_RULE_HISTORY_REVIEWS,
+  type ProductTaskResults,
+} from '@shared/product-task-entry'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { executionArtifactKindSchema, executionVersionRefSchema, executionOutputRefSchema, executionCodeSourceSchema, type ExecutionHandoffCheckpoint } from '@shared/team-execution-artifacts'
+import {
+  executionInputAgentDigestText,
+  executionInputCommandSchema,
+  executionInputViewSchema,
+  executionInputDigestText,
+  type ExecutionInputCommand,
+  executionInputResourceViewSchema,
+  type ExecutionInputSource,
+} from '@shared/team-execution-input'
+import type { TeamRuleDelivery } from '@shared/team-rule-delivery'
+import { teamTaskDevelopmentContextSchema, type TeamTaskDevelopmentContext } from '@shared/team-task-development'
+import { teamExecutionCommandSchema, teamExecutionReceiptSchema, teamTaskIdentity, type TeamTaskRef, type TeamExecutionView, type TeamExecutionRecord } from '@shared/team-task-execution'
+import type { WorkcopyObservation } from '@shared/workcopy-use'
+import { composeFixedExecutionAgentRules } from './agent-rules'
+import { agentAttachment, readAgentAttachments, verifyAgentAttachments, type AgentAttachment } from './crux/post-attachments'
+import { readExecutionInputRules } from './crux/task-input-rules'
 import { suggestCorrectionLesson } from './crux/task-outputs/lesson-suggestion'
 import { projectRuleDelivery, ruleDeliveryEvidence } from './crux/task-outputs/rule-delivery'
-import { continuationInstruction, continuationView, executionDevice, taskContinuation, verifyTaskContinuation } from './task-execution/task-continuation'
-import type { TeamRuleDelivery } from '../../shared/team-rule-delivery'
-import { readExecutionInputRules } from './crux/task-input-rules'
-import { composeFixedExecutionAgentRules } from './agent-rules'
-import { planPlatformExecutionContext, platformReferenceSelections } from './platform-reference-delivery'
 import { checkedGit, parseNumstat } from './git-readonly-reader'
+import { planPlatformExecutionContext, platformReferenceSelections } from './platform-reference-delivery'
+import { continuationInstruction, continuationView, executionDevice, taskContinuation, verifyTaskContinuation } from './task-execution/task-continuation'
+import type { DesktopTeamService } from './team-platform/service'
 
 const hash = (value: unknown): string => createHash('sha256').update(taskInputCanonical(value)).digest('hex')
 const sourceSchema = z.object({ pin: nativePreparationPinSchema, context: teamTaskDevelopmentContextSchema, generation: z.number().int().nonnegative() }).strict()

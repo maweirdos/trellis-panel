@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { ChevronRight } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { Button, DisclosureGrid } from '@/my/ui'
 import { supportsCorrectionLessons, type GovernanceCommand, type GovernancePending, type GovernanceReceipt, type GovernanceRecoveryScope, type TeamGovernanceApi } from '@shared/team-governance'
-import type { TaskInputCommand, TaskInputReceipt } from '@shared/team-task-inputs'
 import type { LessonCommand, LessonReceipt } from '@shared/team-lessons'
-import { Button, DisclosureGrid } from '../../my/ui'
+import type { TaskInputCommand, TaskInputReceipt } from '@shared/team-task-inputs'
 
 type Lane = GovernanceRecoveryScope['lane']
 type CommandByLane = { governance: GovernanceCommand; inputs: TaskInputCommand; lessons: LessonCommand }

@@ -1,12 +1,12 @@
-import type { IntegrationConnection, PageResult, RemoteRepository, ExternalObject, JiraSearchData } from '../../../shared/integrations'
-import type { ResourceTier } from '../../../shared/resource-tier'
-import type { JiraOAuthRelay } from '../../../shared/jira-auth'
-import type { TaskTrackerPort } from './external-work/types'
-import type { JiraTransition } from '../../../shared/types'
-import type { KnowledgeCollection, KnowledgeFolderTree, KnowledgePublicationPayload } from '../../../shared/knowledge-access'
 import { z } from 'zod'
-import { verifiedGitlabIdentitySchema } from '../../../shared/integration-native'
-export { verifiedGitlabIdentitySchema } from '../../../shared/integration-native'
+import { verifiedGitlabIdentitySchema } from '@shared/integration-native'
+import type { IntegrationConnection, PageResult, RemoteRepository, ExternalObject, JiraSearchData } from '@shared/integrations'
+import type { JiraOAuthRelay } from '@shared/jira-auth'
+import type { KnowledgeCollection, KnowledgeFolderTree, KnowledgePublicationPayload } from '@shared/knowledge-access'
+import type { ResourceTier } from '@shared/resource-tier'
+import type { JiraTransition } from '@shared/types'
+import type { TaskTrackerPort } from './external-work/types'
+export { verifiedGitlabIdentitySchema } from '@shared/integration-native'
 
 /** Supplied by the protected team /api/identity response, never renderer config. */
 export type VerifiedGitlabIdentity = z.infer<typeof verifiedGitlabIdentitySchema>

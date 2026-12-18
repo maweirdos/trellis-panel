@@ -6,9 +6,8 @@ import type {
   UsageHourlySlice,
   UsageSessionContextTrace,
   UsageTokenTotals,
-} from '../../../shared/model-usage'
+} from '@shared/model-usage'
 import { estimateTokenCost, formatDisplayModelName, lookupModelRateEntry, resolveRatesForRequest } from './pricing'
-
 import type { UsageServiceTier } from './pricing-catalog'
 
 export interface LedgerEventRow {

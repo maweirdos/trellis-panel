@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { Check, CircleAlert, CircleHelp, Lightbulb, Link2Off, MessageSquare, MessageSquarePlus, Send, X } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { useCrux } from '@/crux/store'
+import { Button, Checkbox, LabeledDisclosure, Dropdown, DropdownItem } from '@/my/ui'
 import type { CreationComment, CreationView } from '@shared/creations'
-import { Button, Checkbox, LabeledDisclosure, Dropdown, DropdownItem } from '../my/ui'
-import { useCrux } from '../crux/store'
 import { targetLabel, type CreationTarget } from '@workspace/creations/creation-state'
 import type { useCreationCommands } from './hooks'
 

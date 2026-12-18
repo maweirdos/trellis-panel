@@ -8,7 +8,7 @@
  *   (<15ms across tens of thousands of chunks on Windows, zero Electron ABI risk).
  */
 
-import type { Database, SQLiteValue } from "../upstream/db";
+import type { Database, SQLiteValue } from "@kb-engine/upstream/db";
 import type { CompiledScopeWhere } from "./scope-acl";
 
 export interface VectorSearchCandidate {

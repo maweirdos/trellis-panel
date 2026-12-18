@@ -1,11 +1,11 @@
-import type { ConversationRuntimeRequest } from '../../../shared/conversation/command-runtime'
-import type { CommandRecoveryAction } from '../../../shared/ipc-errors'
-import type { ConversationApplyResult, ConversationRun, ConversationThreadProjection } from './threadProjectionModel'
+import type { ConversationRuntimeRequest } from '@shared/conversation/command-runtime'
+import type { CommandRecoveryAction } from '@shared/ipc-errors'
 import {
   selectPendingRuntimeRequests,
   selectTimelineWorkingState,
   type TimelineWorkingState,
 } from './threadControlState'
+import type { ConversationApplyResult, ConversationRun, ConversationThreadProjection } from './threadProjectionModel'
 
 export type ThreadSessionState =
   | { readonly phase: 'loading'; readonly label: string }

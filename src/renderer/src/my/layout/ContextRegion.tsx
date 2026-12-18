@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef, type JSX, type ReactNode } from 'react'
 import { clsx } from 'clsx'
-import { InteractionScope } from '../../utils/interaction-scope'
-import { useMy } from '../store'
-import { SidebarResizeHandle, useSidebarWidthStyle } from './SidebarResizeHandle'
+import { useLayoutEffect, useRef, type JSX, type ReactNode } from 'react'
+import { useMy } from '@/my/store'
+import { InteractionScope } from '@/utils/interaction-scope'
 import { RuntimeUpdateDock } from './RuntimeUpdateCard'
+import { SidebarResizeHandle, useSidebarWidthStyle } from './SidebarResizeHandle'
 
 export function ContextRegion({ collapsed, children }: { collapsed: boolean; children: ReactNode }): JSX.Element {
   const regionRef = useRef<HTMLDivElement>(null)

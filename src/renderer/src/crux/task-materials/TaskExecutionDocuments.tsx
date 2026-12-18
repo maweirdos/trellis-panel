@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import type { TaskSourceOwner } from '@/crux/pages/task-detail/use-task-source'
+import { memberOf } from '@/crux/store'
+import { Button, SummaryDisclosure } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import type { TeamExecutionRecord } from '@shared/team-task-execution'
 import type { TaskInputBundle } from '@shared/team-task-inputs'
 import { TASK_MATERIAL_LABELS, taskMaterialTime } from '@workspace/collaboration/task-materials/material-presentation'
-import { Button, SummaryDisclosure } from '../../my/ui'
-import type { TaskSourceOwner } from '../pages/task-detail/use-task-source'
-import { memberOf } from '../store'
+import { readLocalDispatches } from './execution-dispatches'
 import {
   readExecution, readExecutionBundle, readExecutionDocument, type ExecutionDocument, type ExecutionLink, type ExecutionScope,
 } from './execution-documents'
-import { readLocalDispatches } from './execution-dispatches'
 
 type Props = Omit<ExecutionScope, 'scope'> & {
   source: TaskSourceOwner

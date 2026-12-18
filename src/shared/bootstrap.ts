@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import type { IpcFail } from './ipc-errors'
 import { processOwnerSchema, type DaemonResult } from './daemon'
-import { workcopyOwnerSchema, type WorkcopyOwner } from './workcopy-use'
+import type { IpcFail } from './ipc-errors'
 import { RESOLVED_THEME_MODES } from './theme'
+import { workcopyOwnerSchema, type WorkcopyOwner } from './workcopy-use'
 
 const daemonTakeoverBlockerSchema = z.object({
   domain: z.enum(['runtime', 'workflow', 'application', 'work-copy', 'scheduler', 'stop']),

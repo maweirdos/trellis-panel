@@ -1,9 +1,9 @@
 import { EventEmitter, once } from 'node:events'
 import type { DatabaseSync } from 'node:sqlite'
-import type { OrchestrationV2DomainEvent, OrchestrationV2StoredEvent } from '../../../../shared/conversation/contracts'
-import type { ConversationEventPage, ConversationHostEvent } from '../../../../shared/conversation/desktop'
-import type { ConversationLifecycleEvent } from '../../../../shared/conversation/command-runtime'
-import { ConversationCommandReceiptStore, ConversationEventStore } from '../persistence/event-store'
+import { ConversationCommandReceiptStore, ConversationEventStore } from '@main/services/conversation/persistence/event-store'
+import type { ConversationLifecycleEvent } from '@shared/conversation/command-runtime'
+import type { OrchestrationV2DomainEvent, OrchestrationV2StoredEvent } from '@shared/conversation/contracts'
+import type { ConversationEventPage, ConversationHostEvent } from '@shared/conversation/desktop'
 
 export class ConversationEventSink {
   private readonly eventStore: ConversationEventStore

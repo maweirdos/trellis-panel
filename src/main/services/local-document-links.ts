@@ -1,10 +1,10 @@
-import { app, shell } from 'electron'
 import { constants, promises as fs } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { IpcErrorCode, ipcFail } from '../../shared/ipc-errors'
-import { localDocumentLink, supportedLocalDocumentPath, type LocalDocumentOpenResult } from '../../shared/local-document-link'
+import { app, shell } from 'electron'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
+import { localDocumentLink, supportedLocalDocumentPath, type LocalDocumentOpenResult } from '@shared/local-document-link'
 
 function within(root: string, target: string): boolean {
   const rel = relative(root, target)

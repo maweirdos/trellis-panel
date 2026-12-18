@@ -1,6 +1,6 @@
 import { realpathSync, statSync, openSync, readSync, closeSync, opendirSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
-import { TaskConversationError } from '../types'
+import { TaskConversationError } from '@main/services/task-conversations/types'
 
 export const MAX_ITEMS = 500
 export const MAX_JSON_BYTES = 2 * 1024 * 1024

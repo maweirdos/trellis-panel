@@ -1,7 +1,7 @@
 import { z } from 'zod'
+import type { DaemonPreferences, DaemonStatus } from './daemon'
 import type { ResolvedThemeMode } from './theme'
 import { TOOL_BRANDS } from './tool-brands'
-import type { DaemonPreferences, DaemonStatus } from './daemon'
 
 const id = z.string().min(1).max(512)
 const text = z.string().max(256)

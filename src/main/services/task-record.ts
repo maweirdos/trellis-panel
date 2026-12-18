@@ -1,13 +1,13 @@
 /** Root-scoped task creator shared by GUI and daemon knowledge handoff. */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { CreateTaskInput, CreateTaskResult } from '../state'
-import type { ProjectSnapshot } from '../../shared/types'
-import { IpcErrorCode, ipcFail, noProject, type IpcFail } from '../../shared/ipc-errors'
-import { errorText } from '../../shared/errors'
-import { getSettings } from './store'
+import type { CreateTaskInput, CreateTaskResult } from '@main/state'
+import { requirementTaskOriginSchema } from '@shared/conversation-requirements'
+import { errorText } from '@shared/errors'
+import { IpcErrorCode, ipcFail, noProject, type IpcFail } from '@shared/ipc-errors'
+import type { ProjectSnapshot } from '@shared/types'
 import { resolveAuthorizedDocumentPath } from './documents/paths'
-import { requirementTaskOriginSchema } from '../../shared/conversation-requirements'
+import { getSettings } from './store'
 export interface TaskRecordPorts { snapshot?: ProjectSnapshot | null; markWritten?(path: string): void; changed?(): void }
 export function createTaskRecordAt(root: string, input: CreateTaskInput, ports: TaskRecordPorts = {}): CreateTaskResult | IpcFail {
   if (!root) return noProject()

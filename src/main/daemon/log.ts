@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { z } from 'zod'
-import { fileVersion, readBounded, writeAtomic, writeExclusiveAtomic } from '../platform/files'
+import { fileVersion, readBounded, writeAtomic, writeExclusiveAtomic } from '@main/platform/files'
 
 const maxEntries = 500
 const maxBytes = 128 * 1024

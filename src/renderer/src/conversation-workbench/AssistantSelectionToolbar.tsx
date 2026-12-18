@@ -1,11 +1,11 @@
+import './assistant-citation.css'
+import './conversation-enhancements.css'
 import { Check, Copy, MessageSquarePlus, Quote } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
-import { useInteractionActive } from '../utils/interaction-scope'
+import { useInteractionActive } from '@/utils/interaction-scope'
+import type { AssistantCitation } from '@shared/conversation/assistantCitations'
 import { captureAssistantTextSelection } from './AssistantCitationSource'
-import './assistant-citation.css'
-import './conversation-enhancements.css'
 
 function modalLayer(viewport: HTMLElement | null): { root: HTMLElement | null; layer: string | undefined } | null {
   // A fixed toolbar inside the animated modal panel would be positioned in the

@@ -1,20 +1,20 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import '@/my/my-primary-quota-rail.css'
 import { clsx } from 'clsx'
-import type { ProviderQuotaSnapshot, UsageQuotasReport, UsageQuotaWindow } from '../../../../shared/model-usage'
-import { api, hasIpc } from '../../api'
-import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '../../crux/local-execution-slot'
-import { useApp } from '../../store'
-import { useMy } from '../store'
-import { Tooltip } from '../ui'
-import { preloadPage } from './page-registry'
-import { formatResetCountdown } from '../../pages/settings/usage/format'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '@/crux/local-execution-slot'
+import { useMy } from '@/my/store'
+import { Tooltip } from '@/my/ui'
+import { formatResetCountdown } from '@/pages/settings/usage/format'
 import {
   getCachedQuotas,
   quotaMeterFillVar,
   resolveQuotaMeterTone,
   setCachedQuotas,
-} from '../../pages/settings/usage/usage-cache'
-import '../my-primary-quota-rail.css'
+} from '@/pages/settings/usage/usage-cache'
+import { useApp } from '@/store'
+import type { ProviderQuotaSnapshot, UsageQuotasReport, UsageQuotaWindow } from '@shared/model-usage'
+import { preloadPage } from './page-registry'
 
 const SUPPORTED_SUBSCRIPTION_PROVIDERS = new Set(['codex', 'claude', 'antigravity'])
 const REFRESH_INTERVAL_MS = 5 * 60_000

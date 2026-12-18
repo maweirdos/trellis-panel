@@ -1,10 +1,9 @@
-import type { JSX, ReactNode } from 'react'
-import { ArrowUpDown, CircleAlert, GitCompareArrows, RefreshCw, RotateCcw } from 'lucide-react'
 import { clsx } from 'clsx'
-import { useApp } from '../store'
-import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '../utils/intent-prewarm'
-import { READER_WIDTH_PREFS } from '@workspace/reader/reader-prefs'
-import type { ReaderWidthPref } from '@workspace/reader/reader-prefs'
+import { ArrowUpDown, CircleAlert, GitCompareArrows, RefreshCw, RotateCcw } from 'lucide-react'
+import type { JSX, ReactNode } from 'react'
+import { useApp } from '@/store'
+import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '@/utils/intent-prewarm'
+import { READER_WIDTH_PREFS, type ReaderWidthPref } from '@workspace/reader/reader-prefs'
 
 /**
  * ReaderVersionBar（S0 G2 第三片）：三入口共用的版本工具条与「发现新版本」

@@ -1,7 +1,7 @@
 import { Component, type ReactNode } from 'react'
-import { ErrorState } from '../my/ui'
-import { readStoredUiFontSize } from '../my/appearance'
-import { StartupContentCommit } from '../daemon/StartupContext'
+import { StartupContentCommit } from '@/daemon/StartupContext'
+import { readStoredUiFontSize } from '@/my/appearance'
+import { ErrorState } from '@/my/ui'
 
 /**
  * App 级渲染崩溃兜底：任何子树抛错时显示全局品牌 Logo 错误页/卡片（含脱敏诊断 + 重试/重载），

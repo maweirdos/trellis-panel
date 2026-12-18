@@ -1,4 +1,4 @@
-import type { Page } from '../store'
+import type { Page } from '@/store'
 
 export type NavigationDomain = 'home' | 'agents' | 'tasks' | 'team' | 'knowledge' | 'machines' | 'integrations' | 'automations' | 'settings'
 export type NavigationScope = 'project' | 'application' | 'local' | 'mixed'

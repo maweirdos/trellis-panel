@@ -1,12 +1,12 @@
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { ExternalConversation } from '../../../../shared/task-conversations'
-import type { NativeTaskEvidence } from '../types'
-import type { KnownTaskDir } from '../../task-identity'
+import type { NativeTaskEvidence } from '@main/services/task-conversations/types'
+import type { KnownTaskDir } from '@main/services/task-identity'
+import type { ExternalConversation } from '@shared/task-conversations'
+import { isCodexSubagent } from './codex'
 import { sameTask } from './identity'
 import { ownedPath, readBounded, timestamp } from './paths'
 import type { ConversationStore } from './store'
-import { isCodexSubagent } from './codex'
 
 const creationSchema = z.object({ createdAt: z.union([z.string(), z.number()]).optional(), created_at: z.union([z.string(), z.number()]).optional() })
 function existedAt(root: string, task: KnownTaskDir, occurredAt: number): boolean {

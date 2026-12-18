@@ -1,7 +1,7 @@
-import type { JSX } from 'react'
 import { ListChecks, MessageSquarePlus, Plus, Trash2 } from 'lucide-react'
+import type { JSX } from 'react'
+import { Button } from '@/my/ui'
 import type { CreationScenario } from '@shared/creations'
-import { Button } from '../my/ui'
 
 export function ScenarioEditor({ scenarios, editable, onChange, onAnnotate }: {
   scenarios: CreationScenario[]

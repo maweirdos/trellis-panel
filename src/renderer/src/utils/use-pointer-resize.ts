@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type PointerEventHandler } from 'react'
-import { useEscLayer } from './use-esc-layer'
 import { useInteractionActive } from './interaction-scope'
+import { useEscLayer } from './use-esc-layer'
 
 interface PointerResizeOptions {
   axis: 'x' | 'y'

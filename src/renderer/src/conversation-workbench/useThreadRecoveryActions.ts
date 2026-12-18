@@ -1,6 +1,6 @@
 import { useEffect, useState, type MutableRefObject } from 'react'
-import type { ConversationUsageLimitRecovery } from '../../../shared/conversation/command-runtime'
-import { presentFailedRunIssue, type FailedRunIssuePresentation } from '../../../shared/conversation/failure-taxonomy'
+import type { ConversationUsageLimitRecovery } from '@shared/conversation/command-runtime'
+import { presentFailedRunIssue, type FailedRunIssuePresentation } from '@shared/conversation/failure-taxonomy'
 import type { ComposerModel } from './useComposerSend'
 import {
   canResumeThread,

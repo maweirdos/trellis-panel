@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { teamIdSchema } from '../../../src/shared/team-platform'
-import { importCommandSchema, importListQuerySchema, importTaskQuerySchema } from '../../../src/shared/team-import'
-import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
+import { importCommandSchema, importListQuerySchema, importTaskQuerySchema } from '@shared/team-import'
+import { teamIdSchema } from '@shared/team-platform'
+import { teamTaskProgressResourceIdSchema } from '@shared/team-task-progress'
 import type { TeamAuthentication } from './auth'
-import type { TeamStore } from './store-client'
 import { TeamServiceError } from './errors'
+import type { TeamStore } from './store-client'
 
 const params = z.object({ projectId: teamIdSchema }).strict()
 const base = '/api/projects/:projectId/imports'

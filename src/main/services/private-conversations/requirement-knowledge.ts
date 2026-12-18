@@ -1,18 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, resolve } from 'node:path'
 import { z } from 'zod'
+import { readIntegrationState } from '@main/services/integrations/repository'
+import { knowledgePort, resolveConnection } from '@main/services/integrations/service'
+import { IntegrationError, type KnowledgePort, type ResolvedConnection } from '@main/services/integrations/types'
+import type { KnowledgeOwner } from '@main/services/knowledge-access/types'
+import { withKnowledgeOwner } from '@main/services/knowledge-access/workspace-host'
 import {
   requirementKnowledgeConnectionSchema, requirementKnowledgeSearchSchema, requirementKnowledgeSelectionSchema,
   requirementKnowledgeSourceRefSchema, requirementKnowledgeSourceSnapshotSchema,
   type RequirementKnowledgeCollection, type RequirementKnowledgeConnection, type RequirementKnowledgeConnectionChoice,
   type RequirementKnowledgeSearchInput, type RequirementKnowledgeSearchResult, type RequirementKnowledgeSelection,
   type RequirementKnowledgeSourceRef, type RequirementKnowledgeSourceSnapshot
-} from '../../../shared/conversation-requirement-knowledge'
-import { knowledgePort, resolveConnection } from '../integrations/service'
-import { readIntegrationState } from '../integrations/repository'
-import { IntegrationError, type KnowledgePort, type ResolvedConnection } from '../integrations/types'
-import { withKnowledgeOwner } from '../knowledge-access/workspace-host'
-import type { KnowledgeOwner } from '../knowledge-access/types'
+} from '@shared/conversation-requirement-knowledge'
 
 const MAX_SOURCES = 8
 const MAX_SOURCE_BYTES = 64 * 1024

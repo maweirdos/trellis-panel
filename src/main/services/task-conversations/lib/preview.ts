@@ -1,9 +1,9 @@
 import { open, stat as pathStat } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
-import type { TaskConversationPreview } from '../../../../shared/task-conversations'
-import type { NativeHistoryFile } from '../types'
-import { ownedPath, pathKey } from './paths'
+import type { NativeHistoryFile } from '@main/services/task-conversations/types'
+import type { TaskConversationPreview } from '@shared/task-conversations'
 import { object } from './history-parser'
+import { ownedPath, pathKey } from './paths'
 
 const HEAD_BYTES = 128 * 1024, TAIL_BYTES = 512 * 1024, SNAPSHOT_BYTES = 2 * 1024 * 1024
 const visibleChannels = new Set([undefined, null, 'final', 'commentary'])

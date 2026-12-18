@@ -1,7 +1,7 @@
 import type { BrowserWindow, IpcMainEvent } from 'electron'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { trayActionSchema, trayWorkspaceSchema } from '../../shared/tray-menu'
-import { captureAppWindowDocument } from '../services/window-navigation'
+import { captureAppWindowDocument } from '@main/services/window-navigation'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { trayActionSchema, trayWorkspaceSchema } from '@shared/tray-menu'
 import type { WindowDeps } from './deps'
 import { on } from './registry'
 

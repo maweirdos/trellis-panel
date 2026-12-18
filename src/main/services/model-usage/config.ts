@@ -1,6 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { writeAtomic } from '@main/platform/files'
+import { getUserDataPath } from '@main/platform/host-env'
+import { protectedStorage } from '@main/platform/protected-storage'
 import {
   LOCAL_USAGE_PROVIDER_IDS,
   type CustomModelPricingEntry,
@@ -12,10 +15,7 @@ import {
   type ModelUsageConfigPatch,
   type ModelUsageConfigProjection,
   type PricingCatalogStatus,
-} from '../../../shared/model-usage'
-import { writeAtomic } from '../../platform/files'
-import { getUserDataPath } from '../../platform/host-env'
-import { protectedStorage } from '../../platform/protected-storage'
+} from '@shared/model-usage'
 
 export interface StoredCustomUsageSource {
   readonly id: string

@@ -1,7 +1,7 @@
+import type { AcpCapabilityMatrixItem, AcpLocalProviderRecord, AcpRegistryAgent, AcpRegistryCatalogState } from './acp-provider-ecosystem'
+import type { ApplicationRuntimeApi, ApplicationInstanceApi } from './app-runtime'
+import type { ApplicationTaskRuntimeApi } from './app-task-runtime'
 import type { AnalyticsResult, ReportResult } from './contracts/activity'
-import type { JiraIssue, JiraIssueDetail, JiraPagedSearchMeta, JiraTransition } from './jira-search'
-import type { ThemePreference } from './theme'
-import type { FlowDef } from './workflow/flow-v1'
 import type { DocumentWindowApi } from './document-windows'
 import type {
   DocumentChangedEvent,
@@ -12,6 +12,9 @@ import type {
   DocumentReadScope,
   DocumentWatchOutcome
 } from './documents'
+import type { GitHistoryRequest, GitHistoryResult, GitCommitRequest, GitCommitResult, GitCommitDiffRequest, GitCommitDiffResult } from './git-readonly'
+import type { IpcFail } from './ipc-errors'
+import type { JiraIssue, JiraIssueDetail, JiraPagedSearchMeta, JiraTransition } from './jira-search'
 import type {
   ObservationCursor,
   ObservationHealth,
@@ -22,15 +25,12 @@ import type {
   ObservationSubscribeResult,
   ObservationSubscriptionEvent
 } from './observability/store'
-import type { IpcFail } from './ipc-errors'
 import type { ProjectSnapshotDelta, ProjectSnapshotSync } from './project-snapshot'
-import type { ApplicationRuntimeApi, ApplicationInstanceApi } from './app-runtime'
-import type { ApplicationTaskRuntimeApi } from './app-task-runtime'
-import type { TaskRuntimeGroupApi } from './task-runtime-group'
-import type { TaskRemoteRuntimeApi } from './task-remote-runtime'
 import type { TaskConversationsApi } from './task-conversations'
-import type { GitHistoryRequest, GitHistoryResult, GitCommitRequest, GitCommitResult, GitCommitDiffRequest, GitCommitDiffResult } from './git-readonly'
-import type { AcpCapabilityMatrixItem, AcpLocalProviderRecord, AcpRegistryAgent, AcpRegistryCatalogState } from './acp-provider-ecosystem'
+import type { TaskRemoteRuntimeApi } from './task-remote-runtime'
+import type { TaskRuntimeGroupApi } from './task-runtime-group'
+import type { ThemePreference } from './theme'
+import type { FlowDef } from './workflow/flow-v1'
 
 export const TASK_STATUSES = ['planning', 'in_progress', 'review', 'completed'] as const
 export type TaskStatus = (typeof TASK_STATUSES)[number]

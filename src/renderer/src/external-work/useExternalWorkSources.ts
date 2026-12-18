@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { api, hasIpc } from '@/api'
 import type { IntegrationConnection } from '@shared/integrations'
-import { api, hasIpc } from '../api'
 import { getExternalWorkPlugin, hasExternalWorkPlugin } from './registry'
 import type { ExternalWorkSourceDescriptor } from './types'
 

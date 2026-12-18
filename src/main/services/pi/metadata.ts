@@ -1,5 +1,5 @@
-import type { AcpSessionRecord } from '../../../shared/types'
 import { existsSync } from 'node:fs'
+import type { AcpSessionRecord } from '@shared/types'
 import { PI_VERSION, type PiState } from './protocol'
 
 export function projectPiState(meta: AcpSessionRecord, state: PiState): void {

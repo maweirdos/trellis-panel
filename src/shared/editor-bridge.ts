@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { ipcInvoke } from './ipc-channels'
 import { editorWorkflowProviderSchema } from './editor-workflow-session'
+import { ipcInvoke } from './ipc-channels'
 import { teamDigestSchema } from './team-platform'
 
 export const editorBridgeChannel = ipcInvoke.access.editorBridge

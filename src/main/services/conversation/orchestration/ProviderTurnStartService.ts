@@ -1,17 +1,17 @@
-import { DaemonError } from '../../../platform/errors'
-import { classifyConversationFailure } from '../../../../shared/conversation/failure-taxonomy'
-import type { OpenArtifactMcpGrant } from '../../../../shared/open-artifact'
-import type { RuntimeMode } from '../../../../shared/conversation/providerPolicy'
+import { DaemonError } from '@main/platform/errors'
+import type { ConversationProjectionStore } from '@main/services/conversation/persistence/ProjectionStore'
+import { ConversationTurnRejectedError } from '@main/services/conversation/providers/core/turn-errors'
 import type {
   ConversationDriverRegistration,
   ConversationDriverRegistry,
   ConversationDriverSession,
   ConversationThreadSelection,
-} from '../providers/registry'
-import type { ConversationProjectionStore } from '../persistence/ProjectionStore'
+} from '@main/services/conversation/providers/registry'
+import { classifyConversationFailure } from '@shared/conversation/failure-taxonomy'
+import type { RuntimeMode } from '@shared/conversation/providerPolicy'
+import type { OpenArtifactMcpGrant } from '@shared/open-artifact'
 import { ConversationDeadlineError, runBounded } from './EffectWorker'
 import { driverSlotKey, type ProviderSessionManager } from './ProviderSessionManager'
-import { ConversationTurnRejectedError } from '../providers/core/turn-errors'
 import { decideProviderSessionTransition } from './ProviderSessionTransitionPolicy'
 
 export interface ProviderTurnStartPorts {

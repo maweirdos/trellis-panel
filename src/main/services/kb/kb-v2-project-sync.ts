@@ -9,14 +9,14 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
 import type { KbEngine } from '@kb-engine'
+import { writeSpecFile } from '@main/services/scan'
 import {
   KB_V2_SUPPORTED_EXTENSIONS,
   type KbDocument,
   type KbDocumentBacklink,
   type KbSyncProjectInput,
   type KbSyncResult
-} from '../../../shared/kb-v2'
-import { writeSpecFile } from '../scan'
+} from '@shared/kb-v2'
 import { emitKbProgress, withKbProgressJob } from './kb-v2-core'
 
 const ROOT_DOC_CANDIDATES = [

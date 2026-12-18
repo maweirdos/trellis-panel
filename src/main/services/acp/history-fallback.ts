@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
-import { acpDataPath, canonicalDirectory, readRecords } from './metadata'
-import { acpHistoryEventsInputSchema, type AcpHistoryEventPage, type AcpHistorySummary } from '../../../shared/acp-history'
-import type { AcpSessionRecord } from '../../../shared/types'
-import { acpConversationPreview, hasAcpConversationContent } from '../../../shared/acp-conversation-preview'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
+import { canAccessPrivateAcpRecord } from '@main/services/private-conversations/private-acp-scope'
+import { acpConversationPreview, hasAcpConversationContent } from '@shared/acp-conversation-preview'
+import { acpHistoryEventsInputSchema, type AcpHistoryEventPage, type AcpHistorySummary } from '@shared/acp-history'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
+import type { AcpSessionRecord } from '@shared/types'
 import { historicalEvent, historyEventMetadata, HistoryTurnBoundaryError, selectHistoryTurns } from './history-turns'
+import { acpDataPath, canonicalDirectory, readRecords } from './metadata'
 import { applySessionPreferences, readSessionPreferences } from './session-preferences'
-import { canAccessPrivateAcpRecord } from '../private-conversations/private-acp-scope'
 
 function encode(value: unknown): string { return Buffer.from(JSON.stringify(value)).toString('base64url') }
 function decode(cursor: string): Record<string, unknown> { return JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as Record<string, unknown> }

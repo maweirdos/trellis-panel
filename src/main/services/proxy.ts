@@ -1,5 +1,5 @@
 import type { ProxyAgent as UndiciProxyAgent } from 'undici'
-import { setHostSessionProxy } from '../platform/host-env'
+import { setHostSessionProxy } from '@main/platform/host-env'
 import { getSettings } from './store'
 
 /**

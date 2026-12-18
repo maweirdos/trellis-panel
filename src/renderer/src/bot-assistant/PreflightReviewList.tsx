@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import {
   AlertTriangle,
   Check,
@@ -12,12 +11,13 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { Button, SummaryDisclosure } from '@/my/ui'
 import type {
   BotPreflightAdoptResult,
   BotPreflightView,
-} from '../../../shared/bot-domain'
-import { api, hasIpc } from '../api'
-import { Button, SummaryDisclosure } from '../my/ui'
+} from '@shared/bot-domain'
 
 export function isActivePreflight(item: BotPreflightView): boolean {
   return (

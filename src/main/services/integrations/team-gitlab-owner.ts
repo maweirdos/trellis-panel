@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import type { z } from 'zod'
-import type { IntegrationConnection } from '../../../shared/integrations'
-import { teamGitlabOwnerSchema as ownerSchema, type teamGitlabStatusSchema as statusSchema } from '../../../shared/integration-native'
-import { readIntegrationState } from './repository'
+import { teamGitlabOwnerSchema as ownerSchema, type teamGitlabStatusSchema as statusSchema } from '@shared/integration-native'
+import type { IntegrationConnection } from '@shared/integrations'
 import { GitlabIdentityMismatchError, normalizedGitlabIdentity, verifyGitlabConnectionIdentity } from './providers/gitlab-authorization'
+import { readIntegrationState } from './repository'
 import type { TeamGitlabBinding, VerifiedGitlabIdentity } from './types'
 
 export type TeamGitlabOwnerConnectionStatus = z.infer<typeof statusSchema>

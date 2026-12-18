@@ -1,27 +1,27 @@
 import { randomUUID } from 'node:crypto'
-import { collaborationHandoff, verifiedExecutionCheckpoint, type CollaborationHandoff } from '../../../../shared/execution-continuation'
-import { hash } from '../../../services/private-conversations/files'
-import { verifyHandoffSource } from '../../../services/crux/task-outputs/handoff-source'
-import { inspectCruxWorkExecutionProject } from '../../../services/crux/work-project'
-import { assertWorkcopyObservation, resolveWorkcopy } from '../../../services/workcopy-use/identity'
-import { workcopyObservationSchema, type WorkcopyObservation } from '../../../../shared/workcopy-use'
 import { z } from 'zod'
-import {
-  teamExecutionCommandSchema, teamExecutionReceiptSchema, type TeamExecutionCommand,
-  type TeamExecutionRecord, type TeamExecutionReceipt, type TeamExecutionView,
-} from '../../../../shared/team-task-execution'
-import { DaemonError } from '../../../platform/errors'
-import { profileData, profilePaths } from '../../../platform/storage-paths'
-import { isPackagedApp } from '../../../platform/host-env'
-import { NativeTaskProgressSender } from '../../../services/crux/task-progress-sender'
+import { DaemonError } from '@main/platform/errors'
+import { isPackagedApp } from '@main/platform/host-env'
+import { profileData, profilePaths } from '@main/platform/storage-paths'
+import { verifyHandoffSource } from '@main/services/crux/task-outputs/handoff-source'
+import { NativeTaskProgressSender } from '@main/services/crux/task-progress-sender'
+import { inspectCruxWorkExecutionProject } from '@main/services/crux/work-project'
 import {
   assertGuard, checkTeamSelection, readTeamClaim, readTeamScope, retainTeamFile, teamFile, teamIntent, teamTerminal,
   type TeamGuard, type TeamIntent,
-} from '../../../services/model-collaboration/team-record'
-import { teamDigest, type TeamScope } from '../../../services/model-collaboration/team-source'
-import { TaskExecutionTransport } from '../../../services/team-platform/task-execution-transport'
-import { DesktopTeamError } from '../../../services/team-platform/types'
-import { originalExecutionCommand, verifiedCutoverAdmission } from '../../../services/workflow-cutover/admission'
+} from '@main/services/model-collaboration/team-record'
+import { teamDigest, type TeamScope } from '@main/services/model-collaboration/team-source'
+import { hash } from '@main/services/private-conversations/files'
+import { TaskExecutionTransport } from '@main/services/team-platform/task-execution-transport'
+import { DesktopTeamError } from '@main/services/team-platform/types'
+import { assertWorkcopyObservation, resolveWorkcopy } from '@main/services/workcopy-use/identity'
+import { originalExecutionCommand, verifiedCutoverAdmission } from '@main/services/workflow-cutover/admission'
+import { collaborationHandoff, verifiedExecutionCheckpoint, type CollaborationHandoff } from '@shared/execution-continuation'
+import {
+  teamExecutionCommandSchema, teamExecutionReceiptSchema, type TeamExecutionCommand,
+  type TeamExecutionRecord, type TeamExecutionReceipt, type TeamExecutionView,
+} from '@shared/team-task-execution'
+import { workcopyObservationSchema, type WorkcopyObservation } from '@shared/workcopy-use'
 
 type OwnershipCommand = Extract<TeamExecutionCommand, { kind: 'claim' | 'release' }>
 const claimSchema = teamExecutionCommandSchema.options[0]

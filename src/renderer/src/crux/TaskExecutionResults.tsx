@@ -1,17 +1,28 @@
-import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ArrowLeft, BookOpen, ChevronRight, FileText, RefreshCw, X } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { api } from '@/api'
+import { PatchReviewGuide } from '@/my/git/GitReviewGuide'
+import { Button, DisclosureGrid, Modal, ModalPresence } from '@/my/ui'
+import { TeamMarkdown } from '@/team/TeamMarkdown'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
+import { currentTaskTestSubmission } from '@shared/crux-domain/workflow'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
 import type { CruxTestDelivery } from '@shared/crux-task-progress'
 import { taskSignal } from '@shared/crux-task-sync'
-import { currentTaskTestSubmission } from '@shared/crux-domain/workflow'
-import { taskInputCanonical } from '@shared/team-canonical'
 import type { ProductTaskResults } from '@shared/product-task-entry'
-import type { TaskInputRead } from '@shared/team-task-inputs'
-import { supportsCorrectionLessons } from '@shared/team-governance'
+import { taskInputCanonical } from '@shared/team-canonical'
 import type { ExecutionArtifactRef } from '@shared/team-execution-artifacts'
-import { Button, DisclosureGrid, Modal, ModalPresence } from '../my/ui'
+import { supportsCorrectionLessons } from '@shared/team-governance'
+import type { TaskInputRead } from '@shared/team-task-inputs'
+import { TaskRuleDelivery } from './TaskRuleDelivery'
+import { previousExecutionReason, productTaskApi } from './development/product-task-api'
 import { outputNames as kindNames } from './development/product-task-launch'
+import { DeviceHandoff } from './execution/TaskContinuation'
+import { CorrectionLessonDraft } from './governance/CorrectionLessonDraft'
+import { SpaceGovernancePanel, type GovernanceEditorDraft, type GovernanceLessonSource } from './governance/SpaceGovernancePanel'
+import { useTaskDraft, useTaskDraftField } from './pages/task-detail/task-drafts'
+import { useTaskSource } from './pages/task-detail/use-task-source'
+import { useCrux } from './store'
 
 function ResultsDisclosure({ label, className = '', children }: { label: string; className?: string; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -23,17 +34,6 @@ function ResultsDisclosure({ label, className = '', children }: { label: string;
     <DisclosureGrid open={open}>{children}</DisclosureGrid>
   </div>
 }
-import { TeamMarkdown } from '../team/TeamMarkdown'
-import { PatchReviewGuide } from '../my/git/GitReviewGuide'
-import { useCrux } from './store'
-import { previousExecutionReason, productTaskApi } from './development/product-task-api'
-import { useTaskSource } from './pages/task-detail/use-task-source'
-import { useTaskDraft, useTaskDraftField } from './pages/task-detail/task-drafts'
-import { SpaceGovernancePanel, type GovernanceEditorDraft, type GovernanceLessonSource } from './governance/SpaceGovernancePanel'
-import { CorrectionLessonDraft } from './governance/CorrectionLessonDraft'
-import { TaskRuleDelivery } from './TaskRuleDelivery'
-import { DeviceHandoff } from './execution/TaskContinuation'
-import { api } from '../api'
 
 const syncLabels = { captured: '本地已保存', pending: '待同步', unknown: '同步结果待核对', denied: '共享权限不可用', failed: '同步未完成', 'needs-code': '共享成果已确认 · 待补齐代码来源', confirmed: '共享成果已确认' } as const
 

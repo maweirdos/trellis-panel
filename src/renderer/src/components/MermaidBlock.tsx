@@ -1,7 +1,6 @@
-import React, { useEffect, useState } from 'react'
-import type { JSX } from 'react'
 import DOMPurify from 'dompurify'
-import { errorText } from '../../../shared/errors'
+import React, { useEffect, useState, type JSX } from 'react'
+import { errorText } from '@shared/errors'
 
 let mermaidPromise: Promise<typeof import('mermaid').default> | null = null
 let initialized = false

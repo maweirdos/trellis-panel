@@ -2,6 +2,9 @@ import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from 
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { protectedStorage as safeStorage } from '@main/platform/protected-storage'
 import {
   MOBILE_GATEWAY_DEFAULT_CONFIG,
   mobileDevicePlatformSchema,
@@ -13,10 +16,7 @@ import {
   type MobilePairedDevice,
   type MobilePairingSession,
   type MobilePendingPairingApproval,
-} from '../../../shared/mobile-gateway'
-import { DaemonError } from '../../platform/errors'
-import { readBounded, writeAtomic } from '../../platform/files'
-import { protectedStorage as safeStorage } from '../../platform/protected-storage'
+} from '@shared/mobile-gateway'
 import { buildPairingUrls, canonicalCustomEndpoint, getHostDisplayName, normalizeRemoteIp } from './network'
 
 export const MOBILE_GATEWAY_STATE_FILENAME = 'mobile-gateway.protected.json'

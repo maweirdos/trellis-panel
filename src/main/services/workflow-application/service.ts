@@ -1,53 +1,71 @@
 /** Main-owned application coordinator; native transport and transcript stay in ACP. */
-import { developmentPrdKind, projectFileSourceKind } from '../../../shared/contracts/document-material'
+import { createHash, randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import { extname, join } from 'node:path'
-import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { getUserDataPath } from '../../platform/host-env'
+import { getUserDataPath } from '@main/platform/host-env'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { sameRoot } from '@main/services/observability/identity'
+import { readRegular } from '@main/services/private-conversations/files'
+import { assertExecutionReview } from '@main/services/private-conversations/requirement-execution-review'
+import { authorizeRequirementFilesForWorkflow } from '@main/services/private-conversations/requirement-file-workflow'
+import { assertRequirementHandoffGrants } from '@main/services/private-conversations/requirement-handoff-grants'
+import { authorizeRequirementKnowledgeForWorkflow } from '@main/services/private-conversations/requirement-knowledge-workflow'
+import { TEXT_EXTS } from '@main/services/scan'
+import { WorkflowControlError, WorkflowControlService } from '@main/services/workflow-control'
+import { prepareWorkflowContext } from '@main/services/workflow-runtime/context'
+import { AcpxWorkflowDriver, type StageResult } from '@main/services/workflow-runtime/driver'
+import { WorkflowMaterialStore } from '@main/services/workflow-runtime/materials'
+import type { MaterialOwner, StoredWorkflowMaterial } from '@main/services/workflow-runtime/types'
+import { developmentPrdKind, projectFileSourceKind } from '@shared/contracts/document-material'
+import { requirementKnowledgeSourceSnapshotSchema } from '@shared/conversation-requirement-knowledge'
+import { requirementConfirmedSchema, requirementDesignEvidenceSchema, requirementTaskOriginSchema } from '@shared/conversation-requirements'
 import {
-  canonicalWorkflowJson, compileWorkflowDefinition, workflowDefinitionSchema, runManifestSchema, runRefSchema, workflowLayoutSchema, contextReceiptSchema,
-  type WorkflowJson, type WorkflowScope, type RunRef, type ExecutionEvent, type WorkflowRun,
-  type WorkflowCommand, type WorkflowWriteAcknowledgement, type WorkflowPlanNode, type CompiledWorkflow, type DriverStopResult, type JournalSnapshot
-} from '../../../shared/workflow'
+  canonicalWorkflowJson,
+  compileWorkflowDefinition,
+  workflowDefinitionSchema,
+  runManifestSchema,
+  runRefSchema,
+  workflowLayoutSchema,
+  type WorkflowJson,
+  type WorkflowScope,
+  type RunRef,
+  type ExecutionEvent,
+  type WorkflowRun,
+  type WorkflowCommand,
+  type WorkflowWriteAcknowledgement,
+  type WorkflowPlanNode,
+  type DriverStopResult,
+  type JournalSnapshot,
+} from '@shared/workflow'
 import {
   workflowPreviewInputSchema, workflowStartInputSchema, workflowSnapshotInputSchema,
   workflowEventsInputSchema, workflowStopInputSchema, workflowArtifactInputSchema, workflowOriginSchema,
   type WorkflowPreviewInput, type WorkflowStartInput, type WorkflowSnapshotInput, type WorkflowEventsInput,
   type WorkflowStopInput, type WorkflowArtifactInput, type WorkflowOrigin, type WorkflowApplicationPreview,
   type WorkflowApplicationAdmission, type WorkflowApplicationSnapshot, type WorkflowApplicationEventPage
-} from '../../../shared/workflow-application'
-import { WorkflowControlError, WorkflowControlService } from '../workflow-control'
-import { AcpxWorkflowDriver, type StageResult } from '../workflow-runtime/driver'
-import { WorkflowMaterialStore } from '../workflow-runtime/materials'
-import { prepareWorkflowContext } from '../workflow-runtime/context'
-import type { MaterialOwner, StoredWorkflowMaterial } from '../workflow-runtime/types'
-import {
-  workflowRevisionPreviewInputSchema, workflowRevisionAcceptInputSchema, workflowRevisionStatusInputSchema, workflowRevisionPreviewSchema,
-  type WorkflowRevisionPreviewInput, type WorkflowRevisionAcceptInput, type WorkflowRevisionStatusInput, type WorkflowRevisionPreview, type WorkflowRevisionStatus
-} from '../../../shared/workflow-revisions'
-import { revisionImpact } from './revision-impact'
-import { inspectRecoverySource } from './recovery-source'
+} from '@shared/workflow-application'
 import {
   workflowWorkspaceRecoveryInputSchema, workflowRecoveryArtifactInputSchema,
   type WorkflowWorkspaceRecoveryInput, type WorkflowWorkspaceRecovery, type WorkflowRecoveryArtifactInput
-} from '../../../shared/workflow-recovery'
-import { resolveAuthorizedDocumentPath } from '../documents/paths'
-import { sameRoot } from '../observability/identity'
+} from '@shared/workflow-recovery'
+import {
+  workflowRevisionPreviewInputSchema, workflowRevisionAcceptInputSchema, workflowRevisionStatusInputSchema, workflowRevisionPreviewSchema,
+  type WorkflowRevisionPreviewInput, type WorkflowRevisionAcceptInput, type WorkflowRevisionStatusInput, type WorkflowRevisionPreview, type WorkflowRevisionStatus
+} from '@shared/workflow-revisions'
+import {
+  captureApplicationFeedback,
+  assertApplicationFeedbackIncluded,
+  type PreparedApplicationFeedback,
+  type ApplicationFeedbackResolver,
+  type ApplicationFeedbackPreview,
+} from './feedback-materials'
 import { resolveApplicationRoot, loadApplicationIdentity, resolveApplicationTask, type ApplicationIdentity, type ApplicationTask } from './identity'
-import { WorkflowApplicationError, type WorkflowApplicationOptions, type ResolvedApplicationDefinition, type ApplicationLiveRun, type PreparedApplicationStage, type ApplicationRevisionCandidate, type PendingApplicationRevision } from './types'
 import { WORKFLOW_APPLICATION_META, WORKFLOW_FEEDBACK_META } from './manifest-keys'
-import { captureApplicationFeedback, assertApplicationFeedbackIncluded, applicationFeedbackMetadataSchema,
-  type PreparedApplicationFeedback, type ApplicationFeedbackResolver, type ApplicationFeedbackPreview } from './feedback-materials'
-import { requirementConfirmedSchema, requirementDesignEvidenceSchema, requirementTaskOriginSchema } from '../../../shared/conversation-requirements'
-import { requirementKnowledgeSourceSnapshotSchema } from '../../../shared/conversation-requirement-knowledge'
-import { assertExecutionReview } from '../private-conversations/requirement-execution-review'
-import { authorizeRequirementKnowledgeForWorkflow } from '../private-conversations/requirement-knowledge-workflow'
-import { authorizeRequirementFilesForWorkflow } from '../private-conversations/requirement-file-workflow'
-import { readRegular } from '../private-conversations/files'
-import { assertRequirementHandoffGrants } from '../private-conversations/requirement-handoff-grants'
-import { TEXT_EXTS } from '../scan'
+import { inspectRecoverySource } from './recovery-source'
 import { workflowOutputInstruction } from './requirement-flow'
+import { revisionImpact } from './revision-impact'
+import { WorkflowApplicationError, type WorkflowApplicationOptions, type ResolvedApplicationDefinition, type ApplicationLiveRun, type PreparedApplicationStage, type ApplicationRevisionCandidate, type PendingApplicationRevision } from './types'
 
 const hash = (s: string | Buffer): string => createHash('sha256').update(s).digest('hex')
 const plain = (value: unknown): WorkflowJson => JSON.parse(JSON.stringify(value)) as WorkflowJson

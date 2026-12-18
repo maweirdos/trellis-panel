@@ -1,4 +1,4 @@
-import type { TaskPhase } from '../../../shared/types'
+import type { TaskPhase } from '@shared/types'
 
 /** Canonical status values are English on disk; UI always shows Chinese. */
 export const STATUS_LABEL: Record<string, string> = {

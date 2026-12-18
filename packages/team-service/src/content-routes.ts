@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { teamIdSchema, teamCommandIdSchema } from '../../../src/shared/team-platform'
-import { teamContentScopeIdSchema, teamContentJobSchema } from '../../../src/shared/team-content'
+import { teamContentScopeIdSchema, teamContentJobSchema } from '@shared/team-content'
+import { teamIdSchema, teamCommandIdSchema } from '@shared/team-platform'
 import type { TeamAuthentication } from './auth'
+import { TeamContentRuntime } from './content-runtime'
 import type { TeamStore } from './store-client'
 import type { StoreOperation } from './store-types'
-import { TeamContentRuntime } from './content-runtime'
 
 export async function registerContentRoutes(api: FastifyInstance, store: TeamStore, auth: TeamAuthentication): Promise<void> {
   const runtime = await TeamContentRuntime.open(store, () => { api.log.warn('Content reconciliation requires inspection; provider diagnostics are withheld') })

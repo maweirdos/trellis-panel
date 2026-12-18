@@ -1,11 +1,11 @@
-import type { JSX } from 'react'
+import './conversation-enhancements.css'
 import { Check, ChevronLeft } from 'lucide-react'
+import type { JSX } from 'react'
+import { DropdownDivider } from '@/my/ui'
 import { cleanModelDisplayName } from '@shared/model-selection'
 import { getToolBrand } from '@shared/tool-brands'
-import { DropdownDivider } from '../my/ui'
 import type { ComposerModel } from './useComposerSend'
 import { fanoutModelKey, MAX_FANOUT_MODELS } from './useMultipleModelSend'
-import './conversation-enhancements.css'
 
 const INSTANCE_LABELS: Readonly<Record<string, string>> = {
   claudeAgent: 'Claude Code',

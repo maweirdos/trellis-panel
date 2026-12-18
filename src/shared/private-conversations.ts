@@ -1,10 +1,10 @@
 import { z } from 'zod'
 import type { AcpHistoryEventPage } from './acp-history'
-import type { AcpSessionRecord } from './types'
-import type { IpcFail } from './ipc-errors'
 import { ACP_IMAGE_MIME_TYPES, ACP_IMAGE_MAX_BASE64 } from './acp-images'
+import type { IpcFail } from './ipc-errors'
 import { modelSelectionIdSchema } from './model-selection'
 import { teamTaskRefSchema } from './team-task-execution'
+import type { AcpSessionRecord } from './types'
 
 const id = z.string().uuid()
 const name = z.string().trim().min(1).max(200)

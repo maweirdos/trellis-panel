@@ -1,9 +1,9 @@
 import type { SessionConfigOption } from '@agentclientprotocol/sdk/experimental/v2'
 import * as Schema from 'effect/Schema'
-import type { SessionNotification, SessionUpdate } from '../core/compat'
-import { SessionConfigSelectOptions } from '../core/_generated/schema.gen'
-import { acpContentBlockDisplayText, mergeToolActivityData, sessionUpdateIsReplay } from '../core/runtime-model'
-import { flattenSelectChoices } from '../core/session-config'
+import { SessionConfigSelectOptions } from '@main/services/acp/core/_generated/schema.gen'
+import type { SessionNotification, SessionUpdate } from '@main/services/acp/core/compat'
+import { acpContentBlockDisplayText, mergeToolActivityData, sessionUpdateIsReplay } from '@main/services/acp/core/runtime-model'
+import { flattenSelectChoices } from '@main/services/acp/core/session-config'
 import { nativeConfigOptions } from './client'
 import type { AcpV2RuntimeEvent } from './types'
 

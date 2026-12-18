@@ -1,5 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import '@/pages/settings/voice-settings.css'
 import { CircleAlert, Download, FolderInput, Mic, RefreshCw } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { Select } from '@/components/Select'
+import { useMy } from '@/my/store'
+import { Button, Modal } from '@/my/ui'
+import { useApp } from '@/store'
 import type { SpeechDownloadSource } from '@shared/speech'
 import {
   formatSpeechSize,
@@ -8,14 +13,9 @@ import {
   preferredMicrophoneId,
   speechLanguageLabel,
 } from '@shared/speech-utils'
-import { Button, Modal } from '../../my/ui'
-import { Select } from '../../components/Select'
-import { useApp } from '../../store'
-import { useMy } from '../../my/store'
 import { listBrowserMicrophones, type BrowserMicrophone } from './browserMicrophones'
 import type { SpeechSetupState } from './useComposerSpeech'
 import { useSpeechSettings } from './useSpeechSettings'
-import '../../pages/settings/voice-settings.css'
 
 export interface VoiceInputSetupModalProps {
   setup: SpeechSetupState & {

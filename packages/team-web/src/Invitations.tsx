@@ -1,11 +1,11 @@
-import { sessionKeys } from './session-keys'
 import { useRef, useState } from 'react'
-import { isOpenInvitationRoleSafe, teamInvitationSchema, teamInvitationTokenSchema, type TeamInvitation } from '../../../src/shared/team-invitations'
-import { teamLocalUsernameSchema } from '../../../src/shared/team-auth'
-import { cruxRemoteSnapshotSchema } from '../../../src/shared/crux-remote'
-import { teamIdSchema, teamMembershipRoleSchema, teamRoleSchema, teamProjectSchema, type TeamProject, type TeamSession } from './contracts'
+import { cruxRemoteSnapshotSchema } from '@shared/crux-remote'
+import { teamLocalUsernameSchema } from '@shared/team-auth'
+import { isOpenInvitationRoleSafe, teamInvitationSchema, teamInvitationTokenSchema, type TeamInvitation } from '@shared/team-invitations'
 import { ApiError, isClientSession, request } from './client'
+import { teamIdSchema, teamMembershipRoleSchema, teamRoleSchema, teamProjectSchema, type TeamProject, type TeamSession } from './contracts'
 import { usePage, useQuery, useWrite } from './hooks'
+import { sessionKeys } from './session-keys'
 import { ErrorLine, Modal, Notice, Pager, roleName, time } from './ui'
 
 export type InvitationIntent = { invitationId: string; token: string }

@@ -1,4 +1,4 @@
-import type { TeamPerson } from '../../../src/shared/team-platform'
+import type { TeamPerson } from '@shared/team-platform'
 import type { FeishuMemberOperation } from './integrations/feishu-members'
 
 export type StoreActor = { kind: 'session' | 'device'; credentialHash: string }

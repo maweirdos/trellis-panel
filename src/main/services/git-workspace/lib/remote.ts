@@ -1,5 +1,5 @@
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { GitWorkspaceError } from '../types'
+import { GitWorkspaceError } from '@main/services/git-workspace/types'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import { runGit } from './git'
 import { validBranch } from './helpers'
 import { canonicalDirectory } from './state'

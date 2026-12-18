@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { PiActivity, PiTextMeta, PiTextPhase } from '../protocol'
+import type { PiActivity, PiTextMeta, PiTextPhase } from '@main/services/pi/protocol'
 
 type BlockType = PiTextMeta['blockType']
 type Block = { type: BlockType; text: string; phase?: PiTextPhase; providerMessageId?: string }

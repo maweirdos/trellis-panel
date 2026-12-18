@@ -1,9 +1,9 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCrux } from '@/crux/store'
+import { projectRootKey } from '@/my/navigation'
+import { useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
 import type { CollaborationRun, CollaborationTeamRef, PersonalWorkflowRef } from '@shared/model-collaboration'
 import { canReadTaskSpace, taskActorId } from '@workspace/collaboration/task-detail/task-access'
-import { useCrux } from '../crux/store'
-import { projectRootKey } from '../my/navigation'
-import { useInteractionGuard, useInteractionSignal } from '../utils/interaction-scope'
 
 export function matchesRun(run: CollaborationRun, cwd: string, team?: CollaborationTeamRef, personal?: PersonalWorkflowRef): boolean {
   return run.personal?.actorId === personal?.actorId && run.personal?.instanceId === personal?.instanceId &&

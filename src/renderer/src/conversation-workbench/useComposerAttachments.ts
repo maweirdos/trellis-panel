@@ -1,13 +1,13 @@
 import { useRef, useState } from 'react'
+import { api } from '@/api'
+import { normalizeFeedbackDiagnostic } from '@/my/FeedbackNotice'
+import { useInteractionGuard } from '@/utils/interaction-scope'
+import { registerChatColdParkBlocker } from '@/utils/memory-hygiene'
 import {
   conversationAttachmentLimitError, type ConversationAttachmentBytesInput, type StagedConversationAttachment,
-} from '../../../shared/conversation/attachments'
-import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
-import type { ConversationKnowledgeReference } from '../../../shared/conversation/knowledge-reference'
-import { api } from '../api'
-import { normalizeFeedbackDiagnostic } from '../my/FeedbackNotice'
-import { useInteractionGuard } from '../utils/interaction-scope'
-import { registerChatColdParkBlocker } from '../utils/memory-hygiene'
+} from '@shared/conversation/attachments'
+import type { ConversationKnowledgeReference } from '@shared/conversation/knowledge-reference'
+import type { ConversationTaskLocator } from '@shared/conversation/task-scope'
 import { readComposerDraft, updateComposerDraft } from './useComposerDraft'
 
 const pastedTextAttachmentThreshold = 32 * 1024

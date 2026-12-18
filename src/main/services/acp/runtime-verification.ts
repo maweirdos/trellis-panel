@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
-import { readBounded, writeAtomic } from '../../platform/files'
-import { hostPaths } from '../../platform/host-env'
-import { profileDirectory } from '../../platform/storage-paths'
-import type { AcpAgentConfig, AcpAgentStatus, AcpConnectionProbeResult, AcpRuntimeDefaults } from '../../../shared/types'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { hostPaths } from '@main/platform/host-env'
+import { profileDirectory } from '@main/platform/storage-paths'
+import type { AcpAgentConfig, AcpAgentStatus, AcpConnectionProbeResult, AcpRuntimeDefaults } from '@shared/types'
 import { runtimeProtocolVersions } from './runtime-definitions'
 
 export type RuntimeConnectionProbeResult = AcpConnectionProbeResult & { errorCode?: number }

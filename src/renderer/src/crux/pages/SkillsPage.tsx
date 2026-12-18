@@ -1,14 +1,14 @@
-import { useShallow } from 'zustand/react/shallow'
-import { useState, type JSX } from 'react'
 import { ChevronDown, Plus, ShoppingBag, Trash2, Wrench, X } from 'lucide-react'
+import { useState, type JSX } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { api } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { AgentAvatar } from '@/crux/AgentAvatar'
+import { SKILL_MARKET_PRESETS } from '@/crux/collaboration-platform-store'
+import { useCrux } from '@/crux/store'
+import { Field, inputClass, PageHeader, Select, textareaClass } from '@/crux/ui'
+import { Button, Checkbox, Dropdown, DropdownItem, EmptyState, SearchInput, Tabs, Tooltip } from '@/my/ui'
 import type { CruxSkill } from '@shared/crux'
-import { api } from '../../api'
-import { confirmDialog } from '../../components/Dialogs'
-import { Button, Checkbox, Dropdown, DropdownItem, EmptyState, SearchInput, Tabs, Tooltip } from '../../my/ui'
-import { AgentAvatar } from '../AgentAvatar'
-import { SKILL_MARKET_PRESETS } from '../collaboration-platform-store'
-import { useCrux } from '../store'
-import { Field, inputClass, PageHeader, Select, textareaClass } from '../ui'
 
 type SkillScopeFilter = 'all' | 'in_use' | 'unused' | 'space'
 
@@ -17,7 +17,7 @@ type SkillScopeFilter = 'all' | 'in_use' | 'unused' | 'space'
  * 统一页头 + 共享 Tabs 筛选 + 行列表 + 右侧 SKILL.md 详情与编辑抽屉。
  */
 export function SkillsPage(): JSX.Element | null {
-  const { snapshot, currentSpaceId, busy, run, setModule } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, currentSpaceId: s.currentSpaceId, busy: s.busy, run: s.run, setModule: s.setModule })))
+  const { snapshot, currentSpaceId, run, setModule } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, currentSpaceId: s.currentSpaceId, run: s.run, setModule: s.setModule })))
   const [scopeTab, setScopeTab] = useState<SkillScopeFilter>('all')
   const [keyword, setKeyword] = useState('')
   const [selected, setSelected] = useState<CruxSkill | 'new' | null>(null)

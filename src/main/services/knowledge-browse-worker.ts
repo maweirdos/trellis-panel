@@ -1,6 +1,6 @@
 import { parentPort } from 'node:worker_threads'
+import type { KbBrowseInput, KbLibrary, KbSearchScope } from '@shared/types'
 import { kbBrowse, kbBrowseIndex, kbSearch, type KbBrowseIndex } from './knowledge'
-import type { KbBrowseInput, KbLibrary, KbSearchScope } from '../../shared/types'
 
 type BrowseRequest = { requestId: number; root: string; generation: number; kind?: 'browse'; input: KbBrowseInput } | { requestId: number; root: string; generation: number; kind: 'search'; library: KbLibrary | 'all'; query: string; scope: KbSearchScope }
 let cached: { key: string; index: KbBrowseIndex } | undefined

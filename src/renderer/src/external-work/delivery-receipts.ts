@@ -4,8 +4,8 @@ import {
   type ExternalWorkItemRef, type ExternalWorkScope,
 } from '@shared/external-work'
 import { deliveryExpectation, deliveryExpectationSchema, deliveryHistorySchema } from '@shared/external-work/delivery'
-import type { TaskExecutionSession } from '@shared/task-execution-session'
 import type { CodeDeliveryRecord } from '@shared/task-code-delivery'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { currentPush, deliveryRequirements, releaseStatus, unresolvedReleases } from '@shared/task-release'
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/)

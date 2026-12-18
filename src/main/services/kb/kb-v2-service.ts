@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { basename, extname, join, resolve } from 'node:path'
+import { proxiedFetch } from '@main/services/proxy'
 import {
   computeKbEvidenceLevel,
   KB_V2_SUPPORTED_EXTENSIONS,
@@ -52,8 +53,7 @@ import {
   type KbUpdateCollectionInput,
   type KbUpdateEmbeddingSettingsInput,
   type KbWorkspaceStats
-} from '../../../shared/kb-v2'
-import { proxiedFetch } from '../proxy'
+} from '@shared/kb-v2'
 import {
   closeKbV2Engine,
   DEFAULT_PERSONAL_COLLECTION_ID,

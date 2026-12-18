@@ -1,9 +1,9 @@
 import { useContext, useEffect, useState, type JSX, type ReactNode } from 'react'
+import { Button, SummaryDisclosure } from '@/my/ui'
+import { TeamMarkdown } from '@/team/TeamMarkdown'
 import { effectiveTaskDescription, type CruxTask } from '@shared/crux'
 import type { TeamGovernanceApi } from '@shared/team-governance'
 import type { TaskRequirement } from '@shared/team-task-inputs'
-import { Button, SummaryDisclosure } from '../../my/ui'
-import { TeamMarkdown } from '../../team/TeamMarkdown'
 import { TaskDocumentScope } from './task-document-scope'
 import { taskBriefChanged } from './task-document-suggestions'
 

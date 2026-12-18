@@ -1,7 +1,5 @@
 // 工作项页：顶栏（面包屑 + tabs + 布局切换器 + 筛选/显示 + 新建按钮）与 5 种布局（List/Board/Spreadsheet/Gantt/Calendar）。
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
-import { GUIDE_ANCHORS, guideAnchorProps } from '../guides/anchors'
 import {
   BarChart3,
   Bookmark,
@@ -26,17 +24,25 @@ import {
   User,
   X
 } from 'lucide-react'
-import { WorkItemContextMenu, type WorkItemContextTarget } from './work-items/WorkItemContextMenu'
-import { WorkItemsInsightsPanel } from './work-items/WorkItemsInsightsPanel'
-import { currentWeekKey, isoWeekRangeTitle, nextWeekKey } from '../isoWeek'
-import { PRIORITY_ORDER, useMy } from '../store'
-import { useApp } from '../../store'
-import { Select } from '../../components/Select'
-import {
-  WorkItemsProvider, canEditWorkItem, issueAssigneeIds, issueCycleIds, issueIdentifier,
-  useWorkItems, useWorkItemsSource,
-  type WorkItemActiveFilterChip, type WorkItemFilterFacet, type WorkItemsSource
-} from './work-items/work-items-context'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { Select } from '@/components/Select'
+import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
+import { LayoutIcon, PriorityIcon, StateGroupIcon } from '@/my/icons'
+import { currentWeekKey, isoWeekRangeTitle, nextWeekKey } from '@/my/isoWeek'
+import { PAGE_LAYOUTS, PageHeader, PageLayout } from '@/my/layout/PageLayout'
+import { PRIORITY_ORDER, useMy } from '@/my/store'
+import type {
+  GroupBy,
+  Issue,
+  Label,
+  Member,
+  OrderBy,
+  Priority,
+  StateGroup,
+  WorkItemDisplayProperties,
+  WorkItemLayout,
+  WorkItemState
+} from '@/my/types'
 import {
   Avatar,
   Button,
@@ -56,21 +62,15 @@ import {
   Tooltip,
   formatDate,
   useFlipList
-} from '../ui'
-import { LayoutIcon, PriorityIcon, StateGroupIcon } from '../icons'
-import { PAGE_LAYOUTS, PageHeader, PageLayout } from '../layout/PageLayout'
-import type {
-  GroupBy,
-  Issue,
-  Label,
-  Member,
-  OrderBy,
-  Priority,
-  StateGroup,
-  WorkItemDisplayProperties,
-  WorkItemLayout,
-  WorkItemState
-} from '../types'
+} from '@/my/ui'
+import { useApp } from '@/store'
+import { WorkItemContextMenu, type WorkItemContextTarget } from './work-items/WorkItemContextMenu'
+import { WorkItemsInsightsPanel } from './work-items/WorkItemsInsightsPanel'
+import {
+  WorkItemsProvider, canEditWorkItem, issueAssigneeIds, issueCycleIds, issueIdentifier,
+  useWorkItems, useWorkItemsSource,
+  type WorkItemActiveFilterChip, type WorkItemFilterFacet, type WorkItemsSource
+} from './work-items/work-items-context'
 
 const WORKITEM_PROPS_STORAGE_KEY = 'crux.my.workitem-props.v1'
 const DEFAULT_DISPLAY_PROPS: WorkItemDisplayProperties = {
@@ -580,57 +580,6 @@ function StateSelect({
               </DropdownItem>
             )
           })}
-        </>
-      )}
-    </Dropdown>
-  )
-}
-
-/** 优先级下拉 */
-function PrioritySelect({
-  value,
-  onChange,
-  variant = 'bare'
-}: {
-  value: Priority
-  onChange: (p: Priority) => void
-  variant?: 'bare' | 'box'
-}): JSX.Element {
-  const source = useWorkItemsSource()
-  return (
-    <Dropdown
-      width={180}
-      trigger={({ toggle }) => (
-        <button
-          type="button"
-          disabled={!canEditWorkItem(source, 'priority')}
-          onClick={(e) => {
-            e.stopPropagation()
-            toggle()
-          }}
-          className={clsx((variant === 'box' ? BOX_TRIGGER : BARE_TRIGGER).trigger)}
-        >
-          <PriorityIcon priority={value} size={12} />
-          <span className="min-w-0 flex-1 truncate text-left">{PRIORITY_LABELS[value]}</span>
-          <ChevronDown size={11} className="shrink-0 text-my-icon-tertiary" />
-        </button>
-      )}
-    >
-      {(close) => (
-        <>
-          {PRIORITIES.map((pr) => (
-            <DropdownItem
-              key={pr}
-              selected={pr === value}
-              icon={<PriorityIcon priority={pr} size={13} />}
-              onClick={() => {
-                onChange(pr)
-                close()
-              }}
-            >
-              {PRIORITY_LABELS[pr]}
-            </DropdownItem>
-          ))}
         </>
       )}
     </Dropdown>
@@ -1430,7 +1379,6 @@ function SpreadsheetRow({
   const source = useWorkItemsSource()
   const { data, openIssue, updateIssue } = useWorkItems()
   const state = data.states.find((s) => s.id === issue.stateId)
-  const assignee = data.members.find((m) => m.id === issue.assigneeId)
   const subCount = issue.subIssueIds.length
   return (
     <div
@@ -1520,7 +1468,7 @@ function SpreadsheetRow({
 
 function SpreadsheetLayout({ issues, ident }: { issues: Issue[]; ident: string }): JSX.Element {
   const source = useWorkItemsSource()
-  const { data, updateIssue } = useWorkItems()
+  const { updateIssue } = useWorkItems()
   const [checked, setChecked] = useState<Set<string>>(() => new Set<string>())
   const selected = [...checked].filter((id) => issues.some((issue) => issue.id === id))
   const applyBatch = async (patch: Partial<Issue>): Promise<void> => {

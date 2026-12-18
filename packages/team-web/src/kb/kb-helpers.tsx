@@ -1,5 +1,3 @@
-import type { JSX, ReactNode } from 'react'
-import type { Components } from 'react-markdown'
 import {
   ArrowUpRight,
   BookMarked,
@@ -12,6 +10,8 @@ import {
   Sparkles,
   Stamp
 } from 'lucide-react'
+import type { JSX, ReactNode } from 'react'
+import type { Components } from 'react-markdown'
 import {
   kbFormatLabel,
   kbStatusLabel,

@@ -1,11 +1,11 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { DatabaseSync } from 'node:sqlite'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep, isAbsolute } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { TeamServiceError } from './errors'
-import { TEAM_SCHEMA_VERSION } from './store-schema'
 import { fileDigest } from './files'
+import { TEAM_SCHEMA_VERSION } from './store-schema'
 
 const backupManifestSchema = z.object({ schemaVersion: z.literal(1), databaseSchemaVersion: z.number().int().min(1).max(TEAM_SCHEMA_VERSION).optional(), databaseDigest: z.string().regex(/^[a-f0-9]{64}$/), instanceId: z.string().uuid(), epoch: z.string().uuid(), blobs: z.array(z.object({ digest: z.string().regex(/^[a-f0-9]{64}$/), byteLength: z.number().int().min(1).max(1024 * 1024) }).strict()).max(20_000), createdAt: z.number().int().nonnegative() }).strict()
 const digest = (bytes: Buffer): string => createHash('sha256').update(bytes).digest('hex')

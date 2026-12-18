@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import type { ProjectWorkbenchFileEntry, ProjectWorkbenchInput } from '../../../shared/conversation/project-workbench'
-import { api } from '../api'
-import { useInteractionGuard } from '../utils/interaction-scope'
+import { api } from '@/api'
+import { useInteractionGuard } from '@/utils/interaction-scope'
+import type { ProjectWorkbenchFileEntry, ProjectWorkbenchInput } from '@shared/conversation/project-workbench'
 import type { ComposerTrigger } from './useComposerMenuItems'
 
 export type ComposerProjectPathTarget = Omit<ProjectWorkbenchInput, 'action'>

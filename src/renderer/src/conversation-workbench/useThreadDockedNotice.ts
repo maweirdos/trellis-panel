@@ -1,8 +1,8 @@
-import type { ConversationUsageLimitRecovery } from '../../../shared/conversation/command-runtime'
-import { isDaemonOutdatedError, summarizeFeedbackMessage } from '../my/FeedbackNotice'
+import { isDaemonOutdatedError, summarizeFeedbackMessage } from '@/my/FeedbackNotice'
+import type { ConversationUsageLimitRecovery } from '@shared/conversation/command-runtime'
 import type { ComposerDockedNotice } from './ComposerDockedTray'
-import type { ThreadSessionState } from './threadSessionMachine'
 import type { ConversationApplyResult, ConversationRun, ConversationThreadProjection } from './threadProjectionModel'
+import type { ThreadSessionState } from './threadSessionMachine'
 import type { ComposerModel } from './useComposerSend'
 import type { PendingThreadChangeRecord } from './workbench-persistence'
 

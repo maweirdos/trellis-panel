@@ -1,13 +1,13 @@
-import { openHostExternalUrl } from '../../../platform/host-env'
 import { createServer } from 'node:http'
-import { z } from 'zod'
-import { GITLAB_OAUTH_REDIRECT_URI, GITLAB_OAUTH_SCOPES } from '../../../../shared/integrations'
-import { GITLAB_WRITE_SCOPES } from '../../../../shared/gitlab-integration'
-import { protectSecret, revealSecret } from '../credentials'
-import { readIntegrationState, updateIntegrationState } from '../repository'
-import { integrationFetch, readRemoteJson, recordOf, textOf } from '../transport'
-import { IntegrationError, verifiedGitlabIdentitySchema, type VerifiedGitlabIdentity, type AuthorizationPort, type ResolvedConnection } from '../types'
 import type { AuthorizationServer, Client, TokenEndpointResponse } from 'oauth4webapi'
+import { z } from 'zod'
+import { openHostExternalUrl } from '@main/platform/host-env'
+import { protectSecret, revealSecret } from '@main/services/integrations/credentials'
+import { readIntegrationState, updateIntegrationState } from '@main/services/integrations/repository'
+import { integrationFetch, readRemoteJson, recordOf, textOf } from '@main/services/integrations/transport'
+import { IntegrationError, verifiedGitlabIdentitySchema, type VerifiedGitlabIdentity, type AuthorizationPort, type ResolvedConnection } from '@main/services/integrations/types'
+import { GITLAB_WRITE_SCOPES } from '@shared/gitlab-integration'
+import { GITLAB_OAUTH_REDIRECT_URI, GITLAB_OAUTH_SCOPES } from '@shared/integrations'
 
 const tokenSchema = z.object({
   baseUrl: z.string(), clientId: z.string(), accessToken: z.string().min(1).max(8192),

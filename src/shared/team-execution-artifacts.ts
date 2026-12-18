@@ -1,7 +1,7 @@
 import { z } from 'zod'
+import { taskInputCanonical } from './team-canonical'
 import { teamDigestSchema, teamIdSchema } from './team-platform'
 import { workflowIdSchema } from './workflow/identity'
-import { taskInputCanonical } from './team-canonical'
 
 const count = z.number().int().nonnegative().safe()
 const serial = count.min(1)

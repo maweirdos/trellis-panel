@@ -1,7 +1,7 @@
-import { useEffect, useId, useState, type JSX } from 'react'
 import { Hand, Play, X } from 'lucide-react'
-import type { BotAdoptedThreadView } from '../../../shared/bot-domain'
-import { Button, Modal } from '../my/ui'
+import { useEffect, useId, useState, type JSX } from 'react'
+import { Button, Modal } from '@/my/ui'
+import type { BotAdoptedThreadView } from '@shared/bot-domain'
 
 interface AdoptThreadModalProps {
   readonly open: boolean

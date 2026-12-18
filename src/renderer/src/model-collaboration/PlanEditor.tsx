@@ -1,21 +1,21 @@
-import { useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import './plan-editor.css'
 import {
   ArrowDownToLine, Check, ChevronDown, CircleAlert, FileCheck2, GitFork, LockKeyhole,
   MessagesSquare, Plus, SlidersHorizontal, Trash2, Undo2, Workflow
 } from 'lucide-react'
+import { useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import type { ConversationModelCatalog } from '@/conversation-workbench/useConversationModelCatalog'
+import { FlowFields, WorkflowComposer, WorkflowPreview } from '@/crux/governance/WorkflowComposer'
+import { useCrux } from '@/crux/store'
+import { Field, Select, inputClass, textareaClass } from '@/crux/ui'
+import { Button, Dropdown, DropdownItem, Switch } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import { isCollaborationApi, isCollaborationFile, validCollaborationFiles } from '@shared/collaboration-api-models'
 import type { CollaborationPlan, CollaborationPolicy, CollaborationStep, CollaborationTarget } from '@shared/model-collaboration'
-import type { ConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
-import { useCrux } from '../crux/store'
-import { FlowFields, WorkflowComposer, WorkflowPreview } from '../crux/governance/WorkflowComposer'
 import { flowIssue } from '@shared/workflow/dynamic'
-import { Field, Select, inputClass, textareaClass } from '../crux/ui'
-import { Button, Dropdown, DropdownItem, Switch } from '../my/ui'
-import { useInteractionActive } from '../utils/interaction-scope'
-import { createCollaborationPlan, presetNames, type PlanPreset } from './presets'
 import { dependsOn, orderSteps, StepFlow, withoutStep } from './StepFlow'
 import { StepModel, usePlanCatalog } from './StepModel'
-import './plan-editor.css'
+import { createCollaborationPlan, presetNames, type PlanPreset } from './presets'
 
 const MAX_STEPS = 16
 const presetIcons = { relay: Workflow, parallel: GitFork, review: FileCheck2, compare: MessagesSquare, custom: SlidersHorizontal }

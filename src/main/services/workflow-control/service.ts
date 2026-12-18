@@ -2,14 +2,15 @@
 import { randomUUID } from 'node:crypto'
 import type { Worker } from 'node:worker_threads'
 import type { z } from 'zod'
+import type { TaskAliasRecord } from '@main/services/observability/store-core'
+import { createBoundedWorker } from '@main/services/worker-limits'
+import { neighborWorkerFile } from '@main/services/worker-path'
 import {
   type WorkflowJournalPort, type WorkflowReportSinkPort, type JournalCommit,
   type WorkflowWriteAcknowledgement, type WorkflowEventReport, type JournalSnapshot,
   type RunRef, type WorkflowCommand
-} from '../../../shared/workflow'
-import type { TaskAliasRecord } from '../observability/store-core'
-import { createBoundedWorker } from '../worker-limits'
-import { neighborWorkerFile } from '../worker-path'
+} from '@shared/workflow'
+import type { CommandRecord } from './core'
 import {
   CONTROL_REQUEST_TIMEOUT_MS, DEFAULT_OWNER_TTL_MS, MAX_CONTROL_PENDING_BYTES,
   MAX_CONTROL_PENDING_REQUESTS, MAX_CONTROL_REQUEST_BYTES, WorkflowControlError,
@@ -19,7 +20,6 @@ import {
   type LeaseResult, type WorkspaceLease, type WorkspaceIdentity, type WorkflowEventPage, type OperationRecord,
   type WorkflowStepRecord
 } from './types'
-import type { CommandRecord } from './core'
 
 type Pending = { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: NodeJS.Timeout; bytes: number }
 export type WorkflowControlServiceOptions = { workerFile?: string; requestTimeoutMs?: number; idleTtlMs?: number }

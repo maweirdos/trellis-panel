@@ -1,4 +1,4 @@
-import type { BotProfile, BotSchedule } from '../../../shared/bot-domain'
+import type { BotProfile, BotSchedule } from '@shared/bot-domain'
 import type { BotStorage } from './storage'
 
 export type ScheduleProbeResult = {

@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto'
-import type { ApplicationEnvironmentCheck } from '../../../../shared/app-runtime'
-import type { WorkcopyIdentity } from '../../../../shared/workcopy-use'
-import type { StoredApplication } from '../types'
+import type { StoredApplication } from '@main/services/app-runtime/types'
+import type { ApplicationEnvironmentCheck } from '@shared/app-runtime'
+import type { WorkcopyIdentity } from '@shared/workcopy-use'
 import type { LaunchPlan } from './launch'
 
 type CheckRecord = { planId: string; fingerprint: string; check: ApplicationEnvironmentCheck; canVerify: boolean }

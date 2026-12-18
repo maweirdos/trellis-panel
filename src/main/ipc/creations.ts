@@ -1,7 +1,7 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import type { CreationReply } from '../../shared/creation-api'
-import { creationService } from '../services/creations'
-import { creationFailure } from '../services/creations/service'
+import { creationService } from '@main/services/creations'
+import { creationFailure } from '@main/services/creations/service'
+import type { CreationReply } from '@shared/creation-api'
+import { ipcInvoke } from '@shared/ipc-channels'
 import { handle } from './registry'
 
 async function owned<T>(action: () => Promise<T>): Promise<CreationReply<T>> {

@@ -1,6 +1,6 @@
-import type { ProjectSnapshot } from '../../shared/types'
-import { statusLabelShared as statusLabel } from '../../shared/labels-shared'
-import { errorText } from '../../shared/errors'
+import { errorText } from '@shared/errors'
+import { statusLabelShared as statusLabel } from '@shared/labels-shared'
+import type { ProjectSnapshot } from '@shared/types'
 import { getActivity } from './activity'
 
 const DAY = 24 * 3600 * 1000
@@ -226,9 +226,8 @@ export function generateStandup(snap: ProjectSnapshot): { markdown: string; sugg
 
 export function saveReport(root: string, fileName: string, markdown: string): { ok: boolean; error?: string; path?: string } {
   try {
-    const { writeFileSync, mkdirSync } = require('fs') as typeof import('fs')
-    const { join, basename } = require('path') as typeof import('path')
-    const developer = basename(root) // fallback; caller passes developer dir
+    const { writeFileSync, mkdirSync } = require('node:fs') as typeof import('node:fs')
+    const { join } = require('node:path') as typeof import('node:path')
     const dir = join(root, '.trellis', 'workspace')
     mkdirSync(dir, { recursive: true })
     const safeName = fileName.replace(/[^\w.-]+/g, '-')

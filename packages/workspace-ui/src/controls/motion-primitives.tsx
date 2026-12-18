@@ -1,3 +1,5 @@
+import { clsx } from 'clsx'
+import { Check, Copy, TriangleAlert } from 'lucide-react'
 import {
   useEffect,
   useLayoutEffect,
@@ -8,8 +10,6 @@ import {
   type ReactNode,
   type RefObject
 } from 'react'
-import { clsx } from 'clsx'
-import { Check, Copy, TriangleAlert } from 'lucide-react'
 import { MOTION_NORMAL_MS, prefersReducedMotion } from './presence'
 
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const

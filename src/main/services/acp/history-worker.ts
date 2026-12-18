@@ -1,9 +1,9 @@
-import { parentPort } from 'node:worker_threads'
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { parentPort } from 'node:worker_threads'
+import type { AcpHistoryEventsInput } from '@shared/acp-history'
+import type { AcpSessionRecord, TimelineEvent } from '@shared/types'
 import { AcpHistoryCore, HistoryCursorError, type HistoryBatchItem } from './history-core'
-import type { AcpHistoryEventsInput } from '../../../shared/acp-history'
-import type { AcpSessionRecord, TimelineEvent } from '../../../shared/types'
 
 export type HistoryOperation =
   | { op: 'init'; directory: string; sourceDirectory: string }

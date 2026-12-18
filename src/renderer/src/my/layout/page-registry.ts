@@ -1,25 +1,25 @@
 // 集中式路由懒加载与预热注册表：支撑侧栏悬停预热、空闲预热与零白屏切换。
 import { lazy } from 'react'
-import type { Page } from '../../store'
-import { lazyPage } from '../../components/lazy-page'
+import { lazyPage } from '@/components/lazy-page'
+import type { Page } from '@/store'
 
 const loaders = {
-  tasks: () => import('../pages/PersonalTasksPage').then((m) => ({ default: m.PersonalTasksPage })),
-  creations: () => import('../../creations/CreationWorkspace').then((m) => ({ default: m.CreationWorkspace })),
-  knowledge: () => import('../../pages/Knowledge').then((m) => ({ default: m.KnowledgePage })),
-  spec: () => import('../../pages/Spec').then((m) => ({ default: m.SpecPage })),
-  channels: () => import('../../pages/Channels').then((m) => ({ default: m.ChannelsPage })),
-  jira: () => import('../../pages/Jira').then((m) => ({ default: m.JiraPage })),
-  settings: () => import('../../pages/Settings').then((m) => ({ default: m.SettingsPage })),
-  machines: () => import('../../pages/MachinesPage').then((m) => ({ default: m.MachinesPage })),
-  integrations: () => import('../pages/integrations/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage })),
-  models: () => import('../../pages/Models').then((m) => ({ default: m.ModelsPage })),
-  gateway: () => import('../../pages/Gateway').then((m) => ({ default: m.GatewayPage })),
-  chat: () => import('../../pages/Chat').then((m) => ({ default: m.ChatPage })),
-  acp: () => import('../../pages/AcpConsole').then((m) => ({ default: m.AcpConsolePage })),
-  devtools: () => import('../pages/DevToolsPage').then((m) => ({ default: m.DevToolsPage })),
-  crux: () => import('../../crux/CruxApp').then((m) => ({ default: m.CruxApp })),
-  taskDetail: () => import('../../pages/TaskDetail').then((m) => ({ default: m.TaskDetail }))
+  tasks: () => import('@/my/pages/PersonalTasksPage').then((m) => ({ default: m.PersonalTasksPage })),
+  creations: () => import('@/creations/CreationWorkspace').then((m) => ({ default: m.CreationWorkspace })),
+  knowledge: () => import('@/pages/Knowledge').then((m) => ({ default: m.KnowledgePage })),
+  spec: () => import('@/pages/Spec').then((m) => ({ default: m.SpecPage })),
+  channels: () => import('@/pages/Channels').then((m) => ({ default: m.ChannelsPage })),
+  jira: () => import('@/pages/Jira').then((m) => ({ default: m.JiraPage })),
+  settings: () => import('@/pages/Settings').then((m) => ({ default: m.SettingsPage })),
+  machines: () => import('@/pages/MachinesPage').then((m) => ({ default: m.MachinesPage })),
+  integrations: () => import('@/my/pages/integrations/IntegrationsPage').then((m) => ({ default: m.IntegrationsPage })),
+  models: () => import('@/pages/Models').then((m) => ({ default: m.ModelsPage })),
+  gateway: () => import('@/pages/Gateway').then((m) => ({ default: m.GatewayPage })),
+  chat: () => import('@/pages/Chat').then((m) => ({ default: m.ChatPage })),
+  acp: () => import('@/pages/AcpConsole').then((m) => ({ default: m.AcpConsolePage })),
+  devtools: () => import('@/my/pages/DevToolsPage').then((m) => ({ default: m.DevToolsPage })),
+  crux: () => import('@/crux/CruxApp').then((m) => ({ default: m.CruxApp })),
+  taskDetail: () => import('@/pages/TaskDetail').then((m) => ({ default: m.TaskDetail }))
 } as const
 
 type LoaderKey = keyof typeof loaders
@@ -51,8 +51,8 @@ function preloadPersonalArtifactsData(): void {
   if (artifactsDataPreloaded) return
   artifactsDataPreloaded = true
   void Promise.all([
-    import('../../open-artifact/useOpenArtifacts').then((m) => m.preloadOpenArtifacts()).catch(() => undefined),
-    import('../../designs/hooks').then((m) => m.preloadDesignLibrary()).catch(() => undefined)
+    import('@/open-artifact/useOpenArtifacts').then((m) => m.preloadOpenArtifacts()).catch(() => undefined),
+    import('@/designs/hooks').then((m) => m.preloadDesignLibrary()).catch(() => undefined)
   ])
 }
 
@@ -60,11 +60,11 @@ function preloadPersonalArtifactsData(): void {
 function preloadCruxInitialSurface(): void {
   if (!cruxSurfaceChunkPreloaded) {
     cruxSurfaceChunkPreloaded = true
-    void import('../../crux/TaskWorkspace').catch(() => {
+    void import('@/crux/TaskWorkspace').catch(() => {
       cruxSurfaceChunkPreloaded = false
     })
   }
-  void import('../../crux/store')
+  void import('@/crux/store')
     .then((m) => {
       const state = m.useCrux.getState()
       if (!state.snapshot && !state.loadError) void state.bootstrap()

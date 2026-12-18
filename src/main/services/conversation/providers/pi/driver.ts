@@ -1,38 +1,38 @@
-import { isPackagedApp } from '../../../../platform/host-env'
 import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import * as Effect from 'effect/Effect'
 import { z } from 'zod'
-import { assessApprovalRisk } from '../../../../../shared/conversation/approval-risk'
-import { ProviderDriverKind, ProviderInstanceId } from '../../../../../shared/conversation/providerInstance'
-import type { AcpSessionRecord } from '../../../../../shared/types'
-import type { OpenArtifactMcpGrant } from '../../../../../shared/open-artifact'
-import type { WorkcopyLease, WorkcopyOwner } from '../../../../../shared/workcopy-use'
-import { DaemonError } from '../../../../platform/errors'
-import { readBounded, writeExclusiveAtomic } from '../../../../platform/files'
-import { resolveNodeRuntime, validateNodeExecutable } from '../../../../platform/managed-node'
-import { findExecutable } from '../../../acp/setup'
-import { knowledgeMcpBridge, type KnowledgeMcpConnection } from '../../../knowledge-mcp'
-import { piEngineEntry } from '../../../pi/catalog'
-import { PiFileWrites } from '../../../pi/file-writes'
-import { PiOperationReceipts } from '../../../pi/engine/operation-receipts'
-import { projectPiState } from '../../../pi/metadata'
-import { piConfiguredModels, piModelChoices } from '../../../pi/models'
-import { PI_VERSION, piRequestIdSchema, piTextMetaSchema, type PiOperationReceipt } from '../../../pi/protocol'
-import { PiConversationRuntime, PiInputRejectedError, type PiSdkTurn } from '../../../pi/runtime'
-import type { ConversationRuntimePermissionRequest } from '../../../pi/runtime-port'
-import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '../../../private-conversations/files'
-import { getSettings } from '../../../store'
-import { resolveWorkcopy, WorkcopyUseConflict, workcopyUseDirectory, workcopyUseRegistry } from '../../../workcopy-use'
-import { createAcpJobOwner } from '../../../workcopy-use/acp-jobs'
-import { nativeImageAttachment, nativeTextAttachment, PI_ATTACHMENTS } from '../core/attachment-input'
-import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeExclusiveAtomic } from '@main/platform/files'
+import { isPackagedApp } from '@main/platform/host-env'
+import { resolveNodeRuntime, validateNodeExecutable } from '@main/platform/managed-node'
+import { findExecutable } from '@main/services/acp/setup'
+import { nativeImageAttachment, nativeTextAttachment, PI_ATTACHMENTS } from '@main/services/conversation/providers/core/attachment-input'
+import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '@main/services/conversation/providers/core/turn-errors'
 import type {
   ConversationCompactThreadInput, ConversationDriverDescriptor, ConversationDriverEventListener, ConversationDriverOpenInput, ConversationStartTurnContext,
   ConversationDriverRegistration, ConversationDriverRuntimeRequest, ConversationDriverSession,
   ConversationInterruptTurnInput, ConversationRespondToRuntimeRequestInput, ConversationResumeThreadInput, ConversationSteerTurnInput,
-} from '../registry'
+} from '@main/services/conversation/providers/registry'
+import { knowledgeMcpBridge, type KnowledgeMcpConnection } from '@main/services/knowledge-mcp'
+import { piEngineEntry } from '@main/services/pi/catalog'
+import { PiOperationReceipts } from '@main/services/pi/engine/operation-receipts'
+import { PiFileWrites } from '@main/services/pi/file-writes'
+import { projectPiState } from '@main/services/pi/metadata'
+import { piConfiguredModels, piModelChoices } from '@main/services/pi/models'
+import { PI_VERSION, piRequestIdSchema, piTextMetaSchema, type PiOperationReceipt } from '@main/services/pi/protocol'
+import { PiConversationRuntime, PiInputRejectedError, type PiSdkTurn } from '@main/services/pi/runtime'
+import type { ConversationRuntimePermissionRequest } from '@main/services/pi/runtime-port'
+import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '@main/services/private-conversations/files'
+import { getSettings } from '@main/services/store'
+import { resolveWorkcopy, WorkcopyUseConflict, workcopyUseDirectory, workcopyUseRegistry } from '@main/services/workcopy-use'
+import { createAcpJobOwner } from '@main/services/workcopy-use/acp-jobs'
+import { assessApprovalRisk } from '@shared/conversation/approval-risk'
+import { ProviderDriverKind, ProviderInstanceId } from '@shared/conversation/providerInstance'
+import type { OpenArtifactMcpGrant } from '@shared/open-artifact'
+import type { AcpSessionRecord } from '@shared/types'
+import type { WorkcopyLease, WorkcopyOwner } from '@shared/workcopy-use'
 
 const nativeThreadIdSchema = z.string().uuid()
 const bindingSchema = z.object({
@@ -456,7 +456,7 @@ class PiConversationDriver implements ConversationDriverSession {
           const rawTitle = event.title || '执行工具'
           const lower = rawTitle.toLowerCase()
           const write = writes?.forEvent(event)
-          const item: import('../registry').ConversationDriverWorkItem =
+          const item: import('@main/services/conversation/providers/registry').ConversationDriverWorkItem =
             /\b(?:bash|shell|exec|command|terminal|pwsh|run)\b|运行命令/.test(lower)
               ? { kind: 'command-execution', nativeItemId: toolId, command: rawTitle, status }
               : /\b(?:web|fetch|search_web)\b|搜索网页/.test(lower)

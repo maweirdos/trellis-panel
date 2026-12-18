@@ -1,8 +1,13 @@
 import { relative } from 'node:path'
 import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
-import { assessApprovalRisk } from '../../../../../shared/conversation/approval-risk'
-import { stripShellWrapper } from '../../../../../shared/conversation/command-summary'
+import { DaemonError } from '@main/platform/errors'
+import type { ConversationDriverEventListener, ConversationRespondToRuntimeRequestInput, ConversationStartTurnContext } from '@main/services/conversation/providers/registry'
+import { callArtifactMcpTool, type OpenArtifactMcpToolName } from '@main/services/open-artifact/mcp-client'
+import { assessApprovalRisk } from '@shared/conversation/approval-risk'
+import type { ConversationRuntimeQuestion } from '@shared/conversation/command-runtime'
+import { stripShellWrapper } from '@shared/conversation/command-summary'
+import type { ConversationDelegationCall } from '@shared/conversation/thread-relations'
 import type {
   CommandExecutionRequestApprovalParams, CommandExecutionRequestApprovalResponse,
   DynamicToolCallParams, DynamicToolCallResponse,
@@ -10,11 +15,6 @@ import type {
   ToolRequestUserInputParams, ToolRequestUserInputResponse,
   V2ThreadStartParams__DynamicToolSpec,
 } from './app-server/schema'
-import type { ConversationDelegationCall } from '../../../../../shared/conversation/thread-relations'
-import type { ConversationRuntimeQuestion } from '../../../../../shared/conversation/command-runtime'
-import type { ConversationDriverEventListener, ConversationRespondToRuntimeRequestInput, ConversationStartTurnContext } from '../registry'
-import { DaemonError } from '../../../../platform/errors'
-import { callArtifactMcpTool, type OpenArtifactMcpToolName } from '../../../open-artifact/mcp-client'
 
 const taskId = { type: 'string', minLength: 1, maxLength: 200 } as const
 export const codexDelegationTools: readonly V2ThreadStartParams__DynamicToolSpec[] = [

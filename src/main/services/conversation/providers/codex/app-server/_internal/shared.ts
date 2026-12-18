@@ -1,7 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
-import * as CodexError from "../errors.ts";
+import * as CodexError from "@main/services/conversation/providers/codex/app-server/errors.ts";
 
 export const JsonRpcId = Schema.Union([Schema.Number, Schema.String]);
 

@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef } from 'react'
-import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '../controls/interaction-scope'
+import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '@workspace/controls/interaction-scope'
 export function useTeamOwner(key: string) {
   const active = useInteractionActive(), guard = useInteractionGuard(), signal = useInteractionSignal()
   const lifetime = useMemo(() => Symbol('team-ui-owner'), [key, active, signal])

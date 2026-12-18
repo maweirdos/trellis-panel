@@ -1,8 +1,8 @@
-import { useLayoutEffect, useMemo, type JSX } from 'react'
 import { ArrowLeft, ArrowRight } from 'lucide-react'
-import type { ConversationAggregatedThread } from '../../../shared/conversation/agent-binding'
-import { projectRootKey } from '../my/navigation'
-import { Tooltip } from '../my/ui'
+import { useLayoutEffect, useMemo, type JSX } from 'react'
+import { projectRootKey } from '@/my/navigation'
+import { Tooltip } from '@/my/ui'
+import type { ConversationAggregatedThread } from '@shared/conversation/agent-binding'
 import { useConversationNavigation } from './conversation-navigation-store'
 
 function historyKey(source: string, cwd: string, threadId: string): string {

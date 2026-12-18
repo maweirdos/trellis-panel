@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { api } from '../api'
-import { Button, Modal } from '../my/ui'
+import { api } from '@/api'
+import { Button, Modal } from '@/my/ui'
 
 export function OpenArtifactRenameModal({
   artifactId,

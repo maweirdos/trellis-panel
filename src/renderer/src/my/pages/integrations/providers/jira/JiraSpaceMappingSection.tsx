@@ -1,21 +1,21 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import { ArrowUpRight, ChevronRight, Layers, Plus, RotateCcw } from 'lucide-react'
-import type { CruxSpace } from '@shared/crux'
-import { hasExternalWorkApi, type ExternalWorkProject } from '@shared/external-work'
-import { api, hasIpc } from '../../../../../api'
-import { Select } from '../../../../../components/Select'
-import { useApp } from '../../../../../store'
+import { useEffect, useMemo, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { Select } from '@/components/Select'
 import {
   DEFAULT_JIRA_MILESTONES,
   useCollaborationPlatform,
   type JiraMilestoneMapping,
   type SpaceJiraMapping
-} from '../../../../../crux/collaboration-platform-store'
-import { useCrux } from '../../../../../crux/store'
-import { useExternalWorkSources } from '../../../../../external-work/useExternalWorkSources'
-import { splitRuleTokens } from '../../../../../external-work/jira-space-routing'
-import { Button, DisclosureGrid, Switch } from '../../../../ui'
+} from '@/crux/collaboration-platform-store'
+import { useCrux } from '@/crux/store'
+import { splitRuleTokens } from '@/external-work/jira-space-routing'
+import { useExternalWorkSources } from '@/external-work/useExternalWorkSources'
+import { Button, DisclosureGrid, Switch } from '@/my/ui'
+import { useApp } from '@/store'
+import type { CruxSpace } from '@shared/crux'
+import { hasExternalWorkApi, type ExternalWorkProject } from '@shared/external-work'
 
 function summarizeSpaceMapping(mapping: SpaceJiraMapping): string {
   if (!mapping.enabled) return '未启用'

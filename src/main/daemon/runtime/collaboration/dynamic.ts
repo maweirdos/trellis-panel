@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import type { CollaborationItem, CollaborationRun } from '../../../../shared/model-collaboration'
-import { evaluateFlow, readObservation, type WorkObject } from '../../../../shared/workflow/dynamic'
-import { matchingQuestions, workflowObjectId, workflowReport } from '../../../../shared/workflow/dynamic-evidence'
-import { DaemonError } from '../../../platform/errors'
-import { hash } from '../../../services/private-conversations/files'
+import { DaemonError } from '@main/platform/errors'
+import { hash } from '@main/services/private-conversations/files'
+import type { CollaborationItem, CollaborationRun } from '@shared/model-collaboration'
+import { evaluateFlow, readObservation, type WorkObject } from '@shared/workflow/dynamic'
+import { matchingQuestions, workflowObjectId, workflowReport } from '@shared/workflow/dynamic-evidence'
 import type { CollaborationRecord } from './store'
 
 export function observeOutput(run: CollaborationRun, item: CollaborationItem): void {

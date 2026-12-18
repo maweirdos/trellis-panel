@@ -1,8 +1,8 @@
 /** Public desktop account DTOs never contain cookies, CSRF values or encrypted secrets. */
 import { z } from 'zod'
 import { teamAuthOptionsSchema, teamLocalLoginSchema, teamLocalRegisterSchema, teamLocalUsernameSchema } from './team-auth'
-import { teamCommandIdSchema, teamIdSchema, teamPersonSchema, teamRoleSchema } from './team-platform'
 import { isOpenInvitationRoleSafe, teamInvitationSchema } from './team-invitations'
+import { teamCommandIdSchema, teamIdSchema, teamPersonSchema, teamRoleSchema } from './team-platform'
 
 export const desktopTeamAccountIdSchema = z.string().uuid()
 export const desktopTeamAccountStateSchema = z.enum(['active', 'signed-out', 'reauthentication-required'])

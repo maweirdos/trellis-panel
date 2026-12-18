@@ -1,12 +1,8 @@
-import { isDir, readFileEntry } from './project-files'
-import { clearDocSearchCache } from './doc-search'
-import { stopDocSearch } from './doc-search-service'
-import { hasPlatformMarker, PROJECT_PLATFORM_MARKERS } from './trellis-platforms'
-import { readdirSync, readFileSync, writeFileSync, statSync, lstatSync, existsSync } from 'fs'
+import { readdirSync, readFileSync, writeFileSync, statSync, lstatSync, existsSync } from 'node:fs'
+import { join, basename, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { errorText } from '../../shared/errors'
-import { join, basename, relative, resolve, sep } from 'path'
 import yaml from 'js-yaml'
+import { errorText } from '@shared/errors'
 import type {
   DeveloperInfo,
   FileEntry,
@@ -19,7 +15,11 @@ import type {
   TaskInfo,
   TaskPhase,
   TaskRecord
-} from '../../shared/types'
+} from '@shared/types'
+import { clearDocSearchCache } from './doc-search'
+import { stopDocSearch } from './doc-search-service'
+import { isDir, readFileEntry } from './project-files'
+import { hasPlatformMarker, PROJECT_PLATFORM_MARKERS } from './trellis-platforms'
 
 const PHASE_BY_STATUS: Record<string, TaskPhase> = {
   planning: 'plan',

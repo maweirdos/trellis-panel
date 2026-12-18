@@ -1,9 +1,7 @@
-import { TeamJiraBusinessRouting } from './jira-business-routing'
 import { createHash, randomUUID } from 'node:crypto'
 import type { SQLInputValue, SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
-import { canonicalWorkflowJson } from '../../../src/shared/workflow'
-import { cruxRemoteSnapshotSchema } from '../../../src/shared/crux-remote'
+import { cruxRemoteSnapshotSchema } from '@shared/crux-remote'
 import {
   jiraBusinessEffectQuerySchema,
   jiraBusinessEffectSchema,
@@ -13,14 +11,14 @@ import {
   jiraBusinessMappingQuerySchema,
   jiraBusinessTaskMappingSchema,
   type JiraBusinessEffect,
-  type JiraBusinessEventCommand,
   type JiraBusinessIssue,
-  type JiraBusinessMappingCommand,
-  type JiraBusinessTaskMapping
-} from '../../../src/shared/jira-business-hooks'
-import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '../../../src/shared/team-platform'
-import { sameTeamTaskRef, type TeamTaskRef } from '../../../src/shared/team-task-execution'
+  type JiraBusinessTaskMapping,
+} from '@shared/jira-business-hooks'
+import { type TeamCommandReply } from '@shared/team-platform'
+import { sameTeamTaskRef, type TeamTaskRef } from '@shared/team-task-execution'
+import { canonicalWorkflowJson } from '@shared/workflow'
 import { TeamServiceError } from './errors'
+import { TeamJiraBusinessRouting } from './jira-business-routing'
 import type { StoreActor, StorePrincipal } from './store-types'
 
 type Row = Record<string, SQLOutputValue>
@@ -49,11 +47,6 @@ const digest = (value: unknown): string => createHash('sha256').update(canonical
 const text = (row: Row, key: string): string => {
   const value = row[key]
   if (typeof value !== 'string') throw new TeamServiceError('CORRUPT_STORE', 'Jira business hook store text is invalid', 503)
-  return value
-}
-const integer = (row: Row, key: string): number => {
-  const value = row[key]
-  if (typeof value !== 'number' || !Number.isSafeInteger(value)) throw new TeamServiceError('CORRUPT_STORE', 'Jira business hook store number is invalid', 503)
   return value
 }
 const json = (row: Row, key: string): unknown => JSON.parse(text(row, key))

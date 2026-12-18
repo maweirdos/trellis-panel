@@ -1,23 +1,23 @@
 import type { DatabaseSync } from 'node:sqlite'
 import * as Schema from 'effect/Schema'
-import { DaemonError } from '../../../platform/errors'
-import { ModelSelection } from '../../../../shared/conversation/contracts'
+import { DaemonError } from '@main/platform/errors'
+import type { ConversationAttachmentStore } from '@main/services/conversation/attachments'
+import { prepareConversationAttachmentClaim } from '@main/services/conversation/attachments/claims'
+import type { ConversationProjectionStore } from '@main/services/conversation/persistence/ProjectionStore'
+import type { ConversationSearchIndex } from '@main/services/conversation/persistence/SearchIndex'
+import { ANSWER_ATTACHMENT_MAX_BYTES, assertPromptAttachments, TEXT_ATTACHMENTS } from '@main/services/conversation/providers/core/attachment-input'
+import type { ConversationDriverRegistration, ConversationDriverRegistry, ConversationRuntimeResponse } from '@main/services/conversation/providers/registry'
 import {
   conversationThreadCommandSchema,
   type ConversationRollbackArtifactsReport,
   type ConversationRuntimeRequest,
   type ConversationThreadCommand,
   type ConversationThreadCommandState,
-} from '../../../../shared/conversation/command-runtime'
-import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
-import type { OpenArtifactMcpGrant } from '../../../../shared/open-artifact'
-import type { ConversationThreadRelation } from '../../../../shared/conversation/thread-relations'
-import type { ConversationAttachmentStore } from '../attachments'
-import { prepareConversationAttachmentClaim } from '../attachments/claims'
-import { ANSWER_ATTACHMENT_MAX_BYTES, assertPromptAttachments, TEXT_ATTACHMENTS } from '../providers/core/attachment-input'
-import type { ConversationDriverRegistration, ConversationDriverRegistry, ConversationRuntimeResponse } from '../providers/registry'
-import type { ConversationProjectionStore } from '../persistence/ProjectionStore'
-import type { ConversationSearchIndex } from '../persistence/SearchIndex'
+} from '@shared/conversation/command-runtime'
+import { ModelSelection } from '@shared/conversation/contracts'
+import type { ConversationAuthority } from '@shared/conversation/desktop'
+import type { ConversationThreadRelation } from '@shared/conversation/thread-relations'
+import type { OpenArtifactMcpGrant } from '@shared/open-artifact'
 import type { CheckpointService } from './CheckpointService'
 import type { ContextHandoff } from './ContextHandoff'
 import { completionIntent } from './DelegatedCompletion'

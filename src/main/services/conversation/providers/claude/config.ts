@@ -2,9 +2,9 @@ import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { delimiter, dirname, extname, isAbsolute, join } from 'node:path'
-import { DaemonError } from '../../../../platform/errors'
-import { driverConfigurationKey } from '../core/catalog'
-import { claudeProvenanceStatPaths, readClaudeBindingMetadata } from '../core/model-provenance'
+import { DaemonError } from '@main/platform/errors'
+import { driverConfigurationKey } from '@main/services/conversation/providers/core/catalog'
+import { claudeProvenanceStatPaths, readClaudeBindingMetadata } from '@main/services/conversation/providers/core/model-provenance'
 
 export const comparePath = (path: string): string => process.platform === 'win32' ? path.toLowerCase() : path
 

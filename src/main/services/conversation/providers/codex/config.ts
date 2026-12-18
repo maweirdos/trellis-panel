@@ -1,9 +1,9 @@
 import { accessSync, constants, realpathSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
-import { resolveNodeRuntime } from '../../../../platform/managed-node'
-import { driverConfigurationKey } from '../core/catalog'
-import { codexProvenanceStatPaths, readCodexBindingMetadata } from '../core/model-provenance'
+import { resolveNodeRuntime } from '@main/platform/managed-node'
+import { driverConfigurationKey } from '@main/services/conversation/providers/core/catalog'
+import { codexProvenanceStatPaths, readCodexBindingMetadata } from '@main/services/conversation/providers/core/model-provenance'
 
 function resolveCodexBinaryStamp(environment: NodeJS.ProcessEnv): unknown {
   const executable = environment.CODEX_EXECUTABLE

@@ -1,8 +1,8 @@
 import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpathSync, type BigIntStats } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { teamRelativePathSchema } from '../../../../shared/team-platform'
-import { IMPORT_LIMITS } from '../../../../shared/team-import'
-import { ProjectImportError, type NativeImportIdentity } from '../types'
+import { ProjectImportError, type NativeImportIdentity } from '@main/services/trellis-import/types'
+import { IMPORT_LIMITS } from '@shared/team-import'
+import { teamRelativePathSchema } from '@shared/team-platform'
 
 function fail(message: string): never { throw new ProjectImportError('IMPORT_SOURCE_CHANGED', message) }
 export function sameFile(a: BigIntStats, b: BigIntStats): boolean {

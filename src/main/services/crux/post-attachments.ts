@@ -1,10 +1,10 @@
 import { join, relative } from 'node:path'
 import { z } from 'zod'
-import type { CruxTaskMaterialsApi, CruxMaterialScope } from '../../../shared/crux-task-materials'
-import type { currentPostInput } from '../../../shared/crux'
-import { sourceDigest, SOURCE_FILE_BYTES, SOURCE_PART_BYTES } from '../../../shared/task-source-files'
-import { checkedDirectory, hash, readRegular } from '../private-conversations/files'
-import { readOptional, writeRevision } from '../private-conversations/requirement-files'
+import { checkedDirectory, hash, readRegular } from '@main/services/private-conversations/files'
+import { readOptional, writeRevision } from '@main/services/private-conversations/requirement-files'
+import type { currentPostInput } from '@shared/crux'
+import type { CruxTaskMaterialsApi, CruxMaterialScope } from '@shared/crux-task-materials'
+import { sourceDigest, SOURCE_FILE_BYTES, SOURCE_PART_BYTES } from '@shared/task-source-files'
 
 export const agentAttachment = z.object({ name: z.string(), revision: sourceDigest, path: z.string(), text: z.string().optional() }).strict()
 export type AgentAttachment = z.infer<typeof agentAttachment>

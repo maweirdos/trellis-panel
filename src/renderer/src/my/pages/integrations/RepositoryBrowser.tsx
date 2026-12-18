@@ -1,7 +1,7 @@
 import { useState, type JSX } from 'react'
-import type { BindingRequest, ExternalObject, IntegrationBinding, IntegrationConnection, PageResult, RemoteRepository } from '../../../../../shared/integrations'
-import { api } from '../../../api'
-import { Button } from '../../ui'
+import { api } from '@/api'
+import { Button } from '@/my/ui'
+import type { BindingRequest, ExternalObject, IntegrationBinding, IntegrationConnection, PageResult, RemoteRepository } from '@shared/integrations'
 import { useIntegrationAction } from './hooks'
 
 export function boundRequest(root: string, binding: IntegrationBinding, connection: IntegrationConnection): BindingRequest {

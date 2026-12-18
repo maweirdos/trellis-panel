@@ -1,6 +1,6 @@
 import type { CruxMember, CruxSnapshot, CruxTask, CruxTaskAction, CruxTaskStage } from '@shared/crux'
-import type { GovernanceSettings } from '@shared/team-governance'
 import { taskInputCanonical } from '@shared/team-canonical'
+import type { GovernanceSettings } from '@shared/team-governance'
 import { taskInputTransitionFence, type TaskInputRead } from '@shared/team-task-inputs'
 
 type ApprovalRole = Extract<GovernanceSettings, { kind: 'workflow-template' }>['nodes'][number]['approvalRole']

@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import type { JSX, KeyboardEvent, PointerEvent } from 'react'
+import './effort-fader.css'
 import { Check, X } from 'lucide-react'
-import { BrandMark } from '../../my/BrandMark'
-import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
+import { useCallback, useEffect, useId, useRef, useState, type JSX, type KeyboardEvent, type PointerEvent } from 'react'
 import {
   useCollaborationPlatform,
   type EffortEmblemStyle,
   type EffortTrackTone
-} from '../../crux/collaboration-platform-store'
+} from '@/crux/collaboration-platform-store'
+import { BrandMark } from '@/my/BrandMark'
+import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 import {
   EFFORT_STYLE_CATALOG,
   EFFORT_STYLE_CATEGORIES,
@@ -28,7 +28,6 @@ import {
   drawPixelLighthouseFallback2D,
   renderPixelLighthouseScene
 } from './pixel-lighthouse-engine'
-import './effort-fader.css'
 
 const FADER_SNAP_THRESHOLD = 0.6
 const TRACK_PAD_PX = 16

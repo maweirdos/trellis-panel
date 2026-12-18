@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 import {
   Check, ChevronDown, ChevronRight, FileCode2, GitCommitHorizontal,
   Loader2, Minus, Plus, RefreshCw, Upload, X
 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { api, hasIpc } from '@/api'
+import { Select } from '@/components/Select'
+import { projectRootKey } from '@/my/navigation'
+import { Button, Checkbox, EmptyState, Modal, SearchInput, Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
 import type { GitWorkspaceBranch, GitWorkspaceChange, GitWorkspaceMutationResult, GitWorkspaceSnapshot } from '@shared/git-workspace'
 import type { GitReadonlyFileDiff } from '@shared/types'
-import { api, hasIpc } from '../../api'
-import { useApp } from '../../store'
-import { projectRootKey } from '../navigation'
-import { Select } from '../../components/Select'
-import { Button, Checkbox, EmptyState, Modal, SearchInput, Tooltip } from '../ui'
 import { BranchActionsDropdown, type GitQuickActionHandlers } from './BranchActionsDropdown'
 import type { BranchTreeSection } from './BranchTree'
 import { UnifiedDiff } from './UnifiedDiff'

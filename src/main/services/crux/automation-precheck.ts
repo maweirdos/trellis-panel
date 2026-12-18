@@ -4,7 +4,7 @@
  * 支持有界尾缓冲输出与 Windows 进程树超时强杀，防止子进程孤儿残留。
  */
 import { spawn, type ChildProcess } from 'node:child_process'
-import type { CruxAutomationPrecheckReceipt } from '../../../shared/crux'
+import type { CruxAutomationPrecheckReceipt } from '@shared/crux'
 
 const MAX_OUTPUT_CHARS = 2400
 

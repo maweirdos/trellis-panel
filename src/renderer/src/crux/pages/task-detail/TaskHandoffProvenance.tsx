@@ -1,9 +1,9 @@
-import { useState, type JSX } from 'react'
 import { ChevronRight } from 'lucide-react'
+import { useState, type JSX } from 'react'
+import { MarkdownView } from '@/components/MarkdownView'
+import { useCrux } from '@/crux/store'
+import { Button, DisclosureGrid } from '@/my/ui'
 import type { CruxTask, CruxTaskSharedMaterial } from '@shared/crux'
-import { Button, DisclosureGrid } from '../../../my/ui'
-import { MarkdownView } from '../../../components/MarkdownView'
-import { useCrux } from '../../store'
 import { readTaskPostMaterial } from './task-post-documents'
 import { useTaskSource, type TaskSourceOwner } from './use-task-source'
 

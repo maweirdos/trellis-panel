@@ -1,4 +1,4 @@
-import type { ConversationProjectedWorkItem } from '../../../shared/conversation/command-runtime'
+import type { ConversationProjectedWorkItem } from '@shared/conversation/command-runtime'
 import { isActiveRun, latestExecutedRun, type ConversationRun } from './threadProjectionModel'
 
 export interface PromptSuggestion {

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useTaskSource } from '@/crux/pages/task-detail/use-task-source'
+import { useCrux } from '@/crux/store'
 import type { CruxTask } from '@shared/crux'
 import { taskSignal } from '@shared/crux-task-sync'
 import type { ProductTaskApi, ProductTaskReply, ProductTaskView } from '@shared/product-task-entry'
-import { useTaskSource } from '../pages/task-detail/use-task-source'
-import { useCrux } from '../store'
 
 type Permission = ProductTaskView['permissions'][number]
 type Operation = 'prepare' | 'start' | 'reconcile' | 'retry' | 'correct' | 'share'

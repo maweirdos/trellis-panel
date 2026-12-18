@@ -1,29 +1,63 @@
 import { randomUUID, createHash } from 'node:crypto'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { resolve } from 'node:path'
-import type { ApplicationConfig, ApplicationInstanceTarget, ApplicationInventoryInput, ApplicationInventoryResult, ApplicationInstanceSummary, ApplicationListResult, ApplicationLogsResult, ApplicationRestartProgress, ApplicationResult, ApplicationRuntimeEvent, ApplicationSummary, ApplicationSuccess } from '../../../../shared/app-runtime'
-import { APP_RUNTIME_LIMITS, applicationConfigSchema, applicationIdSchema, applicationInstanceTargetSchema, applicationInventoryInputSchema, applicationRunIdSchema, applicationRunSnapshotSchema, applicationSaveSchema } from '../../../../shared/app-runtime'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { AppRuntimeError, runtimeFailure, runPolicySchema, type AppInstanceRestartOptions, type AppOperationOptions, type ProcessIdentity, type ProjectStore, type RunPolicy, type RuntimeEntry, type StoredApplication } from '../types'
-import { canonicalDirectory, discoverProjects, listProjectRoots, projectFile, protect, readProject, writeProject } from './persistence'
+import { DaemonError } from '@main/platform/errors'
+import {
+  AppRuntimeError,
+  runtimeFailure,
+  runPolicySchema,
+  type AppInstanceRestartOptions,
+  type AppOperationOptions,
+  type ProcessIdentity,
+  type ProjectStore,
+  type RunPolicy,
+  type RuntimeEntry,
+  type StoredApplication,
+  type ApplicationLaunchInspection,
+  type ApplicationTaskLaunchGuard,
+  type ApplicationTaskReferenceOwner,
+  type ApplicationWorkcopyUse,
+  type RuntimePortAssignment,
+} from '@main/services/app-runtime/types'
+import { gitWorkspace } from '@main/services/git-workspace'
+import { resolveWorkcopy, assertWorkcopyObservation } from '@main/services/workcopy-use'
+import { acquireWorkcopyUse, assertWorkcopyUse, releaseWorkcopyUse, updateWorkcopyConsumerTasks, readWorkcopyConsumerLease, restrictWorkcopyConsumerTasks } from '@main/services/workcopy-use/client'
+import {
+  type ApplicationInstanceTarget,
+  type ApplicationInventoryInput,
+  type ApplicationInventoryResult,
+  type ApplicationInstanceSummary,
+  type ApplicationListResult,
+  type ApplicationLogsResult,
+  type ApplicationRestartProgress,
+  type ApplicationResult,
+  type ApplicationRuntimeEvent,
+  type ApplicationSummary,
+  type ApplicationSuccess,
+  APP_RUNTIME_LIMITS,
+  applicationConfigSchema,
+  applicationIdSchema,
+  applicationInstanceTargetSchema,
+  applicationInventoryInputSchema,
+  applicationRunIdSchema,
+  applicationRunSnapshotSchema,
+  applicationSaveSchema,
+  type ApplicationTaskServiceUse,
+  type ApplicationReferenceDetachResult,
+} from '@shared/app-runtime'
+import { localTaskPage, type ApplicationSharedService } from '@shared/app-task-runtime'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import type { WorkcopyIdentity } from '@shared/workcopy-use'
+import { applicationProcessContainer, prepareApplicationJob, recoverApplicationJob } from './contained-process'
+import { ApplicationEnvironmentAuthority } from './environment-check'
 import { planLaunch } from './launch'
 import { assertMemberPaths, memberConfig, newApplicationEntry, type MemberRoots } from './member-applications'
-import { captureRunSnapshot } from './snapshot'
-import { checkSharedListener, ownedServicePorts, sameServiceInputs, sharedEntryDigest } from './shared-service'
-import { localTaskPage, type ApplicationSharedService } from '../../../../shared/app-task-runtime'
+import { boundedTail, outputRedactor } from './output'
+import { canonicalDirectory, discoverProjects, listProjectRoots, projectFile, protect, readProject, writeProject } from './persistence'
 import { checkPorts, diagnosePorts, probeOnce, validateReadiness } from './ports'
 import { ownedTree, processSnapshot, sameProcess, spawnOwned, terminateOwned } from './process-tree'
-import { boundedTail, outputRedactor } from './output'
-import type { WorkcopyIdentity } from '../../../../shared/workcopy-use'
-import { acquireWorkcopyUse, assertWorkcopyUse, releaseWorkcopyUse, updateWorkcopyConsumerTasks, readWorkcopyConsumerLease, restrictWorkcopyConsumerTasks } from '../../workcopy-use/client'
-import { resolveWorkcopy, assertWorkcopyObservation } from '../../workcopy-use'
-import { ApplicationEnvironmentAuthority } from './environment-check'
-import { applicationProcessContainer, prepareApplicationJob, recoverApplicationJob } from './contained-process'
-import type { ApplicationTaskServiceUse, ApplicationReferenceDetachResult } from '../../../../shared/app-runtime'
-import type { ApplicationLaunchInspection, ApplicationTaskLaunchGuard, ApplicationTaskReferenceOwner } from '../types'
-import type { ApplicationWorkcopyUse, RuntimePortAssignment } from '../types'
-import { DaemonError } from '../../../platform/errors'
-import { gitWorkspace } from '../../git-workspace'
+import { checkSharedListener, ownedServicePorts, sameServiceInputs, sharedEntryDigest } from './shared-service'
+import { captureRunSnapshot } from './snapshot'
 
 const ACTIVE_STATES = new Set(['starting', 'running', 'stopping', 'unknown', 'cleanup-required'])
 interface ProjectEntries { store: ProjectStore; entries: Map<string, RuntimeEntry> }

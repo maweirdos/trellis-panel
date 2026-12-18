@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { TimelineEvent } from '../../../shared/types'
-import { replayConversationTextEvents } from '../../../shared/acp-text-blocks'
+import { replayConversationTextEvents } from '@shared/acp-text-blocks'
+import type { TimelineEvent } from '@shared/types'
 
 /** Text-only hydration excludes image bytes/tool bodies but retains authoritative block metadata. */
 export function readHistoryText(db: DatabaseSync, root: string, id: string, first: number, last: number): TimelineEvent[] {

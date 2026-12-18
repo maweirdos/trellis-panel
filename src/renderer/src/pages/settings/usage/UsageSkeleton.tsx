@@ -1,5 +1,5 @@
 import type { JSX } from 'react'
-import { BrandLoader, ShimmerText } from '../../../my/ui'
+import { BrandLoader, ShimmerText } from '@/my/ui'
 
 const OVERVIEW_BAR_HEIGHTS = [34, 24, 52, 86, 62, 48, 38] as const
 

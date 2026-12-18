@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { TaskChanges, TaskChangesRequest, TaskTurnChanges } from '../../../shared/task-changes'
-import type { TaskExecutionSession, TaskExecutionWorkspace } from '../../../shared/task-execution-session'
-import { checkedDirectory, components, directoryIdentity, hash, pathKey } from '../private-conversations/files'
+import { checkedDirectory, components, directoryIdentity, hash, pathKey } from '@main/services/private-conversations/files'
+import type { TaskChanges, TaskChangesRequest, TaskTurnChanges } from '@shared/task-changes'
+import type { TaskExecutionSession, TaskExecutionWorkspace } from '@shared/task-execution-session'
 import { withTreeChanges } from './adoption-guard'
 import {
   assertSnapshotRoot, changedFiles, checkedPatch, fingerprint, snapshot, writePatch, type AdoptionSnapshot,

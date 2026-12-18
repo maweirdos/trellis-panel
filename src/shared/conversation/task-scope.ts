@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { CruxTask } from '../crux'
+import type { CruxTask } from '@shared/crux'
 
 /** Renderer supplies a locator only. Every authority field is resolved by the host. */
 const key = z.string().min(1).max(256).regex(/^[^\u0000-\u001f\u007f]+$/)

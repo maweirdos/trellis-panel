@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { PreferenceRow } from '@workspace/controls/PreferenceSection'
+import { api, hasIpc } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { Select } from '@/components/Select'
+import { useCrux } from '@/crux/store'
+import { Button, Checkbox, Modal } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionSignal } from '@/utils/interaction-scope'
 import type { ImportAsset, ImportPurpose } from '@shared/team-import'
 import type { MigrationRequest, MigrationStatus, MigrationView } from '@shared/trellis-migration'
-import { api, hasIpc } from '../../api'
-import { Select } from '../../components/Select'
-import { confirmDialog } from '../../components/Dialogs'
-import { useCrux } from '../../crux/store'
-import { Button, Checkbox, Modal } from '../../my/ui'
-import { useApp } from '../../store'
-import { useInteractionSignal } from '../../utils/interaction-scope'
+import { PreferenceRow } from '@workspace/controls/PreferenceSection'
 
 const labels = {
   importing: '导入待继续', imported: '已导入', reviewed: '等待确认切换', applying: '切换待核对',

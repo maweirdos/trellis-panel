@@ -1,18 +1,25 @@
-import { z } from 'zod'
 import { dialog } from 'electron'
-import { applicationIdSchema, applicationSaveSchema, applicationRunIdSchema, applicationInstanceTargetSchema, applicationInstanceStopTargetSchema, applicationInventoryInputSchema, type ApplicationLaunchPreview } from '../../shared/app-runtime'
-import { IpcErrorCode, ipcFail, noProject, type IpcFail } from '../../shared/ipc-errors'
-import { ipcEvent, ipcInvoke } from '../../shared/ipc-channels'
-import { getProjectGeneration, getProjectRoot } from '../state'
-import { appRuntime } from '../services/app-runtime'
-import { canonicalDirectory } from '../services/acp/metadata'
-import { applicationConfirmation } from '../services/application-confirmation'
-import { applicationTaskPlanRequestSchema, applicationTaskVerifyRequestSchema, applicationTaskStartRequestSchema, applicationTaskReuseRequestSchema, applicationTaskDetachRequestSchema, type ApplicationTaskPlanRequest } from '../../shared/app-task-runtime'
-import type { TaskApplicationService } from '../services/app-runtime/task-services'
-import { taskRuntimeGroupRequestSchema } from '../../shared/task-runtime-group'
-import { createTaskRuntimeGroupService, type TaskRuntimeGroupReview } from '../services/app-runtime/task-runtime-group'
-import { captureAppWindowDocument } from '../services/window-navigation'
-import { applicationTaskSleepRequestSchema } from '../../shared/app-task-runtime'
+import { z } from 'zod'
+import { canonicalDirectory } from '@main/services/acp/metadata'
+import { appRuntime } from '@main/services/app-runtime'
+import { createTaskRuntimeGroupService, type TaskRuntimeGroupReview } from '@main/services/app-runtime/task-runtime-group'
+import type { TaskApplicationService } from '@main/services/app-runtime/task-services'
+import { applicationConfirmation } from '@main/services/application-confirmation'
+import { captureAppWindowDocument } from '@main/services/window-navigation'
+import { getProjectGeneration, getProjectRoot } from '@main/state'
+import { applicationIdSchema, applicationSaveSchema, applicationRunIdSchema, applicationInstanceTargetSchema, applicationInstanceStopTargetSchema, applicationInventoryInputSchema, type ApplicationLaunchPreview } from '@shared/app-runtime'
+import {
+  applicationTaskPlanRequestSchema,
+  applicationTaskVerifyRequestSchema,
+  applicationTaskStartRequestSchema,
+  applicationTaskReuseRequestSchema,
+  applicationTaskDetachRequestSchema,
+  type ApplicationTaskPlanRequest,
+  applicationTaskSleepRequestSchema,
+} from '@shared/app-task-runtime'
+import { ipcEvent, ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject, type IpcFail } from '@shared/ipc-errors'
+import { taskRuntimeGroupRequestSchema } from '@shared/task-runtime-group'
 import type { WindowDeps } from './deps'
 import { handle } from './registry'
 

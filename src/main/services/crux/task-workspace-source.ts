@@ -1,16 +1,21 @@
-import { currentPostInput, fixedPostInput } from '../../../shared/crux'
-import type { AgentAttachment } from './post-attachments'
 import { z } from 'zod'
-import type { CruxSnapshot } from '../../../shared/crux'
-import { cruxWorkMaterialSchema, type CruxWorkMaterial, type CruxTeamInputSelection } from '../../../shared/crux-work'
-export { cruxWorkMaterialSchema, type CruxWorkMaterial } from '../../../shared/crux-work'
-import type { CruxWorkspaceContext } from '../../../shared/crux-remote'
-import type { CruxWorkFailureReason, CruxWorkQuery } from '../../../shared/crux-work'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
-import { sha256Hex } from '../local-task/operations'
-import { creationMaterialReferenceSchema, creationReferencePath, type CreationMaterialReference } from '../../../shared/creation-materials'
-import { clipUtf8, utf8ByteLength } from '../../../shared/material-budget'
-import { taskMaterialInputPath, taskMaterialInputReferenceSchema, type TaskMaterialInputReference } from '../../../shared/task-material-inputs'
+import { sha256Hex } from '@main/services/local-task/operations'
+import { creationReferencePath, type CreationMaterialReference } from '@shared/creation-materials'
+import { currentPostInput, fixedPostInput, type CruxSnapshot } from '@shared/crux'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import {
+  cruxWorkMaterialSchema,
+  type CruxWorkMaterial,
+  type CruxTeamInputSelection,
+  type CruxWorkFailureReason,
+  type CruxWorkQuery,
+} from '@shared/crux-work'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import { clipUtf8, utf8ByteLength } from '@shared/material-budget'
+import { taskMaterialInputPath, taskMaterialInputReferenceSchema, type TaskMaterialInputReference } from '@shared/task-material-inputs'
+import type { AgentAttachment } from './post-attachments'
+
+export { cruxWorkMaterialSchema, type CruxWorkMaterial } from '@shared/crux-work'
 
 export class CruxWorkError extends Error {
   constructor(readonly reason: CruxWorkFailureReason, message: string, readonly code: IpcErrorCode = IpcErrorCode.Conflict) { super(message) }

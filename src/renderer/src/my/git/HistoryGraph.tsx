@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { clsx } from 'clsx'
 import { ChevronDown, ChevronRight, Loader2 } from 'lucide-react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import type { GitCommitStats, GitHistoryCommit, GitHistoryRef, GitHistoryUncommitted } from '@shared/git-readonly'
 import { CommitAvatar } from './CommitAvatar'
-import { useInteractionActive } from '../../utils/interaction-scope'
 import { CommitHoverCard, type HoverCardTarget } from './CommitHoverCard'
 import {
   DEFAULT_ROW_HEIGHT,

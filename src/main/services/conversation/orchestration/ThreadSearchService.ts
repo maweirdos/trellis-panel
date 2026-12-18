@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { ConversationSearchMatch } from '../../../../shared/conversation/desktop'
-import type { ConversationSearchIndex } from '../persistence/SearchIndex'
+import type { ConversationSearchIndex } from '@main/services/conversation/persistence/SearchIndex'
+import type { ConversationSearchMatch } from '@shared/conversation/desktop'
 
 export interface ThreadInlineMatch {
   readonly messageId: string

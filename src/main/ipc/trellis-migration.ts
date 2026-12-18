@@ -1,11 +1,11 @@
 import { app, dialog, type BrowserWindow } from 'electron'
 import { z } from 'zod'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import { migrationRequestSchema, type MigrationResult } from '../../shared/trellis-migration'
-import { profileRoot } from '../platform/storage-paths'
-import { taskImportHistory, TrellisMigration } from '../services/trellis-import/service'
-import { ProjectImportError } from '../services/trellis-import/types'
+import { profileRoot } from '@main/platform/storage-paths'
+import { taskImportHistory, TrellisMigration } from '@main/services/trellis-import/service'
+import { ProjectImportError } from '@main/services/trellis-import/types'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
+import { migrationRequestSchema, type MigrationResult } from '@shared/trellis-migration'
 import { handle } from './registry'
 
 export function registerTrellisMigrationIpc(getMain: () => BrowserWindow | null): void {

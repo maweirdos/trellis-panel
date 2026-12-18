@@ -1,6 +1,6 @@
-import type { Capability, ProviderId, ProviderManifest } from '../../../shared/integrations'
-import type { ResourceTier } from '../../../shared/resource-tier'
-import { ExtensionHost, type Extension } from '../../platform/extension-host'
+import { ExtensionHost, type Extension } from '@main/platform/extension-host'
+import type { Capability, ProviderId, ProviderManifest } from '@shared/integrations'
+import type { ResourceTier } from '@shared/resource-tier'
 import { IntegrationError, type IntegrationProvider, type ResolvedConnection } from './types'
 
 export interface Connector extends Omit<Extension<ProviderId, IntegrationProvider>, 'id'> {

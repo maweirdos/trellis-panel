@@ -1,9 +1,9 @@
-import type { DaemonRequest, ProcessOwner } from '../../shared/daemon'
-import type { ResourceTier } from '../../shared/resource-tier'
+import type { DaemonRequest, ProcessOwner } from '@shared/daemon'
+import type { ResourceTier } from '@shared/resource-tier'
 import type { NativeGuiAuthority } from './native-gui-grant'
 
 export interface DaemonDomainPort {
-  activity(): import('../../shared/daemon/lifecycle').DaemonActivity
+  activity(): import('@shared/daemon/lifecycle').DaemonActivity
   admitLifecycle(interrupt: boolean): void
   shutdownForLifecycle(interrupt: boolean): Promise<void>
   ready(): boolean
@@ -20,6 +20,6 @@ export interface DaemonDomainPort {
   shutdownIfIdle(): Promise<void>
   observeRuntime(listener: (event: { root: string }) => void): () => void
   blockers(): Promise<Array<{ domain: 'runtime' | 'workflow' | 'application' | 'work-copy'; state: 'active' | 'unknown'; label: string; rootId?: string; ownerGeneration?: string; acquiredAt?: number; evidence?: 'none' | 'job-witness' | 'kernel-transition' | 'cleanup-receipt' }>>
-  recoverWorkcopy(input: { leaseId: string; owner: import('../../shared/workcopy-use').WorkcopyOwner; acceptedEvidence?: 'job-witness' | 'kernel-transition' | 'cleanup-receipt' }): Promise<{ released: boolean; evidence?: 'job-witness' | 'kernel-transition' | 'cleanup-receipt'; reason?: 'released' | 'already-released' | 'missing-evidence' }>
-  withWorkspaceChange(grant: import('../../shared/daemon').WorkspaceGrant, change: () => unknown): Promise<unknown>
+  recoverWorkcopy(input: { leaseId: string; owner: import('@shared/workcopy-use').WorkcopyOwner; acceptedEvidence?: 'job-witness' | 'kernel-transition' | 'cleanup-receipt' }): Promise<{ released: boolean; evidence?: 'job-witness' | 'kernel-transition' | 'cleanup-receipt'; reason?: 'released' | 'already-released' | 'missing-evidence' }>
+  withWorkspaceChange(grant: import('@shared/daemon').WorkspaceGrant, change: () => unknown): Promise<unknown>
 }

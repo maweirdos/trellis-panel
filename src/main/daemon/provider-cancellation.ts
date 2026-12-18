@@ -1,9 +1,9 @@
-import type { ProcessOwner, WorkspaceGrant } from '../../shared/daemon'
+import { DaemonError } from '@main/platform/errors'
+import type { ProcessOwner, WorkspaceGrant } from '@shared/daemon'
 import {
   PROVIDER_READ_LIMITS, isProviderReadMethod, providerReadCancelSchema, providerReadControlSchema,
   providerReadTimeout, type ProviderReadCancelResult, type ProviderReadControl, type ProviderReadMethod
-} from '../../shared/provider-cancellation'
-import { DaemonError } from '../platform/errors'
+} from '@shared/provider-cancellation'
 
 type Entry = {
   owner: string; namespaceId: string; method: ProviderReadMethod

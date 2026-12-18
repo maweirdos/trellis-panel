@@ -1,13 +1,25 @@
-import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
-import { ChevronRight, Code2, ExternalLink, Quote, Redo2, Sparkles, Undo2 } from 'lucide-react'
-import { EditorContent, useEditor, type Editor } from '@tiptap/react'
+import './TaskPostEditor.css'
 import { Extension } from '@tiptap/core'
 import { Plugin } from '@tiptap/pm/state'
+import { EditorContent, useEditor, type Editor } from '@tiptap/react'
+import { ChevronRight, Code2, ExternalLink, Quote, Redo2, Sparkles, Undo2 } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
+import { api } from '@/api'
+import { MarkdownView } from '@/components/MarkdownView'
+import { PersonalTaskWorkflows } from '@/crux/personal/PersonalTaskWorkflows'
+import { useCrux } from '@/crux/store'
+import { Button, DisclosureGrid } from '@/my/ui'
+import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
 import type { CruxTask } from '@shared/crux'
-import { api } from '../../../api'
-import { MarkdownView } from '../../../components/MarkdownView'
-import { externalHttpUrl } from '../../../../../shared/external-url'
-import { Button, DisclosureGrid } from '../../../my/ui'
+import { externalHttpUrl } from '@shared/external-url'
+import {
+  readTaskPostRich, taskPostBodyWithinLimit, taskPostDocumentBody, taskPostExtensions, taskPostMarkdownAnchor,
+  taskPostPlainTextAnchor, taskPostPreservesContent
+} from '@workspace/collaboration/task-detail/TaskPostMarkdown'
+import { TaskPostDocumentLinks } from './TaskPostDocumentLinks'
+import { TaskPostSelectionToolbar } from './TaskPostSelectionToolbar'
+import { useTaskDraftField, type TaskDraft } from './task-drafts'
+import type { TaskMutation } from './use-task-source'
 
 function PostConflictDisclosure({ content }: { content: string }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -19,18 +31,6 @@ function PostConflictDisclosure({ content }: { content: string }): JSX.Element {
     <DisclosureGrid open={open}><div className="task-post-conflict-content my-chat-prose"><MarkdownView content={content} /></div></DisclosureGrid>
   </div>
 }
-import { useInteractionActive, useInteractionGuard } from '../../../utils/interaction-scope'
-import { useCrux } from '../../store'
-import { useTaskDraftField, type TaskDraft } from './task-drafts'
-import type { TaskMutation } from './use-task-source'
-import {
-  readTaskPostRich, taskPostBodyWithinLimit, taskPostDocumentBody, taskPostExtensions, taskPostMarkdownAnchor,
-  taskPostPlainTextAnchor, taskPostPreservesContent
-} from '@workspace/collaboration/task-detail/TaskPostMarkdown'
-import './TaskPostEditor.css'
-import { TaskPostDocumentLinks } from './TaskPostDocumentLinks'
-import { TaskPostSelectionToolbar } from './TaskPostSelectionToolbar'
-import { PersonalTaskWorkflows } from '../../personal/PersonalTaskWorkflows'
 
 interface TaskPostEditorProps {
   task: CruxTask

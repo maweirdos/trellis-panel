@@ -1,6 +1,6 @@
-import type { WebPreferences } from 'electron'
 import { join } from 'node:path'
-import type { PreloadEntry } from '../platform/preload-entries.mts'
+import type { WebPreferences } from 'electron'
+import type { PreloadEntry } from '@main/platform/preload-entries.mts'
 
 export function windowPreferences(entry: PreloadEntry): WebPreferences {
   return {

@@ -1,4 +1,4 @@
-import type { CustomUsageSourceKind, UsageTimeRange } from '../../../../../shared/model-usage'
+import type { CustomUsageSourceKind, UsageTimeRange } from '@shared/model-usage'
 
 export const USAGE_RANGE_LABELS: Record<UsageTimeRange, string> = {
   today: '今天',

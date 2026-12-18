@@ -1,4 +1,3 @@
-import { BrowserWindow } from 'electron'
 import {
   existsSync,
   lstatSync,
@@ -12,8 +11,9 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import type { ArtifactView } from '@open-artifact/protocol'
-import type { OpenArtifactThumbnailResult } from '../../../shared/open-artifact'
-import { registerIdleCleanup } from '../idle-resources'
+import { BrowserWindow } from 'electron'
+import { registerIdleCleanup } from '@main/services/idle-resources'
+import type { OpenArtifactThumbnailResult } from '@shared/open-artifact'
 
 type HarnessKitModule = typeof import('@open-artifact/harness-kit')
 type DaemonState = Parameters<HarnessKitModule['api']>[0]

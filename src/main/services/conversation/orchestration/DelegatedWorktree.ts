@@ -3,12 +3,12 @@ import { createHash } from 'node:crypto'
 import { lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
-import { workcopyIdentitySchema, type WorkcopyIdentity } from '../../../../shared/workcopy-use'
-import { DaemonError } from '../../../platform/errors'
-import { readBounded, writeExclusiveAtomic } from '../../../platform/files'
-import { resolveWorkcopy } from '../../workcopy-use/identity'
-import { recoverDaemonWorkcopyCommand, runFreshDaemonWorkcopyCommand, type NativeWorkcopyCommandResult } from '../../workcopy-use/native-command'
-import type { WorkcopyUseRegistry } from '../../workcopy-use/registry'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeExclusiveAtomic } from '@main/platform/files'
+import { resolveWorkcopy } from '@main/services/workcopy-use/identity'
+import { recoverDaemonWorkcopyCommand, runFreshDaemonWorkcopyCommand, type NativeWorkcopyCommandResult } from '@main/services/workcopy-use/native-command'
+import type { WorkcopyUseRegistry } from '@main/services/workcopy-use/registry'
+import { workcopyIdentitySchema, type WorkcopyIdentity } from '@shared/workcopy-use'
 
 const operationIdSchema = z.string().min(1).max(200)
 const pathSchema = z.string().min(1).max(4096)

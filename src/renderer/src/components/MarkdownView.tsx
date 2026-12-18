@@ -1,19 +1,20 @@
+import { FileCode2, Github, Globe, Layers, PanelRightOpen } from 'lucide-react'
 import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown, { defaultUrlTransform } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import rehypeSanitize, { defaultSchema } from 'rehype-sanitize'
-import { FileCode2, Github, Globe, Layers, PanelRightOpen } from 'lucide-react'
-import { MermaidBlock } from './MermaidBlock'
-import { AsciiDiagramBlock } from './AsciiDiagramBlock'
+import remarkGfm from 'remark-gfm'
+import { api, hasIpc } from '@/api'
+import { DocumentAssetScope, DocumentAssetImage } from '@/knowledge/DocumentAssetImage'
+import { useDocumentSource } from '@/reader/document-source'
+import { useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
+import { externalHttpUrl } from '@shared/external-url'
+import type { KnowledgeDocumentContext } from '@shared/knowledge-document-assets'
+import { localDocumentHref, localDocumentLink } from '@shared/local-document-link'
 import { ArtifactCopyButton } from './ArtifactCopyButton'
+import { AsciiDiagramBlock } from './AsciiDiagramBlock'
+import { MermaidBlock } from './MermaidBlock'
+
 const GeneratedCodePreview = lazy(() => import('./GeneratedCodePreview').then((m) => ({ default: m.GeneratedCodePreview })))
-import { api, hasIpc } from '../api'
-import { externalHttpUrl } from '../../../shared/external-url'
-import { localDocumentHref, localDocumentLink } from '../../../shared/local-document-link'
-import type { KnowledgeDocumentContext } from '../../../shared/knowledge-document-assets'
-import { DocumentAssetScope, DocumentAssetImage } from '../knowledge/DocumentAssetImage'
-import { useInteractionGuard, useInteractionSignal } from '../utils/interaction-scope'
-import { useDocumentSource } from '../reader/document-source'
 
 const markdownUrlTransform: typeof defaultUrlTransform = (url) => localDocumentHref(url) ?? defaultUrlTransform(url)
 const transformUrl: NonNullable<React.ComponentProps<typeof ReactMarkdown>['urlTransform']> = (url, key, node) =>

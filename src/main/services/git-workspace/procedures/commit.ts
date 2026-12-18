@@ -1,12 +1,12 @@
 import { lstatSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { gitWorkspaceCommitSchema, gitWorkspacePathsSchema, GIT_WORKSPACE_LIMITS, type GitWorkspaceMutationResult } from '../../../../shared/git-workspace'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext, type RepositoryState } from '../types'
-import { parse, checkScope, guardContext, indexTransaction, type IndexTransaction } from '../lib/helpers'
-import { runGit } from '../lib/git'
-import { readSnapshotFile, validatePath } from '../lib/state'
-import { changedTreePaths, createCommitObject, signingRequired } from '../lib/commit-object'
+import { changedTreePaths, createCommitObject, signingRequired } from '@main/services/git-workspace/lib/commit-object'
+import { runGit } from '@main/services/git-workspace/lib/git'
+import { parse, checkScope, guardContext, indexTransaction, type IndexTransaction } from '@main/services/git-workspace/lib/helpers'
+import { readSnapshotFile, validatePath } from '@main/services/git-workspace/lib/state'
+import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext, type RepositoryState } from '@main/services/git-workspace/types'
+import { gitWorkspaceCommitSchema, gitWorkspacePathsSchema, GIT_WORKSPACE_LIMITS, type GitWorkspaceMutationResult } from '@shared/git-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
 
 async function stageSelection(state: RepositoryState, paths: string[], transaction: IndexTransaction): Promise<void> {
   const { repoRoot, staged, unstaged, untracked } = state.snapshot

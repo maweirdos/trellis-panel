@@ -1,11 +1,11 @@
-import { DAEMON_LIMITS } from '../../../shared/daemon/core'
-import type { DaemonNotification, DaemonStatus, WorkspaceGrant } from '../../../shared/daemon'
-import type { DaemonContext } from '../../daemon/context'
-import { DaemonError } from '../../platform/errors'
-import { readLease } from '../../daemon/lease'
+import { requireCurrentDaemonBuild } from '@main/daemon/build-identity'
+import type { DaemonContext } from '@main/daemon/context'
+import { readLease } from '@main/daemon/lease'
+import { DaemonError } from '@main/platform/errors'
+import type { DaemonNotification, DaemonStatus, WorkspaceGrant } from '@shared/daemon'
+import { DAEMON_LIMITS } from '@shared/daemon/core'
 import { DaemonClient } from './client'
 import { emitDaemonHealthSignal } from './health-signal'
-import { requireCurrentDaemonBuild } from '../../daemon/build-identity'
 
 function guardCurrentBuild(context: DaemonContext, lease: DaemonClient['lease']): void {
   try {

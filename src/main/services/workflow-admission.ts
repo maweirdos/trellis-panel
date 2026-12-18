@@ -1,9 +1,8 @@
 /** Main-process admission arbitration; actual execution/leases remain in ACP/control. */
-import { projectRuntimePath } from '../platform/storage-paths'
-import { realpathSync, existsSync, statSync, readFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { promises as fs } from 'node:fs'
 import { randomUUID } from 'node:crypto'
+import { realpathSync, existsSync, statSync, readFileSync, promises as fs } from 'node:fs'
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { projectRuntimePath } from '@main/platform/storage-paths'
 
 export class WorkflowAdmissionError extends Error {
   readonly code = 'E_CONFLICT'

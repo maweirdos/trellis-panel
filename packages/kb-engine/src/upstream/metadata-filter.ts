@@ -6,8 +6,7 @@
  * and parameterized SQL compilation.
  */
 
-import type { MetadataScalar, MetadataScalarArray, MetadataValueType } from "./metadata";
-import { METADATA_LIMITS } from "./metadata";
+import { type MetadataScalar, type MetadataScalarArray, type MetadataValueType, METADATA_LIMITS } from "./metadata";
 
 export type MetadataPredicate<Condition> =
   | Condition

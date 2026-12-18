@@ -1,13 +1,12 @@
 import type { ContentBlock, RequestPermissionRequest } from '@agentclientprotocol/sdk/experimental/v2'
-import type { AcpAgentConfig, AcpSessionRecord } from '../../../../shared/types'
-import type { ConversationRuntime, ConversationRuntimePermissionRequest } from '../../pi/runtime-port'
-import type { KnowledgeMcpConnection } from '../../knowledge-mcp'
+import type { KnowledgeMcpConnection } from '@main/services/knowledge-mcp'
+import type { ConversationRuntime, ConversationRuntimePermissionRequest } from '@main/services/pi/runtime-port'
+import type { AcpAgentConfig, AcpSessionRecord } from '@shared/types'
 import { normalizeSessionConfigOption } from './normalize'
 import { AcpV2FileStore } from './persistence'
 import { AcpV2RuntimeOwner, type AcpV2RuntimeOptions } from './runtime'
 import type { AcpV2PromptContent, AcpV2RuntimeHandle, AcpV2Turn } from './types'
 
-type LegacyPermissionDecision = { outcome: 'selected'; optionId: string } | { outcome: 'cancel' }
 type LegacyToolKind = 'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'fetch' | 'think' | 'switch_mode' | 'other'
 type LegacyPermissionKind = 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always'
 

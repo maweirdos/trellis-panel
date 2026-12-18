@@ -1,7 +1,7 @@
 import { z } from 'zod'
+import { taskOutputOriginSchema, taskOutputVersionOriginSchema } from './task-output-origin'
 import { publicationInputSchema, teamCommandIdSchema, teamCommandReplySchema, teamDigestSchema, teamIdSchema, teamPageInputSchema, teamPageSchema } from './team-platform'
 import { teamTaskProgressResourceIdSchema } from './team-task-progress'
-import { taskOutputOriginSchema, taskOutputVersionOriginSchema } from './task-output-origin'
 
 const counter = z.number().int().nonnegative().safe()
 const serial = counter.min(1)

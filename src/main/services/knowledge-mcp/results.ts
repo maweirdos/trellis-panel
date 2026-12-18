@@ -1,4 +1,4 @@
-import type { KnowledgeReadResult, KnowledgeSearchResult, KnowledgeSource } from '../../../shared/knowledge-access'
+import type { KnowledgeReadResult, KnowledgeSearchResult, KnowledgeSource } from '@shared/knowledge-access'
 
 export const KNOWLEDGE_SEARCH_LIMIT = 3
 export const KNOWLEDGE_RESULT_BYTES = 32 * 1024

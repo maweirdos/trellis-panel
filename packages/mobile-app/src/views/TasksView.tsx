@@ -1,10 +1,10 @@
-import { useEffect, useState, type FormEvent, type JSX } from 'react'
 import { Check, ChevronDown, FolderGit2, GitBranch, ListChecks, Plus, RefreshCw } from 'lucide-react'
+import { useEffect, useState, type FormEvent, type JSX } from 'react'
+import { BottomSheet } from '@mobile/components/BottomSheet'
+import { formatRelativeTime, middleTruncate } from '@mobile/lib/format'
+import { haptics } from '@mobile/native/bridge'
+import { useMobileStore } from '@mobile/store/mobileStore'
 import { Button, Checkbox, EmptyState, Segmented } from '@workspace/controls/ui'
-import { BottomSheet } from '../components/BottomSheet'
-import { useMobileStore } from '../store/mobileStore'
-import { formatRelativeTime, middleTruncate } from '../lib/format'
-import { haptics } from '../native/bridge'
 
 type Priority = 'P0' | 'P1' | 'P2' | 'P3'
 const PRIORITIES: readonly Priority[] = ['P0', 'P1', 'P2', 'P3']

@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
+import { requireCurrentDaemonBuild } from '@main/daemon/build-identity'
+import { readLease } from '@main/daemon/lease'
+import { DaemonError } from '@main/platform/errors'
+import { MOBILE_GATEWAY_LIFECYCLE_CONTROLS } from '@shared/daemon/lifecycle'
 import {
   MOBILE_GATEWAY_DAEMON,
   MOBILE_GATEWAY_MUTATING_METHODS,
   mobileGatewayRequests,
   mobileGatewayResults,
   type MobileGatewayDaemonMethod,
-} from '../../../shared/mobile-gateway'
-import { MOBILE_GATEWAY_LIFECYCLE_CONTROLS } from '../../../shared/daemon/lifecycle'
-import { requireCurrentDaemonBuild } from '../../daemon/build-identity'
-import { readLease } from '../../daemon/lease'
-import { DaemonError } from '../../platform/errors'
+} from '@shared/mobile-gateway'
 import { DaemonClient } from './client'
 import { emitDaemonHealthSignal } from './health-signal'
 import { daemonClientContext, upgradeDaemonInPlace } from './manager'

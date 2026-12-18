@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto'
-import { cruxGovernanceInputPath, type CruxGovernanceInput, type CruxTeamInputSelection, type CruxWorkQuery } from '../../../shared/crux-work'
-import type { CreationMaterialFile } from '../../../shared/creation-materials'
-import { taskMaterialInputPath, taskMaterialInputReferenceSchema, type TaskMaterialInputReference } from '../../../shared/task-material-inputs'
+import type { CreationMaterialFile } from '@shared/creation-materials'
+import { cruxGovernanceInputPath, type CruxGovernanceInput, type CruxTeamInputSelection, type CruxWorkQuery } from '@shared/crux-work'
+import { taskMaterialInputPath, taskMaterialInputReferenceSchema, type TaskMaterialInputReference } from '@shared/task-material-inputs'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { containsRuleCredential, privateRuleBody } from '@shared/team-rule-safety'
+import { cruxWorkspaceGeneration, cruxWorkspaceStatus } from './connection-service'
 import { createCruxGovernanceService } from './governance'
-import { taskInputCanonical } from '../../../shared/team-canonical'
-import { containsRuleCredential, privateRuleBody } from '../../../shared/team-rule-safety'
 import { selectTaskMaterialInputs } from './task-material-inputs-select'
+import { CruxWorkError } from './task-workspace-source'
 
 export { selectTaskMaterialInputs }
-import { cruxWorkspaceGeneration, cruxWorkspaceStatus } from './connection-service'
-import { CruxWorkError } from './task-workspace-source'
 
 type Scope = CruxWorkQuery & { spaceId: string; taskCreatedAt: string }
 const hash = (text: string): string => createHash('sha256').update(text, 'utf8').digest('hex')

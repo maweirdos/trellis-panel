@@ -1,6 +1,6 @@
 import { useMemo, useState, type JSX } from 'react'
-import { useApp } from '../../store'
-import { projectChoices, projectNameFromPath, projectRootKey } from '../navigation'
+import { projectChoices, projectNameFromPath, projectRootKey } from '@/my/navigation'
+import { useApp } from '@/store'
 import { GitWorkbench } from './GitWorkbench'
 import type { GitRepoChoice } from './types'
 

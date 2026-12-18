@@ -1,9 +1,9 @@
 /** Expected root is an anti-retargeting precondition, never an authorization grant. */
-import type { IpcFail } from './ipc-errors'
 import type { FixedDocumentVersion } from './document-windows'
+import type { IpcFail } from './ipc-errors'
 import type { WorkflowApplicationPreview, WorkflowApplicationAdmission, WorkflowApplicationSnapshot, WorkflowApplicationEventPage, WorkflowPreviewInput, WorkflowStartInput, WorkflowSnapshotInput, WorkflowEventsInput, WorkflowStopInput, WorkflowArtifactInput } from './workflow-application'
-import type { WorkflowRevisionPreviewInput, WorkflowRevisionAcceptInput, WorkflowRevisionStatusInput, WorkflowRevisionPreview, WorkflowRevisionStatus } from './workflow-revisions'
 import type { WorkflowWorkspaceRecoveryInput, WorkflowRecoveryArtifactInput, WorkflowWorkspaceRecovery } from './workflow-recovery'
+import type { WorkflowRevisionPreviewInput, WorkflowRevisionAcceptInput, WorkflowRevisionStatusInput, WorkflowRevisionPreview, WorkflowRevisionStatus } from './workflow-revisions'
 
 export type WorkflowDesktopReply<T> = { ok: true; value: T } | IpcFail
 export type WorkflowDesktopUpdate = {

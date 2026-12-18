@@ -1,5 +1,5 @@
-import { isDarkTheme, type ResolvedThemeMode } from '@shared/theme'
 import type { MobileDevicePlatform } from '@shared/mobile-gateway'
+import { isDarkTheme, type ResolvedThemeMode } from '@shared/theme'
 
 interface CapacitorPluginHandle {
   // Preferences / Secure Storage

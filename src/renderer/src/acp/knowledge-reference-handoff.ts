@@ -1,8 +1,8 @@
 import { create } from 'zustand'
-import { projectRootKey } from '../my/navigation'
-import { useApp } from '../store'
-import type { KnowledgeSource } from '../../../shared/knowledge-access'
-import type { ConversationKnowledgeReference } from '../../../shared/conversation/knowledge-reference'
+import { projectRootKey } from '@/my/navigation'
+import { useApp } from '@/store'
+import type { ConversationKnowledgeReference } from '@shared/conversation/knowledge-reference'
+import type { KnowledgeSource } from '@shared/knowledge-access'
 
 interface Handoff { id: string; root: string; title: string; knowledge: ConversationKnowledgeReference }
 interface HandoffState { pending: Handoff | null; clear: (id: string) => void }

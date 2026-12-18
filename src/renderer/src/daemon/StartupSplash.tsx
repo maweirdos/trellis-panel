@@ -1,6 +1,6 @@
-import { BrandMotion } from '../my/BrandMotion'
-import { BrandWordmark } from '../my/BrandWordmark'
 import './startup.css'
+import { BrandMotion } from '@/my/BrandMotion'
+import { BrandWordmark } from '@/my/BrandWordmark'
 
 /** Observation remains visible until real workspace content can receive the mark. */
 export function StartupSplash({ status, entrance = true, active = true }: { status: string; entrance?: boolean; active?: boolean }): JSX.Element {

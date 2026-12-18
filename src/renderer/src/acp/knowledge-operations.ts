@@ -1,7 +1,7 @@
+import { projectRootKey } from '@/my/navigation'
+import type { KnowledgeOperation } from '@shared/knowledge-conversation'
+import type { TimelineEvent } from '@shared/types'
 import { isConversationRuntimeEvent } from './runtime-events'
-import type { TimelineEvent } from '../../../shared/types'
-import { projectRootKey } from '../my/navigation'
-import type { KnowledgeOperation } from '../../../shared/knowledge-conversation'
 
 export type ConversationKnowledgeOperation = KnowledgeOperation
 

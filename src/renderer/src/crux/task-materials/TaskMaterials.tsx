@@ -1,11 +1,22 @@
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import './task-materials.css'
 import { ChevronRight, FileText, Plus, RefreshCw } from 'lucide-react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { useTaskDraft, useTaskDraftField } from '@/crux/pages/task-detail/task-drafts'
+import { taskSourceKey, useTaskSource, useTaskSurfaceGeneration } from '@/crux/pages/task-detail/use-task-source'
+import { useCrux } from '@/crux/store'
+import { Field, inputClass, textareaClass, Select } from '@/crux/ui'
+import { Button, Checkbox, DisclosureGrid, Switch } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
+import type { CruxMaterialPending } from '@shared/crux-task-materials'
 import type { TaskInputRead } from '@shared/team-task-inputs'
 import type { TeamTaskMaterialCommand, TeamTaskMaterialKind, TeamTaskMaterialList, TeamTaskMaterialMetadata, TeamTaskMaterialReceipt, TeamTaskMaterialView } from '@shared/team-task-materials'
-import type { CruxMaterialPending } from '@shared/crux-task-materials'
-import { api } from '../../api'
-import { Button, Checkbox, DisclosureGrid, Switch } from '../../my/ui'
+import { TASK_MATERIAL_LABELS, initialTaskMaterial, taskMaterialDigest } from '@workspace/collaboration/task-materials/material-presentation'
+import { TaskMaterialDocument, type MaterialSaveState } from './TaskMaterialDocument'
+import { TaskMaterialHistory } from './TaskMaterialHistory'
+import { TaskDocumentScope } from './task-document-scope'
+import { documentSource, initialPlan, planBasis, suggestedAddition } from './task-document-suggestions'
 
 function DraftConflictDisclosure({ text }: { text: string }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -17,17 +28,6 @@ function DraftConflictDisclosure({ text }: { text: string }): JSX.Element {
     <DisclosureGrid open={open}><pre className="my-scrollbar mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words">{text}</pre></DisclosureGrid>
   </div>
 }
-import { useInteractionActive } from '../../utils/interaction-scope'
-import { useCrux } from '../store'
-import { Field, inputClass, textareaClass, Select } from '../ui'
-import { taskSourceKey, useTaskSource, useTaskSurfaceGeneration } from '../pages/task-detail/use-task-source'
-import { useTaskDraft, useTaskDraftField } from '../pages/task-detail/task-drafts'
-import { TaskMaterialDocument, type MaterialSaveState } from './TaskMaterialDocument'
-import { TaskMaterialHistory } from './TaskMaterialHistory'
-import { TaskDocumentScope } from './task-document-scope'
-import { documentSource, initialPlan, planBasis, suggestedAddition } from './task-document-suggestions'
-import { TASK_MATERIAL_LABELS, initialTaskMaterial, taskMaterialDigest } from '@workspace/collaboration/task-materials/material-presentation'
-import './task-materials.css'
 
 type Draft = { documentId: string; baseDraftRevision: number; baseVersionId: string; title: string; text: string; fromCollaboration?: boolean; source?: string }
 type CreateDraft = { kind: TeamTaskMaterialKind; title: string; text: string; approverId: string; requirementOrigin?: { taskUpdatedAt: string; sourceDigest: string }; source?: string }

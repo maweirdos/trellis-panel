@@ -1,10 +1,10 @@
-import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { Copy, Link2, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { z } from 'zod'
-import { Button, Modal, useCopyFeedback } from '../../workspace-ui/src/controls'
 import {
   feishuMemberBase, feishuMemberBindingsSchema, feishuMemberCodeReplySchema
-} from '../../../src/shared/feishu-member'
+} from '@shared/feishu-member'
+import { Button, Modal, useCopyFeedback } from '@workspace/controls'
 import { ApiError, request } from './client'
 import { useQuery } from './hooks'
 import { time } from './ui'

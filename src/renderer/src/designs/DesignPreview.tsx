@@ -1,6 +1,6 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { Button } from '@/my/ui'
 import type { DesignPage, DesignSelection } from '@shared/design-workspace'
-import { Button } from '../my/ui'
 import { readDesignPreviewMessage, type DesignElementPick } from './preview-bridge'
 import { buildDesignPreviewDocument, DESIGN_PREVIEW_CHANNEL, type DesignPageRoute } from './preview-runtime'
 

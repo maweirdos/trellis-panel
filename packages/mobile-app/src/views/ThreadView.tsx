@@ -1,4 +1,3 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import {
   Archive,
   ArrowDown,
@@ -20,12 +19,11 @@ import {
   Square,
   Wrench,
 } from 'lucide-react'
-import type { ConversationProjectedWorkItem } from '@shared/conversation/command-runtime'
-import { Button, DisclosureGrid, EmptyState } from '@workspace/controls/ui'
-import { ApprovalCard, fromRuntimeRequest } from '../components/ApprovalCard'
-import { BottomSheet } from '../components/BottomSheet'
-import { MobileMarkdown } from '../components/MobileMarkdown'
-import { useMobileStore } from '../store/mobileStore'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { ApprovalCard, fromRuntimeRequest } from '@mobile/components/ApprovalCard'
+import { BottomSheet } from '@mobile/components/BottomSheet'
+import { MobileMarkdown } from '@mobile/components/MobileMarkdown'
+import { formatClockTime, middleTruncate, randomUuid, runtimeModeLabel } from '@mobile/lib/format'
 import {
   describeWorkItem,
   findActiveRun,
@@ -33,9 +31,11 @@ import {
   pendingRuntimeRequests,
   summarizeRunWorkItems,
   type MobileWorkGroup,
-} from '../lib/threadReducer'
-import { formatClockTime, middleTruncate, randomUuid, runtimeModeLabel } from '../lib/format'
-import { haptics } from '../native/bridge'
+} from '@mobile/lib/threadReducer'
+import { haptics } from '@mobile/native/bridge'
+import { useMobileStore } from '@mobile/store/mobileStore'
+import type { ConversationProjectedWorkItem } from '@shared/conversation/command-runtime'
+import { Button, DisclosureGrid, EmptyState } from '@workspace/controls/ui'
 
 type RuntimeModeChoice = 'approval-required' | 'auto-accept-edits' | 'full-access'
 

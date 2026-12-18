@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { ChevronDown, FileUp, Trash2, Upload, X } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { documentMaterialKinds, type DocumentMaterialKind } from '@shared/contracts/document-material'
 import {
   KB_V2_SUPPORTED_EXTENSIONS,
@@ -8,17 +8,6 @@ import {
   type KbScope,
   type KbVisibility
 } from '@shared/kb-v2'
-import { Button, Dropdown, DropdownItem, Modal, Segmented } from '@workspace/controls/ui'
-import {
-  TEAM_MAX_DOCUMENT_BYTES,
-  teamMaterialVersionSchema,
-  type TeamMaterialVersion,
-  type TeamProject,
-  type TeamPublishedDocument
-} from '../contracts'
-import { digest } from '../client'
-import { useWrite } from '../hooks'
-import { kindName, visibilityName } from '../ui'
 import {
   fileToKbUploadItem,
   kbAdoptDocumentToTask,
@@ -29,7 +18,18 @@ import {
   kbUploadDocuments,
   type KbProjectTaskSummary,
   type KbRequestContext
-} from '../api'
+} from '@team-web/api'
+import { digest } from '@team-web/client'
+import {
+  TEAM_MAX_DOCUMENT_BYTES,
+  teamMaterialVersionSchema,
+  type TeamMaterialVersion,
+  type TeamProject,
+  type TeamPublishedDocument
+} from '@team-web/contracts'
+import { useWrite } from '@team-web/hooks'
+import { kindName, visibilityName } from '@team-web/ui'
+import { Button, Dropdown, DropdownItem, Modal, Segmented } from '@workspace/controls/ui'
 import { formatBytes, truncateMiddle } from './kb-helpers'
 
 /* ---------------- 新建 / 重命名合集 ---------------- */

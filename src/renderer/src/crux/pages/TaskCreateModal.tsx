@@ -1,30 +1,30 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { clsx } from 'clsx'
 import { ChevronRight, Loader2, PenLine, Sparkles, X } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { api, hasIpc } from '@/api'
+import { ConnectionPanel } from '@/crux/ConnectionPanel'
+import { useCollaborationPlatform, workflowKey } from '@/crux/collaboration-platform-store'
+import { taskExecutionApi } from '@/crux/execution/api'
+import { launchAssignedTask } from '@/crux/execution/launch-helpers'
+import { RequirementIntake } from '@/crux/intake/RequirementIntake'
+import type { IntakeFile } from '@/crux/intake/use-requirement-intake'
+import { observeCollaborationWorkspace, PRIORITY_LABEL, useCrux, visibleLabels } from '@/crux/store'
+import { Field, inputClass, textareaClass, Select } from '@/crux/ui'
+import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
+import { Button, Checkbox, DisclosureGrid, Modal, Segmented, Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
+import { InteractionScope } from '@/utils/interaction-scope'
 import type { CruxID, CruxPriority, CruxSnapshot, CruxTaskInput, CruxTaskWorkKind } from '@shared/crux'
 import { cruxTaskWorkKindSchema } from '@shared/crux-schema'
+import { PANEL_READONLY_UNAVAILABLE, PANEL_TEAM_UNAVAILABLE } from '@shared/task-execution-session'
 import type { TaskSourceFile } from '@shared/task-source-files'
 import { taskInputCanonical } from '@shared/team-canonical'
-import { api, hasIpc } from '../../api'
-import { MOTION_EXIT_MS, usePresence } from '../../my/motion'
-import { Button, Checkbox, DisclosureGrid, Modal, Segmented, Tooltip } from '../../my/ui'
-import { useApp } from '../../store'
-import { InteractionScope } from '../../utils/interaction-scope'
-import { observeCollaborationWorkspace, PRIORITY_LABEL, useCrux, visibleLabels } from '../store'
-import { useCollaborationPlatform, workflowKey } from '../collaboration-platform-store'
-import { PANEL_READONLY_UNAVAILABLE, PANEL_TEAM_UNAVAILABLE } from '@shared/task-execution-session'
-import { taskExecutionApi } from '../execution/api'
-import { launchAssignedTask } from '../execution/launch-helpers'
-import { Field, inputClass, textareaClass, Select } from '../ui'
-import { capturePostFiles, sendPostFiles, PostFilePicker } from './task-detail/TaskPostFiles'
-import { TaskAllocationPicker, type TaskAllocation } from './task-detail/TaskAllocationPicker'
-import { canReadTaskSpace, taskActorId, taskSourceKey, useTaskMutation, useTaskSource, useTaskSurfaceGeneration } from './task-detail/use-task-source'
-import { useTaskDraft, useTaskDraftField } from './task-detail/task-drafts'
-import { ConnectionPanel } from '../ConnectionPanel'
-import { RequirementIntake } from '../intake/RequirementIntake'
 import { bodyDigest, discussionInput } from '@workspace/collaboration/intake/requirements'
 import { clearTaskHandoffFields, clearTaskHandoffRecovery, readTaskHandoffIntent, readTaskHandoffRecovery, rememberTaskHandoffSource, saveTaskHandoffIntent, saveTaskHandoffRecovery, type TaskHandoffFields, type TaskHandoffIntent, type TaskHandoffRecovery, type TaskHandoffSource } from '@workspace/collaboration/task-detail/task-handoff-source'
-import type { IntakeFile } from '../intake/use-requirement-intake'
+import { TaskAllocationPicker, type TaskAllocation } from './task-detail/TaskAllocationPicker'
+import { capturePostFiles, sendPostFiles, PostFilePicker } from './task-detail/TaskPostFiles'
+import { useTaskDraft, useTaskDraftField } from './task-detail/task-drafts'
+import { canReadTaskSpace, taskActorId, taskSourceKey, useTaskMutation, useTaskSource, useTaskSurfaceGeneration } from './task-detail/use-task-source'
 
 function TaskCreateDisclosure({ label, className = '', children }: { label: string; className?: string; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -174,7 +174,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
   const [title, setTitle] = useTaskDraftField(draft, 'title', unsent?.title ?? (retained?.input.title ?? handoff?.title ?? ''))
   const [description, setDescription] = useTaskDraftField(draft, 'description', unsent?.description ?? (retained ? retained.input.description ?? '' : handoff?.description ?? ''))
   const [selectedFileIds, setSelectedFileIds] = useTaskDraftField<string[]>(draft, 'selectedFileIds', () => unsent?.selectedFileIds ?? handoff?.fileChoices?.filter(file => retained ? retained.input.handoff?.files?.some(ref => ref.revision === file.revision) : file.selected).map(file => file.fileId) ?? [])
-  const [shareMaterial, setShareMaterial] = useTaskDraftField(draft, 'shareMaterial', unsent?.shareMaterial ?? (retained ? Boolean(retained.material) : handoff?.attachByDefault ?? false))
+  const [shareMaterial] = useTaskDraftField(draft, 'shareMaterial', unsent?.shareMaterial ?? (retained ? Boolean(retained.material) : handoff?.attachByDefault ?? false))
   const [submitted, setSubmitted] = useTaskDraftField<CruxTaskInput | null>(draft, 'handoffSubmitted', retained?.input ?? null)
   const submittedRef = useRef(submitted)
   const [handoffError, setHandoffError] = useState('')
@@ -182,7 +182,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
   const flight = useRef(false)
   const [criteria, setCriteria] = useTaskDraftField(draft, 'criteria', unsent?.criteria ?? (retained?.input.acceptanceCriteria?.join('\n') ?? ''))
   const [workKind, setWorkKind] = useTaskDraftField<CruxTaskWorkKind>(draft, 'workKind', unsent?.workKind ?? (retained?.input.workKind ?? 'code'))
-  const [staged, setStaged] = useTaskDraftField(draft, 'staged', unsent?.staged ?? Boolean(retained?.input.workKind))
+  const [staged] = useTaskDraftField(draft, 'staged', unsent?.staged ?? Boolean(retained?.input.workKind))
   const [typeId, setTypeId] = useTaskDraftField(draft, 'typeId', unsent?.typeId ?? (retained ? retained.input.typeId ?? '' : types.find((type) => type.isDefault)?.id ?? types[0]?.id ?? ''))
   const [priority, setPriority] = useTaskDraftField<CruxPriority>(draft, 'priority', unsent?.priority ?? (retained?.input.priority ?? 'none'))
   const [allocation, setAllocation] = useTaskDraftField<TaskAllocation>(draft, 'allocation', unsent?.allocation ?? ({ assigneeIds: retained?.input.assigneeIds ?? [], executor: retained?.input.executor ?? null }))

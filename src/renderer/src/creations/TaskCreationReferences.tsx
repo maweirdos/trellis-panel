@@ -1,10 +1,10 @@
-import type { JSX } from 'react'
+import './creation-workspace.css'
 import { ArrowUpRight, Link2, Loader2, RefreshCw } from 'lucide-react'
-import { Button } from '../my/ui'
-import { useCrux } from '../crux/store'
+import type { JSX } from 'react'
+import { useCrux } from '@/crux/store'
+import { Button } from '@/my/ui'
 import { useCreationList } from './hooks'
 import { openCreation, type CreationLocation } from './navigation'
-import './creation-workspace.css'
 
 export function TaskCreationReferences({ taskId, spaceId, onOpen }: {
   taskId: string; spaceId: string; onOpen?: (location: CreationLocation) => void

@@ -1,5 +1,5 @@
-import { isActiveTaskExecutionStatus, type TaskExecutionSession } from '../../../shared/task-execution-session'
-import { directoryIdentity, pathKey } from '../private-conversations/files'
+import { directoryIdentity, pathKey } from '@main/services/private-conversations/files'
+import { isActiveTaskExecutionStatus, type TaskExecutionSession } from '@shared/task-execution-session'
 
 interface ReconciliationPorts {
   current(id: string): TaskExecutionSession | undefined

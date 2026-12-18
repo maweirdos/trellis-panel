@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { ipcFail, IpcErrorCode, type IpcFail } from './ipc-errors'
 import type { WorkspaceGrant } from './daemon'
+import { ipcFail, IpcErrorCode, type IpcFail } from './ipc-errors'
 
 export const DINGTALK_WORKSPACE_VERSION = 1 as const
 export const DINGTALK_STREAM_VERSION = '2.1.5' as const

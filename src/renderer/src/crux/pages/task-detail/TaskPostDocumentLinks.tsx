@@ -1,17 +1,17 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import type { Editor } from '@tiptap/core'
 import type { Node } from '@tiptap/pm/model'
 import { Plugin, PluginKey } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { X } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { MarkdownView } from '@/components/MarkdownView'
+import { useCrux } from '@/crux/store'
+import { Modal, ModalPresence } from '@/my/ui'
+import { useInteractionGuard } from '@/utils/interaction-scope'
 import type { CruxTask } from '@shared/crux'
-import { MarkdownView } from '../../../components/MarkdownView'
-import { Button, Modal, ModalPresence } from '../../../my/ui'
-import { useInteractionGuard } from '../../../utils/interaction-scope'
-import { useCrux } from '../../store'
 import { readTaskHandoffSource } from '@workspace/collaboration/task-detail/task-handoff-source'
-import { canReadTaskSpace, taskActorId } from './use-task-source'
 import { resolvePostDocuments, taskDraftReferences, type PostDocument } from './task-post-documents'
+import { canReadTaskSpace, taskActorId } from './use-task-source'
 
 const documentLinks = new PluginKey<DecorationSet>('taskPostDocuments')
 type Preview = { entry: PostDocument; text?: string; error?: string }

@@ -1,9 +1,9 @@
 import type { LucideIcon } from 'lucide-react'
+import type { CruxModule } from '@/crux/store'
+import type { KbSection } from '@/knowledge/v2/kb-v2-store'
+import type { AgentView, KnowledgeView, SettingsView, ToolView } from '@/my/navigation'
+import type { Page } from '@/store'
 import type { CruxSpaceModules } from '@shared/crux'
-import type { Page } from '../../store'
-import type { CruxModule } from '../../crux/store'
-import type { KbSection } from '../../knowledge/v2/kb-v2-store'
-import type { AgentView, KnowledgeView, SettingsView, ToolView } from '../navigation'
 import type { GuideAnchorId } from './anchors'
 
 export type GuideModuleId =

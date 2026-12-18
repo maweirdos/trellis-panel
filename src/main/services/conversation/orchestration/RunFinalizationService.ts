@@ -1,4 +1,4 @@
-import type { ConversationFailureClass } from '../../../../shared/conversation/failure-taxonomy'
+import type { ConversationFailureClass } from '@shared/conversation/failure-taxonomy'
 import type { ThreadRelations } from './ThreadRelations'
 import type { UsageLimitRecoveryWorker } from './UsageLimitRecoveryWorker'
 

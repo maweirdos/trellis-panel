@@ -2,11 +2,11 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { WorkflowScope } from '../../../shared/workflow'
-import type { WorkflowRecoverySource } from '../../../shared/workflow-recovery'
-import type { WorkflowControlService } from '../workflow-control'
-import { resolveAuthorizedDocumentPath } from '../documents/paths'
-import { taskRefFor } from '../task-identity'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { taskRefFor } from '@main/services/task-identity'
+import type { WorkflowControlService } from '@main/services/workflow-control'
+import type { WorkflowScope } from '@shared/workflow'
+import type { WorkflowRecoverySource } from '@shared/workflow-recovery'
 
 export async function inspectRecoverySource(root: string, scope: WorkflowScope, control: WorkflowControlService): Promise<WorkflowRecoverySource> {
   const result: WorkflowRecoverySource = { state: 'unknown', alias: null, candidates: [], reason: null }

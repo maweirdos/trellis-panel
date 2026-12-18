@@ -1,18 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync, opendirSync } from 'node:fs'
 import { basename } from 'node:path'
-import { z } from 'zod'
 import { setImmediate as yieldIO } from 'node:timers/promises'
-import { teamOpaqueIdSchema, teamRelativePathSchema } from '../../../../shared/team-platform'
-import { isReviewedImportTemplate } from '../../../../shared/trellis-reviewed-sources'
+import { z } from 'zod'
+import { taskRefFor } from '@main/services/task-identity'
+import { assertComponents, assertRoot, captureRoot, checkedPath, readSource } from '@main/services/trellis-import/lib/files'
+import { ProjectImportError, type ImportDiscoveryOptions, type NativeImportIdentity } from '@main/services/trellis-import/types'
+import { nativeProviderSettings, requiredProviderSources } from '@main/services/workflow-cutover/provider-hooks'
 import {
   IMPORT_LIMITS, assertImportShareableText, canonicalImportJson, importCaptureSchema, importManifestSchema, importOwnerEvidenceSchema, importPreviewSchema, importSelectionSchema, importTaskSummary,
   type ImportAsset, type ImportCapture, type ImportManifest, type ImportPreview, type ImportSelection, type ImportTaskSource
-} from '../../../../shared/team-import'
-import { taskRefFor } from '../../task-identity'
-import { nativeProviderSettings, requiredProviderSources } from '../../workflow-cutover/provider-hooks'
-import { assertComponents, assertRoot, captureRoot, checkedPath, readSource } from '../lib/files'
-import { ProjectImportError, type ImportDiscoveryOptions, type NativeImportIdentity } from '../types'
+} from '@shared/team-import'
+import { teamOpaqueIdSchema, teamRelativePathSchema } from '@shared/team-platform'
+import { isReviewedImportTemplate } from '@shared/trellis-reviewed-sources'
 
 const hash = (value: Buffer | string): string => createHash('sha256').update(value).digest('hex')
 export const isInventoryMetadata = (path: string): boolean => path === '.trellis/.version' || path === '.trellis/.template-hashes.json'

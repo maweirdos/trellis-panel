@@ -1,10 +1,10 @@
+import { assessApprovalRisk, type ApprovalRiskLevel } from '@/conversation-workbench/approval-risk'
 import type { ApplicationInstanceSummary } from '@shared/app-runtime'
 import {
   isActiveTaskExecutionStatus,
   type TaskExecutionApproval,
   type TaskExecutionSession,
 } from '@shared/task-execution-session'
-import { assessApprovalRisk, type ApprovalRiskLevel } from '../conversation-workbench/approval-risk'
 import { executorDisplayName } from '@workspace/collaboration/execution/helpers'
 
 export type ActivityKind = 'approval' | 'failed' | 'running' | 'queued' | 'review'

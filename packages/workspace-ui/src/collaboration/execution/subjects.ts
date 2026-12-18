@@ -1,5 +1,4 @@
-import type { CruxSnapshot, CruxTask } from '@shared/crux'
-import { effectiveTaskDescription } from '@shared/crux'
+import { type CruxSnapshot, type CruxTask, effectiveTaskDescription } from '@shared/crux'
 import type {
   ExternalWorkItem,
   ExternalWorkItemDetail,

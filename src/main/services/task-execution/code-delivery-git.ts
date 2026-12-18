@@ -1,9 +1,9 @@
-import type { CodeDeliveryMember, CodeDeliveryRecord } from '../../../shared/task-code-delivery'
-import type { GitWorkspaceSnapshot } from '../../../shared/git-workspace'
-import { gitWorkspace } from '../git-workspace'
-import { runGit } from '../git-workspace/lib/git'
-import { remoteAddress } from '../git-workspace/lib/remote'
-import { hash, pathKey } from '../private-conversations/files'
+import { gitWorkspace } from '@main/services/git-workspace'
+import { runGit } from '@main/services/git-workspace/lib/git'
+import { remoteAddress } from '@main/services/git-workspace/lib/remote'
+import { hash, pathKey } from '@main/services/private-conversations/files'
+import type { GitWorkspaceSnapshot } from '@shared/git-workspace'
+import type { CodeDeliveryMember, CodeDeliveryRecord } from '@shared/task-code-delivery'
 import { changedFiles, mergedTree, snapshot, type AdoptionSnapshot } from './adoption-snapshot'
 
 export interface DeliveryCopy {

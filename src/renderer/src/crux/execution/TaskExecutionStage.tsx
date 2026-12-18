@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import './task-execution.css'
 import {
   CheckCircle2,
   ChevronDown,
@@ -13,24 +13,24 @@ import {
   Square,
   X,
 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { hasIpc } from '@/api'
+import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
+import { useCrux } from '@/crux/store'
+import { CommitHistoryModal } from '@/my/git/CommitHistoryModal'
+import type { GitRepoChoice } from '@/my/git/types'
+import { Button, DisclosureGrid, DropdownItem, EmptyState, Tooltip } from '@/my/ui'
 import type { CruxTask } from '@shared/crux'
 import { isExternalPanelTask, PANEL_READONLY_UNAVAILABLE, PANEL_TEAM_UNAVAILABLE, TASK_EXECUTION_INTENT_META, type TaskExecutionMessage } from '@shared/task-execution-session'
-import { hasIpc } from '../../api'
-import { CommitHistoryModal } from '../../my/git/CommitHistoryModal'
-import type { GitRepoChoice } from '../../my/git/types'
-import { Button, DisclosureGrid, DropdownItem, EmptyState, Tooltip } from '../../my/ui'
-import { useAgentChatBridge } from '../agent-chat-bridge'
-import { useCrux } from '../store'
-import { EmbeddedChat, type EmbeddedCruxChatConfig } from '../../../../../packages/workspace-ui/src/workspace-host'
+import { executorDisplayName, isSessionActive, statusToneLabel } from '@workspace/collaboration/execution/helpers'
+import { EmbeddedChat, type EmbeddedCruxChatConfig } from '@workspace/workspace-host'
 import { DeliveryVerificationCard } from './DeliveryVerificationCard'
+import { TaskCollaborationActions } from './TaskCollaboration'
 import { TaskDevelopmentActions } from './TaskDevelopmentActions'
 import { TaskWorktreeResources, WorktreeRepair } from './TaskWorktreeResources'
-import { TaskCollaborationActions } from './TaskCollaboration'
-import { executorDisplayName, isSessionActive, statusToneLabel } from '@workspace/collaboration/execution/helpers'
 import { localizeEffortLabel, rerunPanelSession } from './launch-helpers'
 import { openExecutionSessionConversation } from './navigation'
 import { useTaskExecutions } from './useTaskExecutions'
-import './task-execution.css'
 
 export interface TaskExecutionStageProps {
   sessionId: string

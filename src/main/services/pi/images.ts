@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, closeSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { ACP_IMAGE_MAX_BASE64, ACP_IMAGE_MAX_BYTES, acpImageBytes, detectAcpImageMime, type AcpImageMimeType } from '../../../shared/acp-images'
+import { ACP_IMAGE_MAX_BASE64, ACP_IMAGE_MAX_BYTES, acpImageBytes, detectAcpImageMime, type AcpImageMimeType } from '@shared/acp-images'
 
 export interface PiImageReference { id: string; name: string; mimeType: AcpImageMimeType }
 

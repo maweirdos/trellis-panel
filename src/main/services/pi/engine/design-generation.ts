@@ -13,8 +13,8 @@ import {
   DESIGN_PLACEHOLDER_DOCUMENT_ID, DESIGN_PLACEHOLDER_BASE_REVISION,
   designGenerationInputSchema, designGenerationSourcePathSchema, designGenerationManifestSchema, designGenerationOutputSchema,
   type DesignGenerationManifestPage
-} from '../../../../shared/design-generation'
-import { assertDesignHtmlSelfContained } from '../../../../shared/design-html-policy'
+} from '@shared/design-generation'
+import { assertDesignHtmlSelfContained } from '@shared/design-html-policy'
 
 type Directory = { path: string; stat: Stats }
 

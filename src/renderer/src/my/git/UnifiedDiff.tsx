@@ -1,6 +1,6 @@
-import { useMemo, useState, type JSX } from 'react'
 import { MessageSquarePlus, Trash2 } from 'lucide-react'
-import { Button } from '../ui'
+import { useMemo, useState, type JSX } from 'react'
+import { Button } from '@/my/ui'
 import { computeInlineLineDiffs, InlineDiffText } from './inline-diff'
 import { patchRows } from './patch'
 

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
-import type { DeliveryReceipt, ExternalLink, NotificationPreview } from '../../../../../shared/integrations'
-import { api, hasIpc } from '../../../api'
-import { Button } from '../../ui'
-import { Select } from '../../../components/Select'
+import { api, hasIpc } from '@/api'
+import { Select } from '@/components/Select'
+import { Button } from '@/my/ui'
+import type { DeliveryReceipt, ExternalLink, NotificationPreview } from '@shared/integrations'
 import { boundRequest, PullRequestBrowser } from './RepositoryBrowser'
-import { useIntegrationAction, useIntegrationOwner, useIntegrationSnapshot } from './hooks'
 import { integrationBridgeState } from './bridge'
+import { useIntegrationAction, useIntegrationOwner, useIntegrationSnapshot } from './hooks'
 
 /** One reusable surface for task preview/workspace and the integration directory. */
 export function WorkItemIntegrations({ taskDir, connectionId }: { taskDir: string; connectionId?: string }): JSX.Element | null {

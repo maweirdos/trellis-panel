@@ -1,5 +1,5 @@
-import type { AiApiFormat, AiConfig, ModelProvider } from './types'
 import type { ConversationDriverOption } from './conversation/driverCatalog'
+import type { AiApiFormat, AiConfig, ModelProvider } from './types'
 
 export { isCollaborationApi, isCollaborationFile, validCollaborationFiles } from './collaboration-file-scope'
 

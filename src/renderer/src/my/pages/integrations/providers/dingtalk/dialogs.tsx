@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { confirmDialog } from '@/components/Dialogs'
+import { IntegrationResourceState, type IntegrationResource } from '@/my/pages/integrations/IntegrationSections'
+import { useIntegrationAction, useIntegrationOwner, useIntegrationRead } from '@/my/pages/integrations/hooks'
+import { Button } from '@/my/ui'
+import { useInteractionSignal } from '@/utils/interaction-scope'
 import type { DingApp, DingAssistant, DingDelivery, DingInbox, DingOutput, DingPreview, DingTalkApi } from '@shared/dingtalk-integration'
-import { Button } from '../../../../ui'
-import { confirmDialog } from '../../../../../components/Dialogs'
-import { useInteractionSignal } from '../../../../../utils/interaction-scope'
-import { IntegrationResourceState, type IntegrationResource } from '../../IntegrationSections'
-import { useIntegrationAction, useIntegrationOwner, useIntegrationRead } from '../../hooks'
 import { DingTalkDetails, DingTalkDialog, DingTalkRow } from './presentation'
 
 type Snapshot = DingOutput<'snapshot'>

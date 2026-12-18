@@ -1,4 +1,11 @@
 import { create } from 'zustand'
+import { stageKnowledgeReferenceHandoff } from '@/acp/knowledge-reference-handoff'
+import { api } from '@/api'
+import { stashComposerPrompt } from '@/conversation-workbench/promptStashStore'
+import { useKnowledgeDiscussion } from '@/knowledge/discussion-panel'
+import { useKnowledgeRequest } from '@/knowledge/request-intake'
+import { projectRootKey } from '@/my/navigation'
+import { useApp } from '@/store'
 import type {
   KbDocumentFormat,
   KbDocumentStatus,
@@ -6,13 +13,6 @@ import type {
   KbScope,
   KbSourceKind
 } from '@shared/kb-v2'
-import { api } from '../../api'
-import { useApp } from '../../store'
-import { projectRootKey } from '../../my/navigation'
-import { useKnowledgeDiscussion } from '../discussion-panel'
-import { useKnowledgeRequest } from '../request-intake'
-import { stageKnowledgeReferenceHandoff } from '../../acp/knowledge-reference-handoff'
-import { stashComposerPrompt } from '../../conversation-workbench/promptStashStore'
 
 export type KbSection = 'kb' | 'hit-test' | 'team-docs' | 'personal'
 export type KbViewMode = 'grid' | 'list' | 'split'

@@ -1,4 +1,4 @@
-import type { AcpRuntimeEvent, AcpRuntimeTurn, AcpRuntimeTurnResult, AcpPermissionDecision, AcpRuntimeHandle } from '../acp/v2'
+import type { AcpRuntimeEvent, AcpRuntimeTurn, AcpRuntimeTurnResult, AcpPermissionDecision, AcpRuntimeHandle } from '@main/services/acp/v2'
 
 export type { AcpRuntimeEvent, AcpRuntimeTurn, AcpRuntimeTurnResult, AcpPermissionDecision, AcpRuntimeHandle }
 

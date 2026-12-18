@@ -1,11 +1,11 @@
-import { useEffect, useId, useLayoutEffect, useRef, type JSX, type KeyboardEvent } from 'react'
 import { ChevronDown, ChevronUp, RefreshCw, Square, Terminal, X } from 'lucide-react'
-import { hasIpc } from '../api'
-import { Tooltip } from '../my/ui'
+import { useEffect, useId, useLayoutEffect, useRef, type JSX, type KeyboardEvent } from 'react'
+import { hasIpc } from '@/api'
+import { Tooltip } from '@/my/ui'
+import { usePointerResize } from '@/utils/use-pointer-resize'
 import { ApplicationOutput, ProcessStatus, ReadinessStatus } from './ApplicationList'
 import { ApplicationRunFacts } from './ApplicationRunFacts'
 import { applicationsGeneration, closeApplicationOutput, runApplication, selectApplication, setApplicationDockHeight, showApplicationOutput, useApplications } from './useApplications'
-import { usePointerResize } from '../utils/use-pointer-resize'
 
 /** The dock owns presentation only; no cleanup or tab-close path stops a process. */
 export function ApplicationDock(): JSX.Element | null {

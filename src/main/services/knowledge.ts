@@ -1,7 +1,7 @@
-import { profileRoot } from '../platform/storage-paths'
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync, mkdirSync, realpathSync, opendirSync, openSync, readSync, closeSync } from 'fs'
-import { join, basename, extname, relative, sep, resolve, dirname, isAbsolute } from 'path'
-import type { KbDoc, KbHit, KbLibrary, KbQaEntry, KbSearchResult, KbBrowseInput, KbBrowseSuccess, KbSearchScope } from '../../shared/types'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync, mkdirSync, realpathSync, opendirSync, openSync, readSync, closeSync } from 'node:fs'
+import { join, basename, extname, relative, sep, resolve, dirname, isAbsolute } from 'node:path'
+import { profileRoot } from '@main/platform/storage-paths'
+import type { KbDoc, KbHit, KbLibrary, KbQaEntry, KbSearchResult, KbBrowseInput, KbBrowseSuccess, KbSearchScope } from '@shared/types'
 
 /**
  * 知识库（五库合一）：

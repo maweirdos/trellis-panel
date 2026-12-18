@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { parentPort } from 'node:worker_threads'
 import { z } from 'zod'
-import { CreationError } from '../../../shared/creations-domain'
+import { CreationError } from '@shared/creations-domain'
 import { WhiteboardV2LocalStore } from './whiteboard-v2-store'
 import { WHITEBOARD_WORKER_MAX_MESSAGE_BYTES, isWhiteboardWrite, whiteboardWorkerRequestSchema, type WhiteboardWorkerActor, type WhiteboardWorkerOperation } from './whiteboard-v2-worker-protocol'
 

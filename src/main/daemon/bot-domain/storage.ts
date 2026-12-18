@@ -2,6 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs'
 import { join, sep } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { DaemonError } from '@main/platform/errors'
+import { ThreadContinuation } from '@main/services/conversation/orchestration/ThreadContinuation'
+import { compressTextIfSmaller, decompressTextIfNeeded } from '@main/services/storage/zstd-codec'
+import { pathKey } from '@main/services/task-conversations/lib/paths'
 import {
   botAdoptedThreadViewSchema,
   botAuditReceiptSchema,
@@ -25,11 +29,7 @@ import {
   type BotProfile,
   type BotSchedule,
   type BotThreadRoute,
-} from '../../../shared/bot-domain'
-import { ThreadContinuation } from '../../services/conversation/orchestration/ThreadContinuation'
-import { pathKey } from '../../services/task-conversations/lib/paths'
-import { DaemonError } from '../../platform/errors'
-import { compressTextIfSmaller, decompressTextIfNeeded } from '../../services/storage/zstd-codec'
+} from '@shared/bot-domain'
 
 export const BOT_MAX_AUDIT_RECEIPTS = 4000
 export const BOT_HARD_MAX_AUTONOMOUS_TURNS = 5

@@ -1,11 +1,11 @@
-import type { JSX } from 'react'
 import { clsx } from 'clsx'
 import { Plus, RefreshCw, Stamp } from 'lucide-react'
+import type { JSX } from 'react'
+import type { TeamMaterialVersion } from '@team-web/contracts'
+import { kindName, visibilityName } from '@team-web/ui'
 import { Button, EmptyState } from '@workspace/controls/ui'
-import type { TeamMaterialVersion } from '../contracts'
-import { kindName, visibilityName } from '../ui'
-import { formatBytes, formatCompactTime } from './kb-helpers'
 import type { KbViewMode } from './KbDocumentList'
+import { formatBytes, formatCompactTime } from './kb-helpers'
 
 export interface KbMaterialsListProps {
   items: TeamMaterialVersion[]

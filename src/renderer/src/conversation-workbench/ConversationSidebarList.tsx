@@ -1,6 +1,9 @@
-import { useLayoutEffect, useMemo, useState, type JSX } from 'react'
 import { ArchiveRestore, ChevronDown, ChevronRight, CircleDot, FolderOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, ShieldAlert, Sparkles, Trash2 } from 'lucide-react'
-import type { CruxAgentAvatarId } from '../../../shared/crux'
+import { useLayoutEffect, useMemo, useState, type JSX } from 'react'
+import { ArchiveArrowDown, ConversationListPreview, ConversationListRow, useConversationListPreview } from '@/acp/ConversationListRow'
+import { AgentAvatar } from '@/crux/AgentAvatar'
+import { projectRootKey } from '@/my/navigation'
+import { Dropdown, DropdownItem, Tooltip } from '@/my/ui'
 import {
   displayConversationThreadTitle,
   isSystemConversationTag,
@@ -9,12 +12,8 @@ import {
   type ConversationAggregatedThread,
   type ConversationKnownAgent,
   type ConversationThreadAgentBinding,
-} from '../../../shared/conversation/agent-binding'
-import type { OrchestrationV2AppThread } from '../../../shared/conversation/contracts'
-import { ArchiveArrowDown, ConversationListPreview, ConversationListRow, useConversationListPreview } from '../acp/ConversationListRow'
-import { AgentAvatar } from '../crux/AgentAvatar'
-import { projectRootKey } from '../my/navigation'
-import { Dropdown, DropdownItem, Tooltip } from '../my/ui'
+} from '@shared/conversation/agent-binding'
+import type { CruxAgentAvatarId } from '@shared/crux'
 import type { ConversationSidebarGroupMode, ConversationSidebarScopeFilter } from './conversation-navigation-store'
 
 const DEFAULT_GROUP_VISIBLE_LIMIT = 8

@@ -1,6 +1,6 @@
 import { parentPort } from 'node:worker_threads'
 import { diffLines } from 'diff'
-import type { DocumentDiffHunk, DocumentDiffLine, DocumentDiffStats } from '../../../shared/documents'
+import type { DocumentDiffHunk, DocumentDiffLine, DocumentDiffStats } from '@shared/documents'
 
 /**
  * jsdiff worker（S0 G2，design §6.2）：行级 diff 在独立线程计算，

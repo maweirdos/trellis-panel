@@ -3,18 +3,28 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { McpServer as McpServerInstance } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { StreamableHTTPServerTransport as StreamableHTTPServerTransportInstance } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
 import { z } from 'zod'
-import { withDesktopTeamService } from '../team-desktop'
-import { EditorWorkflowSessionError, EditorWorkflowSessions } from './editor-workflow-session'
-import { editorWorkflowProviderSchema, editorWorkflowSessionBindSchema, editorWorkflowSessionKeySchema, editorWorkflowSessionProofSchema, editorWorkflowHookContextSchema, editorWorkflowUnavailableSchema, EDITOR_WORKFLOW_ERROR_CODES, type EditorWorkflowSessionProof } from '../../../shared/editor-workflow-session'
+import { withDesktopTeamService } from '@main/services/team-desktop'
+import { cruxTransitionTaskInputSchema } from '@shared/crux-schema'
+import type { EditorProvider } from '@shared/editor-bridge'
+import { editorWorkflowProviderSchema, editorWorkflowSessionBindSchema, editorWorkflowSessionKeySchema, editorWorkflowSessionProofSchema, editorWorkflowHookContextSchema, editorWorkflowUnavailableSchema, EDITOR_WORKFLOW_ERROR_CODES, type EditorWorkflowSessionProof } from '@shared/editor-workflow-session'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { executionArtifactKindSchema, executionCodeSourceSchema, executionSourceObservationSchema, executionOutputRefSchema, executionVersionRefSchema } from '@shared/team-execution-artifacts'
+import { executionInputCommandSchema, executionInputSelectionIdSchema } from '@shared/team-execution-input'
+import {
+  sameTeamTaskRef,
+  teamExecutionBundleRefSchema,
+  teamExecutionCommandSchema,
+  teamExecutionWorkflowRefSchema,
+  teamExecutionExecutorSchema,
+  teamExecutionSourceRefSchema,
+  teamExecutionNativeStateSchema,
+  teamExecutionFinalizationSchema,
+  type TeamExecutionCommand,
+  type TeamTaskRef,
+} from '@shared/team-task-execution'
+import { teamTaskProgressStateSchema } from '@shared/team-task-progress'
 import { editorInputPlan } from './editor-input-plan'
-import { teamTaskProgressStateSchema } from '../../../shared/team-task-progress'
-import { cruxTransitionTaskInputSchema } from '../../../shared/crux-schema'
-import { sameTeamTaskRef, teamExecutionBundleRefSchema, teamExecutionCommandSchema, teamExecutionWorkflowRefSchema, teamExecutionExecutorSchema, teamExecutionSourceRefSchema, teamExecutionNativeStateSchema, teamExecutionFinalizationSchema, type TeamExecutionCommand } from '../../../shared/team-task-execution'
-import { taskInputCanonical } from '../../../shared/team-canonical'
-import { executionInputCommandSchema, executionInputSelectionIdSchema } from '../../../shared/team-execution-input'
-import { executionArtifactKindSchema, executionCodeSourceSchema, executionSourceObservationSchema, executionOutputRefSchema, executionVersionRefSchema } from '../../../shared/team-execution-artifacts'
-import type { TeamTaskRef } from '../../../shared/team-task-execution'
-import type { EditorProvider } from '../../../shared/editor-bridge'
+import { EditorWorkflowSessionError, EditorWorkflowSessions } from './editor-workflow-session'
 
 type Profile = { provider: EditorProvider; installationId: string }
 type SessionKey = { id: string; provider?: EditorProvider }

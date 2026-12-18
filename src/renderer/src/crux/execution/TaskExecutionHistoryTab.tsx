@@ -1,26 +1,26 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import './task-execution.css'
 import { GitBranch, History, Play, Trash2 } from 'lucide-react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '@/conversation-workbench/SessionDeleteConfirmModal'
+import { useConversationNavigation } from '@/conversation-workbench/conversation-navigation-store'
+import { useCrux } from '@/crux/store'
+import { Button, EmptyState, Modal, Tooltip, formatDate } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import {
   TASK_EXECUTION_INTENT_META,
   type TaskExecutionSession,
 } from '@shared/task-execution-session'
-import { Button, EmptyState, Modal, Tooltip, formatDate } from '../../my/ui'
-import { api } from '../../api'
-import { useConversationNavigation } from '../../conversation-workbench/conversation-navigation-store'
-import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '../../conversation-workbench/SessionDeleteConfirmModal'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
-import { taskExecutionApi } from './api'
 import { executorDisplayName, isSessionActive, statusToneLabel } from '@workspace/collaboration/execution/helpers'
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
-import { TaskExecutionStage } from './TaskExecutionStage'
-import { TaskWorktreeResources } from './TaskWorktreeResources'
 import { TaskCollaborationActions } from './TaskCollaboration'
+import { TaskExecutionStage } from './TaskExecutionStage'
 import { TaskLaunchPopover } from './TaskLaunchPopover'
+import { TaskWorktreeResources } from './TaskWorktreeResources'
+import { taskExecutionApi } from './api'
 import { matchesPanelTask, resolveLaunchSubject } from './launch-helpers'
-import { useCrux } from '../store'
 import { useTaskExecutions } from './useTaskExecutions'
-import './task-execution.css'
 
 export interface TaskExecutionHistoryTabProps {
   subject?: TaskLaunchSubject

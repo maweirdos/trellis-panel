@@ -1,7 +1,7 @@
+import { projectRootKey } from '@/my/navigation'
+import { registerBoundedMap } from '@/utils/memory-hygiene'
 import { BoundedMap } from '@shared/collections/bounded-map'
-import { projectRootKey } from '../my/navigation'
-import { registerBoundedMap } from '../utils/memory-hygiene'
-import type { AcpSourceReference } from '../../../shared/types'
+import type { AcpSourceReference } from '@shared/types'
 
 export type DraftIntent = 'plain' | 'feedback' | 'planning' | 'implementation'
 export interface SessionView { draft: string; scrollTop: number; follow: boolean; updatedAt: number; sourceReferences?: AcpSourceReference[]; intent?: DraftIntent; draftBackup?: string; backupReferences?: AcpSourceReference[]; backupIntent?: DraftIntent }

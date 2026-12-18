@@ -1,10 +1,8 @@
 /** 规划工作台：Jira/需求 → KB → AI 计划 → 任务落库 */
-import { join } from 'path'
-import { readFileSync, writeFileSync } from 'fs'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
-import { aiPlanTask, aiSplitEpic } from '../services/plan'
-import { getSettings } from '../services/store'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { aiPlanTask, aiSplitEpic } from '@main/services/plan'
+import { getSettings } from '@main/services/store'
 import {
   getProjectRoot,
   getSnapshot,
@@ -12,7 +10,9 @@ import {
   sendSnapshot,
   createTaskRecord,
   slugifyTitle
-} from '../state'
+} from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 export function registerPlanningIpc(): void {

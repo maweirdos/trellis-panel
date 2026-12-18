@@ -1,17 +1,17 @@
-import { useRef, useState, type JSX } from 'react'
 import { Archive, GitBranch, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
-import type { CruxSnapshot, CruxStatusCategory, CruxTaskType } from '@shared/crux'
-import { api } from '../../api'
-import { confirmDialog } from '../../components/Dialogs'
-import { Button, Checkbox, EmptyState, Modal, SearchInput, Tabs, Tooltip } from '../../my/ui'
+import { useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
 import {
   useCollaborationPlatform,
   workflowKey,
   type TaskTypeWorkflowConfig,
   type WorkflowMode
-} from '../collaboration-platform-store'
-import { statusDisplayName, useCrux } from '../store'
-import { Field, inputClass, LabelChip, PageHeader, Select, StatusBadge } from '../ui'
+} from '@/crux/collaboration-platform-store'
+import { statusDisplayName, useCrux } from '@/crux/store'
+import { Field, inputClass, LabelChip, PageHeader, Select, StatusBadge } from '@/crux/ui'
+import { Button, Checkbox, EmptyState, Modal, SearchInput, Tabs, Tooltip } from '@/my/ui'
+import type { CruxSnapshot, CruxStatusCategory, CruxTaskType } from '@shared/crux'
 
 export type ConfigurationKind = 'types' | 'statuses' | 'labels'
 

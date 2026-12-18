@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { teamIdSchema, teamMaterialVersionSchema, teamPageSchema } from './team-platform'
 import {
   teamContentConfigSchema, teamContentConfigureSchema, teamContentGenerateSchema, teamContentJobReplySchema,
   teamContentJobSchema, teamContentReadinessSchema, type TeamContentJob
@@ -9,6 +8,7 @@ import {
   teamContentGenerateInputSchema, teamContentJobInputSchema, teamContentProbeInputSchema,
   teamContentReceiptInputSchema, teamContentReferencesInputSchema, teamContentReferencesSchema, teamContentScopeSchema
 } from './team-content-api'
+import { teamIdSchema, teamMaterialVersionSchema, teamPageSchema } from './team-platform'
 
 export const teamContentPinSchema = z.object({ workspaceKey: z.string().min(1).max(2048), instanceId: teamIdSchema, epoch: teamIdSchema,
   teamId: teamIdSchema, projectId: teamIdSchema.nullable(), actorId: teamIdSchema, deviceId: teamIdSchema.nullable() }).strict()

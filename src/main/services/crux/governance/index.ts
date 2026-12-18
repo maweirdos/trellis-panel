@@ -1,5 +1,5 @@
-import { withDesktopTeamService } from '../../team-desktop'
-import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../connection-service'
+import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '@main/services/crux/connection-service'
+import { withDesktopTeamService } from '@main/services/team-desktop'
 import { CruxGovernanceService } from './service'
 
 export { CruxGovernanceService } from './service'

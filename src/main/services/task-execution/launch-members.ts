@@ -1,3 +1,6 @@
+import { gitWorkspace } from '@main/services/git-workspace'
+import { directoryIdentity, pathKey } from '@main/services/private-conversations/files'
+import type { TaskExecutionLaunchRequest, TaskExecutionRepoInspection } from '@shared/task-execution-session'
 import {
   additionalTargetProblem,
   conflictsWithRelease,
@@ -7,10 +10,7 @@ import {
   selectedFixVersion,
   targetNames,
   type LaunchMember,
-} from '../../../shared/task-launch-branches'
-import type { TaskExecutionLaunchRequest, TaskExecutionRepoInspection } from '../../../shared/task-execution-session'
-import { directoryIdentity, pathKey } from '../private-conversations/files'
-import { gitWorkspace } from '../git-workspace'
+} from '@shared/task-launch-branches'
 import { clearRepoInspectionCache, inspectRepository } from './worktree-manager'
 
 export function checkLaunchMembers(

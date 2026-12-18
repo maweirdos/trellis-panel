@@ -1,5 +1,5 @@
+import { api, hasIpc } from '@/api'
 import type { DesignWorkspaceApi } from '@shared/design-workspace'
-import { api, hasIpc } from '../api'
 
 export function designClient(): DesignWorkspaceApi | null {
   return hasIpc ? api.designWorkspace ?? null : null

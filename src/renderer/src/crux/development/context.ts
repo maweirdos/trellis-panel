@@ -1,8 +1,8 @@
+import { canReadTaskSpace, taskSourceKey } from '@/crux/pages/task-detail/use-task-source'
+import { useCrux } from '@/crux/store'
+import { projectRootKey } from '@/my/navigation'
+import { useApp } from '@/store'
 import type { CruxDevelopmentTarget, CruxWorkLocal } from '@shared/crux-work'
-import { useApp } from '../../store'
-import { projectRootKey } from '../../my/navigation'
-import { canReadTaskSpace, taskSourceKey } from '../pages/task-detail/use-task-source'
-import { useCrux } from '../store'
 import type { DevelopmentPanelPosition, DevelopmentPosition, ScrollPosition, WorkReturnContext } from './types'
 
 const positions = new Map<string, DevelopmentPosition>()

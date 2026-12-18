@@ -1,6 +1,6 @@
 import { statSync } from 'node:fs'
 import { extname, join } from 'node:path'
-import type { FileEntry } from '../../shared/types'
+import type { FileEntry } from '@shared/types'
 
 export function isDir(p: string): boolean {
   try {

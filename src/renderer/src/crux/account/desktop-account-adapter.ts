@@ -1,8 +1,8 @@
+import { api, hasIpc } from '@/api'
 import type { DesktopTeamConnection, DesktopTeamConnectionContext } from '@shared/team-desktop'
 import type { DesktopTeamAccount, DesktopTeamAuthOptions } from '@shared/team-desktop-account'
 import type { TeamInvitation } from '@shared/team-invitations'
 import type { TeamPage, TeamProject, TeamTeam } from '@shared/team-platform'
-import { api, hasIpc } from '../../api'
 import { retainCommandId, releaseCommandId } from '@workspace/collaboration/account/command-identity'
 import type {
   AccountAuthMode,

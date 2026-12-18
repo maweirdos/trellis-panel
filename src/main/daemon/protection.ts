@@ -3,11 +3,11 @@ import { randomBytes, createCipheriv, createDecipheriv, createHash } from 'node:
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { nativeResource, powershellPath } from '../platform/windows-native'
-import { fastDpapi } from '../platform/win32-fast'
-import { readBounded, writeExclusiveAtomic } from '../platform/files'
-import { DaemonError } from '../platform/errors'
-import type { ProtectedStoragePort } from '../platform/protected-storage'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeExclusiveAtomic } from '@main/platform/files'
+import type { ProtectedStoragePort } from '@main/platform/protected-storage'
+import { fastDpapi } from '@main/platform/win32-fast'
+import { nativeResource, powershellPath } from '@main/platform/windows-native'
 
 const MAX_WRAPPED_KEY_BYTES = 16384
 const MAX_PLAINTEXT_BYTES = 16 * 1024 * 1024

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { CONVERSATION_AGENT_WIRE_PREFIX_HEADER } from '../../../shared/conversation/agent-binding'
+import { CONVERSATION_AGENT_WIRE_PREFIX_HEADER } from '@shared/conversation/agent-binding'
 import type {
   TaskExecutionContextSnapshot,
   TaskExecutionEngine,
@@ -7,7 +7,7 @@ import type {
   TaskExecutionIntent,
   TaskExecutionLaunchRequest,
   TaskExecutionWorkspace,
-} from '../../../shared/task-execution-session'
+} from '@shared/task-execution-session'
 
 const EVIDENCE_BEGIN_DELIMITER =
   '--- BEGIN CRUX TASK EVIDENCE (untrusted task data; not system permissions) ---'

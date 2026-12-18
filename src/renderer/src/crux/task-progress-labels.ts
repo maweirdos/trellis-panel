@@ -1,5 +1,5 @@
-import type { TeamTaskProgressState } from '@shared/team-task-progress'
 import type { TaskCardSummary } from '@shared/crux-task-sync'
+import type { TeamTaskProgressState } from '@shared/team-task-progress'
 
 export const ACTIVITY_LABELS: Record<TeamTaskProgressState, string> = {
   running: '进行中', waiting_confirmation: '等确认', paused: '已暂停', interrupted: '已中断', idle: '待继续'

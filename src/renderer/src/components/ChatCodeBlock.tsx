@@ -1,11 +1,11 @@
-import { memo, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { WrapText } from 'lucide-react'
-import type * as HighlightModule from '../conversation-workbench/highlightChatCode'
-import type { ChatCodeBlockProps } from './MarkdownView'
-import { CopyMorphIcon } from '../my/ui'
-import { useMy } from '../my/store'
+import { memo, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import type * as HighlightModule from '@/conversation-workbench/highlightChatCode'
+import { useMy } from '@/my/store'
+import { CopyMorphIcon } from '@/my/ui'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import { themeColorScheme } from '@shared/theme'
-import { useCopyFeedback } from '../utils/use-copy-feedback'
+import type { ChatCodeBlockProps } from './MarkdownView'
 
 let loadedHighlightModule: typeof HighlightModule | null = null
 
@@ -22,7 +22,7 @@ export const ChatCodeText = memo(function ChatCodeText({ code, language, streami
     }
     let current = true
     let clear: (() => void) | undefined
-    void import('../conversation-workbench/highlightChatCode')
+    void import('@/conversation-workbench/highlightChatCode')
       .then(async module => {
         if (!current) return
         loadedHighlightModule = module

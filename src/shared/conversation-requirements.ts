@@ -1,10 +1,18 @@
 import { z } from 'zod'
-import type { ProjectSnapshot } from './types'
-import type { ConversationResult } from './private-conversations'
+import {
+  requirementKnowledgeSelectionSchema,
+  requirementKnowledgeSourceRefSchema,
+  type RequirementKnowledgeConnection,
+  type RequirementKnowledgeConnectionChoice,
+  type RequirementKnowledgeCollection,
+  type RequirementKnowledgeSearchInput,
+  type RequirementKnowledgeSearchResult,
+  type RequirementKnowledgeSourceSnapshot as RequirementKnowledgeSnapshot,
+} from './conversation-requirement-knowledge'
 import type { IpcFail } from './ipc-errors'
-import { requirementKnowledgeSelectionSchema, requirementKnowledgeSourceRefSchema } from './conversation-requirement-knowledge'
+import type { ConversationResult } from './private-conversations'
 import { requirementDesignContextSchema, requirementDesignStandardSchema, requirementDesignSourceKey } from './requirement-design-context'
-import type { RequirementKnowledgeConnection, RequirementKnowledgeConnectionChoice, RequirementKnowledgeCollection, RequirementKnowledgeSearchInput, RequirementKnowledgeSearchResult, RequirementKnowledgeSourceSnapshot as RequirementKnowledgeSnapshot } from './conversation-requirement-knowledge'
+import type { ProjectSnapshot } from './types'
 export type { RequirementKnowledgeSelection, RequirementKnowledgeSourceSnapshot as RequirementKnowledgeSnapshot } from './conversation-requirement-knowledge'
 
 export const REQUIREMENT_BODY_BYTES = 256 * 1024

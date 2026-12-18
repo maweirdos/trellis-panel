@@ -1,6 +1,6 @@
-import type { ConversationRuntimeRequest, ConversationThreadCommand } from '../../../../shared/conversation/command-runtime'
-import { DaemonError } from '../../../platform/errors'
-import { commandPayloadDigest } from '../../../services/conversation/persistence/event-store'
+import { DaemonError } from '@main/platform/errors'
+import { commandPayloadDigest } from '@main/services/conversation/persistence/event-store'
+import type { ConversationRuntimeRequest, ConversationThreadCommand } from '@shared/conversation/command-runtime'
 
 export function collaborationQuestion(request: ConversationRuntimeRequest): { id: string; text: string } | undefined {
   const { requestId, generation, payload } = request

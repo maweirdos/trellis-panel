@@ -7,8 +7,6 @@
  * 统一经 lazy-ipc 清理注册表转发：若对应服务在本次会话从未加载过则直接 no-op，
  * 避免为了退出清理反向将重型业务模块静态捆绑进首屏主包。
  */
-import { getSettings } from './services/store'
-import { writeAccessEndpoint } from './services/access/endpoint'
 import {
   ensureLazyDomainLoaded,
   registerLazySyncCleanup,
@@ -16,6 +14,8 @@ import {
   runLazySyncCleanup,
   trackLazyCleanupLoad
 } from './ipc/lazy-ipc'
+import { writeAccessEndpoint } from './services/access/endpoint'
+import { getSettings } from './services/store'
 
 export { registerIpc } from './ipc'
 export { getSettings } from './services/store'

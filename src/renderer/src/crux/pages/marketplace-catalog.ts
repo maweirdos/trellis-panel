@@ -1,11 +1,11 @@
-import type { CruxAgent, CruxSkill, CruxWorkingDirectoryMode } from '@shared/crux'
-import type { AppBrandId } from '../AppBrandIcon'
+import type { AppBrandId } from '@/crux/AppBrandIcon'
 import type {
   AgentExtendedMeta,
   AgentMarketTemplate,
   IsolationMode,
   SkillMarketPreset
-} from '../collaboration-platform-store'
+} from '@/crux/collaboration-platform-store'
+import type { CruxAgent, CruxSkill, CruxWorkingDirectoryMode } from '@shared/crux'
 import type { IdentityTone } from '@workspace/collaboration/identity-tone'
 
 export type MarketTab = 'all' | 'templates' | 'skills' | 'connectors'

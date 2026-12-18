@@ -1,10 +1,10 @@
 import { existsSync, lstatSync } from 'node:fs'
 import { join } from 'node:path'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded } from '@main/platform/files'
+import { sameOwner } from '@main/platform/windows-native'
 import type { DaemonContext } from './context'
-import { DaemonError } from '../platform/errors'
-import { readBounded } from '../platform/files'
 import { daemonLeaseSchema, type DaemonLease } from './lease-schema'
-import { sameOwner } from '../platform/windows-native'
 
 export function readLease(context: DaemonContext): DaemonLease | null {
   const directory = join(context.directory, 'owner')

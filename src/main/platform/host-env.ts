@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
-import { fastOpenExternalUrl } from './win32-fast'
 import { appDataDirectory, profilePaths, resolveProfileRoot } from './storage-paths'
+import { fastOpenExternalUrl } from './win32-fast'
 
 export interface HostEnvProvider {
   readonly runAsNode: boolean

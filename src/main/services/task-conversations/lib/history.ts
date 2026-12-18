@@ -1,11 +1,11 @@
 import { open } from 'node:fs/promises'
 import { isAbsolute, resolve } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
-import type { NativeHistoryFile, NativeRuntimeAlias, NativeTaskEvidence } from '../types'
-import type { TaskConversationSource } from '../../../../shared/task-conversations'
-import { ownedPath, pathKey } from './paths'
+import type { NativeHistoryFile, NativeRuntimeAlias, NativeTaskEvidence } from '@main/services/task-conversations/types'
+import type { TaskConversationSource } from '@shared/task-conversations'
 import { HistoryParser } from './history-parser'
 import { JsonLineStream, ZcodeJsonStream } from './history-stream'
+import { ownedPath, pathKey } from './paths'
 
 // Each list advances a bounded slice and yields between 64 KiB reads. No full-history rescan.
 export const HISTORY_LIMITS = { files: 128, fileBytes: 512 * 1024 * 1024, passBytes: 8 * 1024 * 1024,

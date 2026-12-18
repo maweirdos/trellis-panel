@@ -1,8 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { z } from 'zod'
-import { jiraOAuthRelayCreateSchema, type JiraOAuthRelay, type JiraOAuthRelayCreate } from '../../../../src/shared/jira-auth'
-import { TeamServiceError } from '../errors'
-import type { StoreActor, StorePrincipal } from '../store-types'
+import { jiraOAuthRelayCreateSchema, type JiraOAuthRelay, type JiraOAuthRelayCreate } from '@shared/jira-auth'
+import { TeamServiceError } from '@team-service/errors'
+import type { StoreActor, StorePrincipal } from '@team-service/store-types'
 
 export const JIRA_OAUTH_CALLBACK_PATH = '/auth/jira/callback'
 const ATTEMPT_TTL_MS = 5 * 60_000

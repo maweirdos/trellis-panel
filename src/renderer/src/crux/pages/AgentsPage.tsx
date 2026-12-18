@@ -1,11 +1,11 @@
 import { useState, type JSX } from 'react'
+import { api } from '@/api'
+import { AgentAvatarPicker } from '@/crux/AgentAvatar'
+import { RUNTIME_KIND_OPTIONS, WORKDIR_MODE_OPTIONS } from '@/crux/local-execution-slot'
+import { useCrux } from '@/crux/store'
+import { Field, inputClass, Select, textareaClass } from '@/crux/ui'
+import { Button, Modal } from '@/my/ui'
 import type { CruxAgent, CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
-import { api } from '../../api'
-import { Button, Modal } from '../../my/ui'
-import { AgentAvatarPicker } from '../AgentAvatar'
-import { RUNTIME_KIND_OPTIONS, WORKDIR_MODE_OPTIONS } from '../local-execution-slot'
-import { useCrux } from '../store'
-import { Field, inputClass, Select, textareaClass } from '../ui'
 import { AgentHubView } from './AgentHubView'
 
 /** 空间内 Agents 页面：复用主从双栏 + 右侧 7 大配置卡抽屉。 */

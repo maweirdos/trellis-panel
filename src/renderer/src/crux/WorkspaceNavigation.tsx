@@ -1,45 +1,44 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { useShallow } from 'zustand/react/shallow'
 import {
   AlertCircle, ArrowUpRight, ChevronRight, GitBranch, GitMerge, Loader2, MoreHorizontal, Plus, ShieldAlert, ShoppingBag, SlidersHorizontal, Sparkles, Star, Trash2, X, XCircle
 } from 'lucide-react'
-import { resolveSpaceModules } from '@shared/crux-space-presets'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { formatRelativeTime } from '@/acp/conversation-selection'
+import { api, hasIpc } from '@/api'
+import { ActivityGlyph, ActivityHoverPeek, type ActivityPeekPayload, ElapsedClock } from '@/applications/ActivityPrimitives'
+import { buildActivitySections, type ActivityKind } from '@/applications/activity-model'
+import { useAssistantAttentionCount } from '@/bot-assistant/usePersonalAssistant'
+import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '@/conversation-workbench/SessionDeleteConfirmModal'
+import { useConversationNavigation } from '@/conversation-workbench/conversation-navigation-store'
+import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
+import { DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
+import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '@/utils/intent-prewarm'
 import {
   displayConversationThreadTitle,
   resolveConversationThreadAgent,
   resolveConversationThreadOrigin,
   type ConversationAggregatedThread,
   type ConversationKnownAgent,
-} from '../../../shared/conversation/agent-binding'
+} from '@shared/conversation/agent-binding'
 import type { CruxAgentAvatarId, CruxSnapshot } from '@shared/crux'
-import type { TaskExecutionSession } from '@shared/task-execution-session'
-import { api, hasIpc } from '../api'
-import { formatRelativeTime } from '../acp/conversation-selection'
-import { useConversationNavigation } from '../conversation-workbench/conversation-navigation-store'
-import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '../conversation-workbench/SessionDeleteConfirmModal'
-import { DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip } from '../my/ui'
-import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
-import { useApp } from '../store'
-import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '../utils/intent-prewarm'
-import { AgentAvatar } from './AgentAvatar'
-import { useAgentChatBridge, type FocusedConversationTarget } from './agent-chat-bridge'
-import { useAssistantAttentionCount } from '../bot-assistant/usePersonalAssistant'
-import { useCollaborationPlatform } from './collaboration-platform-store'
-import { CustomizeSidebarModal } from './CustomizeSidebarModal'
-import { FlowIcon } from '@workspace/collaboration/icons'
-import { SpaceSetupWizard } from './account/SpaceSetupWizard'
-import { isSidebarItemVisible, resolveGlobalNavOrder, useSidebarPrefs, type GlobalNavKey } from '@workspace/collaboration/sidebar-preferences'
-import { isTriagePending, useCrux, type CruxModule } from './store'
-import { isActiveTaskExecutionStatus } from '@shared/task-execution-session'
-import { buildActivitySections, type ActivityKind } from '../applications/activity-model'
-import { ActivityGlyph, ActivityHoverPeek, type ActivityPeekPayload, ElapsedClock } from '../applications/ActivityPrimitives'
-import type { SpaceInboxSummary } from '@workspace/collaboration/inbox-model'
-import { openFocusedConversationInHome } from './execution/navigation'
-import { taskExecutionApi } from './execution/api'
-import { useTaskExecutions } from './execution/useTaskExecutions'
-import { useWorkspaceSessions } from './useWorkspaceSessions'
-import { warmSpaceGitForSpace } from './git/space-git-repos'
+import { resolveSpaceModules } from '@shared/crux-space-presets'
+import { type TaskExecutionSession, isActiveTaskExecutionStatus } from '@shared/task-execution-session'
 import { executorDisplayName, toAvatarId } from '@workspace/collaboration/execution/helpers'
+import { FlowIcon } from '@workspace/collaboration/icons'
+import type { SpaceInboxSummary } from '@workspace/collaboration/inbox-model'
+import { isSidebarItemVisible, resolveGlobalNavOrder, useSidebarPrefs, type GlobalNavKey } from '@workspace/collaboration/sidebar-preferences'
+import { AgentAvatar } from './AgentAvatar'
+import { CustomizeSidebarModal } from './CustomizeSidebarModal'
+import { SpaceSetupWizard } from './account/SpaceSetupWizard'
+import { useAgentChatBridge, type FocusedConversationTarget } from './agent-chat-bridge'
+import { useCollaborationPlatform } from './collaboration-platform-store'
+import { taskExecutionApi } from './execution/api'
+import { openFocusedConversationInHome } from './execution/navigation'
+import { useTaskExecutions } from './execution/useTaskExecutions'
+import { warmSpaceGitForSpace } from './git/space-git-repos'
+import { isTriagePending, useCrux, type CruxModule } from './store'
+import { useWorkspaceSessions } from './useWorkspaceSessions'
 
 interface NavConversationEntry {
   readonly threadId: string
@@ -225,12 +224,11 @@ export function WorkspaceNavigation({
   unreadBySpace?: Record<string, SpaceInboxSummary>
   onOpenAutomations?: () => void
 }): JSX.Element | null {
-  const { snapshot, module, currentSpaceId, openTaskId, workspaceContext, setModule, setCurrentSpace, beginCreateTask, openTask } = useCrux(
+  const { snapshot, module, currentSpaceId, workspaceContext, setModule, setCurrentSpace, beginCreateTask, openTask } = useCrux(
     useShallow((s) => ({
       snapshot: s.snapshot,
       module: s.module,
       currentSpaceId: s.currentSpaceId,
-      openTaskId: s.openTaskId,
       workspaceContext: s.workspaceContext,
       setModule: s.setModule,
       setCurrentSpace: s.setCurrentSpace,

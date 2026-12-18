@@ -1,6 +1,6 @@
-import type { NativeHistoryFile, NativeRuntimeAlias, NativeTaskEvidence } from '../types'
-import { pathKey, timestamp } from './paths'
+import type { NativeHistoryFile, NativeRuntimeAlias, NativeTaskEvidence } from '@main/services/task-conversations/types'
 import { commandEvidence, failedOutput, nestedShellInputs, outputParts, successfulOutputs, taskCommands, type TaskCommand } from './history-command'
+import { pathKey, timestamp } from './paths'
 
 export function object(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null

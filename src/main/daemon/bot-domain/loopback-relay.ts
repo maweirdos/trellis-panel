@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import type { BotRelayStatus } from '../../../shared/bot-domain'
+import type { BotRelayStatus } from '@shared/bot-domain'
 
 const MAX_BODY_BYTES = 64 * 1024
 const MAX_RESPONSE_BYTES = 128 * 1024

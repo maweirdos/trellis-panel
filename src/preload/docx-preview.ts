@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import { ipcEvent, ipcInvoke } from '../shared/contracts/window-channels'
-import { isDocxPreviewErrorCode, type DocxPreviewErrorCode } from '../shared/docx-preview'
+import { ipcEvent, ipcInvoke } from '@shared/contracts/window-channels'
+import { isDocxPreviewErrorCode, type DocxPreviewErrorCode } from '@shared/docx-preview'
 
 type Input = { id: string; bytes: Uint8Array }
 type Output = { id: string; ok: true; html: string } | { id: string; ok: false; code: DocxPreviewErrorCode }

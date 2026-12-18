@@ -1,11 +1,10 @@
 /** Clean-room managed execution boundaries; parsing never grants project access. */
 import { z } from 'zod'
-import { workflowIdSchema, workflowTimestampSchema, workflowDigestSchema, materialVersionSchema } from '../../../shared/workflow'
-import type { AcpSessionRecord, AcpSessionMeta, AcpStateEvent, TimelineEvent, AcpPromptOptions } from '../../../shared/types'
-import type { IpcFail } from '../../../shared/ipc-errors'
-import type { AcpHistoryPersistence } from '../../../shared/acp-history'
-import type { AcpHistoryEventPage } from '../../../shared/acp-history'
-import type { PreparedMaterials } from '../acp/materials'
+import type { PreparedMaterials } from '@main/services/acp/materials'
+import type { AcpHistoryPersistence, AcpHistoryEventPage } from '@shared/acp-history'
+import type { IpcFail } from '@shared/ipc-errors'
+import type { AcpSessionRecord, AcpSessionMeta, AcpStateEvent, TimelineEvent, AcpPromptOptions } from '@shared/types'
+import { workflowIdSchema, workflowTimestampSchema, workflowDigestSchema, materialVersionSchema } from '@shared/workflow'
 
 /** Project reading is valid before a local crux task or managed run exists. */
 export const materialOwnerSchema = z.object({
@@ -42,11 +41,11 @@ export type WorkflowAcpTurnIdentity = { sessionId: string; turnId: string; conne
 export type WorkflowPreparedPrompt = {
   materials: PreparedMaterials
   /** Fixed shared stage context; supplied only by an authenticated backend owner. */
-  executionContext?: import('../agent-rules').PreparedExecutionAgentRules
+  executionContext?: import('@main/services/agent-rules').PreparedExecutionAgentRules
   /** Atomic current-node input; mutually exclusive with the legacy context. */
-  platformInput?: import('../platform-reference-delivery').PlatformPreparedInput
+  platformInput?: import('@main/services/platform-reference-delivery').PlatformPreparedInput
   /** Synchronous durable barrier immediately before the native send boundary. */
-  onPlatformDelivery?: (receipt: import('../../../shared/team-execution-input').PlatformReferenceDeliveryReceipt, dispatchedPromptDigest?: string) => void
+  onPlatformDelivery?: (receipt: import('@shared/team-execution-input').PlatformReferenceDeliveryReceipt, dispatchedPromptDigest?: string) => void
   assertActive: () => void
   onAdmitted?: (identity: WorkflowAcpTurnIdentity) => void
   onPromptWritten?: (identity: WorkflowAcpTurnIdentity) => void

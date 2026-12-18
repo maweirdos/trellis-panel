@@ -1,17 +1,17 @@
 import { createHash } from 'node:crypto'
-import type { CruxSnapshot } from '../../../src/shared/crux'
-import { taskInputCanonical } from '../../../src/shared/team-canonical'
-import type { TeamDevice } from '../../../src/shared/team-platform'
-import { teamTaskIdentity, type TeamTaskRef } from '../../../src/shared/team-task-execution'
+import type { CruxSnapshot } from '@shared/crux'
+import { taskInputCanonical } from '@shared/team-canonical'
+import type { TeamDevice } from '@shared/team-platform'
 import {
   teamRemoteRuntimeBindingSchema, teamRemoteRuntimeInputSchema, teamRemoteRuntimeOperationSchema,
   teamRemoteRuntimeTargetSchema, teamRemoteRuntimeViewSchema, type TeamRemoteRuntimeInput,
   type TeamRemoteRuntimeOperation, type TeamRemoteRuntimeRequest, type TeamRemoteRuntimeTarget, type TeamRemoteRuntimeView,
-} from '../../../src/shared/team-remote-runtime'
+} from '@shared/team-remote-runtime'
+import { teamTaskIdentity, type TeamTaskRef } from '@shared/team-task-execution'
 import type { CruxWorkspaceHost } from './crux-workspace'
 import { TeamServiceError } from './errors'
-import { createStoredDecoder } from './stored-decoder'
 import type { StorePrincipal } from './store-types'
+import { createStoredDecoder } from './stored-decoder'
 import { taskProgressFence } from './task-progress'
 
 type Host = Pick<CruxWorkspaceHost, 'transaction' | 'identity' | 'mutation' | 'get' | 'all' | 'run'> & {

@@ -1,6 +1,6 @@
-import { useId, type JSX } from 'react'
 import { HelpCircle } from 'lucide-react'
-import { Dropdown, Tooltip } from '../ui'
+import { useId, type JSX } from 'react'
+import { Dropdown, Tooltip } from '@/my/ui'
 
 /** Visual legend matching all seven commit-graph node semantics. */
 export function GraphLegendPopover(): JSX.Element {

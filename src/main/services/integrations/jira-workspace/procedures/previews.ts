@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import type { WorkspaceGrant } from '../../../../../shared/daemon'
-import type { IntegrationSource } from '../../../../../shared/integration-work'
-import { JIRA_LIMITS, jiraIssueSchema, type JiraIssueRecord, type JiraMapping, type JiraPreview, type JiraRequest } from '../../../../../shared/jira-integration'
-import { JiraWorkspaceRepository, digest } from '../repository'
-import { JiraWorkspaceError, type JiraWorkspaceAuthority } from '../types'
-import { JiraRemote } from '../lib/remote'
-import { inboundFields } from '../lib/mapping'
+import { inboundFields } from '@main/services/integrations/jira-workspace/lib/mapping'
+import { JiraRemote } from '@main/services/integrations/jira-workspace/lib/remote'
+import { JiraWorkspaceRepository, digest } from '@main/services/integrations/jira-workspace/repository'
+import { JiraWorkspaceError, type JiraWorkspaceAuthority } from '@main/services/integrations/jira-workspace/types'
+import type { WorkspaceGrant } from '@shared/daemon'
+import type { IntegrationSource } from '@shared/integration-work'
+import { JIRA_LIMITS, jiraIssueSchema, type JiraIssueRecord, type JiraMapping, type JiraPreview, type JiraRequest } from '@shared/jira-integration'
 
 export class JiraPreviews {
   constructor(private readonly repository: JiraWorkspaceRepository, private readonly authority: JiraWorkspaceAuthority) {}

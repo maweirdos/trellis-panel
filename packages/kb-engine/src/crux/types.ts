@@ -4,8 +4,8 @@
  */
 
 import type { DatabaseSync } from "node:sqlite";
-import type { MetadataFilter } from "../upstream/metadata-filter";
-import type { RemoteFetchImpl } from "../upstream/remote-http";
+import type { MetadataFilter } from "@kb-engine/upstream/metadata-filter";
+import type { RemoteFetchImpl } from "@kb-engine/upstream/remote-http";
 
 export type KbScope = "personal" | "team" | "project";
 export type KbVisibility = "personal" | "project" | "team";

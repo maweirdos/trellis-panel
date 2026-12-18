@@ -1,6 +1,6 @@
-import { canonicalWorkflowJson, type CompiledWorkflow } from '../../../shared/workflow'
-import type { WorkflowRevisionImpact } from '../../../shared/workflow-revisions'
-import type { WorkflowApplicationSnapshot } from '../../../shared/workflow-application'
+import { canonicalWorkflowJson, type CompiledWorkflow } from '@shared/workflow'
+import type { WorkflowApplicationSnapshot } from '@shared/workflow-application'
+import type { WorkflowRevisionImpact } from '@shared/workflow-revisions'
 import type { ApplicationNodePolicy } from './types'
 
 /** Compare source semantics, not version-derived graph IDs or layout positions. */

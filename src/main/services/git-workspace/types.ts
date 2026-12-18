@@ -1,5 +1,5 @@
-import { IpcErrorCode, ipcFail } from '../../../shared/ipc-errors'
-import type { GitWorkspaceFailure, GitWorkspaceMutationResult, GitWorkspaceReview, GitWorkspaceSnapshot } from '../../../shared/git-workspace'
+import type { GitWorkspaceFailure, GitWorkspaceMutationResult, GitWorkspaceReview, GitWorkspaceSnapshot } from '@shared/git-workspace'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
 
 export type GitWorkspaceOperationOptions = {
   review?: (preview: GitWorkspaceReview) => Promise<boolean>

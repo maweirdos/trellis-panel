@@ -1,5 +1,5 @@
 import { useMemo, useState, type JSX } from 'react'
-import type { UsageActivitySummary, UsageHeatmapDay } from '../../../../../shared/model-usage'
+import type { UsageActivitySummary, UsageHeatmapDay } from '@shared/model-usage'
 import {
   formatCompactTokens,
   formatPercent,

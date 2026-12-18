@@ -1,35 +1,51 @@
-import { cutoverCommandSchema } from '../../../shared/team-cutover'
-import { existsSync, mkdirSync, realpathSync, unlinkSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, realpathSync, unlinkSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
-import { readBounded, writeAtomic } from '../../platform/files'
-import { protectSecret, revealSecret } from '../integrations/credentials'
-import { TeamHttp, isReceivedTeamRateLimit, type TeamFetch, type TeamTaskReader } from '../team-platform/http'
-import { DesktopTeamError, type ConnectionRecord } from '../team-platform/types'
-import { teamCommandIdSchema, teamSessionSchema } from '../../../shared/team-platform'
-import { taskInputReadSchema, taskInputBundleDigestText } from '../../../shared/team-task-inputs'
-import { createHash } from 'node:crypto'
-import { canonicalWorkflowJson } from '../../../shared/workflow'
-import { cruxRemoteCommandSchema, cruxRemoteCommandReplySchema, cruxRemoteSnapshotSchema, type CruxRemoteCommand } from '../../../shared/crux-remote'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { protectSecret, revealSecret } from '@main/services/integrations/credentials'
+import { proxiedFetch } from '@main/services/proxy'
+import { TeamHttp, isReceivedTeamRateLimit, type TeamFetch, type TeamTaskReader } from '@main/services/team-platform/http'
+import { TaskMaterialsTransport, taskMaterialTransportPinSchema } from '@main/services/team-platform/task-materials-transport'
+import { DesktopTeamError, type ConnectionRecord } from '@main/services/team-platform/types'
+import { cruxRemoteCommandSchema, cruxRemoteCommandReplySchema, cruxRemoteSnapshotSchema } from '@shared/crux-remote'
+import { taskProgressPinSchema, type TaskProgressPin } from '@shared/crux-task-progress-native'
+import { taskReadScope } from '@shared/crux-task-sync'
 import {
   feishuMemberBase, feishuMemberClaimReplySchema, feishuMemberCommandReplySchema, feishuMemberReadySchema, feishuMemberReceiptReplySchema,
   feishuMemberSnapshotReplySchema, type FeishuMemberClaim, type FeishuMemberCommand, type FeishuMemberReceipt,
   type FeishuMemberSnapshot
-} from '../../../shared/feishu-member'
+} from '@shared/feishu-member'
+import {
+  jiraBusinessRouteCommandSchema,
+  jiraBusinessRouteSchema,
+  jiraBusinessDispatchSchema,
+  jiraBusinessDispatchReadSchema,
+  jiraBusinessDispatchReceiptSchema,
+  type JiraBusinessRoute,
+  type JiraBusinessDispatch,
+  jiraBusinessEffectSchema,
+  jiraBusinessEventCommandSchema,
+  jiraBusinessMappingCommandSchema,
+  jiraBusinessMappingQuerySchema,
+  jiraBusinessTaskMappingSchema,
+  type JiraBusinessEffect,
+  type JiraBusinessTaskMapping,
+  jiraBusinessIntakeCommandSchema,
+  jiraBusinessIntakeReplySchema,
+} from '@shared/jira-business-hooks'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { teamTaskCodeResourceDtoSchema } from '@shared/team-code-resources'
+import type { TeamContentRequest } from '@shared/team-content-transport'
+import { cutoverCommandSchema } from '@shared/team-cutover'
+import { teamCommandIdSchema, teamSessionSchema } from '@shared/team-platform'
+import { teamTaskDevelopmentContextSchema } from '@shared/team-task-development'
+import { teamTaskRefSchema, teamTaskIdentity, teamExecutionCommandSchema, teamExecutionViewSchema, type TeamTaskRef, type TeamExecutionCommand } from '@shared/team-task-execution'
+import { taskInputReadSchema, taskInputBundleDigestText } from '@shared/team-task-inputs'
+import type { TeamTaskMaterialCommand } from '@shared/team-task-materials'
+import { teamTaskProgressDtoSchema, teamTaskProgressCommandSchema, teamTaskProgressCommandReplySchema, type TeamTaskProgressCommand } from '@shared/team-task-progress'
+import { canonicalWorkflowJson } from '@shared/workflow'
 import { remoteScopeKey } from './remote-persistence'
-import { taskReadScope } from '../../../shared/crux-task-sync'
-import { taskProgressPinSchema, type TaskProgressPin } from '../../../shared/crux-task-progress-native'
-import { teamTaskProgressDtoSchema, teamTaskProgressCommandSchema, teamTaskProgressCommandReplySchema, type TeamTaskProgressCommand } from '../../../shared/team-task-progress'
-import { proxiedFetch } from '../proxy'
-import { teamTaskCodeResourceDtoSchema } from '../../../shared/team-code-resources'
-import { TaskMaterialsTransport, taskMaterialTransportPinSchema } from '../team-platform/task-materials-transport'
-import type { TeamTaskMaterialCommand } from '../../../shared/team-task-materials'
-import { teamTaskRefSchema, teamTaskIdentity, teamExecutionCommandSchema, teamExecutionViewSchema, type TeamTaskRef, type TeamExecutionCommand } from '../../../shared/team-task-execution'
-import { taskInputCanonical } from '../../../shared/team-canonical'
-import type { TeamContentRequest } from '../../../shared/team-content-transport'
-import { teamTaskDevelopmentContextSchema } from '../../../shared/team-task-development'
-import { jiraBusinessRouteCommandSchema, jiraBusinessRouteSchema, jiraBusinessDispatchSchema, jiraBusinessDispatchReadSchema, jiraBusinessDispatchReceiptSchema, type JiraBusinessRoute, type JiraBusinessDispatch, jiraBusinessEffectSchema, jiraBusinessEventCommandSchema, jiraBusinessMappingCommandSchema, jiraBusinessMappingQuerySchema, jiraBusinessTaskMappingSchema, type JiraBusinessEffect, type JiraBusinessTaskMapping } from '../../../shared/jira-business-hooks'
-import { jiraBusinessIntakeCommandSchema, jiraBusinessIntakeReplySchema } from '../../../shared/jira-business-hooks'
 
 const credentialSchema = taskProgressPinSchema.pick({ connectionId: true, origin: true, pairingId: true, ownerId: true, deviceId: true, projectId: true }).extend({ version: z.literal(1), purpose: z.enum(['task-progress', 'business-hook']), token: z.string().min(1).max(16384) }).strict()
 const businessCredentialSchema = credentialSchema.extend({ instanceId: z.string().uuid(), epoch: z.string().uuid() }).strict()

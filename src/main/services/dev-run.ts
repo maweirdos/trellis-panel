@@ -1,11 +1,11 @@
 /** Legacy npm entry points delegate to the common, project-owned application runtime. */
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import type { ApplicationFailure, ApplicationSummary } from '../../shared/app-runtime'
-import type { DevRunInfo } from '../../shared/types'
-import { IpcErrorCode, ipcFail, type IpcFail } from '../../shared/ipc-errors'
+import type { ApplicationFailure, ApplicationSummary } from '@shared/app-runtime'
+import { IpcErrorCode, ipcFail, type IpcFail } from '@shared/ipc-errors'
+import type { DevRunInfo } from '@shared/types'
 import { appRuntime, type AppOperationOptions } from './app-runtime'
-export type { DevRunInfo as DevRun } from '../../shared/types'
+export type { DevRunInfo as DevRun } from '@shared/types'
 
 export interface DevScriptInfo {
   name: string

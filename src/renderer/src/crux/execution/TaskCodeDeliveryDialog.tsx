@@ -1,23 +1,23 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import './TaskCodeDelivery.css'
 import {
   ArrowRight, Check, CircleAlert, CircleCheck, ClipboardCheck, Cloud, ExternalLink, FolderGit2,
   GitBranch, GitCommitHorizontal, GitFork, GitMerge, Link2, Loader2, Play, RefreshCw, Upload, X,
 } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { TaskMemberApplications } from '@/applications/TaskMemberApplications'
+import { Select } from '@/components/Select'
+import { Button, Checkbox, DisclosureGrid, LazyStage, Modal, Segmented, SummaryDisclosure } from '@/my/ui'
+import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
 import type {
   CodeDeliveryAction, CodeDeliveryChoice, CodeDeliveryMember, CodeDeliveryPreview, CodeDeliveryRequest,
 } from '@shared/task-code-delivery'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { currentPush, unresolvedReleases, type TaskReleaseRecord } from '@shared/task-release'
-import { api } from '../../api'
-import { TaskMemberApplications } from '../../applications/TaskMemberApplications'
-import { Select } from '../../components/Select'
-import { Button, Checkbox, DisclosureGrid, LazyStage, Modal, Segmented, SummaryDisclosure } from '../../my/ui'
-import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '../../utils/interaction-scope'
-import { taskExecutionApi } from './api'
 import { TaskCodeDeliveryReview } from './TaskCodeDeliveryReview'
 import { TaskEditorActions } from './TaskEditorActions'
 import { TaskRelease } from './TaskRelease'
-import './TaskCodeDelivery.css'
+import { taskExecutionApi } from './api'
 
 const modes = [
   { value: 'local', label: '仅本地' },

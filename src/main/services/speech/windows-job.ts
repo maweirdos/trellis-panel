@@ -1,11 +1,11 @@
-import { profileData, profileRoot } from '../../platform/storage-paths'
-import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { lstat, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
-import type { SpeechAcceleration, SpeechGpuDevice } from '../../../shared/speech'
-import { protectDirectory } from '../../platform/windows-native'
-import { createAcpJobOwner, type AcpJobOwner } from '../workcopy-use/acp-jobs'
+import { app } from 'electron'
+import { profileData, profileRoot } from '@main/platform/storage-paths'
+import { protectDirectory } from '@main/platform/windows-native'
+import { createAcpJobOwner, type AcpJobOwner } from '@main/services/workcopy-use/acp-jobs'
+import type { SpeechAcceleration, SpeechGpuDevice } from '@shared/speech'
 
 const REPLY_PREFIX = '__CRUX_SPEECH__:'
 

@@ -1,6 +1,6 @@
 import { useEffect, useState, type JSX } from 'react'
-import type { CustomModelPricingEntry, CustomModelPricingInput } from '../../../../../shared/model-usage'
-import { Button, Modal } from '../../../my/ui'
+import { Button, Modal } from '@/my/ui'
+import type { CustomModelPricingEntry, CustomModelPricingInput } from '@shared/model-usage'
 
 export interface UsageModelPriceModalProps {
   readonly open: boolean

@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { taskInputCanonical } from '@shared/team-canonical'
 import { executionInputCommandSchema, executionInputCommandReplySchema, executionInputReceiptSchema, executionInputViewSchema, executionInputResourceViewSchema, executionInputSelectionIdSchema,
-  type ExecutionInputCommand, type ExecutionInputReceipt, type ExecutionInputSource } from '../../../shared/team-execution-input'
-import { teamTaskIdentity, type TeamTaskRef } from '../../../shared/team-task-execution'
-import { taskInputCanonical } from '../../../shared/team-canonical'
+  type ExecutionInputCommand, type ExecutionInputReceipt, type ExecutionInputSource } from '@shared/team-execution-input'
+import { teamTaskIdentity, type TeamTaskRef } from '@shared/team-task-execution'
 import { DesktopTeamError } from './types'
 
 type Request = <S extends z.ZodType>(path: string, schema: S, body?: unknown) => Promise<z.output<S>>

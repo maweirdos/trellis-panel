@@ -1,9 +1,9 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail } from '../../shared/ipc-errors'
-import type { GitLabConfig } from '../../shared/types'
-import { gitlabTest, gitlabTaskStatus, gitlabCreateMr } from '../services/gitlab'
-import { getSettings } from '../services/store'
-import { findTask } from '../state'
+import { gitlabTest, gitlabTaskStatus, gitlabCreateMr } from '@main/services/gitlab'
+import { getSettings } from '@main/services/store'
+import { findTask } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
+import type { GitLabConfig } from '@shared/types'
 import { handle } from './registry'
 
 export function registerGitlabIpc(): void {

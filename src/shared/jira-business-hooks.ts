@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { teamCommandIdSchema, teamDigestSchema, teamIdSchema } from './team-platform'
 import { cruxSnapshotSchema, cruxTaskActionSchema, cruxTaskStageSchema } from './crux-schema'
 import { integrationSourceSchema, executionTargetSchema } from './integration-work'
+import { teamCommandIdSchema, teamDigestSchema, teamIdSchema } from './team-platform'
 import { teamTaskRefSchema } from './team-task-execution'
 
 const jiraInstanceId = z.string().trim().min(1).max(256)

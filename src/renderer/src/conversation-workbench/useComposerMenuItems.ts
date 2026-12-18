@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
-import type { ConversationDriverSkill, ConversationDriverSkillSource } from '../../../shared/conversation/driverCatalog'
-import type { ProjectWorkbenchFileEntry } from '../../../shared/conversation/project-workbench'
+import type { ConversationDriverSkill, ConversationDriverSkillSource } from '@shared/conversation/driverCatalog'
+import type { ProjectWorkbenchFileEntry } from '@shared/conversation/project-workbench'
 import { composerSearchScore, searchSlashCommandItems } from './composerSlashCommandSearch'
 import { formatProviderSkillDisplayName, isCurrencyAmountQuery } from './inlineSkills'
 import type { ComposerModel } from './useComposerSend'

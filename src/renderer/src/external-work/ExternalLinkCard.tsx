@@ -1,15 +1,15 @@
-import { useEffect, useState, type JSX } from 'react'
 import { ArrowUpRight, ExternalLink, FileText, GitCommitHorizontal, Globe, Lock } from 'lucide-react'
+import { useEffect, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
+import { Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
+import { ByteBoundedLruCache, registerHiddenCacheCleaner } from '@/utils/memory-hygiene'
 import {
   hasExternalWorkLinkResolver,
   type ExternalDocReference,
   type ExternalLinkPreview
 } from '@shared/external-work'
-import { api, hasIpc } from '../api'
-import { useApp } from '../store'
-import { IntegrationProductIcon } from '../my/pages/integrations/IntegrationProductIcon'
-import { Tooltip } from '../my/ui'
-import { ByteBoundedLruCache, registerHiddenCacheCleaner } from '../utils/memory-hygiene'
 
 const cardCache = new ByteBoundedLruCache<string, ExternalLinkPreview>({
   maxEntries: 64,

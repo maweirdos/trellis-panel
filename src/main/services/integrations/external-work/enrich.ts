@@ -6,7 +6,7 @@ import type {
   ExternalWorkComment,
   ExternalWorkSignal,
   ExternalWorkStructuredSection
-} from '../../../../shared/external-work'
+} from '@shared/external-work'
 
 const URL_REGEX = /https?:\/\/[^\s<>"'`)\]]+/gi
 

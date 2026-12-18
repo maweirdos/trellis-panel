@@ -1,11 +1,11 @@
 import { existsSync, lstatSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { gitWorkspacePathsSchema, type GitWorkspaceMutationResult } from '../../../../shared/git-workspace'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext } from '../types'
+import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext } from '@main/services/git-workspace/types'
+import { gitWorkspacePathsSchema, type GitWorkspaceMutationResult } from '@shared/git-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import { runGit } from './git'
 import { parse, checkScope, guardContext, indexTransaction } from './helpers'
 import { validatePath } from './state'
-import { runGit } from './git'
 
 export async function mutatePaths(context: GitWorkspaceProcedureContext, root: string, input: unknown, unstage: boolean, options: GitWorkspaceOperationOptions): Promise<GitWorkspaceMutationResult> {
   try {

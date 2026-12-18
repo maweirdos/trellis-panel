@@ -1,5 +1,3 @@
-import { useShallow } from 'zustand/react/shallow'
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode, type UIEvent } from 'react'
 import {
   AlertCircle, Archive, ArrowUpRight, AtSign, Bot, CheckCircle2, ChevronDown, ChevronRight, Copy, Cpu, FileText,
   FolderGit2, GitBranch, Globe, History, Loader2, Lock, Maximize2, MessageCircle,
@@ -7,40 +5,32 @@ import {
   RefreshCw, RotateCcw, Search, Share2, ShieldCheck, ShoppingBag, Sparkles, Square,
   Star, Trash2, Users2, Workflow, Wrench, X, Zap
 } from 'lucide-react'
-import type { CruxAgent, CruxAgentAvatarId, CruxAgentInput, CruxCrew, CruxWorkingDirectoryMode } from '@shared/crux'
-import {
-  displayConversationThreadTitle,
-  resolveConversationThreadAgent,
-  resolveConversationThreadOrigin,
-  type ConversationAggregatedThread,
-  type ConversationKnownAgent,
-} from '../../../../shared/conversation/agent-binding'
-import type { AcpAgentStatus, GatewayStatus, KbMcpStatus } from '../../../../shared/types'
-import { api, hasIpc } from '../../api'
-import { useConversationNavigation } from '../../conversation-workbench/conversation-navigation-store'
-import { openWorkOrigin } from '../../conversation-workbench/ConversationOriginChip'
-import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '../../conversation-workbench/SessionDeleteConfirmModal'
-import { formatRelativeTime } from '../../acp/conversation-selection'
-import { runtimeHealthLabel } from '../../acp/runtime-settings'
-import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../../acp/useRuntimeInventoryRefresh'
-import { ToolBrandIcon } from '../../components/ToolBrandIcon'
-import { Button, Checkbox, EmptyState, Switch, Tooltip } from '../../my/ui'
-import { GUIDE_ANCHORS, guideAnchorProps } from '../../my/guides/anchors'
-import { useApp } from '../../store'
-import { ActionMenu } from '../ActionMenu'
-import { AgentAvatar, AgentAvatarPicker, getAgentAvatarLabel } from '../AgentAvatar'
-import { useAgentChatBridge } from '../agent-chat-bridge'
-import { AppBrandIcon, inferAppBrandFromName, type AppBrandId } from '../AppBrandIcon'
-import { identityTone } from '@workspace/collaboration/identity-tone'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode, type UIEvent } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { formatRelativeTime } from '@/acp/conversation-selection'
+import { runtimeHealthLabel } from '@/acp/runtime-settings'
+import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '@/acp/useRuntimeInventoryRefresh'
+import { api, hasIpc } from '@/api'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { openWorkOrigin } from '@/conversation-workbench/ConversationOriginChip'
+import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '@/conversation-workbench/SessionDeleteConfirmModal'
+import { useConversationNavigation } from '@/conversation-workbench/conversation-navigation-store'
+import { ActionMenu } from '@/crux/ActionMenu'
+import { AgentAvatar, AgentAvatarPicker, getAgentAvatarLabel } from '@/crux/AgentAvatar'
+import { AppBrandIcon, inferAppBrandFromName, type AppBrandId } from '@/crux/AppBrandIcon'
+import { hasAgentRuntimeCatalog, RuntimePicker, useAgentRuntimeSelection } from '@/crux/RuntimePicker'
+import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
 import {
   useCollaborationPlatform,
   type AgentApprovalMode,
   type AgentCollabMode,
   type GitAuthorMode,
   type IsolationMode
-} from '../collaboration-platform-store'
-import { FlowIcon } from '@workspace/collaboration/icons'
-import { formatScheduleLabel, normalizeAutomationSchedule } from '@shared/crux-automation-schedule'
+} from '@/crux/collaboration-platform-store'
+import { taskExecutionApi } from '@/crux/execution/api'
+import { launchAssignedTask, rerunPanelSession } from '@/crux/execution/launch-helpers'
+import { openExecutionSessionConversation, openFocusedConversationInHome } from '@/crux/execution/navigation'
+import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import {
   isAgentLocalPath,
   matchDetectedRuntime,
@@ -48,9 +38,22 @@ import {
   resolveRuntimeDisplayName,
   useLocalExecutionSlot,
   WORKDIR_MODE_OPTIONS
-} from '../local-execution-slot'
-import { hasAgentRuntimeCatalog, RuntimePicker, useAgentRuntimeSelection } from '../RuntimePicker'
-import { statusOf, useCrux } from '../store'
+} from '@/crux/local-execution-slot'
+import { statusOf, useCrux } from '@/crux/store'
+import { inputClass, MemberChip, Select, StatusBadge, textareaClass } from '@/crux/ui'
+import { useWorkspaceSessions } from '@/crux/useWorkspaceSessions'
+import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
+import { Button, Checkbox, EmptyState, Switch, Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
+import {
+  displayConversationThreadTitle,
+  resolveConversationThreadAgent,
+  resolveConversationThreadOrigin,
+  type ConversationAggregatedThread,
+  type ConversationKnownAgent,
+} from '@shared/conversation/agent-binding'
+import type { CruxAgent, CruxAgentAvatarId, CruxAgentInput, CruxCrew, CruxWorkingDirectoryMode } from '@shared/crux'
+import { formatScheduleLabel, normalizeAutomationSchedule } from '@shared/crux-automation-schedule'
 import {
   AGENT_PRESENCE_META,
   computeAgentPresenceFromSessions,
@@ -58,15 +61,12 @@ import {
   TASK_EXECUTION_STATUS_META,
   type TaskExecutionSession
 } from '@shared/task-execution-session'
-import { openExecutionSessionConversation, openFocusedConversationInHome } from '../execution/navigation'
-import { taskExecutionApi } from '../execution/api'
-import { launchAssignedTask, rerunPanelSession } from '../execution/launch-helpers'
-import { useTaskExecutions } from '../execution/useTaskExecutions'
-import { useWorkspaceSessions } from '../useWorkspaceSessions'
-import { CollaborationPresetSettings } from './CollaborationPresetSettings'
+import type { AcpAgentStatus, GatewayStatus, KbMcpStatus } from '@shared/types'
 import { resolveAgentBoundRepo } from '@workspace/collaboration/execution/agent-config'
-import { inputClass, MemberChip, Select, StatusBadge, textareaClass } from '../ui'
+import { FlowIcon } from '@workspace/collaboration/icons'
+import { identityTone } from '@workspace/collaboration/identity-tone'
 import { AssignTaskModal, CreateAgentModal, CreateCrewModal } from './AgentModals'
+import { CollaborationPresetSettings } from './CollaborationPresetSettings'
 
 type FilterPill = 'all' | 'working' | 'agent' | 'crew' | 'mine'
 type DrawerTab = 'settings' | 'history' | 'tasks'

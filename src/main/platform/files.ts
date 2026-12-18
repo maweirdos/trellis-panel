@@ -1,6 +1,6 @@
+import { randomUUID } from 'node:crypto'
 import { closeSync, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { randomUUID } from 'node:crypto'
 import { DaemonError } from './errors.ts'
 
 export function fileVersion(file: string): string | undefined {

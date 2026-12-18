@@ -1,15 +1,15 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { worktreeResourceRequestSchema } from '../../shared/task-worktree-resources'
-import { taskAdoptionPreviewRequestSchema, taskAdoptionRequestSchema } from '../../shared/task-adoption'
-import { taskEditorRequestSchema } from '../../shared/task-editor'
-import { taskChangesRequestSchema } from '../../shared/task-changes'
-import { codeDeliveryExecuteSchema, codeDeliveryPreviewSchema } from '../../shared/task-code-delivery'
-import { taskReleaseRequestSchema } from '../../shared/task-release'
-import { taskVerificationRequestSchema } from '../../shared/task-verification'
-import { taskEditor } from '../services/task-execution/task-editor'
-import { inspectVerification, recordVerification } from '../services/task-execution/verification'
+import { personalLaunchGuard } from '@main/services/crux/personal/launch'
+import { getTaskExecutionOrchestrator } from '@main/services/task-execution/orchestrator'
+import { taskEditor } from '@main/services/task-execution/task-editor'
+import { inspectVerification, recordVerification } from '@main/services/task-execution/verification'
+import { captureAppWindowDocument } from '@main/services/window-navigation'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { taskAdoptionPreviewRequestSchema, taskAdoptionRequestSchema } from '@shared/task-adoption'
+import { taskChangesRequestSchema } from '@shared/task-changes'
+import { codeDeliveryExecuteSchema, codeDeliveryPreviewSchema } from '@shared/task-code-delivery'
+import { taskEditorRequestSchema } from '@shared/task-editor'
 import {
   type TaskExecutionResult,
   formatUserFacingExecutionError,
@@ -25,10 +25,10 @@ import {
   taskExecutionSessionIdSchema,
   taskExecutionSteerInputSchema,
   taskExecutionSyncOutputsInputSchema,
-} from '../../shared/task-execution-session'
-import { getTaskExecutionOrchestrator } from '../services/task-execution/orchestrator'
-import { personalLaunchGuard } from '../services/crux/personal/launch'
-import { captureAppWindowDocument } from '../services/window-navigation'
+} from '@shared/task-execution-session'
+import { taskReleaseRequestSchema } from '@shared/task-release'
+import { taskVerificationRequestSchema } from '@shared/task-verification'
+import { worktreeResourceRequestSchema } from '@shared/task-worktree-resources'
 import type { WindowDeps } from './deps'
 import { handle } from './registry'
 

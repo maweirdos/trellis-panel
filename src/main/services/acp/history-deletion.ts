@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, constants, existsSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, parse, relative, resolve } from 'node:path'
 import { z } from 'zod'
-import type { AcpSessionMeta } from '../../../shared/types'
+import type { AcpSessionMeta } from '@shared/types'
 
 const safeId = z.string().min(1).max(200).regex(/^[\w.-]+$/).refine(value => value !== '.' && value !== '..')
 const identitySchema = z.object({ sessionId: safeId, projectRoot: z.string().min(1), engine: z.enum(['pi', 'acp']).optional(), acpxRecordId: z.string().min(1).max(1000).optional(), nativeRecordId: z.string().uuid().optional(),

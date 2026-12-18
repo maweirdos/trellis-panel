@@ -1,6 +1,6 @@
 import { create } from 'zustand'
-import { useApp } from '../store'
-import { clearCreationTarget } from '../creations/navigation'
+import { clearCreationTarget } from '@/creations/navigation'
+import { useApp } from '@/store'
 
 interface DesignNavigation {
   documentId: string | null

@@ -1,18 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import './tray-menu.css'
 import {
   Activity, ArrowUpRight, ChevronRight, CircleAlert, CircleCheck, CircleDashed, CirclePlus, CircleStop,
   Clock3, Inbox, Layers, ListChecks, MessageSquarePlus, Monitor, Play, Power, RefreshCw, RotateCcw,
   Search, Server, Settings, ShieldCheck, SlidersHorizontal, SquareTerminal
 } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { BrandMark } from '@/my/BrandMark'
+import { BrandWordmark } from '@/my/BrandWordmark'
+import { ensureBrandCjkFontLoaded } from '@/my/appearance'
+import { Button, DropdownDivider, DropdownItem } from '@/my/ui'
 import { isDarkTheme, themeColorScheme } from '@shared/theme'
 import type { TrayAction, TrayMenuApi, TrayMenuState, TrayService, TrayWorkspace } from '@shared/tray-menu'
-import { ToolBrandIcon } from '../components/ToolBrandIcon'
-import { ensureBrandCjkFontLoaded } from '../my/appearance'
-import { BrandMark } from '../my/BrandMark'
-import { BrandWordmark } from '../my/BrandWordmark'
-import { Button, DropdownDivider, DropdownItem } from '../my/ui'
 import { bindInteractions, focusFirst, panelTitles, placeMenu, syncTriggers, type Panel } from './flyout'
-import './tray-menu.css'
 
 declare global {
   interface Window {

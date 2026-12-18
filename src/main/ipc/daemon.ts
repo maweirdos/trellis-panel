@@ -1,15 +1,15 @@
+import { daemonHealthCoordinator } from '@main/services/daemon-client/health-coordinator'
+import { daemonManager, daemonBuildFreshnessForCurrentOwner } from '@main/services/daemon-client/manager'
 import {
   daemonHealthAutoSwitchInputSchema,
   daemonHealthSwitchInputSchema,
   type DaemonFailure,
   type DaemonResult,
-} from '../../shared/daemon'
-import { daemonPreferencesSchema } from '../../shared/daemon/core'
-import { daemonPayloads } from '../../shared/daemon/protocol'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import { daemonHealthCoordinator } from '../services/daemon-client/health-coordinator'
-import { daemonManager, daemonBuildFreshnessForCurrentOwner } from '../services/daemon-client/manager'
+} from '@shared/daemon'
+import { daemonPreferencesSchema } from '@shared/daemon/core'
+import { daemonPayloads } from '@shared/daemon/protocol'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
 import type { WindowDeps } from './deps'
 import { handle } from './registry'
 

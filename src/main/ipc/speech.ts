@@ -1,13 +1,4 @@
 import { app, dialog, session, type BrowserWindow, type IpcMainInvokeEvent, type WebContents } from 'electron'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import {
-  SPEECH_MAX_BYTES,
-  SPEECH_MAX_SECONDS,
-  type SpeechApi,
-  type SpeechSettings,
-  type SpeechTranscribeRequestOptions,
-} from '../../shared/speech'
 import {
   cancelSpeechDownload,
   disposeSpeechRuntime,
@@ -26,8 +17,17 @@ import {
   transcribeSpeech,
   updateSpeechSettings,
   warmupSpeechGpuDevices,
-} from '../services/speech/runtime'
-import { captureAppWindowDocument } from '../services/window-navigation'
+} from '@main/services/speech/runtime'
+import { captureAppWindowDocument } from '@main/services/window-navigation'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
+import {
+  SPEECH_MAX_BYTES,
+  SPEECH_MAX_SECONDS,
+  type SpeechApi,
+  type SpeechSettings,
+  type SpeechTranscribeRequestOptions,
+} from '@shared/speech'
 import { handle } from './registry'
 
 type Owner = { window: BrowserWindow; sender: WebContents; isCurrent: () => boolean }

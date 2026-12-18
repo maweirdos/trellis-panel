@@ -1,6 +1,7 @@
-import { useMemo, type JSX } from 'react'
 import { Database, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
+import { useMemo, type JSX } from 'react'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { Button, Switch, Tooltip } from '@/my/ui'
 import type {
   CustomModelPricingEntry,
   CustomUsageSourceProjection,
@@ -8,9 +9,8 @@ import type {
   LocalUsageSourceSummary,
   ModelUsageConfigProjection,
   PricingCatalogSourceId,
-} from '../../../../../shared/model-usage'
-import { ToolBrandIcon } from '../../../components/ToolBrandIcon'
-import { Button, Switch, Tooltip } from '../../../my/ui'
+} from '@shared/model-usage'
+import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 import {
   CUSTOM_SOURCE_KIND_META,
   formatCompactTokens,

@@ -1,5 +1,5 @@
-import type { AcpSessionRecord, AcpSessionStatus } from '../../../shared/types'
-import type { TaskProgressNativeInput } from '../../../shared/crux-task-progress-native'
+import type { TaskProgressNativeInput } from '@shared/crux-task-progress-native'
+import type { AcpSessionRecord, AcpSessionStatus } from '@shared/types'
 
 type Summary = Extract<TaskProgressNativeInput, { operation: 'report' }>['summary']
 type Owner = Pick<AcpSessionRecord, 'sessionId' | 'projectRoot' | 'cwd' | 'connectionGeneration' | 'backendSessionId'>

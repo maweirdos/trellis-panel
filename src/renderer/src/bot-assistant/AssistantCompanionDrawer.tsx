@@ -1,11 +1,11 @@
-import { useState, type JSX } from 'react'
+import './assistant.css'
 import { AlertCircle, ArrowLeft, Eye, Hand, Play, Plus, RefreshCw, Settings2, Square, X } from 'lucide-react'
-import type { BotSchedule } from '../../../shared/bot-domain'
-import { PersonalPreferencesContent } from '../conversation-workbench/PersonalPreferencesPanel'
-import { Button, SummaryDisclosure, Switch } from '../my/ui'
+import { useState, type JSX } from 'react'
+import { PersonalPreferencesContent } from '@/conversation-workbench/PersonalPreferencesPanel'
+import { Button, SummaryDisclosure, Switch } from '@/my/ui'
+import type { BotSchedule } from '@shared/bot-domain'
 import { isActivePreflight, PreflightReviewList } from './PreflightReviewList'
 import type { UsePersonalAssistantState } from './usePersonalAssistant'
-import './assistant.css'
 
 export type AssistantDrawerMode = 'activity' | 'settings'
 export type AssistantDrawerTab = AssistantDrawerMode

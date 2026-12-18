@@ -1,7 +1,7 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import { daemonQuitDecisionSchema } from '../../shared/daemon-quit'
-import { decideDaemonQuit, quitDialogState } from '../services/daemon-quit-dialog'
+import { decideDaemonQuit, quitDialogState } from '@main/services/daemon-quit-dialog'
+import { daemonQuitDecisionSchema } from '@shared/daemon-quit'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
 import { handle } from './registry'
 export function registerDaemonQuitIpc(): void {
   handle(ipcInvoke.daemonQuit.state, event => {

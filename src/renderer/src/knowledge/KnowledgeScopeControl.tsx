@@ -1,10 +1,10 @@
-import { useEffect, useState, type JSX } from 'react'
 import { Cloud, RefreshCw } from 'lucide-react'
-import { Button, Checkbox } from '../my/ui'
-import { useApp } from '../store'
-import { useInteractionGuard } from '../utils/interaction-scope'
+import { useEffect, useState, type JSX } from 'react'
+import { Button, Checkbox } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionGuard } from '@/utils/interaction-scope'
+import type { KnowledgeCollection, KnowledgeScope } from '@shared/knowledge-access'
 import { knowledgeBridge, knowledgeError, knowledgeStatusLabel, knowledgeUnavailableFor, notifyKnowledgeScope, requireKnowledge, useProjectKnowledge } from './bridge'
-import type { KnowledgeCollection, KnowledgeScope } from '../../../shared/knowledge-access'
 
 export function CollectionChoices({ items, selected, onChange, disabled = false }: { items: KnowledgeCollection[]; selected: string[]; onChange: (ids: string[]) => void; disabled?: boolean }): JSX.Element {
   return <div className="my-scrollbar max-h-48 space-y-2 overflow-y-auto rounded-my-base border border-my-line p-3">{items.map((item) => <label key={item.id} className="flex cursor-pointer items-start gap-2"><Checkbox disabled={disabled} checked={selected.includes(item.id)} onChange={(checked) => onChange(checked ? [...selected, item.id] : selected.filter((id) => id !== item.id))} ariaLabel={`选择知识库 ${item.name}`} /><span className="min-w-0"><span className="my-item-title block break-words">{item.name}</span><span className="my-item-description break-all">{item.id} · {item.knowledgeCount} 篇</span></span></label>)}{items.length === 0 && <p className="my-item-description">没有可选择的知识库；不会查询全部库。</p>}</div>

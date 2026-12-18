@@ -1,5 +1,5 @@
-import type { GovernanceVersion } from '../../../src/shared/team-governance'
-import { privateRuleBody, workflowBodyDigests } from '../../../src/shared/team-rule-safety'
+import type { GovernanceVersion } from '@shared/team-governance'
+import { privateRuleBody, workflowBodyDigests } from '@shared/team-rule-safety'
 import type { GovernanceHost } from './governance'
 
 /** Only return matches among known digests. Withdrawal never makes an earlier private publication public. */

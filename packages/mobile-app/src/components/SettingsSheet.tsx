@@ -1,14 +1,14 @@
-import { useState, type JSX } from 'react'
 import { Unlink } from 'lucide-react'
-import { HoldToConfirmButton, SecretPeek, Segmented, Switch } from '@workspace/controls/ui'
-import { BottomSheet } from './BottomSheet'
+import { useState, type JSX } from 'react'
+import { endpointKindLabel } from '@mobile/lib/format'
+import { isNativeCapacitor } from '@mobile/native/bridge'
 import {
   useMobileStore,
   type MobileDensityPref,
   type MobileThemePref,
-} from '../store/mobileStore'
-import { endpointKindLabel } from '../lib/format'
-import { isNativeCapacitor } from '../native/bridge'
+} from '@mobile/store/mobileStore'
+import { HoldToConfirmButton, SecretPeek, Segmented, Switch } from '@workspace/controls/ui'
+import { BottomSheet } from './BottomSheet'
 
 const THEME_OPTIONS: ReadonlyArray<{ readonly id: MobileThemePref; readonly label: string }> = [
   { id: 'host', label: '随桌面' },

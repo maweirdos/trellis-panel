@@ -1,12 +1,11 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { ChevronDown, ChevronRight, Loader2, Pause, Play, RefreshCw, Settings2, Square, Terminal, Trash2, TriangleAlert } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { Button, Tooltip } from '@/my/ui'
 import type { ApplicationLogsResult, ApplicationRun, ApplicationSummary } from '@shared/app-runtime'
-import { api, hasIpc } from '../api'
-import { Button, Tooltip } from '../my/ui'
 import { ApplicationRunFacts } from './ApplicationRunFacts'
-import { applicationsGeneration, matchesApplicationRoot, openApplicationEditor, refreshApplications, runApplication, useApplications } from './useApplications'
-
 import { ProcessStatus, ReadinessStatus } from './ApplicationStatus'
+import { applicationsGeneration, matchesApplicationRoot, openApplicationEditor, refreshApplications, runApplication, useApplications } from './useApplications'
 export { ProcessStatus, ReadinessStatus } from './ApplicationStatus'
 
 export function ApplicationOutput({ app, root, generation, compact = false, docked = false }: { app: ApplicationSummary; root: string; generation: number; compact?: boolean; docked?: boolean }): JSX.Element {

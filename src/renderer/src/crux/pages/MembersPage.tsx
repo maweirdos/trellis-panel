@@ -1,14 +1,14 @@
 /** 本地名册与团队成员入口；团队邀请必须使用服务端真实回执。 */
-import { useRef, useState } from 'react'
 import { Link2, Loader2, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useRef, useState } from 'react'
+import { api } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { MemberInvitationDialog } from '@/crux/account/MemberInvitationDialog'
+import { statusOf, useCrux } from '@/crux/store'
+import { PageHeader, Field, inputClass, MemberChip, Select } from '@/crux/ui'
+import { Button, Checkbox, EmptyState, Modal, SearchInput, Tooltip } from '@/my/ui'
 import type { CruxMember, CruxRole } from '@shared/crux'
-import { api } from '../../api'
-import { confirmDialog } from '../../components/Dialogs'
-import { Button, Checkbox, EmptyState, Modal, SearchInput, Tooltip } from '../../my/ui'
 import { FlowIcon } from '@workspace/collaboration/icons'
-import { MemberInvitationDialog } from '../account/MemberInvitationDialog'
-import { statusOf, useCrux } from '../store'
-import { PageHeader, Field, inputClass, MemberChip, Select } from '../ui'
 
 const ROLE_LABEL: Record<CruxRole, string> = { owner: 'Owner', admin: '管理员', member: '成员' }
 export type WebInvitationCapability = { canManage: boolean; open: () => void }

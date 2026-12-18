@@ -1,9 +1,10 @@
-import { profileRoot } from '../../platform/storage-paths'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { app } from 'electron'
 import { Readable } from 'node:stream'
+import { app } from 'electron'
+import { profileRoot } from '@main/platform/storage-paths'
+import { proxiedFetch } from '@main/services/proxy'
 import {
   ACP_REGISTRY_URL,
   acpRegistryAgentSchema,
@@ -12,13 +13,12 @@ import {
   type AcpCapabilityMatrixItem,
   type AcpRegistryAgent,
   type AcpRegistryCatalogState,
-  type AcpLocalProviderRecord
-} from '../../../shared/acp-provider-ecosystem'
-import { acpRegistryQuerySchema } from '../../../shared/acp-provider-ecosystem'
-import { proxiedFetch } from '../proxy'
+  type AcpLocalProviderRecord,
+  acpRegistryQuerySchema,
+} from '@shared/acp-provider-ecosystem'
 import { readLocalProviderStore } from './provider-store'
-import { hasRuntimeVerification, runtimeVerificationEvidenceForLaunch } from './runtime-verification'
 import { runtimeProtocolVersions } from './runtime-definitions'
+import { hasRuntimeVerification, runtimeVerificationEvidenceForLaunch } from './runtime-verification'
 
 const MAX_REGISTRY_BYTES = 2 * 1024 * 1024
 const REQUEST_TIMEOUT_MS = 15_000

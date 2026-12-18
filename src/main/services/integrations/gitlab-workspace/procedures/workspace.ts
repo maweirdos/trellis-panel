@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import type { IntegrationAccount } from '../../../../../shared/integration-work'
-import type { WorkspaceGrant } from '../../../../../shared/daemon'
-import { gitlabBindingSchema, type GitlabBinding, type GitlabInput, type GitlabMethod, type GitlabOutput, type GitlabPreview } from '../../../../../shared/gitlab-integration'
-import type { IntegrationWorkPort } from '../../work-ports'
-import { IntegrationError, type ResolvedConnection } from '../../types'
-import { GitlabIssueAdapter } from '../adapter'
-import { digest, remoteLocal } from '../mapping'
-import type { GitlabWorkspacePorts } from '../ports'
-import { assertBindingOwner, sameSource } from '../work'
+import { GitlabIssueAdapter } from '@main/services/integrations/gitlab-workspace/adapter'
+import { digest, remoteLocal } from '@main/services/integrations/gitlab-workspace/mapping'
+import type { GitlabWorkspacePorts } from '@main/services/integrations/gitlab-workspace/ports'
+import { assertBindingOwner, sameSource } from '@main/services/integrations/gitlab-workspace/work'
+import { IntegrationError, type ResolvedConnection } from '@main/services/integrations/types'
+import type { IntegrationWorkPort } from '@main/services/integrations/work-ports'
+import type { WorkspaceGrant } from '@shared/daemon'
+import { gitlabBindingSchema, type GitlabBinding, type GitlabInput, type GitlabMethod, type GitlabOutput, type GitlabPreview } from '@shared/gitlab-integration'
+import type { IntegrationAccount } from '@shared/integration-work'
 
 export type GitlabWorkspaceActions = { [M in Exclude<GitlabMethod, 'cancelAuthorization' | 'cancelRead'>]: (input: GitlabInput<M>, signal?: AbortSignal) => Promise<GitlabOutput<M>> }
 export function createGitlabWorkspaceActions(ports: GitlabWorkspacePorts, remote: GitlabIssueAdapter, work: IntegrationWorkPort): GitlabWorkspaceActions {

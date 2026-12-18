@@ -1,7 +1,7 @@
-import { useEffect, useState, type JSX } from 'react'
-import { createPortal } from 'react-dom'
 import { clsx } from 'clsx'
 import { ShieldAlert } from 'lucide-react'
+import { useEffect, useState, type JSX } from 'react'
+import { createPortal } from 'react-dom'
 import {
   formatCompactElapsed,
   type ActivityDiffSummary,

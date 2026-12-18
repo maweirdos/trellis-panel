@@ -1,4 +1,4 @@
-import type { AcpAgentProfile } from '../../../shared/types'
+import type { AcpAgentProfile } from '@shared/types'
 
 /** These existing records remain intact; only their presentation distinguishes starter roles. */
 export function isStarterRole(profile: AcpAgentProfile): boolean {

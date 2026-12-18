@@ -1,14 +1,13 @@
 /** Clean-room immutable material snapshots. This is not a transcript store. */
-import { projectFileSourceKind } from '../../../shared/contracts/document-material'
-import { constants } from 'fs'
-import { promises as fs } from 'fs'
-import { createHash, randomUUID } from 'crypto'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'path'
-import { TextDecoder } from 'util'
-import { canonicalWorkflowJson, materialSourceSchema, materialVersionSchema, type MaterialVersion } from '../../../shared/workflow'
-import type { DocumentReadSuccess } from '../../../shared/documents'
-import { readDocument, computeRevision } from '../documents/controller'
-import { resolveAuthorizedDocumentPath } from '../documents/paths'
+import { createHash, randomUUID } from 'node:crypto'
+import { constants, promises as fs } from 'node:fs'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { TextDecoder } from 'node:util'
+import { readDocument, computeRevision } from '@main/services/documents/controller'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { projectFileSourceKind } from '@shared/contracts/document-material'
+import type { DocumentReadSuccess } from '@shared/documents'
+import { canonicalWorkflowJson, materialSourceSchema, materialVersionSchema, type MaterialVersion } from '@shared/workflow'
 import {
   materialOwnerSchema, storedMaterialMetadataSchema, workflowMaterialRefSchema,
   WorkflowRuntimeError, type MaterialOwner, type StoredMaterialMetadata, type StoredWorkflowMaterial

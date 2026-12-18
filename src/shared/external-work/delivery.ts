@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import type { ExternalWorkItem } from '../external-work'
-import { fixVersionDetailsSchema } from '../task-launch-branches'
+import type { ExternalWorkItem } from '@shared/external-work'
+import { fixVersionDetailsSchema } from '@shared/task-launch-branches'
 
 export const deliveryExpectationSchema = z.strictObject({
   projectId: z.string().max(160),

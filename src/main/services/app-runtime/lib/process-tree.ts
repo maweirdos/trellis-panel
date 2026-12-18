@@ -1,8 +1,8 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
-import { AppRuntimeError, type ProcessIdentity } from '../types'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
+import { AppRuntimeError, type ProcessIdentity } from '@main/services/app-runtime/types'
+import { IpcErrorCode } from '@shared/ipc-errors'
 
 const SYSTEM_QUERY_TIMEOUT = 7000
 function runFile(file: string, args: string[], timeout = SYSTEM_QUERY_TIMEOUT): Promise<string> {

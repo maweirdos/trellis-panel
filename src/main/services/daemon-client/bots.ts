@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import type { z } from 'zod'
+import { requireCurrentDaemonBuild } from '@main/daemon/build-identity'
+import { readLease } from '@main/daemon/lease'
+import { DaemonError } from '@main/platform/errors'
 import {
   BOT_DAEMON,
   BOT_MUTATING_METHODS,
   botRequests,
   botResults,
   type BotDaemonMethod,
-} from '../../../shared/bot-domain'
-import { BOT_LIFECYCLE_CONTROLS } from '../../../shared/daemon/lifecycle'
-import { requireCurrentDaemonBuild } from '../../daemon/build-identity'
-import { DaemonError } from '../../platform/errors'
-import { readLease } from '../../daemon/lease'
+} from '@shared/bot-domain'
+import { BOT_LIFECYCLE_CONTROLS } from '@shared/daemon/lifecycle'
 import { DaemonClient } from './client'
 import { emitDaemonHealthSignal } from './health-signal'
 import { daemonClientContext, upgradeDaemonInPlace } from './manager'

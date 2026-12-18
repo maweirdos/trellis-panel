@@ -1,13 +1,13 @@
 import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, type Dirent } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import { getUserDataPath } from '@main/platform/host-env'
 import type {
   ConversationProviderUsageSnapshot,
   ConversationUsageLimitsReport,
   ConversationUsageWindow,
-} from '../../../../shared/conversation/usageLimits'
-import type { ProviderQuotaSnapshot } from '../../../../shared/model-usage'
-import { getUserDataPath } from '../../../platform/host-env'
+} from '@shared/conversation/usageLimits'
+import type { ProviderQuotaSnapshot } from '@shared/model-usage'
 
 const CACHE_TTL_MS = 15_000
 const MAX_SCAN_FILES = 36

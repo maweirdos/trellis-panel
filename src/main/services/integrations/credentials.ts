@@ -1,4 +1,4 @@
-import { protectedStorage as safeStorage } from '../../platform/protected-storage'
+import { protectedStorage as safeStorage } from '@main/platform/protected-storage'
 import { IntegrationError } from './types'
 
 export function protectSecret(value: string): string {

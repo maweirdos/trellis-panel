@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { Check, ChevronDown, CodeXml, Copy, FolderOpen, Loader2, Settings2 } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { ActionMenu } from '@/crux/ActionMenu'
+import { Button } from '@/my/ui'
+import { useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
 import type { TaskEditorRequest, TaskEditorResponse } from '@shared/task-editor'
-import { Button } from '../../my/ui'
-import { useInteractionGuard, useInteractionSignal } from '../../utils/interaction-scope'
-import { ActionMenu } from '../ActionMenu'
 import { taskExecutionApi } from './api'
 
 type EditorTarget = {

@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
 import { Loader2, X } from 'lucide-react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Select } from '@/components/Select'
+import { Button, Checkbox, Modal } from '@/my/ui'
 import type { GitWorkspaceMutationResult, GitWorkspaceSnapshot } from '@shared/git-workspace'
-import { api } from '../../api'
-import { Select } from '../../components/Select'
-import { Button, Checkbox, Modal } from '../ui'
 import { fetchWorkspaceStatusDedup, getCachedWorkspaceStatus, invalidateRepoCache, setCachedWorkspaceStatus } from './git-cache'
 
 export type GitQuickDialogKind =

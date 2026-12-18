@@ -1,12 +1,12 @@
 /** Bounded process reader used only by the read-only Git viewer. */
-import { spawn } from 'child_process'
-import { StringDecoder } from 'string_decoder'
+import { spawn } from 'node:child_process'
 import { lstat, mkdtemp, realpath, rm } from 'node:fs/promises'
-import { temporaryRoot } from '../platform/temporary.mts'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { IpcErrorCode } from '../../shared/ipc-errors'
-import type { ProjectWorkbenchFileStat } from '../../shared/conversation/project-workbench'
-import { DaemonError } from '../platform/errors'
+import { StringDecoder } from 'node:string_decoder'
+import { DaemonError } from '@main/platform/errors'
+import { temporaryRoot } from '@main/platform/temporary.mts'
+import type { ProjectWorkbenchFileStat } from '@shared/conversation/project-workbench'
+import { IpcErrorCode } from '@shared/ipc-errors'
 
 export const GIT_METADATA_CAP = 2 * 1024 * 1024
 export const GIT_DIFF_CAP = 128 * 1024

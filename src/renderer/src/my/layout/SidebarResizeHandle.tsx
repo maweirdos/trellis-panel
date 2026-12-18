@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
-import { MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, sidebarWidthForDensity } from '../appearance'
-import { useMy } from '../store'
 import { clsx } from 'clsx'
-import { usePointerResize } from '../../utils/use-pointer-resize'
+import { useEffect, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { MAX_SIDEBAR_WIDTH, MIN_SIDEBAR_WIDTH, sidebarWidthForDensity } from '@/my/appearance'
+import { useMy } from '@/my/store'
+import { usePointerResize } from '@/utils/use-pointer-resize'
 
 const viewportMax = (): number => Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, window.innerWidth - 360))
 

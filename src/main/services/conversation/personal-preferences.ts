@@ -1,5 +1,5 @@
-import type { PersonalPreferenceList } from '../../../shared/conversation/preferences'
-import { cruxWorkspaceStatus } from '../crux/connection-service'
+import { cruxWorkspaceStatus } from '@main/services/crux/connection-service'
+import type { PersonalPreferenceList } from '@shared/conversation/preferences'
 import {
   isPersonalPreferenceConnectionSelected,
   PersonalPreferences,

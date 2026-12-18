@@ -6,8 +6,8 @@
  * - Tier 3 (Optional): External reranker via ported QMD `JevReranker` (`system-one`, `openai-decisions`, or `/rerank`).
  */
 
-import { RemoteEmbedder } from "../upstream/remote-embed";
-import { JevReranker, type RerankDocument, type RerankResult } from "../upstream/jev";
+import { JevReranker, type RerankDocument, type RerankResult } from "@kb-engine/upstream/jev";
+import { RemoteEmbedder } from "@kb-engine/upstream/remote-embed";
 import { LocalFallbackEmbedder } from "./local-fallback-embedder";
 import type { KbEmbeddingConfig } from "./types";
 

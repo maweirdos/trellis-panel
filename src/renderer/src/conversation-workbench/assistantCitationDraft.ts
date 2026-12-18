@@ -1,6 +1,6 @@
 import type { RefObject } from 'react'
-import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
-import { serializeAssistantCitation } from '../../../shared/conversation/assistantCitationText'
+import { serializeAssistantCitation } from '@shared/conversation/assistantCitationText'
+import type { AssistantCitation } from '@shared/conversation/assistantCitations'
 import type { ComposerPromptEditorHandle } from './ComposerPromptEditorTiptap'
 import type { useComposerSend } from './useComposerSend'
 

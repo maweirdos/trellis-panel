@@ -1,8 +1,8 @@
-import { gitWorkspacePullSchema, type GitWorkspaceMutationResult } from '../../../../shared/git-workspace'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext } from '../types'
-import { parse, checkScope, guardContext, validBranch, assertSwitchable } from '../lib/helpers'
-import { runGit } from '../lib/git'
+import { runGit } from '@main/services/git-workspace/lib/git'
+import { parse, checkScope, guardContext, validBranch, assertSwitchable } from '@main/services/git-workspace/lib/helpers'
+import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext } from '@main/services/git-workspace/types'
+import { gitWorkspacePullSchema, type GitWorkspaceMutationResult } from '@shared/git-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
 
 export async function pullFastForward(
   context: GitWorkspaceProcedureContext,

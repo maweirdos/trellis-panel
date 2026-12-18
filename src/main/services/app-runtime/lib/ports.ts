@@ -1,10 +1,10 @@
-import { createServer, createConnection } from 'node:net'
+import { execFile } from 'node:child_process'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
-import { execFile } from 'node:child_process'
-import type { ApplicationPort, ApplicationPortState, ApplicationReadiness } from '../../../../shared/app-runtime'
-import { AppRuntimeError } from '../types'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
+import { createServer, createConnection } from 'node:net'
+import { AppRuntimeError } from '@main/services/app-runtime/types'
+import type { ApplicationPort, ApplicationPortState, ApplicationReadiness } from '@shared/app-runtime'
+import { IpcErrorCode } from '@shared/ipc-errors'
 
 export async function checkPort(port: ApplicationPort, timeoutMs = 1500): Promise<ApplicationPortState> {
   return new Promise((accept) => {

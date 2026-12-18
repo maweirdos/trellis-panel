@@ -1,7 +1,7 @@
-import { constants, promises as fs, type Stats } from 'node:fs'
 import { execFile } from 'node:child_process'
+import { constants, promises as fs, type Stats } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
+import { IpcErrorCode } from '@shared/ipc-errors'
 
 export const MAX_FILE_BYTES = 16 * 1024 * 1024
 export const MAX_TRACKED_BYTES = 64 * 1024 * 1024

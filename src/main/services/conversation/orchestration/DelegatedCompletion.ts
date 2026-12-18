@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import { MessageId, NodeId, type OrchestrationV2DelegatedCompletionCohort } from '../../../../shared/conversation/contracts'
-import type { ConversationThreadRelation } from '../../../../shared/conversation/thread-relations'
-import { DaemonError } from '../../../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import { MessageId, NodeId, type OrchestrationV2DelegatedCompletionCohort } from '@shared/conversation/contracts'
+import type { ConversationThreadRelation } from '@shared/conversation/thread-relations'
 import type { ThreadEffectRow } from './ThreadCommands'
 
 export interface DelegatedCompletionIntent {

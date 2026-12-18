@@ -1,4 +1,4 @@
-import { jiraSourceMatch } from '../../../shared/jira-source'
+import { jiraSourceMatch } from '@shared/jira-source'
 import { issueIdentifierOf, type TaskMetaOnDisk } from './operations'
 import {
   META_JIRA_INSTANCE_ID, META_JIRA_ISSUE_ID, META_JIRA_ISSUE_KEY,

@@ -1,8 +1,8 @@
 import { readFileSync, statSync } from 'node:fs'
 import { basename, resolve } from 'node:path'
-import { APP_RUNTIME_LIMITS } from '../../../../shared/app-runtime'
-import { AppRuntimeError } from '../types'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
+import { AppRuntimeError } from '@main/services/app-runtime/types'
+import { APP_RUNTIME_LIMITS } from '@shared/app-runtime'
+import { IpcErrorCode } from '@shared/ipc-errors'
 
 function invalid(file: string, line: number): never { throw new AppRuntimeError(`环境文件 ${basename(file)} 第 ${line} 行格式无效`, IpcErrorCode.InvalidArg) }
 

@@ -1,8 +1,8 @@
-import { spawn } from 'child_process'
-import { errorText } from '../../shared/errors'
-import { existsSync } from 'fs'
-import { join } from 'path'
-import type { GitCommitInfo, TaskGitInfo } from '../../shared/types'
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { errorText } from '@shared/errors'
+import type { GitCommitInfo, TaskGitInfo } from '@shared/types'
 
 const CACHE_TTL = 30_000
 const cache = new Map<string, { at: number; data: TaskGitInfo }>()

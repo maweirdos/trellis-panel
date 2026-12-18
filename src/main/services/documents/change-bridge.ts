@@ -1,13 +1,13 @@
-import { readFileSync, realpathSync } from 'fs'
-import { randomUUID } from 'crypto'
-import { relative as pathRelative, resolve, sep } from 'path'
+import { randomUUID } from 'node:crypto'
+import { readFileSync, realpathSync } from 'node:fs'
+import { relative as pathRelative, resolve, sep } from 'node:path'
 import {
   documentReadScopeSchema,
   documentWatchRequestSchema,
   type DocumentChangedEvent,
   type DocumentWatchOutcome
-} from '../../../shared/documents'
-import { IpcErrorCode, ipcFail } from '../../../shared/ipc-errors'
+} from '@shared/documents'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
 import { computeRevision } from './controller'
 import { realRootOf, resolveAuthorizedDocumentPath } from './paths'
 

@@ -1,24 +1,24 @@
 // 协作工作区命令面板：统一复用全局 CommandPaletteSurface，完整保留 Modal 115ms 退场动效。
-import { useMemo, type JSX } from 'react'
 import { BarChart3, Calendar, CircleHelp, Columns3, Compass, Copy, Cpu, FolderKanban, Inbox, Layers, ListTodo, Plus, Sparkles, Star, Users, Users2 } from 'lucide-react'
-import { copyText } from '../my/command-palette-copy'
-import { PriorityIcon, StateGroupIcon } from '../my/icons'
-import type { Priority } from '../my/types'
+import { useMemo, type JSX } from 'react'
+import { ActivityGlyph } from '@/applications/ActivityPrimitives'
+import { buildActivitySections, type ActivityKind } from '@/applications/activity-model'
 import {
   CommandPaletteSurface,
   type CommandPaletteCategory,
   type CommandPaletteItem
-} from '../my/CommandPaletteSurface'
+} from '@/my/CommandPaletteSurface'
+import { copyText } from '@/my/command-palette-copy'
+import { PriorityIcon, StateGroupIcon } from '@/my/icons'
+import type { Priority } from '@/my/types'
 import { AgentAvatar } from './AgentAvatar'
 import { useAgentChatBridge } from './agent-chat-bridge'
-import { openExecutionSessionConversation } from './execution/navigation'
-import { useWorkspaceSessions } from './useWorkspaceSessions'
-import { buildActivitySections, type ActivityKind } from '../applications/activity-model'
-import { ActivityGlyph } from '../applications/ActivityPrimitives'
 import { useCollaborationPlatform } from './collaboration-platform-store'
+import { openExecutionSessionConversation } from './execution/navigation'
 import { statusDisplayName, statusOf, useCrux, type CruxModule } from './store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from './task-workspace-adapter'
 import { StatusBadge } from './ui'
+import { useWorkspaceSessions } from './useWorkspaceSessions'
 
 const PRIORITY_LABELS: Record<Priority, string> = {
   urgent: '紧急',

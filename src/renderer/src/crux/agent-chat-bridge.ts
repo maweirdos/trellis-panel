@@ -1,17 +1,17 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
-import type { CruxAgent, CruxRuntimeKind, CruxSnapshot } from '@shared/crux'
+import type { ComposerModel } from '@/conversation-workbench/useComposerSend'
+import { turnOptionsForModel, type ConversationModelCatalog } from '@/conversation-workbench/useConversationModelCatalog'
+import type { ChatWorkdirMode } from '@/my/store'
+import { useApp } from '@/store'
 import {
   CONVERSATION_AGENT_WIRE_PREFIX_HEADER,
   CONVERSATION_AGENT_WIRE_USER_MARKER,
-} from '../../../shared/conversation/agent-binding'
-import { useApp } from '../store'
-import type { ChatWorkdirMode } from '../my/store'
+} from '@shared/conversation/agent-binding'
+import type { CruxAgent, CruxRuntimeKind, CruxSnapshot } from '@shared/crux'
+import { useCollaborationPlatform, type RuntimeLaunchConfig } from './collaboration-platform-store'
 import { useLocalExecutionSlot } from './local-execution-slot'
 import { useCrux, type CruxModule } from './store'
-import type { ComposerModel } from '../conversation-workbench/useComposerSend'
-import { turnOptionsForModel, type ConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
-import { useCollaborationPlatform, type RuntimeLaunchConfig } from './collaboration-platform-store'
 
 export interface ConversationAgentContext {
   readonly id: string

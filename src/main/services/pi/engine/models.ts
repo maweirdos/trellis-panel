@@ -4,7 +4,7 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completio
 import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.lazy'
 import { ModelRuntime } from '@earendil-works/pi-coding-agent'
 import { ProxyAgent, fetch as undiciFetch } from 'undici'
-import type { PiInitialize, PiModel } from '../protocol'
+import type { PiInitialize, PiModel } from '@main/services/pi/protocol'
 
 const proxyDispatchers = new WeakMap<ModelRuntime, ProxyAgent>()
 

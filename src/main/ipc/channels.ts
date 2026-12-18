@@ -1,8 +1,8 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
-import { listChannels, channelSend, channelAction, dispatchToChannel } from '../services/channels'
-import { getSettings } from '../services/store'
-import { getProjectRoot } from '../state'
+import { listChannels, channelSend, channelAction, dispatchToChannel } from '@main/services/channels'
+import { getSettings } from '@main/services/store'
+import { getProjectRoot } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 export function registerChannelsIpc(): void {

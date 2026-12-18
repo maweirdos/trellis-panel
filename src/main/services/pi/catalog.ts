@@ -1,6 +1,6 @@
-import { getAppPath, isPackagedApp } from '../../platform/host-env'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { getAppPath, isPackagedApp } from '@main/platform/host-env'
 import { PI_VERSION } from './protocol'
 
 export function piEngineEntry(): string {

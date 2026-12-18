@@ -1,11 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { realpathSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import type { WorkspaceGrant } from '../../shared/daemon'
-import { installIntegrationWorkspaceHost } from '../services/integrations/workspace-host'
-import { scanProject } from '../services/scan'
+import { realpathSync } from 'node:fs'
+import { DaemonError } from '@main/platform/errors'
+import { installIntegrationWorkspaceHost } from '@main/services/integrations/workspace-host'
+import { scanProject } from '@main/services/scan'
+import type { WorkspaceGrant } from '@shared/daemon'
 import type { DaemonRepository } from './repository'
-import { DaemonError } from '../platform/errors'
 
 /** Request-local identity; retained work supplies its original grant explicitly. */
 export class DaemonWorkspaceScope {

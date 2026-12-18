@@ -1,3 +1,3 @@
-import { GitWorkspaceService } from '../lib/controller'
+import { GitWorkspaceService } from '@main/services/git-workspace/lib/controller'
 
 export const gitWorkspace = new GitWorkspaceService()

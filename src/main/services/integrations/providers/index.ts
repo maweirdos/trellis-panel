@@ -1,8 +1,8 @@
-import { INTEGRATION_CATALOG } from '../../../../shared/integrations'
-import { IntegrationRegistry } from '../registry'
-import { ownConnectors } from '../workspace-host'
-import { validateJiraConnection } from './jira-config'
+import { IntegrationRegistry } from '@main/services/integrations/registry'
+import { ownConnectors } from '@main/services/integrations/workspace-host'
+import { INTEGRATION_CATALOG } from '@shared/integrations'
 import { inspectJenkinsConnection, validateJenkinsConnection } from './jenkins'
+import { validateJiraConnection } from './jira-config'
 import { dingtalkNotification, feishuNotification } from './notifications'
 
 export const integrationRegistry = ownConnectors(new IntegrationRegistry(INTEGRATION_CATALOG, {
@@ -31,7 +31,7 @@ export const integrationRegistry = ownConnectors(new IntegrationRegistry(INTEGRA
     validate: validateJiraConnection,
     async activate() {
       const [source, auth, tracker] = await Promise.all([
-        import('./jira'), import('./jira-authorization'), import('../external-work/providers/jira/plugin')
+        import('./jira'), import('./jira-authorization'), import('@main/services/integrations/external-work/providers/jira/plugin')
       ])
       return {
         tasks: source.jiraSourcePort,

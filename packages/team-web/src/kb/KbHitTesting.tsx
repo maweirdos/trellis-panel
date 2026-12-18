@@ -1,5 +1,5 @@
-import { useState, type JSX } from 'react'
 import { ChevronDown, Crosshair, Play, Search } from 'lucide-react'
+import { useState, type JSX } from 'react'
 import {
   kbEvidenceLevelLabel,
   type KbCollection,
@@ -7,8 +7,8 @@ import {
   type KbSearchHit,
   type KbSearchResponse
 } from '@shared/kb-v2'
+import { kbSearch, type KbRequestContext } from '@team-web/api'
 import { Button, Dropdown, DropdownItem, EmptyState, Segmented, SignalMeter } from '@workspace/controls/ui'
-import { kbSearch, type KbRequestContext } from '../api'
 import {
   kbFormatIcon,
   kbModeShortLabel,

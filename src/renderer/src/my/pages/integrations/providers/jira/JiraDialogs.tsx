@@ -1,8 +1,12 @@
-import { useRef, useState, type JSX, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
+import { useRef, useState, type JSX, type ReactNode } from 'react'
+import { useIntegrationAction } from '@/my/pages/integrations/hooks'
+import { Button, Checkbox, DisclosureGrid, Modal } from '@/my/ui'
 import type { IntegrationSource } from '@shared/integration-work'
 import { JIRA_LIMITS, type JiraData, type JiraIntegrationApi, type JiraMapping } from '@shared/jira-integration'
-import { Button, Checkbox, DisclosureGrid, Modal } from '../../../../ui'
+import { JiraMappingFields } from './JiraMappingFields'
+import { jiraImportSettled, type JiraImportSubmissions } from './use-jira-import-submissions'
+import { useJiraReads } from './use-jira-reads'
 
 function JiraImportDisclosure({ label, className = 'text-my-sm', children }: { label: string; className?: string; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -14,10 +18,6 @@ function JiraImportDisclosure({ label, className = 'text-my-sm', children }: { l
     <DisclosureGrid open={open}><div className="mt-2 space-y-3">{children}</div></DisclosureGrid>
   </div>
 }
-import { useIntegrationAction } from '../../hooks'
-import { JiraMappingFields } from './JiraMappingFields'
-import { useJiraReads } from './use-jira-reads'
-import { jiraImportSettled, type JiraImportSubmissions } from './use-jira-import-submissions'
 
 type Scope = { expectedRoot: string; workspaceId: string }
 const defaultColumns = { issueId: 'Issue id', key: 'Issue key', title: 'Summary', description: 'Description', priority: '', status: '', assignee: '', labels: '', type: '', updated: '' }

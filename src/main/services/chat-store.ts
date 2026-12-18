@@ -1,9 +1,9 @@
-import { profileRoot } from '../platform/storage-paths'
 import { lstatSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { readBounded } from '../platform/files'
-import type { ChatSessionMeta, ChatSessionView } from '../../shared/types'
+import { readBounded } from '@main/platform/files'
+import { profileRoot } from '@main/platform/storage-paths'
+import type { ChatSessionMeta, ChatSessionView } from '@shared/types'
 
 /** Read historical files in full or fail; never truncate or rewrite an archive. */
 const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024

@@ -1,8 +1,8 @@
 /** Official crux session-pointer binding; no task lifecycle status is rewritten. */
-import { execFile } from 'child_process'
-import { existsSync } from 'fs'
-import { isAbsolute, join } from 'path'
-import { taskMaterialPath } from '../acp/materials'
+import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { isAbsolute, join } from 'node:path'
+import { taskMaterialPath } from '@main/services/acp/materials'
 
 export type NativeTaskBinding = {
   status: 'bound' | 'unavailable' | 'conflict'; contextKey: string | null;

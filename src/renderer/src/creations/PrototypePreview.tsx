@@ -1,8 +1,9 @@
+import './prototype-preview.css'
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { DesignPublishedPreview } from '@/designs/DesignPublishedPreview'
+import { Button } from '@/my/ui'
 import type { PrototypePreviewProps } from '@shared/creation-preview'
 import { parseDesignPrototype } from '@shared/design-prototype'
-import { DesignPublishedPreview } from '../designs/DesignPublishedPreview'
-import { Button } from '../my/ui'
 import {
   PREVIEW_CHANNEL,
   PREVIEW_LIMITS,
@@ -13,7 +14,6 @@ import {
   readPreviewTheme,
   validatePreviewConfiguration
 } from './preview-bridge'
-import './prototype-preview.css'
 
 export type { PrototypePreviewProps, PreviewTarget, PreviewMarker, PreviewInteraction, PreviewAnchorStatus } from '@shared/creation-preview'
 

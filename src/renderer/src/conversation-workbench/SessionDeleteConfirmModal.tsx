@@ -1,7 +1,7 @@
-import type { JSX } from 'react'
 import { AlertTriangle, FileDiff, Loader2, PlayCircle } from 'lucide-react'
+import type { JSX } from 'react'
+import { Button, Modal } from '@/my/ui'
 import type { TaskExecutionDeletePreflight } from '@shared/task-execution-session'
-import { Button, Modal } from '../my/ui'
 
 export interface SessionDeleteConfirmTarget {
   readonly threadId?: string

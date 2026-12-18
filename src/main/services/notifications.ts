@@ -1,7 +1,7 @@
+import { join } from 'node:path'
 import { Notification, type BrowserWindow } from 'electron'
-import { join } from 'path'
-import { ipcEvent } from '../../shared/ipc-channels'
-import type { ToastEvent } from '../../shared/types'
+import { ipcEvent } from '@shared/ipc-channels'
+import type { ToastEvent } from '@shared/types'
 
 /** Same committed application tile for windows and native notifications. */
 export const APPLICATION_ICON = join(__dirname, '../../resources/brand/icon-256.png')

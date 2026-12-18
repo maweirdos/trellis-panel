@@ -1,13 +1,13 @@
-import { useMemo, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import { ArrowUpRight, CalendarClock, Check, ChevronDown, Search, Wallet, X } from 'lucide-react'
+import { useMemo, useState, type JSX } from 'react'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { Dropdown } from '@/my/ui'
 import type {
   ProviderQuotaSnapshot,
   UsageCycleWindowSpec,
   UsageQuotaWindowCycleUsage,
-} from '../../../../../shared/model-usage'
-import { Dropdown } from '../../../my/ui'
-import { ToolBrandIcon } from '../../../components/ToolBrandIcon'
+} from '@shared/model-usage'
 import {
   formatCompactTokens,
   formatPercent,

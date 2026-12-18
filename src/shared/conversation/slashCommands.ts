@@ -2,7 +2,7 @@ import {
   findOpenArtifactTypeMeta,
   parseArtifactsSlashCommand,
   type OpenArtifactBuiltinTypeId,
-} from '../open-artifact'
+} from '@shared/open-artifact'
 
 export type SlashCommandIconKind =
   | 'artifacts'

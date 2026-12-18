@@ -1,10 +1,10 @@
+import { DaemonError } from '@main/platform/errors'
+import { activateBinding, integrationSnapshot, resolveBinding } from '@main/services/integrations/service'
+import { recordOf, rowsOf } from '@main/services/integrations/transport'
+import { IntegrationError } from '@main/services/integrations/types'
 import {
   gitlabDeliveryResultSchema, type GitlabDeliveryInput, type GitlabDeliveryResult,
-} from '../../../../shared/gitlab-delivery'
-import { DaemonError } from '../../../platform/errors'
-import { activateBinding, integrationSnapshot, resolveBinding } from '../service'
-import { recordOf, rowsOf, textOf } from '../transport'
-import { IntegrationError } from '../types'
+} from '@shared/gitlab-delivery'
 import { GitlabIssueAdapter, gitlabNumericId, projectOf } from './adapter'
 import { DeliveryApi, objectId, readDeployment, readPipeline, requireMatch } from './delivery-api'
 import type { GitlabWorkspacePorts } from './ports'

@@ -1,5 +1,5 @@
-import type { TaskPhase } from '../../../shared/types'
-import { STATUS_LABEL } from '../utils/labels'
+import { STATUS_LABEL } from '@/utils/labels'
+import type { TaskPhase } from '@shared/types'
 
 export function StatusBadge({ status }: { status: string }): JSX.Element {
   const map: Record<string, { label: string; cls: string }> = {

@@ -2,9 +2,8 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as RpcClientError from "effect/rpc/RpcClientError";
-
-import * as AcpSchema from "../_generated/schema.gen.ts";
-import * as AcpError from "../errors.ts";
+import * as AcpSchema from "@main/services/acp/core/_generated/schema.gen.ts";
+import * as AcpError from "@main/services/acp/core/errors.ts";
 const isError = Schema.is(AcpSchema.Error);
 const isAcpError = Schema.is(AcpError.AcpError);
 

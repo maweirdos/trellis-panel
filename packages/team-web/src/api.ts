@@ -3,6 +3,7 @@
  * 复用 team-service 的浏览器会话认证、CSRF 校验与 session-proof 隔离机制，
  * 兼容 `{ ok: true, value }` 标准信封与直接 JSON 载荷。
  */
+import { sessionProofHeaders, sessionVerified } from '@shared/contracts/team-session'
 import type {
   KbBuildRagContextInput,
   KbChunk,
@@ -21,9 +22,8 @@ import type {
   KbUpdateCollectionInput,
   KbWorkspaceStats
 } from '@shared/kb-v2'
-import { sessionProofHeaders, sessionVerified } from '@shared/contracts/team-session'
-import { TEAM_MAX_REQUEST_BYTES, TEAM_MAX_RESPONSE_BYTES, type TeamSession } from './contracts'
 import { ApiError, authEvents, isClientSession } from './client'
+import { TEAM_MAX_REQUEST_BYTES, TEAM_MAX_RESPONSE_BYTES, type TeamSession } from './contracts'
 
 export type KbHttpMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE'
 

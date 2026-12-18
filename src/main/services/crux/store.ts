@@ -2,18 +2,18 @@
  * crux 本地协作快照：写事务复制后原子替换 JSON 文件，读取不暴露缓存引用。
  * 损坏文件报错保留；CRUX_STORE_DIR 用于隔离服务回归的存储目录。
  */
-import { existsSync, mkdirSync, readFileSync } from 'fs'
-import { join, resolve } from 'path'
-import { getUserDataPath } from '../../platform/host-env'
-import { writeAtomic, writeExclusiveAtomic } from '../../platform/files'
-import { cruxSnapshotSchema as snapshotSchema } from '../../../shared/crux-schema'
-import { configureCruxDomainStore } from '../../../shared/crux-domain/store'
-import type { CruxSnapshot } from '../../../shared/crux'
-import { personalMaterialId } from '../../../shared/personal-workflow'
-import { buildInitialSnapshot, buildSeedSnapshot } from './seed'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { writeAtomic, writeExclusiveAtomic } from '@main/platform/files'
+import { getUserDataPath } from '@main/platform/host-env'
+import type { CruxSnapshot } from '@shared/crux'
+import { configureCruxDomainStore } from '@shared/crux-domain/store'
+import { cruxSnapshotSchema as snapshotSchema } from '@shared/crux-schema'
+import { personalMaterialId } from '@shared/personal-workflow'
 import {
   digestOf, newPersonalStore, personalStoreSchema, verifyPersonalStore, type PersonalWorkspace
 } from './personal/storage'
+import { buildInitialSnapshot, buildSeedSnapshot } from './seed'
 
 let cache: PersonalWorkspace | null = null
 let writing = false

@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, statSync, type Dirent } from 'node:fs'
+import { existsSync, type Dirent } from 'node:fs'
 import { open as openFileAsync, readdir as readdirAsync, readFile as readFileAsync, stat as statAsync } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import * as zlib from 'node:zlib'
-import type { LocalUsageProviderId, UsageComplianceChannel } from '../../../shared/model-usage'
-import { getUserDataPath } from '../../platform/host-env'
+import { getUserDataPath } from '@main/platform/host-env'
+import type { LocalUsageProviderId, UsageComplianceChannel } from '@shared/model-usage'
 import { readAntigravityConversationDb } from './antigravity-db'
 import type { FileEventsBatchItem, NormalizedUsageEvent, UsageLedgerCache } from './cache'
 import type { UsageServiceTier } from './pricing-catalog'
@@ -304,34 +304,6 @@ function parseTimestampMs(value: unknown): number | null {
   return null
 }
 
-function readBoundedUtf8(filePath: string, size: number): string {
-  const bytesToRead = Math.min(size, MAX_SINGLE_FILE_BYTES)
-  if (bytesToRead <= 0) return ''
-  if (size <= MAX_SINGLE_FILE_BYTES) {
-    try {
-      return readFileSync(filePath, 'utf8')
-    } catch {
-      return ''
-    }
-  }
-  const start = Math.max(0, size - bytesToRead)
-  const buf = Buffer.allocUnsafe(bytesToRead)
-  let fd: number | null = null
-  try {
-    fd = openSync(filePath, 'r')
-    const count = readSync(fd, buf, 0, bytesToRead, start)
-    const text = buf.toString('utf8', 0, count)
-    const firstNewline = text.indexOf('\n')
-    return firstNewline >= 0 ? text.slice(firstNewline + 1) : text
-  } catch {
-    return ''
-  } finally {
-    if (fd !== null) {
-      try { closeSync(fd) } catch { /* ignore */ }
-    }
-  }
-}
-
 /** 零正则逐行切分字符串，避免大文本 split(/\r?\n/) 产生巨量中间数组 */
 function iterateTextLines(content: string, onLine: (line: string) => void): void {
   const len = content.length
@@ -347,114 +319,6 @@ function iterateTextLines(content: string, onLine: (line: string) => void): void
     if (end > start) onLine(content.slice(start, end))
     start = nl + 1
   }
-}
-
-/** 分块逐行扫描超大 JSONL（最高 512 MiB，峰值内存 < 2 MiB），避免 40MB+ 长会话被截断 */
-function forEachFileLine(filePath: string, size: number, onLine: (line: string) => void): void {
-  if (size <= 0) return
-
-  // 兼容 Codex 压缩归档日志 `.jsonl.zst`（Node 24 原生 zstd）
-  if (filePath.endsWith('.zst')) {
-    const decompress = (zlib as unknown as { zstdDecompressSync?: (buf: Buffer) => Buffer }).zstdDecompressSync
-    if (typeof decompress !== 'function' || size > MAX_SINGLE_FILE_BYTES) return
-    try {
-      const compressed = readFileSync(filePath)
-      iterateTextLines(decompress(compressed).toString('utf8'), onLine)
-    } catch {
-      // 忽略损坏或正在写入的压缩文件
-    }
-    return
-  }
-
-  if (size <= 8 * 1024 * 1024) {
-    let content = ''
-    try {
-      content = readFileSync(filePath, 'utf8')
-    } catch {
-      return
-    }
-    iterateTextLines(content, onLine)
-    return
-  }
-
-  const startOffset = size > MAX_STREAM_FILE_BYTES ? size - MAX_STREAM_FILE_BYTES : 0
-  let fd: number | null = null
-  try {
-    fd = openSync(filePath, 'r')
-    const buf = Buffer.allocUnsafe(STREAM_CHUNK_BYTES)
-    let pos = startOffset
-    let carry = ''
-    let skipFirstPartial = startOffset > 0
-    while (pos < size) {
-      const toRead = Math.min(STREAM_CHUNK_BYTES, size - pos)
-      const bytesRead = readSync(fd, buf, 0, toRead, pos)
-      if (bytesRead <= 0) break
-      pos += bytesRead
-      const chunk = carry + buf.toString('utf8', 0, bytesRead)
-      let start = 0
-      let nl = chunk.indexOf('\n', start)
-      while (nl !== -1) {
-        const line = nl > start && chunk.charCodeAt(nl - 1) === 13
-          ? chunk.slice(start, nl - 1)
-          : chunk.slice(start, nl)
-        if (skipFirstPartial) {
-          skipFirstPartial = false
-        } else if (line) {
-          onLine(line)
-        }
-        start = nl + 1
-        nl = chunk.indexOf('\n', start)
-      }
-      carry = chunk.slice(start)
-    }
-    if (!skipFirstPartial && carry) {
-      const trimmed = carry.endsWith('\r') ? carry.slice(0, -1) : carry
-      if (trimmed) onLine(trimmed)
-    }
-  } catch {
-    // 忽略并发轮转或权限异常
-  } finally {
-    if (fd !== null) {
-      try { closeSync(fd) } catch { /* ignore */ }
-    }
-  }
-}
-
-function collectFiles(
-  rootDir: string,
-  minMtimeMs: number,
-  matcher: (fileName: string) => boolean,
-  maxDepth = MAX_DIR_DEPTH,
-): FileCandidate[] {
-  if (!existsSync(rootDir)) return []
-  const found: FileCandidate[] = []
-  const walk = (dir: string, depth: number): void => {
-    if (depth > maxDepth) return
-    let entries: Dirent[]
-    try {
-      entries = readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      const fullPath = join(dir, entry.name)
-      if (entry.isDirectory()) {
-        walk(fullPath, depth + 1)
-      } else if (entry.isFile() && matcher(entry.name)) {
-        try {
-          const st = statSync(fullPath)
-          if (st.size > 0 && st.mtimeMs >= minMtimeMs) {
-            found.push({ path: fullPath, mtimeMs: st.mtimeMs, size: st.size })
-          }
-        } catch {
-          // 跳过并发删除或不可读文件
-        }
-      }
-    }
-  }
-  walk(rootDir, 0)
-  found.sort((a, b) => b.mtimeMs - a.mtimeMs)
-  return found.slice(0, MAX_FILES_PER_PROVIDER)
 }
 
 /* ---------------- 1. Codex 本地会话解析器（支持账本/快照对账与分叉去重） ---------------- */
@@ -902,39 +766,6 @@ export function parseCodexSessionFile(filePath: string, content: string, fallbac
   return acc.finish()
 }
 
-function scanCodexSessionFile(filePath: string, size: number, fallbackMtimeMs: number): NormalizedUsageEvent[] {
-  const acc = createCodexSessionAccumulator(filePath, fallbackMtimeMs)
-  forEachFileLine(filePath, size, acc.pushLine)
-  return acc.finish()
-}
-
-function collectCodexFiles(codexHome: string, minMtimeMs: number): FileCandidate[] {
-  const isRollout = (name: string): boolean => name.endsWith('.jsonl') || name.endsWith('.jsonl.zst')
-  const sessionsFiles = collectFiles(join(codexHome, 'sessions'), minMtimeMs, isRollout)
-  const archivedFiles = collectFiles(join(codexHome, 'archived_sessions'), minMtimeMs, isRollout)
-
-  // 同名去重：优先 sessions/ 中的明文 .jsonl，再退回 archived_sessions/ 与 .jsonl.zst
-  const byStem = new Map<string, { readonly candidate: FileCandidate; readonly rank: number }>()
-  const consider = (list: readonly FileCandidate[], isArchived: boolean): void => {
-    for (const candidate of list) {
-      const name = basename(candidate.path)
-      const isZst = name.endsWith('.zst')
-      const stem = name.replace(/\.jsonl(?:\.zst)?$/i, '')
-      const rank = (isArchived ? 2 : 0) + (isZst ? 1 : 0)
-      const prev = byStem.get(stem)
-      if (!prev || rank < prev.rank) {
-        byStem.set(stem, { candidate, rank })
-      }
-    }
-  }
-  consider(sessionsFiles, false)
-  consider(archivedFiles, true)
-  return Array.from(byStem.values())
-    .map((item) => item.candidate)
-    .sort((a, b) => b.mtimeMs - a.mtimeMs)
-    .slice(0, MAX_FILES_PER_PROVIDER)
-}
-
 /* ---------------- 2. Claude Code 本地会话解析器（流式去重与 Advisor 子调用） ---------------- */
 
 interface ClaudeTrackedEvent {
@@ -1107,12 +938,6 @@ export function parseClaudeSessionFile(filePath: string, content: string, fallba
   return acc.finish()
 }
 
-function scanClaudeSessionFile(filePath: string, size: number, fallbackMtimeMs: number): NormalizedUsageEvent[] {
-  const acc = createClaudeSessionAccumulator(filePath, fallbackMtimeMs)
-  forEachFileLine(filePath, size, acc.pushLine)
-  return acc.finish()
-}
-
 /* ---------------- 3. Antigravity 官方本地数据库（主源）+ Transcript（回退） ---------------- */
 
 export function parseAntigravityTranscriptFile(
@@ -1196,80 +1021,6 @@ function antigravityProductRoots(homeDir: string): readonly string[] {
     join(homeDir, '.gemini', 'antigravity-cli'),
     join(homeDir, '.gemini', 'antigravity-ide'),
   ]
-}
-
-function collectAntigravitySources(homeDir: string, minMtimeMs: number): AntigravitySourceCandidate[] {
-  const roots = antigravityProductRoots(homeDir)
-  const results: AntigravitySourceCandidate[] = []
-  const dbSessions = new Set<string>()
-
-  // 1. 主源：只读扫描各产品目录 conversations/<uuid>.db（含 WAL 时间戳/大小）
-  for (const root of roots) {
-    const convDir = join(root, 'conversations')
-    if (!existsSync(convDir)) continue
-    let entries: Dirent[]
-    try {
-      entries = readdirSync(convDir, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const entry of entries) {
-      if (!entry.isFile()) continue
-      const match = SESSION_DB_RE.exec(entry.name)
-      if (!match?.[1]) continue
-      const cid = match[1].toLowerCase()
-      const dbPath = join(convDir, entry.name)
-      const stamp = sqliteStamp(dbPath)
-      if (!stamp || stamp.size <= 0) continue
-      dbSessions.add(cid)
-      if (stamp.mtimeMs >= minMtimeMs) {
-        results.push({
-          kind: 'db',
-          path: dbPath,
-          mtimeMs: stamp.mtimeMs,
-          size: stamp.size,
-          conversationId: cid,
-        })
-      }
-    }
-  }
-
-  // 2. 回退源：仅对无 .db 的会话扫描 brain/<uuid>/.system_generated/logs/transcript.jsonl
-  for (const root of roots) {
-    const brainDir = join(root, 'brain')
-    if (!existsSync(brainDir)) continue
-    let dirs: Dirent[]
-    try {
-      dirs = readdirSync(brainDir, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const entry of dirs) {
-      if (!entry.isDirectory()) continue
-      if (!SESSION_UUID_RE.test(entry.name)) continue
-      const cid = entry.name.toLowerCase()
-      if (dbSessions.has(cid)) continue
-      const transcript = join(brainDir, entry.name, '.system_generated', 'logs', 'transcript.jsonl')
-      if (!existsSync(transcript)) continue
-      try {
-        const st = statSync(transcript)
-        if (st.size > 0 && st.mtimeMs >= minMtimeMs) {
-          results.push({
-            kind: 'transcript',
-            path: transcript,
-            mtimeMs: st.mtimeMs,
-            size: st.size,
-            conversationId: cid,
-          })
-        }
-      } catch {
-        // 跳过不可读文件
-      }
-    }
-  }
-
-  results.sort((a, b) => b.mtimeMs - a.mtimeMs)
-  return results.slice(0, MAX_FILES_PER_PROVIDER)
 }
 
 /* ---------------- 4. OpenCode 本地只读数据库解析器（修复 1.x/2.x 双重计费） ---------------- */
@@ -1610,26 +1361,6 @@ function readCruxConversationEvents(dbPath: string, cutoffMs: number): Normalize
 }
 
 /* ---------------- 统一探测与增量同步 ---------------- */
-
-function sqliteStamp(dbPath: string): { readonly mtimeMs: number; readonly size: number } | null {
-  if (!existsSync(dbPath)) return null
-  try {
-    const main = statSync(dbPath)
-    let mtimeMs = main.mtimeMs
-    let size = main.size
-    const walPath = `${dbPath}-wal`
-    if (existsSync(walPath)) {
-      try {
-        const wal = statSync(walPath)
-        mtimeMs = Math.max(mtimeMs, wal.mtimeMs)
-        size += wal.size
-      } catch { /* ignore */ }
-    }
-    return { mtimeMs, size }
-  } catch {
-    return null
-  }
-}
 
 export function inspectLocalSources(options?: LocalScanOptions): readonly LocalSourceDescriptor[] {
   const home = options?.homeDir ?? homedir()

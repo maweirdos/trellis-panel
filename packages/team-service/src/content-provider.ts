@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { TEAM_CONTENT_MAX_OUTPUT_BYTES, teamContentUsageSchema, type TeamContentUsage } from '../../../src/shared/team-content'
+import { TEAM_CONTENT_MAX_OUTPUT_BYTES, teamContentUsageSchema, type TeamContentUsage } from '@shared/team-content'
 import { validateContentEndpoint } from './content-credentials'
 
 export const contentProviderEnvelopeSchema = z.object({

@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { teamContentJobReplySchema, type TeamContentJobReply } from '../../../src/shared/team-content'
+import { teamContentJobReplySchema, type TeamContentJobReply } from '@shared/team-content'
+import { callContentProvider, contentProviderEnvelopeSchema } from './content-provider'
+import { TeamServiceError } from './errors'
 import type { TeamStore } from './store-client'
 import type { StoreActor } from './store-types'
-import { TeamServiceError } from './errors'
-import { callContentProvider, contentProviderEnvelopeSchema } from './content-provider'
 
 type Flight = { controller: AbortController; done: Promise<void> }
 const preparedSchema = z.object({ reply: teamContentJobReplySchema, dispatchToken: z.string().uuid().nullable() }).strict()

@@ -1,22 +1,22 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { isReviewedImportTemplate } from '../../../src/shared/trellis-reviewed-sources'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
-import type { CruxSpace, CruxTask } from '../../../src/shared/crux'
-import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
-import { teamIdSchema, teamRelativePathSchema, type TeamCommandReply, type TeamPage } from '../../../src/shared/team-platform'
-import { sameTeamTaskRef, teamTaskIdentity, teamTaskRefSchema, type TeamTaskRef } from '../../../src/shared/team-task-execution'
+import type { CruxSpace, CruxTask } from '@shared/crux'
+import { canReadCruxSpace } from '@shared/crux-domain/commands'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
 import {
   assertImportShareableText, canonicalImportJson, importCandidateSchema, importCommandSchema, importListQuerySchema, importManifestSchema,
   importNamespaceSchema, importReceiptSchema, importTaskMappingSchema, importTaskQuerySchema, importTaskSummary, type ImportHistoryEntry,
   type ImportCandidate, type ImportCommand, type ImportManifest, type ImportNamespace, type ImportReceipt, type ImportTaskMapping
-} from '../../../src/shared/team-import'
+} from '@shared/team-import'
+import { teamIdSchema, teamRelativePathSchema, type TeamCommandReply, type TeamPage } from '@shared/team-platform'
+import { sameTeamTaskRef, teamTaskIdentity, teamTaskRefSchema, type TeamTaskRef } from '@shared/team-task-execution'
+import { isReviewedImportTemplate } from '@shared/trellis-reviewed-sources'
+import { admittedBlobBytes, BLOB_EXISTS_SQL } from './blob-quota'
 import type { CreationsHost } from './creations'
 import type { CruxWorkspaceHost } from './crux-workspace'
-import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import type { StoreActor, StorePrincipal } from './store-types'
 import { createStoredDecoder } from './stored-decoder'
-import { admittedBlobBytes, BLOB_EXISTS_SQL } from './blob-quota'
 
 export type ImportsHost = Omit<CreationsHost, 'identity'> & Pick<CruxWorkspaceHost, 'identity'> & {
   body(digest: string): Buffer

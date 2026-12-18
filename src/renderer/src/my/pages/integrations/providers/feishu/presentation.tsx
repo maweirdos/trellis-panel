@@ -1,9 +1,9 @@
 import { X } from 'lucide-react'
 import type { JSX, ReactNode } from 'react'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
+import { Modal } from '@/my/ui'
 import type { FeishuConnection } from '@shared/feishu-integration'
-import { FeedbackNotice } from '../../../../FeedbackNotice'
-import { Modal } from '../../../../ui'
-import { IntegrationProductIcon } from '../../IntegrationProductIcon'
 
 const connectionStates: Record<FeishuConnection['state'], string> = {
   verified: '应用已验证 · 未开始接收',

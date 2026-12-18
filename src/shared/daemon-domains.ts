@@ -1,12 +1,12 @@
+import type { z } from 'zod'
 import { runtimeWireSchema } from './daemon/wire'
-import { GITLAB_DAEMON } from './gitlab-integration'
+import { DINGTALK_DAEMON } from './dingtalk-integration'
+import { EXTERNAL_WORK_DAEMON, EXTERNAL_WORK_MUTATING_METHODS } from './external-work'
+import { FEISHU_DAEMON } from './feishu-integration'
 import { GITLAB_DELIVERY_DAEMON } from './gitlab-delivery'
+import { GITLAB_DAEMON } from './gitlab-integration'
 import { JENKINS_DELIVERY_DAEMON } from './jenkins-delivery'
 import { JIRA_DAEMON, JIRA_MUTATING_METHODS } from './jira-integration'
-import { EXTERNAL_WORK_DAEMON, EXTERNAL_WORK_MUTATING_METHODS } from './external-work'
-import { DINGTALK_DAEMON } from './dingtalk-integration'
-import { FEISHU_DAEMON } from './feishu-integration'
-import type { z } from 'zod'
 
 /** Project parser signatures per key so generic routing keeps the schema output
  * correlation without the full Zod schema's polymorphic `this` surface. */

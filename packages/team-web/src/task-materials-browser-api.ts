@@ -1,22 +1,22 @@
 import { z } from 'zod'
-import { sourcePartReply } from '../../../src/shared/task-source-files'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
 import {
   cruxSourcePartSchema, cruxMaterialScopeSchema, cruxMaterialListSchema, cruxMaterialReadSchema,
   cruxMaterialHistorySchema, cruxMaterialCommandSchema, cruxMaterialRecoverySchema,
   type CruxTaskMaterialsApi, type CruxMaterialScope, type CruxMaterialReply
-} from '../../../src/shared/crux-task-materials'
+} from '@shared/crux-task-materials'
+import { sourcePartReply } from '@shared/task-source-files'
 import {
   teamTaskMaterialListSchema, teamTaskMaterialViewSchema, teamTaskMaterialHistorySchema,
   teamTaskMaterialSubmissionsSchema, teamTaskMaterialReceiptSchema,
   type TeamTaskMaterialCommand, type TeamTaskMaterialMetadata, type TeamTaskMaterialReceipt,
   type TeamTaskMaterialCommandReply
-} from '../../../src/shared/team-task-materials'
-import type { CruxWorkspaceContext } from '../../../src/shared/crux-remote'
-import { TEAM_MAX_DOCUMENT_BYTES, type TeamSession } from './contracts'
+} from '@shared/team-task-materials'
 import {
   ApiError, authEvents, digest, isClientSession, pendingCommands, prepareCommand, request, requireBrowserCrypto,
   sendCommand, settleCommandReference, verifyDocument, type PendingCommand, type PreparedCommand
 } from './client'
+import { TEAM_MAX_DOCUMENT_BYTES, type TeamSession } from './contracts'
 import { materialReferences, rememberMaterialReference, type MaterialCommandReference } from './task-materials-browser-journal'
 
 export type BrowserTaskMaterialsOptions = {

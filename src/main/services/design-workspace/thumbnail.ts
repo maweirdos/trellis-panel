@@ -1,4 +1,3 @@
-import { BrowserWindow } from 'electron'
 import {
   existsSync,
   lstatSync,
@@ -11,9 +10,10 @@ import {
   writeFileSync
 } from 'node:fs'
 import { join } from 'node:path'
-import type { DesignPage, DesignThumbnailResult } from '../../../shared/design-workspace'
-import { DESIGN_PREVIEW_CSP } from '../../../shared/design-preview-csp'
-import { registerIdleCleanup } from '../idle-resources'
+import { BrowserWindow } from 'electron'
+import { registerIdleCleanup } from '@main/services/idle-resources'
+import { DESIGN_PREVIEW_CSP } from '@shared/design-preview-csp'
+import type { DesignPage, DesignThumbnailResult } from '@shared/design-workspace'
 
 const SAFE_UUID_RE = /^[a-f0-9-]{36}$/i
 const THUMB_SCHEMA_VERSION = 1

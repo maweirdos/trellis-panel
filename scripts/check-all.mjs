@@ -35,6 +35,7 @@ function assertTeamModules(pkgDir, pkgName) {
 const steps = [
   { label: 'ACP v2 dependency guard', cwd: root, args: ['scripts/check-acp-v2.mjs'] },
   { label: 'Dual-host architecture graph', cwd: root, args: ['scripts/check-architecture.mjs'] },
+  { label: 'Code standards (aliases, imports, node: protocol)', cwd: root, args: ['scripts/check-code-standards.mjs'] },
   { label: 'Design system & brand assets (desktop + team-web)', cwd: root, args: ['scripts/check-design-system.mjs'] },
   { label: 'Desktop main/preload typecheck', cwd: root, args: [tscBin, '--noEmit', '-p', 'tsconfig.node.json'] },
   { label: 'Desktop renderer typecheck', cwd: root, args: [tscBin, '--noEmit', '-p', 'tsconfig.web.json'] },

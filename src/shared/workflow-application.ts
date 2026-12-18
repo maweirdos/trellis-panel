@@ -1,8 +1,17 @@
 /** Desktop workflow DTOs. Main resolves every root, scope, owner and executor. */
 import { z } from 'zod'
-import { workflowIdSchema, runRefSchema, workflowCursorSchema, workflowJsonSchema } from './workflow'
-import type { CompiledWorkflow, ExecutionEvent, JournalSnapshot, WorkflowScope, RunRef } from './workflow'
 import type { AcpSessionMeta } from './types'
+import {
+  workflowIdSchema,
+  runRefSchema,
+  workflowCursorSchema,
+  workflowJsonSchema,
+  type CompiledWorkflow,
+  type ExecutionEvent,
+  type JournalSnapshot,
+  type WorkflowScope,
+  type RunRef,
+} from './workflow'
 
 export const managedTaskDirSchema = z.string().min(1).max(256).regex(/^[^\\/.:\u0000-\u001f]+$/).refine((s) => s !== 'archive' && s === s.trim())
 export const workflowOriginSchema = z.object({ sessionId: workflowIdSchema, connectionGeneration: workflowIdSchema }).strict()

@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { designFrameSchema, designPagesSchema } from '../../../shared/design-workspace'
-import { designGenerationOutputSchema } from '../../../shared/design-generation'
-import { conversationSendSchema } from '../../../shared/private-conversations'
-import { IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
-import type { PrivateConversations } from '../private-conversations/service'
+import type { PrivateConversations } from '@main/services/private-conversations/service'
+import { designGenerationOutputSchema } from '@shared/design-generation'
+import { designFrameSchema, designPagesSchema } from '@shared/design-workspace'
+import { IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
+import { conversationSendSchema } from '@shared/private-conversations'
 
 const id = z.string().uuid()
 const digest = z.string().regex(/^[a-f0-9]{64}$/)

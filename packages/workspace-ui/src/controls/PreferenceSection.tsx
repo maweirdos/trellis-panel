@@ -1,5 +1,5 @@
+import '@workspace/styles/preferences.css'
 import { Children, cloneElement, isValidElement, useId, type JSX, type ReactNode } from 'react'
-import '../styles/preferences.css'
 
 export function PreferenceSection({ id, title, children, action }: {
   id: string

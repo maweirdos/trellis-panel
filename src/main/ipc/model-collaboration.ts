@@ -1,14 +1,14 @@
 import { app, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
-import { DaemonError } from '../platform/errors'
-import { profileRoot } from '../platform/storage-paths'
-import { ipcEvent, ipcInvoke } from '../../shared/ipc-channels'
-import type { IpcFail } from '../../shared/ipc-errors'
+import { DaemonError } from '@main/platform/errors'
+import { profileRoot } from '@main/platform/storage-paths'
+import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '@main/services/crux/connection-service'
+import { observeConversationWorkspace, runtimeCall } from '@main/services/daemon-client/runtime'
+import { ipcEvent, ipcInvoke } from '@shared/ipc-channels'
+import type { IpcFail } from '@shared/ipc-errors'
 import {
   collaborationControlSchema, collaborationListSchema, collaborationStartSchema,
   type CollaborationRun,
-} from '../../shared/model-collaboration'
-import { observeConversationWorkspace, runtimeCall } from '../services/daemon-client/runtime'
-import { cruxStableWorkspaceGeneration, cruxWorkspaceStatus } from '../services/crux/connection-service'
+} from '@shared/model-collaboration'
 import { handle } from './registry'
 
 type Scope = { root: string; matchesRoot(value: unknown): boolean; isCurrent(): boolean }
@@ -74,7 +74,7 @@ export function registerModelCollaborationIpc(getMain: () => BrowserWindow | nul
           }
         }
         const ticket = input.team
-          ? await (await import('../services/model-collaboration/team')).resolveCollaborationTeam(profileRoot(app), input, valid)
+          ? await (await import('@main/services/model-collaboration/team')).resolveCollaborationTeam(profileRoot(app), input, valid)
           : undefined
         if (!valid()) throw Error('页面或任务已变化，请重新核对。')
         submitted = 'commandId' in input

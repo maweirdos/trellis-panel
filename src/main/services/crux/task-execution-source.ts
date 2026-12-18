@@ -1,10 +1,10 @@
-import { cruxWorkQuerySchema, type CruxWorkQuery } from '../../../shared/crux-work'
-import type { CruxWorkspaceContext } from '../../../shared/crux-remote'
-import type { TeamTaskCodeResourceDto } from '../../../shared/team-code-resources'
-import { withDesktopTeamService } from '../team-desktop'
-import { selectTaskCreationReferences } from '../creations/task-references'
-import { selectTaskMaterialInputs } from './task-material-inputs'
+import { selectTaskCreationReferences } from '@main/services/creations/task-references'
+import { withDesktopTeamService } from '@main/services/team-desktop'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import { cruxWorkQuerySchema, type CruxWorkQuery } from '@shared/crux-work'
+import type { TeamTaskCodeResourceDto } from '@shared/team-code-resources'
 import { cruxWorkspaceGeneration, cruxWorkspaceStatus } from './connection-service'
+import { selectTaskMaterialInputs } from './task-material-inputs'
 import { CruxWorkError, readCruxWorkSource, type CruxWorkSource, type CruxWorkSourceDependencies } from './task-workspace-source'
 
 export type TaskExecutionSource = CruxWorkSource & { codeResource: TeamTaskCodeResourceDto }

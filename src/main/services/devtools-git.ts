@@ -1,21 +1,29 @@
 /** Fixed, bounded queries for the read-only Git viewer; task mutations live in git.ts. */
-import { createHash } from 'crypto'
-import { lstat, open, readdir, realpath } from 'fs/promises'
-import { isAbsolute, join, relative, resolve, sep, win32 } from 'path'
+import { createHash } from 'node:crypto'
+import { lstat, open, readdir, realpath } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep, win32 } from 'node:path'
 import { z } from 'zod'
-import { errorText } from '../../shared/errors'
-import { IpcErrorCode, ipcFail, type IpcFail } from '../../shared/ipc-errors'
-import { GIT_HISTORY_LIMIT, GIT_HISTORY_PAGE_SIZE } from '../../shared/git-readonly'
-import type {
-  GitCommitCoAuthor, GitCommitDiffResult, GitCommitFile, GitCommitResult, GitCommitStats,
-  GitHistoryCommit, GitHistoryRef, GitHistoryResult, GitHistoryUncommitted
-} from '../../shared/git-readonly'
-import type { GitReadonlyFileDiff, GitReadonlyStatus, GitStatusEntry } from '../../shared/types'
-import { checkedGit, GIT_DIFF_CAP, GitReadError, readGit } from './git-readonly-reader'
+import { errorText } from '@shared/errors'
+import {
+  GIT_HISTORY_LIMIT,
+  GIT_HISTORY_PAGE_SIZE,
+  type GitCommitCoAuthor,
+  type GitCommitDiffResult,
+  type GitCommitFile,
+  type GitCommitResult,
+  type GitCommitStats,
+  type GitHistoryCommit,
+  type GitHistoryRef,
+  type GitHistoryResult,
+  type GitHistoryUncommitted,
+} from '@shared/git-readonly'
+import { IpcErrorCode, ipcFail, type IpcFail } from '@shared/ipc-errors'
+import type { GitReadonlyFileDiff, GitReadonlyStatus, GitStatusEntry } from '@shared/types'
 import { ensureNoActiveWorktreeFilters, fastResolveRepoMeta } from './git-filter-safety'
+import { checkedGit, GIT_DIFF_CAP, GitReadError, readGit } from './git-readonly-reader'
 
 // Keep the old service type exports for existing callers.
-export type { GitReadonlyStatus, GitStatusEntry } from '../../shared/types'
+export type { GitReadonlyStatus, GitStatusEntry } from '@shared/types'
 export type GitFileDiffResult = GitReadonlyFileDiff
 
 const oid = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i)

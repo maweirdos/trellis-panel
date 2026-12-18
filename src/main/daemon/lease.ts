@@ -1,12 +1,12 @@
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, rmdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
-import { daemonLeaseSchema, type DaemonLease } from './lease-schema'
-import { assertLease, readLease } from './lease-record'
+import { DaemonError } from '@main/platform/errors'
+import { writeAtomic } from '@main/platform/files'
+import { processIdentity, sameOwner } from '@main/platform/windows-native'
 import type { DaemonContext } from './context'
-import { processIdentity, sameOwner } from '../platform/windows-native'
-import { writeAtomic } from '../platform/files'
-import { DaemonError } from '../platform/errors'
+import { assertLease, readLease } from './lease-record'
+import { daemonLeaseSchema, type DaemonLease } from './lease-schema'
 import { assertLifecycleReleased } from './lifecycle-fence'
 
 export { assertLease, readLease, daemonLeaseSchema, type DaemonLease }

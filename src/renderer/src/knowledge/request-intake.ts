@@ -1,7 +1,7 @@
 import { create } from 'zustand'
-import { useApp } from '../store'
-import { projectRootKey } from '../my/navigation'
-import { useMy } from '../my/store'
+import { projectRootKey } from '@/my/navigation'
+import { useMy } from '@/my/store'
+import { useApp } from '@/store'
 
 export interface KnowledgeRequestDraft {
   id: string

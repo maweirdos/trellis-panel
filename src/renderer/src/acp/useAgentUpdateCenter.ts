@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
+import { api, hasIpc } from '@/api'
 import type { AcpAgentStatus, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress } from '@shared/types'
-import { api, hasIpc } from '../api'
 import {
   ensureRuntimeInventoryLoaded,
   getRuntimeInventorySnapshot,

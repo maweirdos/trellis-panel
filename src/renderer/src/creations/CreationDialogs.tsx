@@ -1,12 +1,16 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import { ArrowUpRight, Check, ChevronDown, FileText, Link2, Loader2, Monitor, Upload, X } from 'lucide-react'
-import type { CreationCommandReply, CreationPrivateSource, CreationView } from '@shared/creations'
-import { CREATION_MAX_BODY_BYTES } from '@shared/creations'
-import { Button, Checkbox, Dropdown, DropdownItem, Modal } from '../my/ui'
-import { useCrux } from '../crux/store'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
+import { useCrux } from '@/crux/store'
+import { Button, Checkbox, Dropdown, DropdownItem, Modal } from '@/my/ui'
+import {
+  type CreationCommandReply,
+  type CreationPrivateSource,
+  type CreationView,
+  CREATION_MAX_BODY_BYTES,
+} from '@shared/creations'
+import { discardCreationForm, openCreationForm, readCreationForm, settleCreationForm, subscribeCreationForm, updateCreationForm, type CreationFormIdentity, type RetainedCreationForm } from '@workspace/creations/creation-form-memory'
 import { bodySize, validateDraft } from '@workspace/creations/creation-state'
 import { useCreationCommands, useCreationOwner } from './hooks'
-import { discardCreationForm, openCreationForm, readCreationForm, settleCreationForm, subscribeCreationForm, updateCreationForm, type CreationFormIdentity, type RetainedCreationForm } from '@workspace/creations/creation-form-memory'
 
 type Commands = ReturnType<typeof useCreationCommands>
 

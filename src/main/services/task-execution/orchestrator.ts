@@ -1,36 +1,57 @@
-import type { WorktreeResourceRequest, WorktreeResourceView } from '../../../shared/task-worktree-resources'
-import { deliveryRemovalBlocker, inspectResources, inspectSessionRemoval, reclaimResources } from './worktree-resources'
-import { dueForReclamation, manageWorktree } from './worktree-management'
-import { profileRoot } from '../../platform/storage-paths'
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { TaskSessionStore } from './session-store'
-import { recheckJiraTargets } from './jira-targets'
-import { taskVerificationRecordSchema, type TaskVerificationRecord } from '../../../shared/task-verification'
-import { directFileWrites, isDirectPersonalDelivery, observeTurnDelivery, settledTaskStatus, taskRun } from './turn-continuity'
-import { OrphanReconciler } from './orphan-reconciler'
 import { basename, join } from 'node:path'
 import { app, dialog, type BrowserWindow } from 'electron'
-import type {
-  ConversationThreadCommand,
-  ConversationThreadEventCursor,
-  ConversationThreadEventPage,
-  ConversationThreadSnapshot,
-} from '../../../shared/conversation/command-runtime'
-import { CONVERSATION_READ_PAGE_LIMIT } from '../../../shared/conversation/desktop'
+import { profileRoot } from '@main/platform/storage-paths'
+import { broadcastToWindows } from '@main/services/bridge'
+import {
+  cruxStableWorkspaceGeneration,
+  cruxWorkspaceSnapshot,
+  cruxWorkspaceStatus,
+  executeCruxWorkspace,
+} from '@main/services/crux/connection-service'
+import { callBotDaemon } from '@main/services/daemon-client/bots'
+import {
+  applyConversationCommand,
+  createConversationThread,
+  describeConversationDriver,
+  listConversationDrivers,
+  readConversationEventDelta,
+  readConversationCommand,
+  readConversationThread,
+} from '@main/services/daemon-client/conversation'
+import { daemonManager } from '@main/services/daemon-client/manager'
+import { createExternalWorkClient } from '@main/services/daemon-client/provider-workspaces'
+import { observeConversationWorkspace } from '@main/services/daemon-client/runtime'
+import { checkedDirectory, directoryIdentity, pathKey } from '@main/services/private-conversations/files'
+import { workbenchFile } from '@main/services/project-workbench/files'
+import { getSettings } from '@main/services/store'
+import { getProjectGeneration, getProjectRoot } from '@main/state'
+import { BOT_DAEMON } from '@shared/bot-domain'
 import {
   encodeConversationAgentTags,
   encodeConversationBotOwnerTags,
   encodeConversationOriginTags,
   stripConversationAgentWirePrefix,
-} from '../../../shared/conversation/agent-binding'
-import type { ConversationDriverSummary } from '../../../shared/conversation/driverCatalog'
-import { BOT_DAEMON } from '../../../shared/bot-domain'
-import { providerIdSchema } from '../../../shared/integrations'
-import { ipcEvent } from '../../../shared/ipc-channels'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
+} from '@shared/conversation/agent-binding'
+import type {
+  ConversationThreadCommand,
+  ConversationThreadEventCursor,
+  ConversationThreadEventPage,
+  ConversationThreadSnapshot,
+} from '@shared/conversation/command-runtime'
+import { CONVERSATION_READ_PAGE_LIMIT } from '@shared/conversation/desktop'
+import type { ConversationDriverSummary } from '@shared/conversation/driverCatalog'
+import { providerIdSchema } from '@shared/integrations'
+import { ipcEvent } from '@shared/ipc-channels'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import {
-  type TaskExecutionApproval,
+  taskAdoptionPreviewRequestSchema, taskAdoptionRequestSchema,
+  type TaskAdoptionPreview, type TaskAdoptionPreviewRequest, type TaskAdoptionRequest,
+} from '@shared/task-adoption'
+import type { TaskChanges, TaskChangesRequest } from '@shared/task-changes'
+import type { CodeDeliveryPreview, CodeDeliveryPreviewRequest, CodeDeliveryRequest } from '@shared/task-code-delivery'
+import {
   type TaskExecutionBotDelegation,
   type TaskExecutionDeletePreflight,
   type TaskExecutionDeletePreflightInput,
@@ -50,7 +71,6 @@ import {
   type TaskExecutionSession,
   type TaskExecutionStatus,
   type TaskExecutionSteerInput,
-  type TaskExecutionStep,
   type TaskExecutionSyncOutputsInput,
   type TaskExecutionWorkspace,
   formatUserFacingExecutionError,
@@ -59,8 +79,25 @@ import {
   sameTaskExternalRef,
   PANEL_READONLY_UNAVAILABLE,
   taskExecutionLaunchRequestSchema,
-} from '../../../shared/task-execution-session'
-import { broadcastToWindows } from '../bridge'
+} from '@shared/task-execution-session'
+import type { TaskReleaseRequest, TaskReleaseResult } from '@shared/task-release'
+import { taskVerificationRecordSchema, type TaskVerificationRecord } from '@shared/task-verification'
+import type { WorktreeResourceRequest, WorktreeResourceView } from '@shared/task-worktree-resources'
+import { withTreeChanges } from './adoption-guard'
+import {
+  buildContextInspectionSnapshot,
+  buildInitialWirePayload,
+} from './context-envelope'
+import { recheckJiraTargets } from './jira-targets'
+import { checkLaunchMembers, fetchLaunchBranches, launchTargets } from './launch-members'
+import { OrphanReconciler } from './orphan-reconciler'
+import {
+  assertPanelDirectories,
+  assertPanelPurpose,
+  capturePanelSource,
+  panelExecutionDirectory,
+  workspaceIdentity,
+} from './panel-admission'
 import {
   extractMessageText,
   extractRunFailureMessage,
@@ -69,56 +106,16 @@ import {
   stepsEqual,
   toIsoTimestamp,
 } from './projection'
-import {
-  cruxStableWorkspaceGeneration,
-  cruxWorkspaceSnapshot,
-  cruxWorkspaceStatus,
-  executeCruxWorkspace,
-} from '../crux/connection-service'
-import { callBotDaemon } from '../daemon-client/bots'
-import {
-  applyConversationCommand,
-  createConversationThread,
-  describeConversationDriver,
-  listConversationDrivers,
-  readConversationEventDelta,
-  readConversationCommand,
-  readConversationThread,
-} from '../daemon-client/conversation'
-import { daemonManager } from '../daemon-client/manager'
-import { observeConversationWorkspace } from '../daemon-client/runtime'
-import { createExternalWorkClient } from '../daemon-client/provider-workspaces'
-import { checkedDirectory, directoryIdentity, hash, pathKey } from '../private-conversations/files'
-import { workbenchFile } from '../project-workbench/files'
-import {
-  assertPanelDirectories,
-  assertPanelPurpose,
-  capturePanelSource,
-  panelExecutionDirectory,
-  workspaceIdentity,
-} from './panel-admission'
-import { getProjectGeneration, getProjectRoot } from '../../state'
-import { checkLaunchMembers, fetchLaunchBranches, launchTargets } from './launch-members'
-import { getSettings } from '../store'
-import {
-  buildContextInspectionSnapshot,
-  buildInitialWirePayload,
-} from './context-envelope'
+import { TaskSessionStore } from './session-store'
+import { captureTurnPoints, comparisonChildren, revertTaskTurn, taskChanges } from './task-changes'
 import {
   prepareTaskExecutionCommand,
   type TaskCommandPolicyOutcome,
   type TaskCommandPostApplyMeta,
 } from './task-command-policy'
-import {
-  taskAdoptionPreviewRequestSchema, taskAdoptionRequestSchema,
-  type TaskAdoptionPreview, type TaskAdoptionPreviewRequest, type TaskAdoptionRequest,
-} from '../../../shared/task-adoption'
+import { directFileWrites, isDirectPersonalDelivery, observeTurnDelivery, settledTaskStatus, taskRun } from './turn-continuity'
 import { adoptWorktreeChanges, previewAdoption } from './worktree-adoption'
-import { withTreeChanges } from './adoption-guard'
-import type { TaskChanges, TaskChangesRequest } from '../../../shared/task-changes'
-import type { CodeDeliveryPreview, CodeDeliveryPreviewRequest, CodeDeliveryRequest } from '../../../shared/task-code-delivery'
-import type { TaskReleaseRequest, TaskReleaseResult } from '../../../shared/task-release'
-import { captureTurnPoints, comparisonChildren, revertTaskTurn, taskChanges } from './task-changes'
+import { dueForReclamation, manageWorktree } from './worktree-management'
 import {
   captureWorkspaceBaselineTree,
   collectDelivery,
@@ -129,6 +126,7 @@ import {
   runHostVerificationChecks,
   verifyArtifactPaths,
 } from './worktree-manager'
+import { deliveryRemovalBlocker, inspectResources, inspectSessionRemoval, reclaimResources } from './worktree-resources'
 
 /**
  * 兜底心跳间隔：正常流式事件由 Daemon push-events（~25ms 合并推送）实时驱动，
@@ -1468,7 +1466,7 @@ export class TaskExecutionOrchestrator {
         }
       }
       if (req.intent === 'implement') {
-        const { runtimeGroupStore } = await import('../app-runtime/task-runtime-group-store')
+        const { runtimeGroupStore } = await import('@main/services/app-runtime/task-runtime-group-store')
         deliveryRules = runtimeGroupStore(req.repoRoot, req.taskId).settings().delivery
       }
       engine = await this.resolveEngine(req.repoRoot, req, source.isCurrent)

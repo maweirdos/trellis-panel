@@ -1,9 +1,9 @@
-import { memo, useId, useState, type JSX } from 'react'
 import { ArrowDown, ArrowUp, ChevronRight, FileDiff, GitCommitHorizontal, History } from 'lucide-react'
+import { memo, useId, useState, type JSX } from 'react'
+import { UnifiedDiff } from '@/my/git/UnifiedDiff'
+import { Button, Checkbox, DisclosureGrid, SummaryDisclosure } from '@/my/ui'
 import type { CodeDeliveryMember, CodeDeliveryRecord } from '@shared/task-code-delivery'
 import type { TaskExecutionDiffFile } from '@shared/task-execution-session'
-import { UnifiedDiff } from '../../my/git/UnifiedDiff'
-import { Button, Checkbox, DisclosureGrid, SummaryDisclosure } from '../../my/ui'
 
 const fileStatus = { added: '新增', deleted: '删除', renamed: '重命名', modified: '修改' }
 const operation = {

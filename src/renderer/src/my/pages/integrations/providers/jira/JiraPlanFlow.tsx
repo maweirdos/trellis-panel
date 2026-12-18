@@ -1,10 +1,16 @@
-import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
+import './jira.css'
 import { ChevronRight } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
+import { Select } from '@/components/Select'
+import { useIntegrationAction } from '@/my/pages/integrations/hooks'
+import { Button, Checkbox, DisclosureGrid, Modal, Tabs } from '@/my/ui'
+import { useEscLayer } from '@/utils/use-esc-layer'
 import type { ExecutionTarget, IntegrationSource } from '@shared/integration-work'
 import { jiraPlanSchema, type JiraData, type JiraIntegrationApi, type JiraMapping, type JiraPlan } from '@shared/jira-integration'
-import { Select } from '../../../../../components/Select'
-import { useEscLayer } from '../../../../../utils/use-esc-layer'
-import { Button, Checkbox, DisclosureGrid, Modal, Tabs } from '../../../../ui'
+import { JiraFlowHeader, JIRA_SYNC_STEPS } from './JiraFlowHeader'
+import { JiraMappingFields, emptyJiraMapping } from './JiraMappingFields'
+import { useJiraConfirmation } from './use-jira-confirmation'
+import { useJiraReads } from './use-jira-reads'
 
 function JiraPlanDisclosure({ label, defaultOpen = false, className = 'text-my-sm', titleButton = false, children }: { label: string; defaultOpen?: boolean; className?: string; titleButton?: boolean; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(defaultOpen)
@@ -16,12 +22,6 @@ function JiraPlanDisclosure({ label, defaultOpen = false, className = 'text-my-s
     <DisclosureGrid open={open}><div className="mt-3 space-y-4">{children}</div></DisclosureGrid>
   </div>
 }
-import { useIntegrationAction } from '../../hooks'
-import { JiraMappingFields, emptyJiraMapping } from './JiraMappingFields'
-import { JiraFlowHeader, JIRA_SYNC_STEPS } from './JiraFlowHeader'
-import { useJiraReads } from './use-jira-reads'
-import { useJiraConfirmation } from './use-jira-confirmation'
-import './jira.css'
 
 type Scope = { expectedRoot: string; workspaceId: string }
 type EditTab = 'settings' | 'users' | 'statuses'

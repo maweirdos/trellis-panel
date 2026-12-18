@@ -1,10 +1,10 @@
-import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { lstatSync, realpathSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
-import type { LifecycleAttempt } from '../services/daemon-client/lifecycle'
-import { DaemonError } from '../platform/errors'
-import { writeExclusiveAtomic } from '../platform/files'
+import { DaemonError } from '@main/platform/errors'
+import { writeExclusiveAtomic } from '@main/platform/files'
+import type { LifecycleAttempt } from '@main/services/daemon-client/lifecycle'
 
 /** The original uninstaller receives both identities: stop IDs remain stable
  * across retries, so an older target's receipt must not reconcile a new target. */

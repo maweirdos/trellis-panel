@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { useTaskDraftField, type TaskDraft } from '@/crux/pages/task-detail/task-drafts'
+import type { TaskMutation, TaskSourceOwner } from '@/crux/pages/task-detail/use-task-source'
+import { useCrux } from '@/crux/store'
+import { textareaClass } from '@/crux/ui'
+import { Button, Modal } from '@/my/ui'
 import type { ConversationThreadSnapshot } from '@shared/conversation/command-runtime'
 import { canConfirmTaskClarification, type CruxSnapshot, type CruxTask } from '@shared/crux'
-import { api } from '../../api'
-import { Button, Modal } from '../../my/ui'
-import { useTaskDraftField, type TaskDraft } from '../pages/task-detail/task-drafts'
-import type { TaskMutation, TaskSourceOwner } from '../pages/task-detail/use-task-source'
-import { useCrux } from '../store'
-import { textareaClass } from '../ui'
 
 type Choice = { id: string; text: string }
 type Share = { sourceId: string; body: string; confirm: boolean }

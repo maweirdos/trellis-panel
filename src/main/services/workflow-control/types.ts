@@ -5,7 +5,7 @@ import {
   workflowOperationSchema, workflowOwnerSchema, workflowRunSchema, workflowScopeSchema,
   workflowStepSchema, workflowIdSchema, workflowTimestampSchema, workflowJsonSchema,
   materialVersionSchema
-} from '../../../shared/workflow'
+} from '@shared/workflow'
 
 export const MAX_CONTROL_REQUEST_BYTES = 4 * 1024 * 1024
 export const MAX_CONTROL_PENDING_BYTES = 16 * 1024 * 1024

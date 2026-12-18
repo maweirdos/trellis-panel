@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { materialRead, materialWrite } from '@main/services/knowledge-access/materials'
+import { withDesktopTeamService } from '@main/services/team-desktop'
+import { DesktopTeamError } from '@main/services/team-platform/types'
 import { cruxResourceListSchema, cruxResourceTaskSchema, cruxResourceCommandSchema, cruxResourcePendingSchema, cruxResourceRecoverySchema,
-  type CruxCodeResourceApi, type CruxResourceReply, type CruxResourcePending } from '../../../shared/crux-code-resources'
-import { teamCodeResourceCommandSchema, teamCodeResourceCommandReplySchema, type TeamCodeResourceCommand, type TeamCodeResourceCommandReply, type TeamTaskCodeResourceDto } from '../../../shared/team-code-resources'
-import { materialRead, materialWrite } from '../knowledge-access/materials'
-import { withDesktopTeamService } from '../team-desktop'
-import { DesktopTeamError } from '../team-platform/types'
+  type CruxCodeResourceApi, type CruxResourceReply, type CruxResourcePending } from '@shared/crux-code-resources'
+import { teamCodeResourceCommandSchema, teamCodeResourceCommandReplySchema, type TeamCodeResourceCommand, type TeamCodeResourceCommandReply, type TeamTaskCodeResourceDto } from '@shared/team-code-resources'
 import { cruxWorkspaceGeneration, cruxWorkspaceStatus } from './connection-service'
 
 const pinSchema = z.object({ workspaceKey: z.string(), connectionId: z.string().uuid(), actorId: z.string().uuid(), projectId: z.string().uuid(),

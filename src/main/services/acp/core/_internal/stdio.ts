@@ -1,12 +1,11 @@
-import * as Queue from "effect/Queue";
-import * as Stream from "effect/Stream";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Sink from "effect/Sink";
 import * as Stdio from "effect/Stdio";
+import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-
-import * as AcpError from "../errors.ts";
+import * as AcpError from "@main/services/acp/core/errors.ts";
 
 const encoder = new TextEncoder();
 

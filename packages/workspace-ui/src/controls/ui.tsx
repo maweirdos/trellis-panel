@@ -1,11 +1,11 @@
 // 外壳共享基础件。所有页面从本文件取用，勿各自造轮子。
+import { clsx } from 'clsx'
+import { Check, ChevronRight, Copy, Eye, EyeOff, Search, X } from 'lucide-react'
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type JSX, type ReactNode, type RefObject, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { clsx } from 'clsx'
-import { Check, ChevronDown, ChevronRight, Copy, Eye, EyeOff, Search, X } from 'lucide-react'
-import type { Label, Member } from './types'
-import { useEscLayer } from './use-esc-layer'
+import { BrandErrorMark, sanitizeErrorDiagnostic, type ErrorStateAction, type ErrorStateTone } from './ErrorState'
 import { useInteractionActive, useInteractionGuard, useInteractionSignal } from './interaction-scope'
+import { CopyMorphIcon } from './motion-primitives'
 import {
   MOTION_CLAMP_MS,
   MOTION_DISCLOSURE_MS,
@@ -16,10 +16,9 @@ import {
   prefersReducedMotion,
   usePresence
 } from './presence'
-
+import type { Label, Member } from './types'
 import { useCopyFeedback } from './use-copy-feedback'
-import { BrandErrorMark, sanitizeErrorDiagnostic, type ErrorStateAction, type ErrorStateTone } from './ErrorState'
-import { CopyMorphIcon } from './motion-primitives'
+import { useEscLayer } from './use-esc-layer'
 
 export { BrandLoader, LazyStage, LoadingState, PageLoading } from './PageLoading'
 export type { BrandLoaderProps, LazyStageProps, LoadingStateProps, PageLoadingProps } from './PageLoading'

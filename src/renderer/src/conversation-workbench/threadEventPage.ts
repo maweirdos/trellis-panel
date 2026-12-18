@@ -6,9 +6,9 @@ import type {
   ConversationRuntimeRequest,
   ConversationThreadEventPage,
   ConversationThreadSnapshot,
-} from '../../../shared/conversation/command-runtime'
-import type { ConversationRunEvidence } from '../../../shared/conversation/desktop'
-import { ModelSelection } from '../../../shared/conversation/modelSelection'
+} from '@shared/conversation/command-runtime'
+import type { ConversationRunEvidence } from '@shared/conversation/desktop'
+import { ModelSelection } from '@shared/conversation/modelSelection'
 import {
   deriveTimelineRows,
   isActiveRun,

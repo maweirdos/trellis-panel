@@ -1,19 +1,19 @@
-import { useId, useState, type JSX } from 'react'
+import './task-runtime-group.css'
 import {
   Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleHelp, Clock3, Loader2, Moon, Play,
   PanelsTopLeft, RefreshCw, RotateCcw, Route, Server, Settings2, Shuffle, SlidersHorizontal, SquareArrowOutUpRight, Terminal, X,
 } from 'lucide-react'
-import { canChangeGroupPorts, type TaskRuntimeGroupNode, type TaskRuntimeGroupPlan } from '@shared/task-runtime-group'
+import { useId, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { ActionMenu } from '@/crux/ActionMenu'
+import { TaskEditorActions } from '@/crux/execution/TaskEditorActions'
+import { Button, Checkbox, DisclosureGrid, LazyStage, ModalPresence, NumberTicker, SummaryDisclosure, Tooltip } from '@/my/ui'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
-import { api, hasIpc } from '../api'
-import { TaskEditorActions } from '../crux/execution/TaskEditorActions'
-import { ActionMenu } from '../crux/ActionMenu'
-import { Button, Checkbox, DisclosureGrid, LazyStage, ModalPresence, NumberTicker, SummaryDisclosure, Tooltip } from '../my/ui'
+import { canChangeGroupPorts, type TaskRuntimeGroupNode, type TaskRuntimeGroupPlan } from '@shared/task-runtime-group'
+import { TaskRouteCheck } from './TaskRouteCheck'
 import { TaskRuntimeRuleEditor } from './TaskRuntimeRuleEditor'
 import { TaskRuntimeTemplate } from './TaskRuntimeTemplate'
-import { TaskRouteCheck } from './TaskRouteCheck'
 import { useTaskRuntimeGroup } from './useTaskRuntimeGroup'
-import './task-runtime-group.css'
 
 export function supportsRuntimeGroup(): boolean {
   return hasIpc && Object.hasOwn(api, 'appRuntimeTaskGroup') && typeof api.appRuntimeTaskGroup === 'function'

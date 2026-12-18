@@ -1,18 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type JSX } from 'react'
+import './TaskRelease.css'
 import { ArrowRight, Box, Check, ChevronRight, CircleAlert, Clock3, ExternalLink, GitPullRequest, Loader2, RefreshCw, Server } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type JSX } from 'react'
+import { api } from '@/api'
+import { Select } from '@/components/Select'
+import { Button, DisclosureGrid, LazyStage, SummaryDisclosure } from '@/my/ui'
+import { useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
 import type { CodeDeliveryRecord } from '@shared/task-code-delivery'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import {
   pendingPlatformRecords, releaseStatus, sameBinding, taskReleaseRequestSchema,
   type ReleaseBinding, type TaskReleaseRecord, type TaskReleaseRequest, type TaskReleaseResult,
 } from '@shared/task-release'
-import { api } from '../../api'
-import { Select } from '../../components/Select'
-import { Button, DisclosureGrid, LazyStage, SummaryDisclosure } from '../../my/ui'
-import { useInteractionGuard, useInteractionSignal } from '../../utils/interaction-scope'
-import { taskExecutionApi } from './api'
 import { JenkinsReceipt, releaseOptions, TaskJenkins } from './TaskJenkins'
-import './TaskRelease.css'
+import { taskExecutionApi } from './api'
 
 type Build = NonNullable<TaskReleaseRecord['build']>
 const states = [

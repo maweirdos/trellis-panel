@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, openSync, readSync, statSync } from 'node:fs'
 import { extname, isAbsolute } from 'node:path'
-import type { AcpKnowledgeReference } from '../../../shared/types'
-import { TEXT_EXTS } from '../scan'
-import { computeRevision } from '../documents/controller'
-import { resolveAuthorizedDocumentPath } from '../documents/paths'
-import { knowledgeAccess } from '../knowledge-access/service'
-import { withKnowledgeOwner } from '../knowledge-access/workspace-host'
-import type { KnowledgeOwner } from '../knowledge-access/types'
+import { computeRevision } from '@main/services/documents/controller'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { knowledgeAccess } from '@main/services/knowledge-access/service'
+import type { KnowledgeOwner } from '@main/services/knowledge-access/types'
+import { withKnowledgeOwner } from '@main/services/knowledge-access/workspace-host'
+import { TEXT_EXTS } from '@main/services/scan'
+import type { AcpKnowledgeReference } from '@shared/types'
 
 const MAX_REFERENCE_BYTES = 128 * 1024
 

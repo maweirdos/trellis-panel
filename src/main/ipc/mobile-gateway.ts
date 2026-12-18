@@ -1,5 +1,9 @@
 import type { IpcMainInvokeEvent } from 'electron'
 import type { z } from 'zod'
+import { DaemonError } from '@main/platform/errors'
+import { callMobileGatewayDaemon } from '@main/services/daemon-client/mobile-gateway'
+import { ipcEvent, ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import {
   MOBILE_GATEWAY_DAEMON,
   mobileGatewayRequests,
@@ -10,11 +14,7 @@ import {
   type MobileGatewayStatus,
   type MobileGatewayStatusEvent,
   type MobilePairedDevice,
-} from '../../shared/mobile-gateway'
-import { ipcEvent, ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode } from '../../shared/ipc-errors'
-import { DaemonError } from '../platform/errors'
-import { callMobileGatewayDaemon } from '../services/daemon-client/mobile-gateway'
+} from '@shared/mobile-gateway'
 import type { WindowDeps } from './deps'
 import { handle } from './registry'
 

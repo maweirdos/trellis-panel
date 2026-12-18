@@ -1,4 +1,3 @@
-import { lazy, Suspense, useEffect, useState, type JSX } from 'react'
 import {
   Check,
   ChevronRight,
@@ -10,6 +9,11 @@ import {
   Share2,
   XCircle,
 } from 'lucide-react'
+import { lazy, Suspense, useEffect, useState, type JSX } from 'react'
+import { Select } from '@/components/Select'
+import { Button, DisclosureGrid } from '@/my/ui'
+import { fmtBytes } from '@/utils/format'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import type { CruxTask } from '@shared/crux'
 import type {
   TaskExecutionCheckResult,
@@ -18,16 +22,12 @@ import type {
   TaskExecutionSession,
   TaskExecutionSyncOutputsInput,
 } from '@shared/task-execution-session'
-import { Select } from '../../components/Select'
-import { Button, DisclosureGrid } from '../../my/ui'
-import { fmtBytes } from '../../utils/format'
-import { useInteractionActive } from '../../utils/interaction-scope'
-import { taskExecutionApi } from './api'
+import { formatClockTime, formatDurationCompact, isSessionActive } from '@workspace/collaboration/execution/helpers'
 import { TaskChangeList } from './TaskChangeList'
 import { LocalSessionReview, useTaskCollaboration } from './TaskCollaboration'
-import { formatClockTime, formatDurationCompact, isSessionActive } from '@workspace/collaboration/execution/helpers'
+import { taskExecutionApi } from './api'
 
-const TaskExternalDeliveryAction = lazy(() => import('../../external-work/TaskExternalDeliveryAction'))
+const TaskExternalDeliveryAction = lazy(() => import('@/external-work/TaskExternalDeliveryAction'))
 
 export interface DeliveryVerificationCardProps {
   task?: CruxTask

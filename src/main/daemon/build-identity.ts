@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto'
 import { closeSync, fstatSync, lstatSync, openSync, readSync, type BigIntStats } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeExclusiveAtomic } from '@main/platform/files'
 import type { DaemonContext } from './context'
 import { assertLease, readLease } from './lease-record'
 import { daemonLeaseSchema, type DaemonLease } from './lease-schema'
-import { readBounded, writeExclusiveAtomic } from '../platform/files'
-import { DaemonError } from '../platform/errors'
 
 const BUILD_BYTES = 128 * 1024 * 1024
 const STAMP_BYTES = 16 * 1024

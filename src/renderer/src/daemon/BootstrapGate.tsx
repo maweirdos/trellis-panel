@@ -1,17 +1,24 @@
-import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Activity, ArrowLeft, ChevronRight, FileText, Minus, Power, RotateCw, Square, X } from 'lucide-react'
-import type { BootstrapApi, BootstrapSnapshot, DaemonTakeoverDiagnostics, LegacyDaemonInspection, LegacyDaemonStopInput, WorkcopyOwner, WorkcopyRecoveryResult } from '@shared/bootstrap'
+import { Component, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { api, hasIpc } from '@/api'
+import { BrandMark } from '@/my/BrandMark'
+import { BrandMotion } from '@/my/BrandMotion'
+import { BrandWordmark } from '@/my/BrandWordmark'
+import { readStoredUiFontSize, syncNativeUiFontSize, UI_PREFERENCES_KEY } from '@/my/appearance'
+import { DisclosureGrid } from '@/my/ui'
+import type {
+  BootstrapApi,
+  BootstrapSnapshot,
+  DaemonTakeoverDiagnostics,
+  LegacyDaemonInspection,
+  LegacyDaemonStopInput,
+  WorkcopyOwner,
+} from '@shared/bootstrap'
 import type { DaemonFailure } from '@shared/daemon'
-import { api, hasIpc } from '../api'
-import { BrandMark } from '../my/BrandMark'
-import { BrandMotion } from '../my/BrandMotion'
-import { BrandWordmark } from '../my/BrandWordmark'
-import { DisclosureGrid } from '../my/ui'
+import { isDarkTheme, normalizeResolvedThemeMode, themeColorScheme } from '@shared/theme'
+import { StartupContext, type StartupContentSlot } from './StartupContext'
 import { StartupSplash } from './StartupSplash'
 import { startStartupBrandHandoff } from './startup-brand-handoff'
-import { StartupContext, type StartupContentSlot } from './StartupContext'
-import { readStoredUiFontSize, syncNativeUiFontSize, UI_PREFERENCES_KEY } from '../my/appearance'
-import { isDarkTheme, normalizeResolvedThemeMode, themeColorScheme } from '@shared/theme'
 
 const labels: Record<BootstrapSnapshot['phase'], string> = {
   'window-ready': '正在连接后台', connecting: '正在连接后台', preparing: '正在准备本机状态',

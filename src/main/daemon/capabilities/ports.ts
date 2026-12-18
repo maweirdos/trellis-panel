@@ -1,33 +1,33 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { DaemonRequest, ProcessOwner, WorkspaceGrant } from '../../../shared/daemon'
-import type { DaemonActivity } from '../../../shared/daemon/lifecycle'
-import type { DaemonCapabilityId } from '../../../shared/daemon/method-manifest'
-import type { ResourceTier } from '../../../shared/resource-tier'
-import type { ProviderId } from '../../../shared/integrations'
-import type { WorkcopyOwner } from '../../../shared/workcopy-use'
-import type { DaemonContext } from '../context'
-import type { DaemonRepository } from '../repository'
-import type { ProtectedSettingsOwner } from '../settings-owner'
-import type { DaemonNativeState } from '../native-state'
-import type { IntegrationScheduler } from '../scheduler'
-import type { DaemonWorkspaceScope } from '../workspace-scope'
-import type { ProviderDomain } from '../provider-domain'
-import type { ProviderCancellation } from '../provider-cancellation'
-import type { NativeGuiAuthority } from '../native-gui-grant'
-import type { RuntimeBlobs } from '../runtime/blobs'
-import type { RuntimeCommands } from '../runtime/commands'
-import type { RuntimeEvents } from '../runtime/events'
-import type { WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
-import type { IntegrationWorkspace } from '../../services/integrations/work-ports'
-import type { OwnedAcpSessionFacts } from '../../services/acp'
-import type { BotConversationPort } from '../bot-domain/adopted-thread-driver'
-import type { ConversationDriverRegistration } from '../../services/conversation/providers/registry'
-import type { RuntimeDispatchContext } from '../runtime/admission'
-import type { WorkcopyRecoveryEvidence } from '../../services/workcopy-use/acp-recovery'
-import type { NativeTaskProgressSender } from '../../services/crux/task-progress-sender'
-import type { ManagedTaskConversationPort } from '../runtime/managed-task-conversation'
-import type { JiraLocalSnapshot } from '../../services/integrations/jira-workspace'
-import type { FeishuDocumentReadContext } from '../../services/integrations/external-work/feishu-doc'
+import type { BotConversationPort } from '@main/daemon/bot-domain/adopted-thread-driver'
+import type { DaemonContext } from '@main/daemon/context'
+import type { NativeGuiAuthority } from '@main/daemon/native-gui-grant'
+import type { DaemonNativeState } from '@main/daemon/native-state'
+import type { ProviderCancellation } from '@main/daemon/provider-cancellation'
+import type { ProviderDomain } from '@main/daemon/provider-domain'
+import type { DaemonRepository } from '@main/daemon/repository'
+import type { RuntimeDispatchContext } from '@main/daemon/runtime/admission'
+import type { RuntimeBlobs } from '@main/daemon/runtime/blobs'
+import type { RuntimeCommands } from '@main/daemon/runtime/commands'
+import type { RuntimeEvents } from '@main/daemon/runtime/events'
+import type { ManagedTaskConversationPort } from '@main/daemon/runtime/managed-task-conversation'
+import type { IntegrationScheduler } from '@main/daemon/scheduler'
+import type { ProtectedSettingsOwner } from '@main/daemon/settings-owner'
+import type { DaemonWorkspaceScope } from '@main/daemon/workspace-scope'
+import type { OwnedAcpSessionFacts } from '@main/services/acp'
+import type { ConversationDriverRegistration } from '@main/services/conversation/providers/registry'
+import type { NativeTaskProgressSender } from '@main/services/crux/task-progress-sender'
+import type { FeishuDocumentReadContext } from '@main/services/integrations/external-work/feishu-doc'
+import type { JiraLocalSnapshot } from '@main/services/integrations/jira-workspace'
+import type { IntegrationWorkspace } from '@main/services/integrations/work-ports'
+import type { WorkcopyRecoveryEvidence } from '@main/services/workcopy-use/acp-recovery'
+import type { WorkcopyUseRegistry } from '@main/services/workcopy-use/registry'
+import type { DaemonRequest, ProcessOwner, WorkspaceGrant } from '@shared/daemon'
+import type { DaemonActivity } from '@shared/daemon/lifecycle'
+import type { DaemonCapabilityId } from '@shared/daemon/method-manifest'
+import type { ProviderId } from '@shared/integrations'
+import type { ResourceTier } from '@shared/resource-tier'
+import type { WorkcopyOwner } from '@shared/workcopy-use'
 
 export interface DaemonBlockerFact {
   domain: 'runtime' | 'workflow' | 'application' | 'work-copy'
@@ -62,38 +62,38 @@ export interface PiCapability extends RuntimeCapability {
 }
 
 export interface MobileConversationPort {
-  listProjects(): readonly import('../../../shared/mobile-gateway').MobileProjectSummary[]
-  resolveProject(projectId?: string, cwd?: string): import('../../../shared/mobile-gateway').MobileProjectSummary | null
-  listDrivers(projectId?: string): readonly import('../../../shared/conversation/driverCatalog').ConversationDriverSummary[]
-  describeDriver(instanceId: string, projectId?: string, refresh?: boolean): Promise<import('../../../shared/conversation/driverCatalog').ConversationDriverDescriptor>
+  listProjects(): readonly import('@shared/mobile-gateway').MobileProjectSummary[]
+  resolveProject(projectId?: string, cwd?: string): import('@shared/mobile-gateway').MobileProjectSummary | null
+  listDrivers(projectId?: string): readonly import('@shared/conversation/driverCatalog').ConversationDriverSummary[]
+  describeDriver(instanceId: string, projectId?: string, refresh?: boolean): Promise<import('@shared/conversation/driverCatalog').ConversationDriverDescriptor>
   listAllThreads(filter?: {
     projectId?: string
-    filter?: import('../../../shared/mobile-gateway').MobileThreadFilter
+    filter?: import('@shared/mobile-gateway').MobileThreadFilter
     q?: string
     archived?: boolean
-  }): import('../../../shared/mobile-gateway').MobileThreadsResponse
-  searchAllThreads(input: { query: string; projectId?: string; archived?: boolean; limit?: number }): readonly import('../../../shared/conversation/desktop').ConversationAggregatedSearchMatch[]
-  createThread(input: import('../../../shared/mobile-gateway').MobileCreateThreadRequest): import('../../../shared/conversation/desktop').ConversationCommandState
-  readThread(threadId: string): import('../../../shared/mobile-gateway').MobileThreadDetailResponse | null
+  }): import('@shared/mobile-gateway').MobileThreadsResponse
+  searchAllThreads(input: { query: string; projectId?: string; archived?: boolean; limit?: number }): readonly import('@shared/conversation/desktop').ConversationAggregatedSearchMatch[]
+  createThread(input: import('@shared/mobile-gateway').MobileCreateThreadRequest): import('@shared/conversation/desktop').ConversationCommandState
+  readThread(threadId: string): import('@shared/mobile-gateway').MobileThreadDetailResponse | null
   readHistory(
     threadId: string,
-    cursor: import('../../../shared/conversation/command-runtime').ConversationThreadHistoryCursor,
+    cursor: import('@shared/conversation/command-runtime').ConversationThreadHistoryCursor,
     limit?: number,
-  ): import('../../../shared/conversation/command-runtime').ConversationThreadHistoryPage | null
+  ): import('@shared/conversation/command-runtime').ConversationThreadHistoryPage | null
   readEventDelta(
     threadId: string,
-    cursor: import('../../../shared/conversation/command-runtime').ConversationThreadEventCursor,
+    cursor: import('@shared/conversation/command-runtime').ConversationThreadEventCursor,
     limit?: number,
-  ): import('../../../shared/conversation/command-runtime').ConversationThreadEventPage | null
+  ): import('@shared/conversation/command-runtime').ConversationThreadEventPage | null
   readCheckpointDiff(
     threadId: string,
     input: { runId: string; fromPhase?: 'before' | 'after'; toPhase?: 'before' | 'after' | 'workspace'; ignoreWhitespace?: boolean },
-  ): Promise<import('../../../shared/conversation/desktop').ConversationCheckpointDiffResult>
+  ): Promise<import('@shared/conversation/desktop').ConversationCheckpointDiffResult>
   applyCommand(
     threadId: string,
-    command: import('../../../shared/conversation/command-runtime').ConversationThreadCommand,
-  ): Promise<import('../../../shared/conversation/command-runtime').ConversationThreadCommandState>
-  listAllPendingRequests(): import('../../../shared/mobile-gateway').MobileApprovalsResponse
+    command: import('@shared/conversation/command-runtime').ConversationThreadCommand,
+  ): Promise<import('@shared/conversation/command-runtime').ConversationThreadCommandState>
+  listAllPendingRequests(): import('@shared/mobile-gateway').MobileApprovalsResponse
   onThreadActivity(listener: (threadIds: readonly string[], root?: string) => void): () => void
 }
 
@@ -214,7 +214,7 @@ export interface DaemonCapabilityMap {
 }
 
 export interface DaemonCapabilityKernelPorts {
-  readonly metrics: import('../../platform/extension-metrics.mts').ExtensionMetrics
+  readonly metrics: import('@main/platform/extension-metrics.mts').ExtensionMetrics
   readonly context: DaemonContext
   readonly repository: DaemonRepository
   readonly settings: ProtectedSettingsOwner

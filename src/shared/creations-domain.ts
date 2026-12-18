@@ -1,9 +1,9 @@
+import type { ZodType } from 'zod'
+import { whiteboardV2CommandSchema, whiteboardV2RecordSchema, whiteboardV2SummarySchema, type WhiteboardV2Command, type WhiteboardV2Record, type WhiteboardV2SummaryBasis, type WhiteboardV2Summary } from './creation-whiteboard-v2'
 import {
   CREATION_MAX_RECORD_BYTES, CREATION_MAX_REPLIES, CREATION_MAX_RESPONSE_BYTES, creationCommandSchema, creationRecordSchema, creationSummarySchema, creationViewInputSchema, creationViewSchema,
   type CreationActorContext, type CreationCommand, type CreationComment, type CreationRecord, type CreationSummary, type CreationView
 } from './creations'
-import type { ZodType } from 'zod'
-import { whiteboardV2CommandSchema, whiteboardV2RecordSchema, whiteboardV2SummarySchema, type WhiteboardV2Command, type WhiteboardV2Record, type WhiteboardV2SummaryBasis, type WhiteboardV2Summary } from './creation-whiteboard-v2'
 
 type DomainRecord = CreationRecord | WhiteboardV2Record
 type DomainCommand = CreationCommand | WhiteboardV2Command

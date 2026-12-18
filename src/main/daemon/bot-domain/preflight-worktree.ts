@@ -3,6 +3,9 @@ import { createHash, randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { DaemonError } from '@main/platform/errors'
+import { resolveWorkcopy } from '@main/services/workcopy-use/identity'
+import type { WorkcopyUseRegistry } from '@main/services/workcopy-use/registry'
 import {
   computeEffectiveCapabilities,
   type BotCapability,
@@ -13,10 +16,7 @@ import {
   type BotPreflightGateResult,
   type BotPreflightView,
   type PreflightPermissionContext,
-} from '../../../shared/bot-domain'
-import { DaemonError } from '../../platform/errors'
-import { resolveWorkcopy } from '../../services/workcopy-use/identity'
-import type { WorkcopyUseRegistry } from '../../services/workcopy-use/registry'
+} from '@shared/bot-domain'
 import type { BotStorage } from './storage'
 
 const execFileAsync = promisify(execFile)

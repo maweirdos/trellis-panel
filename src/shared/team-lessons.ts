@@ -1,9 +1,9 @@
 import { z } from 'zod'
+import { executionVersionRefSchema } from './team-execution-artifacts'
 import { governanceApplicabilitySchema, governanceIdentityShape } from './team-governance'
 import { teamCommandIdSchema, teamCommandReplySchema, teamIdSchema, teamPageInputSchema, teamPageSchema } from './team-platform'
-import { teamTaskProgressResourceIdSchema } from './team-task-progress'
 import { teamExecutionNodeIdSchema, teamTaskRefSchema } from './team-task-execution'
-import { executionVersionRefSchema } from './team-execution-artifacts'
+import { teamTaskProgressResourceIdSchema } from './team-task-progress'
 
 const counter = z.number().int().nonnegative().safe()
 const serial = counter.min(1)

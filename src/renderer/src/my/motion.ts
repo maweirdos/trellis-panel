@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
+import type { Page } from '@/store'
 import { MOTION_EXIT_MS, MOTION_PAGE_MS, prefersReducedMotion } from '@workspace/controls/presence'
-import type { Page } from '../store'
 import { activeModule, type ModuleId } from './navigation'
 
 export * from '@workspace/controls/presence'

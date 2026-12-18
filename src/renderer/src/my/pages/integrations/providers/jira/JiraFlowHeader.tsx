@@ -1,6 +1,6 @@
-import type { JSX } from 'react'
 import { ArrowLeft } from 'lucide-react'
-import { Button } from '../../../../ui'
+import type { JSX } from 'react'
+import { Button } from '@/my/ui'
 
 export const JIRA_SYNC_STEPS = ['项目', '状态', '成员', '选项', '确认'] as const
 export function JiraFlowHeader({ step, onBack }: { step: number; onBack: () => void }): JSX.Element {

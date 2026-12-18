@@ -1,8 +1,8 @@
 import type { ProviderWorkspaceExtensions } from './provider-workspace'
-import { JiraProviderContent } from './providers/jira'
-import { GitlabWorkspaceContent } from './providers/gitlab'
 import { DingTalkBeforeConnection, DingTalkContent } from './providers/dingtalk'
 import { FeishuWorkspaceContent } from './providers/feishu/FeishuWorkspace'
+import { GitlabWorkspaceContent } from './providers/gitlab'
+import { JiraProviderContent } from './providers/jira'
 
 /** UI owner wires explicit imports here after provider handoff; no runtime plugin discovery. */
 export const PROVIDER_WORKSPACE_EXTENSIONS: ProviderWorkspaceExtensions = {

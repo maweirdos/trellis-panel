@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { jiraRequests, jiraResults, type JiraIntegrationApi, type JiraResult } from '../../../../shared/jira-integration'
-import { ipcFail } from '../../../../shared/ipc-errors'
-import { JiraV2Error } from '../../jira'
-import { JiraWorkspaceError, sameRoot } from './types'
+import { JiraV2Error } from '@main/services/jira'
+import { ipcFail } from '@shared/ipc-errors'
+import { jiraRequests, jiraResults, type JiraIntegrationApi, type JiraResult } from '@shared/jira-integration'
 import { JiraWorkspaceService } from './procedures/workspace'
+import { JiraWorkspaceError, sameRoot } from './types'
 
 function endpoint<I, O>(request: z.ZodType<I>, response: z.ZodType<O>, run: (input: I) => Promise<O>): (input: I) => Promise<JiraResult<O>> {
   return async (raw) => {

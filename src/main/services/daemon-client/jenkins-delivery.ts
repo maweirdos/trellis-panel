@@ -1,9 +1,9 @@
+import { DaemonError } from '@main/platform/errors'
+import { getProjectGeneration, getProjectRoot } from '@main/state'
 import {
   JENKINS_DELIVERY_DAEMON, jenkinsDeliveryInputSchema, jenkinsDeliveryReadSchema,
   jenkinsDeliveryResultSchema, jenkinsDeliveryTriggerSchema, type JenkinsDeliveryInput, type JenkinsDeliveryResult,
-} from '../../../shared/jenkins-delivery'
-import { DaemonError } from '../../platform/errors'
-import { getProjectGeneration, getProjectRoot } from '../../state'
+} from '@shared/jenkins-delivery'
 import { workspaceForwarder } from './provider-workspaces'
 
 const forward = workspaceForwarder({ root: getProjectRoot, generation: getProjectGeneration })

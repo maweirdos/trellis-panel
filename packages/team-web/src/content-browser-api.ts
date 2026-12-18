@@ -1,16 +1,15 @@
 import { z } from 'zod'
-import type { CruxWorkspaceContext } from '../../../src/shared/crux-remote'
-import type { Result, TeamContentApi } from '../../../src/shared/team-content-api'
-import { teamContentApiInputSchemas } from '../../../src/shared/team-content-api'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import { type TeamContentApi, teamContentApiInputSchemas } from '@shared/team-content-api'
 import {
   TeamContentTransport, TeamContentTransportError, teamContentConfigReadSchema,
   type TeamContentPin, type TeamContentRequest
-} from '../../../src/shared/team-content-transport'
-import { teamIdSchema, type TeamSession } from './contracts'
+} from '@shared/team-content-transport'
 import {
   ApiError, digest, isClientSession, pendingCommands, prepareCommand, request,
   retainContentCommandUncertainty, settleCommandReference, type PendingCommand
 } from './client'
+import { teamIdSchema, type TeamSession } from './contracts'
 
 type Options = { session: TeamSession; projectId: string; teamId: string; context(): CruxWorkspaceContext; isCurrent(): boolean }
 type AdminOptions = { session: TeamSession; teamId: string }

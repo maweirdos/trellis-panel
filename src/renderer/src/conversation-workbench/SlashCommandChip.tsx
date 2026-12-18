@@ -18,7 +18,7 @@ import {
   parseLeadingSlashCommand,
   type LeadingSlashCommand,
   type SlashCommandIconKind,
-} from '../../../shared/conversation/slashCommands'
+} from '@shared/conversation/slashCommands'
 
 export const SLASH_COMMAND_ICONS: Record<SlashCommandIconKind, LucideIcon> = {
   artifacts: Layers,

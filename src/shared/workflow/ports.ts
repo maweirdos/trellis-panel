@@ -1,14 +1,14 @@
 /** Clean-room ports for future adapters, with no runtime implementation in R0. */
 import { z } from 'zod'
 import {
-  runRefSchema, stepRefSchema, workflowIdSchema, workflowScopeIdentity,
-  workflowScopeSchema, workflowDigestSchema, workflowNodeIdentity
-} from './identity'
-import {
   executionEventSchema, runManifestSchema, workflowCommandSchema,
   workflowOperationSchema, workflowRunSchema
 } from './contracts'
 import { canonicalWorkflowJson, workflowPlanNodeSchema } from './definition'
+import {
+  runRefSchema, stepRefSchema, workflowIdSchema, workflowScopeIdentity,
+  workflowScopeSchema, workflowDigestSchema, workflowNodeIdentity
+} from './identity'
 
 export const workflowCursorSchema = z.object({ epoch: workflowIdSchema, sequence: z.number().int().nonnegative().safe() }).strict()
 export const workflowOwnerSchema = z.object({ ownerId: workflowIdSchema, fencingToken: z.number().int().nonnegative().safe() }).strict()

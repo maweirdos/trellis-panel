@@ -1,5 +1,8 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import type { z } from 'zod'
+import { DaemonError } from '@main/platform/errors'
+import { callBotDaemon } from '@main/services/daemon-client/bots'
+import { deliverToast } from '@main/services/notifications'
 import {
   BOT_DAEMON,
   botRequests,
@@ -7,13 +10,10 @@ import {
   type BotDaemonMethod,
   type BotDesktopApi,
   type BotIpcResult,
-} from '../../shared/bot-domain'
-import { formatBotErrorForUser } from '../../shared/bot-error-copy'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode } from '../../shared/ipc-errors'
-import { DaemonError } from '../platform/errors'
-import { callBotDaemon } from '../services/daemon-client/bots'
-import { deliverToast } from '../services/notifications'
+} from '@shared/bot-domain'
+import { formatBotErrorForUser } from '@shared/bot-error-copy'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import type { WindowDeps } from './deps'
 import { handle } from './registry'
 

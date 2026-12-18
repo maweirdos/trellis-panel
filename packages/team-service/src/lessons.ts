@@ -1,18 +1,26 @@
 import { z } from 'zod'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
+import { taskInputCanonical } from '@shared/team-canonical'
 import {
   lessonCommandSchema, lessonListInputSchema, lessonListSchema, lessonReceiptSchema, lessonRecordSchema,
   type LessonCommand, type LessonReceipt, type LessonRecord, type LessonSourceInput,
-} from '../../../src/shared/team-lessons'
-import { taskInputCanonical } from '../../../src/shared/team-canonical'
-import { containsPrivateLessonData } from '../../../src/shared/team-rule-safety'
-import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '../../../src/shared/team-platform'
-import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
-import { governanceCas, governanceFail, governanceHash, governanceNext, governanceStored, type GovernanceContext, type GovernanceHost } from './governance'
+} from '@shared/team-lessons'
+import { teamCommandIdSchema, teamIdSchema, type TeamCommandReply } from '@shared/team-platform'
+import { containsPrivateLessonData } from '@shared/team-rule-safety'
+import { teamTaskProgressResourceIdSchema } from '@shared/team-task-progress'
 import { TeamServiceError } from './errors'
-import type { TeamGovernance } from './governance'
-import type { TeamTaskExecutions } from './task-executions'
+import {
+  governanceCas,
+  governanceFail,
+  governanceHash,
+  governanceNext,
+  governanceStored,
+  type GovernanceContext,
+  type GovernanceHost,
+  type TeamGovernance,
+} from './governance'
 import type { StoreActor, StorePrincipal } from './store-types'
+import type { TeamTaskExecutions } from './task-executions'
 
 const MAX_LESSONS_PER_SPACE = 2000
 const lessonHash = (value: unknown): string => governanceHash(taskInputCanonical(value))

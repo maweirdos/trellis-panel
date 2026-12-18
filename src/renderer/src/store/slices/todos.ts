@@ -1,5 +1,5 @@
-import type { AppSlice, TodosSlice } from '../types'
-import { api } from '../../api'
+import { api } from '@/api'
+import type { AppSlice, TodosSlice } from '@/store/types'
 
 export const todosSlice: AppSlice<TodosSlice> = (set, get) => {
   let request = 0

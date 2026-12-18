@@ -1,6 +1,5 @@
-import { ipcEvent, ipcInvoke } from '../../shared/ipc-channels'
-import { noProject } from '../../shared/ipc-errors'
-import { getProjectRoot, getProjectGeneration } from '../state'
+import { broadcastToWindows } from '@main/services/bridge'
+import { getDocumentViews } from '@main/services/document-views'
 import {
   computeDocumentDiff,
   readDocument,
@@ -8,10 +7,11 @@ import {
   unwatchReaderDocument,
   watchReaderDocument,
   clearReaderDocumentOwner
-} from '../services/documents'
-import { broadcastToWindows } from '../services/bridge'
+} from '@main/services/documents'
+import { getProjectRoot, getProjectGeneration } from '@main/state'
+import { ipcEvent, ipcInvoke } from '@shared/ipc-channels'
+import { noProject } from '@shared/ipc-errors'
 import { handle } from './registry'
-import { getDocumentViews } from '../services/document-views'
 
 const watchedSenders = new Set<number>()
 

@@ -1,26 +1,31 @@
-import { effectiveTaskDescription, fixedPostInput } from '../../../src/shared/crux'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
-import type { CruxSnapshot, CruxTask, CruxTransitionTaskInput } from '../../../src/shared/crux'
-import { taskInputCanonical } from '../../../src/shared/team-canonical'
-import { checkContinuationSource } from '../../../src/shared/execution-continuation'
-import { collaborationPolicyForStage, matchesCollaborationApproval } from '../../../src/shared/team-collaboration-policy'
-import { verifyDynamicEvidence } from '../../../src/shared/workflow/dynamic-evidence'
-import { requiresWorkflowCodeDelivery, type TaskInputRead } from '../../../src/shared/team-task-inputs'
+import {
+  effectiveTaskDescription,
+  fixedPostInput,
+  type CruxSnapshot,
+  type CruxTask,
+  type CruxTransitionTaskInput,
+} from '@shared/crux'
+import { canReadCruxSpace } from '@shared/crux-domain/commands'
+import { currentTaskTestPass, currentTaskTestSubmission } from '@shared/crux-domain/workflow'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
+import { checkContinuationSource } from '@shared/execution-continuation'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { collaborationPolicyForStage, matchesCollaborationApproval } from '@shared/team-collaboration-policy'
+import type { executionCreationRefSchema, ExecutionTestDelivery } from '@shared/team-execution-artifacts'
+import { executionInputSchema } from '@shared/team-execution-input'
 import { cancelledClaimSchema, teamExecutionCommandSchema, teamExecutionRecordSchema, teamExecutionReceiptSchema, teamExecutionViewSchema,
   teamTaskIdentity, teamTaskRefSchema, type TeamTaskRef, type TeamExecutionCommand, type TeamExecutionRecord,
-  type TeamExecutionReceipt, type TeamExecutionView, type teamExecutionDependencySchema } from '../../../src/shared/team-task-execution'
+  type TeamExecutionReceipt, type TeamExecutionView, type teamExecutionDependencySchema } from '@shared/team-task-execution'
+import { requiresWorkflowCodeDelivery, type TaskInputRead } from '@shared/team-task-inputs'
+import { verifyDynamicEvidence } from '@shared/workflow/dynamic-evidence'
 import type { CruxWorkspaceHost } from './crux-workspace'
-import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import type { StoreActor, StorePrincipal } from './store-types'
 import { createStoredDecoder } from './stored-decoder'
-import { taskProgressFence } from './task-progress'
 import { TeamExecutionArtifacts } from './task-execution-artifacts'
-import type { executionCreationRefSchema, ExecutionTestDelivery } from '../../../src/shared/team-execution-artifacts'
-import { currentTaskTestPass, currentTaskTestSubmission } from '../../../src/shared/crux-domain/workflow'
-import { executionInputSchema } from '../../../src/shared/team-execution-input'
+import { taskProgressFence } from './task-progress'
 
 type Host = Pick<CruxWorkspaceHost, 'identity' | 'get' | 'all' | 'run' | 'authenticate' | 'project' | 'mutation'> & {
   assertCutoverClaim(principal: StorePrincipal, command: Extract<TeamExecutionCommand, { kind: 'claim' }>): void

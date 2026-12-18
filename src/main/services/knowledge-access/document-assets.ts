@@ -1,19 +1,19 @@
-import { nativeImage } from 'electron'
+import { createHash } from 'node:crypto'
 import { constants, promises as fs, type Stats } from 'node:fs'
 import { dirname, extname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
-import { createHash } from 'node:crypto'
 import { pathToFileURL } from 'node:url'
-import { detectAcpImageMime } from '../../../shared/acp-images'
-import { IpcErrorCode, type IpcErrorCode as ErrorCode } from '../../../shared/ipc-errors'
+import { nativeImage } from 'electron'
+import { openLocalDocumentLink } from '@main/services/local-document-links'
+import { getProjectGeneration, getProjectRoot } from '@main/state'
+import { detectAcpImageMime } from '@shared/acp-images'
+import { IpcErrorCode, type IpcErrorCode as ErrorCode } from '@shared/ipc-errors'
 import {
   KNOWLEDGE_DOCUMENT_IMAGE_MAX_BYTES, KNOWLEDGE_DOCUMENT_IMAGE_MAX_DIMENSION, KNOWLEDGE_DOCUMENT_IMAGE_MAX_PIXELS,
   type KnowledgeArtifactImage, type KnowledgeArtifactImageInput, type KnowledgeArtifactOpenLocalInput,
   type KnowledgeArtifactOpenLocalResult, type KnowledgeDocumentContext, type KnowledgeDocumentImageMime
-} from '../../../shared/knowledge-document-assets'
-import { getProjectGeneration, getProjectRoot } from '../../state'
+} from '@shared/knowledge-document-assets'
 import { artifactRead } from './materials'
 import { knowledgeHash } from './repository'
-import { openLocalDocumentLink } from '../local-document-links'
 
 export class KnowledgeDocumentError extends Error {
   constructor(readonly code: ErrorCode, message: string) { super(message) }

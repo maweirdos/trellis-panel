@@ -1,15 +1,15 @@
-import { protectedStorage as safeStorage } from '../platform/protected-storage'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { ProcessOwner } from '../../shared/daemon/identity'
-import { readBounded, writeAtomic, writeExclusive } from '../platform/files'
-import { DaemonError } from '../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeAtomic, writeExclusive } from '@main/platform/files'
+import { protectedStorage as safeStorage } from '@main/platform/protected-storage'
+import { processIdentity, sameOwner } from '@main/platform/windows-native'
+import { integrationStateSchema, integrationStateV1Schema } from '@main/services/integrations/stored-schema'
+import { readSettingsCheckpoint, settingsCheckpointPath, settingsCheckpointSchema } from '@main/services/storage/settings-checkpoint'
+import type { ProcessOwner } from '@shared/daemon/identity'
 import type { DaemonContext } from './context'
-import { processIdentity, sameOwner } from '../platform/windows-native'
-import { integrationStateSchema, integrationStateV1Schema } from '../services/integrations/stored-schema'
-import { readSettingsCheckpoint, settingsCheckpointPath, settingsCheckpointSchema } from '../services/storage/settings-checkpoint'
 
 const settingsCommandSchema = z.object({ id: z.string().uuid(), digest: z.string().regex(/^[a-f0-9]{64}$/), revision: z.number().int().positive().safe(), at: z.number().int().nonnegative().safe() }).strict()
 const protectedStateSchema = z.object({ version: z.literal(1), revision: z.number().int().positive().safe(), checkpointCommandId: z.string().uuid(), ciphertext: z.string().max(12 * 1024 * 1024), commands: z.array(settingsCommandSchema).max(500).default([]) }).strict().superRefine((value, context) => {

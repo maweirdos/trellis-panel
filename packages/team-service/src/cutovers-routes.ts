@@ -1,11 +1,11 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { teamDigestSchema, teamIdSchema } from '../../../src/shared/team-platform'
-import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
-import { cutoverCommandSchema, cutoverReadQuerySchema, cutoverTaskQuerySchema } from '../../../src/shared/team-cutover'
+import { cutoverCommandSchema, cutoverReadQuerySchema, cutoverTaskQuerySchema } from '@shared/team-cutover'
+import { teamDigestSchema, teamIdSchema } from '@shared/team-platform'
+import { teamTaskProgressResourceIdSchema } from '@shared/team-task-progress'
 import type { TeamAuthentication } from './auth'
-import type { TeamStore } from './store-client'
 import { TeamServiceError } from './errors'
+import type { TeamStore } from './store-client'
 
 const params = z.object({ projectId: teamIdSchema }).strict()
 const base = '/api/projects/:projectId/cutovers'

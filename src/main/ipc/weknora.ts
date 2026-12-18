@@ -1,11 +1,11 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import type { WeknoraConfig } from '../../shared/types'
-import { weknoraTest, weknoraTestMcp, weknoraMcpTokenOf } from '../services/weknora'
-import { getSettings } from '../services/store'
-import { getProjectRoot, getProjectGeneration } from '../state'
-import { knowledgeAccess, knowledgeFailure } from '../services/knowledge-access/service'
-import { noProject } from '../../shared/ipc-errors'
 import { randomUUID } from 'node:crypto'
+import { knowledgeAccess, knowledgeFailure } from '@main/services/knowledge-access/service'
+import { getSettings } from '@main/services/store'
+import { weknoraTest, weknoraTestMcp, weknoraMcpTokenOf } from '@main/services/weknora'
+import { getProjectRoot, getProjectGeneration } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { noProject } from '@shared/ipc-errors'
+import type { WeknoraConfig } from '@shared/types'
 import { handle } from './registry'
 
 /** 渲染层传入草稿配置：密钥留空则回落到已保存值（加密保存后无需重输即可测试） */

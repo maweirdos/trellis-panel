@@ -1,7 +1,7 @@
 import { create } from 'zustand'
-import { api, hasIpc } from '../api'
-import { useApp } from '../store'
-import { useCrux } from '../crux/store'
+import { api, hasIpc } from '@/api'
+import { useCrux } from '@/crux/store'
+import { useApp } from '@/store'
 
 export interface PendingExternalWorkTarget {
   readonly providerId?: string

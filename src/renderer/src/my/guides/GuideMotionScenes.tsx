@@ -1,7 +1,7 @@
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
 import { clsx } from 'clsx'
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { BrandMotion, type BrandMotionState } from '@/my/BrandMotion'
 import { MOTION_HOLD_CONFIRM_MS, prefersReducedMotion } from '@workspace/controls/presence'
-import { BrandMotion, type BrandMotionState } from '../BrandMotion'
 
 /* -------------------------------------------------------------------------- */
 /*  Shared helpers                                                            */

@@ -1,12 +1,20 @@
 /** Additive, clean-room facts/contracts. Validation does not grant authorization. */
-import { documentMaterialKinds, projectFileSourceKind } from '../contracts/document-material'
 import { z } from 'zod'
+import { documentMaterialKinds, projectFileSourceKind } from '@shared/contracts/document-material'
 import {
-  WORKFLOW_CONTRACT_VERSION, definitionRefSchema, runRefSchema, stepRefSchema,
-  versionedAssetRefSchema, workflowDigestSchema, workflowIdSchema, workflowJsonSchema,
-  workflowRevisionSchema, workflowScopeSchema, workflowTimestampSchema
+  WORKFLOW_CONTRACT_VERSION,
+  definitionRefSchema,
+  runRefSchema,
+  stepRefSchema,
+  versionedAssetRefSchema,
+  workflowDigestSchema,
+  workflowIdSchema,
+  workflowJsonSchema,
+  workflowRevisionSchema,
+  workflowScopeSchema,
+  workflowTimestampSchema,
+  type VersionedAssetRef,
 } from './identity'
-import type { VersionedAssetRef } from './identity'
 
 function checkUniqueAssetVersions(refs: VersionedAssetRef[], context: z.RefinementCtx, path: string): void {
   const seen = new Set<string>()

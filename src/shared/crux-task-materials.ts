@@ -1,12 +1,12 @@
 import { z } from 'zod'
 import { sourcePartQuery, sourcePartData, sourcePartReply } from './task-source-files'
 import { teamCommandIdSchema, teamIdSchema } from './team-platform'
-import { teamTaskProgressResourceIdSchema } from './team-task-progress'
 import {
   teamTaskMaterialScopeSchema, teamTaskMaterialListInputSchema, teamTaskMaterialCommandSchema,
   teamTaskMaterialHistorySchema, teamTaskMaterialSubmissionsSchema,
   type TeamTaskMaterialList, type TeamTaskMaterialView, type TeamTaskMaterialCommandReply, type TeamTaskMaterialReceipt
 } from './team-task-materials'
+import { teamTaskProgressResourceIdSchema } from './team-task-progress'
 
 export const cruxMaterialScopeSchema = teamTaskMaterialScopeSchema.extend({
   workspaceKey: z.string().min(1).max(2048), taskId: teamTaskProgressResourceIdSchema

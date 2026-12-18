@@ -1,5 +1,6 @@
-import { useMemo, useState, type JSX } from 'react'
 import { AlertCircle, Clock } from 'lucide-react'
+import { useMemo, useState, type JSX } from 'react'
+import { Select } from '@/crux/ui'
 import {
   ALL_WEEKDAYS,
   CRON_FIELD_NAMES,
@@ -10,7 +11,6 @@ import {
   validateAutomationSchedule,
   type CruxAutomationSchedule,
 } from '@shared/crux-automation-schedule'
-import { Select } from '../../ui'
 
 type ScheduleSegment = 'once' | 'every' | 'daily' | 'weekly' | 'cron'
 

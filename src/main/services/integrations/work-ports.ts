@@ -1,5 +1,5 @@
-import type { DaemonRequest, WorkspaceGrant } from '../../../shared/daemon'
-import type { IntegrationAccount, IntegrationJob, IntegrationSource, IntegrationWorkInput, SyncPlan } from '../../../shared/integration-work'
+import type { DaemonRequest, WorkspaceGrant } from '@shared/daemon'
+import type { IntegrationAccount, IntegrationJob, IntegrationSource, IntegrationWorkInput, SyncPlan } from '@shared/integration-work'
 import type { ResolvedConnection } from './types'
 
 export interface IntegrationWorkspace {

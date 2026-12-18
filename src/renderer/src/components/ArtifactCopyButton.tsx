@@ -1,6 +1,6 @@
 import { useMemo, type JSX } from 'react'
-import { Button, CopyMorphIcon } from '../my/ui'
-import { useCopyFeedback } from '../utils/use-copy-feedback'
+import { Button, CopyMorphIcon } from '@/my/ui'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 
 /** Explicit displayed code/document sources only; Markdown prose does not opt in. */
 export function ArtifactCopyButton({ text, ownerKey, label, isCurrent }: {

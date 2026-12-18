@@ -1,7 +1,9 @@
 import { z } from 'zod'
-import { runtimeBodies, type RuntimeBodyMethod } from '../../../shared/daemon-runtime'
-import * as acp from '../../services/acp'
-import { bindTaskSchema, configureSchema, newSessionSchema, promptOptionsSchema } from '../../services/acp/types'
+import { DaemonError } from '@main/platform/errors'
+import * as acp from '@main/services/acp'
+import { bindTaskSchema, configureSchema, newSessionSchema, promptOptionsSchema } from '@main/services/acp/types'
+import { readRegular } from '@main/services/private-conversations/files'
+import { utf8 } from '@main/services/private-conversations/requirement-files'
 import {
   checkRequirementPredecessor,
   getWorkflowApplication,
@@ -10,13 +12,11 @@ import {
   withOrdinaryConnectionAdmission,
   withOrdinaryWorkflowAdmission,
   withManagedWorkflowAdmission,
-} from '../../services/workflow-desktop'
-import { readRegular } from '../../services/private-conversations/files'
-import { utf8 } from '../../services/private-conversations/requirement-files'
-import { requirementPredecessorSchema, requirementTaskOriginSchema } from '../../../shared/conversation-requirements'
-import { runRefSchema } from '../../../shared/workflow'
-import { ipcFail, IpcErrorCode } from '../../../shared/ipc-errors'
-import { DaemonError } from '../../platform/errors'
+} from '@main/services/workflow-desktop'
+import { requirementPredecessorSchema, requirementTaskOriginSchema } from '@shared/conversation-requirements'
+import { runtimeBodies, type RuntimeBodyMethod } from '@shared/daemon-runtime'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
+import { runRefSchema } from '@shared/workflow'
 import type { AdmissionService, RuntimeDispatchContext } from './admission'
 import type { RuntimeEvents } from './events'
 

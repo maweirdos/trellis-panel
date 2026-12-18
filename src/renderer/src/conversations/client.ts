@@ -1,5 +1,5 @@
+import { api, hasIpc } from '@/api'
 import type { ConversationApi, ConversationResult } from '@shared/private-conversations'
-import { api, hasIpc } from '../api'
 
 export function conversationClient(): ConversationApi | null {
   return hasIpc && api.conversations ? api.conversations : null

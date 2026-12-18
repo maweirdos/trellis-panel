@@ -1,5 +1,5 @@
 import { dialog, type BrowserWindow } from 'electron'
-import type { ApplicationLaunchPreview } from '../../shared/app-runtime'
+import type { ApplicationLaunchPreview } from '@shared/app-runtime'
 import { canonicalDirectory } from './acp/metadata'
 
 interface ConfirmationScope {

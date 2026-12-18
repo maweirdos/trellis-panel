@@ -1,12 +1,12 @@
 /** Electron composition; shared service identities/outbox stay in DesktopTeamService. */
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { hostPaths, hasFocusedHostWindow } from '../platform/host-env'
-import type { DesktopTeamService } from './team-platform'
+import { hostPaths, hasFocusedHostWindow } from '@main/platform/host-env'
+import { isTaskSyncEvent } from '@shared/crux-task-sync'
+import { ipcEvent } from '@shared/ipc-channels'
+import type { TeamDesktopChange } from '@shared/team-desktop-bridge'
 import { broadcastHostEvent as broadcastToWindows } from './host-event-sink'
-import { ipcEvent } from '../../shared/ipc-channels'
-import type { TeamDesktopChange } from '../../shared/team-desktop-bridge'
-import { isTaskSyncEvent } from '../../shared/crux-task-sync'
+import type { DesktopTeamService } from './team-platform'
 
 let service: Promise<DesktopTeamService> | null = null
 let closed = false

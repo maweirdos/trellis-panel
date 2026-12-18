@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
-import type { TeamContentApi, TeamContentConfigure } from '@shared/team-content-api'
-import { teamContentConfigureInputSchema } from '@shared/team-content-api'
+import { useCallback, useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
 import { teamContentLimitsSchema, type TeamContentConfig, type TeamContentKind } from '@shared/team-content'
-import { Button, Checkbox, DisclosureGrid } from '../controls/ui'
-import { PreferenceRow, PreferenceSection } from '../controls/PreferenceSection'
+import {
+  type TeamContentApi,
+  type TeamContentConfigure,
+  teamContentConfigureInputSchema,
+} from '@shared/team-content-api'
+import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
+import { Button, Checkbox, DisclosureGrid } from '@workspace/controls/ui'
 
 function TeamContentDisclosure({ label, className = '', triggerClassName = 'text-my-secondary hover:text-my-primary', children }: { label: string; className?: string; triggerClassName?: string; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)

@@ -1,9 +1,9 @@
 import { BrowserWindow, screen, type Point, type Rectangle } from 'electron'
-import { windowPreferences } from './window-preferences'
-import { ipcEvent } from '../../shared/ipc-channels'
-import type { TrayAction, TrayMenuState, TrayNavigation, TrayWorkspace } from '../../shared/tray-menu'
+import { ipcEvent } from '@shared/ipc-channels'
+import type { TrayAction, TrayMenuState, TrayNavigation, TrayWorkspace } from '@shared/tray-menu'
 import type { createDaemonTray } from './daemon-tray'
 import { APPLICATION_ICON } from './notifications'
+import { windowPreferences } from './window-preferences'
 
 type TrayPorts = {
   load(window: BrowserWindow): void

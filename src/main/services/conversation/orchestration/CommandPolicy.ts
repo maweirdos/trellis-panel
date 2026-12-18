@@ -1,4 +1,4 @@
-import type { OrchestrationV2Run } from '../../../../shared/conversation/contracts'
+import type { OrchestrationV2Run } from '@shared/conversation/contracts'
 
 export function isActiveRun(run: OrchestrationV2Run): boolean {
   return (

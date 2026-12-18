@@ -1,11 +1,11 @@
 import { useId, useMemo, useState, type CSSProperties, type JSX } from 'react'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { EmptyState, Segmented, Tooltip } from '@/my/ui'
 import type {
   UsageAgentContextHealth,
   UsageContextHealthSummary,
   UsageSessionContextTrace,
-} from '../../../../../shared/model-usage'
-import { EmptyState, Segmented, Tooltip } from '../../../my/ui'
-import { ToolBrandIcon } from '../../../components/ToolBrandIcon'
+} from '@shared/model-usage'
 import {
   formatCompactTokens,
   formatPercent,

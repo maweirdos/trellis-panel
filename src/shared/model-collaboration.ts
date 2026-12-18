@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { modelSelectionIdSchema } from './model-selection'
 import { isCollaborationApi, validCollaborationFiles } from './collaboration-file-scope'
 import { PROPOSED_PLAN_LIMIT } from './conversation/proposed-plan'
+import { modelSelectionIdSchema } from './model-selection'
 import { flowIssue, stepFlowSchema, workflowSelectionSchema, type WorkflowObservation, type WorkObject } from './workflow/dynamic'
 
 const id = z.string().min(1).max(100).regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/)

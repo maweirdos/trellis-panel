@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState, type ComponentProps, type JSX, type ReactNode } from 'react'
 import { ChevronRight } from 'lucide-react'
+import { useCallback, useEffect, useState, type ComponentProps, type JSX, type ReactNode } from 'react'
+import { Select } from '@/components/Select'
+import { IntegrationMappingEditor, type IntegrationMappingOption, type IntegrationMappingRow } from '@/my/pages/integrations/IntegrationSections'
+import { Checkbox, DisclosureGrid } from '@/my/ui'
 import type { JiraData, JiraField, JiraMapping } from '@shared/jira-integration'
-import { Checkbox, DisclosureGrid } from '../../../../ui'
-import { Select } from '../../../../../components/Select'
-import { IntegrationMappingEditor, type IntegrationMappingOption, type IntegrationMappingRow } from '../../IntegrationSections'
 
 function JiraFieldDisclosure({ label, className = 'text-my-sm', children }: { label: string; className?: string; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)

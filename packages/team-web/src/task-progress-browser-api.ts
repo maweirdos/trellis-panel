@@ -1,13 +1,20 @@
-import type { CruxProgressApi, CruxProgressQuery, CruxProgressResult, CruxProgressValue, TestDeliveryQuery } from '../../../src/shared/crux-task-progress'
-import { cruxProgressQuerySchema, cruxProgressReportSchema } from '../../../src/shared/crux-task-progress'
-import { ipcFail, IpcErrorCode } from '../../../src/shared/ipc-errors'
-import { teamTaskProgressCommandSchema, teamTaskProgressDtoSchema, teamTaskProgressReceiptSchema, type TeamTaskProgressCommand, type TeamTaskProgressDto } from '../../../src/shared/team-task-progress'
-import { sameTeamTaskRef, teamExecutionViewSchema, teamTaskIdentity, teamTaskRefSchema } from '../../../src/shared/team-task-execution'
-import { executionArtifactDigestText, executionArtifactRefSchema, executionArtifactViewSchema } from '../../../src/shared/team-execution-artifacts'
-import { taskInputCanonical } from '../../../src/shared/team-canonical'
-import type { CruxWorkspaceContext } from '../../../src/shared/crux-remote'
-import type { TeamSession } from './contracts'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import {
+  type CruxProgressApi,
+  type CruxProgressQuery,
+  type CruxProgressResult,
+  type CruxProgressValue,
+  type TestDeliveryQuery,
+  cruxProgressQuerySchema,
+  cruxProgressReportSchema,
+} from '@shared/crux-task-progress'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { executionArtifactDigestText, executionArtifactRefSchema, executionArtifactViewSchema } from '@shared/team-execution-artifacts'
+import { sameTeamTaskRef, teamExecutionViewSchema, teamTaskIdentity, teamTaskRefSchema } from '@shared/team-task-execution'
+import { teamTaskProgressCommandSchema, teamTaskProgressDtoSchema, teamTaskProgressReceiptSchema, type TeamTaskProgressCommand, type TeamTaskProgressDto } from '@shared/team-task-progress'
 import { ApiError, digest, isClientSession, pendingCommands, prepareCommand, request, sendCommand, settleCommandReference, verifyDocument, type PendingCommand, type PreparedCommand } from './client'
+import type { TeamSession } from './contracts'
 
 const retained = new Map<string, PreparedCommand<TeamTaskProgressDto>>()
 type Options = { projectId: string; session: TeamSession; context(): CruxWorkspaceContext; isCurrent(): boolean }

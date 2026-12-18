@@ -1,8 +1,8 @@
 import { closeSync, constants, fstatSync, openSync, readdirSync, readSync, realpathSync, statSync, type BigIntStats } from 'node:fs'
 import { join, sep } from 'node:path'
-import { BoundedMap } from '../../shared/collections/bounded-map'
-import { noProject, type IpcFail } from '../../shared/ipc-errors'
-import type { DocSearchHit } from '../../shared/types'
+import { BoundedMap } from '@shared/collections/bounded-map'
+import { noProject, type IpcFail } from '@shared/ipc-errors'
+import type { DocSearchHit } from '@shared/types'
 import { isDir } from './project-files'
 
 const DOC_EXTS = /\.(md|markdown|txt)$/i

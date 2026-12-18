@@ -1,8 +1,8 @@
+import { registerBoundedMap } from '@/utils/memory-hygiene'
 import { BoundedMap } from '@shared/collections/bounded-map'
-import type { ConversationThreadSummary } from '../../../shared/conversation/agent-binding'
-import { conversationThreadCommandSchema, type ConversationThreadCommand } from '../../../shared/conversation/command-runtime'
-import { conversationProjectRoleSchema, type ConversationProjectRole } from '../../../shared/conversation/project-role'
-import { registerBoundedMap } from '../utils/memory-hygiene'
+import type { ConversationThreadSummary } from '@shared/conversation/agent-binding'
+import { conversationThreadCommandSchema, type ConversationThreadCommand } from '@shared/conversation/command-runtime'
+import { conversationProjectRoleSchema, type ConversationProjectRole } from '@shared/conversation/project-role'
 import { conversationStore } from './conversation-storage'
 
 export type ThreadChange = Extract<ConversationThreadCommand, { type: `thread.${string}` }>

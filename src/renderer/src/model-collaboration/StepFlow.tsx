@@ -1,7 +1,7 @@
-import { useLayoutEffect, useRef, type JSX, type KeyboardEvent } from 'react'
 import { CircleAlert, ClipboardList, Code2, GitFork, Hand, ListChecks, ScanSearch } from 'lucide-react'
+import { useLayoutEffect, useRef, type JSX, type KeyboardEvent } from 'react'
+import type { ConversationModelCatalog } from '@/conversation-workbench/useConversationModelCatalog'
 import type { CollaborationStep } from '@shared/model-collaboration'
-import type { ConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
 import { describeTarget } from './StepModel'
 
 const icons = { plan: ClipboardList, implement: Code2, review: ScanSearch, check: ListChecks }

@@ -1,9 +1,9 @@
-import { gitWorkspaceFetchSchema, type GitWorkspaceMutationResult } from '../../../../shared/git-workspace'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext } from '../types'
-import { parse, checkScope, guardContext } from '../lib/helpers'
-import { runGit } from '../lib/git'
-import { remoteAddress, validateTrackingRefs } from '../lib/remote'
+import { runGit } from '@main/services/git-workspace/lib/git'
+import { parse, checkScope, guardContext } from '@main/services/git-workspace/lib/helpers'
+import { remoteAddress, validateTrackingRefs } from '@main/services/git-workspace/lib/remote'
+import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext } from '@main/services/git-workspace/types'
+import { gitWorkspaceFetchSchema, type GitWorkspaceMutationResult } from '@shared/git-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
 
 export async function fetchRemote(
   context: GitWorkspaceProcedureContext,

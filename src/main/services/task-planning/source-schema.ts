@@ -1,13 +1,13 @@
 import { z } from 'zod'
-import { taskPlanningQuerySchema } from '../../../shared/task-planning'
-import { nativePreparationPinSchema } from '../../../shared/native-task-preparation'
-import { teamTaskRefSchema } from '../../../shared/team-task-execution'
-import { taskInputCanonical } from '../../../shared/team-canonical'
-import { taskInputBundleSchema } from '../../../shared/team-task-inputs'
-import { teamCodeResourceSchema } from '../../../shared/team-code-resources'
-import { agentAttachment } from '../crux/post-attachments'
-import { cruxWorkProjectIdentity } from '../crux/work-project'
-import { hash, readRegular } from '../private-conversations/files'
+import { agentAttachment } from '@main/services/crux/post-attachments'
+import { cruxWorkProjectIdentity } from '@main/services/crux/work-project'
+import { hash, readRegular } from '@main/services/private-conversations/files'
+import { nativePreparationPinSchema } from '@shared/native-task-preparation'
+import { taskPlanningQuerySchema } from '@shared/task-planning'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { teamCodeResourceSchema } from '@shared/team-code-resources'
+import { teamTaskRefSchema } from '@shared/team-task-execution'
+import { taskInputBundleSchema } from '@shared/team-task-inputs'
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 export const taskPlanningFileSchema = z.object({

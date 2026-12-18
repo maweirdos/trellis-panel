@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, readFile, readdir, rename, stat, writeFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { creationCommandSchema, creationCommandReplySchema, creationRecordSchema, type CreationRecord, type CreationCommand, type CreationCommandReply } from '../../../shared/creations'
+import { creationCommandSchema, creationCommandReplySchema, creationRecordSchema, type CreationRecord, type CreationCommand, type CreationCommandReply } from '@shared/creations'
 
 const pendingSchema = z.object({
   workspaceKey: z.string().min(1), connectionId: z.string().uuid(), actorId: z.string().min(1),

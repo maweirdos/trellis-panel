@@ -1,8 +1,8 @@
 import { getResolvedOrResolveLanguage, getResolvedOrResolveTheme, type SupportedLanguages } from '@pierre/diffs'
-import { ByteBoundedLruCache, registerHiddenCacheCleaner } from '../utils/memory-hygiene'
-import { READABLE_CODE_DARK_THEME, READABLE_DIFF_THEME } from './readableDiffTheme'
-import ChatCodeWorker from './chatCode.worker?worker'
+import { ByteBoundedLruCache, registerHiddenCacheCleaner } from '@/utils/memory-hygiene'
 import type { HighlightRequest, HighlightResponse } from './chatCode.worker'
+import ChatCodeWorker from './chatCode.worker?worker'
+import { READABLE_CODE_DARK_THEME, READABLE_DIFF_THEME } from './readableDiffTheme'
 
 type HighlightTokens = HighlightResponse['tokens']
 

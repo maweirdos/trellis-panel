@@ -1,19 +1,19 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { z } from 'zod'
-import type { CruxSnapshot, CruxTask } from '../../../src/shared/crux'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
-import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
-import { teamCommandIdSchema, teamIdSchema } from '../../../src/shared/team-platform'
-import { teamCodeResourceSchema, teamTaskResourceSelectionSchema } from '../../../src/shared/team-code-resources'
+import type { CruxSnapshot, CruxTask } from '@shared/crux'
+import { canReadCruxSpace } from '@shared/crux-domain/commands'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
+import { teamCodeResourceSchema, teamTaskResourceSelectionSchema } from '@shared/team-code-resources'
+import { teamCommandIdSchema, teamIdSchema } from '@shared/team-platform'
 import {
   teamTaskProgressBindingSchema, teamTaskProgressCommandSchema, teamTaskProgressDtoSchema,
   teamTaskProgressReceiptSchema, teamTaskProgressRecordSchema, teamTaskProgressResourceIdSchema,
   type TeamTaskProgressBinding, type TeamTaskProgressCommandReply, type TeamTaskProgressDto,
   type TeamTaskProgressReceipt, type TeamTaskProgressRecord
-} from '../../../src/shared/team-task-progress'
+} from '@shared/team-task-progress'
 import type { CruxWorkspaceHost } from './crux-workspace'
-import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import type { StoreActor, StorePrincipal } from './store-types'
 
 const RECEIPTS_PER_TASK = 32
 type Host = Pick<CruxWorkspaceHost, 'identity' | 'transaction' | 'get' | 'all' | 'run' | 'authenticate' | 'project'> & {

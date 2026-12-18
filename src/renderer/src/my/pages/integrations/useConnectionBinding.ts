@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { connectionFields, type IntegrationConnection, type IntegrationResult, type ProviderManifest, type SaveConnectionInput } from '../../../../../shared/integrations'
-import { api } from '../../../api'
-import { useInteractionSignal } from '../../../utils/interaction-scope'
+import { api } from '@/api'
+import { useInteractionSignal } from '@/utils/interaction-scope'
+import { connectionFields, type IntegrationConnection, type IntegrationResult, type ProviderManifest, type SaveConnectionInput } from '@shared/integrations'
 import { useIntegrationOwner } from './hooks'
 
 export type BindingPhase = 'idle' | 'saving' | 'verifying' | 'authorizing' | 'cancelling' | 'complete' | 'refreshing' | 'uncertain' | 'stale'

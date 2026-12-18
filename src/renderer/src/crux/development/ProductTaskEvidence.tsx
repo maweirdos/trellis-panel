@@ -1,7 +1,7 @@
 import { useRef, useState, type JSX } from 'react'
+import { Button, LabeledDisclosure } from '@/my/ui'
 import { isAcpPermissionReviewable } from '@shared/acp-permission-review'
 import type { ProductTaskView } from '@shared/product-task-entry'
-import { Button, LabeledDisclosure } from '../../my/ui'
 
 type Permission = ProductTaskView['permissions'][number]
 

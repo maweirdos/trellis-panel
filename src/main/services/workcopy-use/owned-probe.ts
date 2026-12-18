@@ -1,6 +1,6 @@
-import type { AcpProcessLaunch } from '../acp/v2'
 import type { SpawnOptions } from 'node:child_process'
-import { DaemonError } from '../../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import type { AcpProcessLaunch } from '@main/services/acp/v2'
 import type { AcpJobOwner } from './acp-jobs'
 
 export class OwnedProbeCleanupError extends DaemonError {

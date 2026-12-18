@@ -1,7 +1,7 @@
-import type { TaskPlanningRuntimeObservation } from '../../../shared/conversation/task-planning-runtime'
-import { DaemonError } from '../../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import type { resolveTaskPlanningLaunch } from '@main/services/task-planning/runtime-authority'
+import type { TaskPlanningRuntimeObservation } from '@shared/conversation/task-planning-runtime'
 import type { ConversationRuntime } from './conversation'
-import type { resolveTaskPlanningLaunch } from '../../services/task-planning/runtime-authority'
 
 type PlanningLaunch = Awaited<ReturnType<typeof resolveTaskPlanningLaunch>>
 

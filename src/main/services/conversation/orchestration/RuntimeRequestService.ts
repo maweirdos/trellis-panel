@@ -1,22 +1,22 @@
 import { createHash, randomUUID } from 'node:crypto'
 import * as Schema from 'effect/Schema'
-import { DaemonError } from '../../../platform/errors'
-import { assessApprovalRisk } from '../../../../shared/conversation/approval-risk'
-import { ModelSelection } from '../../../../shared/conversation/contracts'
-import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
+import { DaemonError } from '@main/platform/errors'
+import type { ConversationProjectionStore } from '@main/services/conversation/persistence/ProjectionStore'
+import type {
+  ConversationDriverRegistration,
+  ConversationDriverRuntimeRequest,
+  ConversationRuntimeResponse,
+} from '@main/services/conversation/providers/registry'
+import { assessApprovalRisk } from '@shared/conversation/approval-risk'
 import type {
   ConversationRuntimeRequest,
   ConversationRuntimeRequestResponse,
   ConversationThreadCommand,
   ConversationThreadCommandState,
-} from '../../../../shared/conversation/command-runtime'
-import type { ProviderApprovalDecision } from '../../../../shared/conversation/providerPolicy'
-import type {
-  ConversationDriverRegistration,
-  ConversationDriverRuntimeRequest,
-  ConversationRuntimeResponse,
-} from '../providers/registry'
-import type { ConversationProjectionStore } from '../persistence/ProjectionStore'
+} from '@shared/conversation/command-runtime'
+import { ModelSelection } from '@shared/conversation/contracts'
+import type { ConversationAuthority } from '@shared/conversation/desktop'
+import type { ProviderApprovalDecision } from '@shared/conversation/providerPolicy'
 import type { ConversationEventSink } from './EventSink'
 import { lifecycleEvent, type ThreadCommands, type ThreadEffectRow } from './ThreadCommands'
 import type { ThreadRelations } from './ThreadRelations'

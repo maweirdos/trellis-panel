@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { Plus, Trash2, X } from 'lucide-react'
-import { Button, Modal, Switch } from '../my/ui'
-import { Field, textareaClass } from '../crux/ui'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { confirmDialog } from '@/components/Dialogs'
+import { Field, textareaClass } from '@/crux/ui'
+import { Button, Modal, Switch } from '@/my/ui'
+import type { PersonalPreferenceApplied } from '@shared/conversation/preferences'
 import { personalPreferenceLimits, usePersonalPreferences } from './usePersonalPreferences'
-import type { PersonalPreferenceApplied } from '../../../shared/conversation/preferences'
-import { confirmDialog } from '../components/Dialogs'
 
 /** 可复用的个人习惯编辑内容体（支持挂载于独立弹窗或 CruxBot 伴随抽屉中，保留账号隔离与透明披露）。 */
 export function PersonalPreferencesContent({

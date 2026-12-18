@@ -1,28 +1,35 @@
-import { effectiveTaskDescription, fixedPostInput } from '../../../src/shared/crux'
 import { randomUUID } from 'node:crypto'
 import { posix } from 'node:path'
-import { readDatabaseDeliveryDescriptor } from '../../../src/shared/database-delivery'
-import type { TaskDatabaseDeliveryValidator } from './database-delivery'
 import { z } from 'zod'
-import type { CruxSnapshot, CruxTask, CruxTaskStage, CruxTransitionTaskInput, TaskDeliveryDependencies } from '../../../src/shared/crux'
-import { cruxSnapshotSchema, cruxTransitionTaskInputSchema } from '../../../src/shared/crux-schema'
-import { cruxMutationInputSchemas, type CruxMutationName } from '../../../src/shared/crux-domain/commands'
-import { taskInputCanonical } from '../../../src/shared/team-canonical'
-import type { GovernanceVersion } from '../../../src/shared/team-governance'
-import type { TaskMaterialInputReference } from '../../../src/shared/task-material-inputs'
-import { TEAM_MAX_RESPONSE_BYTES, teamCommandIdSchema, teamIdSchema, teamPersonSchema, type TeamCommandReply } from '../../../src/shared/team-platform'
-import { teamTaskMaterialMetadataSchema, teamTaskMaterialScopeSchema, teamTaskMaterialSubmissionSchema, teamTaskMaterialVersionSchema, type TeamTaskMaterialMetadata, type TeamTaskMaterialVersion } from '../../../src/shared/team-task-materials'
-import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
+import {
+  effectiveTaskDescription,
+  fixedPostInput,
+  type CruxSnapshot,
+  type CruxTask,
+  type CruxTaskStage,
+  type CruxTransitionTaskInput,
+  type TaskDeliveryDependencies,
+} from '@shared/crux'
+import { cruxMutationInputSchemas, type CruxMutationName } from '@shared/crux-domain/commands'
+import { cruxSnapshotSchema, cruxTransitionTaskInputSchema } from '@shared/crux-schema'
+import { readDatabaseDeliveryDescriptor } from '@shared/database-delivery'
+import type { TaskMaterialInputReference } from '@shared/task-material-inputs'
+import { taskInputCanonical } from '@shared/team-canonical'
+import type { TeamTaskCodeResourceDto } from '@shared/team-code-resources'
+import type { GovernanceVersion } from '@shared/team-governance'
+import { TEAM_MAX_RESPONSE_BYTES, teamCommandIdSchema, teamIdSchema, teamPersonSchema, type TeamCommandReply } from '@shared/team-platform'
 import {
   codeDeliveryRequiredMessage, generalWorkIsFixed, requiresPlanReviewOnSwitch, requiresWorkflowCodeDelivery, taskInputBundleDigestText, taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandSchema, taskInputReadSchema, taskInputReceiptSchema, taskInputDocumentViewSchema, taskInputTransitionFence,
   type TaskInputBundle, type TaskInputCandidates, type TaskInputCommand, type TaskInputRead, type TaskInputReceipt
-} from '../../../src/shared/team-task-inputs'
-import { TeamGovernance, governanceCas, governanceFail, governanceHash, governanceNext, governanceStored, type GovernanceContext, type GovernanceHost } from './governance'
+} from '@shared/team-task-inputs'
+import { teamTaskMaterialMetadataSchema, teamTaskMaterialScopeSchema, teamTaskMaterialSubmissionSchema, teamTaskMaterialVersionSchema, type TeamTaskMaterialMetadata, type TeamTaskMaterialVersion } from '@shared/team-task-materials'
+import { teamTaskProgressResourceIdSchema } from '@shared/team-task-progress'
+import type { TaskDatabaseDeliveryValidator } from './database-delivery'
 import { TeamServiceError } from './errors'
+import { TeamGovernance, governanceCas, governanceFail, governanceHash, governanceNext, governanceStored, type GovernanceContext, type GovernanceHost } from './governance'
+import type { StoreActor, StorePrincipal } from './store-types'
 import { availableMaterialApproval, TeamTaskMaterials } from './task-materials'
 import { adoptionPreview, commitRequirement } from './task-requirements'
-import type { StoreActor, StorePrincipal } from './store-types'
-import type { TeamTaskCodeResourceDto } from '../../../src/shared/team-code-resources'
 
 type Context = GovernanceContext & { task: CruxTask }
 
@@ -388,7 +395,7 @@ export class TeamTaskInputs {
   }
 
   /** Exact original bundle, independent of the task's latest adoption. */
-  fixedExecutionBundle(principal: StorePrincipal, task: import('../../../src/shared/team-task-execution').TeamTaskRef, ref: import('../../../src/shared/team-task-execution').TeamExecutionRecord['inputBundle']): TaskInputBundle {
+  fixedExecutionBundle(principal: StorePrincipal, task: import('@shared/team-task-execution').TeamTaskRef, ref: import('@shared/team-task-execution').TeamExecutionRecord['inputBundle']): TaskInputBundle {
     if (!ref || task.instanceId !== this.host.identity().instanceId) governanceFail('EXECUTION_INPUT_CONFLICT', 'A fixed adopted bundle from this service is required')
     const ctx = this.context(principal, task, task)
     const bundle = this.bundle(ctx, ref.bundleId)
@@ -396,8 +403,8 @@ export class TeamTaskInputs {
     return bundle
   }
 
-  fixedExecutionResource(principal: StorePrincipal, task: import('../../../src/shared/team-task-execution').TeamTaskRef,
-    source: Extract<import('../../../src/shared/team-execution-input').ExecutionInputResource['selection']['source'], { kind: 'governance' | 'confirmed-document' }>): { title: string; bodyDigest: string; byteLength: number; text: string; withdrawn: boolean } {
+  fixedExecutionResource(principal: StorePrincipal, task: import('@shared/team-task-execution').TeamTaskRef,
+    source: Extract<import('@shared/team-execution-input').ExecutionInputResource['selection']['source'], { kind: 'governance' | 'confirmed-document' }>): { title: string; bodyDigest: string; byteLength: number; text: string; withdrawn: boolean } {
     const ctx = this.context(principal, task, task)
     if (source.kind === 'governance') {
       const version = this.governance.version(ctx, source.packageId, source.versionId, true), text = this.governance.text(version)

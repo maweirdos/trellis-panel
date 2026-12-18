@@ -14,7 +14,9 @@ import type {
   KbIndexProgressEvent as EngineProgressEvent,
   KbSearchQuery as EngineSearchQuery
 } from '@kb-engine'
-import { ipcEvent } from '../../../shared/ipc-channels'
+import { broadcastHostEvent } from '@main/services/host-event-sink'
+import { applyBoundedSqlitePragmas } from '@main/services/sqlite-pragmas'
+import { ipcEvent } from '@shared/ipc-channels'
 import type {
   KbDocumentDetail,
   KbIndexProgressEvent,
@@ -23,9 +25,7 @@ import type {
   KbScope,
   KbSearchQuery,
   KbSearchResponse
-} from '../../../shared/kb-v2'
-import { broadcastHostEvent } from '../host-event-sink'
-import { applyBoundedSqlitePragmas } from '../sqlite-pragmas'
+} from '@shared/kb-v2'
 import { kbDatabasePath, resolveEngineEmbeddingConfig } from './kb-v2-settings'
 
 export const DEFAULT_PERSONAL_COLLECTION_ID = 'personal-default'

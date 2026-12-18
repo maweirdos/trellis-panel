@@ -1,11 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore, type JSX, type RefObject } from 'react'
-import { cleanModelDisplayName } from '@shared/model-selection'
-import { getToolBrand } from '@shared/tool-brands'
-import type { ConversationDriverOption } from '../../../shared/conversation/driverCatalog'
-import { projectRootKey } from '../my/navigation'
-import { useApp } from '../store'
-import { resolveCatalogPresetOptions } from '../crux/agent-chat-bridge'
-import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
+import { resolveCatalogPresetOptions } from '@/crux/agent-chat-bridge'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
 import {
   ModelSelectionPanel,
   modelSelectionKey,
@@ -13,7 +8,18 @@ import {
   type ModelSelectionOption,
   type ModelSelectionRuntime,
   type ModelSelectionTuning
-} from '../model-selection/ModelSelectionPanel'
+} from '@/model-selection/ModelSelectionPanel'
+import { projectRootKey } from '@/my/navigation'
+import { useApp } from '@/store'
+import type { ConversationDriverOption } from '@shared/conversation/driverCatalog'
+import { cleanModelDisplayName } from '@shared/model-selection'
+import { getToolBrand } from '@shared/tool-brands'
+import {
+  readModelPickerPreferences,
+  recordModelUsed,
+  subscribeModelPickerPreferences,
+  toggleModelFavorite
+} from './modelPickerPreferences'
 import type { ComposerModel } from './useComposerSend'
 import {
   isSameComposerModel,
@@ -21,12 +27,6 @@ import {
   unavailableModelReason,
   type ConversationModelCatalog
 } from './useConversationModelCatalog'
-import {
-  readModelPickerPreferences,
-  recordModelUsed,
-  subscribeModelPickerPreferences,
-  toggleModelFavorite
-} from './modelPickerPreferences'
 
 const INSTANCE_NAMES: Readonly<Record<string, string>> = {
   codex: 'Codex',

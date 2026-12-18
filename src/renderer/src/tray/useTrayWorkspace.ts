@@ -1,19 +1,19 @@
 import { useLayoutEffect } from 'react'
+import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '@/acp/useRuntimeInventoryRefresh'
+import { api } from '@/api'
+import { requestOpenActivityPopover } from '@/applications/ApplicationRunCenter'
+import { buildActivitySections, computeTopbarActivitySummary } from '@/applications/activity-model'
+import { useConversationNavigation } from '@/conversation-workbench/conversation-navigation-store'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { openExecutionSessionConversation } from '@/crux/execution/navigation'
+import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
+import { observeCollaborationWorkspace, useCrux } from '@/crux/store'
+import { pageRequiresProject } from '@/my/navigation'
+import { useMy } from '@/my/store'
+import { useApp } from '@/store'
 import type { TrayNavigation, TrayWorkspace } from '@shared/tray-menu'
 import type { AcpAgentStatus } from '@shared/types'
 import { taskActorId, taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
-import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '../acp/useRuntimeInventoryRefresh'
-import { api } from '../api'
-import { buildActivitySections, computeTopbarActivitySummary } from '../applications/activity-model'
-import { requestOpenActivityPopover } from '../applications/ApplicationRunCenter'
-import { useConversationNavigation } from '../conversation-workbench/conversation-navigation-store'
-import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
-import { openExecutionSessionConversation } from '../crux/execution/navigation'
-import { useTaskExecutions } from '../crux/execution/useTaskExecutions'
-import { observeCollaborationWorkspace, useCrux } from '../crux/store'
-import { pageRequiresProject } from '../my/navigation'
-import { useMy } from '../my/store'
-import { useApp } from '../store'
 
 const activityLabels = {
   approval: '待审批', failed: '执行异常', running: '执行中', queued: '排队中', review: '待验收',
@@ -33,7 +33,7 @@ function display(value: string, fallback = ''): string {
 async function importModels() {
   const [inbox, runtime, { getToolBrand }] = await Promise.all([
     import('@workspace/collaboration/inbox-model'),
-    import('../acp/runtime-status'),
+    import('@/acp/runtime-status'),
     import('@shared/tool-brands')
   ])
   return { inbox, runtime, getToolBrand }

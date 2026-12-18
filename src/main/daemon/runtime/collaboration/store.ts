@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import { workflowPlanText } from '../../../../shared/workflow/dynamic'
+import { DaemonError } from '@main/platform/errors'
 import type {
   CollaborationAttempt, CollaborationItem, CollaborationRun, CollaborationStart,
-} from '../../../../shared/model-collaboration'
-import { DaemonError } from '../../../platform/errors'
+} from '@shared/model-collaboration'
+import { workflowPlanText } from '@shared/workflow/dynamic'
 import type { CollaborationWorkspace } from './workspaces'
 
 export type StepState = {

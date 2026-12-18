@@ -1,7 +1,7 @@
-import { driverConfigurationKey } from '../core/catalog'
-import { fileStamp } from '../../../acp/builtin-executables'
-import { resolveOpenCodeExecutable } from '../../../acp/opencode-executable'
-import { settingsPersistence } from '../../../store-port'
+import { fileStamp } from '@main/services/acp/builtin-executables'
+import { resolveOpenCodeExecutable } from '@main/services/acp/opencode-executable'
+import { driverConfigurationKey } from '@main/services/conversation/providers/core/catalog'
+import { settingsPersistence } from '@main/services/store-port'
 
 export function openCodeExecutable(env: NodeJS.ProcessEnv): string | undefined {
   return resolveOpenCodeExecutable(settingsPersistence()?.read().acp?.nativePaths?.opencode, env)?.path

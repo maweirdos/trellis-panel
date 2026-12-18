@@ -1,21 +1,21 @@
 import { randomUUID } from 'node:crypto'
 import type { SQLInputValue, SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
-import { teamCommandIdSchema, teamIdSchema } from '../../../src/shared/team-platform'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
-import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
+import { canReadCruxSpace } from '@shared/crux-domain/commands'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
 import {
   TEAM_CONTENT_MAX_TEXT_BYTES, TEAM_CONTENT_MAX_OUTPUT_BYTES, teamContentConfigSchema, teamContentConfigureSchema, teamContentGenerateSchema,
   teamContentProbeSchema, teamContentJobSchema, teamContentCancelSchema, teamContentReconcileSchema,
   teamContentReadinessSchema, teamContentBudgetSchema, teamContentBudgetScopeSchema, teamContentScopeIdSchema,
   type TeamContentConfig, type TeamContentJob, type TeamContentJobReply, type TeamContentReadiness, type TeamContentBudget
-} from '../../../src/shared/team-content'
-import { TeamServiceError } from './errors'
-import { createStoredDecoder } from './stored-decoder'
-import type { StoreActor, StorePrincipal } from './store-types'
+} from '@shared/team-content'
+import { teamCommandIdSchema, teamIdSchema } from '@shared/team-platform'
 import { contentCredentialAvailable, decryptContentCredential, encryptContentCredential, validateContentEndpoint } from './content-credentials'
-import { contentDigest, contentProviderEnvelopeSchema, contentProviderResultSchema, type ContentProviderEnvelope } from './content-provider'
 import { contentMessages, type ContentMaterialEvidence } from './content-prompts'
+import { contentDigest, contentProviderEnvelopeSchema, contentProviderResultSchema, type ContentProviderEnvelope } from './content-provider'
+import { TeamServiceError } from './errors'
+import type { StoreActor, StorePrincipal } from './store-types'
+import { createStoredDecoder } from './stored-decoder'
 import type { TaskContentRule } from './task-inputs'
 
 type Row = Record<string, SQLOutputValue>

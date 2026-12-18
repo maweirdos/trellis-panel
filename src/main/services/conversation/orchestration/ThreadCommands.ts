@@ -1,25 +1,25 @@
 import { randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { ChatAttachment } from '../../../../shared/conversation/chatAttachment'
-import type { ConversationAttachmentStore } from '../attachments'
-import { prepareConversationAttachmentClaim } from '../attachments/claims'
-import { assertPromptAttachments, type ConversationPromptAttachmentSupport } from '../providers/core/attachment-input'
 import * as Schema from 'effect/Schema'
-import { DaemonError } from '../../../platform/errors'
-import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
+import { DaemonError } from '@main/platform/errors'
+import type { ConversationAttachmentStore } from '@main/services/conversation/attachments'
+import { prepareConversationAttachmentClaim } from '@main/services/conversation/attachments/claims'
+import { commandPayloadDigest } from '@main/services/conversation/persistence/event-store'
+import { assertPromptAttachments, type ConversationPromptAttachmentSupport } from '@main/services/conversation/providers/core/attachment-input'
+import type { ChatAttachment } from '@shared/conversation/chatAttachment'
 import type {
   ConversationCompaction, ConversationLifecycleEvent, ConversationRuntimeRequest, ConversationThreadCommand, ConversationThreadCommandState,
-} from '../../../../shared/conversation/command-runtime'
+} from '@shared/conversation/command-runtime'
 import {
   OrchestrationV2DomainEventJson, type ModelSelection, type OrchestrationV2DomainEvent, type OrchestrationV2Notification, type ProviderDriverKind,
-} from '../../../../shared/conversation/contracts'
-import { commandPayloadDigest } from '../persistence/event-store'
+} from '@shared/conversation/contracts'
+import type { ConversationAuthority } from '@shared/conversation/desktop'
+import type { PortableHistory } from './ContextHandoff'
+import { completionIntent, type DelegatedCompletionIntent } from './DelegatedCompletion'
 import type { ConversationEventSink } from './EventSink'
 import { queuedRunsInDeliveryOrder } from './QueuedRunOrder'
 import { isThreadDeletionComplete, planThreadDeletion, threadDeletionPendingMessage, type ThreadDeletionState } from './ThreadDeletion'
-import type { PortableHistory } from './ContextHandoff'
 import type { ThreadRelations } from './ThreadRelations'
-import { completionIntent, type DelegatedCompletionIntent } from './DelegatedCompletion'
 
 export interface ThreadRunRow {
   run_id: string

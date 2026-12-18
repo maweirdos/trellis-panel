@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join } from 'node:path'
-import { acpLocalProviderStoreSchema, type AcpLocalProviderRecord } from '../../../shared/acp-provider-ecosystem'
+import { acpLocalProviderStoreSchema, type AcpLocalProviderRecord } from '@shared/acp-provider-ecosystem'
 
 function providerStorePath(userData: string): string {
   if (!isAbsolute(userData)) throw new Error('本地 Provider 数据必须保存在应用数据目录')

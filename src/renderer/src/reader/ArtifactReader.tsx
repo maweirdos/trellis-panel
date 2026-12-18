@@ -1,19 +1,18 @@
-import { useMemo, useState } from 'react'
-import type { JSX } from 'react'
-import { AlertTriangle, CircleAlert, Eye, FileCode2, Info } from 'lucide-react'
 import { clsx } from 'clsx'
+import { AlertTriangle, CircleAlert, Eye, FileCode2, Info } from 'lucide-react'
+import { useMemo, useState, type JSX } from 'react'
+import { CodeView } from '@/components/CodeView'
+import { JsonTree } from '@/components/JsonTree'
+import { MarkdownView } from '@/components/MarkdownView'
 import type {
   DocumentDiagnostic,
   DocumentParsed,
   DocumentDiagnosticSeverity,
   TaskJsonParsed
-} from '../../../shared/documents'
-import { MarkdownView } from '../components/MarkdownView'
-import { CodeView } from '../components/CodeView'
-import { JsonTree } from '../components/JsonTree'
+} from '@shared/documents'
+import { DEFAULT_READER_WIDTH_PREF } from '@workspace/reader/reader-prefs'
 import { ContextManifestView } from './ContextManifestView'
 import { headingAnchorsByLine } from './heading-anchors'
-import { DEFAULT_READER_WIDTH_PREF } from '@workspace/reader/reader-prefs'
 
 /**
  * ArtifactReader（S0 G2 基础组件，design §6.1）：三入口共享的文档阅读基础件。

@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Plus, RefreshCw, Trash2 } from 'lucide-react'
-import { api, hasIpc } from '../api'
-import { Button, EmptyState, SearchInput, Switch } from '../my/ui'
-import type { AcpCapabilityMatrixItem, AcpLocalProviderRecord, AcpRegistryCatalogState } from '../../../shared/acp-provider-ecosystem'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { api, hasIpc } from '@/api'
+import { Button, EmptyState, SearchInput, Switch } from '@/my/ui'
+import type { AcpCapabilityMatrixItem, AcpLocalProviderRecord, AcpRegistryCatalogState } from '@shared/acp-provider-ecosystem'
 
 type Draft = { id?: string; name: string; agentId: string; executable: string; argv: string; env: string; enabled: boolean }
 

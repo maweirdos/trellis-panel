@@ -1,16 +1,16 @@
-import type { CruxTask } from '@shared/crux'
+import { api } from '@/api'
+import { nativeDevelopmentApi } from '@/crux/development/bridge'
+import { matchesRun } from '@/model-collaboration/workbench-scope'
+import { projectChoices, projectRootKey } from '@/my/navigation'
+import { useApp } from '@/store'
 import { collaborationMaterialScope } from '@shared/collaboration-materials'
+import type { CruxTask } from '@shared/crux'
 import type { CollaborationRun, CollaborationTeamRef } from '@shared/model-collaboration'
 import { taskInputCanonical } from '@shared/team-canonical'
 import type { TeamExecutionRecord } from '@shared/team-task-execution'
 import type { TaskInputBundle } from '@shared/team-task-inputs'
 import { bodyDigest } from '@workspace/collaboration/intake/requirements'
 import { TASK_MATERIAL_LABELS } from '@workspace/collaboration/task-materials/material-presentation'
-import { api } from '../../api'
-import { matchesRun } from '../../model-collaboration/workbench-scope'
-import { projectChoices, projectRootKey } from '../../my/navigation'
-import { useApp } from '../../store'
-import { nativeDevelopmentApi } from '../development/bridge'
 
 async function originalRoot(team: CollaborationTeamRef, task: CruxTask): Promise<string | undefined> {
   if (task.workKind === 'general') {

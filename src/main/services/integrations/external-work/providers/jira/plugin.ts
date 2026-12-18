@@ -1,16 +1,9 @@
-import {
-  EXTERNAL_WORK_LIMITS,
-  externalWorkCapabilitiesSchema,
-  externalWorkItemDetailSchema,
-  externalWorkResults,
-  type ExternalWorkData,
-  type ExternalWorkParsedRequest
-} from '../../../../../../shared/external-work'
-import { BoundedMap } from '../../../../../../shared/collections/bounded-map'
-import { deliveryExpectation } from '../../../../../../shared/external-work/delivery'
-import { jiraDeliveryHistory } from './delivery'
-import type { ResourceTier } from '../../../../../../shared/resource-tier'
-import { IpcErrorCode } from '../../../../../../shared/ipc-errors'
+import { ExternalWorkError, type TaskTrackerPort } from '@main/services/integrations/external-work/types'
+import { jiraConfig } from '@main/services/integrations/legacy'
+import { jiraOptions } from '@main/services/integrations/providers/jira-auth'
+import { jiraAuthorizationHeader } from '@main/services/integrations/providers/jira-authorization'
+import { integrationFetch, recordOf, rowsOf, textOf } from '@main/services/integrations/transport'
+import type { ResolvedConnection } from '@main/services/integrations/types'
 import {
   JiraV2Error,
   jiraTransitionVerified,
@@ -23,14 +16,20 @@ import {
   jiraV2Projects,
   jiraV2ServerInfo,
   jiraV2Transitions
-} from '../../../../jira'
-import { proxiedFetch } from '../../../../proxy'
-import { jiraConfig } from '../../../legacy'
-import { jiraOptions } from '../../../providers/jira-auth'
-import { jiraAuthorizationHeader } from '../../../providers/jira-authorization'
-import { integrationFetch, recordOf, rowsOf, textOf } from '../../../transport'
-import type { ResolvedConnection } from '../../../types'
-import { ExternalWorkError, type TaskTrackerPort } from '../../types'
+} from '@main/services/jira'
+import { proxiedFetch } from '@main/services/proxy'
+import { BoundedMap } from '@shared/collections/bounded-map'
+import {
+  EXTERNAL_WORK_LIMITS,
+  externalWorkCapabilitiesSchema,
+  externalWorkItemDetailSchema,
+  externalWorkResults,
+  type ExternalWorkData,
+} from '@shared/external-work'
+import { deliveryExpectation } from '@shared/external-work/delivery'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import type { ResourceTier } from '@shared/resource-tier'
+import { jiraDeliveryHistory } from './delivery'
 import {
   JIRA_PRESETS,
   buildJiraBrowseJql,

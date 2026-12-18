@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { currentPostInput, fixedPostInput, type CruxSnapshot, type CruxTask, type TaskDeliveryDependencies } from '../../../src/shared/crux'
-import { pushActivity } from '../../../src/shared/crux-domain/activity-inbox'
-import { executeCruxDomain } from '../../../src/shared/crux-domain/commands'
-import { CruxError } from '../../../src/shared/crux-domain/errors'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
-import { taskInputCanonical } from '../../../src/shared/team-canonical'
-import { TEAM_MAX_RESPONSE_BYTES, teamIdSchema } from '../../../src/shared/team-platform'
+import { currentPostInput, fixedPostInput, type CruxSnapshot, type CruxTask, type TaskDeliveryDependencies } from '@shared/crux'
+import { pushActivity } from '@shared/crux-domain/activity-inbox'
+import { executeCruxDomain } from '@shared/crux-domain/commands'
+import { CruxError } from '@shared/crux-domain/errors'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { TEAM_MAX_RESPONSE_BYTES, teamIdSchema } from '@shared/team-platform'
 import {
   taskAdoptionImpact, type TaskAdoption, type TaskBrief, type TaskInputBundle,
   type TaskInputRead, type TaskRequirement
-} from '../../../src/shared/team-task-inputs'
+} from '@shared/team-task-inputs'
 import { governanceFail, governanceHash, governanceNext, governanceStored, type GovernanceContext, type GovernanceHost } from './governance'
 
 type Context = GovernanceContext & { task: CruxTask }

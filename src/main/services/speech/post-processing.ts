@@ -1,10 +1,10 @@
+import { aiChat } from '@main/services/ai'
+import { getSettings } from '@main/services/store'
 import {
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
   type SpeechCustomWordEntry,
   type SpeechPostProcessingPrompt,
-} from '../../../shared/speech'
-import { aiChat } from '../ai'
-import { getSettings } from '../store'
+} from '@shared/speech'
 
 /**
  * transcribe.cpp accepts a language only when it equals an entry of the GGUF's

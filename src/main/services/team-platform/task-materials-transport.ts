@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { cruxMaterialScopeSchema, cruxSourcePartSchema } from '@shared/crux-task-materials'
+import { sourcePartReply } from '@shared/task-source-files'
+import { TEAM_MAX_DOCUMENT_BYTES, TEAM_MAX_REQUEST_BYTES, teamIdSchema } from '@shared/team-platform'
 import {
   teamTaskMaterialListInputSchema, teamTaskMaterialReadInputSchema, teamTaskMaterialCommandSchema,
   teamTaskMaterialListSchema, teamTaskMaterialViewSchema, teamTaskMaterialHistorySchema,
   teamTaskMaterialSubmissionsSchema, teamTaskMaterialReceiptSchema, teamTaskMaterialCommandReplySchema,
   type TeamTaskMaterialCommand, type TeamTaskMaterialMetadata, type TeamTaskMaterialReceipt
-} from '../../../shared/team-task-materials'
-import { TEAM_MAX_DOCUMENT_BYTES, TEAM_MAX_REQUEST_BYTES, teamIdSchema } from '../../../shared/team-platform'
-import { sourcePartReply } from '../../../shared/task-source-files'
-import { cruxMaterialScopeSchema, cruxSourcePartSchema } from '../../../shared/crux-task-materials'
+} from '@shared/team-task-materials'
 import { DesktopTeamError } from './types'
 
 export const taskMaterialTransportPinSchema = cruxMaterialScopeSchema.extend({

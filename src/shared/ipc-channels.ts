@@ -13,15 +13,15 @@
  * 改造的本质是"结构化收口"而非重命名。
  */
 
-import { JIRA_IPC } from './jira-integration'
-import { EXTERNAL_WORK_IPC } from './external-work'
-import { workTaskActionChannel } from './conversation/work-task-action'
-import { personalPreferencesChannel } from './conversation/preferences'
-import { codeTaskActionChannel } from './conversation/code-task-action'
-import { GITLAB_IPC } from './gitlab-integration'
-import { DINGTALK_IPC } from './dingtalk-integration'
-import { FEISHU_IPC } from './feishu-integration'
 import { ipcEvent as windowEvents, ipcInvoke as windowInvocations } from './contracts/window-channels'
+import { codeTaskActionChannel } from './conversation/code-task-action'
+import { personalPreferencesChannel } from './conversation/preferences'
+import { workTaskActionChannel } from './conversation/work-task-action'
+import { DINGTALK_IPC } from './dingtalk-integration'
+import { EXTERNAL_WORK_IPC } from './external-work'
+import { FEISHU_IPC } from './feishu-integration'
+import { GITLAB_IPC } from './gitlab-integration'
+import { JIRA_IPC } from './jira-integration'
 import { KB_V2_EVENTS, KB_V2_IPC } from './kb-v2'
 
 /** 主进程提供的 invoke 通道（渲染层请求 → 响应） */

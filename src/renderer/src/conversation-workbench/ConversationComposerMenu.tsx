@@ -1,14 +1,14 @@
+import './conversation-composer-menu.css'
 import { Autocomplete } from '@base-ui/react/autocomplete'
 import { Blocks, FileText, Folder, MessagesSquare, Package, Paperclip, Settings, UserRound, type LucideIcon } from 'lucide-react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import type { ConversationDriverSkillSource } from '../../../shared/conversation/driverCatalog'
-import { parseLeadingSlashCommand } from '../../../shared/conversation/slashCommands'
-import { MOTION_POP_EXIT_MS, prefersReducedMotion, usePresence, type PresenceState } from '../my/motion'
+import { MOTION_POP_EXIT_MS, prefersReducedMotion, usePresence, type PresenceState } from '@/my/motion'
+import type { ConversationDriverSkillSource } from '@shared/conversation/driverCatalog'
+import { parseLeadingSlashCommand } from '@shared/conversation/slashCommands'
 import { ComposerCommandMenuLayer } from './ComposerCommandMenuLayer'
 import { ComposerCommandTooltip } from './ComposerCommandTooltip'
 import { resolveSlashMenuCommandIcon } from './SlashCommandChip'
 import type { ComposerMenuItem, ComposerTrigger } from './useComposerMenuItems'
-import './conversation-composer-menu.css'
 
 type TriggerKind = ComposerTrigger['kind']
 

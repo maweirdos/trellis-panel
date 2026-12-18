@@ -1,9 +1,9 @@
 import { opendirSync } from 'node:fs'
 import { join, win32 } from 'node:path'
 import { TextDecoder } from 'node:util'
-import type { ProjectWorkbenchFileEntry } from '../../../shared/conversation/project-workbench'
-import { DaemonError } from '../../platform/errors'
-import { checkedDirectory, hash, readRegular } from '../private-conversations/files'
+import { DaemonError } from '@main/platform/errors'
+import { checkedDirectory, hash, readRegular } from '@main/services/private-conversations/files'
+import type { ProjectWorkbenchFileEntry } from '@shared/conversation/project-workbench'
 
 const denied = new Set(['.git', 'node_modules', 'auth.json', 'credentials.json', 'secrets.json', '.ssh', '.aws', '.gnupg'])
 const MAX_ENTRIES = 250

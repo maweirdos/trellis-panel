@@ -1,26 +1,26 @@
 import { createHash, randomUUID } from 'node:crypto'
 import * as Schema from 'effect/Schema'
-import { ModelSelection, OrchestrationV2DomainEventJson, RunId } from '../../../../shared/conversation/contracts'
-import { COMMAND_SUMMARY_LIMIT } from '../../../../shared/conversation/command-summary'
-import { PROPOSED_PLAN_LIMIT } from '../../../../shared/conversation/proposed-plan'
+import type { ConversationProjectionStore } from '@main/services/conversation/persistence/ProjectionStore'
+import { codexFileChangeEvidence } from '@main/services/conversation/providers/codex/file-change-evidence'
+import type { ConversationDriverTurnEvent, ConversationDriverWorkItem } from '@main/services/conversation/providers/registry'
 import type {
   ConversationHandoff,
   ConversationLifecycleEvent,
   ConversationProjectedWorkItem,
   ConversationTurnUsage,
-} from '../../../../shared/conversation/command-runtime'
-import type { ConversationHostEvent, ConversationRunEvidence } from '../../../../shared/conversation/desktop'
-import type { ConversationNativeSubagentEvent } from '../../../../shared/conversation/thread-relations'
-import { codexFileChangeEvidence } from '../providers/codex/file-change-evidence'
-import type { ConversationDriverTurnEvent, ConversationDriverWorkItem } from '../providers/registry'
-import type { ConversationProjectionStore } from '../persistence/ProjectionStore'
+} from '@shared/conversation/command-runtime'
+import { COMMAND_SUMMARY_LIMIT } from '@shared/conversation/command-summary'
+import { ModelSelection, OrchestrationV2DomainEventJson, RunId } from '@shared/conversation/contracts'
+import type { ConversationHostEvent, ConversationRunEvidence } from '@shared/conversation/desktop'
+import { PROPOSED_PLAN_LIMIT } from '@shared/conversation/proposed-plan'
+import type { ConversationNativeSubagentEvent } from '@shared/conversation/thread-relations'
 import type { ConversationEffectWorker } from './EffectWorker'
 import type { ConversationEventSink } from './EventSink'
 import { AssistantDeltaCoalescer, CommandOutputHub } from './LiveStreamCoalescer'
+import type { RuntimeRequestService } from './RuntimeRequestService'
 import { lifecycleEvent, type ThreadCommands, type ThreadEffectRow } from './ThreadCommands'
 import type { ThreadContinuation } from './ThreadContinuation'
 import type { ThreadRelations } from './ThreadRelations'
-import type { RuntimeRequestService } from './RuntimeRequestService'
 
 const decodeEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson)
 const decodeModelSelection = Schema.decodeUnknownSync(ModelSelection)

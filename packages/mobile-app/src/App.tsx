@@ -1,4 +1,3 @@
-import { useEffect, useState, type JSX } from 'react'
 import {
   AlertCircle,
   CheckSquare,
@@ -8,19 +7,14 @@ import {
   WifiOff,
   X,
 } from 'lucide-react'
+import { useEffect, useState, type JSX } from 'react'
 import { isDarkTheme, themeColorScheme } from '@shared/theme'
-import { dispatchEscKey } from '@workspace/esc-layer'
 import { Button } from '@workspace/controls/ui'
+import { dispatchEscKey } from '@workspace/esc-layer'
 import { BottomSheet } from './components/BottomSheet'
 import { DiffSheet } from './components/DiffSheet'
 import { HostSwitcherSheet } from './components/HostSwitcherSheet'
 import { SettingsSheet } from './components/SettingsSheet'
-import { ApprovalsView } from './views/ApprovalsView'
-import { PairHostView } from './views/PairHostView'
-import { SessionsView } from './views/SessionsView'
-import { TasksView } from './views/TasksView'
-import { ThreadView } from './views/ThreadView'
-import { useMobileStore, type MobileTab } from './store/mobileStore'
 import {
   consumeLocationPairingHash,
   installViewportKeyboardBridge,
@@ -28,6 +22,12 @@ import {
   subscribeAppLifecycle,
   syncSystemChrome,
 } from './native/bridge'
+import { useMobileStore, type MobileTab } from './store/mobileStore'
+import { ApprovalsView } from './views/ApprovalsView'
+import { PairHostView } from './views/PairHostView'
+import { SessionsView } from './views/SessionsView'
+import { TasksView } from './views/TasksView'
+import { ThreadView } from './views/ThreadView'
 
 export function App(): JSX.Element {
   const hydrated = useMobileStore((s) => s.hydrated)

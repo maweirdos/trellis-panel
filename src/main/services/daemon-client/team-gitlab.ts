@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import type { LegacyIntegrationInput, LegacyIntegrationData } from '../../../shared/integration-native'
+import { IntegrationError } from '@main/services/integrations/types'
+import type { LegacyIntegrationInput, LegacyIntegrationData } from '@shared/integration-native'
 import { legacyIntegrationCall } from './integration-legacy'
-import { IntegrationError } from '../integrations/types'
 
 /** Native profile facade: the caller owns the fresh team checks, the daemon
  * owns OAuth/refresh and persistence. No workspace root or credential crosses this bridge. */

@@ -1,11 +1,7 @@
+import { clsx } from 'clsx'
+import { ArrowUpCircle, Check, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUpCircle, Check, RefreshCw, X } from 'lucide-react'
-import { clsx } from 'clsx'
-import { hasIpc } from '../../api'
-import { useApp } from '../../store'
-import { MOTION_PAGE_MS, prefersReducedMotion, usePresence } from '../motion'
-import { ToolBrandIcon } from '../../components/ToolBrandIcon'
 import {
   checkForAgentUpdates,
   cycleSelectedUpdateCandidate,
@@ -19,7 +15,11 @@ import {
   useAgentUpdateCenter,
   type AgentUpdateCandidate,
   type AgentUpdateTaskEntry
-} from '../../acp/useAgentUpdateCenter'
+} from '@/acp/useAgentUpdateCenter'
+import { hasIpc } from '@/api'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { MOTION_PAGE_MS, prefersReducedMotion, usePresence } from '@/my/motion'
+import { useApp } from '@/store'
 
 interface RgbColor {
   r: number

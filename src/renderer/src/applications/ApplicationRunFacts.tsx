@@ -1,7 +1,7 @@
-import { useState, type JSX } from 'react'
 import { ChevronRight } from 'lucide-react'
+import { useState, type JSX } from 'react'
+import { DisclosureGrid } from '@/my/ui'
 import type { ApplicationRun, ApplicationRunSnapshot, ApplicationEnvironmentCheck, ApplicationTaskServiceUse } from '@shared/app-runtime'
-import { DisclosureGrid } from '../my/ui'
 
 function AppSnapshotDisclosure({ children }: { children: JSX.Element }): JSX.Element {
   const [open, setOpen] = useState(false)

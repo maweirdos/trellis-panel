@@ -1,17 +1,23 @@
 import { EventEmitter } from 'node:events'
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { z } from 'zod'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import * as dto from '../../../shared/design-workspace'
-import { buildDesignGenerationPrompt, DESIGN_PLACEHOLDER_BASE_REVISION, DESIGN_PLACEHOLDER_DOCUMENT_ID } from '../../../shared/design-generation'
-import type { TimelineEvent } from '../../../shared/types'
-import type { ConversationRead, ConversationSend } from '../../../shared/private-conversations'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
-import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from '../private-conversations/files'
-import { saveSelectedFile } from '../private-conversations/files'
-import { writeRevision } from '../private-conversations/requirement-files'
-import { DesignStorage, defaultFrames, makeSnapshot } from './storage'
+import { z } from 'zod'
+import {
+  checkedDirectory,
+  directoryIdentity,
+  hash,
+  pathKey,
+  readRegular,
+  saveSelectedFile,
+} from '@main/services/private-conversations/files'
+import { writeRevision } from '@main/services/private-conversations/requirement-files'
+import { buildDesignGenerationPrompt, DESIGN_PLACEHOLDER_BASE_REVISION, DESIGN_PLACEHOLDER_DOCUMENT_ID } from '@shared/design-generation'
+import * as dto from '@shared/design-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import type { ConversationRead, ConversationSend } from '@shared/private-conversations'
+import type { TimelineEvent } from '@shared/types'
 import { assertGenerationCurrent, assertPageHtml, generationEvents, readGeneration } from './source'
+import { DesignStorage, defaultFrames, makeSnapshot } from './storage'
 import { DesignThumbnailManager } from './thumbnail'
 import {
   designIntentSchema, designRecordSchema, designRequestSchema, designScanSchema, DesignWorkspaceError,
@@ -811,7 +817,7 @@ export class DesignWorkspace {
     const snapshot = this.storage.snapshot(input.documentId, managed.record.currentRevision)
     if (input.expectedRevision && input.expectedRevision !== snapshot.revision) throw new DesignWorkspaceError('设计已变化，请重新选择要导出的修订')
     await assertSelfContained(snapshot.pages)
-    const { buildDesignPrototype } = await import('../../../shared/design-prototype')
+    const { buildDesignPrototype } = await import('@shared/design-prototype')
     const prototype = buildDesignPrototype({ id: managed.record.id, title: snapshot.title, revision: snapshot.revision, pages: snapshot.pages })
     let bytes: Buffer
     if (input.format === 'prototype') bytes = Buffer.from(prototype)

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { EffortEmblemStyle, EffortTrackTone } from '../../crux/collaboration-platform-store'
+import type { EffortEmblemStyle, EffortTrackTone } from '@/crux/collaboration-platform-store'
 
 export type EffortStyleCategory = 'circular' | 'scenic' | 'classic'
 

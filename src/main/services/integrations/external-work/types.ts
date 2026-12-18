@@ -1,10 +1,10 @@
+import type { ResolvedConnection } from '@main/services/integrations/types'
 import type {
   ExternalWorkData,
   ExternalWorkParsedRequest
-} from '../../../../shared/external-work'
-import type { IpcErrorCode } from '../../../../shared/ipc-errors'
-import type { ProviderId } from '../../../../shared/integrations'
-import type { ResolvedConnection } from '../types'
+} from '@shared/external-work'
+import type { ProviderId } from '@shared/integrations'
+import type { IpcErrorCode } from '@shared/ipc-errors'
 
 export class ExternalWorkError extends Error {
   constructor(

@@ -1,12 +1,12 @@
 import { z } from 'zod'
-import { jiraOAuthRelaySchema } from './jira-auth'
 import { runtimeWireSchema } from './daemon/wire'
-import { IpcErrorCode } from './ipc-errors'
 import {
   authorizationRequestSchema, bindingRequestSchema, connectionRequestSchema, deliveryReceiptSchema,
   externalObjectSchema, integrationBindingSchema, integrationConnectionSchema, pageRequestSchema,
   integrationCapabilitySchema, projectContextSchema, providerIdSchema, saveBindingSchema, saveConnectionSchema
 } from './integrations'
+import { IpcErrorCode } from './ipc-errors'
+import { jiraOAuthRelaySchema } from './jira-auth'
 
 /** Native-only compatibility facade. The existing preload API remains feature-specific. */
 export const integrationNativeRequests = { 'integration.execute': runtimeWireSchema } as const

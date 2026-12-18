@@ -1,18 +1,18 @@
 import { z } from 'zod'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
-import { teamTaskIdentity, type TeamExecutionRecord, type TeamTaskRef } from '../../../src/shared/team-task-execution'
-import { taskInputCanonical } from '../../../src/shared/team-canonical'
-import { containsRuleCredential, privateRuleBody, workflowBodyDigests } from '../../../src/shared/team-rule-safety'
-import { TEAM_MAX_RESPONSE_BYTES } from '../../../src/shared/team-platform'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
+import { taskInputCanonical } from '@shared/team-canonical'
 import { executionInputAgentContentSchema, executionInputAgentDigestText, executionInputCommandSchema, executionInputDigestText, executionInputSchema,
   executionInputReceiptSchema, executionInputViewSchema, executionInputResourceViewSchema,
-  type ExecutionInput, type ExecutionInputCommand, type ExecutionInputReceipt, type ExecutionInputResource } from '../../../src/shared/team-execution-input'
+  type ExecutionInput, type ExecutionInputCommand, type ExecutionInputReceipt, type ExecutionInputResource } from '@shared/team-execution-input'
+import { TEAM_MAX_RESPONSE_BYTES } from '@shared/team-platform'
+import { containsRuleCredential, privateRuleBody, workflowBodyDigests } from '@shared/team-rule-safety'
+import { teamTaskIdentity, type TeamExecutionRecord, type TeamTaskRef } from '@shared/team-task-execution'
+import { admittedBlobBytes, BLOB_EXISTS_SQL, BLOB_USAGE_SQL } from './blob-quota'
 import { governanceHash as hash, governanceFail as fail, governanceStored as stored, type GovernanceHost } from './governance'
+import { restrictedRuleDigests } from './rule-storage'
+import type { StoreActor, StorePrincipal } from './store-types'
 import type { TeamTaskExecutions } from './task-executions'
 import type { TeamTaskInputs } from './task-inputs'
-import type { StoreActor, StorePrincipal } from './store-types'
-import { admittedBlobBytes, BLOB_EXISTS_SQL, BLOB_USAGE_SQL } from './blob-quota'
-import { restrictedRuleDigests } from './rule-storage'
 
 type Host = GovernanceHost & { event(actorId: string, task: TeamTaskRef, executionId: string, commandId: string): void }
 export class TeamExecutionInputs {

@@ -1,4 +1,4 @@
-import type { Settings } from '../../shared/types'
+import type { Settings } from '@shared/types'
 
 /** Native settings authority. GUI and daemon must never own separate writable whole-file caches. */
 export interface SettingsPersistencePort {

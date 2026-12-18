@@ -1,5 +1,5 @@
-import type { TeamDesktopReply } from '@shared/team-desktop-bridge'
 import type { DesktopTeamConnection, DesktopTeamDocument, DesktopTeamOutbox } from '@shared/team-desktop'
+import type { TeamDesktopReply } from '@shared/team-desktop-bridge'
 import { teamPublishedDocumentSchema, TEAM_MAX_DOCUMENT_BYTES } from '@shared/team-platform'
 
 export class TeamUiError extends Error {

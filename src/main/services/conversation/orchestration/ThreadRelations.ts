@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import * as Schema from 'effect/Schema'
-import { OrchestrationV2DomainEventJson } from '../../../../shared/conversation/contracts'
-import type { ConversationThreadCommand } from '../../../../shared/conversation/command-runtime'
-import type { ConversationAuthority } from '../../../../shared/conversation/desktop'
-import type { ConversationNativeSubagentEvent, ConversationThreadRelation, ConversationThreadRelations } from '../../../../shared/conversation/thread-relations'
-import { DaemonError } from '../../../platform/errors'
-import { lifecycleEvent, type ThreadCommands } from './ThreadCommands'
+import { DaemonError } from '@main/platform/errors'
+import type { ConversationThreadCommand } from '@shared/conversation/command-runtime'
+import { OrchestrationV2DomainEventJson } from '@shared/conversation/contracts'
+import type { ConversationAuthority } from '@shared/conversation/desktop'
+import type { ConversationNativeSubagentEvent, ConversationThreadRelation, ConversationThreadRelations } from '@shared/conversation/thread-relations'
 import type { ContextHandoff, PortableHistory } from './ContextHandoff'
 import type { ConversationEventSink } from './EventSink'
+import { lifecycleEvent, type ThreadCommands } from './ThreadCommands'
 
 type ForkCommand = Extract<ConversationThreadCommand, { type: 'thread.fork' }>
 type MergeBackCommand = Extract<ConversationThreadCommand, { type: 'thread.merge_back' }>

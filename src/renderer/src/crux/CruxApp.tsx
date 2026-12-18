@@ -1,19 +1,19 @@
+import './collaboration.css'
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { StartupContentCommit } from '@/daemon/StartupContext'
+import { useActiveExternalRefresh } from '@/external-work/useActiveExternalRefresh'
+import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
+import { ContextRegion } from '@/my/layout/ContextRegion'
+import { RuntimeUpdateDock } from '@/my/layout/RuntimeUpdateCard'
+import { SidebarResizeHandle, useSidebarWidthStyle } from '@/my/layout/SidebarResizeHandle'
+import { useMy } from '@/my/store'
+import { BrandLoader, Button, LazyStage, Modal, SkeletonBlock, SkeletonGroup } from '@/my/ui'
+import { useApp } from '@/store'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
 import { computeCrossSpaceInboxSummary } from '@workspace/collaboration/inbox-model'
-import { observeCollaborationWorkspace, useCrux } from './store'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
-import { useApp } from '../store'
-import { useMy } from '../my/store'
-import { useActiveExternalRefresh } from '../external-work/useActiveExternalRefresh'
-import { BrandLoader, Button, LazyStage, Modal, SkeletonBlock, SkeletonGroup } from '../my/ui'
-import { StartupContentCommit } from '../daemon/StartupContext'
-import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
-import { SidebarResizeHandle, useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
-import { ContextRegion } from '../my/layout/ContextRegion'
-import { RuntimeUpdateDock } from '../my/layout/RuntimeUpdateCard'
 import type { WebInvitationCapability } from './pages/MembersPage'
-import './collaboration.css'
+import { observeCollaborationWorkspace, useCrux } from './store'
 
 const STARTUP_REVEAL_FALLBACK_MS = 1_200
 
@@ -40,7 +40,7 @@ const EmbeddedTaskPost = lazy(() => import('./pages/TaskDetailDrawer').then((m) 
 const NewTaskModal = lazy(() => import('./pages/TaskDetailDrawer').then((m) => ({ default: m.NewTaskModal })))
 const WorkspaceCompanionShell = lazy(() => import('./companion/WorkspaceCompanionShell').then((m) => ({ default: m.WorkspaceCompanionShell })))
 const SpaceSetupWizard = lazy(() => import('./account/SpaceSetupWizard').then((m) => ({ default: m.SpaceSetupWizard })))
-const SpaceKnowledgeHub = lazy(() => import('../knowledge/SpaceKnowledgeHub').then((m) => ({ default: m.SpaceKnowledgeHub })))
+const SpaceKnowledgeHub = lazy(() => import('@/knowledge/SpaceKnowledgeHub').then((m) => ({ default: m.SpaceKnowledgeHub })))
 const SpaceGitPage = lazy(() => import('./git/SpaceGitPage').then((m) => ({ default: m.SpaceGitPage })))
 const ConnectionPanel = lazy(() => import('./ConnectionPanel').then((m) => ({ default: m.ConnectionPanel })))
 

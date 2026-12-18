@@ -1,8 +1,8 @@
-import type { DesktopTeamConnection } from '@shared/team-desktop'
 import type { CruxPendingCommand } from '@shared/crux'
 import type { TeamAuthFeedback } from '@shared/team-auth-feedback'
+import type { DesktopTeamConnection } from '@shared/team-desktop'
 import type { TeamRole } from '@shared/team-platform'
-import { DEFAULT_TEAM_ORIGIN } from '../../team/origin'
+import { DEFAULT_TEAM_ORIGIN } from '@workspace/team/origin'
 
 export type AccountFlowStep = 'auth' | 'organizations' | 'org-choice' | 'create-organization' | 'accept-invitation' | 'space-setup'
 export type AccountAuthMode = 'login' | 'register'

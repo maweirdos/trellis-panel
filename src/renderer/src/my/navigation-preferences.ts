@@ -1,4 +1,4 @@
-import type { AppState, Page } from '../store'
+import type { AppState, Page } from '@/store'
 import { getPageNavigation, pageRequiresProject, PAGE_NAVIGATION, projectRootKey, SETTINGS_VIEWS, type NavigationDomain } from './navigation'
 import type { MyStore } from './store'
 

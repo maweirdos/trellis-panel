@@ -1,11 +1,11 @@
-import { useState } from 'react'
-import { installProjectCli, projectCli } from '@shared/contracts/project-tools'
 import { ArrowRight, ChevronRight, Clock, FolderOpen, Users } from 'lucide-react'
-import { useApp } from '../store'
-import { Button, DisclosureGrid } from '../my/ui'
-import { PageBody, PageContent, PageLayout } from '../my/layout/PageLayout'
-import { BrandMark } from '../my/BrandMark'
-import { BrandWordmark } from '../my/BrandWordmark'
+import { useState } from 'react'
+import { BrandMark } from '@/my/BrandMark'
+import { BrandWordmark } from '@/my/BrandWordmark'
+import { PageBody, PageContent, PageLayout } from '@/my/layout/PageLayout'
+import { Button, DisclosureGrid } from '@/my/ui'
+import { useApp } from '@/store'
+import { installProjectCli, projectCli } from '@shared/contracts/project-tools'
 
 export function Onboarding(): JSX.Element {
   const settings = useApp((s) => s.settings)

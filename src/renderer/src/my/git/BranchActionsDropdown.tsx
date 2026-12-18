@@ -1,10 +1,10 @@
-import { useMemo, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import {
   ArrowDownLeft, ArrowUpRight, ChevronDown, GitBranch,
   GitCommitHorizontal, Loader2, Plus
 } from 'lucide-react'
-import { Dropdown, DropdownDivider, DropdownItem, SearchInput, Tooltip } from '../ui'
+import { useMemo, useState, type JSX } from 'react'
+import { Dropdown, DropdownDivider, DropdownItem, SearchInput, Tooltip } from '@/my/ui'
 import { BranchTree, type BranchTreeSection } from './BranchTree'
 
 export interface GitQuickActionHandlers {

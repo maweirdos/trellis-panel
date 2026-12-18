@@ -1,15 +1,18 @@
-import { developmentPrdKind, projectFileSourceKind } from '../../../shared/contracts/document-material'
 import { extname } from 'node:path'
-import { TEXT_EXTS } from '../scan'
-import { workflowContextBytes, type WorkflowPacketEntry } from '../workflow-runtime/context'
-import { REQUIREMENT_REPORT_JSON_BYTES, requirementContextInstruction, requirementStageFile } from '../workflow-application/requirement-flow'
-import type { RequirementHandoffPreflight, RequirementHandoffPreflightProof } from './requirements'
+import { z } from 'zod'
+import { TEXT_EXTS } from '@main/services/scan'
+import { REQUIREMENT_REPORT_JSON_BYTES, requirementContextInstruction, requirementStageFile } from '@main/services/workflow-application/requirement-flow'
+import { workflowContextBytes, type WorkflowPacketEntry } from '@main/services/workflow-runtime/context'
+import { developmentPrdKind, projectFileSourceKind } from '@shared/contracts/document-material'
+import {
+  requirementDesignEvidenceSchema,
+  requirementConfirmedSchema,
+  requirementPlanSchema,
+} from '@shared/conversation-requirements'
 import { directoryIdentity, hash, readRegular } from './files'
 import { readOptional, utf8 } from './requirement-files'
-import { requirementDesignEvidenceSchema } from '../../../shared/conversation-requirements'
-import { requirementConfirmedSchema, requirementPlanSchema } from '../../../shared/conversation-requirements'
-import { z } from 'zod'
 import { assertRequirementHandoffGrants } from './requirement-handoff-grants'
+import type { RequirementHandoffPreflight, RequirementHandoffPreflightProof } from './requirements'
 
 const BUDGET = 1024 * 1024
 const DUMMY = 'f'.repeat(64)

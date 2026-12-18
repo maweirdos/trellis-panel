@@ -1,6 +1,6 @@
-import type { JiraFields, JiraMapping, JiraField } from '../../../../../shared/jira-integration'
-import { JiraWorkspaceError } from '../types'
-import { digest } from '../repository'
+import { digest } from '@main/services/integrations/jira-workspace/repository'
+import { JiraWorkspaceError } from '@main/services/integrations/jira-workspace/types'
+import type { JiraFields, JiraMapping, JiraField } from '@shared/jira-integration'
 
 function mapped(map: Record<string, string>, value: string, field: string): string {
   if (value === '' && field === 'assignee') return ''

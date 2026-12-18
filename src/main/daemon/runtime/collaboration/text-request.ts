@@ -1,13 +1,13 @@
 import { z } from 'zod'
-import { collaborationApiOptions, collaborationProviders } from '../../../../shared/collaboration-api-models'
-import type { CollaborationTarget } from '../../../../shared/model-collaboration'
-import type { ModelProvider } from '../../../../shared/types'
-import { DaemonError } from '../../../platform/errors'
-import { decryptKeyOf, resolveEndpoint } from '../../../services/ai'
-import { driverConfigurationKey } from '../../../services/conversation/providers/core/catalog'
-import { assertTeamContent } from '../../../services/model-collaboration/content'
-import { proxiedFetch } from '../../../services/proxy'
-import { getSettings } from '../../../services/store'
+import { DaemonError } from '@main/platform/errors'
+import { decryptKeyOf, resolveEndpoint } from '@main/services/ai'
+import { driverConfigurationKey } from '@main/services/conversation/providers/core/catalog'
+import { assertTeamContent } from '@main/services/model-collaboration/content'
+import { proxiedFetch } from '@main/services/proxy'
+import { getSettings } from '@main/services/store'
+import { collaborationApiOptions, collaborationProviders } from '@shared/collaboration-api-models'
+import type { CollaborationTarget } from '@shared/model-collaboration'
+import type { ModelProvider } from '@shared/types'
 
 const block = z.object({ type: z.string(), text: z.string().optional() })
 const responseSchema = z.object({

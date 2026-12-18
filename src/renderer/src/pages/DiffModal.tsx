@@ -1,8 +1,8 @@
-import type { CSSProperties, JSX } from 'react'
 import { GitCompare, Save, X } from 'lucide-react'
-import { statusLabel } from '../utils/labels'
-import { Button } from '../my/ui'
-import type { TaskInfo, TaskPatch } from '../../../shared/types'
+import type { CSSProperties, JSX } from 'react'
+import { Button } from '@/my/ui'
+import { statusLabel } from '@/utils/labels'
+import type { TaskInfo, TaskPatch } from '@shared/types'
 
 const FIELD_LABEL: Record<string, string> = {
   title: '标题',

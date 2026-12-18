@@ -11,12 +11,12 @@
  * - 每步失败即停并报告所在阶段；报告要求固定 Markdown 三段（可解析）。
  * - 中止 = Windows taskkill /T 树杀（cmd.exe → CLI → node 链）。
  */
-import { spawn, type ChildProcess } from 'child_process'
-import { existsSync } from 'fs'
-import { withTemporaryPrompt } from '../platform/temporary.mts'
-import { join, relative } from 'path'
-import type { TaskInfo } from '../../shared/types'
-import { projectCli } from '../../shared/contracts/project-tools'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { withTemporaryPrompt } from '@main/platform/temporary.mts'
+import { projectCli } from '@shared/contracts/project-tools'
+import type { TaskInfo } from '@shared/types'
 import { getSettings } from './store'
 
 export interface DispatchPhase {

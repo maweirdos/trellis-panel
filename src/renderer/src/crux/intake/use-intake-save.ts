@@ -1,11 +1,11 @@
 import { useRef, useState } from 'react'
+import { api } from '@/api'
+import { useTaskDraftField, type TaskDraft } from '@/crux/pages/task-detail/task-drafts'
+import { useCrux } from '@/crux/store'
 import { cruxTransitionTaskInputSchema } from '@shared/crux-schema'
-import { api } from '../../api'
-import { useCrux } from '../store'
-import { useTaskDraftField, type TaskDraft } from '../pages/task-detail/task-drafts'
 import type { TeamTaskMaterialReceipt } from '@shared/team-task-materials'
-import type { useRequirementIntake } from './use-requirement-intake'
 import { bodyDigest, requirementOutline } from '@workspace/collaboration/intake/requirements'
+import type { useRequirementIntake } from './use-requirement-intake'
 
 export function useIntakeSave(intake: ReturnType<typeof useRequirementIntake>, draft: TaskDraft, spaceId: string, actorId: string, reviewerId: string, onClose: () => void) {
   const [documentId, setDocumentId] = useTaskDraftField(draft, 'intakeDocumentId', '')

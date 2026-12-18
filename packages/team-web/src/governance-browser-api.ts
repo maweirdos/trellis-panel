@@ -1,20 +1,31 @@
-import { sessionKeys } from './session-keys'
 import { z } from 'zod'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import { taskMaterialInputReferenceSchema } from '@shared/task-material-inputs'
+import { taskInputCanonical } from '@shared/team-canonical'
 import {
   governanceCommandInputSchema, governanceCommandReplySchema, governanceCommandSchema, governanceListInputSchema, governanceListSchema,
   governanceReadInputSchema, governanceReceiptSchema, governanceRecoveryInputSchema, governanceRecoveryScopeSchema, governanceViewSchema,
   type GovernanceCommand, type GovernanceReceipt, type GovernanceRecoveryScope, type GovernanceReply, type TeamGovernanceApi
-} from '../../../src/shared/team-governance'
-import { taskInputCanonical } from '../../../src/shared/team-canonical'
+} from '@shared/team-governance'
 import {
-  taskInputAdoptInputSchema, taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandReplySchema, taskInputCommandSchema,
-  taskInputReadSchema, taskInputReceiptSchema, taskInputRevisionInputSchema, taskInputScopeSchema, taskInputBundleDigestText, taskInputDocumentViewSchema, matchesTaskApproval,
-  type TaskInputCommand, type TaskInputReceipt, type TaskInputScope
-} from '../../../src/shared/team-task-inputs'
-import { taskMaterialInputReferenceSchema } from '../../../src/shared/task-material-inputs'
-import { teamIdSchema, type TeamSession } from './contracts'
-import type { CruxWorkspaceContext } from '../../../src/shared/crux-remote'
+  taskInputAdoptInputSchema,
+  taskInputBundleSchema,
+  taskInputCandidatesSchema,
+  taskInputCommandReplySchema,
+  taskInputCommandSchema,
+  taskInputReadSchema,
+  taskInputReceiptSchema,
+  taskInputRevisionInputSchema,
+  taskInputScopeSchema,
+  taskInputBundleDigestText,
+  taskInputDocumentViewSchema,
+  matchesTaskApproval,
+  type TaskInputCommand,
+  type TaskInputReceipt,
+} from '@shared/team-task-inputs'
 import { ApiError, authEvents, digest, isClientSession, request, requireBrowserCrypto, verifyDocument } from './client'
+import { teamIdSchema, type TeamSession } from './contracts'
+import { sessionKeys } from './session-keys'
 
 export type BrowserGovernanceOptions = { projectId: string; session: TeamSession; context(): CruxWorkspaceContext; isCurrent(): boolean; subscribe(callback: (context: CruxWorkspaceContext) => void): () => void }
 const referenceSchema = z.object({ scope: governanceRecoveryScopeSchema, origin: z.string().url(), projectId: teamIdSchema, accountId: teamIdSchema, instanceId: teamIdSchema, epoch: teamIdSchema, commandId: teamIdSchema, digest: z.string().regex(/^[a-f0-9]{64}$/), action: z.string().max(50), state: z.enum(['pending', 'unknown', 'rejected', 'committed']), createdAt: z.number().int().nonnegative(), error: z.string().max(2000).nullable() }).strict()
@@ -22,7 +33,6 @@ type Reference = z.infer<typeof referenceSchema>
 type Owner = { scope: GovernanceRecoveryScope; instanceId: string; epoch: string; accountId: string; generation: number }
 const STORAGE = sessionKeys.governance
 const scopeKey = (scope: GovernanceRecoveryScope): string => JSON.stringify(governanceRecoveryScopeSchema.parse(scope))
-const taskScope = (scope: Extract<GovernanceRecoveryScope, { lane: 'inputs' }>): TaskInputScope => ({ workspaceKey: scope.workspaceKey, spaceId: scope.spaceId, taskId: scope.taskId, taskCreatedAt: scope.taskCreatedAt })
 
 /** Bodies stay in memory; a reloaded browser can reconcile the exact UUID without reconstructing an editor submission. */
 export class BrowserGovernance {

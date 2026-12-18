@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { conversationRoleRevisionText, type ConversationProjectRoleSelection } from '../../../shared/conversation/project-role'
-import { DaemonError } from '../../platform/errors'
-import { readProfiles } from '../acp/metadata'
-import { getSettings } from '../store'
-import { resolveAcpLaunchOptions } from '../../../shared/acp-launch-options'
+import { DaemonError } from '@main/platform/errors'
+import { readProfiles } from '@main/services/acp/metadata'
+import { getSettings } from '@main/services/store'
+import { resolveAcpLaunchOptions } from '@shared/acp-launch-options'
+import { conversationRoleRevisionText, type ConversationProjectRoleSelection } from '@shared/conversation/project-role'
 
 export interface ProjectRoleSnapshot {
   readonly instructions: string

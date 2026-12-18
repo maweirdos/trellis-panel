@@ -1,5 +1,5 @@
-import type { ConversationProjectedWorkItem, ConversationRuntimeRequest } from '../../../shared/conversation/command-runtime'
-import { formatUserFacingExecutionError, type TaskExecutionApproval, type TaskExecutionStep } from '../../../shared/task-execution-session'
+import type { ConversationProjectedWorkItem, ConversationRuntimeRequest } from '@shared/conversation/command-runtime'
+import { formatUserFacingExecutionError, type TaskExecutionApproval, type TaskExecutionStep } from '@shared/task-execution-session'
 
 const PROJECTED_WORK_ITEM_TYPES = new Set([
   'command_execution',

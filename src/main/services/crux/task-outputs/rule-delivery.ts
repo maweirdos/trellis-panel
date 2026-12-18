@@ -1,11 +1,11 @@
-import type { NativeTaskExecutionResult } from '../../../../shared/native-task-execution'
-import type { GovernanceVersion } from '../../../../shared/team-governance'
-import { teamTaskIdentity, type TeamExecutionRecord } from '../../../../shared/team-task-execution'
-import type { TeamRuleDelivery } from '../../../../shared/team-rule-delivery'
-import type { TeamRuleDeliveryHistory } from '../../../../shared/team-rule-delivery-history'
-import type { NativeTaskBinding } from '../../../../shared/native-task-preparation'
-import type { ExecutionContextManifest } from '../../../../shared/team-execution-input'
-import { taskInputCanonical } from '../../../../shared/team-canonical'
+import type { NativeTaskExecutionResult } from '@shared/native-task-execution'
+import type { NativeTaskBinding } from '@shared/native-task-preparation'
+import { taskInputCanonical } from '@shared/team-canonical'
+import type { ExecutionContextManifest } from '@shared/team-execution-input'
+import type { GovernanceVersion } from '@shared/team-governance'
+import type { TeamRuleDelivery } from '@shared/team-rule-delivery'
+import type { TeamRuleDeliveryHistory } from '@shared/team-rule-delivery-history'
+import { teamTaskIdentity, type TeamExecutionRecord } from '@shared/team-task-execution'
 
 type DeliveryInput = {
   execution: TeamExecutionRecord; inputDigest: string | null; native: NativeTaskExecutionResult | null; rules: readonly GovernanceVersion[]

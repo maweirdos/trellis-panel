@@ -1,4 +1,4 @@
-import type { EffortEmblemStyle } from '../../crux/collaboration-platform-store'
+import type { EffortEmblemStyle } from '@/crux/collaboration-platform-store'
 import type { EffortToneSpec } from './effort-catalog'
 
 function drawCircularFrame(ctx: CanvasRenderingContext2D, r: number, strokeCol: string): void {

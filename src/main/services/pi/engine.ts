@@ -1,28 +1,28 @@
 /** ESM-only, LF JSONL child entry. The host owns admission, leases and presentation. */
 import { createHash, randomUUID } from 'node:crypto'
-import { format } from 'node:util'
 import { homedir } from 'node:os'
+import { format } from 'node:util'
+import { Type } from '@earendil-works/pi-ai'
 import {
   createAgentSession, createMcpExtension, SettingsManager, defineTool,
   type AgentSession, type AgentSessionEvent, type ExtensionFactory, type ModelRuntime
 } from '@earendil-works/pi-coding-agent'
 import { z } from 'zod'
-import { runtimeContextText } from '../execution-context-budget'
-import { PI_FRAME_BYTES, piInitializeSchema, piRequestIdSchema, piStateSchema, type PiActivity, type PiChildMessage, type PiInitialize, type PiOperationReceipt, type PiPermission, type PiState } from './protocol'
-import { PiOperationReceipts } from './engine/operation-receipts'
-import { createModels, disposeModels, initialModelSelection, selectedModel } from './engine/models'
-import { createResources, mcpLogPath, mcpRegistration } from './engine/resources'
-import { webPreviewExtension } from './engine/web-preview'
-import { designGenerationExtension } from './engine/design-generation'
-import { openSession, prepareDirectories } from './engine/storage'
+import { runtimeContextText } from '@main/services/execution-context-budget'
+import { ACP_IMAGE_MAX_COUNT, ACP_IMAGES_MAX_BYTES, acpImageBytes } from '@shared/acp-images'
+import { taskProgressSummarySchema } from '@shared/crux-task-progress-native'
+import { readDesignGenerationOutput } from '@shared/design-generation'
+import { readPiWebPreviewArtifact } from '@shared/pi-web-preview'
 import { AssistantTextStream } from './engine/assistant-text'
+import { designGenerationExtension } from './engine/design-generation'
 import { configurePiFindRuntime } from './engine/find-runtime'
+import { createModels, disposeModels, initialModelSelection, selectedModel } from './engine/models'
+import { PiOperationReceipts } from './engine/operation-receipts'
+import { createResources, mcpLogPath, mcpRegistration } from './engine/resources'
+import { openSession, prepareDirectories } from './engine/storage'
+import { webPreviewExtension } from './engine/web-preview'
 import { savePiImage } from './images'
-import { ACP_IMAGE_MAX_COUNT, ACP_IMAGES_MAX_BYTES, acpImageBytes } from '../../../shared/acp-images'
-import { readPiWebPreviewArtifact } from '../../../shared/pi-web-preview'
-import { readDesignGenerationOutput } from '../../../shared/design-generation'
-import { Type } from '@earendil-works/pi-ai'
-import { taskProgressSummarySchema } from '../../../shared/crux-task-progress-native'
+import { PI_FRAME_BYTES, piInitializeSchema, piRequestIdSchema, piStateSchema, type PiActivity, type PiChildMessage, type PiInitialize, type PiOperationReceipt, type PiPermission, type PiState } from './protocol'
 
 const commandSchema = z.object({ id: z.string().min(1), method: z.string().min(1), params: z.unknown().optional() }).strict()
 const permissionResponseSchema = z.object({ type: z.literal('permission_response'), id: z.string().min(1), allow: z.boolean(), reason: z.string().optional() }).strict()

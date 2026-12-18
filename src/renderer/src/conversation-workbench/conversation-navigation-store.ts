@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ConversationAggregatedThread } from '../../../shared/conversation/agent-binding'
+import type { ConversationAggregatedThread } from '@shared/conversation/agent-binding'
 
 export type ConversationSidebarGroupMode = 'auto' | 'agent' | 'time'
 export type ConversationSidebarScopeFilter = 'all' | 'current'

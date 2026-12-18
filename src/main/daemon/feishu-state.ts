@@ -1,10 +1,10 @@
-import { feishuWorkspaceFile } from '../services/integrations/workspace-state'
 import { z } from 'zod'
-import { feishuConnectionSchema, feishuReceiptSchema } from '../../shared/feishu-integration'
-import { workspaceGrantSchema } from '../../shared/daemon/identity'
-import { protectSecret, revealSecret } from '../services/integrations/credentials'
-import { readBounded, writeAtomic } from '../platform/files'
-import { DaemonError } from '../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { protectSecret, revealSecret } from '@main/services/integrations/credentials'
+import { feishuWorkspaceFile } from '@main/services/integrations/workspace-state'
+import { workspaceGrantSchema } from '@shared/daemon/identity'
+import { feishuConnectionSchema, feishuReceiptSchema } from '@shared/feishu-integration'
 
 const connectionSchema = z.object({
   view: feishuConnectionSchema.omit({ lastOperation: true, pendingOperations: true }),

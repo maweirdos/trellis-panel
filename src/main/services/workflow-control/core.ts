@@ -1,10 +1,12 @@
 /** Clean-room control storage. All SQL/transaction work runs in the owned worker. */
-import { DatabaseSync } from 'node:sqlite'
-import { applyBoundedSqlitePragmas, runBoundedIncrementalVacuum } from '../sqlite-pragmas'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync } from 'node:fs'
 import { join, isAbsolute } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
+import { CONTROL_SCHEMA_V1_DDL, STORE_DB_VERSION, readTaskAliasRecord, upsertTaskAliasRecord, type TaskAliasRecord } from '@main/services/observability/store-core'
+import { applyBoundedSqlitePragmas, runBoundedIncrementalVacuum } from '@main/services/sqlite-pragmas'
+import { taskRefFor } from '@main/services/task-identity'
 import {
   canonicalWorkflowJson, verifyWorkflowCommand, executionEventSchema,
   journalSnapshotSchema, runRefSchema, runManifestSchema, workflowCommandSchema,
@@ -13,9 +15,7 @@ import {
   type WorkflowCommand, type WorkflowEventReport, type WorkflowJournalPort,
   type WorkflowReportSinkPort, type JournalCommit, type JournalSnapshot,
   type RunManifest, type RunRef, type WorkflowWriteAcknowledgement
-} from '../../../shared/workflow'
-import { CONTROL_SCHEMA_V1_DDL, STORE_DB_VERSION, readTaskAliasRecord, upsertTaskAliasRecord, type TaskAliasRecord } from '../observability/store-core'
-import { taskRefFor } from '../task-identity'
+} from '@shared/workflow'
 import { WORKFLOW_CONTROL_DDL, WORKFLOW_CONTROL_SCHEMA_VERSION } from './schema'
 import {
   MAX_CONTROL_REQUEST_BYTES, MAX_CONTROL_EVENTS_PER_COMMIT,

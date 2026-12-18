@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type RefObject } from 'react'
 import {
   AlarmClock,
   ArchiveRestore,
@@ -27,19 +26,15 @@ import {
   Star,
   X
 } from 'lucide-react'
-import {
-  effectiveTaskDescription,
-  type CruxInboxItem,
-  type CruxMember,
-  type CruxSnapshot,
-  type CruxSpace,
-  type CruxTask,
-  type CruxTaskStatus
-} from '@shared/crux'
-import { supportsCorrectionLessons } from '@shared/team-governance'
-import { taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
-import { api } from '../../api'
-import { StateGroupIcon } from '../../my/icons'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type RefObject } from 'react'
+import { api } from '@/api'
+import { InboxPreflightQueue } from '@/bot-assistant/PreflightReviewList'
+import { summarizePersonalTasks, type PersonalTaskSummary } from '@/crux/cockpit/model'
+import { CorrectionLessonQueue } from '@/crux/governance/CorrectionLessonQueue'
+import { statusDisplayName, statusOf, useCrux } from '@/crux/store'
+import { CRUX_STATE_GROUPS, cruxStatusColor } from '@/crux/task-workspace-adapter'
+import { Drawer, formatCollaborationTime, MemberChip, PriorityBadge } from '@/crux/ui'
+import { StateGroupIcon } from '@/my/icons'
 import {
   Button,
   Checkbox,
@@ -51,8 +46,18 @@ import {
   SearchInput,
   Tooltip,
   useNow
-} from '../../my/ui'
-import { useApp } from '../../store'
+} from '@/my/ui'
+import { useApp } from '@/store'
+import {
+  effectiveTaskDescription,
+  type CruxInboxItem,
+  type CruxMember,
+  type CruxSnapshot,
+  type CruxSpace,
+  type CruxTask,
+  type CruxTaskStatus
+} from '@shared/crux'
+import { supportsCorrectionLessons } from '@shared/team-governance'
 import {
   buildInboxBuckets,
   classifyInboxAction,
@@ -71,14 +76,9 @@ import {
   type InboxThread,
   type SpaceInboxSummary
 } from '@workspace/collaboration/inbox-model'
-import { summarizePersonalTasks, type PersonalTaskSummary } from '../cockpit/model'
-import { statusDisplayName, statusOf, useCrux } from '../store'
-import { CRUX_STATE_GROUPS, cruxStatusColor } from '../task-workspace-adapter'
-import { Drawer, formatCollaborationTime, MemberChip, PriorityBadge } from '../ui'
-import { EmbeddedTaskPost, type TaskFocusTarget } from './TaskDetailDrawer'
+import { taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
 import { InboxReviewResult, reviewSubmissionId } from './InboxReviewResult'
-import { CorrectionLessonQueue } from '../governance/CorrectionLessonQueue'
-import { InboxPreflightQueue } from '../../bot-assistant/PreflightReviewList'
+import { EmbeddedTaskPost, type TaskFocusTarget } from './TaskDetailDrawer'
 
 type SnoozeOption = '20m' | '2h' | 'tomorrow' | 'nextweek'
 type ClearMode = 'all' | 'by-status'

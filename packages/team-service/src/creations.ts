@@ -1,18 +1,18 @@
 import { createHash } from 'node:crypto'
 import type { SQLInputValue, SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
+import { creationSearchScope, filterCreationSummaries, usesCreationSearch } from '@shared/creation-list-query'
 import {
   CREATION_MAX_RECORD_BYTES, CREATION_MAX_RESPONSE_BYTES, creationCommandSchema, creationCommandResultSchema, creationCommandReplySchema, creationListInputSchema, creationListSchema,
   creationRecordSchema, creationSummarySchema, creationViewInputSchema, creationHeadSchema,
   type CreationActorContext, type CreationCommand, type CreationCommandReply, type CreationCommandResult, type CreationRecord, type CreationSummary, type CreationView, type CreationHead
-} from '../../../src/shared/creations'
-import { authorizeCreationCommand, canReadCreation, CreationError, executeCreationCommand, summarizeCreation, viewCreation } from '../../../src/shared/creations-domain'
-import { creationSearchScope, filterCreationSummaries, usesCreationSearch } from '../../../src/shared/creation-list-query'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
-import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
-import { teamIdSchema, type TeamCommandReply, type TeamPage } from '../../../src/shared/team-platform'
-import type { StoreActor, StorePrincipal } from './store-types'
+} from '@shared/creations'
+import { authorizeCreationCommand, canReadCreation, CreationError, executeCreationCommand, summarizeCreation, viewCreation } from '@shared/creations-domain'
+import { canReadCruxSpace } from '@shared/crux-domain/commands'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
+import { teamIdSchema, type TeamCommandReply, type TeamPage } from '@shared/team-platform'
 import { TeamServiceError, requireValue } from './errors'
+import type { StoreActor, StorePrincipal } from './store-types'
 
 type Row = Record<string, SQLOutputValue>
 export interface CreationsHost {

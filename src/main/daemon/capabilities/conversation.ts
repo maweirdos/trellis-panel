@@ -1,38 +1,38 @@
-import { profileData } from '../../platform/storage-paths'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync } from 'node:fs'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
-import { runtimeBodies } from '../../../shared/daemon-runtime'
-import type { ConversationAggregatedSearchMatch, ConversationAuthority } from '../../../shared/conversation/desktop'
-import type { ConversationAggregatedThread } from '../../../shared/conversation/agent-binding'
+import type { RuntimeDispatchContext } from '@main/daemon/runtime/admission'
+import { collaborationBridge } from '@main/daemon/runtime/collaboration/bridge'
+import { ConversationRuntime, type PersonalConversationSend } from '@main/daemon/runtime/conversation'
+import { managedTaskConversationPort } from '@main/daemon/runtime/managed-task-conversation'
+import { observePlanningConversation, startPlanningConversation } from '@main/daemon/runtime/planning-conversations'
+import { DaemonError } from '@main/platform/errors'
+import { profileData } from '@main/platform/storage-paths'
+import { isPersonalPreferenceConnectionSelected, PersonalPreferences } from '@main/services/conversation/personal-preferences-core'
+import { resolveProjectRole } from '@main/services/conversation/project-role'
+import { loadDriverFingerprintKey } from '@main/services/conversation/providers/core/catalog'
+import { createNativeConversationDriverRegistry, summarizeConversationDriver } from '@main/services/conversation/providers/registry'
+import { conversationTaskDirectoryName, resolveDaemonConversationTask } from '@main/services/conversation/task-scope-daemon'
+import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '@main/services/private-conversations/files'
+import { resolveTaskPlanningLaunch } from '@main/services/task-planning/runtime-authority'
+import type { ConversationAggregatedThread } from '@shared/conversation/agent-binding'
 import {
   conversationThreadCommandSchema,
   type ConversationRuntimeRequest,
   type ConversationThreadCommand,
-} from '../../../shared/conversation/command-runtime'
-import type { PersonalPreferenceSend } from '../../../shared/conversation/preferences'
-import { nativeConversationTaskSchema } from '../../../shared/conversation/task-native'
-import type { TaskPlanningRuntimeCatalog } from '../../../shared/conversation/task-planning-runtime'
+} from '@shared/conversation/command-runtime'
+import type { ConversationAggregatedSearchMatch, ConversationAuthority } from '@shared/conversation/desktop'
+import type { PersonalPreferenceSend } from '@shared/conversation/preferences'
+import { nativeConversationTaskSchema } from '@shared/conversation/task-native'
+import type { TaskPlanningRuntimeCatalog } from '@shared/conversation/task-planning-runtime'
+import { runtimeBodies } from '@shared/daemon-runtime'
 import {
   mobileCreateThreadRequestSchema,
   type MobileApprovalItem,
   type MobileApprovalRiskLevel,
   type MobileProjectSummary,
   type MobileThreadSummary,
-} from '../../../shared/mobile-gateway'
-import { isPersonalPreferenceConnectionSelected, PersonalPreferences } from '../../services/conversation/personal-preferences-core'
-import { resolveProjectRole } from '../../services/conversation/project-role'
-import { loadDriverFingerprintKey } from '../../services/conversation/providers/core/catalog'
-import { createNativeConversationDriverRegistry, summarizeConversationDriver } from '../../services/conversation/providers/registry'
-import { conversationTaskDirectoryName, resolveDaemonConversationTask } from '../../services/conversation/task-scope-daemon'
-import { checkedDirectory, directoryIdentity, ownedDirectory, pathKey } from '../../services/private-conversations/files'
-import { resolveTaskPlanningLaunch } from '../../services/task-planning/runtime-authority'
-import { DaemonError } from '../../platform/errors'
-import type { RuntimeDispatchContext } from '../runtime/admission'
-import { ConversationRuntime, type PersonalConversationSend } from '../runtime/conversation'
-import { managedTaskConversationPort } from '../runtime/managed-task-conversation'
-import { collaborationBridge } from '../runtime/collaboration/bridge'
-import { observePlanningConversation, startPlanningConversation } from '../runtime/planning-conversations'
+} from '@shared/mobile-gateway'
 import type { ConversationCapability, DaemonCapabilityKernelPorts, MobileConversationPort } from './ports'
 
 type ScopedConversationAuthority = ConversationAuthority & {

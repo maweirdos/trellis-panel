@@ -2,11 +2,11 @@ import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join, isAbsolute, delimiter, basename } from 'node:path'
-import type { ExternalConversation } from '../../../../shared/task-conversations'
-import { TaskConversationError, type LaunchCapability, type LaunchPorts, type LaunchTarget } from '../types'
+import { TaskConversationError, type LaunchCapability, type LaunchPorts, type LaunchTarget } from '@main/services/task-conversations/types'
+import type { ExternalConversation } from '@shared/task-conversations'
+import { probeCodexPackage, launchCodexPackage } from './codex-package'
 import { nativeSessionId } from './paths'
 import { registeredProtocolExecutable, launchClaudeTerminal } from './windows-launch'
-import { probeCodexPackage, launchCodexPackage } from './codex-package'
 
 /** Public reference: github.com/zai-org/ZCode, packages/desktop/src/main/desktopDeepLinkUrl.ts. */
 function installedZcodeWorkspaceRoute(executable: string): boolean {

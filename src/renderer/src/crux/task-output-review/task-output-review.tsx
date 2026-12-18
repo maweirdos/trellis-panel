@@ -1,13 +1,13 @@
-import { useState, type JSX } from 'react'
+import './task-output-review.css'
 import { Check, ClipboardCheck, Send } from 'lucide-react'
+import { useState, type JSX } from 'react'
+import { api } from '@/api'
+import { type TaskSourceOwner, useTaskMutation } from '@/crux/pages/task-detail/use-task-source'
+import { useCrux } from '@/crux/store'
+import { textareaClass } from '@/crux/ui'
+import { Button } from '@/my/ui'
 import type { CruxTask, CruxTaskOutputReviewOutput, CruxTaskOutputReviewPatch, CruxTaskOutputReviewRecord } from '@shared/crux'
 import { canRestoreLightweightTask } from '@shared/crux-domain/lightweight'
-import { Button } from '../../my/ui'
-import { api } from '../../api'
-import { useCrux } from '../store'
-import { textareaClass } from '../ui'
-import { type TaskSourceOwner, useTaskMutation } from '../pages/task-detail/use-task-source'
-import './task-output-review.css'
 
 export function currentOutputReview(task: CruxTask) {
   const history = task.outputReview?.history ?? []

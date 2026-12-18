@@ -1,10 +1,10 @@
-import { z } from 'zod'
 import { closeSync, fstatSync, lstatSync, mkdtempSync, openSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { GitWorkspaceError, type GitWorkspaceOperationOptions, type RepositoryState } from '../types'
-import { canonicalDirectory, digest, readIndex, readSnapshotFile } from './state'
+import { z } from 'zod'
+import { GitWorkspaceError, type GitWorkspaceOperationOptions, type RepositoryState } from '@main/services/git-workspace/types'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import { runGit } from './git'
+import { canonicalDirectory, digest, readIndex, readSnapshotFile } from './state'
 
 export interface IndexTransaction {
   directory: string

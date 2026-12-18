@@ -1,6 +1,6 @@
 import { TextDecoder } from 'node:util'
-import { DAEMON_LIMITS } from '../../shared/daemon/core'
-import { DaemonError } from '../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import { DAEMON_LIMITS } from '@shared/daemon/core'
 
 export function encodeFrame(value: unknown): Buffer {
   const data = Buffer.from(JSON.stringify(value), 'utf8')

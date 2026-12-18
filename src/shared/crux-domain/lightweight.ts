@@ -1,4 +1,4 @@
-import type { CruxID, CruxSnapshot, CruxTask } from '../crux'
+import type { CruxID, CruxSnapshot, CruxTask } from '@shared/crux'
 import { isCruxTriageManager } from './workflow'
 
 const intakeActions = new Set(['accept', 'arrange', 'reassign', 'begin_development'])

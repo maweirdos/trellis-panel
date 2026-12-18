@@ -1,7 +1,7 @@
 import { lstatSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
-import { getAppPath, isPackagedApp } from '../platform/host-env'
-import { selectedNativeBuild, type NativeBinary } from '../platform/native-build.mts'
+import { getAppPath, isPackagedApp } from '@main/platform/host-env'
+import { selectedNativeBuild, type NativeBinary } from '@main/platform/native-build.mts'
 
 let selectedDirectory: string | null | undefined
 

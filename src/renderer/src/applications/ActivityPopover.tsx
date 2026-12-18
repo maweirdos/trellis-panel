@@ -1,5 +1,3 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX, type Ref, type RefObject } from 'react'
-import { createPortal } from 'react-dom'
 import {
   ArrowUpRight,
   Check,
@@ -11,21 +9,23 @@ import {
   Terminal,
   X,
 } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX, type Ref, type RefObject } from 'react'
+import { createPortal } from 'react-dom'
+import { hasIpc } from '@/api'
+import { openExecutionSessionConversation } from '@/crux/execution/navigation'
+import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
+import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
+import { Button, EmptyState, NumberTicker, ShimmerText, Tooltip, useGlideHighlight } from '@/my/ui'
+import { useEscLayer } from '@/utils/use-esc-layer'
 import type { ApplicationInstanceSummary } from '@shared/app-runtime'
-import { openExecutionSessionConversation } from '../crux/execution/navigation'
-import { useTaskExecutions } from '../crux/execution/useTaskExecutions'
-import { hasIpc } from '../api'
-import { MOTION_POP_EXIT_MS, usePresence } from '../my/motion'
-import { Button, EmptyState, NumberTicker, ShimmerText, Tooltip, useGlideHighlight } from '../my/ui'
-import { useEscLayer } from '../utils/use-esc-layer'
-import { applicationsGeneration, matchesApplicationRoot, showApplicationOutput } from './useApplications'
-import { instanceKey, operateInstance } from './useApplicationInstances'
+import { ActivityGlyph, DiffRatioBlocks, ElapsedClock } from './ActivityPrimitives'
 import {
   primaryServicePort,
   type ActivityItem,
   type ActivitySections,
 } from './activity-model'
-import { ActivityGlyph, DiffRatioBlocks, ElapsedClock } from './ActivityPrimitives'
+import { instanceKey, operateInstance } from './useApplicationInstances'
+import { applicationsGeneration, matchesApplicationRoot, showApplicationOutput } from './useApplications'
 
 function serviceNameOf(instance: ApplicationInstanceSummary): string {
   return instance.run.snapshot.status === 'known' ? instance.run.snapshot.name : instance.target.appId

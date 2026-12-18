@@ -1,20 +1,20 @@
 /** Clean-room managed stage adapter. No native process/model loop or scheduler is created here. */
-import { developmentPrdKind } from '../../../shared/contracts/document-material'
-import { createHash, randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { isAbsolute } from 'path'
+import type { WorkflowControlService } from '@main/services/workflow-control/service'
+import { developmentPrdKind } from '@shared/contracts/document-material'
+import type { TimelineEvent } from '@shared/types'
 import {
   canonicalWorkflowJson, driverDispatchSchema, driverOperationRefSchema, contextReceiptSchema,
   type DriverDispatch, type DriverOperationRef, type DriverAcknowledgement, type DriverStopResult,
   type DriverReconciliation, type WorkflowDriverPort, type ExecutionEvent, type WorkflowJson,
   type VersionedAssetRef, type ExecutorBinding, type MaterialVersion, type WorkflowWriteAcknowledgement
-} from '../../../shared/workflow'
-import type { TimelineEvent } from '../../../shared/types'
-import type { WorkflowControlService } from '../workflow-control/service'
-import { WorkflowMaterialStore } from './materials'
+} from '@shared/workflow'
 import { WORKFLOW_REFERENCE_PREFIX, type PreparedWorkflowContext } from './context'
-import { WorkflowRuntimeError, type WorkflowAcpPort, type WorkflowAcpTurnIdentity, type StoredWorkflowMaterial } from './types'
+import { WorkflowMaterialStore } from './materials'
 import { bindNativeProjectTask, type NativeTaskBindingInput } from './native-task'
+import { WorkflowRuntimeError, type WorkflowAcpPort, type WorkflowAcpTurnIdentity, type StoredWorkflowMaterial } from './types'
 
 type ControlPort = Pick<WorkflowControlService, 'getOperation' | 'claimOperation' | 'settleOperation' | 'reconcileOperation' | 'append' | 'recordStep' | 'renewWorkspace'>
 export type WorkflowStagePlan = {
@@ -313,7 +313,7 @@ export class AcpxWorkflowDriver implements WorkflowDriverPort {
     }
     throw new WorkflowRuntimeError('EXECUTOR_UNAVAILABLE', 'Native session readiness was not acknowledged in time')
   }
-  private async settledSession(stage: LiveStage, plan: WorkflowStagePlan): Promise<import('../../../shared/types').AcpSessionMeta> {
+  private async settledSession(stage: LiveStage, plan: WorkflowStagePlan): Promise<import('@shared/types').AcpSessionMeta> {
     const deadline = Date.now() + 5_000
     while (stage.sessionId && Date.now() < deadline) {
       plan.assertCurrent()

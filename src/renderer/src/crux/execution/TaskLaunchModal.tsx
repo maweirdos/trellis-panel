@@ -1,12 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type JSX,
-  type KeyboardEvent,
-} from 'react'
+import './task-execution.css'
 import {
   ArrowLeft,
   ChevronDown,
@@ -21,16 +13,21 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import type { CruxSnapshot, CruxTask } from '@shared/crux'
-import type {
-  TaskExecutionEngineChoice,
-  TaskExecutionIntent,
-  TaskExecutionIsolation,
-  TaskExecutionRepoInspection,
-  TaskExecutionSession,
-} from '@shared/task-execution-session'
-import { panelSelectionError, PANEL_READONLY_UNAVAILABLE } from '@shared/task-execution-session'
-import { Select } from '../../components/Select'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type KeyboardEvent,
+} from 'react'
+import { Select } from '@/components/Select'
+import { AgentAvatar } from '@/crux/AgentAvatar'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { useLocalExecutionSlot } from '@/crux/local-execution-slot'
+import { useCrux } from '@/crux/store'
+import { BranchTree, type BranchTreeLeaf, type BranchTreeSection } from '@/my/git/BranchTree'
 import {
   Button,
   Checkbox,
@@ -44,14 +41,22 @@ import {
   Segmented,
   Switch,
   Tooltip,
-} from '../../my/ui'
-import { BranchTree, type BranchTreeLeaf, type BranchTreeSection } from '../../my/git/BranchTree'
-import { AgentAvatar } from '../AgentAvatar'
-import { useCollaborationPlatform } from '../collaboration-platform-store'
+} from '@/my/ui'
+import type { CruxSnapshot, CruxTask } from '@shared/crux'
+import {
+  type TaskExecutionEngineChoice,
+  type TaskExecutionIntent,
+  type TaskExecutionIsolation,
+  type TaskExecutionRepoInspection,
+  type TaskExecutionSession,
+  panelSelectionError,
+  PANEL_READONLY_UNAVAILABLE,
+} from '@shared/task-execution-session'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
-import { useLocalExecutionSlot } from '../local-execution-slot'
-import { useCrux } from '../store'
 import { projectRepoMemoryKey, resolveAgentBoundRepo } from '@workspace/collaboration/execution/agent-config'
+import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
+import { TaskLaunchBranches } from './TaskLaunchBranches'
+import { planLaunchBranches, rememberBranches, type BranchDraft } from './launch-branches'
 import {
   INTENT_OPTIONS,
   buildPanelLaunch,
@@ -70,11 +75,7 @@ import {
   resolveReasoningOptionForModel,
   type ExecutorChoice,
 } from './launch-helpers'
-import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { useTaskExecutions } from './useTaskExecutions'
-import { planLaunchBranches, rememberBranches, type BranchDraft } from './launch-branches'
-import { TaskLaunchBranches } from './TaskLaunchBranches'
-import './task-execution.css'
 
 /** 轻量内存缓存：重复打开启动弹窗时首帧即有仓库/引擎数据，避免加载前后高度突跳，同时后台静默保鲜。 */
 const repoInspectionCache = new Map<string, TaskExecutionRepoInspection>()

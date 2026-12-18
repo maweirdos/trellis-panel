@@ -1,8 +1,8 @@
 import {
   ASSISTANT_CITATION_CONTEXT_LENGTH, ASSISTANT_CITATION_MAX_TEXT_LENGTH, validCitationFields,
-} from '../../../shared/conversation/assistantCitationFields'
-import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
-import { LOCAL_ASSISTANT_CITATION_ENVIRONMENT } from '../../../shared/conversation/assistantCitationText'
+} from '@shared/conversation/assistantCitationFields'
+import { LOCAL_ASSISTANT_CITATION_ENVIRONMENT } from '@shared/conversation/assistantCitationText'
+import type { AssistantCitation } from '@shared/conversation/assistantCitations'
 
 const SOURCE_SELECTOR = '[data-assistant-citation-source]'
 const EXCLUDED_SELECTOR = 'button:not(.chat-project-file-link), input, textarea, [hidden], [aria-hidden=true], script, style, svg'

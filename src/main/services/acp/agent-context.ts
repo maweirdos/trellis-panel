@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { closeSync, fstatSync, openSync, readSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 import yaml from 'js-yaml'
-import { acpSkillContextSchema, acpSkillPathsSchema, type AcpSkillContext } from '../../../shared/acp-context'
-import type { AcpAgentProfile } from '../../../shared/types'
-import { resolveAuthorizedDocumentPath } from '../documents/paths'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { acpSkillContextSchema, acpSkillPathsSchema, type AcpSkillContext } from '@shared/acp-context'
+import type { AcpAgentProfile } from '@shared/types'
 
 const MAX_SKILL_BYTES = 128 * 1024
 const MAX_FRONTMATTER_CHARS = 16 * 1024

@@ -1,27 +1,27 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
+import './external-work.css'
 import { ArrowUpRight, GitCommitHorizontal, RefreshCw, Send } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { Select } from '@/components/Select'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
+import { useCrux } from '@/crux/store'
+import { Button, DisclosureGrid } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
 import type { CruxTask } from '@shared/crux'
 import { hasExternalWorkApi, type ExternalWorkItemDetail, type ExternalWorkScope } from '@shared/external-work'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { deliveryRequirements } from '@shared/task-release'
-import { api, hasIpc } from '../api'
-import { useCrux } from '../crux/store'
-import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
-import { useTaskExecutions } from '../crux/execution/useTaskExecutions'
-import { Button, DisclosureGrid } from '../my/ui'
-import { Select } from '../components/Select'
-import { useApp } from '../store'
-import { useInteractionGuard, useInteractionSignal } from '../utils/interaction-scope'
+import { ExternalRepairAction, openDeliveryTask } from './ExternalRepairAction'
 import {
   deliveryChecks, deliveryComment, deliveryCommits, deliveryKey, deploymentLinks, describeChecks, describeCommits, fingerprint, needsRecovery,
   readReceipts, runDelivery, type DeliveryReceipt,
 } from './delivery-receipts'
-import { ExternalRepairAction, openDeliveryTask } from './ExternalRepairAction'
 import { formatDateTime } from './format'
 import { mapExternalStatusToCruxCategory, resolveEffectiveJiraMilestones, resolveTargetCruxStatusId } from './jira-space-routing'
 import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
 import type { ExternalWorkFrontendPlugin } from './types'
-import './external-work.css'
 
 interface PanelProps {
   scope: ExternalWorkScope

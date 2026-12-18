@@ -1,13 +1,4 @@
 import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type JSX,
-  type ReactNode,
-} from 'react'
-import {
   Archive,
   ChevronDown,
   ChevronUp,
@@ -23,11 +14,20 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react'
-import { Dropdown, DropdownDivider, DropdownItem } from '../my/ui'
-import type { OpenArtifactViewportInsets } from '../open-artifact/frame-types'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type JSX,
+  type ReactNode,
+} from 'react'
+import { Dropdown, DropdownDivider, DropdownItem } from '@/my/ui'
+import type { OpenArtifactViewportInsets } from '@/open-artifact/frame-types'
+import { ConversationPlanProgress } from './ConversationPlanProgress'
 import { AssistantTimelineRow, UserMessageRow, WorkingTimelineRow } from './TimelineMessageRows'
 import { ReasoningDisclosureRow, WorkLogDisclosure, WorkLogGroup, WorkLogRow, WorkTaskList, type WorkLogView } from './WorkLog'
-import { ConversationPlanProgress } from './ConversationPlanProgress'
 import type { ConversationTimelineRow } from './useConversationThread'
 
 export type FloatingDockMode = 'compact' | 'expanded' | 'minimized'

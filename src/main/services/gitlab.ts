@@ -1,8 +1,8 @@
-import { protectedStorage as safeStorage } from '../platform/protected-storage'
 import { createHash } from 'node:crypto'
-import { errorText } from '../../shared/errors'
+import { protectedStorage as safeStorage } from '@main/platform/protected-storage'
+import { errorText } from '@shared/errors'
+import type { GitLabConfig, GitLabMrInfo, GitLabPipelineInfo, GitLabTaskStatus } from '@shared/types'
 import { proxiedFetch } from './proxy'
-import type { GitLabConfig, GitLabMrInfo, GitLabPipelineInfo, GitLabTaskStatus } from '../../shared/types'
 
 /* ---------------- password protection (same scheme as Jira) ---------------- */
 

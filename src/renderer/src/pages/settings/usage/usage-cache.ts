@@ -3,7 +3,7 @@ import type {
   ProviderQuotaSnapshot,
   UsageOverviewReport,
   UsageQuotasReport,
-} from '../../../../../shared/model-usage'
+} from '@shared/model-usage'
 
 /**
  * 系统级四档容量与健康仪表语义：

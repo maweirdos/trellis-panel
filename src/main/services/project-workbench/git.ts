@@ -1,14 +1,14 @@
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path'
-import type { ProjectWorkbenchFileStat, ProjectWorkbenchStats } from '../../../shared/conversation/project-workbench'
-import type { GitWorkspaceSnapshot } from '../../../shared/git-workspace'
-import { DaemonError } from '../../platform/errors'
-import { assertGitReadSafety, gitReadonlyFileDiff } from '../devtools-git'
-import { checkedGit, GIT_DIFF_CAP, parseNumstat, readGit } from '../git-readonly-reader'
-import { gitWorkspace } from '../git-workspace'
-import { checkedDirectory, pathKey, readRegular } from '../private-conversations/files'
-import { workbenchPath } from './files'
+import { DaemonError } from '@main/platform/errors'
+import { assertGitReadSafety, gitReadonlyFileDiff } from '@main/services/devtools-git'
+import { checkedGit, GIT_DIFF_CAP, parseNumstat, readGit } from '@main/services/git-readonly-reader'
+import { gitWorkspace } from '@main/services/git-workspace'
+import { checkedDirectory, pathKey, readRegular } from '@main/services/private-conversations/files'
+import type { ProjectWorkbenchFileStat, ProjectWorkbenchStats } from '@shared/conversation/project-workbench'
+import type { GitWorkspaceSnapshot } from '@shared/git-workspace'
 import { WorkbenchError } from './errors'
+import { workbenchPath } from './files'
 
 const diffOptions = ['--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=all', '-M', '-l200']
 const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/

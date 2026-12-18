@@ -11,11 +11,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
-import type { SQLiteValue } from "../upstream/db";
-import { reciprocalRankFusion, type RankedResult } from "../upstream/rrf";
-import { syncDocumentMetadata } from "../upstream/metadata-store";
-import { openNodeSqliteDatabase, type NodeSqliteDatabase } from "./node-sqlite-adapter";
-import { initializeKbSchema } from "./schema";
+import type { SQLiteValue } from "@kb-engine/upstream/db";
+import { syncDocumentMetadata } from "@kb-engine/upstream/metadata-store";
+import { reciprocalRankFusion, type RankedResult } from "@kb-engine/upstream/rrf";
+import {
+  findPreferredVectorModel,
+  hasEmbeddingsForHash,
+  searchVectorsPreFiltered,
+  upsertChunkVectors,
+} from "./blob-vector-store";
 import { chunkDocumentStructured } from "./chunker";
 import {
   buildHighlightedSnippet,
@@ -23,21 +27,17 @@ import {
   parseQueryTerms,
   tokenizeForFts,
 } from "./cjk-code-tokenizer";
-import { LOCAL_EMBED_MODEL } from "./local-fallback-embedder";
 import { KbEmbedderCoordinator } from "./embedder";
-import {
-  findPreferredVectorModel,
-  hasEmbeddingsForHash,
-  searchVectorsPreFiltered,
-  upsertChunkVectors,
-} from "./blob-vector-store";
+import { LOCAL_EMBED_MODEL } from "./local-fallback-embedder";
+import { openNodeSqliteDatabase, type NodeSqliteDatabase } from "./node-sqlite-adapter";
 import {
   detectDocumentFormat,
   parseDocumentBuffer,
   SUPPORTED_INGEST_EXTENSIONS,
 } from "./parsers";
-import { compileAccessPredicate, compileDocumentScopeWhere } from "./scope-acl";
 import { buildRagEvidencePack, classifyEvidenceLevel } from "./rag-pack";
+import { initializeKbSchema } from "./schema";
+import { compileAccessPredicate, compileDocumentScopeWhere } from "./scope-acl";
 import type {
   KbAccessContext,
   KbChunk,

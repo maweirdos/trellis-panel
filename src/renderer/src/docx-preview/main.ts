@@ -1,6 +1,6 @@
 import DOMPurify from 'dompurify'
+import { DocxPreviewLimitError, isDocxPreviewErrorCode, type DocxPreviewErrorCode } from '@shared/docx-preview'
 import ConvertWorker from './convert-worker?worker&inline'
-import { DocxPreviewLimitError, isDocxPreviewErrorCode, type DocxPreviewErrorCode } from '../../../shared/docx-preview'
 
 if (DOMPurify.version !== '3.4.17') throw new Error('DOCX preview requires the pinned DOMPurify version')
 

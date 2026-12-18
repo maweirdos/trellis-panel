@@ -1,4 +1,4 @@
-import { useCrux as store } from '../../crux/store'
+import { useCrux as store } from '@/crux/store'
 
 type WorkspaceState = Pick<ReturnType<typeof store.getState>,
   'snapshot' | 'workspaceContext' | 'module' | 'currentSpaceId' | 'openTaskId' | 'busy' | 'loadError' |

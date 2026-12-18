@@ -1,7 +1,7 @@
 import type { FormattedResponse, ResponseBodyTypes } from '@gitbeaker/requester-utils'
-import { GITLAB_PAGE_SIZE, gitlabIssueSchema, gitlabNoteSchema, gitlabProjectSchema, gitlabUserSchema, type GitlabField, type GitlabFields, type GitlabIssue, type GitlabPermission, type GitlabProject, type GitlabUser } from '../../../../shared/gitlab-integration'
-import { IntegrationError, type ResolvedConnection } from '../types'
-import { integrationFetch, recordOf, rowsOf, textOf } from '../transport'
+import { integrationFetch, recordOf, rowsOf, textOf } from '@main/services/integrations/transport'
+import { IntegrationError, type ResolvedConnection } from '@main/services/integrations/types'
+import { GITLAB_PAGE_SIZE, gitlabIssueSchema, gitlabNoteSchema, gitlabProjectSchema, gitlabUserSchema, type GitlabField, type GitlabFields, type GitlabIssue, type GitlabPermission, type GitlabProject, type GitlabUser } from '@shared/gitlab-integration'
 
 export interface GitlabCredentialPort {
   /** Owner supplies refresh-serialized token access; no secrets cross IPC. */

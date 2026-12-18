@@ -1,8 +1,8 @@
 /** Main-only integration contract. Parsing is not remote authorization. */
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import { materialVersionSchema, workflowDigestSchema, workflowIdSchema, type WorkflowScope, type RunRef } from '../../../shared/workflow'
-import type { WorkflowMaterialStore, PreparedWorkflowContext } from '../workflow-runtime'
+import type { WorkflowMaterialStore, PreparedWorkflowContext } from '@main/services/workflow-runtime'
+import { materialVersionSchema, workflowDigestSchema, workflowIdSchema, type WorkflowScope, type RunRef } from '@shared/workflow'
 import { WorkflowApplicationError } from './types'
 
 export const applicationFeedbackBatchSchema = z.object({

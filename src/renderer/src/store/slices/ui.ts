@@ -1,4 +1,4 @@
-import type { AppSlice, UiSlice } from '../types'
+import type { AppSlice, UiSlice } from '@/store/types'
 
 export const uiSlice: AppSlice<UiSlice> = (set, get) => ({
   navigationRevision: 0,

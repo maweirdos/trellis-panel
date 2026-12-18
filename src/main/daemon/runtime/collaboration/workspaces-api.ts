@@ -1,9 +1,9 @@
 import { lstatSync, realpathSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { isCollaborationFile } from '../../../../shared/collaboration-api-models'
-import { DaemonError } from '../../../platform/errors'
-import { readRegular } from '../../../services/private-conversations/files'
+import { DaemonError } from '@main/platform/errors'
+import { readRegular } from '@main/services/private-conversations/files'
+import { isCollaborationFile } from '@shared/collaboration-api-models'
 import { assertIncluded, conflict, contentsDigest, digest, directoryId, oid, validatePath, type GitSnapshot } from './workspaces-git'
 
 const limit = 64 * 1024

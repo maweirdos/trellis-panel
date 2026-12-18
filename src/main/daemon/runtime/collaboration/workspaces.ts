@@ -1,17 +1,17 @@
 import { lstatSync, mkdirSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { z } from 'zod'
-import { workcopyIdentitySchema, type WorkcopyIdentity } from '../../../../shared/workcopy-use'
-import { DaemonError } from '../../../platform/errors'
-import { readBounded, writeExclusiveAtomic } from '../../../platform/files'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeExclusiveAtomic } from '@main/platform/files'
 import {
   delegatedWorktreeBindingSchema, prepareDelegatedWorktree, type DelegatedWorktreeBinding,
-} from '../../../services/conversation/orchestration/DelegatedWorktree'
-import { GIT_DIFF_CAP } from '../../../services/git-readonly-reader'
+} from '@main/services/conversation/orchestration/DelegatedWorktree'
+import { GIT_DIFF_CAP } from '@main/services/git-readonly-reader'
 import {
   recoverDaemonWorkcopyCommand, runFreshDaemonWorkcopyCommand, type NativeWorkcopyCommandResult,
-} from '../../../services/workcopy-use/native-command'
-import { sameWorkcopy, WorkcopyUseConflict, type WorkcopyUseRegistry } from '../../../services/workcopy-use/registry'
+} from '@main/services/workcopy-use/native-command'
+import { sameWorkcopy, WorkcopyUseConflict, type WorkcopyUseRegistry } from '@main/services/workcopy-use/registry'
+import { workcopyIdentitySchema, type WorkcopyIdentity } from '@shared/workcopy-use'
 import { apiChanges, apiInputs, apiPaths, apiReceiptSchema, apiWriteSchema, preservedContents, verifyApiOutput } from './workspaces-api'
 import {
   apiIndex, applyCommand, checkPatch, conflict, contentsDigest, digest, directoryId, inspectCheckout,

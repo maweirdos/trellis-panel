@@ -1,9 +1,9 @@
-import { useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
-import { teamAuthOptionsSchema, teamLocalAuthReplySchema } from '../../../src/shared/team-auth'
-import { teamAuthFailure } from '../../../src/shared/team-auth-feedback'
-import { type TeamSession } from './contracts'
+import { useState } from 'react'
+import { teamAuthOptionsSchema, teamLocalAuthReplySchema } from '@shared/team-auth'
+import { teamAuthFailure } from '@shared/team-auth-feedback'
 import { ApiError, request } from './client'
+import { type TeamSession } from './contracts'
 import { useQuery } from './hooks'
 import { ErrorLine, Notice } from './ui'
 

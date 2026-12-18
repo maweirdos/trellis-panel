@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
+import { Select } from '@/components/Select'
+import { Button, DisclosureGrid } from '@/my/ui'
 import type { CruxMaterialScope, CruxTaskMaterialsApi } from '@shared/crux-task-materials'
 import type { TeamTaskMaterialVersion, TeamTaskMaterialView } from '@shared/team-task-materials'
-import { Button, DisclosureGrid } from '../../my/ui'
-import { Select } from '../../components/Select'
 import { taskMaterialTime } from '@workspace/collaboration/task-materials/material-presentation'
 
 export function TaskMaterialHistory({ bridge, scope, view, busy, onSelect, onMerge }: {

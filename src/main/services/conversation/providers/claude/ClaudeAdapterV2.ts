@@ -1,27 +1,27 @@
 import { randomUUID } from 'node:crypto'
-import { realpathSync } from 'node:fs'
 import { EventEmitter } from 'node:events'
+import { realpathSync } from 'node:fs'
 import { PassThrough } from 'node:stream'
 import type { ModelInfo, Options, PermissionMode, PermissionResult, Query, SDKMessage, SDKUserMessage, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import * as Effect from 'effect/Effect'
-import { assessApprovalRisk } from '../../../../../shared/conversation/approval-risk'
-import { stripShellWrapper } from '../../../../../shared/conversation/command-summary'
-import type { ConversationDriverDescriptor } from '../../../../../shared/conversation/driverCatalog'
-import type { ProviderInteractionMode, RuntimeMode } from '../../../../../shared/conversation/providerPolicy'
-import type { OpenArtifactMcpGrant } from '../../../../../shared/open-artifact'
-import { DaemonError } from '../../../../platform/errors'
-import { spawnCodexOwnedProcess, type CodexOwnedProcess } from '../codex/process-owner'
-import { driverActionEvidence, hostUnsupported } from '../core/catalog'
-import { createClaudeProvenanceResolver } from '../core/model-provenance'
-import { claudeBindingKey, claudeConfigurationKey, comparePath, physicalExecutable, resolveClaudeSdkExecutablePath } from './config'
-import { nativeImageAttachment, nativeTextAttachment } from '../core/attachment-input'
-import { mapEffortToClaudeThinkingBudget, normalizeTurnConfig } from '../core/turn-config'
-import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
+import { DaemonError } from '@main/platform/errors'
+import { spawnCodexOwnedProcess, type CodexOwnedProcess } from '@main/services/conversation/providers/codex/process-owner'
+import { nativeImageAttachment, nativeTextAttachment } from '@main/services/conversation/providers/core/attachment-input'
+import { driverActionEvidence, hostUnsupported } from '@main/services/conversation/providers/core/catalog'
+import { createClaudeProvenanceResolver } from '@main/services/conversation/providers/core/model-provenance'
+import { mapEffortToClaudeThinkingBudget, normalizeTurnConfig } from '@main/services/conversation/providers/core/turn-config'
+import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '@main/services/conversation/providers/core/turn-errors'
 import type {
   ConversationDriverRuntimeRequest, ConversationDriverSession, ConversationDriverOpenInput,
   ConversationResumeThreadInput, ConversationInterruptTurnInput,
   ConversationRespondToRuntimeRequestInput, ConversationDriverEventListener, ConversationStartTurnContext,
-} from '../registry'
+} from '@main/services/conversation/providers/registry'
+import { assessApprovalRisk } from '@shared/conversation/approval-risk'
+import { stripShellWrapper } from '@shared/conversation/command-summary'
+import type { ConversationDriverDescriptor } from '@shared/conversation/driverCatalog'
+import type { ProviderInteractionMode, RuntimeMode } from '@shared/conversation/providerPolicy'
+import type { OpenArtifactMcpGrant } from '@shared/open-artifact'
+import { claudeBindingKey, claudeConfigurationKey, comparePath, physicalExecutable, resolveClaudeSdkExecutablePath } from './config'
 
 const asError = (error: unknown): Error => error instanceof Error ? error : new Error(String(error))
 const run = <Value>(action: () => Promise<Value>): Effect.Effect<Value, Error> => Effect.tryPromise({ try: action, catch: asError })
@@ -249,7 +249,7 @@ class ClaudeThread {
             ? content.input as Record<string, unknown>
             : {}
           const lowerName = content.name.toLowerCase()
-          const item: import('../registry').ConversationDriverWorkItem = lowerName === 'bash'
+          const item: import('@main/services/conversation/providers/registry').ConversationDriverWorkItem = lowerName === 'bash'
             ? {
                 kind: 'command-execution',
                 nativeItemId: itemId,

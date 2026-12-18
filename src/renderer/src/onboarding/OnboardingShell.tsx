@@ -1,9 +1,9 @@
-import type { JSX, ReactNode } from 'react'
-import { Copy, Minus, Square, X } from 'lucide-react'
-import { api, hasIpc } from '../api'
-import { Button } from '../my/ui'
-import { runWindowLeaveMotion, useWindowMotionState } from '../my/motion'
 import './onboarding-shell.css'
+import { Copy, Minus, Square, X } from 'lucide-react'
+import type { JSX, ReactNode } from 'react'
+import { api, hasIpc } from '@/api'
+import { runWindowLeaveMotion, useWindowMotionState } from '@/my/motion'
+import { Button } from '@/my/ui'
 
 export interface OnboardingStepItem {
   id: string

@@ -1,8 +1,22 @@
-import { DatabaseSync, backup as sqliteBackup, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
 import { createHash, createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
-import { copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { DatabaseSync, backup as sqliteBackup, type SQLInputValue, type SQLOutputValue } from 'node:sqlite'
 import { z } from 'zod'
+import { cruxChangeQuerySchema, cruxTaskChangeSchema, type CruxChangePage, type CruxTaskChange, type TaskCardSummary } from '@shared/crux-task-sync'
+import { TEAM_LOCAL_ISSUER, teamLocalUsernameSchema } from '@shared/team-auth'
+import { executionInputSelectionIdSchema } from '@shared/team-execution-input'
 import {
   createTeamSchema, createTeamProjectSchema, teamMemberInputSchema, projectMemberInputSchema, teamPersonStatusInputSchema,
   publicationInputSchema, teamFeedbackInputSchema, deviceEnrollmentInputSchema, deviceApproveInputSchema,
@@ -10,58 +24,54 @@ import {
   teamSourceSchema, teamIdSchema, teamCommandIdSchema, type TeamPerson, type TeamProject, type TeamMaterialVersion,
   type TeamPublishedDocument, type TeamFeedback, type TeamDevice, type TeamEvent, type TeamEventPage,
   type TeamCommandReply, type TeamVisibility, type TeamPage, TEAM_MAX_PAGE_ITEM_BYTES
-} from '../../../src/shared/team-platform'
-import { TeamServiceError, requireValue } from './errors'
-import { fileDigest, withStagedFile, writeExclusiveFile } from './files'
-import { TEAM_SCHEMA_VERSION, TEAM_SCHEMA_SQL, TEAM_DEVICES_SQL, TEAM_INVITATION_SPACES_SQL, TEAM_INVITATION_SPACE_IDENTITY_SQL, TEAM_REMOTE_RUNTIME_SQL } from './store-schema'
-import { TeamRemoteRuntime } from './remote-runtime'
-import type { StoreActor, StoreOptions, StorePrincipal, StoreOperation } from './store-types'
-import { TEAM_COLLABORATION_SQL } from './collaboration-schema'
-import { TeamCollaboration } from './collaboration'
-import { TEAM_INVITATIONS_SQL, TEAM_INVITATION_ACCEPTANCES_SQL } from './invitations-schema'
-import { TeamInvitations } from './invitations'
-import { TeamCruxWorkspace } from './crux-workspace'
-import { TEAM_CRUX_WORKSPACE_SQL, TEAM_CRUX_WORKSPACE_TRIGGERS_SQL } from './crux-workspace-schema'
-import { TeamCreations } from './creations'
-import { TEAM_CREATIONS_SQL } from './creations-schema'
-import { TEAM_LOCAL_AUTH_SQL } from './local-auth-schema'
-import { TEAM_LOCAL_ISSUER, teamLocalUsernameSchema } from '../../../src/shared/team-auth'
-import type { CruxTask } from '../../../src/shared/crux'
-import { cruxChangeQuerySchema, cruxTaskChangeSchema, type CruxChangePage, type CruxTaskChange, type TaskCardSummary } from '../../../src/shared/crux-task-sync'
-import { TeamTaskProgress } from './task-progress'
-import { TEAM_TASK_PROGRESS_IDENTITIES_SQL, TEAM_TASK_PROGRESS_SQL } from './task-progress-schema'
+} from '@shared/team-platform'
+import { teamTaskDevelopmentContextSchema, type TeamTaskDevelopmentContext } from '@shared/team-task-development'
+import { teamTaskRefSchema, type TeamTaskRef } from '@shared/team-task-execution'
+import { teamTaskProgressResourceIdSchema } from '@shared/team-task-progress'
+import { BLOB_EXISTS_SQL, BLOB_USAGE_SQL, MAX_BLOB_BYTES } from './blob-quota'
 import { TeamCodeResources } from './code-resources'
 import { TEAM_CODE_RESOURCES_SQL } from './code-resources-schema'
-import { TeamTaskMaterials, type TaskMaterialsHost } from './task-materials'
-import { TEAM_TASK_MATERIALS_SQL, TASK_SOURCE_PARTS_SQL } from './task-materials-schema'
+import { TeamCollaboration } from './collaboration'
+import { TEAM_COLLABORATION_SQL } from './collaboration-schema'
 import { TeamContent } from './content'
 import { TEAM_CONTENT_SQL } from './content-schema'
-import { TeamGovernance, type GovernanceHost } from './governance'
-import { TeamTaskInputs } from './task-inputs'
-import { TeamDatabaseDelivery } from './database-delivery'
-import { TEAM_GOVERNANCE_SQL } from './governance-schema'
-import { TEAM_LESSONS_SQL } from './lessons-schema'
-import { TEAM_RULE_DELIVERY_SQL } from './rule-delivery-schema'
-import { TeamRuleDelivery } from './rule-delivery'
-import { TeamLessons } from './lessons'
-import { teamTaskDevelopmentContextSchema, type TeamTaskDevelopmentContext } from '../../../src/shared/team-task-development'
-import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
-import { TeamTaskExecutions } from './task-executions'
-import { TEAM_TASK_EXECUTIONS_SQL, TEAM_TASK_EXECUTION_BOUNDARY_SQL } from './task-executions-schema'
-import { teamTaskRefSchema, type TeamTaskRef } from '../../../src/shared/team-task-execution'
-import { TeamImports } from './imports'
+import { TeamCreations } from './creations'
+import { TEAM_CREATIONS_SQL } from './creations-schema'
+import { TeamCruxWorkspace } from './crux-workspace'
+import { TEAM_CRUX_WORKSPACE_SQL, TEAM_CRUX_WORKSPACE_TRIGGERS_SQL } from './crux-workspace-schema'
 import { TeamCutovers } from './cutovers'
 import { TEAM_CUTOVERS_SQL } from './cutovers-schema'
+import { TeamDatabaseDelivery } from './database-delivery'
+import { TeamServiceError, requireValue } from './errors'
+import { TeamExecutionInputs } from './execution-inputs'
+import { TEAM_EXECUTION_INPUTS_SQL } from './execution-inputs-schema'
+import { fileDigest, withStagedFile, writeExclusiveFile } from './files'
+import { TeamGovernance, type GovernanceHost } from './governance'
+import { TEAM_GOVERNANCE_SQL } from './governance-schema'
+import { TeamImports } from './imports'
+import { TEAM_IMPORTS_SQL } from './imports-schema'
 import { TEAM_FEISHU_MEMBERS_SQL } from './integrations/feishu-member-schema'
 import { TeamFeishuMembers, isFeishuMemberOperation } from './integrations/feishu-members'
-import { TEAM_IMPORTS_SQL } from './imports-schema'
-import { TEAM_EXECUTION_INPUTS_SQL } from './execution-inputs-schema'
-import { TeamExecutionInputs } from './execution-inputs'
-import { executionInputSelectionIdSchema } from '../../../src/shared/team-execution-input'
-import { TEAM_JIRA_BUSINESS_HOOKS_SQL } from './jira-business-hooks-schema'
-import { TeamJiraBusinessHooks } from './jira-business-hooks'
 import { TeamJiraOAuthRelay } from './integrations/jira-oauth-relay'
-import { BLOB_EXISTS_SQL, BLOB_USAGE_SQL, MAX_BLOB_BYTES } from './blob-quota'
+import { TeamInvitations } from './invitations'
+import { TEAM_INVITATIONS_SQL, TEAM_INVITATION_ACCEPTANCES_SQL } from './invitations-schema'
+import { TeamJiraBusinessHooks } from './jira-business-hooks'
+import { TEAM_JIRA_BUSINESS_HOOKS_SQL } from './jira-business-hooks-schema'
+import { TeamLessons } from './lessons'
+import { TEAM_LESSONS_SQL } from './lessons-schema'
+import { TEAM_LOCAL_AUTH_SQL } from './local-auth-schema'
+import { TeamRemoteRuntime } from './remote-runtime'
+import { TeamRuleDelivery } from './rule-delivery'
+import { TEAM_RULE_DELIVERY_SQL } from './rule-delivery-schema'
+import { TEAM_SCHEMA_VERSION, TEAM_SCHEMA_SQL, TEAM_DEVICES_SQL, TEAM_INVITATION_SPACES_SQL, TEAM_INVITATION_SPACE_IDENTITY_SQL, TEAM_REMOTE_RUNTIME_SQL } from './store-schema'
+import type { StoreActor, StoreOptions, StorePrincipal, StoreOperation } from './store-types'
+import { TeamTaskExecutions } from './task-executions'
+import { TEAM_TASK_EXECUTIONS_SQL, TEAM_TASK_EXECUTION_BOUNDARY_SQL } from './task-executions-schema'
+import { TeamTaskInputs } from './task-inputs'
+import { TeamTaskMaterials, type TaskMaterialsHost } from './task-materials'
+import { TEAM_TASK_MATERIALS_SQL, TASK_SOURCE_PARTS_SQL } from './task-materials-schema'
+import { TeamTaskProgress } from './task-progress'
+import { TEAM_TASK_PROGRESS_IDENTITIES_SQL, TEAM_TASK_PROGRESS_SQL } from './task-progress-schema'
 
 type Row = Record<string, SQLOutputValue>
 const actorSchema = z.object({ kind: z.enum(['session', 'device']), credentialHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict()
@@ -878,7 +888,7 @@ export class TeamStoreCore {
     return teamTaskDevelopmentContextSchema.parse({ version: 1, snapshot, inputs, codeResource, creations })
   }
 
-  private validateOutputReviewReference(principal: StorePrincipal, projectId: string, taskId: string, output: import('../../../src/shared/crux').CruxTaskOutputReviewOutput): void {
+  private validateOutputReviewReference(principal: StorePrincipal, projectId: string, taskId: string, output: import('@shared/crux').CruxTaskOutputReviewOutput): void {
     if (!output) throw new TeamServiceError('INVALID_INPUT', 'Shared output review is missing')
     this.project(principal, projectId)
     const snapshot = this.crux.read(principal, { projectId }).snapshot

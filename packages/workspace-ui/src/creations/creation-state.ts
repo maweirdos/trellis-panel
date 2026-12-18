@@ -1,5 +1,11 @@
-import type { CreationComment, CreationScenario, CreationSummary, CreationView } from '@shared/creations'
-import { creationBodySchema, creationScenarioSchema } from '@shared/creations'
+import {
+  type CreationComment,
+  type CreationScenario,
+  type CreationSummary,
+  type CreationView,
+  creationBodySchema,
+  creationScenarioSchema,
+} from '@shared/creations'
 import { utf8ByteLength } from '@shared/material-budget'
 
 export type CreationTarget = CreationComment['target']

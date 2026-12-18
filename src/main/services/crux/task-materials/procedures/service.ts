@@ -1,16 +1,16 @@
 import { z } from 'zod'
+import { MaterialJournalStore, materialOwnerKey } from '@main/services/crux/task-materials/lib/journal'
+import { captureMaterialOwner, assertMaterialOwner, requireMaterialWorkspace } from '@main/services/crux/task-materials/lib/owner'
+import type { MaterialHost, MaterialOwner, MaterialTeamSession, MaterialJournalRow } from '@main/services/crux/task-materials/types'
+import { validateTaskMaterialCommand, type TaskMaterialsTransport } from '@main/services/team-platform/task-materials-transport'
+import { DesktopTeamError } from '@main/services/team-platform/types'
 import {
   cruxSourcePartSchema, cruxMaterialScopeSchema, cruxMaterialListSchema, cruxMaterialReadSchema, cruxMaterialHistorySchema,
   cruxMaterialCommandSchema, cruxMaterialRecoverySchema,
   type CruxMaterialScope, type CruxTaskMaterialsApi, type CruxMaterialReply, type CruxMaterialPending
-} from '../../../../../shared/crux-task-materials'
-import type { TeamTaskMaterialCommandReply, TeamTaskMaterialReceipt } from '../../../../../shared/team-task-materials'
-import { IpcErrorCode, ipcFail } from '../../../../../shared/ipc-errors'
-import { DesktopTeamError } from '../../../team-platform/types'
-import { validateTaskMaterialCommand, type TaskMaterialsTransport } from '../../../team-platform/task-materials-transport'
-import { captureMaterialOwner, assertMaterialOwner, requireMaterialWorkspace } from '../lib/owner'
-import { MaterialJournalStore, materialOwnerKey } from '../lib/journal'
-import type { MaterialHost, MaterialOwner, MaterialTeamSession, MaterialJournalRow } from '../types'
+} from '@shared/crux-task-materials'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
+import type { TeamTaskMaterialCommandReply, TeamTaskMaterialReceipt } from '@shared/team-task-materials'
 
 const queues = new Map<string, Promise<void>>()
 const errorCode = (error: unknown): string => error instanceof DesktopTeamError ? error.code

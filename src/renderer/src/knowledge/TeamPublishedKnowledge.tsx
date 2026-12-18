@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import '@/team/team.css'
 import { RefreshCw } from 'lucide-react'
-import type { DesktopTeamConnection, DesktopTeamConnectionContext } from '../../../shared/team-desktop'
-import { api, hasIpc } from '../api'
-import { ConnectionPanel } from '../crux/ConnectionPanel'
-import { useCrux } from '../crux/store'
-import { Button } from '../my/ui'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { ConnectionPanel } from '@/crux/ConnectionPanel'
+import { useCrux } from '@/crux/store'
+import { Button } from '@/my/ui'
+import { Documents } from '@/team/Documents'
+import type { DesktopTeamConnection, DesktopTeamConnectionContext } from '@shared/team-desktop'
 import { errorText, valueOf } from '@workspace/team/model'
-import { Documents } from '../team/Documents'
 import { useTeamOwner } from '@workspace/team/use-team-owner'
-import '../team/team.css'
 
 function TeamPublishedKnowledgeBase({ embedded = false }: { embedded?: boolean }): JSX.Element {
   const workspace = useCrux((state) => state.workspaceContext)

@@ -1,5 +1,11 @@
-import { useEffect, useState, type JSX } from 'react'
 import { Check, Cloud, ExternalLink, Loader2, ShieldAlert, X } from 'lucide-react'
+import { useEffect, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Select } from '@/components/Select'
+import { useCrux } from '@/crux/store'
+import { KnowledgeScopeControl } from '@/knowledge/KnowledgeScopeControl'
+import { Button, EmptyState, Modal, SearchInput, Segmented, Switch, Tabs } from '@/my/ui'
+import { useApp } from '@/store'
 import type {
   KbAvailableTask,
   KbCollection,
@@ -8,12 +14,6 @@ import type {
   KbScope,
   KbVisibility
 } from '@shared/kb-v2'
-import { api } from '../../api'
-import { useApp } from '../../store'
-import { useCrux } from '../../crux/store'
-import { Button, EmptyState, Modal, SearchInput, Segmented, Switch, Tabs } from '../../my/ui'
-import { Select } from '../../components/Select'
-import { KnowledgeScopeControl } from '../KnowledgeScopeControl'
 
 /* ---------------- 1. 新建 / 重命名知识合集 ---------------- */
 

@@ -1,23 +1,23 @@
-import { createHash } from 'node:crypto'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { createHash } from 'node:crypto'
 import * as Effect from 'effect/Effect'
-import type { ResourceTier } from '../../../../shared/resource-tier'
-import { DaemonError } from '../../../platform/errors'
-import { ownedDirectory } from '../../private-conversations/files'
-import { pathKey } from '../../task-conversations/lib/paths'
-import { DriverDescriptorCache, bundledFallbackDescriptor } from '../providers/core/descriptor-cache'
-import { driverActionEvidence } from '../providers/core/catalog'
-import { hasCodexInstallation } from '../providers/codex/config'
-import { configuredCodexCatalog } from '../providers/codex/configured-catalog'
-import { resolveClaudeSdkExecutablePath } from '../providers/claude/config'
-import type { CodexWorktreeWriter } from '../providers/codex/process-owner'
+import { DaemonError } from '@main/platform/errors'
+import { resolveClaudeSdkExecutablePath } from '@main/services/conversation/providers/claude/config'
+import { hasCodexInstallation } from '@main/services/conversation/providers/codex/config'
+import { configuredCodexCatalog } from '@main/services/conversation/providers/codex/configured-catalog'
+import type { CodexWorktreeWriter } from '@main/services/conversation/providers/codex/process-owner'
+import { driverActionEvidence } from '@main/services/conversation/providers/core/catalog'
+import { DriverDescriptorCache, bundledFallbackDescriptor } from '@main/services/conversation/providers/core/descriptor-cache'
 import type {
   ConversationDriverDescriptor,
   ConversationDriverModel,
   ConversationDriverRegistration,
   ConversationDriverRegistry,
   ConversationDriverSession,
-} from '../providers/registry'
+} from '@main/services/conversation/providers/registry'
+import { ownedDirectory } from '@main/services/private-conversations/files'
+import { pathKey } from '@main/services/task-conversations/lib/paths'
+import type { ResourceTier } from '@shared/resource-tier'
 import { awaitDeadline, runBounded } from './EffectWorker'
 
 export interface DriverIdentity {

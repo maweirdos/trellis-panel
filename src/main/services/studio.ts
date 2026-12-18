@@ -1,7 +1,5 @@
-import { isDir, readFileEntry } from './project-files'
-import { hasPlatformMarker, STUDIO_PLATFORMS as PLATFORMS } from './trellis-platforms'
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync, mkdirSync } from 'fs'
-import { join, resolve, sep, extname, basename, dirname, relative } from 'path'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync, mkdirSync } from 'node:fs'
+import { join, resolve, sep, extname, basename, dirname, relative } from 'node:path'
 import yaml from 'js-yaml'
 import type {
   ExtEntry,
@@ -15,7 +13,9 @@ import type {
   StudioScan,
   WorkflowInfo,
   WorkflowStructure
-} from '../../shared/types'
+} from '@shared/types'
+import { isDir, readFileEntry } from './project-files'
+import { hasPlatformMarker, STUDIO_PLATFORMS as PLATFORMS } from './trellis-platforms'
 
 /**
  * Studio（定制中心）服务 —— 读取/写回 .trellis 与各 AI 平台目录中的
@@ -23,9 +23,6 @@ import type {
  */
 
 export { PLATFORMS }
-
-/** 共享技能层（agentskills.io 标准）：所有平台都读 */
-const SHARED_SKILLS_DIRS = ['.agents/skills']
 
 /* ---------------- 基础工具 ---------------- */
 

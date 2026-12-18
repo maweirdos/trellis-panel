@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import type { IntegrationConnection } from '../../../shared/integrations'
-import type { JiraConfig } from '../../../shared/types'
-import { getSettings } from '../store'
-import { jiraInstanceIdFor } from '../jira-instance'
+import { jiraInstanceIdFor } from '@main/services/jira-instance'
+import { getSettings } from '@main/services/store'
+import type { IntegrationConnection } from '@shared/integrations'
+import type { JiraConfig } from '@shared/types'
 import { legacySecret } from './credentials'
 import type { ResolvedConnection } from './types'
 

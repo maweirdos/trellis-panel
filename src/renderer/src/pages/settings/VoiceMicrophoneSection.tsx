@@ -1,5 +1,13 @@
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { ArrowDown, ArrowUp, Mic, Pause, Play, RefreshCw, RotateCcw, Square, X } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { Select } from '@/components/Select'
+import {
+  listAudioInputs,
+  requestMicrophone,
+  type BrowserMicrophone,
+} from '@/conversation-workbench/speech/browserMicrophones'
+import workletUrl from '@/conversation-workbench/speech/pcmWorklet.ts?worker&url'
+import { Button } from '@/my/ui'
 import type { SpeechSettings, SpeechShortcutMode } from '@shared/speech'
 import {
   forgetMicrophone,
@@ -9,15 +17,7 @@ import {
   preferredMicrophoneId,
   rememberMicrophones,
 } from '@shared/speech-utils'
-import { Button } from '../../my/ui'
-import { Select } from '../../components/Select'
 import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
-import {
-  listAudioInputs,
-  requestMicrophone,
-  type BrowserMicrophone,
-} from '../../conversation-workbench/speech/browserMicrophones'
-import workletUrl from '../../conversation-workbench/speech/pcmWorklet.ts?worker&url'
 
 const LOOPBACK_SECONDS = 10
 const WAVE_WEIGHTS = [0.45, 0.72, 0.95, 0.85, 0.62, 1, 0.78, 0.55, 0.88, 0.68, 0.5, 0.38]

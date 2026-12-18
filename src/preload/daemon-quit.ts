@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { DaemonQuitApi } from '../shared/daemon-quit'
-import { ipcEvent, ipcInvoke } from '../shared/contracts/window-channels'
+import { ipcEvent, ipcInvoke } from '@shared/contracts/window-channels'
+import type { DaemonQuitApi } from '@shared/daemon-quit'
 import { subscribe } from './subscribe'
 
 const quitBridge: DaemonQuitApi = {

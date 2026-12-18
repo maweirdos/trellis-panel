@@ -1,6 +1,6 @@
 /** Transport-neutral team contracts. Server identities and ACLs are never client grants. */
-import { documentMaterialKinds } from './contracts/document-material'
 import { z } from 'zod'
+import { documentMaterialKinds } from './contracts/document-material'
 
 export const TEAM_CONTRACT_VERSION = 1 as const
 export const TEAM_MAX_DOCUMENT_BYTES = 1024 * 1024

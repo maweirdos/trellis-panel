@@ -1,12 +1,12 @@
-import { isConversationRuntimeEvent } from './runtime-events'
-import { isProjectEventSource } from '../../../shared/contracts/project-events'
-import type { AcpSessionStatus, TimelineEvent } from '../../../shared/types'
-import { readAcpImages, readAcpStoredImages, type AcpImageAttachment, type AcpStoredImage } from '../../../shared/acp-images'
-import { readPiWebPreviewArtifact, type PiWebPreviewArtifact } from '../../../shared/pi-web-preview'
-import { relativePathUnderRoot, sameRelativeDocumentPath } from '@workspace/reader/reader-paths'
-import { knowledgeOperationIdentity, nativeKnowledgeOperationId, readKnowledgeOperation, type ConversationKnowledgeOperation } from './knowledge-operations'
-import { orderTimelineEvents } from './event-order'
+import { readAcpImages, readAcpStoredImages, type AcpImageAttachment, type AcpStoredImage } from '@shared/acp-images'
 import { readConversationTextBlock, replayConversationTextEvents } from '@shared/acp-text-blocks'
+import { isProjectEventSource } from '@shared/contracts/project-events'
+import { readPiWebPreviewArtifact, type PiWebPreviewArtifact } from '@shared/pi-web-preview'
+import type { AcpSessionStatus, TimelineEvent } from '@shared/types'
+import { relativePathUnderRoot, sameRelativeDocumentPath } from '@workspace/reader/reader-paths'
+import { orderTimelineEvents } from './event-order'
+import { knowledgeOperationIdentity, nativeKnowledgeOperationId, readKnowledgeOperation, type ConversationKnowledgeOperation } from './knowledge-operations'
+import { isConversationRuntimeEvent } from './runtime-events'
 
 export interface ToolItemState {
   toolCallId: string

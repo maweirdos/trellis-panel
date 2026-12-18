@@ -1,13 +1,12 @@
-import { app } from 'electron'
-import { daemonManager } from '../services/daemon-client/manager'
-import { DaemonError, daemonFailure } from '../platform/errors'
-import { daemonPreferencesSchema } from '../../shared/daemon/core'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { configureDaemonLifecycleDialog, showDaemonLifecycleConfirmation, runDaemonLifecycleWithDialog } from '../services/daemon-lifecycle-dialog'
-import { configureLifecycleConfirmation } from '../services/daemon-client/manager'
-import { desktopUiPreferences } from '../services/bootstrap'
-import { installWindowNavigation } from '../services/window-navigation'
+import { app } from 'electron'
+import { DaemonError, daemonFailure } from '@main/platform/errors'
+import { desktopUiPreferences } from '@main/services/bootstrap'
+import { daemonManager, configureLifecycleConfirmation } from '@main/services/daemon-client/manager'
+import { configureDaemonLifecycleDialog, showDaemonLifecycleConfirmation, runDaemonLifecycleWithDialog } from '@main/services/daemon-lifecycle-dialog'
+import { installWindowNavigation } from '@main/services/window-navigation'
+import { daemonPreferencesSchema } from '@shared/daemon/core'
 
 export async function runDaemonControl(): Promise<void> {
   await app.whenReady()

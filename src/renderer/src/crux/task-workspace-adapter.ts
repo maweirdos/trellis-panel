@@ -1,7 +1,7 @@
+import type { MyDataset, StateGroup } from '@/my/types'
 import type { CruxSnapshot, CruxStatusCategory, CruxTask } from '@shared/crux'
-import type { MyDataset, StateGroup } from '../my/types'
-import { getCruxTaskStageMetadata } from '@shared/crux-domain/workflow'
 import { canRestoreLightweightTask } from '@shared/crux-domain/lightweight'
+import { getCruxTaskStageMetadata } from '@shared/crux-domain/workflow'
 import { statusDisplayName } from './store'
 
 export const CRUX_STATE_GROUPS: Record<CruxStatusCategory, StateGroup> = {

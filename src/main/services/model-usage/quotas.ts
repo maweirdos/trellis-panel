@@ -4,6 +4,13 @@ import { createRequire } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
 import type { SpawnedProcess, SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import { writeAtomic } from '@main/platform/files'
+import { decryptKeyOf } from '@main/services/ai'
+import { resolveClaudeSdkExecutablePath } from '@main/services/conversation/providers/claude/config'
+import { resolveCodexCommand } from '@main/services/conversation/providers/codex/config'
+import { readConversationUsageLimits } from '@main/services/conversation/providers/usage-limits'
+import { proxiedFetch } from '@main/services/proxy'
+import { getSettings } from '@main/services/store'
 import type {
   CustomUsageSourceInput,
   ProviderQuotaSnapshot,
@@ -11,15 +18,8 @@ import type {
   UsageLifetimeSummary,
   UsageQuotaWindow,
   UsageResetCreditSummary,
-} from '../../../shared/model-usage'
-import type { ModelProvider } from '../../../shared/types'
-import { writeAtomic } from '../../platform/files'
-import { resolveClaudeSdkExecutablePath } from '../conversation/providers/claude/config'
-import { resolveCodexCommand } from '../conversation/providers/codex/config'
-import { readConversationUsageLimits } from '../conversation/providers/usage-limits'
-import { decryptKeyOf } from '../ai'
-import { proxiedFetch } from '../proxy'
-import { getSettings } from '../store'
+} from '@shared/model-usage'
+import type { ModelProvider } from '@shared/types'
 import { decryptUsageSecret, modelUsageDirectory, type StoredCustomUsageSource, type StoredModelUsageConfig } from './config'
 
 const CODEX_TTL_MS = 2 * 60_000

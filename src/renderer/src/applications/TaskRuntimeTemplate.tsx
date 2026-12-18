@@ -1,10 +1,10 @@
-import { useRef, useState, type JSX } from 'react'
 import { Check, ChevronRight, Download, FileUp, Share2 } from 'lucide-react'
-import type { TaskRuntimeGroupPlan, TaskRuntimeTemplatePreview } from '@shared/task-runtime-group'
+import { useRef, useState, type JSX } from 'react'
+import { Select } from '@/components/Select'
+import { Button, ContentClamp, CopyMorphIcon, DisclosureGrid, LazyStage, SummaryDisclosure, Tooltip } from '@/my/ui'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import type { DeliveryRules } from '@shared/task-release'
-import { Select } from '../components/Select'
-import { Button, ContentClamp, CopyMorphIcon, DisclosureGrid, LazyStage, SummaryDisclosure, Tooltip } from '../my/ui'
-import { useCopyFeedback } from '../utils/use-copy-feedback'
+import type { TaskRuntimeGroupPlan, TaskRuntimeTemplatePreview } from '@shared/task-runtime-group'
 import type { useTaskRuntimeGroup } from './useTaskRuntimeGroup'
 
 type Preview = { revision: string; template: TaskRuntimeTemplatePreview; exported: boolean }

@@ -1,5 +1,5 @@
-import { classifyJiraOAuthRedirectUri } from '../../../../shared/integrations'
-import { IntegrationError, type ResolvedConnection } from '../types'
+import { IntegrationError, type ResolvedConnection } from '@main/services/integrations/types'
+import { classifyJiraOAuthRedirectUri } from '@shared/integrations'
 
 export function jiraOAuthMetadata(connection: ResolvedConnection): { baseUrl: string; clientId: string; redirectUri: string; clientSecret: string } {
   const { baseUrl, clientId, redirectUri, authMethod } = connection.public.config

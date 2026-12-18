@@ -1,7 +1,7 @@
-import { projectRuntimePath } from '../../platform/storage-paths'
-import { join, resolve } from 'node:path'
 import { readFileSync } from 'node:fs'
-import { taskSourceAdapter } from './source-adapter'
+import { join, resolve } from 'node:path'
+import { projectRuntimePath } from '@main/platform/storage-paths'
+import { runTaskCreateCli, runTaskArchiveCli } from './cli-runner'
 import { LocalControlStore } from './control-store'
 import {
   dirExists,
@@ -15,8 +15,8 @@ import {
   slugFor,
   todayPrefix
 } from './operations'
-import { runTaskCreateCli, runTaskArchiveCli } from './cli-runner'
 import { atomicWriteText, readFileHash, renderSourcePrd } from './prd'
+import { taskSourceAdapter } from './source-adapter'
 import {
   CREATED_STAGES,
   META_OPERATION_ID,
@@ -62,7 +62,7 @@ export type {
   LocalTaskStage
 } from './types'
 export { LocalControlStore, localRuntimeDirOf, controlDbExists } from './control-store'
-export { jiraInstanceIdFor } from '../jira-instance'
+export { jiraInstanceIdFor } from '@main/services/jira-instance'
 export { externalSourceLinkKey } from './source-adapter'
 export {
   slugFor,

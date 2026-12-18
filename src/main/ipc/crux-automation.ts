@@ -1,14 +1,14 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
-import { ipcInvoke } from '../../shared/ipc-channels'
+import { cruxAutomationRuntime } from '@main/services/crux/automation-runtime'
+import { captureAppWindowDocument } from '@main/services/window-navigation'
 import {
   cruxAutomationListEnginesInputSchema,
   cruxAutomationMarkSeenInputSchema,
   cruxAutomationRunNowInputSchema,
   cruxAutomationStopRunInputSchema,
   type CruxAutomationResult,
-} from '../../shared/crux-automation-runtime'
-import { cruxAutomationRuntime } from '../services/crux/automation-runtime'
-import { captureAppWindowDocument } from '../services/window-navigation'
+} from '@shared/crux-automation-runtime'
+import { ipcInvoke } from '@shared/ipc-channels'
 import type { WindowDeps } from './deps'
 import { handle } from './registry'
 

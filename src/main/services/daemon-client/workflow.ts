@@ -1,4 +1,4 @@
-import type { WorkflowApplicationService } from '../workflow-application'
+import type { WorkflowApplicationService } from '@main/services/workflow-application'
 import { runtimeCall } from './runtime'
 type Access = Pick<WorkflowApplicationService, 'preview' | 'start' | 'snapshot' | 'events' | 'stop' | 'previewRevision' | 'acceptRevision' | 'cancelRevision' | 'revisionStatus' | 'inspectWorkspaceRecovery' | 'readArtifact' | 'readRecoveryArtifact' | 'resolveMaterialOwner'>
 /** Explicit facade, not reflection over a renderer-supplied method. Reader registration stays GUI-owned. */
@@ -21,4 +21,4 @@ export async function getWorkflowApplication(root: string): Promise<Access> {
 }
 export const workflowDesktopTemplates = (root: string): Promise<Array<{ id: string; name: string; description: string }>> => runtimeCall(root, 'runtime.workflow.templates', {})
 export const isManagedWorkflowOrigin = (root: string, sessionId: string, generation?: string, associationOnly = false): Promise<boolean> => runtimeCall(root, 'runtime.workflow.isManagedOrigin', { sessionId, generation, associationOnly })
-export { isWorkflowAdmissionClosed } from '../workflow-admission-flag'
+export { isWorkflowAdmissionClosed } from '@main/services/workflow-admission-flag'

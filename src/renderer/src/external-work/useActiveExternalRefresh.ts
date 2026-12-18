@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useRef } from 'react'
+import { api, hasIpc } from '@/api'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { statusOf, useCrux } from '@/crux/store'
+import { useApp } from '@/store'
 import type { CruxTask } from '@shared/crux'
 import { hasExternalWorkApi, type ExternalWorkScope } from '@shared/external-work'
-import { api, hasIpc } from '../api'
-import { useApp } from '../store'
-import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
-import { statusOf, useCrux } from '../crux/store'
 import {
   detectExternalBounce,
   resolveEffectiveAutoReopen,
   resolveTargetCruxStatusId
 } from './jira-space-routing'
 import { externalLiveKey, useExternalWorkLiveCache, type ExternalBounceAlert } from './live-cache'
-import { useExternalWorkSources } from './useExternalWorkSources'
 import type { ExternalWorkSourceDescriptor } from './types'
+import { useExternalWorkSources } from './useExternalWorkSources'
 
 const SWEEP_INTERVAL_MS = 3 * 60_000
 const MIN_FOCUS_GAP_MS = 60_000

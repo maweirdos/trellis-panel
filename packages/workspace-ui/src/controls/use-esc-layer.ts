@@ -1,6 +1,5 @@
-import { useLayoutEffect, useRef } from 'react'
-import type { RefObject } from 'react'
-import { activateEscLayer, type EscLayerKind } from '../esc-layer'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
+import { activateEscLayer, type EscLayerKind } from '@workspace/esc-layer'
 import { useInteractionActive, useInteractionGuard } from './interaction-scope'
 
 /**

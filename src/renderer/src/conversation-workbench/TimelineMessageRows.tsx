@@ -1,21 +1,36 @@
-import type { ReactNode } from 'react'
-import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ArrowUp, ArrowUpRight, Check, CheckSquare, Clock, Copy, FolderGit2, GitBranch, GitFork, LoaderCircle, Network, Paperclip, Pencil, Reply, RotateCcw, RotateCw, Ticket, TriangleAlert } from 'lucide-react'
-import { PROPOSED_PLAN_LIMIT } from '../../../shared/conversation/proposed-plan'
-import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
-import { collectAssistantCitations } from '../../../shared/conversation/assistantCitationText'
-import { userMessageText } from './threadProjectionModel'
-import { parseLeadingSlashCommand } from '../../../shared/conversation/slashCommands'
-import { Checkbox, CopyMorphIcon, ShimmerText } from '../my/ui'
-import { AgentActivityMark } from '../acp/AgentActivityMark'
-import { useCopyFeedback } from '../utils/use-copy-feedback'
+import {
+  ArrowUp,
+  ArrowUpRight,
+  CheckSquare,
+  Clock,
+  FolderGit2,
+  GitBranch,
+  GitFork,
+  LoaderCircle,
+  Network,
+  Paperclip,
+  Pencil,
+  Reply,
+  RotateCcw,
+  RotateCw,
+  Ticket,
+} from 'lucide-react'
+import { type ReactNode, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { AgentActivityMark } from '@/acp/AgentActivityMark'
+import { Checkbox, CopyMorphIcon, ShimmerText } from '@/my/ui'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
+import { collectAssistantCitations } from '@shared/conversation/assistantCitationText'
+import type { AssistantCitation } from '@shared/conversation/assistantCitations'
+import { PROPOSED_PLAN_LIMIT } from '@shared/conversation/proposed-plan'
+import { parseLeadingSlashCommand } from '@shared/conversation/slashCommands'
 import { AssistantCitationChip, type OpenAssistantCitation } from './AssistantCitationChip'
 import { captureAssistantCitation } from './AssistantCitationSource'
 import { ChatMarkdown } from './ChatMarkdown'
 import { SlashCommandChip } from './SlashCommandChip'
+import { formatCompactDuration, formatDayAwareTimestamp, formatDuration } from './chatTimestamp'
+import { userMessageText } from './threadProjectionModel'
 import { CONVERSATION_TEXT_LIMIT } from './useComposerDraft'
 import type { ConversationMessage, ConversationTimelineRow } from './useConversationThread'
-import { formatCompactDuration, formatDayAwareTimestamp, formatDuration } from './chatTimestamp'
 
 export { formatCompactDuration, formatDuration }
 

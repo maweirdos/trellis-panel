@@ -1,10 +1,10 @@
+import { api, hasIpc } from '@/api'
 import {
   hasExternalWorkApi,
   type ExternalWorkItem,
   type ExternalWorkItemDetail,
   type ExternalWorkScope
 } from '@shared/external-work'
-import { api, hasIpc } from '../api'
 import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
 
 export interface CachedExternalAttachment {

@@ -1,5 +1,5 @@
-import { EXTERNAL_WORK_IPC as channels, type ExternalWorkApi } from '../../shared/external-work'
-import { ipcFail } from '../../shared/ipc-errors'
+import { EXTERNAL_WORK_IPC as channels, type ExternalWorkApi } from '@shared/external-work'
+import { ipcFail } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 export type ExternalWorkIpcClientFactory = (context: { senderId: number; signal: AbortSignal }) => ExternalWorkApi

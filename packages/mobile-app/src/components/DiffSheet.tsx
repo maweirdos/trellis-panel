@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
 import { ChevronDown, ChevronRight, FileCode2, RefreshCw, WrapText } from 'lucide-react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
+import { parseUnifiedDiff, type ParsedDiffFile } from '@mobile/lib/diffParser'
+import { middleTruncate } from '@mobile/lib/format'
+import { haptics } from '@mobile/native/bridge'
+import { mobileApi, type SavedHost } from '@mobile/transport/client'
 import type { MobileThreadDiffResponse } from '@shared/mobile-gateway'
 import { Button, EmptyState } from '@workspace/controls/ui'
 import { BottomSheet } from './BottomSheet'
-import { mobileApi, type SavedHost } from '../transport/client'
-import { parseUnifiedDiff, type ParsedDiffFile } from '../lib/diffParser'
-import { middleTruncate } from '../lib/format'
-import { haptics } from '../native/bridge'
 
 interface DiffSheetProps {
   readonly open: boolean

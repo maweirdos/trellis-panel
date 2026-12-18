@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { CREATION_MAX_COMMENTS, CREATION_MAX_REVISIONS, creationCommandSchema, creationRecordSchema, creationRevisionMetadataSchema, creationSummarySchema, creationViewSchema } from './creations'
 import { whiteboardDocumentSchema } from './creation-whiteboard'
+import { CREATION_MAX_COMMENTS, CREATION_MAX_REVISIONS, creationCommandSchema, creationRecordSchema, creationRevisionMetadataSchema, creationSummarySchema, creationViewSchema } from './creations'
 
 export const whiteboardV2CapabilitiesSchema = z.object({
   version: z.literal(2), kind: z.literal('whiteboard'), scope: z.literal('local'), read: z.boolean(),

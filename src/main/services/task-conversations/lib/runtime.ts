@@ -1,14 +1,13 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { ExternalConversation, TaskConversationSource } from '../../../../shared/task-conversations'
-import type { KnownTaskDir } from '../../task-identity'
-import { boundedEntries, ownedPath, pathKey, readBounded, safeId } from './paths'
-import { resolveTask, sameTask } from './identity'
-import type { ConversationStore } from './store'
-import type { NativeIdentity, NativeRuntimeAlias } from '../types'
-import { nativeTaskDir } from './identity'
+import type { NativeIdentity, NativeRuntimeAlias } from '@main/services/task-conversations/types'
+import type { KnownTaskDir } from '@main/services/task-identity'
+import type { ExternalConversation, TaskConversationSource } from '@shared/task-conversations'
 import { isCodexSubagent } from './codex'
+import { resolveTask, sameTask, nativeTaskDir } from './identity'
+import { boundedEntries, ownedPath, pathKey, readBounded, safeId } from './paths'
+import type { ConversationStore } from './store'
 
 const runtimeSchema = z.object({
   current_task: z.string().min(1).max(1024), platform: z.string().max(128).optional(),

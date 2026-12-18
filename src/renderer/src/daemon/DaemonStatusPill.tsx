@@ -1,14 +1,14 @@
+import './daemon-status-pill.css'
+import { clsx } from 'clsx'
+import { Check, ChevronRight, Loader2, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, ChevronRight, Loader2, RefreshCw, X } from 'lucide-react'
-import { clsx } from 'clsx'
-import { api, hasIpc } from '../api'
-import { useApp } from '../store'
-import { Button, DisclosureGrid, Switch } from '../my/ui'
-import { MOTION_POP_EXIT_MS, usePresence } from '../my/motion'
-import { useEscLayer } from '../utils/use-esc-layer'
+import { api, hasIpc } from '@/api'
+import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
+import { Button, DisclosureGrid, Switch } from '@/my/ui'
+import { useApp } from '@/store'
+import { useEscLayer } from '@/utils/use-esc-layer'
 import { ensureDaemonHealthSubscribed, useDaemonHealth } from './useDaemonHealth'
-import './daemon-status-pill.css'
 
 const POPOVER_WIDTH = 348
 const VIEWPORT_GUTTER = 8

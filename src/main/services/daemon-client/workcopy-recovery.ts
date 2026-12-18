@@ -1,10 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto'
-import type { WorkcopyRecoveryInput, WorkcopyRecoveryResult } from '../../../shared/bootstrap'
-import type { DaemonResult } from '../../../shared/daemon'
-import { BoundedMap } from '../../../shared/collections/bounded-map'
-import { daemonFailure } from '../../platform/errors'
-import { readLease, verifiedLease } from '../../daemon/lease'
-import { processIdentity, sameOwner } from '../../platform/windows-native'
+import { randomUUID } from 'node:crypto'
+import { readLease, verifiedLease } from '@main/daemon/lease'
+import { daemonFailure } from '@main/platform/errors'
+import { processIdentity, sameOwner } from '@main/platform/windows-native'
+import type { WorkcopyRecoveryInput, WorkcopyRecoveryResult } from '@shared/bootstrap'
+import { BoundedMap } from '@shared/collections/bounded-map'
+import type { DaemonResult } from '@shared/daemon'
 import { DaemonClient } from './client'
 import { daemonClientContext } from './manager'
 
@@ -12,7 +12,6 @@ const attempts = new BoundedMap<string, { commandId: string; promise: Promise<Da
   maxEntries: 128,
   ttlMs: 30 * 60_000
 })
-const leaseDigest = (token: string): string => createHash('sha256').update(token).digest('hex')
 
 function payload(input: WorkcopyRecoveryInput, commandId: string): { leaseId: string; owner: WorkcopyRecoveryInput['owner']; acceptedEvidence: WorkcopyRecoveryInput['acceptedEvidence']; commandId: string } {
   return { leaseId: input.leaseId, owner: input.owner, acceptedEvidence: input.acceptedEvidence, commandId }

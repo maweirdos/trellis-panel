@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { closeSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
-import { REQUIREMENT_BODY_BYTES } from '../../../shared/conversation-requirements'
+import { REQUIREMENT_BODY_BYTES } from '@shared/conversation-requirements'
 import { checkedDirectory, directoryIdentity, hash, ownedDirectory, pathKey, readRegular, saveSelectedFile } from './files'
 
 export class RequirementError extends Error {

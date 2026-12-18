@@ -1,7 +1,7 @@
-import type { GitLabConfig, JiraConfig } from '../../../shared/types'
-import { gitlabInspectWatchTarget } from '../../services/gitlab'
-import { jiraGetIssueStatus } from '../../services/jira'
-import { getSettings } from '../../services/store'
+import { gitlabInspectWatchTarget } from '@main/services/gitlab'
+import { jiraGetIssueStatus } from '@main/services/jira'
+import { getSettings } from '@main/services/store'
+import type { GitLabConfig, JiraConfig } from '@shared/types'
 import type { ScheduleProbeFn } from './two-stage-scheduler'
 
 export interface BotWatchProbeDeps {

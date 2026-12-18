@@ -1,9 +1,9 @@
 /** Clean-room serialized SQLite worker; no model/native or network action occurs here. */
 import { parentPort } from 'node:worker_threads'
 import { z } from 'zod'
+import { redactText } from '@main/services/observability/store-core'
 import { WorkflowControlCore } from './core'
 import { MAX_CONTROL_REQUEST_BYTES, WorkflowControlError, type WorkflowControlOperation, type WorkflowControlRequest, type WorkflowControlResponse } from './types'
-import { redactText } from '../observability/store-core'
 
 const port = parentPort
 if (!port) throw new Error('Workflow control requires an owned worker thread')

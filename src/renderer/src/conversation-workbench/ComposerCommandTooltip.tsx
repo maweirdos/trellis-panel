@@ -1,6 +1,6 @@
 import { type RefObject, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { MOTION_TOOLTIP_EXIT_MS, prefersReducedMotion, usePresence } from '../my/motion'
+import { MOTION_TOOLTIP_EXIT_MS, prefersReducedMotion, usePresence } from '@/my/motion'
 import type { ComposerMenuItem, ComposerTrigger } from './useComposerMenuItems'
 
 type TooltipSide = 'right' | 'left' | 'top' | 'bottom'

@@ -1,6 +1,6 @@
 import { accessSync, closeSync, constants, openSync, readSync, realpathSync } from 'node:fs'
 import { delimiter, dirname, isAbsolute, join } from 'node:path'
-import { readBounded } from '../../platform/files'
+import { readBounded } from '@main/platform/files'
 import { findExecutable, regularFile } from './builtin-executables'
 import { OPENCODE_V2_PACKAGE } from './native-releases'
 

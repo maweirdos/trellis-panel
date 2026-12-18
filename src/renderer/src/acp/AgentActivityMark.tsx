@@ -1,7 +1,7 @@
-import type { JSX } from 'react'
 import { clsx } from 'clsx'
-import { BrandMotion } from '../my/BrandMotion'
-import { useInteractionActive } from '../utils/interaction-scope'
+import type { JSX } from 'react'
+import { BrandMotion } from '@/my/BrandMotion'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import type { CurrentTurnActivity } from './current-turn-activity'
 
 /** Visual projection only; the current-turn projector owns the actual phase. */

@@ -1,7 +1,7 @@
-import { profileRoot } from '../platform/storage-paths'
 import { app } from 'electron'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { CruxCodeResourceService } from '../services/crux/code-resources'
+import { profileRoot } from '@main/platform/storage-paths'
+import { CruxCodeResourceService } from '@main/services/crux/code-resources'
+import { ipcInvoke } from '@shared/ipc-channels'
 import { handle } from './registry'
 
 export function registerCruxCodeResourcesIpc(): CruxCodeResourceService {

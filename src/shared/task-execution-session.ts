@@ -1,18 +1,22 @@
 import { z } from 'zod'
-import { worktreeReclamationSchema, type WorktreeResourceRequest, type WorktreeResourceView } from './task-worktree-resources'
 import { formatBotErrorForUser } from './bot-error-copy'
 import { conversationModelOptionsSchema } from './conversation/command-runtime'
 import { modelSelectionIdSchema } from './model-selection'
-import type { TaskAdoptionPreview, TaskAdoptionPreviewRequest, TaskAdoptionRequest } from './task-adoption'
-import type { TaskEditorRequest, TaskEditorResponse } from './task-editor'
+import {
+  type TaskAdoptionPreview,
+  type TaskAdoptionPreviewRequest,
+  type TaskAdoptionRequest,
+  taskAdoptionRecordSchema,
+} from './task-adoption'
 import { taskTurnChangesSchema, type TaskChanges, type TaskChangesRequest } from './task-changes'
-import { taskVerificationRecordSchema, type TaskVerificationRequest, type TaskVerificationSnapshot } from './task-verification'
-import { fixVersionDetailsSchema, inspectedBranches, launchMemberSchema } from './task-launch-branches'
-import { taskAdoptionRecordSchema } from './task-adoption'
-import { deliveryRulesSchema, taskReleaseRecordSchema, type TaskReleaseRequest, type TaskReleaseResult } from './task-release'
 import {
   codeDeliveryStateSchema, type CodeDeliveryPreview, type CodeDeliveryPreviewRequest, type CodeDeliveryRequest,
 } from './task-code-delivery'
+import type { TaskEditorRequest, TaskEditorResponse } from './task-editor'
+import { fixVersionDetailsSchema, inspectedBranches, launchMemberSchema } from './task-launch-branches'
+import { deliveryRulesSchema, taskReleaseRecordSchema, type TaskReleaseRequest, type TaskReleaseResult } from './task-release'
+import { taskVerificationRecordSchema, type TaskVerificationRequest, type TaskVerificationSnapshot } from './task-verification'
+import { worktreeReclamationSchema, type WorktreeResourceRequest, type WorktreeResourceView } from './task-worktree-resources'
 
 /**
  * 任务执行器定义：必须指向已定义的岗位 Agent 或协作小队 Crew（严禁使用无归属的幽灵执行器）。

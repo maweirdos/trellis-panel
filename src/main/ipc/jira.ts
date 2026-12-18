@@ -1,8 +1,8 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import type { JiraConfig } from '../../shared/types'
-import { jiraTest, jiraSearch, jiraSearchPaged, jiraTransitions, jiraTransition, jiraComment } from '../services/jira'
-import { emitProjectTimeline } from '../services/daemon-client/acp-notifications'
-import { getProjectRoot } from '../state'
+import { emitProjectTimeline } from '@main/services/daemon-client/acp-notifications'
+import { jiraTest, jiraSearch, jiraSearchPaged, jiraTransitions, jiraTransition, jiraComment } from '@main/services/jira'
+import { getProjectRoot } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import type { JiraConfig } from '@shared/types'
 import { handle } from './registry'
 
 export function registerJiraIpc(): void {

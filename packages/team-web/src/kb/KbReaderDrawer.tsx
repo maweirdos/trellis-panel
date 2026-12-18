@@ -1,6 +1,3 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
 import { clsx } from 'clsx'
 import {
   Check,
@@ -14,6 +11,9 @@ import {
   Trash2,
   X
 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 import {
   kbScopeLabel,
   kbVisibilityLabel,
@@ -21,6 +21,25 @@ import {
   type KbDocument,
   type KbDocumentDetail
 } from '@shared/kb-v2'
+import {
+  kbGetDocument,
+  kbListDocumentChunks,
+  kbReindexDocument,
+  kbUpdateDocument,
+  type KbRequestContext
+} from '@team-web/api'
+import { request, verifyDocument } from '@team-web/client'
+import {
+  teamFeedbackSchema,
+  teamMaterialVersionSchema,
+  teamPublishedDocumentSchema,
+  type TeamMaterialVersion,
+  type TeamProject,
+  type TeamPublishedDocument,
+  type TeamSession
+} from '@team-web/contracts'
+import { usePage, useQuery, useWrite } from '@team-web/hooks'
+import { kindName, time, visibilityName } from '@team-web/ui'
 import {
   Button,
   Dropdown,
@@ -34,25 +53,6 @@ import {
 } from '@workspace/controls/ui'
 import { useCopyFeedback } from '@workspace/controls/use-copy-feedback'
 import { useEscLayer } from '@workspace/controls/use-esc-layer'
-import {
-  teamFeedbackSchema,
-  teamMaterialVersionSchema,
-  teamPublishedDocumentSchema,
-  type TeamMaterialVersion,
-  type TeamProject,
-  type TeamPublishedDocument,
-  type TeamSession
-} from '../contracts'
-import { request, verifyDocument } from '../client'
-import { usePage, useQuery, useWrite } from '../hooks'
-import { kindName, time, visibilityName } from '../ui'
-import {
-  kbGetDocument,
-  kbListDocumentChunks,
-  kbReindexDocument,
-  kbUpdateDocument,
-  type KbRequestContext
-} from '../api'
 import {
   formatBytes,
   formatCompactTime,

@@ -1,15 +1,15 @@
-import { existsSync } from 'node:fs'
 import { createHash } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { workcopyOwnerSchema, type WorkcopyLease, type WorkcopyOwner } from '../../../shared/workcopy-use'
-import { DaemonError } from '../../platform/errors'
-import { readBounded, writeAtomic } from '../../platform/files'
-import { kernelLifetime, kernelLifetimeSchema, kernelReplaced } from './kernel-lifetime'
+import { DaemonError } from '@main/platform/errors'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { workcopyOwnerSchema, type WorkcopyLease, type WorkcopyOwner } from '@shared/workcopy-use'
 import { hasAcpJobOwner, recoverAcpJobOwner } from './acp-jobs'
-import type { WorkcopyUseRegistry } from './registry'
 import { resolveWorkcopy } from './identity'
+import { kernelLifetime, kernelLifetimeSchema, kernelReplaced } from './kernel-lifetime'
 import { readWorkcopyOwnerJournal, workcopyOwnerJournalPath, writeWorkcopyOwnerJournal } from './owner-journal'
+import type { WorkcopyUseRegistry } from './registry'
 
 const legacySchema = z.object({ version: z.literal(1), token: z.string().uuid(), owner: workcopyOwnerSchema,
   identityId: z.string().length(64), kernel: kernelLifetimeSchema, cleanedKernel: kernelLifetimeSchema.optional() }).strict()

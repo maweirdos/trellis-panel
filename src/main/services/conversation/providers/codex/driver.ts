@@ -6,30 +6,38 @@ import * as Deferred from 'effect/Deferred'
 import * as Effect from 'effect/Effect'
 import * as Exit from 'effect/Exit'
 import { systemError, type PlatformError } from 'effect/PlatformError'
+import * as Queue from 'effect/Queue'
 import * as Scope from 'effect/Scope'
+import * as Sink from 'effect/Sink'
 import * as Stdio from 'effect/Stdio'
 import * as Stream from 'effect/Stream'
-import * as Sink from 'effect/Sink'
-import * as Queue from 'effect/Queue'
+import { DaemonError } from '@main/platform/errors'
+import { driverActionEvidence, hostUnsupported, type MutableDriverActions } from '@main/services/conversation/providers/core/catalog'
+import { createCodexProvenanceResolver } from '@main/services/conversation/providers/core/model-provenance'
+import { normalizeTurnConfig } from '@main/services/conversation/providers/core/turn-config'
+import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '@main/services/conversation/providers/core/turn-errors'
+import type {
+  ConversationDriverEventListener,
+  ConversationDriverModel,
+  ConversationDriverOpenInput,
+  ConversationDriverSession,
+  ConversationDriverTurnEvent,
+  ConversationCompactThreadInput,
+  ConversationInterruptTurnInput,
+  ConversationResumeThreadInput,
+  ConversationStartTurnContext,
+  ConversationSteerTurnInput,
+  ConversationThreadSelection,
+} from '@main/services/conversation/providers/registry'
+import type { ConversationDriverDescriptor, ConversationDriverOption, ConversationDriverSkill, ConversationDriverSkillSource } from '@shared/conversation/driverCatalog'
+import { buildCodexTurnStartParams, codexTimestamp, mapCodexTurnStatus, observeCodexTurns } from './CodexAdapterV2'
 import type * as CodexClient from './app-server/client'
 import type { CodexAppServerRequestError } from './app-server/errors'
-import { spawnCodexOwnedProcess, type CodexOwnedProcess } from './process-owner'
-import { codexBindingKey, codexConfigurationKey, resolveCodexCommand } from './config'
-import { buildCodexTurnStartParams, codexTimestamp, codexWorkspaceWritePolicy, mapCodexTurnStatus, observeCodexTurns } from './CodexAdapterV2'
 import type { V2ThreadStartResponse__SandboxPolicy } from './app-server/schema'
-import { codexArtifactTools, codexDelegationTools, CodexTurnTools } from './turn-tools'
-import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
-import type { ConversationDriverEventListener, ConversationDriverModel, ConversationDriverOpenInput, ConversationDriverSession, ConversationDriverTurnEvent } from '../registry'
-import type {
-  ConversationCompactThreadInput, ConversationForkThreadInput, ConversationInterruptTurnInput, ConversationResumeThreadInput,
-  ConversationStartTurnContext, ConversationSteerTurnInput, ConversationThreadSelection,
-} from '../registry'
-import type { ConversationDriverDescriptor, ConversationDriverOption, ConversationDriverSkill, ConversationDriverSkillSource } from '../../../../../shared/conversation/driverCatalog'
-import { DaemonError } from '../../../../platform/errors'
-import { driverActionEvidence, hostUnsupported, type MutableDriverActions } from '../core/catalog'
-import { createCodexProvenanceResolver } from '../core/model-provenance'
-import { normalizeTurnConfig } from '../core/turn-config'
+import { codexBindingKey, codexConfigurationKey, resolveCodexCommand } from './config'
 import { reasoningEffortLabels } from './configured-catalog'
+import { spawnCodexOwnedProcess, type CodexOwnedProcess } from './process-owner'
+import { codexArtifactTools, codexDelegationTools, CodexTurnTools } from './turn-tools'
 
 const CODEX_CLIENT_NAME = 'crux-codex-app-server'
 const TURN_COMPLETION_TIMEOUT = '30 minutes'
@@ -374,7 +382,7 @@ export class CodexDriver implements ConversationDriverSession {
     )
   }
 
-  private resolveThreadPolicy(runtimeMode?: import('../../../../../shared/conversation/providerPolicy').RuntimeMode): {
+  private resolveThreadPolicy(runtimeMode?: import('@shared/conversation/providerPolicy').RuntimeMode): {
     readonly approvalPolicy: 'untrusted' | 'on-request' | 'never'
     readonly sandbox: 'read-only' | 'workspace-write' | 'danger-full-access'
   } {
@@ -388,7 +396,7 @@ export class CodexDriver implements ConversationDriverSession {
   readonly supportsDeveloperInstructions = true as const
 
   readonly startThread = (
-    model: string, cwd: string, _artifactMcp?: unknown, runtimeMode?: import('../../../../../shared/conversation/providerPolicy').RuntimeMode,
+    model: string, cwd: string, _artifactMcp?: unknown, runtimeMode?: import('@shared/conversation/providerPolicy').RuntimeMode,
     developerInstructions?: string,
     onStarted?: (nativeThreadId: string, selection: ConversationThreadSelection) => void,
   ): Effect.Effect<string, Error> => {

@@ -1,6 +1,8 @@
 import { z } from 'zod'
-import { ipcEvent, ipcInvoke } from '../../shared/ipc-channels'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../shared/ipc-errors'
+import { broadcastToWindows } from '@main/services/bridge'
+import { openArtifactService } from '@main/services/open-artifact/service'
+import { ipcEvent, ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
 import {
   openArtifactCreateInputSchema,
   openArtifactIntentInputSchema,
@@ -8,9 +10,7 @@ import {
   openArtifactRenameInputSchema,
   openArtifactThreadEnableInputSchema,
   type OpenArtifactResult
-} from '../../shared/open-artifact'
-import { broadcastToWindows } from '../services/bridge'
-import { openArtifactService } from '../services/open-artifact/service'
+} from '@shared/open-artifact'
 import { handle } from './registry'
 
 const urlOrIdSchema = z.object({

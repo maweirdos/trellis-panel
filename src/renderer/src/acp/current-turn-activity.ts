@@ -1,7 +1,7 @@
-import { isConversationRuntimeEvent } from './runtime-events'
-import type { AcpRuntimeRetry, AcpSessionRecord, TimelineEvent } from '../../../shared/types'
-import { projectRootKey } from '../my/navigation'
+import { projectRootKey } from '@/my/navigation'
+import type { AcpRuntimeRetry, AcpSessionRecord, TimelineEvent } from '@shared/types'
 import { knowledgeOperationLabel, readKnowledgeOperation } from './knowledge-operations'
+import { isConversationRuntimeEvent } from './runtime-events'
 import { runtimeActivityLabel } from './timeline'
 
 export interface CurrentTurnIdentity {

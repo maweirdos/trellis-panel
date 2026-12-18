@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'fs'
-import { createRequire } from 'module'
-import { dirname, join } from 'path'
-import { MANAGED_ADAPTERS, type ManagedAdapterId } from './runtime-catalog'
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { readBounded } from '@main/platform/files'
 import { executableIdentity } from './builtin-executables'
-import { readBounded } from '../../platform/files'
+import { MANAGED_ADAPTERS, type ManagedAdapterId } from './runtime-catalog'
 import { objectValue } from './types'
 
 export const MANAGED_RUNTIME_SETUP_TIMEOUT_MS = 600_000

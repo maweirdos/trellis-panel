@@ -1,16 +1,18 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import {
   Check, ChevronDown, ChevronRight, Folder, FolderGit2, FolderPlus,
   GitBranch, GitFork, Link2, Loader2, Trash2, X
 } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { projectNameFromPath, projectRootKey } from '@/my/navigation'
+import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, EmptyState, SearchInput, Tooltip } from '@/my/ui'
 import type { GitHistoryUncommitted } from '@shared/git-readonly'
 import type { GitWorkspaceSnapshot } from '@shared/git-workspace'
 import type { TaskExecutionChildRepoKind, TaskExecutionRepoInspection } from '@shared/task-execution-session'
-import { api, hasIpc } from '../../api'
-import { projectNameFromPath, projectRootKey } from '../navigation'
-import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, EmptyState, SearchInput, Tooltip } from '../ui'
 import type { GitQuickActionHandlers } from './BranchActionsDropdown'
+import { GitQuickActionsModal, type GitQuickDialogKind } from './GitQuickActionsModal'
+import { HistoryView, type HistorySummarySnapshot } from './HistoryView'
 import {
   fetchInspectionDedup,
   fetchWorkspaceStatusDedup,
@@ -23,8 +25,6 @@ import {
   setCachedWorkspaceStatus,
   warmGitRepoHistory
 } from './git-cache'
-import { GitQuickActionsModal, type GitQuickDialogKind } from './GitQuickActionsModal'
-import { HistoryView, type HistorySummarySnapshot } from './HistoryView'
 import type { GitRepoChoice } from './types'
 
 const WorkspaceView = lazy(() => import('./WorkspaceView').then(m => ({ default: m.WorkspaceView })))

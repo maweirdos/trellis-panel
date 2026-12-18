@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { projectRootKey } from '@/my/navigation'
+import { useAlive, useIntegrationOwner } from '@/my/pages/integrations/hooks'
 import type { IntegrationJob, IntegrationSource, RetainedIntegrationSource } from '@shared/integration-work'
 import type { JiraIntegrationApi, JiraPreview } from '@shared/jira-integration'
-import { projectRootKey } from '../../../../navigation'
-import { useAlive, useIntegrationOwner } from '../../hooks'
 
 export type JiraImportScope = { expectedRoot: string; workspaceId: string }
 export interface JiraImportSubmission {

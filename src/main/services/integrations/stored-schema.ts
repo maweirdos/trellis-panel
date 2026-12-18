@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { retainedProviderIdSchema, integrationBindingSchema, deliveryReceiptSchema } from '../../../shared/integrations'
+import { retainedProviderIdSchema, integrationBindingSchema, deliveryReceiptSchema } from '@shared/integrations'
 import { teamGitlabBindingSchema } from './types'
 
 /** Persistence validators shared with the dormant daemon migration; no repository/GUI imports. */

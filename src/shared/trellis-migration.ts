@@ -1,9 +1,9 @@
 import { z } from 'zod'
 import type { IpcFail } from './ipc-errors'
+import type { CutoverManifest } from './team-cutover'
 import { IMPORT_LIMITS, importAuthorMappingSchema, importSelectionSchema, type ImportPreview } from './team-import'
 import { teamDigestSchema, teamOpaqueIdSchema, teamRelativePathSchema } from './team-platform'
 import { teamTaskRefSchema } from './team-task-execution'
-import type { CutoverManifest } from './team-cutover'
 
 const handle = { previewId: z.uuid() }
 export const migrationSelectionSchema = z.object({

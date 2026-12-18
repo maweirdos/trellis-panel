@@ -1,7 +1,7 @@
+import { useCrux } from '@/crux/store'
 import { BoundedMap } from '@shared/collections/bounded-map'
-import { reuseWorkflow, type WorkflowDraft } from '@shared/workflow/draft'
 import type { CollaborationRun } from '@shared/model-collaboration'
-import { useCrux } from '../store'
+import { reuseWorkflow, type WorkflowDraft } from '@shared/workflow/draft'
 
 const copies = new BoundedMap<string, WorkflowDraft>({ maxEntries: 12 })
 

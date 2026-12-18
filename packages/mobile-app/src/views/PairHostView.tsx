@@ -1,9 +1,7 @@
-import { useEffect, useMemo, useState, type FormEvent, type JSX } from 'react'
 import { CheckCircle2, ClipboardPaste, Link2, Loader2, QrCode, ShieldCheck } from 'lucide-react'
-import { Button } from '@workspace/controls/ui'
-import { BrandMark } from '../components/BrandMark'
-import { QrScannerSheet } from '../components/QrScannerSheet'
-import { useMobileStore } from '../store/mobileStore'
+import { useEffect, useMemo, useState, type FormEvent, type JSX } from 'react'
+import { BrandMark } from '@mobile/components/BrandMark'
+import { QrScannerSheet } from '@mobile/components/QrScannerSheet'
 import {
   canScanNativeQr,
   canScanWebCameraQr,
@@ -11,7 +9,9 @@ import {
   normalizeBaseUrl,
   parsePairingInput,
   scanNativeQrCode,
-} from '../native/bridge'
+} from '@mobile/native/bridge'
+import { useMobileStore } from '@mobile/store/mobileStore'
+import { Button } from '@workspace/controls/ui'
 
 interface PairHostViewProps {
   readonly embedded?: boolean

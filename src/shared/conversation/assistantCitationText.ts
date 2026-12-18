@@ -1,4 +1,3 @@
-import type { AssistantCitation } from './assistantCitations'
 import {
   ASSISTANT_CITATION_CONTEXT_LENGTH,
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
@@ -6,6 +5,7 @@ import {
   ASSISTANT_CITATION_MAX_TEXT_LENGTH,
   validCitationFields,
 } from './assistantCitationFields'
+import type { AssistantCitation } from './assistantCitations'
 
 export const LOCAL_ASSISTANT_CITATION_ENVIRONMENT = 'local'
 const CITATION_PROTOCOL = 'crux-citation:'

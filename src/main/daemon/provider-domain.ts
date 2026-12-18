@@ -1,11 +1,11 @@
-import { runtimeWireSchema, type RuntimeWire } from '../../shared/daemon/wire'
-import { PROVIDER_METHOD_SET, PROVIDER_MUTATING_METHOD_NAMES } from '../../shared/daemon/method-manifest'
-import type { ProviderDaemonMethod } from '../../shared/daemon-domains'
-import type { DaemonRequest, ProcessOwner } from '../../shared/daemon'
-import { isProviderReadMethod, providerReadEnvelopeSchema } from '../../shared/provider-cancellation'
+import { DaemonError } from '@main/platform/errors'
+import type { DaemonRequest, ProcessOwner } from '@shared/daemon'
+import type { ProviderDaemonMethod } from '@shared/daemon-domains'
+import { PROVIDER_METHOD_SET, PROVIDER_MUTATING_METHOD_NAMES } from '@shared/daemon/method-manifest'
+import { runtimeWireSchema, type RuntimeWire } from '@shared/daemon/wire'
+import { isProviderReadMethod, providerReadEnvelopeSchema } from '@shared/provider-cancellation'
 import { ProviderCancellation } from './provider-cancellation'
 import { RuntimeCommands } from './runtime/commands'
-import { DaemonError } from '../platform/errors'
 
 export interface ProviderWireCodec {
   unpack(root: string, wire: RuntimeWire): unknown

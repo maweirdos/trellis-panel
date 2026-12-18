@@ -1,14 +1,14 @@
+import { Monitor, ShieldCheck, Users } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { z } from 'zod'
-import { Monitor, ShieldCheck, Users } from 'lucide-react'
-import { parseTeamDevicePairing, teamDeviceApprovalSchema, teamDeviceSchema, teamMembershipSchema, teamTeamMembershipSchema, teamPersonSchema, teamTeamSchema, teamRoleSchema, teamMembershipRoleSchema, teamIdSchema, type TeamSession, type TeamProject, type TeamDevicePairing } from './contracts'
-import { ApiError, authEvents, isClientSession, request } from './client'
-import { usePage, useQuery, useWrite } from './hooks'
-import { Empty, ErrorLine, Modal, Notice, Pager, roleName, time } from './ui'
+import { TeamContentSettings } from '@workspace/team-content'
 import { Invitations } from './Invitations'
 import { useTeamManagement, WorkspaceSetup } from './WorkspaceSetup'
+import { ApiError, authEvents, isClientSession, request } from './client'
 import { createBrowserTeamContentAdmin } from './content-browser-api'
-import { TeamContentSettings } from '../../workspace-ui/src/team-content'
+import { parseTeamDevicePairing, teamDeviceApprovalSchema, teamDeviceSchema, teamMembershipSchema, teamTeamMembershipSchema, teamPersonSchema, teamTeamSchema, teamRoleSchema, teamMembershipRoleSchema, teamIdSchema, type TeamSession, type TeamProject, type TeamDevicePairing } from './contracts'
+import { usePage, useQuery, useWrite } from './hooks'
+import { Empty, ErrorLine, Modal, Notice, Pager, roleName, time } from './ui'
 
 export function Pairing({ id, projects, session, onSwitchAccount, onClose }: { id: string; projects: TeamProject[]; session?: TeamSession; onSwitchAccount?: (pairingId: string) => void | Promise<void>; onClose: () => void }) {
   const [switching, setSwitching] = useState(false), [switchError, setSwitchError] = useState(''), [sessionVersion, setSessionVersion] = useState(0), [approving, setApproving] = useState(false)

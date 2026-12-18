@@ -1,10 +1,14 @@
-import { useEffect, useState, type JSX } from 'react'
 import {
   ArrowLeft, ArrowRight, BarChart3, BookOpen, Bot, Bug, Check, CheckCircle2,
   ChevronRight, ClipboardList, Code2, Cog, DollarSign, Flag, FolderKanban,
   Headphones, Inbox, Layers, LayoutGrid, Lightbulb, LoaderCircle, Megaphone,
   Package, Palette, PenLine, Repeat, Scale, Sparkles, TrendingUp, Users, Wand2, Wrench, Zap
 } from 'lucide-react'
+import { useEffect, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { useCrux } from '@/crux/store'
+import { Select } from '@/crux/ui'
+import { Button, Checkbox, DisclosureGrid, Tooltip } from '@/my/ui'
 import type { CruxInitialTaskType, CruxSpace, CruxSpaceModules, CruxSpaceTemplate } from '@shared/crux'
 import {
   DEFAULT_SPACE_MODULES,
@@ -13,11 +17,7 @@ import {
   SPACE_MODULE_META,
   SPACE_TEMPLATE_PRESETS
 } from '@shared/crux-space-presets'
-import { api } from '../../api'
-import { Button, Checkbox, DisclosureGrid, Tooltip } from '../../my/ui'
 import type { SemanticTone } from '@workspace/collaboration/identity-tone'
-import { Select } from '../ui'
-import { useCrux } from '../store'
 
 export const ALL_TASK_TYPES: readonly CruxInitialTaskType[] = ['需求', 'Bug', '任务', '内容']
 

@@ -6,12 +6,12 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { KbEmbeddingConfig } from '@kb-engine'
-import type { KbEmbeddingSettings, KbUpdateEmbeddingSettingsInput } from '../../../shared/kb-v2'
-import { getUserDataPath } from '../../platform/host-env'
-import { protectedStorage as safeStorage } from '../../platform/protected-storage'
-import { readIntegrationState } from '../integrations/repository'
-import { proxiedFetch } from '../proxy'
-import { getSettings } from '../store'
+import { getUserDataPath } from '@main/platform/host-env'
+import { protectedStorage as safeStorage } from '@main/platform/protected-storage'
+import { readIntegrationState } from '@main/services/integrations/repository'
+import { proxiedFetch } from '@main/services/proxy'
+import { getSettings } from '@main/services/store'
+import type { KbEmbeddingSettings, KbUpdateEmbeddingSettingsInput } from '@shared/kb-v2'
 
 interface StoredEmbeddingSettings {
   mode: 'local' | 'remote'

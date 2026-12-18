@@ -1,8 +1,8 @@
 import { useCallback, useSyncExternalStore } from 'react'
-import { projectRootKey } from '../my/navigation'
-import type { StagedConversationAttachment } from '../../../shared/conversation/attachments'
-import { isComposerCodeTaskSelection } from '../../../shared/conversation/code-task-action'
-import { registerChatColdParkBlocker } from '../utils/memory-hygiene'
+import { projectRootKey } from '@/my/navigation'
+import { registerChatColdParkBlocker } from '@/utils/memory-hygiene'
+import type { StagedConversationAttachment } from '@shared/conversation/attachments'
+import { isComposerCodeTaskSelection } from '@shared/conversation/code-task-action'
 import type { ComposerDraft } from './useComposerSend'
 
 export const CONVERSATION_TEXT_LIMIT = 120_000

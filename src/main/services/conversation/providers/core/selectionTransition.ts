@@ -1,4 +1,4 @@
-import type { ModelSelection, OrchestrationV2ProviderCapabilities } from "../../../../../shared/conversation/contracts.ts";
+import type { ModelSelection, OrchestrationV2ProviderCapabilities } from "@shared/conversation/contracts.ts";
 
 export interface ProviderSelectionTransitionInput {
   readonly current: ModelSelection;

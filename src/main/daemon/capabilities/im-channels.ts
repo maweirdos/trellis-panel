@@ -1,10 +1,10 @@
 import { existsSync } from 'node:fs'
-import { botRequests, botResults, type BotDaemonMethod } from '../../../shared/bot-domain'
-import { getSettings } from '../../services/store'
-import { feishuWorkspaceFile } from '../../services/integrations/workspace-state'
-import { installBotDomain, createCodexPreflightExecutor, createBotWatchProbes } from '../bot-domain'
-import { DaemonError } from '../../platform/errors'
-import { createChannelExtensions, type ChannelExtension } from '../im-extensions'
+import { installBotDomain, createCodexPreflightExecutor, createBotWatchProbes } from '@main/daemon/bot-domain'
+import { createChannelExtensions, type ChannelExtension } from '@main/daemon/im-extensions'
+import { DaemonError } from '@main/platform/errors'
+import { feishuWorkspaceFile } from '@main/services/integrations/workspace-state'
+import { getSettings } from '@main/services/store'
+import { botRequests, botResults, type BotDaemonMethod } from '@shared/bot-domain'
 import type { DaemonCapabilityKernelPorts, ImChannelsCapability } from './ports'
 
 export async function install(ports: DaemonCapabilityKernelPorts): Promise<ImChannelsCapability> {

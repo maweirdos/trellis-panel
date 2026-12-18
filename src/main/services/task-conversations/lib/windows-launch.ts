@@ -1,9 +1,8 @@
 import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { basename, isAbsolute, join } from 'node:path'
 import { existsSync } from 'node:fs'
-import type { LaunchTarget } from '../types'
-import { TaskConversationError } from '../types'
+import { basename, isAbsolute, join } from 'node:path'
+import { promisify } from 'node:util'
+import { type LaunchTarget, TaskConversationError } from '@main/services/task-conversations/types'
 
 const execute = promisify(execFile)
 function systemExecutable(name: string): string { return join(process.env.SystemRoot || 'C:\\Windows', 'System32', name) }

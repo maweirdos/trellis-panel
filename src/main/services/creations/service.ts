@@ -1,17 +1,33 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
-import type { CreationApi, CreationGenerationPlan } from '../../../shared/creation-api'
-import { creationClientListSchema, creationClientGetSchema, creationClientCommandSchema, creationGenerateSchema, creationCancelSchema, creationRecoverSchema } from '../../../shared/creation-api'
-import { creationCommandSchema, creationCommandResultSchema, creationListSchema, type CreationActorContext, type CreationCommand, type CreationCommandReply, type CreationComment, type CreationView } from '../../../shared/creations'
-import { authorizeCreationCommand, canReadCreation, executeCreationCommand, summarizeCreation, viewCreation, CreationError } from '../../../shared/creations-domain'
-import { creationSearchScope, filterCreationSummaries, usesCreationSearch } from '../../../shared/creation-list-query'
-import { TEAM_MAX_PAGE_ITEM_BYTES } from '../../../shared/team-platform'
-import { applyCreationPatch, buildCreationAiContext, CREATION_AI_INPUT_BYTES } from '../../../shared/creation-ai'
-import type { CruxSnapshot } from '../../../shared/crux'
-import type { CruxWorkspaceContext } from '../../../shared/crux-remote'
-import type { AiConfig, AiChatResult, ChatMessage } from '../../../shared/types'
+import type { DesktopTeamService } from '@main/services/team-platform/service'
+import { applyCreationPatch, buildCreationAiContext, CREATION_AI_INPUT_BYTES } from '@shared/creation-ai'
+import {
+  type CreationApi,
+  type CreationGenerationPlan,
+  creationClientListSchema,
+  creationClientGetSchema,
+  creationClientCommandSchema,
+  creationGenerateSchema,
+  creationCancelSchema,
+  creationRecoverSchema,
+} from '@shared/creation-api'
+import { creationSearchScope, filterCreationSummaries, usesCreationSearch } from '@shared/creation-list-query'
+import {
+  creationCommandSchema,
+  creationCommandResultSchema,
+  creationListSchema,
+  type CreationActorContext,
+  type CreationCommandReply,
+  type CreationComment,
+  type CreationView,
+} from '@shared/creations'
+import { authorizeCreationCommand, canReadCreation, executeCreationCommand, summarizeCreation, viewCreation, CreationError } from '@shared/creations-domain'
+import type { CruxSnapshot } from '@shared/crux'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import { TEAM_MAX_PAGE_ITEM_BYTES } from '@shared/team-platform'
+import type { AiConfig, AiChatResult, ChatMessage } from '@shared/types'
 import { CreationLocalStore, sameCreationCommand, type PendingCreation } from './store'
-import type { DesktopTeamService } from '../team-platform/service'
 
 type Workspace = { snapshot: CruxSnapshot; context: CruxWorkspaceContext }
 type Remote = Pick<DesktopTeamService, 'creationHead' | 'creationsList' | 'creationGet' | 'creationCommand' | 'creationReceipt'>

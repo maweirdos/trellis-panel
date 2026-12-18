@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, opendirSync, readSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { ConversationFile } from '../../../shared/private-conversations'
+import type { ConversationFile } from '@shared/private-conversations'
 
 export const FILE_LIMIT = 16 * 1024 * 1024
 export class FileSizeLimitError extends Error { constructor() { super('文件超过大小限制') } }

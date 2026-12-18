@@ -1,8 +1,8 @@
-import { profileData, profileRoot } from '../../platform/storage-paths'
-import { app } from 'electron'
+import { randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { app } from 'electron'
+import { profileData, profileRoot } from '@main/platform/storage-paths'
 import {
   DEFAULT_SPEECH_MODEL_ID,
   DEFAULT_SPEECH_SETTINGS,
@@ -12,8 +12,8 @@ import {
   type SpeechModelUnloadTimeout,
   type SpeechSettings,
   type SpeechShortcutMode,
-} from '../../../shared/speech'
-import { normalizeMicrophoneOrder, normalizeSpeechCustomWords } from '../../../shared/speech-utils'
+} from '@shared/speech'
+import { normalizeMicrophoneOrder, normalizeSpeechCustomWords } from '@shared/speech-utils'
 import { getSpeechCatalogModel } from './catalog'
 
 const VALID_UNLOAD_TIMEOUTS = new Set<SpeechModelUnloadTimeout>([

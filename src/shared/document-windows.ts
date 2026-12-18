@@ -1,8 +1,8 @@
 /** Clean-room fixed-source reader contracts. Tokens never grant arbitrary path access. */
 import { z } from 'zod'
+import type { DocumentMaterialKind } from './contracts/document-material'
 import type { DocumentDiffOutcome, DocumentReadOutcome, DocumentReadScope, DocumentReadSuccess, DocumentWatchOutcome } from './documents'
 import type { IpcFail } from './ipc-errors'
-import type { DocumentMaterialKind } from './contracts/document-material'
 
 export type { DocumentMaterialKind } from './contracts/document-material'
 

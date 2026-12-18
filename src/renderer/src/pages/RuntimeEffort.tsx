@@ -1,12 +1,12 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent, type PointerEvent } from 'react'
-import { Palette, X } from 'lucide-react'
-import { ClassicEffortEmblem, CircularAnimatedEmblem, EffortStylePreviewBadge, KineticTrackCanvas, PixelLighthouseTrackCanvas } from '../components/effort/EffortDetentFader'
-import { EFFORT_STYLE_CATALOG, EFFORT_TONE_LIST, EFFORT_TRACK_TONES, isCircularAnimatedStyle, useIsDarkTheme } from '../components/effort/effort-catalog'
-import { useCollaborationPlatform, type EffortEmblemStyle, type EffortTrackTone } from '../crux/collaboration-platform-store'
-import { Button } from '../my/ui'
-import { useInteractionActive } from '../utils/interaction-scope'
-import { useEscLayer } from '../utils/use-esc-layer'
 import './runtime-effort.css'
+import { Palette, X } from 'lucide-react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent, type PointerEvent } from 'react'
+import { ClassicEffortEmblem, CircularAnimatedEmblem, EffortStylePreviewBadge, KineticTrackCanvas, PixelLighthouseTrackCanvas } from '@/components/effort/EffortDetentFader'
+import { EFFORT_STYLE_CATALOG, EFFORT_TONE_LIST, EFFORT_TRACK_TONES, isCircularAnimatedStyle, useIsDarkTheme } from '@/components/effort/effort-catalog'
+import { useCollaborationPlatform, type EffortEmblemStyle, type EffortTrackTone } from '@/crux/collaboration-platform-store'
+import { Button } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
+import { useEscLayer } from '@/utils/use-esc-layer'
 
 const instruments = [
   { id: 'vernier', name: '白瓷' },

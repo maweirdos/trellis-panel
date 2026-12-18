@@ -1,32 +1,42 @@
 import { realpathSync } from 'node:fs'
 import { extname } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
-import * as Effect from 'effect/Effect'
 import type { ContentBlock } from '@agentclientprotocol/sdk/experimental/v2'
-import type { ChatAttachment } from '../../../../../shared/conversation/chatAttachment'
-import { classifyConversationFailure } from '../../../../../shared/conversation/failure-taxonomy'
-import { ProviderDriverKind, ProviderInstanceId } from '../../../../../shared/conversation/providerInstance'
-import { DaemonError } from '../../../../platform/errors'
-import { resolveBuiltinAcpLaunch, validateBuiltinAcpLaunch, type BuiltinAcpLaunch } from '../../../acp/builtin-launch'
-import { geminiStartup } from '../../../acp/gemini-startup'
-import { discoverLocalProviders, resolveAdmittedLocalProvider } from '../../../acp/local-providers'
-import { ACP_PRESETS, type AcpPresetId } from '../../../acp/runtime-catalog'
-import { sessionUpdateIsReplay } from '../../../acp/core/runtime-model'
-import { AcpProtocolError, AcpV2Client, ACP_V2_METHODS, applySessionUpdate, createSessionState, incompatibleVersionError } from '../../../acp/v2'
-import type { AcpClientNotification, AcpClientRequest, AcpVersionedInitialize, NormalizedSessionState } from '../../../acp/v2'
-import { nativeConfigOptions } from '../../../acp/v2/client'
-import { directoryIdentity, pathKey } from '../../../private-conversations/files'
-import { type CodexOwnedProcess, spawnCodexOwnedProcess } from '../codex/process-owner'
-import { driverActionEvidence, driverConfigurationKey, hostUnsupported, type MutableDriverActions } from '../core/catalog'
-import { ACP_ATTACHMENTS, assertPromptAttachments, nativeImageAttachment, nativeTextAttachment, TEXT_ATTACHMENTS } from '../core/attachment-input'
-import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
+import * as Effect from 'effect/Effect'
+import { DaemonError } from '@main/platform/errors'
+import { resolveBuiltinAcpLaunch, validateBuiltinAcpLaunch, type BuiltinAcpLaunch } from '@main/services/acp/builtin-launch'
+import { sessionUpdateIsReplay } from '@main/services/acp/core/runtime-model'
+import { geminiStartup } from '@main/services/acp/gemini-startup'
+import { discoverLocalProviders, resolveAdmittedLocalProvider } from '@main/services/acp/local-providers'
+import { ACP_PRESETS, type AcpPresetId } from '@main/services/acp/runtime-catalog'
+import {
+  AcpProtocolError,
+  AcpV2Client,
+  ACP_V2_METHODS,
+  applySessionUpdate,
+  createSessionState,
+  incompatibleVersionError,
+  type AcpClientNotification,
+  type AcpClientRequest,
+  type AcpVersionedInitialize,
+  type NormalizedSessionState,
+} from '@main/services/acp/v2'
+import { nativeConfigOptions } from '@main/services/acp/v2/client'
+import { type CodexOwnedProcess, spawnCodexOwnedProcess } from '@main/services/conversation/providers/codex/process-owner'
+import { ACP_ATTACHMENTS, assertPromptAttachments, nativeImageAttachment, nativeTextAttachment, TEXT_ATTACHMENTS } from '@main/services/conversation/providers/core/attachment-input'
+import { driverActionEvidence, driverConfigurationKey, hostUnsupported, type MutableDriverActions } from '@main/services/conversation/providers/core/catalog'
+import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '@main/services/conversation/providers/core/turn-errors'
 import type {
   ConversationDriverDescriptor, ConversationDriverEventListener, ConversationDriverOpenInput, ConversationDriverRegistration,
   ConversationDriverSession, ConversationInterruptTurnInput, ConversationRespondToRuntimeRequestInput,
   ConversationResumeThreadInput, ConversationStartTurnContext,
-} from '../registry'
-import { AcpSessionConfig, type SessionResult } from './session-config'
+} from '@main/services/conversation/providers/registry'
+import { directoryIdentity, pathKey } from '@main/services/private-conversations/files'
+import type { ChatAttachment } from '@shared/conversation/chatAttachment'
+import { classifyConversationFailure } from '@shared/conversation/failure-taxonomy'
+import { ProviderDriverKind, ProviderInstanceId } from '@shared/conversation/providerInstance'
 import { DshCatalog } from './dsh-catalog'
+import { AcpSessionConfig, type SessionResult } from './session-config'
 import { AcpTurn } from './turn'
 
 const TURN_TIMEOUT_MS = 30 * 60_000

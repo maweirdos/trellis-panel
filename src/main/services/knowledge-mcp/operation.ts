@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import type { KnowledgeConversationInput } from '../../../shared/knowledge-conversation'
-import type { KnowledgeOwner } from '../knowledge-access/types'
+import type { KnowledgeOwner } from '@main/services/knowledge-access/types'
+import type { KnowledgeConversationInput } from '@shared/knowledge-conversation'
 
 function payload(input: KnowledgeConversationInput): unknown {
   const ordered = (value: unknown): unknown => Array.isArray(value) ? value.map(ordered) : value && typeof value === 'object'

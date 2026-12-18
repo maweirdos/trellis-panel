@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type JSX } from 'react'
+import './mobile-remote-settings.css'
 import {
   Check,
   Copy,
@@ -10,6 +10,19 @@ import {
   Smartphone,
   Trash2,
 } from 'lucide-react'
+import { useCallback, useEffect, useId, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { Select } from '@/components/Select'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import {
+  Button,
+  HoldToConfirmButton,
+  SecretPeek,
+  SignalMeter,
+  Switch,
+} from '@/my/ui'
+import { useApp } from '@/store'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import type {
   MobileDevicePlatform,
   MobileGatewayBindMode,
@@ -20,19 +33,6 @@ import type {
   MobilePendingPairingApproval,
 } from '@shared/mobile-gateway'
 import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
-import { api, hasIpc } from '../../api'
-import { Select } from '../../components/Select'
-import { FeedbackNotice } from '../../my/FeedbackNotice'
-import {
-  Button,
-  HoldToConfirmButton,
-  SecretPeek,
-  SignalMeter,
-  Switch,
-} from '../../my/ui'
-import { useApp } from '../../store'
-import { useCopyFeedback } from '../../utils/use-copy-feedback'
-import './mobile-remote-settings.css'
 
 const DEFAULT_MOBILE_GATEWAY_PORT = 39610
 

@@ -1,10 +1,10 @@
-import { existsSync, lstatSync } from 'node:fs'
-import { dingtalkWorkspaceFile } from '../workspace-state'
 import { createHash } from 'node:crypto'
+import { existsSync, lstatSync } from 'node:fs'
 import { z } from 'zod'
-import { dingAppSchema, dingAccountSchema, dingAssistantSchema, dingInboxSchema, dingDeliverySchema, dingNotificationSchema, dingPreviewSchema, dingWorkspaceGrantSchema, dingPolicySchema } from '../../../../shared/dingtalk-integration'
-import { readBounded, writeAtomic } from '../../../platform/files'
-import { IntegrationError } from '../types'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { IntegrationError } from '@main/services/integrations/types'
+import { dingtalkWorkspaceFile } from '@main/services/integrations/workspace-state'
+import { dingAppSchema, dingAccountSchema, dingAssistantSchema, dingInboxSchema, dingDeliverySchema, dingNotificationSchema, dingPreviewSchema, dingWorkspaceGrantSchema, dingPolicySchema } from '@shared/dingtalk-integration'
 import type { DingTalkProtectionPort } from './ports'
 
 export const dingMessageSchema = z.object({

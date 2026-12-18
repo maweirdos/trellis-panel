@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { editorProviderEvents, type EditorBridgeRequest, type EditorBridgeStatus, type EditorProvider } from '@shared/editor-bridge'
+import { api } from '@/api'
+import { Button, SummaryDisclosure } from '@/my/ui'
+import { useInteractionGuard } from '@/utils/interaction-scope'
 import type { CruxTask } from '@shared/crux'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
 import { taskSignal } from '@shared/crux-task-sync'
+import { editorProviderEvents, type EditorBridgeRequest, type EditorBridgeStatus, type EditorProvider } from '@shared/editor-bridge'
 import { sameTeamTaskRef, type TeamExecutionView, type TeamTaskRef } from '@shared/team-task-execution'
-import { api } from '../api'
-import { Button, SummaryDisclosure } from '../my/ui'
-import { useInteractionGuard } from '../utils/interaction-scope'
 import { useTaskSource } from './pages/task-detail/use-task-source'
 
 const names = { codex: 'Codex', claude: 'Claude Code' } as const

@@ -1,11 +1,11 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
-import { bootstrapPaintSchema, desktopAppearanceSchema, daemonTakeoverDiagnosticsSchema, legacyDaemonInspectionSchema, legacyDaemonStopInputSchema, workcopyRecoveryInputSchema, workcopyRecoveryResultSchema, type LegacyDaemonInspection, type LegacyDaemonStopInput, type WorkcopyRecoveryInput } from '../../shared/bootstrap'
-import type { DaemonFailure, DaemonResult } from '../../shared/daemon'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import { saveDesktopAppearance, type GuiBootstrap } from '../services/bootstrap'
-import type { createOnboarding } from '../onboarding'
-import { DaemonError, daemonFailure } from '../platform/errors'
+import type { createOnboarding } from '@main/onboarding'
+import { DaemonError, daemonFailure } from '@main/platform/errors'
+import { saveDesktopAppearance, type GuiBootstrap } from '@main/services/bootstrap'
+import { bootstrapPaintSchema, desktopAppearanceSchema, daemonTakeoverDiagnosticsSchema, legacyDaemonInspectionSchema, legacyDaemonStopInputSchema, workcopyRecoveryInputSchema, workcopyRecoveryResultSchema, type LegacyDaemonInspection, type LegacyDaemonStopInput, type WorkcopyRecoveryInput } from '@shared/bootstrap'
+import type { DaemonFailure, DaemonResult } from '@shared/daemon'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 /** Available before native preparation. Every route is bound to the ordinary
@@ -17,8 +17,8 @@ export function registerBootstrapIpc(deps: {
   legacyInspect(): Promise<DaemonResult<LegacyDaemonInspection>>
   legacyStop(input: LegacyDaemonStopInput): Promise<DaemonResult<{ stopped: true }>>
   legacyReconcile(input: LegacyDaemonStopInput): Promise<DaemonResult<{ stopped: true }>>
-  workcopyRecovery(input: WorkcopyRecoveryInput): Promise<DaemonResult<import('../../shared/bootstrap').WorkcopyRecoveryResult>>
-  takeoverStatus(): Promise<DaemonResult<import('../../shared/bootstrap').DaemonTakeoverDiagnostics>>
+  workcopyRecovery(input: WorkcopyRecoveryInput): Promise<DaemonResult<import('@shared/bootstrap').WorkcopyRecoveryResult>>
+  takeoverStatus(): Promise<DaemonResult<import('@shared/bootstrap').DaemonTakeoverDiagnostics>>
   exit(): Promise<void> | void
   attached(): void
   detached(): void

@@ -1,11 +1,10 @@
+import * as Schema from "effect/Schema";
+import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   ChatImageAttachment,
   ChatFileAttachment,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
 } from "./chatAttachment.ts";
-import * as Schema from "effect/Schema";
-
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { INTERACTION_MODES, RUNTIME_MODES } from "./runtime-modes.ts";
 export { DEFAULT_PROVIDER_INTERACTION_MODE, DEFAULT_RUNTIME_MODE } from "./runtime-modes.ts";
 

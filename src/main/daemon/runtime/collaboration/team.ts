@@ -1,22 +1,22 @@
-import { isCollaborationApi } from '../../../../shared/collaboration-api-models'
-import {
-  collaborationPlanSchema, type CollaborationPlan, type CollaborationTeamRef, type CollaborationTarget,
-} from '../../../../shared/model-collaboration'
-import { taskInputCanonical } from '../../../../shared/team-canonical'
-import { collaborationHandoff, verifiedExecutionCheckpoint, type CollaborationHandoff } from '../../../../shared/execution-continuation'
-import type { TeamTaskDevelopmentContext } from '../../../../shared/team-task-development'
-import type { TeamExecutionReceipt } from '../../../../shared/team-task-execution'
-import { DaemonError } from '../../../platform/errors'
-import { profileData } from '../../../platform/storage-paths'
-import { NativeTaskProgressSender } from '../../../services/crux/task-progress-sender'
-import { teamMaterialReferences } from '../../../services/model-collaboration/materials'
+import { DaemonError } from '@main/platform/errors'
+import { profileData } from '@main/platform/storage-paths'
+import { NativeTaskProgressSender } from '@main/services/crux/task-progress-sender'
+import { teamMaterialReferences } from '@main/services/model-collaboration/materials'
 import {
   assertGuard, checkTeamSelection, readTeamScope, teamIntent, teamTerminal, type TeamGuard, type TeamIntent,
-} from '../../../services/model-collaboration/team-record'
+} from '@main/services/model-collaboration/team-record'
 import {
   assertTeamPolicy, assertTeamScope, assertTeamTask, collaborationTeamFacts, matchesTeamFacts, teamDigest, type TeamScope,
-} from '../../../services/model-collaboration/team-source'
-import { hash } from '../../../services/private-conversations/files'
+} from '@main/services/model-collaboration/team-source'
+import { hash } from '@main/services/private-conversations/files'
+import { isCollaborationApi } from '@shared/collaboration-api-models'
+import { collaborationHandoff, verifiedExecutionCheckpoint, type CollaborationHandoff } from '@shared/execution-continuation'
+import {
+  collaborationPlanSchema, type CollaborationPlan, type CollaborationTeamRef, type CollaborationTarget,
+} from '@shared/model-collaboration'
+import { taskInputCanonical } from '@shared/team-canonical'
+import type { TeamTaskDevelopmentContext } from '@shared/team-task-development'
+import type { TeamExecutionReceipt } from '@shared/team-task-execution'
 import { prepareStepInput, stepContexts, type PreparedRole } from './step-input'
 import { acquireTeamClaim, assertTeamWriter, teamTransport } from './team-owner'
 import { bindTeamRepository } from './team-repository'

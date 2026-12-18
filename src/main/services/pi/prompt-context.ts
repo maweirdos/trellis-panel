@@ -1,5 +1,5 @@
-import { validateExecutionContextResource } from '../acp/execution-context'
-import { isExecutionInputUri } from '../execution-context-budget'
+import { validateExecutionContextResource } from '@main/services/acp/execution-context'
+import { isExecutionInputUri } from '@main/services/execution-context-budget'
 
 type Resource = { uri: string; mimeType?: string; text: string }
 /** Used at the real Pi prompt boundary; embedded fixed bytes are preserved exactly. */

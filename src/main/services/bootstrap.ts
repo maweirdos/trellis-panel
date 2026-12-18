@@ -1,13 +1,13 @@
-import { profileRoot, profilePaths } from '../platform/storage-paths'
-import { app, nativeTheme } from 'electron'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { performance } from 'node:perf_hooks'
+import { app, nativeTheme } from 'electron'
 import { z } from 'zod'
-import { desktopAppearanceSchema, type BootstrapMigration, type BootstrapSnapshot, type DesktopAppearance } from '../../shared/bootstrap'
-import { resolveThemePreference, THEME_PREFERENCES } from '../../shared/theme'
-import { daemonFailure } from '../platform/errors'
-import { readBounded, writeAtomic } from '../platform/files'
+import { daemonFailure } from '@main/platform/errors'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { profileRoot, profilePaths } from '@main/platform/storage-paths'
+import { desktopAppearanceSchema, type BootstrapMigration, type BootstrapSnapshot, type DesktopAppearance } from '@shared/bootstrap'
+import { resolveThemePreference, THEME_PREFERENCES } from '@shared/theme'
 
 const preferencesSchema = z.object({
   version: z.literal(1), revision: z.number().int().positive().safe(),
@@ -64,7 +64,7 @@ type Ports = {
   takeover?(error: unknown): BootstrapSnapshot['takeover'] | undefined
 }
 
-export function takeoverDiagnostics(status: import('../../shared/daemon').DaemonStatus, buildCompatibility: NonNullable<BootstrapSnapshot['takeover']>['buildCompatibility'] = 'unknown', builds?: { ownerSha256?: string; currentSha256?: string }): NonNullable<BootstrapSnapshot['takeover']> {
+export function takeoverDiagnostics(status: import('@shared/daemon').DaemonStatus, buildCompatibility: NonNullable<BootstrapSnapshot['takeover']>['buildCompatibility'] = 'unknown', builds?: { ownerSha256?: string; currentSha256?: string }): NonNullable<BootstrapSnapshot['takeover']> {
   return {
     state: status.state,
     buildCompatibility,

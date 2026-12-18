@@ -1,6 +1,6 @@
 import { nativeTheme, type BrowserWindow } from 'electron'
-import type { Settings } from '../../shared/types'
-import { resolveThemePreference } from '../../shared/theme'
+import { resolveThemePreference } from '@shared/theme'
+import type { Settings } from '@shared/types'
 
 // Native DWM decoration cannot consume renderer CSS variables. Mirror only the
 // existing canvas / shell / border-subtle roles from my/my-tokens.css.

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { piModelSchema } from '../protocol'
+import { piModelSchema } from '@main/services/pi/protocol'
 import { createModels, disposeModels, selectedModel } from './models'
 
 const requestSchema = z.object({

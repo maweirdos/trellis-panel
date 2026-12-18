@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { z } from 'zod'
-import { teamIdSchema, teamOpaqueIdSchema } from './contracts'
-import { canReadTaskSpace } from '@workspace/state'
 import { useCrux } from '@/hosts/web/state'
+import { canReadTaskSpace } from '@workspace/state'
 import type { WorkspaceSession as Workspace } from '@workspace/workspace'
+import { teamIdSchema, teamOpaqueIdSchema } from './contracts'
 
 const targetSchema = z.object({ projectId: teamIdSchema, taskId: teamOpaqueIdSchema, taskCreatedAt: z.iso.datetime({ offset: true }).max(64) })
 type TaskLocation = z.infer<typeof targetSchema>

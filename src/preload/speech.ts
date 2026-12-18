@@ -1,7 +1,6 @@
 import { ipcRenderer } from 'electron'
-import { ipcEvent, ipcInvoke } from '../shared/ipc-channels'
-import type { SpeechApi, SpeechDownloadProgressEvent, SpeechSettings } from '../shared/speech'
-
+import { ipcEvent, ipcInvoke } from '@shared/ipc-channels'
+import type { SpeechApi, SpeechDownloadProgressEvent, SpeechSettings } from '@shared/speech'
 import { subscribe } from './subscribe'
 
 export const speech: SpeechApi | undefined =

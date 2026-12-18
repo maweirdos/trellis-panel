@@ -1,4 +1,3 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentProps, type JSX } from 'react'
 import { clsx } from 'clsx'
 import {
   AlertTriangle,
@@ -15,6 +14,12 @@ import {
   RefreshCw,
   Sparkles
 } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentProps, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { MarkdownView } from '@/components/MarkdownView'
+import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
+import { Button } from '@/my/ui'
+import { useApp } from '@/store'
 import {
   hasExternalWorkLinkResolver,
   type ExternalCodeActivity,
@@ -24,11 +29,6 @@ import {
   type ExternalWorkAttachment,
   type ExternalWorkScope
 } from '@shared/external-work'
-import { api, hasIpc } from '../api'
-import { MarkdownView } from '../components/MarkdownView'
-import { useApp } from '../store'
-import { IntegrationProductIcon } from '../my/pages/integrations/IntegrationProductIcon'
-import { Button } from '../my/ui'
 import { ZoomableImageCanvas } from './ExternalImageViewer'
 import {
   getCachedExternalAttachment,

@@ -1,14 +1,14 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { z } from 'zod'
-import { governanceCommandSchema, governanceReceiptSchema, governanceRecoveryScopeSchema, type GovernanceCommand, type GovernanceRecoveryScope, type GovernanceReceipt } from '../../../../shared/team-governance'
-import { taskInputCommandSchema, taskInputReceiptSchema, type TaskInputCommand, type TaskInputReceipt } from '../../../../shared/team-task-inputs'
-import { teamCommandIdSchema } from '../../../../shared/team-platform'
-import { lessonCommandSchema, lessonReceiptSchema, type LessonCommand, type LessonReceipt } from '../../../../shared/team-lessons'
-import { readBoundedBytes, writeAtomic, writeExclusiveAtomic } from '../../../platform/files'
-import { resolveAuthorizedDocumentPath } from '../../documents/paths'
-import { DesktopTeamError } from '../../team-platform/types'
-import { governanceTextDigest, governanceTransportPinSchema, type GovernanceTransportPin } from '../../team-platform/governance-transport'
+import { readBoundedBytes, writeAtomic, writeExclusiveAtomic } from '@main/platform/files'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { governanceTextDigest, governanceTransportPinSchema, type GovernanceTransportPin } from '@main/services/team-platform/governance-transport'
+import { DesktopTeamError } from '@main/services/team-platform/types'
+import { governanceCommandSchema, governanceReceiptSchema, governanceRecoveryScopeSchema, type GovernanceCommand, type GovernanceRecoveryScope, type GovernanceReceipt } from '@shared/team-governance'
+import { lessonCommandSchema, lessonReceiptSchema, type LessonCommand, type LessonReceipt } from '@shared/team-lessons'
+import { teamCommandIdSchema } from '@shared/team-platform'
+import { taskInputCommandSchema, taskInputReceiptSchema, type TaskInputCommand, type TaskInputReceipt } from '@shared/team-task-inputs'
 
 const rowSchema = z.object({ commandId: teamCommandIdSchema, scope: governanceRecoveryScopeSchema, digest: z.string().regex(/^[a-f0-9]{64}$/), bytes: z.number().int().positive().max(2 * 1024 * 1024), createdAt: z.number().int().nonnegative(), state: z.enum(['pending', 'unknown', 'rejected', 'committed']), error: z.string().max(2000).nullable(), receipt: z.union([governanceReceiptSchema, taskInputReceiptSchema, lessonReceiptSchema]).nullable() }).strict()
 const indexSchema = z.object({ version: z.literal(1), pin: governanceTransportPinSchema, rows: z.array(rowSchema).max(512) }).strict()

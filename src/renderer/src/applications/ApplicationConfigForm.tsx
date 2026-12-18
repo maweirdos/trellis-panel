@@ -1,9 +1,9 @@
-import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
 import { FolderOpen, Loader2, Plus, Trash2 } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
+import { api } from '@/api'
+import { Select } from '@/components/Select'
+import { Button } from '@/my/ui'
 import { applicationSaveSchema, type ApplicationConfig, type ApplicationDefinition, type ApplicationPort, type ApplicationSaveInput } from '@shared/app-runtime'
-import { api } from '../api'
-import { Select } from '../components/Select'
-import { Button } from '../my/ui'
 import { applicationsGeneration, saveApplication } from './useApplications'
 
 type OverrideDraft = { key: string; action: 'keep' | 'replace' | 'clear'; value: string; existing: boolean }

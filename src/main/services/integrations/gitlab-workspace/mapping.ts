@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import type { GitlabConflict, GitlabField, GitlabFields, GitlabIssue, GitlabMapping } from '../../../../shared/gitlab-integration'
-import type { GitlabBaseline } from './types'
+import { IntegrationError } from '@main/services/integrations/types'
+import type { GitlabConflict, GitlabField, GitlabFields, GitlabIssue, GitlabMapping } from '@shared/gitlab-integration'
 import type { GitlabLocalTask } from './tasks'
-import { IntegrationError } from '../types'
+import type { GitlabBaseline } from './types'
 
 export const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 function comparable(field: GitlabField, value: unknown): unknown { return field === 'labels' || field === 'assignees' ? Array.isArray(value) ? [...value].sort() : value : value }

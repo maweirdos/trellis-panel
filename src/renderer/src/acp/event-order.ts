@@ -1,4 +1,4 @@
-import type { TimelineEvent } from '../../../shared/types'
+import type { TimelineEvent } from '@shared/types'
 
 /** Sequence orders saved facts; overlapping delivery lists anchor unsaved facts. */
 export function orderTimelineEvents(byId: ReadonlyMap<string, TimelineEvent>, sources: readonly (readonly TimelineEvent[])[]): TimelineEvent[] {

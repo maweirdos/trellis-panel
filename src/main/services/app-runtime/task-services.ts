@@ -1,6 +1,10 @@
 import { randomUUID as cryptoId } from 'node:crypto'
 import { userInfo } from 'node:os'
-import type { CruxWorkLocal, CruxWorkQuery } from '../../../shared/crux-work'
+import { taskDevelopmentKey } from '@main/services/crux/task-development-identity'
+import { CruxWorkError } from '@main/services/crux/task-workspace-source'
+import { gitWorkspace } from '@main/services/git-workspace'
+import { resolveWorkcopy } from '@main/services/workcopy-use'
+import type { ApplicationLaunchPreview, ApplicationSummary, ApplicationTaskServiceUse } from '@shared/app-runtime'
 import {
   applicationTaskPlanRequestSchema, applicationTaskVerifyRequestSchema, applicationTaskStartRequestSchema,
   applicationTaskReuseRequestSchema, applicationTaskDetachRequestSchema, applicationTaskSleepRequestSchema,
@@ -8,19 +12,21 @@ import {
   type ApplicationTaskUseResult, type ApplicationTaskVerifyRequest, type ApplicationTaskStartRequest,
   type ApplicationTaskReuseRequest, type ApplicationTaskDetachRequest, type ApplicationTaskSleepRequest,
   type ApplicationTaskSleepResult, type ApplicationSharedService,
-} from '../../../shared/app-task-runtime'
-import type { ApplicationLaunchPreview, ApplicationSummary, ApplicationTaskServiceUse } from '../../../shared/app-runtime'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
-import { gitWorkspace } from '../git-workspace'
-import { resolveWorkcopy } from '../workcopy-use'
-import { taskDevelopmentKey } from '../crux/task-development-identity'
-import { CruxWorkError } from '../crux/task-workspace-source'
-import { canonicalDirectory } from './lib/persistence'
+} from '@shared/app-task-runtime'
+import type { CruxWorkLocal, CruxWorkQuery } from '@shared/crux-work'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import { taskRuntimeNodeId } from '@shared/task-runtime-group'
 import type { ApplicationRuntime, MemberApplication, SharedProvider } from './lib/controller'
 import type { MemberRoots } from './lib/member-applications'
-import { taskRuntimeNodeId } from '../../../shared/task-runtime-group'
-import type { RuntimePortAssignment } from './types'
-import { AppRuntimeError, runtimeFailure, type ApplicationTaskReferenceOwner, type ApplicationTaskLaunchGuard, type ApplicationLaunchInspection } from './types'
+import { canonicalDirectory } from './lib/persistence'
+import {
+  type RuntimePortAssignment,
+  AppRuntimeError,
+  runtimeFailure,
+  type ApplicationTaskReferenceOwner,
+  type ApplicationTaskLaunchGuard,
+  type ApplicationLaunchInspection,
+} from './types'
 
 export type ResolvedApplicationTaskContext = {
   local: CruxWorkLocal
@@ -36,7 +42,7 @@ export type TaskApplicationService = ReturnType<typeof createTaskApplicationServ
 export type TaskSleepPreview = { reference: ApplicationTaskServiceUse; stop: boolean }
 
 async function memberContext(sessionId: string, memberKey: string, integrationId?: string): Promise<NativeContext> {
-  const { resolveTaskMember } = await import('../task-execution/member-context')
+  const { resolveTaskMember } = await import('@main/services/task-execution/member-context')
   const resolved = await resolveTaskMember(sessionId, memberKey, integrationId === undefined ? 'task' : 'integration', integrationId).catch(error => {
     throw new AppRuntimeError(error instanceof Error ? error.message : '请重新核对任务目录', IpcErrorCode.Conflict)
   })

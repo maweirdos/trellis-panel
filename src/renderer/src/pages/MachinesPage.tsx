@@ -1,7 +1,7 @@
 import type { JSX } from 'react'
-import { useCrux } from '../crux/store'
-import { useMy } from '../my/store'
-import { useApp } from '../store'
+import { useCrux } from '@/crux/store'
+import { useMy } from '@/my/store'
+import { useApp } from '@/store'
 import { MachineRuntimeConsole } from './MachineRuntimeConsole'
 
 export function MachinesPage(): JSX.Element {

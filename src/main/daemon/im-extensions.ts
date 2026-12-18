@@ -1,8 +1,8 @@
-import type { FeishuDocumentReadContext } from '../services/integrations/external-work/feishu-doc'
+import { DaemonError } from '@main/platform/errors'
+import type { FeishuDocumentReadContext } from '@main/services/integrations/external-work/feishu-doc'
 import type { ChannelGatewayPort } from './bot-domain/channel-gateway'
 import type { DaemonCapabilityKernelPorts } from './capabilities/ports'
 import type { DingTalkRuntimePort } from './dingtalk-execution'
-import { DaemonError } from '../platform/errors'
 import { channelContributions } from './provider-contributions'
 import { ProviderExtensions, type ProviderInstaller } from './provider-extensions'
 

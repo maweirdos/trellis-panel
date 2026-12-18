@@ -1,4 +1,4 @@
-import type { OpenArtifactMcpGrant } from '../../../shared/open-artifact'
+import type { OpenArtifactMcpGrant } from '@shared/open-artifact'
 
 export type OpenArtifactMcpToolName = 'Artifact' | 'ArtifactData' | 'ArtifactComments'
 

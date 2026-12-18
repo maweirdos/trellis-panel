@@ -1,9 +1,9 @@
-import { type JSX } from 'react'
 import { Plus } from 'lucide-react'
+import { type JSX } from 'react'
+import { useCrux } from '@/crux/store'
+import { Field, inputClass, textareaClass, Select } from '@/crux/ui'
+import { Button, Checkbox } from '@/my/ui'
 import type { TeamCodeResource, TeamSpaceResourceLink } from '@shared/team-code-resources'
-import { Button, Checkbox } from '../../my/ui'
-import { useCrux } from '../store'
-import { Field, inputClass, textareaClass, Select } from '../ui'
 import { ResourceLoadState, ResourceRecovery, ResourceSummary } from './ResourceControls'
 import { useResourceCommands, useResourceDraft, useResourceList, useResourceOwner, useResourceSurfaceKey } from './resource-state'
 

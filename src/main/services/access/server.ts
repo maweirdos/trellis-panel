@@ -12,20 +12,20 @@
  *
  * Clean-room 声明：本协议为独立设计，未复制任何第三方代码或文档原文。
  */
-import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'http'
+import { createHash } from 'node:crypto'
+import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http'
 import { app } from 'electron'
-import { getSettings } from '../store'
-import { listSessions, openSession } from '../chat-store'
-import { getSnapshot } from '../../state'
-import { GatewayManager } from '../gateway/manager'
+import { listSessions, openSession } from '@main/services/chat-store'
+import { GatewayManager } from '@main/services/gateway/manager'
+import { getSettings } from '@main/services/store'
+import type { withDesktopTeamService } from '@main/services/team-desktop'
+import { getSnapshot } from '@main/state'
+import { ApplicationAccessRoutes } from './app-routes'
+import { EditorTaskMcpBridge } from './editor-task-mcp'
+import { writeAccessEndpoint } from './endpoint'
 import { accessEventLog, type Cursor } from './event-log'
 import { IdempotencyCache } from './idempotency'
 import { getAccessToken, issueClientToken, revokeClientToken, rotateAccessToken, verifyToken } from './token'
-import { writeAccessEndpoint } from './endpoint'
-import { ApplicationAccessRoutes } from './app-routes'
-import { EditorTaskMcpBridge } from './editor-task-mcp'
-import { createHash } from 'node:crypto'
-import type { withDesktopTeamService } from '../team-desktop'
 
 const PROTOCOL_VERSION = 'tpap/1'
 const MAX_BODY_BYTES = 1024 * 1024

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type MutableRefObject } from 'react'
 import { hasBlockingRuntimeRequest } from './threadControlState'
 import type { ConversationApplyResult, ConversationRun, ConversationThreadProjection, ThreadReadTarget } from './threadProjectionModel'
-import { buildComposerOutgoingText, type ComposerModel } from './useComposerSend'
 import { updateComposerDraft, type ComposerDraftContent } from './useComposerDraft'
+import { buildComposerOutgoingText, type ComposerModel } from './useComposerSend'
 import { unavailableModelReason, type ConversationModelCatalog } from './useConversationModelCatalog'
 import type { ConversationThreadController } from './useConversationThread'
 

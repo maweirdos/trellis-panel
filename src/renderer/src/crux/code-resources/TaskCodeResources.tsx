@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { hasLocalWorkBridge } from '@/crux/local-work'
+import { Button } from '@/my/ui'
 import type { CruxTask } from '@shared/crux'
 import type { TeamCodeResource, TeamTaskCodeResourceDto } from '@shared/team-code-resources'
-import { Button } from '../../my/ui'
-import { hasLocalWorkBridge } from '../local-work'
 import { ResourceLoadState, ResourceRecovery, ResourceSummary } from './ResourceControls'
 import { useResourceCommands, useResourceDraft, useResourceList, useResourceOwner, useResourceSurfaceKey } from './resource-state'
 

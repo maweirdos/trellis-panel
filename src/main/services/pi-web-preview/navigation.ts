@@ -1,5 +1,5 @@
 import type { WebContents } from 'electron'
-import { openArtifactService } from '../open-artifact/service'
+import { openArtifactService } from '@main/services/open-artifact/service'
 import type { PiWebPreviewService } from './index'
 
 const guarded = new WeakSet<WebContents>()

@@ -1,13 +1,13 @@
-import { knowledgeAccess } from '../knowledge-access/service'
-import { materialWrite } from '../knowledge-access/materials'
 import { randomUUID } from 'node:crypto'
-import { kbDocById, kbSearch } from '../knowledge'
-import { getSnapshot, getProjectGeneration } from '../../state'
-import { writeFileSync, mkdirSync, existsSync, readdirSync, readFileSync } from 'fs'
-import { join } from 'path'
-import { errorMessage } from '../../../shared/errors'
-import { accessEventLog } from '../access/event-log'
-import { insideRoot } from '../fence'
+import { mkdirSync, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { accessEventLog } from '@main/services/access/event-log'
+import { insideRoot } from '@main/services/fence'
+import { kbDocById, kbSearch } from '@main/services/knowledge'
+import { materialWrite } from '@main/services/knowledge-access/materials'
+import { knowledgeAccess } from '@main/services/knowledge-access/service'
+import { getSnapshot, getProjectGeneration } from '@main/state'
+import { errorMessage } from '@shared/errors'
 import type {
   ContextHit,
   GatewayLogEntry,

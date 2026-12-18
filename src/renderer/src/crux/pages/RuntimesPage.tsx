@@ -1,8 +1,8 @@
 import type { JSX } from 'react'
-import { MachineRuntimeConsole } from '../../pages/MachineRuntimeConsole'
-import { useMy } from '../../my/store'
-import { useApp } from '../../store'
-import { useCrux } from '../store'
+import { useCrux } from '@/crux/store'
+import { useMy } from '@/my/store'
+import { MachineRuntimeConsole } from '@/pages/MachineRuntimeConsole'
+import { useApp } from '@/store'
 
 export function RuntimesPage(): JSX.Element {
   const setPage = useApp((state) => state.setPage)

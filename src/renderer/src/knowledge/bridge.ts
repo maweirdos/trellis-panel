@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { api, hasIpc } from '../api'
-import { useApp } from '../store'
-import { projectRootKey } from '../my/navigation'
-import type { KnowledgeApi, KnowledgeContext, KnowledgeResult, KnowledgeStatus } from '../../../shared/knowledge-access'
+import { api, hasIpc } from '@/api'
+import { projectRootKey } from '@/my/navigation'
+import { useApp } from '@/store'
+import type { KnowledgeApi, KnowledgeContext, KnowledgeResult, KnowledgeStatus } from '@shared/knowledge-access'
 
 const scopeListeners = new Set<(root: string, sessionId?: string) => void>()
 export function notifyKnowledgeScope(root: string, sessionId?: string): void { for (const listener of scopeListeners) listener(root, sessionId) }

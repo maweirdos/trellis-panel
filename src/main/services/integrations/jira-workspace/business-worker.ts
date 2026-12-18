@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import type { WorkspaceGrant, DaemonRequest } from '../../../../shared/daemon'
-import { cruxTaskActionSchema } from '../../../../shared/crux-schema'
-import type { IntegrationJob } from '../../../../shared/integration-work'
-import type { NativeTeamBusinessSender } from '../../crux/task-progress-sender'
-import type { IntegrationJobLedger, IntegrationJobScheduler, IntegrationWorkPort } from '../work-ports'
+import type { NativeTeamBusinessSender } from '@main/services/crux/task-progress-sender'
+import type { IntegrationJobLedger, IntegrationJobScheduler, IntegrationWorkPort } from '@main/services/integrations/work-ports'
+import { cruxTaskActionSchema } from '@shared/crux-schema'
+import type { WorkspaceGrant, DaemonRequest } from '@shared/daemon'
+import type { IntegrationJob } from '@shared/integration-work'
 import { stableUuid } from './business-hooks'
-import { JiraWorkspaceRepository, digest } from './repository'
-import { jiraJobSource, sameGrant, JiraWorkspaceError, type JiraWorkspaceAuthority } from './types'
 import { JiraRemote } from './lib/remote'
 import { prepareTransition, applyTransition } from './lib/writes'
+import { JiraWorkspaceRepository, digest } from './repository'
+import { jiraJobSource, sameGrant, JiraWorkspaceError, type JiraWorkspaceAuthority } from './types'
 
 type Entry = ReturnType<JiraWorkspaceRepository['read']>['businessDispatches'][number]
 class IneligibleBusinessAction extends Error {}

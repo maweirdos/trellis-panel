@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent } from 'react'
 import { clsx } from 'clsx'
 import {
   AlertTriangle,
@@ -14,12 +13,13 @@ import {
   Sparkles,
   X
 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent } from 'react'
+import { api, hasIpc } from '@/api'
+import { Button, Modal, Tooltip } from '@/my/ui'
 import {
   type ExternalWorkAttachment,
   type ExternalWorkScope
 } from '@shared/external-work'
-import { api, hasIpc } from '../api'
-import { Button, Modal, Tooltip } from '../my/ui'
 import {
   getCachedExternalAttachment,
   invalidateCachedExternalAttachment,

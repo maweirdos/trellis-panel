@@ -1,8 +1,8 @@
-import { lazy, Suspense, type JSX } from 'react'
-import { BrandMark } from '../my/BrandMark'
-import { BrandWordmark } from '../my/BrandWordmark'
-import type { ConversationTimelineProps } from './ConversationTimeline'
 import './conversation-timeline.css'
+import { lazy, Suspense, type JSX } from 'react'
+import { BrandMark } from '@/my/BrandMark'
+import { BrandWordmark } from '@/my/BrandWordmark'
+import type { ConversationTimelineProps } from './ConversationTimeline'
 
 const History = lazy(() => import('./ConversationTimeline').then(m => ({ default: m.ConversationTimeline })))
 

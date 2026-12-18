@@ -1,5 +1,5 @@
-import { existsSync, realpathSync, statSync } from 'fs'
-import { dirname, join, relative, resolve, sep } from 'path'
+import { existsSync, realpathSync, statSync } from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 
 /**
  * 文档路径边界与观测 runtime 目录识别（design §4.1/§5.1）。

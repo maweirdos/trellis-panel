@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import type { PlatformProfile } from '../../shared/types'
+import type { PlatformProfile } from '@shared/types'
 
 // Catalog order is the Studio display order.
 const PLATFORM_CATALOG = {

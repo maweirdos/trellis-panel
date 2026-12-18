@@ -1,9 +1,12 @@
 import { createHash } from 'node:crypto'
 import { lstatSync, mkdirSync, readdirSync, rmSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import * as nodeModule from 'node:module'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { setFlagsFromString } from 'node:v8'
+import { daemonStartupFailure, recordDaemonStartupFailure } from './daemon/startup-failure'
+import { captureOnboarding } from './onboarding'
+import { useBuild } from './platform/build-use.mts'
 import {
   getAppDataPath,
   getAppName,
@@ -16,12 +19,9 @@ import {
   parseUserDataArg
 } from './platform/host-env'
 import { installFallbackProtectedStorage } from './platform/protected-storage'
-import { daemonStartupFailure, recordDaemonStartupFailure } from './daemon/startup-failure'
-import { fastAcquireNamedMutex } from './platform/win32-fast'
-import { captureOnboarding } from './onboarding'
-import { profileDirectory, profilePaths, resolveProfileRoot } from './platform/storage-paths'
 import { collectRoleSessions, createRoleSession } from './platform/role-storage'
-import { useBuild } from './platform/build-use.mts'
+import { profileDirectory, profilePaths, resolveProfileRoot } from './platform/storage-paths'
+import { fastAcquireNamedMutex } from './platform/win32-fast'
 
 // 判断是否处于 ELECTRON_RUN_AS_NODE=1 纯 Node 宿主模式；必须在任何子模块加载或子进程派生前立即清理环境变量，
 // 防止 codex.exe / claude.exe / open-artifact / node 等子进程继承污染。

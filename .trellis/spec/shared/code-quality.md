@@ -58,13 +58,18 @@ Follow the root [local-only validation rule](../../../AGENTS.md). Keep project-a
 Run the checks relevant to the changed layer:
 
 ```sh
-npm run typecheck
+npm run check:standards
+npm run check:all
 npm run build
 npm run check:acpx
 npm run check:ui
 ```
 
-The repository has no lint script. Type, build and UI checks do not prove native process behavior, permissions or external-provider acceptance.
+All TypeScript projects enable `noUnusedLocals` and `noFallthroughCasesInSwitch`. Source modules must follow the automated standards gate (`npm run check:standards`, also part of `npm run check:all`):
+- **Path aliases over `../`**: Use `@main/*`, `@preload/*`, `@shared/*`, `@/*`, `@workspace/*`, `@kb-engine`, `@mobile/*`, `@brand/*`, `@team-service/*`, and `@team-web/*` for cross-directory imports (keep `./` for sibling/child modules; files directly loaded by plain-Node scripts or build configs keep relative paths).
+- **`node:` protocol prefix**: Always import Node.js built-ins with `node:` (e.g., `node:fs`, `node:path`).
+- **Import placement, dedup & order**: Place all `import` declarations at the top of the file, merge duplicate imports from the same module, and group in order: side-effects -> `node:` -> external packages -> `@` aliases -> `../` -> `./` (sorted lexicographically within each non-side-effect group).
+- **Formatting & forbidden directives**: Follow `.editorconfig` (UTF-8, LF, 2 spaces), avoid `@ts-ignore`, and never use `var`.
 
 ## Naming Conventions
 

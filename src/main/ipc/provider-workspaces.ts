@@ -1,11 +1,11 @@
+import { createDingTalkWorkspaceClient, createExternalWorkClient, createFeishuWorkspaceClient, createGitlabWorkspaceClient, createJiraWorkspaceClient } from '@main/services/daemon-client/provider-workspaces'
+import { getProjectGeneration, getProjectRoot } from '@main/state'
 import type { WindowDeps } from './deps'
-import { getProjectGeneration, getProjectRoot } from '../state'
-import { createDingTalkWorkspaceClient, createExternalWorkClient, createFeishuWorkspaceClient, createGitlabWorkspaceClient, createJiraWorkspaceClient } from '../services/daemon-client/provider-workspaces'
-import { registerExternalWorkIpc } from './external-work'
-import { registerJiraIntegrationIpc } from './jira-integration'
-import { registerGitlabIntegrationIpc } from './gitlab-integration'
 import { registerDingTalkIntegrationIpc } from './dingtalk-integration'
+import { registerExternalWorkIpc } from './external-work'
 import { registerFeishuIntegrationIpc } from './feishu-integration'
+import { registerGitlabIntegrationIpc } from './gitlab-integration'
+import { registerJiraIntegrationIpc } from './jira-integration'
 
 /** Native window/frame authority and GUI selection precede every provider facade.
  * All provider stores/workers remain in the single leased daemon. */

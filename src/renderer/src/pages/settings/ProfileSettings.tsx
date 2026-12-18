@@ -1,10 +1,9 @@
-import { useState, type JSX } from 'react'
 import { Camera, Check, Laptop, RotateCcw, Shuffle, UserRound, Users, X } from 'lucide-react'
-import { hasIpc } from '../../api'
-import { ConnectionPanel } from '../../crux/ConnectionPanel'
-import { identityTone, orgMonogram } from '@workspace/collaboration/identity-tone'
-import { FeedbackNotice } from '../../my/FeedbackNotice'
-import { Button, Modal, Tooltip } from '../../my/ui'
+import { useState, type JSX } from 'react'
+import { hasIpc } from '@/api'
+import { ConnectionPanel } from '@/crux/ConnectionPanel'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { Button, Modal, Tooltip } from '@/my/ui'
 import {
   ILLUSTRATED_USER_AVATAR_IDS,
   pickRandomUserAvatarId,
@@ -14,7 +13,8 @@ import {
   useUserProfile,
   writeUserAvatar,
   type UserAvatarId
-} from '../../my/user-profile'
+} from '@/my/user-profile'
+import { identityTone, orgMonogram } from '@workspace/collaboration/identity-tone'
 import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 
 function formatOriginHost(origin: string | null): string | null {

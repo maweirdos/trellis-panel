@@ -1,7 +1,7 @@
-import { accountChangeChannel, sessionKeys } from './session-keys'
 import { z } from 'zod'
-import { sessionProofHeaders, sessionVerified } from '../../../src/shared/contracts/team-session'
+import { sessionProofHeaders, sessionVerified } from '@shared/contracts/team-session'
 import { TEAM_MAX_REQUEST_BYTES, TEAM_MAX_RESPONSE_BYTES, teamApiReplySchema, teamCommandReplySchema, teamIdSchema, type TeamCommandReply, type TeamSession } from './contracts'
+import { accountChangeChannel, sessionKeys } from './session-keys'
 
 export class ApiError extends Error {
   constructor(readonly code: string, message: string, readonly status = 0, readonly uncertain = false) { super(message) }

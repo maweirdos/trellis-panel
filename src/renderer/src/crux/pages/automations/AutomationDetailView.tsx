@@ -1,4 +1,3 @@
-import { useEffect, useMemo, useState, type JSX } from 'react'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -15,6 +14,13 @@ import {
   Trash2,
   Unlink,
 } from 'lucide-react'
+import { useEffect, useMemo, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { openFocusedConversationInHome } from '@/crux/execution/navigation'
+import { statusDisplayName, useCrux } from '@/crux/store'
+import { Field, Select, inputClass, textareaClass } from '@/crux/ui'
+import { Button, DisclosureGrid, Dropdown, DropdownItem, Switch, Tooltip } from '@/my/ui'
 import type {
   CruxAgent,
   CruxAutomation,
@@ -46,12 +52,6 @@ import {
   validateAutomationSchedule,
   type CruxAutomationSchedule,
 } from '@shared/crux-automation-schedule'
-import { api } from '../../../api'
-import { confirmDialog } from '../../../components/Dialogs'
-import { Button, DisclosureGrid, Dropdown, DropdownItem, Switch, Tooltip } from '../../../my/ui'
-import { openFocusedConversationInHome } from '../../execution/navigation'
-import { statusDisplayName, useCrux } from '../../store'
-import { Field, Select, inputClass, textareaClass } from '../../ui'
 import { RunHistoryPanel, runOutcomeMeta } from './RunHistoryPanel'
 import { ScheduleBuilder } from './ScheduleBuilder'
 import type { AutomationRuntimeController } from './useAutomationRuntime'

@@ -1,9 +1,9 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { z } from 'zod'
-import { TeamStoreCore } from './store-core'
+import { TEAM_MAX_RESPONSE_BYTES } from '@shared/team-platform'
 import { TeamServiceError } from './errors'
+import { TeamStoreCore } from './store-core'
 import type { StoreOptions, StoreRequest, StoreResponse } from './store-types'
-import { TEAM_MAX_RESPONSE_BYTES } from '../../../src/shared/team-platform'
 
 if (!parentPort) throw new Error('Team store must run in its owned worker')
 const port = parentPort

@@ -1,10 +1,25 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ChevronRight, MoreHorizontal, Plus } from 'lucide-react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { Select } from '@/components/Select'
+import { openExternalSourceInMyTasks } from '@/external-work'
+import { projectRootKey } from '@/my/navigation'
+import { IntegrationJobHistory, IntegrationResourceState, IntegrationSection, type IntegrationResource, type IntegrationSectionAction } from '@/my/pages/integrations/IntegrationSections'
+import { useIntegrationAction, useIntegrationRead } from '@/my/pages/integrations/hooks'
+import type { ProviderWorkspaceProps } from '@/my/pages/integrations/provider-workspace'
+import { Button, DisclosureGrid, Dropdown, Modal, ModalPresence, Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
+import { useEscLayer } from '@/utils/use-esc-layer'
 import type { IntegrationJob, IntegrationSource, RetainedIntegrationSource, SyncPlan } from '@shared/integration-work'
 import type { JiraData, JiraIntegrationApi, JiraPlan, JiraItemReceipt } from '@shared/jira-integration'
-import { Select } from '../../../../../components/Select'
-import { useEscLayer } from '../../../../../utils/use-esc-layer'
-import { Button, DisclosureGrid, Dropdown, Modal, ModalPresence, Tooltip } from '../../../../ui'
+import { JiraImportDialog } from './JiraDialogs'
+import { JiraFlowHeader } from './JiraFlowHeader'
+import { emptyJiraMapping } from './JiraMappingFields'
+import { JiraPlanDialog } from './JiraPlanFlow'
+import { JiraSourceDialog, type JiraPreparedSource } from './JiraSourceDialog'
+import { JiraGlobalAndSpacesMapping } from './JiraSpaceMappingSection'
+import { jiraIntegrationBridge } from './bridge'
+import { useJiraConfirmation } from './use-jira-confirmation'
+import { jiraImportSettled, useJiraImportSubmissions } from './use-jira-import-submissions'
 
 function JiraDiagnosticsDisclosure({ children }: { children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -16,21 +31,6 @@ function JiraDiagnosticsDisclosure({ children }: { children: ReactNode }): JSX.E
     <DisclosureGrid open={open}><div className="mt-2 space-y-3">{children}</div></DisclosureGrid>
   </div>
 }
-import { projectRootKey } from '../../../../navigation'
-import { useApp } from '../../../../../store'
-import { openExternalSourceInMyTasks } from '../../../../../external-work'
-import { IntegrationJobHistory, IntegrationResourceState, IntegrationSection, type IntegrationResource, type IntegrationSectionAction } from '../../IntegrationSections'
-import type { ProviderWorkspaceProps } from '../../provider-workspace'
-import { useIntegrationAction, useIntegrationRead } from '../../hooks'
-import { jiraIntegrationBridge } from './bridge'
-import { emptyJiraMapping } from './JiraMappingFields'
-import { JiraImportDialog } from './JiraDialogs'
-import { JiraPlanDialog } from './JiraPlanFlow'
-import { JiraSourceDialog, type JiraPreparedSource } from './JiraSourceDialog'
-import { JiraFlowHeader } from './JiraFlowHeader'
-import { useJiraConfirmation } from './use-jira-confirmation'
-import { jiraImportSettled, useJiraImportSubmissions } from './use-jira-import-submissions'
-import { JiraGlobalAndSpacesMapping } from './JiraSpaceMappingSection'
 
 type PageData = { context: JiraData<'context'>; snapshot: JiraData<'snapshot'>; history: JiraData<'history'> }
 type Intent = { kind: 'plan'; initial?: JiraPlan; draft?: JiraPlan } | { kind: 'import' } | { kind: 'account' }

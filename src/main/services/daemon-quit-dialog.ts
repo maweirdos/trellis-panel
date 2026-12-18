@@ -1,14 +1,14 @@
-import { BrowserWindow, nativeTheme } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { windowPreferences } from './window-preferences'
-import { monitorWindowBridge, WindowUnavailable } from './window-readiness'
-import type { DaemonStatus } from '../../shared/daemon'
-import type { DaemonQuitDecision, DaemonQuitState } from '../../shared/daemon-quit'
+import { BrowserWindow, nativeTheme } from 'electron'
+import type { DaemonStatus } from '@shared/daemon'
+import type { DaemonQuitDecision, DaemonQuitState } from '@shared/daemon-quit'
+import { resolveThemePreference } from '@shared/theme'
 import { daemonManager } from './daemon-client/manager'
 import { readDaemonLaunchPreferences } from './daemon-client/preferences'
 import { APPLICATION_ICON } from './notifications'
 import { getSettings } from './store'
-import { resolveThemePreference } from '../../shared/theme'
+import { windowPreferences } from './window-preferences'
+import { monitorWindowBridge, WindowUnavailable } from './window-readiness'
 
 type Pending = { state: DaemonQuitState; resolve: (decision: DaemonQuitDecision) => void; ready(): void }
 let window: BrowserWindow | null = null, pending: Pending | null = null

@@ -4,8 +4,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
-import type { AcpSessionMeta } from '../../../shared/types'
-import { acpHistoryUpdateInputSchema, type AcpTitleProvenance } from '../../../shared/acp-history'
+import { acpHistoryUpdateInputSchema, type AcpTitleProvenance } from '@shared/acp-history'
+import type { AcpSessionMeta } from '@shared/types'
 import { readHistoryDeletion } from './history-deletion'
 
 const preferenceSchema = z.object({

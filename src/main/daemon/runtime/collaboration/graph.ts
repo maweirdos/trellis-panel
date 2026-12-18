@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { isCollaborationApi } from '../../../../shared/collaboration-api-models'
-import { observationPrompt } from '../../../../shared/workflow/dynamic'
-import { pendingInvestigations } from '../../../../shared/workflow/dynamic-evidence'
+import { DaemonError } from '@main/platform/errors'
+import { isCollaborationApi } from '@shared/collaboration-api-models'
 import type {
   CollaborationControl, CollaborationItem, CollaborationRun, CollaborationStep,
-} from '../../../../shared/model-collaboration'
-import { DaemonError } from '../../../platform/errors'
+} from '@shared/model-collaboration'
+import { observationPrompt } from '@shared/workflow/dynamic'
+import { pendingInvestigations } from '@shared/workflow/dynamic-evidence'
 import { priorAttempt, type CollaborationRecord } from './store'
 import type { CollaborationWorkspace } from './workspaces'
 

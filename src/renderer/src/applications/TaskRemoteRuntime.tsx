@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
 import {
   ChevronRight, CircleAlert, CircleCheck, Clock3, History, Laptop, Monitor, Play, RefreshCw, ScanSearch, Square,
 } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { api, hasIpc } from '@/api'
+import { Button, DisclosureGrid, LazyStage, SummaryDisclosure, Tooltip } from '@/my/ui'
 import type { TaskRemoteRuntimeInput, TaskRemoteRuntimeState } from '@shared/task-remote-runtime'
 import type { TeamRemoteRuntimeObservation, TeamRemoteRuntimeOperation, TeamRemoteRuntimeTarget } from '@shared/team-remote-runtime'
-import { api, hasIpc } from '../api'
-import { Button, DisclosureGrid, LazyStage, SummaryDisclosure, Tooltip } from '../my/ui'
 
 type Scope = Pick<TaskRemoteRuntimeInput, 'query' | 'expected'>
 type Operation = TaskRemoteRuntimeInput['operation']

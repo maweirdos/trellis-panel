@@ -1,9 +1,9 @@
-import { useEffect, useState, type JSX } from 'react'
 import { ChevronRight, RefreshCw, RotateCcw } from 'lucide-react'
+import { useEffect, useState, type JSX } from 'react'
+import { DisclosureGrid, Segmented, Tooltip } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import type { TaskChanges, TaskChangesRequest } from '@shared/task-changes'
 import type { TaskExecutionDiffFile, TaskExecutionResult, TaskExecutionSession } from '@shared/task-execution-session'
-import { DisclosureGrid, Segmented, Tooltip } from '../../my/ui'
-import { useInteractionActive } from '../../utils/interaction-scope'
 import { taskExecutionApi } from './api'
 
 const scopes = [

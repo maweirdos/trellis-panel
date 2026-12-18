@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import type { AcpAgentConfig, AcpSessionRecord } from '../../../shared/types'
 import { ACP_HANDOFF_CONTEXT_BYTE_LIMIT, acpHandoffCancelInputSchema, acpHandoffCreateInputSchema, acpHandoffPreviewInputSchema,
-  acpHandoffPreviewSchema, type AcpHandoffOrigin, type AcpHandoffOperationResult, type AcpHandoffPreviewResult } from '../../../shared/acp-handoff'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
-import { HandoffStore, handoffDigest, type HandoffOperationRecord, type HandoffPreviewRecord } from './handoff-store'
+  acpHandoffPreviewSchema, type AcpHandoffOrigin, type AcpHandoffOperationResult, type AcpHandoffPreviewResult } from '@shared/acp-handoff'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
+import type { AcpAgentConfig, AcpSessionRecord } from '@shared/types'
 import type { HandoffArchive } from './handoff-history'
+import { HandoffStore, handoffDigest, type HandoffOperationRecord, type HandoffPreviewRecord } from './handoff-store'
 import { errorMessage, idSchema } from './types'
 
 export interface HandoffSource { meta: AcpSessionRecord; archive: HandoffArchive; fence: string }

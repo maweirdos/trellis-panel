@@ -1,8 +1,8 @@
+import { api } from '@/api'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
 import { collaborationExecutionHead, collaborationHandoff } from '@shared/execution-continuation'
 import type { CollaborationTeamRef } from '@shared/model-collaboration'
 import { sameTeamTaskRef } from '@shared/team-task-execution'
-import { api } from '../../api'
 
 export type CollaborationPreview = {
   action: string

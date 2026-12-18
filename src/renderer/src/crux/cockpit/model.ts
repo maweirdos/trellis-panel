@@ -1,7 +1,7 @@
+import { statusDisplayName } from '@/crux/store'
 import type { CruxSnapshot, CruxStatusCategory, CruxTask, CruxTaskAction } from '@shared/crux'
-import type { CruxWorkspaceContext } from '@shared/crux-remote'
-import { statusDisplayName } from '../store'
 import { getCruxTaskActions, getCruxTaskStageMetadata, isCruxTriageManager } from '@shared/crux-domain/workflow'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
 
 export type NextStepGroup = 'confirm' | 'blocked' | 'handle' | 'continue'
 export const NEXT_STEP_GROUPS: { id: NextStepGroup; label: string }[] = [

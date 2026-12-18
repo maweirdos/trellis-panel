@@ -1,8 +1,8 @@
-import { sessionKeys } from './session-keys'
 import { z } from 'zod'
-import { cruxMaterialScopeSchema, cruxMaterialPendingSchema } from '../../../src/shared/crux-task-materials'
-import { teamCommandIdSchema, teamDigestSchema, teamIdSchema } from '../../../src/shared/team-platform'
+import { cruxMaterialScopeSchema, cruxMaterialPendingSchema } from '@shared/crux-task-materials'
+import { teamCommandIdSchema, teamDigestSchema, teamIdSchema } from '@shared/team-platform'
 import { ApiError } from './client'
+import { sessionKeys } from './session-keys'
 
 const recordSchema = z.object({
   scope: cruxMaterialScopeSchema,

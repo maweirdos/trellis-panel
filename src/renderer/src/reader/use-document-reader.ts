@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { api } from '../api'
-import { useApp } from '../store'
-import { registerDocumentSession } from './document-session-hub'
-import { readingOwnerKey, ReaderRequestOwner } from './reader-owner'
-import { projectRootKey } from '../my/navigation'
-import { relativePathUnderRoot } from '@workspace/reader/reader-paths'
-import { applyScrollPlan, captureScrollPosition, resolveScrollRestore } from './scroll-restore'
-import type { ReadingSessionState } from '@workspace/reader/reading-session'
+import { api } from '@/api'
+import { projectRootKey } from '@/my/navigation'
+import { useApp } from '@/store'
 import type {
   DocumentDiagnostic,
   DocumentDiffOutcome,
   DocumentParsed,
   DocumentReadSuccess
-} from '../../../shared/documents'
+} from '@shared/documents'
+import { relativePathUnderRoot } from '@workspace/reader/reader-paths'
+import type { ReadingSessionState } from '@workspace/reader/reading-session'
+import { registerDocumentSession } from './document-session-hub'
+import { readingOwnerKey, ReaderRequestOwner } from './reader-owner'
+import { applyScrollPlan, captureScrollPosition, resolveScrollRestore } from './scroll-restore'
 
 /**
  * useDocumentReader（S0 G2 第三片）：三入口共用的加载/错误/版本契约。

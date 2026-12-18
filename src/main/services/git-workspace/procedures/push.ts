@@ -1,9 +1,9 @@
-import { gitWorkspacePushSchema, type GitWorkspaceMutationResult } from '../../../../shared/git-workspace'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext } from '../types'
-import { parse, checkScope, guardContext, validBranch } from '../lib/helpers'
-import { runGit, redactGitText } from '../lib/git'
-import { readPushHead, remoteAddress, validateTrackingRefs } from '../lib/remote'
+import { runGit, redactGitText } from '@main/services/git-workspace/lib/git'
+import { parse, checkScope, guardContext, validBranch } from '@main/services/git-workspace/lib/helpers'
+import { readPushHead, remoteAddress, validateTrackingRefs } from '@main/services/git-workspace/lib/remote'
+import { GitWorkspaceError, workspaceFailure, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext } from '@main/services/git-workspace/types'
+import { gitWorkspacePushSchema, type GitWorkspaceMutationResult } from '@shared/git-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
 
 export async function push(context: GitWorkspaceProcedureContext, root: string, input: unknown, options: GitWorkspaceOperationOptions): Promise<GitWorkspaceMutationResult> {
   try {

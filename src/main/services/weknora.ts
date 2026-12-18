@@ -1,8 +1,8 @@
+import { randomBytes } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, join, relative, sep } from 'node:path'
 import { net } from 'electron'
-import { protectedStorage as safeStorage } from '../platform/protected-storage'
-import { randomBytes } from 'crypto'
-import { existsSync, readFileSync } from 'fs'
-import { basename, join, relative, sep } from 'path'
+import { protectedStorage as safeStorage } from '@main/platform/protected-storage'
 import type {
   WeknoraConfig,
   WeknoraDocSummary,
@@ -10,7 +10,7 @@ import type {
   WeknoraKbSummary,
   WeknoraPushResult,
   WeknoraReadResult
-} from '../../shared/types'
+} from '@shared/types'
 
 /**
  * WeKnora REST 客户端（公司级知识库联动）。

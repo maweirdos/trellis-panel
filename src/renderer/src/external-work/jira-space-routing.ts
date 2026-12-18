@@ -1,7 +1,4 @@
-import type { CruxSnapshot, CruxSpace, CruxStatusCategory, CruxTask } from '@shared/crux'
-import type { ExternalWorkItem, ExternalWorkItemDetail, ExternalWorkStatusCategory } from '@shared/external-work'
-import { sameTaskExternalRef } from '@shared/task-execution-session'
-import { api } from '../api'
+import { api } from '@/api'
 import {
   DEFAULT_JIRA_MILESTONES,
   DEFAULT_SPACE_JIRA_MAPPING,
@@ -9,8 +6,11 @@ import {
   type JiraMilestoneMapping,
   type SpaceExtendedSettings,
   type SpaceJiraMapping
-} from '../crux/collaboration-platform-store'
-import { useCrux } from '../crux/store'
+} from '@/crux/collaboration-platform-store'
+import { useCrux } from '@/crux/store'
+import type { CruxSnapshot, CruxSpace, CruxStatusCategory, CruxTask } from '@shared/crux'
+import type { ExternalWorkItem, ExternalWorkItemDetail, ExternalWorkStatusCategory } from '@shared/external-work'
+import { sameTaskExternalRef } from '@shared/task-execution-session'
 
 export interface SpaceMatchCandidate {
   space: CruxSpace

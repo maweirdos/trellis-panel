@@ -1,7 +1,7 @@
-import type { RuntimeBody } from '../../../shared/daemon-runtime'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
-import { formatUserFacingExecutionError, type TaskExecutionSession } from '../../../shared/task-execution-session'
-import { pathKey } from '../private-conversations/files'
+import { pathKey } from '@main/services/private-conversations/files'
+import type { RuntimeBody } from '@shared/daemon-runtime'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
+import { formatUserFacingExecutionError, type TaskExecutionSession } from '@shared/task-execution-session'
 import { buildRideAlongDelta } from './context-envelope'
 import { assertPanelDirectories, assertPanelPurpose, capturePanelSource, panelExecutionDirectory } from './panel-admission'
 

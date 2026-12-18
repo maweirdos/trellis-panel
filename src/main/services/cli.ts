@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { BrowserWindow } from 'electron'
 
 export interface CliRun {

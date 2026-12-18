@@ -1,11 +1,11 @@
-import { protectedStorage as safeStorage } from '../platform/protected-storage'
-import type { AiApiFormat, AiChatResult, AiConfig, AiConnectionTestResult, ChatImage, ChatMessage, ModelFetchResult, ModelItem, ModelTestResult, ThinkingLevel } from '../../shared/types'
-import { errorMessage, isAbortError } from '../../shared/errors'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../shared/ipc-errors'
+import { writeAtomic } from '@main/platform/files'
+import { isPackagedApp } from '@main/platform/host-env'
+import { protectedStorage as safeStorage } from '@main/platform/protected-storage'
+import { modelCatalogPath, profileRoot } from '@main/platform/storage-paths'
+import { errorMessage, isAbortError } from '@shared/errors'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
+import type { AiApiFormat, AiChatResult, AiConfig, AiConnectionTestResult, ChatImage, ChatMessage, ModelFetchResult, ModelItem, ModelTestResult, ThinkingLevel } from '@shared/types'
 import { proxiedFetch } from './proxy'
-import { writeAtomic } from '../platform/files'
-import { isPackagedApp } from '../platform/host-env'
-import { modelCatalogPath, profileRoot } from '../platform/storage-paths'
 
 /**
  * 应用内 AI 客户端 —— OpenAI 兼容 /chat/completions。
@@ -1421,7 +1421,7 @@ interface ModelsDevEntry {
 }
 
 async function loadModelsDevCatalog(app: { getPath: (name: 'userData' | 'home' | 'appData' | 'temp') => string }): Promise<Record<string, ModelsDevModel> | null> {
-  const { readFileSync, existsSync, statSync } = await import('fs')
+  const { readFileSync, existsSync, statSync } = await import('node:fs')
   let cachePath: string | undefined
   try { cachePath = modelCatalogPath(profileRoot(app), isPackagedApp() ? 'production' : 'development', true) }
   catch { process.emitWarning('本地模型目录缓存不可用', { code: 'MODEL_CACHE_UNAVAILABLE' }) }

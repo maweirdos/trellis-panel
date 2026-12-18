@@ -1,9 +1,9 @@
-import { getUserDataPath } from '../../platform/host-env'
 import * as Effect from 'effect/Effect'
-import type { AcpAgentConfig, AcpSessionStatus } from '../../../shared/types'
-import { resolveAdmittedLocalProvider } from './local-providers'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
+import { getUserDataPath } from '@main/platform/host-env'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
+import type { AcpAgentConfig, AcpSessionStatus } from '@shared/types'
 import { make as makeKeyedLock } from './core/keyed-lock'
+import { resolveAdmittedLocalProvider } from './local-providers'
 
 export type AcpRuntimeReleaseReason =
   | 'turn-settled'

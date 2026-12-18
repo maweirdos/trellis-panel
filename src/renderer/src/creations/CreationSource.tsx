@@ -1,12 +1,12 @@
-import { useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { ArrowUpRight, FileText, Loader2, RefreshCw } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { conversationClient, conversationError, conversationValue } from '@/conversations/client'
+import { showPrivateConversation } from '@/conversations/private-navigation'
+import { selectConversation } from '@/conversations/workspace'
+import { useCrux } from '@/crux/store'
+import { Button } from '@/my/ui'
+import { useInteractionGuard } from '@/utils/interaction-scope'
 import type { CreationPrivateSource } from '@shared/creations'
-import { conversationClient, conversationError, conversationValue } from '../conversations/client'
-import { showPrivateConversation } from '../conversations/private-navigation'
-import { selectConversation } from '../conversations/workspace'
-import { useCrux } from '../crux/store'
-import { Button } from '../my/ui'
-import { useInteractionGuard } from '../utils/interaction-scope'
 
 /** This owner-only clue never grants access; resolve the original conversation again. */
 export function CreationSource({ source, disabled }: { source: CreationPrivateSource; disabled: boolean }): JSX.Element {

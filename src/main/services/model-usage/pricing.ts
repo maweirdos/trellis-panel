@@ -1,4 +1,4 @@
-import type { UsageTokenTotals } from '../../../shared/model-usage'
+import type { UsageTokenTotals } from '@shared/model-usage'
 import {
   getPricingLookupMaps,
   normalizePricingKey,

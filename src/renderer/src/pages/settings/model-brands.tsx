@@ -1,5 +1,5 @@
+import { Bot, Zap } from 'lucide-react'
 import type { JSX } from 'react'
-import { Bot, Cpu, Sparkles, Zap } from 'lucide-react'
 
 // 1. OpenAI (官方黑色单色极简图标)
 export function OpenAiIcon({ size = 18, className = '' }: { size?: number; className?: string }): JSX.Element {

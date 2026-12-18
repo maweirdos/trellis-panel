@@ -1,18 +1,18 @@
 import { realpathSync } from 'node:fs'
-import { getAppPath, getAppVersion } from '../../platform/host-env'
-import { createDaemonContext, createLifecycleControlContext, type DaemonContext } from '../../daemon/context'
-import { processIdentity, sameOwner } from '../../platform/windows-native'
-import { readLease, verifiedLease } from '../../daemon/lease'
-import { currentDaemonBuild, daemonBuildFreshness, requireCurrentDaemonBuild } from '../../daemon/build-identity'
-import { readDaemonStartupFailure } from '../../daemon/startup-failure'
-import { launchDaemonProcess } from '../../daemon/launch'
-import { DaemonError, daemonFailure } from '../../platform/errors'
+import { currentDaemonBuild, daemonBuildFreshness, requireCurrentDaemonBuild } from '@main/daemon/build-identity'
+import { createDaemonContext, createLifecycleControlContext, type DaemonContext } from '@main/daemon/context'
+import { launchDaemonProcess } from '@main/daemon/launch'
+import { readLease, verifiedLease } from '@main/daemon/lease'
+import { assertLifecycleReleased } from '@main/daemon/lifecycle-fence'
+import { readDaemonStartupFailure } from '@main/daemon/startup-failure'
+import { DaemonError, daemonFailure } from '@main/platform/errors'
+import { getAppPath, getAppVersion } from '@main/platform/host-env'
+import { processIdentity, sameOwner } from '@main/platform/windows-native'
+import type { DaemonApi, DaemonData, DaemonMethod, DaemonPayload, DaemonPreferences, DaemonResult, DaemonStatus } from '@shared/daemon'
 import { DaemonClient } from './client'
+import { emitDaemonHealthSignal } from './health-signal'
 import { runDaemonLifecycle, type LifecycleConfirmation, type LifecycleOptions } from './lifecycle'
 import { daemonConnectionPool, disposeDaemonPools } from './pool'
-import { emitDaemonHealthSignal } from './health-signal'
-import { assertLifecycleReleased } from '../../daemon/lifecycle-fence'
-import type { DaemonApi, DaemonData, DaemonMethod, DaemonPayload, DaemonPreferences, DaemonResult, DaemonStatus } from '../../../shared/daemon'
 
 let contextPromise: Promise<DaemonContext> | undefined
 const context = (): Promise<DaemonContext> => contextPromise ??= createDaemonContext().catch((error: unknown) => { contextPromise = undefined; throw error })
@@ -109,7 +109,7 @@ async function startOwned(): Promise<DaemonResult<DaemonStatus>> {
       const launchedAt = Date.now()
       const child = await launchDaemonProcess(args, env)
       const deadline = Date.now() + 12_000
-      let lastFailure: import('../../../shared/daemon').DaemonFailure | undefined
+      let lastFailure: import('@shared/daemon').DaemonFailure | undefined
       let pollCount = 0
       let incompleteLeaseSince: number | undefined
       while (Date.now() < deadline) {
@@ -216,7 +216,7 @@ export const daemonManager: DaemonApi = {
 }
 
 /** 非阻塞推送 GUI 潮汐资源档位给已运行的 Daemon（若 Daemon 未运行则静默跳过，绝不拉起进程或阻塞 GUI）。 */
-export function pushResourceTierToDaemon(tier: import('../../../shared/resource-tier').ResourceTier, freeBytes?: number): void {
+export function pushResourceTierToDaemon(tier: import('@shared/resource-tier').ResourceTier, freeBytes?: number): void {
   void (async () => {
     try {
       const native = await context()

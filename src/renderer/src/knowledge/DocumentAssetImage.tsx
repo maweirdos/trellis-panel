@@ -1,11 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
 import {
   KNOWLEDGE_DOCUMENT_IMAGE_MAX_COUNT, KNOWLEDGE_DOCUMENT_IMAGES_MAX_BYTES,
   KNOWLEDGE_DOCUMENT_IMAGE_MAX_DIMENSION, KNOWLEDGE_DOCUMENT_IMAGE_MAX_PIXELS, KNOWLEDGE_DOCUMENT_IMAGE_MAX_BYTES,
   type KnowledgeArtifactImage, type KnowledgeDocumentContext
-} from '../../../shared/knowledge-document-assets'
+} from '@shared/knowledge-document-assets'
 import { knowledgeBridge, knowledgeError, knowledgeUnavailableFor, requireKnowledge, useKnowledgeOwner } from './bridge'
-import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '../utils/interaction-scope'
 
 interface DocumentImageScope {
   context: KnowledgeDocumentContext

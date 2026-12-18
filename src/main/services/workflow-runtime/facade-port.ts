@@ -3,7 +3,7 @@ import {
   newWorkflowAcpSession, listAcpSessions, getAcpHistorySession, getAcpHistoryEvents,
   promptAcpSession, cancelAcpSession, killAcpSession, resumeAcpSession, stopWorkflowAcpSession,
   flushAcpHistory, historyPersistence
-} from '../acp'
+} from '@main/services/acp'
 import { observeWorkflowAcp } from './acp-events'
 import type { WorkflowAcpPort } from './types'
 

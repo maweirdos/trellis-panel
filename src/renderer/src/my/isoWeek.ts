@@ -37,6 +37,5 @@ export function isoWeekRangeTitle(key: string): string {
   if (Number.isNaN(start.getTime())) return key
   const end = new Date(start)
   end.setDate(end.getDate() + 6)
-  const pad = (n: number): string => String(n).padStart(2, '0')
   return `${start.getMonth() + 1}/${start.getDate()}–${end.getMonth() + 1}/${end.getDate()}`
 }

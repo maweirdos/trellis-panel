@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
-import type { TeamTaskDevelopmentContext } from '../../../shared/team-task-development'
-import { executionInputAgentDigestText, type ExecutionInputCommand } from '../../../shared/team-execution-input'
-import { taskInputCanonical } from '../../../shared/team-canonical'
-import { sameTeamTaskRef, type TeamTaskRef } from '../../../shared/team-task-execution'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { executionInputAgentDigestText, type ExecutionInputCommand } from '@shared/team-execution-input'
+import type { TeamTaskDevelopmentContext } from '@shared/team-task-development'
+import { sameTeamTaskRef, type TeamTaskRef } from '@shared/team-task-execution'
 
 const digest = (text: string): string => createHash('sha256').update(text).digest('hex')
 

@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { cruxRemoteCommandSchema, cruxRemoteSnapshotSchema, type CruxRemoteSnapshot } from '../../../src/shared/crux-remote'
-import { cruxMutationInputSchemas } from '../../../src/shared/crux-domain/commands'
+import { cruxMutationInputSchemas } from '@shared/crux-domain/commands'
+import { cruxRemoteCommandSchema, cruxRemoteSnapshotSchema, type CruxRemoteSnapshot } from '@shared/crux-remote'
 import { ApiError, restoreWorkspaceCommand, type PreparedCommand } from './client'
 import { TEAM_MAX_REQUEST_BYTES } from './contracts'
 

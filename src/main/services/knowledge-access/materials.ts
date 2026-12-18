@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, linkSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { KnowledgeArtifact, KnowledgeArtifactSaveInput, KnowledgeProjectInput } from '../../../shared/knowledge-access'
-import { resolveAuthorizedDocumentPath } from '../documents/paths'
-import { IntegrationError } from '../integrations/types'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { IntegrationError } from '@main/services/integrations/types'
+import type { KnowledgeArtifact, KnowledgeArtifactSaveInput, KnowledgeProjectInput } from '@shared/knowledge-access'
 import { readKnowledgeState, updateKnowledgeState, knowledgeHash } from './repository'
 
 export function materialPath(root: string, relativePath: string): string {

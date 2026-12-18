@@ -1,11 +1,11 @@
-import { z } from 'zod'
-import { cutoverCommandSchema, cutoverCommandReplySchema, cutoverRecordSchema, canonicalCutoverJson, type CutoverCommand, type CutoverRecord, type CutoverReceipt, type CutoverScope } from '../../../shared/team-cutover'
-import { importManifestSchema, importReceiptSchema, type ImportManifest, type ImportReceipt } from '../../../shared/team-import'
-import { teamPageSchema } from '../../../shared/team-platform'
-import { teamTaskIdentity, type TeamTaskRef } from '../../../shared/team-task-execution'
-import type { TeamContentRequest } from '../../../shared/team-content-transport'
-import { DesktopTeamError } from '../team-platform/types'
 import { createHash } from 'node:crypto'
+import { z } from 'zod'
+import { DesktopTeamError } from '@main/services/team-platform/types'
+import type { TeamContentRequest } from '@shared/team-content-transport'
+import { cutoverCommandSchema, cutoverCommandReplySchema, cutoverRecordSchema, canonicalCutoverJson, type CutoverCommand, type CutoverRecord, type CutoverReceipt, type CutoverScope } from '@shared/team-cutover'
+import { importManifestSchema, importReceiptSchema, type ImportManifest, type ImportReceipt } from '@shared/team-import'
+import { teamPageSchema } from '@shared/team-platform'
+import { teamTaskIdentity, type TeamTaskRef } from '@shared/team-task-execution'
 
 export const cutoverDigest = (value: unknown): string => createHash('sha256').update(canonicalCutoverJson(value)).digest('hex')
 const same = (a: unknown, b: unknown): boolean => canonicalCutoverJson(a) === canonicalCutoverJson(b)

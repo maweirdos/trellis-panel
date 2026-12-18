@@ -1,15 +1,20 @@
 import { createHash } from 'node:crypto'
 import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, readlinkSync, type Stats } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import type { GitWorkspaceBranch, GitWorkspaceChange, GitWorkspaceRemote, GitWorkspaceSnapshot } from '../../../../shared/git-workspace'
-import { GIT_WORKSPACE_LIMITS } from '../../../../shared/git-workspace'
-import { IpcErrorCode } from '../../../../shared/ipc-errors'
-import { canonicalDirectory } from '../../acp/metadata'
-import { ensureNoActiveWorktreeFilters, fastResolveRepoMeta } from '../../git-filter-safety'
-import { GitReadError } from '../../git-readonly-reader'
-import { GitWorkspaceError, type RepositoryState } from '../types'
+import { canonicalDirectory } from '@main/services/acp/metadata'
+import { ensureNoActiveWorktreeFilters, fastResolveRepoMeta } from '@main/services/git-filter-safety'
+import { GitReadError } from '@main/services/git-readonly-reader'
+import { GitWorkspaceError, type RepositoryState } from '@main/services/git-workspace/types'
+import { resolveWorkcopy, assertWorkcopyObservation } from '@main/services/workcopy-use'
+import {
+  type GitWorkspaceBranch,
+  type GitWorkspaceChange,
+  type GitWorkspaceRemote,
+  type GitWorkspaceSnapshot,
+  GIT_WORKSPACE_LIMITS,
+} from '@shared/git-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import { redactGitText, runGit } from './git'
-import { resolveWorkcopy, assertWorkcopyObservation } from '../../workcopy-use'
 
 export { canonicalDirectory }
 export const digest = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex')

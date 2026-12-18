@@ -1,6 +1,7 @@
-import type { JSX } from 'react'
+import './conversation-enhancements.css'
 import { Archive, ArchiveRestore, Trash2 } from 'lucide-react'
-import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '../my/ui'
+import type { JSX } from 'react'
+import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '@/my/ui'
 import { formatDayAwareTimestamp } from './chatTimestamp'
 import {
   removePromptStashEntry,
@@ -10,7 +11,6 @@ import {
   type PromptStashEntry,
 } from './promptStashStore'
 import type { ComposerDraftContent, ComposerReference } from './useComposerDraft'
-import './conversation-enhancements.css'
 
 export interface ComposerStashMenuProps {
   readonly disabled: boolean

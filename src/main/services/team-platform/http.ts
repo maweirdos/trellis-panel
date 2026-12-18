@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import { TEAM_MAX_REQUEST_BYTES, TEAM_MAX_RESPONSE_BYTES, teamApiReplySchema } from '../../../shared/team-platform'
-import { TEAM_AUTH_OPTIONS_CAPABILITY_HEADER, LEGACY_AUTH_OPTIONS_CAPABILITY_HEADER, TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES } from '../../../shared/team-auth'
 import { sessionProofHeaders, sessionVerified } from '../../../shared/contracts/team-session'
 import { taskReadDevice, taskReadDeviceHeader, taskReadScopeHeader, taskReadVerifiedHeader, taskScopeVerifiedHeader } from '../../../shared/crux-task-sync'
+import { TEAM_AUTH_OPTIONS_CAPABILITY_HEADER, LEGACY_AUTH_OPTIONS_CAPABILITY_HEADER, TEAM_AUTH_OPTIONS_INITIAL_TASK_TYPES } from '../../../shared/team-auth'
+import { TEAM_MAX_REQUEST_BYTES, TEAM_MAX_RESPONSE_BYTES, teamApiReplySchema } from '../../../shared/team-platform'
 import { DesktopTeamError, type TeamTransportFailure } from './types'
 
 const commandDenials = new WeakSet<DesktopTeamError>()

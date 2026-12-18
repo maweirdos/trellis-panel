@@ -1,8 +1,8 @@
-import type { JenkinsBinding, JenkinsDeliveryInput } from '../../../../shared/jenkins-delivery'
-import { DaemonError } from '../../../platform/errors'
-import { proxiedFetch } from '../../proxy'
-import { integrationFetch, recordOf, rowsOf } from '../transport'
-import type { ResolvedConnection } from '../types'
+import { DaemonError } from '@main/platform/errors'
+import { integrationFetch, recordOf, rowsOf } from '@main/services/integrations/transport'
+import type { ResolvedConnection } from '@main/services/integrations/types'
+import { proxiedFetch } from '@main/services/proxy'
+import type { JenkinsBinding, JenkinsDeliveryInput } from '@shared/jenkins-delivery'
 import { jenkinsAuthorization } from './jenkins'
 
 type Row = Record<string, unknown>

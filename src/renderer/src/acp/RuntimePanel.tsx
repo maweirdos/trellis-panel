@@ -1,8 +1,21 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import './runtime-panel.css'
 import { Bot, CheckCircle2, ChevronDown, ChevronLeft, ChevronRight, CircleAlert, CircleX, Download, ExternalLink, FolderOpen, Loader2, MoreHorizontal, PlugZap, RefreshCw, Settings2, Terminal, X } from 'lucide-react'
-import { api, hasIpc } from '../api'
-import { ToolBrandIcon } from '../components/ToolBrandIcon'
-import { Button, DisclosureGrid, Dropdown, DropdownItem, ModalPresence } from '../my/ui'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { api, hasIpc } from '@/api'
+import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { Button, DisclosureGrid, Dropdown, DropdownItem, ModalPresence } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
+import type { AcpAgentStatus, AcpConnectionProbeResult, Settings } from '@shared/types'
+import { PreferenceSection } from '@workspace/controls/PreferenceSection'
+import { RuntimeDefaultsEditor } from './RuntimeDefaultsEditor'
+import {
+  canInstallRuntime, canTestRuntime, openLocalProviders, runtimeHealthLabel, runtimeInstanceId,
+  runtimeIssue, runtimeSettingsState, useRuntimeSettingsCatalog
+} from './runtime-settings'
+import { RuntimeConnectionIcon } from './runtime-status'
+import { publishRuntimeInventorySnapshot, useRuntimeInventoryRefresh } from './useRuntimeInventoryRefresh'
 
 function RuntimeInspectDisclosure({ header, open: controlledOpen, onToggle, children }: { header: ReactNode; open?: boolean; onToggle?: () => void; children: ReactNode }): JSX.Element {
   const [localOpen, setLocalOpen] = useState(false)
@@ -16,19 +29,6 @@ function RuntimeInspectDisclosure({ header, open: controlledOpen, onToggle, chil
     <DisclosureGrid open={isOpen}>{children}</DisclosureGrid>
   </div>
 }
-import { PreferenceSection } from '@workspace/controls/PreferenceSection'
-import { useApp } from '../store'
-import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '../utils/interaction-scope'
-import { publishRuntimeInventorySnapshot, useRuntimeInventoryRefresh } from './useRuntimeInventoryRefresh'
-import { RuntimeDefaultsEditor } from './RuntimeDefaultsEditor'
-import { RuntimeConnectionIcon } from './runtime-status'
-import {
-  canInstallRuntime, canTestRuntime, openLocalProviders, runtimeHealthLabel, runtimeInstanceId,
-  runtimeIssue, runtimeSettingsState, useRuntimeSettingsCatalog
-} from './runtime-settings'
-import { FeedbackNotice } from '../my/FeedbackNotice'
-import type { AcpAgentStatus, AcpConnectionProbeResult, Settings } from '../../../shared/types'
-import './runtime-panel.css'
 
 export { runtimeHealthLabel } from './runtime-settings'
 

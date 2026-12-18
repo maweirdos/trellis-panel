@@ -1,11 +1,11 @@
 import type { DatabaseSync } from 'node:sqlite'
+import type { ThreadEffectRow } from '@main/services/conversation/orchestration/ThreadCommands'
 import type {
   ConversationCheckpointArtifactSummary,
   ConversationCheckpointSummary,
   ConversationProjectedWorkItem,
   ConversationUsageLimitRecovery,
-} from '../../../../shared/conversation/command-runtime'
-import type { ThreadEffectRow } from '../orchestration/ThreadCommands'
+} from '@shared/conversation/command-runtime'
 
 export interface StoredCheckpointArtifact {
   readonly summary: ConversationCheckpointArtifactSummary

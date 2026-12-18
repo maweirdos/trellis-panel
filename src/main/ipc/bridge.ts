@@ -1,7 +1,7 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { installCruxCli } from '../services/bridge'
-import { getSettings } from '../services/store'
-import { pullPendingFocus } from '../state'
+import { installCruxCli } from '@main/services/bridge'
+import { getSettings } from '@main/services/store'
+import { pullPendingFocus } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
 import { handle } from './registry'
 
 export function registerBridgeIpc(): void {

@@ -1,9 +1,14 @@
-import { useId, useState, type JSX, type ReactNode } from 'react'
 import { Check, ChevronRight, LoaderCircle, X } from 'lucide-react'
-import { JIRA_OAUTH_REDIRECT_URI, connectionAuthentication, connectionFields, type ConfigField, type IntegrationConnection, type ProviderManifest, type SaveConnectionInput } from '../../../../../shared/integrations'
-import { api, hasIpc } from '../../../api'
-import { useApp } from '../../../store'
-import { Button, Checkbox, DisclosureGrid, Modal } from '../../ui'
+import { useId, useState, type JSX, type ReactNode } from 'react'
+import { api, hasIpc } from '@/api'
+import { Button, Checkbox, DisclosureGrid, Modal } from '@/my/ui'
+import { useApp } from '@/store'
+import { JIRA_OAUTH_REDIRECT_URI, connectionAuthentication, connectionFields, type ConfigField, type IntegrationConnection, type ProviderManifest, type SaveConnectionInput } from '@shared/integrations'
+import { OAuthSetup } from './ConnectionAuthorization'
+import { IntegrationProductIcon } from './IntegrationProductIcon'
+import { integrationBridgeMessage, integrationBridgeState } from './bridge'
+import { useIntegrationAction } from './hooks'
+import { useConnectionBinding } from './useConnectionBinding'
 
 function EditorDisclosure({ label, className = '', children }: { label: string; className?: string; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -15,11 +20,6 @@ function EditorDisclosure({ label, className = '', children }: { label: string; 
     <DisclosureGrid open={open}>{children}</DisclosureGrid>
   </div>
 }
-import { useIntegrationAction } from './hooks'
-import { integrationBridgeMessage, integrationBridgeState } from './bridge'
-import { OAuthSetup } from './ConnectionAuthorization'
-import { IntegrationProductIcon } from './IntegrationProductIcon'
-import { useConnectionBinding } from './useConnectionBinding'
 
 export function jiraConnectionName(baseUrl: string): string {
   try {

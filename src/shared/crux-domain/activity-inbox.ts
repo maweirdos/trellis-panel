@@ -1,4 +1,4 @@
-import { trimCruxInbox, type CruxID, type CruxInboxItem, type CruxSnapshot } from '../crux'
+import { trimCruxInbox, type CruxID, type CruxInboxItem, type CruxSnapshot } from '@shared/crux'
 import { nextId, nowIso } from './store'
 
 export function pushActivity(draft: CruxSnapshot, taskId: CruxID, kind: string, text: string, at?: string): void {

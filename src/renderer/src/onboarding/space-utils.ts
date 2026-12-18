@@ -1,5 +1,5 @@
+import { DesktopAccountReplyError } from '@/crux/account/desktop-account-adapter'
 import type { CruxSpace } from '@shared/crux'
-import { DesktopAccountReplyError } from '../crux/account/desktop-account-adapter'
 
 /**
  * 判定团队空间是否属于软件研发场景（需要关联代码仓库）。

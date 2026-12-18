@@ -1,9 +1,9 @@
 /** Main-owned desktop bridge; credentials and trusted local material bodies stay in main. */
 import { z } from 'zod'
-import { desktopPublicationBaseSchema, type DesktopTeamApi, type DesktopTeamOutbox } from './team-desktop'
-import { managedTaskDirSchema } from './workflow-application'
-import { runRefSchema } from './workflow'
 import { fixedDocumentTokenSchema } from './document-windows'
+import { desktopPublicationBaseSchema, type DesktopTeamApi, type DesktopTeamOutbox } from './team-desktop'
+import { runRefSchema } from './workflow'
+import { managedTaskDirSchema } from './workflow-application'
 export type TeamDesktopReply<T> = { ok: true; value: T } | { ok: false; code: string; error: string; outcomeUnknown: boolean }
 export const desktopWorkflowPublicationSchema = desktopPublicationBaseSchema.extend({ source: z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('task-run'), taskDir: managedTaskDirSchema, run: runRefSchema, ref: z.string().regex(/^wm-[0-9a-f]{64}$/) }).strict(),

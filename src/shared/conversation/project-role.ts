@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import type { AcpAgentProfile } from '../types'
-import { acpModelIdSchema } from '../acp-launch-options'
+import { acpModelIdSchema } from '@shared/acp-launch-options'
+import type { AcpAgentProfile } from '@shared/types'
 
 export const conversationProjectRoleSelectionSchema = z.strictObject({
   id: z.string().min(1).max(200).regex(/^[\w.-]+$/),

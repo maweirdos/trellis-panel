@@ -1,6 +1,6 @@
 import { useEffect, useSyncExternalStore } from 'react'
+import { api, hasIpc } from '@/api'
 import type { ApplicationInstanceSummary, ApplicationInstanceTarget, ApplicationResult } from '@shared/app-runtime'
-import { api, hasIpc } from '../api'
 
 export type RunReceipt = { id: number; root: string; appId: string; runId: string | null; name: string; action: 'start' | 'stop' | 'restart'; pending: boolean; result?: ApplicationResult; unknown?: boolean }
 type Inventory = { instances: ApplicationInstanceSummary[]; total: number | null; loading: boolean; partial: boolean; unavailableProjects: number; error: string | null; receipts: RunReceipt[] }

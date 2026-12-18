@@ -1,17 +1,17 @@
 import {
   creationCancelSchema, creationClientCommandSchema, creationClientGetSchema, creationClientListSchema,
   creationGenerateSchema, creationRecoverSchema, type CreationApi, type CreationList, type CreationReply
-} from '../../../src/shared/creation-api'
+} from '@shared/creation-api'
 import {
   creationCommandReplySchema, creationCommandResultSchema, creationHeadSchema, creationListSchema, creationViewSchema,
   type CreationCommandReply, type CreationCommandResult, type CreationHead
-} from '../../../src/shared/creations'
-import type { CruxWorkspaceContext } from '../../../src/shared/crux-remote'
-import type { TeamSession } from './contracts'
+} from '@shared/creations'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
 import {
   ApiError, canRetry, isClientSession, pendingCommands, prepareCommand, reconcileCommand,
   request, sendCommand, verifyDocument, type PendingCommand, type PreparedCommand
 } from './client'
+import type { TeamSession } from './contracts'
 
 type Options = {
   projectId: string

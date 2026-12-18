@@ -1,6 +1,6 @@
 import { Type } from '@earendil-works/pi-ai'
 import { defineTool, type ExtensionFactory } from '@earendil-works/pi-coding-agent'
-import { piWebPreviewArtifactSchema } from '../../../../shared/pi-web-preview'
+import { piWebPreviewArtifactSchema } from '@shared/pi-web-preview'
 import { readPiWebPreviewEntry } from './web-preview-entry'
 
 export function webPreviewExtension(root: string): ExtensionFactory {

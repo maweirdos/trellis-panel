@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode, type JSX } from 'react'
-import type { AcpImageAttachment } from '../../../shared/acp-images'
+import type { AcpImageAttachment } from '@shared/acp-images'
 
 /** File operations belong to the displayed conversation, independently of the shell project. */
 export interface DocumentSourceClient {

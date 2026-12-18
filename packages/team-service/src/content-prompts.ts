@@ -1,5 +1,5 @@
-import { effectiveTaskDescription } from '../../../src/shared/crux'
-import type { TeamContentJob, TeamContentKind, TeamContentSource } from '../../../src/shared/team-content'
+import { effectiveTaskDescription } from '@shared/crux'
+import type { TeamContentJob, TeamContentKind, TeamContentSource } from '@shared/team-content'
 import { contentDigest, type ContentProviderEnvelope } from './content-provider'
 import type { TaskContentRule } from './task-inputs'
 

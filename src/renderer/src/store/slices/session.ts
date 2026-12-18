@@ -1,12 +1,11 @@
-import type { AppSlice, SessionSlice } from '../types'
-import type { Settings, ProjectSnapshot } from '../../../../shared/types'
+import { api } from '@/api'
+import { projectRootKey } from '@/my/navigation'
+import { loadLastNavigationLocation, loadStartupNavigationLocation } from '@/my/navigation-preferences'
+import { loadInbox, reconcileInbox } from '@/store/inbox-storage'
+import type { AppSlice, SessionSlice } from '@/store/types'
 import { snapshotCursor, type ProjectSnapshotCursor } from '@shared/project-snapshot'
-import { WEKNORA_DEFAULTS } from '../../../../shared/types'
-import { nextQuickToggleTheme, resolveThemePreference } from '../../../../shared/theme'
-import { api } from '../../api'
-import { loadInbox, reconcileInbox } from '../inbox-storage'
-import { loadLastNavigationLocation, loadStartupNavigationLocation } from '../../my/navigation-preferences'
-import { projectRootKey } from '../../my/navigation'
+import { nextQuickToggleTheme, resolveThemePreference } from '@shared/theme'
+import { type Settings, type ProjectSnapshot, WEKNORA_DEFAULTS } from '@shared/types'
 
 /**
  * 新增设置节在"渲染层新代码 + 主进程旧代码"混跑（dev 热更新只刷渲染层）或

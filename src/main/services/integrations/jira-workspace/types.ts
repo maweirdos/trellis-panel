@@ -1,12 +1,16 @@
-import { z } from 'zod'
-import { workspaceGrantSchema, type WorkspaceGrant } from '../../../../shared/daemon/identity'
-import { integrationAccountSchema, integrationSourceSchema } from '../../../../shared/integration-work'
-import { jiraConflictSchema, jiraDiagnosticSchema, jiraFieldsSchema, jiraIssueSchema, jiraItemReceiptSchema, jiraPlanSchema, jiraPreviewSchema } from '../../../../shared/jira-integration'
-import type { IntegrationJob, IntegrationSource } from '../../../../shared/integration-work'
-import type { ResolvedConnection } from '../types'
-import { jiraBusinessDispatchSchema } from '../../../../shared/jira-business-hooks'
-import { teamTaskRefSchema } from '../../../../shared/team-task-execution'
 import { resolve } from 'node:path'
+import { z } from 'zod'
+import type { ResolvedConnection } from '@main/services/integrations/types'
+import { workspaceGrantSchema, type WorkspaceGrant } from '@shared/daemon/identity'
+import {
+  integrationAccountSchema,
+  integrationSourceSchema,
+  type IntegrationJob,
+  type IntegrationSource,
+} from '@shared/integration-work'
+import { jiraBusinessDispatchSchema } from '@shared/jira-business-hooks'
+import { jiraConflictSchema, jiraDiagnosticSchema, jiraFieldsSchema, jiraIssueSchema, jiraItemReceiptSchema, jiraPlanSchema, jiraPreviewSchema } from '@shared/jira-integration'
+import { teamTaskRefSchema } from '@shared/team-task-execution'
 
 const hash = z.string().regex(/^[a-f0-9]{64}$/)
 export const localSnapshotSchema = z.object({

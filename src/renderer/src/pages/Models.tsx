@@ -1,4 +1,5 @@
-import { useState, useMemo, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import './settings/models.css'
+import { clsx } from 'clsx'
 import {
   RotateCw,
   Plus,
@@ -15,18 +16,16 @@ import {
   X,
   Search
 } from 'lucide-react'
-import { useApp } from '../store'
-import { api, hasIpc } from '../api'
-import { Button, Dropdown, DropdownItem, Modal, ModalPresence, SignalMeter, Tooltip } from '../my/ui'
-import type { ModelItem, ModelProvider, ModelTestResult, AiApiFormat, AiConfig } from '../../../shared/types'
-import { errorMessage } from '../../../shared/errors'
-import { CopyableError } from '../components/CopyableError'
-import { clsx } from 'clsx'
-import { ModelItemEditor, ModelProviderEditor } from './settings/ModelEditors'
+import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react'
+import { api, hasIpc } from '@/api'
+import { CopyableError } from '@/components/CopyableError'
+import { Button, Dropdown, DropdownItem, Modal, ModalPresence, SignalMeter, Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
+import { errorMessage } from '@shared/errors'
+import type { ModelItem, ModelProvider, ModelTestResult, AiApiFormat, AiConfig } from '@shared/types'
+import { ModelItemEditor, ModelProviderEditor, type ModelSecretAction } from './settings/ModelEditors'
 import { getModelBrand, getProviderVisual } from './settings/model-brands'
-import type { ModelSecretAction } from './settings/ModelEditors'
 import { modelErrorSummary } from './settings/model-errors'
-import './settings/models.css'
 
 export interface ProviderTemplate {
   id: string
@@ -222,7 +221,6 @@ export function ModelsPage(): JSX.Element {
   const toggleGroup = (groupName: string): void => {
     setCollapsedGroups((prev) => ({ ...prev, [groupName]: !prev[groupName] }))
   }
-  const [selectedModel, setSelectedModel] = useState<{ providerId: string; modelId: string } | null>(null)
   type ModelCategory = 'all' | 'enabled' | 'chat' | 'code'
   const [categoryFilter, setCategoryFilter] = useState<ModelCategory>('all')
   const modelSearchRef = useRef<HTMLInputElement>(null)
@@ -318,9 +316,6 @@ export function ModelsPage(): JSX.Element {
       })
     }
   }, [settings?.ai, saveSettings])
-  useEffect(() => {
-    setSelectedModel((selection) => selection && !providers.some((provider) => provider.id === selection.providerId && provider.models.some((model) => model.id === selection.modelId)) ? null : selection)
-  }, [providers])
 
   const latestProviders = (): ModelProvider[] => readProviders(useApp.getState().settings?.ai)
   const modelInstanceKey = (providerId: string, modelId: string): string => JSON.stringify([providerId, modelId])
@@ -356,7 +351,6 @@ export function ModelsPage(): JSX.Element {
         invalidateModelInstance(instance)
       }
     }
-    if (mounted.current) setSelectedModel((selection) => selection && !present.has(modelInstanceKey(selection.providerId, selection.modelId)) ? null : selection)
   }
   const captureSource = (provider: ModelProvider): ProviderSource => {
     const source = connectionSource(provider)
@@ -690,7 +684,6 @@ export function ModelsPage(): JSX.Element {
 
             <nav className="model-provider-list my-scrollbar">
               {providers.map((provider) => {
-                const active = activeProviderId === provider.id
                 const isSelected = selectedProvider?.id === provider.id
                 const source = captureSource(provider)
                 const providerKey = providerResultKey(source)
@@ -699,7 +692,6 @@ export function ModelsPage(): JSX.Element {
                 const result = providerResults[providerKey]
                 const status = getProviderStatus(provider, request === 'test', result)
                 const visual = getProviderVisual(provider.name, provider.apiFormat === 'ollama')
-                const enabledCount = provider.models.filter((m) => m.enabled).length
 
                 return (
                   <button

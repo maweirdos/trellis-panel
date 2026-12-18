@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { conversationIdSchema, conversationSchema, conversationProjectSchema, type ConversationProject } from '../../../shared/private-conversations'
-import { IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
+import { cruxWorkspaceGeneration, cruxWorkspaceSnapshot, cruxWorkspaceCurrentView } from '@main/services/crux/connection-service'
+import { IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
+import { conversationIdSchema, conversationSchema, conversationProjectSchema, type ConversationProject } from '@shared/private-conversations'
 import { checkedDirectory, hash, ownedDirectory, readRegular } from './files'
-import { cruxWorkspaceGeneration, cruxWorkspaceSnapshot, cruxWorkspaceCurrentView } from '../crux/connection-service'
 
 const common = {
   revision: z.number().int().positive(),

@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import type { PromptResponse, SessionNotification } from '../../../acp/core/compat'
-import { sessionUpdateIsReplay } from '../../../acp/core/runtime-model'
-import { acceptsPromptIdle, applySessionUpdate, type NormalizedSessionState } from '../../../acp/v2/normalize'
-import type { AcpClientRequest, AcpRuntimeEvent } from '../../../acp/v2'
-import { ConversationTurnOutcomeUnknownError } from '../core/turn-errors'
-import type { ConversationDriverEventListener, ConversationDriverTurnEvent, ConversationDriverWorkItem } from '../registry'
+import type { PromptResponse, SessionNotification } from '@main/services/acp/core/compat'
+import { sessionUpdateIsReplay } from '@main/services/acp/core/runtime-model'
+import type { AcpClientRequest, AcpRuntimeEvent } from '@main/services/acp/v2'
+import { acceptsPromptIdle, applySessionUpdate, type NormalizedSessionState } from '@main/services/acp/v2/normalize'
+import { ConversationTurnOutcomeUnknownError } from '@main/services/conversation/providers/core/turn-errors'
+import type { ConversationDriverEventListener, ConversationDriverTurnEvent, ConversationDriverWorkItem } from '@main/services/conversation/providers/registry'
 import { AcpRuntimeRequests } from './runtime-requests'
 
 const MAX_BUFFERED_EVENTS = 256

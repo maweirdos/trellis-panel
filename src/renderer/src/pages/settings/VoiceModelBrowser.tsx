@@ -1,4 +1,3 @@
-import { useMemo, useRef, useState, type JSX } from 'react'
 import {
   ArrowDownUp,
   AudioLines,
@@ -15,6 +14,9 @@ import {
   Unlink,
   X,
 } from 'lucide-react'
+import { useMemo, useRef, useState, type JSX } from 'react'
+import { useComposerSpeech } from '@/conversation-workbench/speech/useComposerSpeech'
+import { Button, Dropdown, DropdownDivider, DropdownItem, SearchInput, Tooltip } from '@/my/ui'
 import type {
   SpeechBenchmarkTier,
   SpeechModelItem,
@@ -30,9 +32,7 @@ import {
   recommendSpeechModels,
   speechLanguageLabel,
 } from '@shared/speech-utils'
-import { Button, Dropdown, DropdownDivider, DropdownItem, SearchInput, Tooltip } from '../../my/ui'
 import { PreferenceRow } from '@workspace/controls/PreferenceSection'
-import { useComposerSpeech } from '../../conversation-workbench/speech/useComposerSpeech'
 
 const SORT_LABELS: Record<SpeechModelSort, string> = {
   recommended: '推荐优先',

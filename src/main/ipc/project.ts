@@ -1,13 +1,13 @@
 import { dialog, type IpcMainInvokeEvent } from 'electron'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import { projectSnapshotCursorSchema } from '../../shared/project-snapshot'
-import { openProjectAt, closeProjectAt, getProjectGeneration, getProjectRoot, getSnapshot } from '../state'
-import { setProjectSnapshotRecipient } from '../services/bridge'
-import { scanProject } from '../services/scan'
-import { captureAppWindowDocument } from '../services/window-navigation'
-import { handle } from './registry'
+import { setProjectSnapshotRecipient } from '@main/services/bridge'
+import { scanProject } from '@main/services/scan'
+import { captureAppWindowDocument } from '@main/services/window-navigation'
+import { openProjectAt, closeProjectAt, getProjectGeneration, getProjectRoot, getSnapshot } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
+import { projectSnapshotCursorSchema } from '@shared/project-snapshot'
 import type { WindowDeps } from './deps'
+import { handle } from './registry'
 
 export function registerProjectIpc(deps: WindowDeps): void {
   const captureRecipient = (event: IpcMainInvokeEvent) => {

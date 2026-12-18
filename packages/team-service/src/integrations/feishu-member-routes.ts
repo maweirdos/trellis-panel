@@ -3,10 +3,10 @@ import { z } from 'zod'
 import {
   feishuMemberBindingsSchema, feishuMemberClaimReplySchema, feishuMemberCodeReplySchema,
   feishuMemberCommandReplySchema, feishuMemberReadySchema, feishuMemberReceiptReplySchema, feishuMemberSnapshotReplySchema, feishuMemberSpaceSchema
-} from '../../../../src/shared/feishu-member'
-import { teamIdSchema } from '../../../../src/shared/team-platform'
-import type { TeamAuthentication } from '../auth'
-import type { TeamStore } from '../store-client'
+} from '@shared/feishu-member'
+import { teamIdSchema } from '@shared/team-platform'
+import type { TeamAuthentication } from '@team-service/auth'
+import type { TeamStore } from '@team-service/store-client'
 import type { FeishuMemberOperation } from './feishu-members'
 
 const base = '/api/projects/:projectId/crux/feishu'

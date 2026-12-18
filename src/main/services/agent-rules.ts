@@ -2,20 +2,20 @@ import { createHash } from 'node:crypto'
 import { realpathSync, statSync } from 'node:fs'
 import { isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { clipUtf8, IMPLICIT_MATERIAL_BUDGET_BYTES, utf8ByteLength } from '../../shared/material-budget'
-import { agentRulesManifestSchema, MAX_AGENT_RULE_SOURCES, teamTaskRulesContextSchema, type AgentRulesManifest, type TeamTaskRulesManifest } from '../../shared/agent-rules'
-import { readDocument } from './documents/controller'
-import { resolveAuthorizedDocumentPath } from './documents/paths'
+import { agentRulesManifestSchema, MAX_AGENT_RULE_SOURCES, teamTaskRulesContextSchema, type AgentRulesManifest, type TeamTaskRulesManifest } from '@shared/agent-rules'
+import { clipUtf8, IMPLICIT_MATERIAL_BUDGET_BYTES, utf8ByteLength } from '@shared/material-budget'
+import { taskInputCanonical } from '@shared/team-canonical'
+import { executionContextManifestSchema, executionContextPacketSchema, type ExecutionContextManifest, type ExecutionInputSource } from '@shared/team-execution-input'
 import { taskDirSchema } from './acp/types'
 import { assertNoUnownedTeamTaskRules, MAX_TASK_RULE_BYTES, readTaskInputRules, readExecutionInputRules, type FixedTaskRule, type FixedExecutionRules } from './crux/task-input-rules'
-import { executionContextManifestSchema, executionContextPacketSchema, type ExecutionContextManifest, type ExecutionInputSource } from '../../shared/team-execution-input'
-import { taskInputCanonical } from '../../shared/team-canonical'
+import { readDocument } from './documents/controller'
+import { resolveAuthorizedDocumentPath } from './documents/paths'
 import { executionContextEnvelopeBytes, executionInputUri, FIXED_EXECUTION_CONTEXT_MIME } from './execution-context-budget'
 
 const digest = (body: string): string => createHash('sha256').update(body, 'utf8').digest('hex')
 const MAX_RULE_BYTES = MAX_TASK_RULE_BYTES
 const MAX_RULES = MAX_AGENT_RULE_SOURCES
-export { agentRuleEntrySchema, agentRulesManifestSchema, type AgentRulesManifest } from '../../shared/agent-rules'
+export { agentRuleEntrySchema, agentRulesManifestSchema, type AgentRulesManifest } from '@shared/agent-rules'
 const additionalRuleSchema = z.object({
   id: z.string().min(1).max(256), version: z.string().min(1).max(256),
   title: z.string().min(1).max(300), body: z.string().max(MAX_RULE_BYTES)

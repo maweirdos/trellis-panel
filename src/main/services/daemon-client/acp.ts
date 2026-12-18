@@ -1,13 +1,13 @@
 /** GUI native facade. Existing DTOs survive; execution/admission is performed only by the daemon. */
-import type * as Local from '../acp'
-import type { AcpBindTaskInput, AcpConfigureInput, AcpPromptOptions } from '../../../shared/types'
-import type { AcpRecoverModelInput } from '../../../shared/acp-recovery'
-import type { AcpHandoffPreviewInput, AcpHandoffCreateInput, AcpHandoffCancelInput } from '../../../shared/acp-handoff'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
-import { runtimeCall } from './runtime'
-import type { RuntimeBody, RuntimeBodyMethod } from '../../../shared/daemon-runtime'
-import { pickAcpNode as pickLocalNode, pickAcpRuntimePath as pickLocalRuntimePath } from '../acp/setup'
+import type * as Local from '@main/services/acp'
+import { pickAcpNode as pickLocalNode, pickAcpRuntimePath as pickLocalRuntimePath } from '@main/services/acp/setup'
+import type { AcpHandoffPreviewInput, AcpHandoffCreateInput, AcpHandoffCancelInput } from '@shared/acp-handoff'
+import type { AcpRecoverModelInput } from '@shared/acp-recovery'
+import type { RuntimeBody, RuntimeBodyMethod } from '@shared/daemon-runtime'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
+import type { AcpBindTaskInput, AcpConfigureInput, AcpPromptOptions } from '@shared/types'
 import { writeNativeSettings } from './native-state'
+import { runtimeCall } from './runtime'
 export { routeWatcherEvent, routeNotifyRail, emitAcpMaterialChange, emitProjectTimeline } from './acp-notifications'
 export const pickAcpNode = () => pickLocalNode(writeNativeSettings)
 export const pickAcpRuntimePath = (id: string) => pickLocalRuntimePath(id, writeNativeSettings)

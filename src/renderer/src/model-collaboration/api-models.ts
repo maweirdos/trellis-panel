@@ -1,7 +1,7 @@
-import type { AiConfig } from '@shared/types'
-import type { ConversationDriverDescriptor, ConversationDriverEvidence } from '@shared/conversation/driverCatalog'
+import type { ConversationInstanceCatalog, ConversationModelOption } from '@/conversation-workbench/useConversationModelCatalog'
 import { collaborationApiOptions, collaborationProviders } from '@shared/collaboration-api-models'
-import type { ConversationInstanceCatalog, ConversationModelOption } from '../conversation-workbench/useConversationModelCatalog'
+import type { ConversationDriverDescriptor, ConversationDriverEvidence } from '@shared/conversation/driverCatalog'
+import type { AiConfig } from '@shared/types'
 
 const disabled: ConversationDriverEvidence = { source: 'host-policy', state: 'unsupported', detail: '文字请求无此能力。' }
 const text: ConversationDriverEvidence = { source: 'host-policy', state: 'verified', detail: '只发送指定文字，不启用本机工具。' }

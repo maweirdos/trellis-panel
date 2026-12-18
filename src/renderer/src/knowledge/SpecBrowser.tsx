@@ -1,10 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
-import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, Link2 } from 'lucide-react'
 import { clsx } from 'clsx'
-import { Button, SearchInput } from '../my/ui'
-import { relTime } from '../utils/format'
-import type { JSX, ReactNode } from 'react'
-import type { DocSearchHit, ProjectSnapshot, SpecNode } from '../../../shared/types'
+import { ChevronDown, ChevronRight, FileText, Folder, FolderOpen, Link2 } from 'lucide-react'
+import { useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
+import { Button, SearchInput } from '@/my/ui'
+import { relTime } from '@/utils/format'
+import type { DocSearchHit, ProjectSnapshot, SpecNode } from '@shared/types'
 
 interface DocumentItem {
   path: string

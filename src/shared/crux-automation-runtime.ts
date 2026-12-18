@@ -7,8 +7,7 @@ import type {
   CruxAutomationTrigger,
   CruxID,
 } from './crux'
-import type { CruxAutomationSchedule } from './crux-automation-schedule'
-import { ALL_WEEKDAYS, WORK_WEEKDAYS } from './crux-automation-schedule'
+import { type CruxAutomationSchedule, ALL_WEEKDAYS, WORK_WEEKDAYS } from './crux-automation-schedule'
 
 export const AUTOMATION_TIME_LIMIT_OPTIONS = [5, 15, 30, 60, 120] as const
 export type AutomationTimeLimitMinutes = (typeof AUTOMATION_TIME_LIMIT_OPTIONS)[number]

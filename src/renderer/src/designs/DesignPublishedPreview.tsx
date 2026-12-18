@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
-import { ArrowLeft } from 'lucide-react'
-import type { DesignPrototypeBundle } from '@shared/design-prototype'
-import type { PreviewAnchorStatus, PrototypePreviewProps } from '@shared/creation-preview'
-import type { DesignSelection } from '@shared/design-workspace'
-import { parsePreviewTarget, PREVIEW_LIMITS } from '../creations/preview-bridge'
-import { Button } from '../my/ui'
-import { Select } from '../components/Select'
-import { DesignPreview } from './DesignPreview'
 import './design-workspace.css'
+import { ArrowLeft } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { Select } from '@/components/Select'
+import { parsePreviewTarget, PREVIEW_LIMITS } from '@/creations/preview-bridge'
+import { Button } from '@/my/ui'
+import type { PreviewAnchorStatus, PrototypePreviewProps } from '@shared/creation-preview'
+import type { DesignPrototypeBundle } from '@shared/design-prototype'
+import type { DesignSelection } from '@shared/design-workspace'
+import { DesignPreview } from './DesignPreview'
 
 /** Reads only the fixed public body; no personal workspace lookup or command. */
 export function DesignPublishedPreview({ bundle, previewProps }: { bundle: DesignPrototypeBundle; previewProps?: PrototypePreviewProps }): JSX.Element {

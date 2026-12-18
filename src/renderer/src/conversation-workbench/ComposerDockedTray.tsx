@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type JSX } from 'react'
 import { ChevronRight, LoaderCircle, X } from 'lucide-react'
-import { normalizeFeedbackDiagnostic, summarizeFeedbackMessage } from '../my/FeedbackNotice'
-import { CopyMorphIcon, DisclosureGrid, Tooltip } from '../my/ui'
-import { useCopyFeedback } from '../utils/use-copy-feedback'
+import { useEffect, useId, useRef, useState, type JSX } from 'react'
+import { normalizeFeedbackDiagnostic, summarizeFeedbackMessage } from '@/my/FeedbackNotice'
+import { CopyMorphIcon, DisclosureGrid, Tooltip } from '@/my/ui'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 
 export interface ComposerDockedAction {
   readonly label: string

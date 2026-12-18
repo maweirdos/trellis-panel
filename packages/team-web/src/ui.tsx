@@ -1,5 +1,5 @@
-import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { X, RefreshCw } from 'lucide-react'
+import { useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 
 export function Modal({ title, children, onClose, wide = false }: { title: string; children: ReactNode; onClose: () => void; wide?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)

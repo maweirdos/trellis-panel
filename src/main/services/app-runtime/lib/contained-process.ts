@@ -1,6 +1,6 @@
 import { join } from 'node:path'
-import { createAcpJobOwner, recoverAcpJobOwner, type AcpJobOwner } from '../../workcopy-use/acp-jobs'
-import type { ApplicationProcessContainer } from '../types'
+import type { ApplicationProcessContainer } from '@main/services/app-runtime/types'
+import { createAcpJobOwner, recoverAcpJobOwner, type AcpJobOwner } from '@main/services/workcopy-use/acp-jobs'
 import { runtimeDirectory } from './persistence'
 
 /** Same native Job implementation and lease owner; no second process authority. */

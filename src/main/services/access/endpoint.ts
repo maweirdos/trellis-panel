@@ -1,5 +1,5 @@
-import { hostPaths } from '../../platform/host-env'
-import { atomicWriteText } from '../local-task/prd'
+import { hostPaths } from '@main/platform/host-env'
+import { atomicWriteText } from '@main/services/local-task/prd'
 
 export function accessEndpointPath(): string {
   return hostPaths().endpoint

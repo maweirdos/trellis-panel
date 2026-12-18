@@ -1,10 +1,10 @@
 import { z } from 'zod'
-import { taskSourceFiles } from './task-source-files'
 import { externalWorkItemRefSchema } from './external-work'
+import { adoptTaskDeliveryProtocolSchema, taskDeliveryEventLinksSchema, taskDeliveryInputSchema, taskDeliveryStateSchema, taskTestRunInputSchema } from './task-delivery'
+import { taskSourceFiles } from './task-source-files'
+import { executionTestDeliverySchema } from './team-execution-artifacts'
 import { teamRoleSchema } from './team-platform'
 import { teamTaskProgressResourceIdSchema } from './team-task-progress'
-import { executionTestDeliverySchema } from './team-execution-artifacts'
-import { adoptTaskDeliveryProtocolSchema, taskDeliveryEventLinksSchema, taskDeliveryInputSchema, taskDeliveryStateSchema, taskTestRunInputSchema } from './task-delivery'
 
 export const cruxInitialTaskTypeSchema = z.enum(['需求', 'Bug', '任务', '内容'])
 export const cruxInitialTaskTypesSchema = z.array(cruxInitialTaskTypeSchema).min(1).max(4)

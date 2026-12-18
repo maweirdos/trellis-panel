@@ -1,14 +1,14 @@
-import type { JSX } from 'react'
 import { clsx } from 'clsx'
 import { Plug } from 'lucide-react'
-import type { ProviderId } from '../../../../../shared/integrations'
-import jira from '../../../assets/integrations/jira.svg'
-import github from '../../../assets/integrations/github.svg?url'
-import gitlab from '../../../assets/integrations/gitlab.svg'
-import gitee from '../../../assets/integrations/gitee.ico'
-import dingtalk from '../../../assets/integrations/dingtalk.png'
-import feishu from '../../../assets/integrations/feishu.ico'
-import weknora from '../../../assets/integrations/weknora.ico'
+import type { JSX } from 'react'
+import dingtalk from '@/assets/integrations/dingtalk.png'
+import feishu from '@/assets/integrations/feishu.ico'
+import gitee from '@/assets/integrations/gitee.ico'
+import github from '@/assets/integrations/github.svg?url'
+import gitlab from '@/assets/integrations/gitlab.svg'
+import jira from '@/assets/integrations/jira.svg'
+import weknora from '@/assets/integrations/weknora.ico'
+import type { ProviderId } from '@shared/integrations'
 
 const ARTWORK: Partial<Record<ProviderId, string>> = { jira, github, gitlab, gitee, dingtalk, feishu, weknora }
 

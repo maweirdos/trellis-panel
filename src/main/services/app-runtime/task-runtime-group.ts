@@ -1,14 +1,14 @@
 import { setTimeout as delay } from 'node:timers/promises'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import { taskRuntimeGroupRequestSchema, taskRuntimeNodeId, type TaskRuntimeGroupNode, type TaskRuntimeGroupRequest,
-  type TaskRuntimeGroupResult, type TaskRuntimeTemplatePreview } from '../../../shared/task-runtime-group'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
-import type { TaskApplicationService } from './task-services'
-import { AppRuntimeError, runtimeFailure } from './types'
+  type TaskRuntimeGroupResult, type TaskRuntimeTemplatePreview } from '@shared/task-runtime-group'
+import { createRouteVerifier } from './task-route'
 import { activeReference, changed, inspectConflicts, inspectGroup, neededPorts, portAvailability, runningState, type GroupInspection } from './task-runtime-group-inspection'
 import { runtimeOrder } from './task-runtime-group-plan'
-import type { RuntimeGroupStep } from './task-runtime-group-store'
-import { createRouteVerifier } from './task-route'
 import { allocateGroupPorts } from './task-runtime-group-ports'
+import type { RuntimeGroupStep } from './task-runtime-group-store'
+import type { TaskApplicationService } from './task-services'
+import { AppRuntimeError, runtimeFailure } from './types'
 
 export interface TaskRuntimeGroupReview {
   confirmRoute?: (preview: { entry: string; path: string; name: string; runId: string }) => Promise<boolean>
@@ -159,7 +159,7 @@ export function createTaskRuntimeGroupService(service: TaskApplicationService) {
 
   async function execute(group: GroupInspection, job: Job, review: TaskRuntimeGroupReview): Promise<void> {
     const { service } = group
-    const { sessionId, nodes } = group.plan
+    const { nodes } = group.plan
     const completed = new Map<string, Awaited<ReturnType<typeof startNode>>>()
     for (const id of job.selected) {
       const node = nodes.find(row => row.id === id)!

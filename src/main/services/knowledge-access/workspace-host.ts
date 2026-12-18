@@ -1,10 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { IntegrationError } from '@main/services/integrations/types'
+import { scanProject } from '@main/services/scan'
+import { createTaskRecordAt } from '@main/services/task-record'
+import type { CreateTaskInput, CreateTaskResult } from '@main/state'
+import type { IpcFail } from '@shared/ipc-errors'
 import type { KnowledgeOwner } from './types'
-import type { CreateTaskInput, CreateTaskResult } from '../../state'
-import type { IpcFail } from '../../../shared/ipc-errors'
-import { createTaskRecordAt } from '../task-record'
-import { scanProject } from '../scan'
-import { IntegrationError } from '../integrations/types'
 
 export interface KnowledgeWorkspaceHost { root(): string | null; generation(): number; createTask(input: CreateTaskInput): CreateTaskResult | IpcFail }
 const owned = new AsyncLocalStorage<KnowledgeOwner>()

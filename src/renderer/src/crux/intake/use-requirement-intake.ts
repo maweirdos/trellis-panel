@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import { api } from '@/api'
+import { useTaskDraftField, type TaskDraft } from '@/crux/pages/task-detail/task-drafts'
+import { useTaskMutation, useTaskSource } from '@/crux/pages/task-detail/use-task-source'
+import { useCrux } from '@/crux/store'
 import type { CruxSnapshot } from '@shared/crux'
 import type { TeamContentJob, TeamContentReadiness } from '@shared/team-content'
-import { api } from '../../api'
-import { useCrux } from '../store'
-import { useTaskDraftField, type TaskDraft } from '../pages/task-detail/task-drafts'
-import { useTaskMutation, useTaskSource } from '../pages/task-detail/use-task-source'
-import { discussionInput } from '@workspace/collaboration/intake/requirements'
 import { contentErrorMessage } from '@workspace/collaboration/intake/content-errors'
+import { discussionInput } from '@workspace/collaboration/intake/requirements'
 
 export type IntakeFile = { name: string; text: string }
 export type IntakeAdoption = { taskId: string; taskCreatedAt: string; jobId: string; text: string; title: string; criteria: string[]; reviewerId: string; mode?: 'draft' | 'review' }

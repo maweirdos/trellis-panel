@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { piOperationReceiptSchema, piRequestIdSchema, type PiOperationReceipt } from '../protocol'
+import { piOperationReceiptSchema, piRequestIdSchema, type PiOperationReceipt } from '@main/services/pi/protocol'
 
 export class PiOperationReceipts {
   private readonly directory: string

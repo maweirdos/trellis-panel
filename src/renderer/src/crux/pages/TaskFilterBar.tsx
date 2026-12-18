@@ -1,10 +1,10 @@
 import { useShallow } from 'zustand/react/shallow'
-import { SearchInput } from '../../my/ui'
-import { PriorityIcon, StateGroupIcon } from '../../my/icons'
+import { PRIORITY_LABEL, statusDisplayName, useCrux, visibleLabels, type CruxTaskFilterState } from '@/crux/store'
+import { CRUX_STATE_GROUPS, cruxStatusColor } from '@/crux/task-workspace-adapter'
+import { Select } from '@/crux/ui'
+import { PriorityIcon, StateGroupIcon } from '@/my/icons'
+import { SearchInput } from '@/my/ui'
 import type { CruxPriority, CruxStatusCategory } from '@shared/crux'
-import { PRIORITY_LABEL, statusDisplayName, useCrux, visibleLabels, type CruxTaskFilterState } from '../store'
-import { CRUX_STATE_GROUPS, cruxStatusColor } from '../task-workspace-adapter'
-import { Select } from '../ui'
 
 const PRIORITY_OPTIONS: CruxPriority[] = ['urgent', 'high', 'medium', 'low', 'none']
 

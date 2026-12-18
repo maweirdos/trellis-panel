@@ -11,7 +11,6 @@ import { createHash } from "node:crypto";
 import { postModelJson, type RemoteFetchImpl } from "./remote-http";
 
 export const JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
-const INSTRUCTIONS = "Does the document contain information that answers or directly addresses the search query?";
 const CHOICE_INSTRUCTIONS = "Which document best answers or directly addresses the search query?";
 const CRITERIA_TRUE = "Contains information that answers or directly addresses the search query.";
 const CRITERIA_FALSE = "Unrelated or only superficial keyword overlap without answering the query.";

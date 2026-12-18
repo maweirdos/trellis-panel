@@ -1,7 +1,7 @@
 import { ZipReaderStream } from '@zip.js/zip.js/index-native.js'
 import { zipSync } from 'fflate'
 import mammoth from 'mammoth'
-import { DocxPreviewLimitError } from '../../../shared/docx-preview'
+import { DocxPreviewLimitError } from '@shared/docx-preview'
 
 const MAX_INPUT = 8 * 1024 * 1024
 const MAX_ENTRY = 6 * 1024 * 1024

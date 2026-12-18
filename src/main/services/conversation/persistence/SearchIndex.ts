@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { ConversationSearchMatch } from '../../../../shared/conversation/desktop'
+import type { ConversationSearchMatch } from '@shared/conversation/desktop'
 
 function normalizeIndexText(value: string): string {
   return value.replace(/\s+/g, ' ').trim()

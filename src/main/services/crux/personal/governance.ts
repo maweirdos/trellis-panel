@@ -1,15 +1,15 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { taskInputCanonical } from '../../../../shared/team-canonical'
+import { loadPersonalWorkspace, mutatePersonalWorkspace } from '@main/services/crux/store'
+import type { TaskMaterialInputReference } from '@shared/task-material-inputs'
+import { taskInputCanonical } from '@shared/team-canonical'
 import {
   governanceCommandInputSchema, governanceCommandSchema, governanceListInputSchema,
   type GovernanceCommand, type GovernanceReceipt, type GovernanceRecoveryScope, type GovernanceScope
-} from '../../../../shared/team-governance'
-import { containsRuleCredential } from '../../../../shared/team-rule-safety'
-import type { TaskInputCommand, TaskInputScope } from '../../../../shared/team-task-inputs'
-import { loadPersonalWorkspace, mutatePersonalWorkspace } from '../store'
+} from '@shared/team-governance'
+import { containsRuleCredential } from '@shared/team-rule-safety'
+import type { TaskInputCommand, TaskInputScope } from '@shared/team-task-inputs'
 import { adoptPersonalInputs, assertPersonalWorkflow, personalCandidates, personalDocument, personalInputs } from './inputs'
-import type { TaskMaterialInputReference } from '../../../../shared/task-material-inputs'
 import {
   digestOf, personalFailure, readBody, saveBody, taskBundles, type PersonalWorkspace, type PersonalStore
 } from './storage'

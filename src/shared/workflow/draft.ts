@@ -1,4 +1,4 @@
-import { taskInputCanonical } from '../team-canonical'
+import { taskInputCanonical } from '@shared/team-canonical'
 import { describeFlow, evaluateFlow, flowIssue, workflowExclusion, type StepFlowRule, type WorkflowObservation, type WorkflowStep } from './dynamic'
 
 export type DraftStep = WorkflowStep & { instruction: string; agentId?: string }

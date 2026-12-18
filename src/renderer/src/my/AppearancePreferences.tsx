@@ -1,10 +1,10 @@
-import type { JSX } from 'react'
 import { Check } from 'lucide-react'
-import { normalizeCodeFontFamily, normalizeCodeFontSize, normalizeUiFontFamily, UI_DENSITY_OPTIONS } from './appearance'
-import { Select } from '../components/Select'
-import { useMy } from './store'
+import type { JSX } from 'react'
+import { Select } from '@/components/Select'
+import type { Settings } from '@shared/types'
 import { PreferenceRow } from '@workspace/controls/PreferenceSection'
-import type { Settings } from '../../../shared/types'
+import { normalizeCodeFontFamily, normalizeCodeFontSize, normalizeUiFontFamily, UI_DENSITY_OPTIONS } from './appearance'
+import { useMy } from './store'
 
 export function ThemePreferences({ theme, disabled, onChange }: {
   theme: Settings['theme']

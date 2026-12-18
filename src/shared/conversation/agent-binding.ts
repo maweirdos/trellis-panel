@@ -1,4 +1,4 @@
-import type { CruxAgentAvatarId } from '../crux'
+import type { CruxAgentAvatarId } from '@shared/crux'
 import type { OrchestrationV2AppThread } from './contracts'
 import { parseLeadingSlashCommand } from './slashCommands'
 

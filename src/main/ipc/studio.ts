@@ -1,6 +1,3 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { errorText } from '../../shared/errors'
-import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
 import {
   scanStudio,
   studioReadText,
@@ -11,8 +8,11 @@ import {
   createWorkflow,
   createExtension,
   syncExtensionToPlatforms
-} from '../services/studio'
-import { getProjectRoot, sendSnapshot } from '../state'
+} from '@main/services/studio'
+import { getProjectRoot, sendSnapshot } from '@main/state'
+import { errorText } from '@shared/errors'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 export function registerStudioIpc(): void {

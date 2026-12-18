@@ -1,16 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
+import { executeCruxWorkspace, cruxStableWorkspaceGeneration, cruxWorkspaceSnapshot } from '@main/services/crux/connection-service'
 import {
   taskDescriptionSuggestionAdoptSchema,
   taskDescriptionSuggestionCheckSchema,
   taskDescriptionSuggestionCloseSchema,
   taskDescriptionSuggestionStartSchema,
   type TaskDescriptionSuggestionResult
-} from '../../../shared/crux-task-suggestions'
-import { executeCruxWorkspace, cruxStableWorkspaceGeneration, cruxWorkspaceSnapshot } from '../crux/connection-service'
-import { observeRequirementNative } from './requirement-native'
+} from '@shared/crux-task-suggestions'
 import { hash, pathKey } from './files'
 import { readOptional, writeRevision } from './requirement-files'
+import { observeRequirementNative } from './requirement-native'
 import type { PrivateConversations } from './service'
 
 const prompt = (selection: string, instruction: string): string =>

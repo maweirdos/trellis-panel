@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { ArrowLeftRight, Check, Loader2, Settings, Sparkles, Square, Trash2, X } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { Button, Modal } from '@/my/ui'
+import { useApp } from '@/store'
 import type { CreationGenerationPlan } from '@shared/creation-api'
 import type { CreationView } from '@shared/creations'
-import { Button, Modal } from '../my/ui'
-import { useApp } from '../store'
 import { creationApi, failureOf, needsRecovery, useCreationOwner, type CreationFailure, type useCreationCommands } from './hooks'
 
 export function GenerationPanel({ view, selectedIds, dirty, commands, onUpdated, onCompare, onBusyChange }: {

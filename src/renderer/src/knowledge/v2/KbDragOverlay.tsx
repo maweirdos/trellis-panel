@@ -1,8 +1,8 @@
-import { createPortal } from 'react-dom'
-import type { CSSProperties, JSX } from 'react'
 import { Ban, Loader2, Share2, Upload } from 'lucide-react'
+import type { CSSProperties, JSX } from 'react'
+import { createPortal } from 'react-dom'
+import { fmtBytes, relTime } from '@/utils/format'
 import type { KbCollection, KbDocument } from '@shared/kb-v2'
-import { fmtBytes, relTime } from '../../utils/format'
 import { collectionIcon, formatDocIcon, formatDocTone } from './kb-v2-helpers'
 
 export type KbDropState = 'ready' | 'share-guard' | 'readonly'

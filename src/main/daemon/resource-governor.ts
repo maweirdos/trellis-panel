@@ -1,12 +1,12 @@
 import { freemem } from 'node:os'
+import { reclaimSqliteMemory, restoreSqliteCacheBudgets } from '@main/services/sqlite-pragmas'
 import {
   createResourceGovernor,
   RESOURCE_SAMPLE_INTERVAL_MS,
   type ResourceGovernor,
   type ResourceParticipant,
   type ResourceTier
-} from '../../shared/resource-tier'
-import { reclaimSqliteMemory, restoreSqliteCacheBudgets } from '../services/sqlite-pragmas'
+} from '@shared/resource-tier'
 
 /** Windows / 跨平台低可用内存压力滞回阈值（与 GUI 侧保持一致：进入 < 400 MiB，解除 >= 520 MiB）。 */
 const LOW_FREE_MEMORY_BYTES = 400 * 1024 * 1024

@@ -1,6 +1,6 @@
+import { acpConversationPreview } from '@shared/acp-conversation-preview'
+import type { AcpSessionRecord } from '@shared/types'
 import { isConversationRuntimeEvent } from './runtime-events'
-import type { AcpSessionRecord } from '../../../shared/types'
-import { acpConversationPreview } from '../../../shared/acp-conversation-preview'
 import type { WorkspaceView } from './view-state'
 
 export function isDiagnosticConversation(session: AcpSessionRecord): boolean {

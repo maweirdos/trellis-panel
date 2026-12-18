@@ -1,11 +1,11 @@
 import { useEffect, useSyncExternalStore } from 'react'
-import type { GitWorkspaceApi, GitWorkspaceMutationResult, GitWorkspaceSnapshot } from '@shared/git-workspace'
-import { api, hasIpc } from '../api'
-import { useApp } from '../store'
-import { projectRootKey } from '../my/navigation'
+import { api, hasIpc } from '@/api'
+import { getTaskDevelopmentTarget } from '@/crux/development/context'
+import { useCrux } from '@/crux/store'
+import { projectRootKey } from '@/my/navigation'
+import { useApp } from '@/store'
 import type { CruxDevelopmentTarget } from '@shared/crux-work'
-import { useCrux } from '../crux/store'
-import { getTaskDevelopmentTarget } from '../crux/development/context'
+import type { GitWorkspaceApi, GitWorkspaceMutationResult, GitWorkspaceSnapshot } from '@shared/git-workspace'
 
 export interface GitWorkspaceState {
   root: string | null

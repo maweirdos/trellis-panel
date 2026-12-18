@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import { teamDigestSchema, teamIdSchema } from './team-platform'
-import { teamExecutionNodeIdSchema, teamTaskRefSchema } from './team-task-execution'
 import { executionVersionRefSchema } from './team-execution-artifacts'
 import { executionContextReceiptSchema, executionInputSelectionIdSchema } from './team-execution-input'
+import { teamDigestSchema, teamIdSchema } from './team-platform'
+import { teamExecutionNodeIdSchema, teamTaskRefSchema } from './team-task-execution'
 
 const counter = z.number().int().nonnegative().safe()
 const serial = counter.min(1)

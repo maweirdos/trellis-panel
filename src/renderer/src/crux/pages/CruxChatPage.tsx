@@ -1,10 +1,10 @@
-import { useMemo, type JSX } from 'react'
 import { ExternalLink } from 'lucide-react'
-import { Tooltip } from '../../my/ui'
-import { useAgentChatBridge } from '../agent-chat-bridge'
-import { openConversationInGlobalChat } from '../execution/navigation'
-import { useCrux } from '../store'
-import { EmbeddedChat, type EmbeddedCruxChatConfig } from '../../../../../packages/workspace-ui/src/workspace-host'
+import { useMemo, type JSX } from 'react'
+import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
+import { openConversationInGlobalChat } from '@/crux/execution/navigation'
+import { useCrux } from '@/crux/store'
+import { Tooltip } from '@/my/ui'
+import { EmbeddedChat, type EmbeddedCruxChatConfig } from '@workspace/workspace-host'
 
 /**
  * crux 协作空间内嵌对话页：

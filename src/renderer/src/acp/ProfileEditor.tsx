@@ -1,7 +1,17 @@
-import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ChevronRight, Loader2, Save, Trash2, X } from 'lucide-react'
-import { api } from '../api'
-import { Button, DisclosureGrid, Modal } from '../my/ui'
+import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
+import { api } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { Select } from '@/components/Select'
+import type { ConversationModelCatalog } from '@/conversation-workbench/useConversationModelCatalog'
+import { Button, DisclosureGrid, Modal } from '@/my/ui'
+import { useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
+import type { AcpAgentProfile, AcpAgentStatus } from '@shared/types'
+import { ProfileMcpServers } from './ProfileMcpServers'
+import { ProfileSkills } from './ProfileSkills'
+import { RuntimeConfigFields } from './RuntimeConfigFields'
+import { RuntimePanel, runtimeHealthLabel } from './RuntimePanel'
+import { cleanRuntimeConfig, runtimeConfigError } from './runtime-config'
 
 function ProfileDisclosure({ title, subtitle, defaultOpen = false, children }: { title: string; subtitle: string; defaultOpen?: boolean; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(defaultOpen)
@@ -13,16 +23,6 @@ function ProfileDisclosure({ title, subtitle, defaultOpen = false, children }: {
     <DisclosureGrid open={open}><div className="acp-setting-content">{children}</div></DisclosureGrid>
   </div>
 }
-import { confirmDialog } from '../components/Dialogs'
-import { Select } from '../components/Select'
-import { useInteractionGuard, useInteractionSignal } from '../utils/interaction-scope'
-import { RuntimePanel, runtimeHealthLabel } from './RuntimePanel'
-import { ProfileSkills } from './ProfileSkills'
-import { ProfileMcpServers } from './ProfileMcpServers'
-import { RuntimeConfigFields } from './RuntimeConfigFields'
-import { cleanRuntimeConfig, runtimeConfigError } from './runtime-config'
-import type { AcpAgentProfile, AcpAgentStatus } from '../../../shared/types'
-import type { ConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
 
 export function ProfileEditor({ initial, agents, catalog, root, isNew = false, inline = false, isCurrent, onAgentsChange, onSaved, onDeleted, onClose }: {
   initial: AcpAgentProfile

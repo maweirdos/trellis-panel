@@ -1,12 +1,12 @@
+import { clsx } from 'clsx'
+import { ArchiveRestore, Loader2, Pin, PinOff, ShieldAlert } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArchiveRestore, Loader2, Pin, PinOff, ShieldAlert } from 'lucide-react'
-import { clsx } from 'clsx'
-import { Button, Modal } from '../my/ui'
-import { useEscLayer } from '../utils/use-esc-layer'
-import { useInteractionGuard } from '../utils/interaction-scope'
+import { formatConversationListTime } from '@/conversation-workbench/chatTimestamp'
+import { Button, Modal } from '@/my/ui'
+import { useInteractionGuard } from '@/utils/interaction-scope'
+import { useEscLayer } from '@/utils/use-esc-layer'
 import { ConversationActivityIndicator } from './ConversationActivityIndicator'
-import { formatConversationListTime } from '../conversation-workbench/chatTimestamp'
 
 export interface ConversationListRowProps {
   id: string

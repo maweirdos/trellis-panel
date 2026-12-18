@@ -2,14 +2,14 @@ import { createHash } from 'node:crypto'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import * as DateTime from 'effect/DateTime'
 import * as Schema from 'effect/Schema'
-import type { ConversationEventPage, ConversationHostEvent, ConversationWireEvent } from '../../../../shared/conversation/desktop'
-import type { ConversationLifecycleEvent, ConversationLifecycleEventPage } from '../../../../shared/conversation/command-runtime'
+import { compressTextIfSmaller, decompressTextIfNeeded } from '@main/services/storage/zstd-codec'
+import type { ConversationLifecycleEvent, ConversationLifecycleEventPage } from '@shared/conversation/command-runtime'
 import {
   OrchestrationV2DomainEvent,
   OrchestrationV2DomainEventJson,
   OrchestrationV2StoredEvent,
-} from '../../../../shared/conversation/contracts'
-import { compressTextIfSmaller, decompressTextIfNeeded } from '../../storage/zstd-codec'
+} from '@shared/conversation/contracts'
+import type { ConversationEventPage, ConversationHostEvent, ConversationWireEvent } from '@shared/conversation/desktop'
 
 const decodeDomainEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson)
 const decodeStoredEvent = Schema.decodeUnknownSync(OrchestrationV2StoredEvent)

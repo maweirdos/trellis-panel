@@ -4,6 +4,12 @@ import { constants, realpathSync, statSync } from 'node:fs'
 import { open, realpath, stat } from 'node:fs/promises'
 import { basename, extname, isAbsolute } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
+import { DaemonError } from '@main/platform/errors'
+import { compressBlobIfSmaller, decompressBlobIfNeeded } from '@main/services/storage/zstd-codec'
+import {
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+  isProviderSendTurnSupportedImageMimeType,
+} from '@shared/conversation/attachment-limits'
 import {
   ConversationAttachmentBytesInputSchema,
   ConversationAttachmentIdsSchema,
@@ -15,17 +21,11 @@ import {
   type ConversationAttachmentLimits,
   type ConversationAttachmentLocator,
   type StagedConversationAttachment,
-} from '../../../../shared/conversation/attachments'
-import {
-  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  isProviderSendTurnSupportedImageMimeType,
-} from '../../../../shared/conversation/attachment-limits'
-import type { ChatAttachment } from '../../../../shared/conversation/chatAttachment'
-import { DaemonError } from '../../../platform/errors'
-import { conversationKnowledgeAttachmentSchema, type ConversationKnowledgeAttachment } from '../../../../shared/conversation/knowledge-reference'
-import { CONVERSATION_ATTACHMENT_DDL } from './schema'
-import { compressBlobIfSmaller, decompressBlobIfNeeded } from '../../storage/zstd-codec'
+} from '@shared/conversation/attachments'
+import type { ChatAttachment } from '@shared/conversation/chatAttachment'
+import { conversationKnowledgeAttachmentSchema, type ConversationKnowledgeAttachment } from '@shared/conversation/knowledge-reference'
 import { knowledgeAttachmentFile, prepareConversationKnowledge } from './knowledge'
+import { CONVERSATION_ATTACHMENT_DDL } from './schema'
 
 export interface ConversationAttachmentThreadScope {
   readonly ownerId: string

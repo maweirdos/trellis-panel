@@ -1,15 +1,15 @@
-import { taskProgressPinSchema } from '../../../shared/crux-task-progress-native'
-import { conversationTaskLocatorSchema, isOrdinaryConversationTask } from '../../../shared/conversation/task-scope'
-import type { NativeConversationTask } from '../../../shared/conversation/task-native'
-import { DaemonError } from '../../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import type { NativeConversationTask } from '@shared/conversation/task-native'
+import { conversationTaskLocatorSchema, isOrdinaryConversationTask } from '@shared/conversation/task-scope'
+import { taskProgressPinSchema } from '@shared/crux-task-progress-native'
 import { conversationTaskDirectoryName, conversationTaskSelectionIdentity, resolveDaemonConversationTask } from './task-scope-daemon'
 
 export { conversationTaskDirectoryName, resolveDaemonConversationTask }
 
 export async function captureDesktopConversationTask(profile: string, raw: unknown, isCurrent: () => boolean) {
   const locator = conversationTaskLocatorSchema.parse(raw)
-  const { cruxStableWorkspaceGeneration, cruxWorkspaceSnapshot, cruxWorkspaceStatus } = await import('../crux/connection-service')
-  const { withDesktopTeamService } = await import('../team-desktop')
+  const { cruxStableWorkspaceGeneration, cruxWorkspaceSnapshot, cruxWorkspaceStatus } = await import('@main/services/crux/connection-service')
+  const { withDesktopTeamService } = await import('@main/services/team-desktop')
   const generation = cruxStableWorkspaceGeneration()
   const assertCurrent = (): void => {
     if (!isCurrent() || generation !== cruxStableWorkspaceGeneration()) throw new DaemonError('E_CONFLICT', '原团队页面已切换。')

@@ -1,11 +1,11 @@
-import { parseTeamConfig, teamConfigFromEnvironment } from './config'
-import { TeamStore } from './store-client'
-import { restoreTeamBackup } from './restore'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
+import { parseTeamConfig, teamConfigFromEnvironment } from './config'
 import { externalDataDirectory } from './data-directory.mts'
+import { restoreTeamBackup } from './restore'
+import { TeamStore } from './store-client'
 const [mode, destination, restoreSource] = process.argv.slice(2)
 if (mode === 'restore' && destination && restoreSource) console.log(JSON.stringify(restoreTeamBackup(restoreSource, externalDataDirectory(destination))))
 else if (mode === 'create' && destination) {

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { z } from 'zod'
-import { powershellPath } from '../../platform/windows-native'
-import { DaemonError } from '../../platform/errors'
+import { DaemonError } from '@main/platform/errors'
+import { powershellPath } from '@main/platform/windows-native'
 
 export const kernelLifetimeSchema = z.object({
   systemStartedAt: z.string().regex(/^\d+$/), recordId: z.string().regex(/^\d+$/), startTime: z.string().min(1).max(100)

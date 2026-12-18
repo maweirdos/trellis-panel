@@ -1,7 +1,7 @@
+import './runtime-panel.css'
 import { CircleAlert, CircleDashed, Wifi, WifiOff } from 'lucide-react'
 import type { JSX } from 'react'
-import type { AcpAgentStatus, AcpRuntimeHealth } from '../../../shared/types'
-import './runtime-panel.css'
+import type { AcpAgentStatus, AcpRuntimeHealth } from '@shared/types'
 
 const HEALTH_LABEL: Record<AcpRuntimeHealth, string> = {
   not_checked: '等待连接验证', executable_missing: '本机环境未就绪', adapter_missing: '尚未安装',

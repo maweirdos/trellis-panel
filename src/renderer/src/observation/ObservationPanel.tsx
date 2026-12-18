@@ -1,10 +1,25 @@
-import { useMemo, useState } from 'react'
-import { Activity, ChevronRight, Database, Eye, FileClock, History, Loader2, RefreshCw, ShieldQuestion } from 'lucide-react'
 import { clsx } from 'clsx'
-import { api } from '../api'
-import { useApp } from '../store'
-import { confirmDialog } from '../components/Dialogs'
-import { Button, DisclosureGrid } from '../my/ui'
+import { Activity, ChevronRight, Database, Eye, FileClock, History, Loader2, RefreshCw, ShieldQuestion } from 'lucide-react'
+import { useMemo, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { Button, DisclosureGrid } from '@/my/ui'
+import { useApp } from '@/store'
+import { fmtBytes, relTime } from '@/utils/format'
+import { projectActivity, type ActivityColumnView, type ActivityInput } from '@shared/observability/activity'
+import {
+  EVIDENCE_UNOBSERVED,
+  MATERIAL_CURRENCY_LABELS,
+  MATERIAL_OUTCOME_LABELS,
+  evidenceWording,
+  projectReceipts,
+  shortDigest,
+  type ReceiptMaterialView,
+  type ReceiptView
+} from '@shared/observability/receipt'
+import { observationHealthView, type ObservationHealthTone } from '@shared/observability/store'
+import { EvidenceBadge } from './EvidenceBadge'
+import { useMaterialCurrency, useObservationScope } from './use-observation-scope'
 
 function HealthGovernanceDisclosure({ compact, children }: { compact: boolean; children: JSX.Element }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -16,22 +31,6 @@ function HealthGovernanceDisclosure({ compact, children }: { compact: boolean; c
     <DisclosureGrid open={open}><div className="mt-2">{children}</div></DisclosureGrid>
   </div>
 }
-import { fmtBytes, relTime } from '../utils/format'
-import { EvidenceBadge } from './EvidenceBadge'
-import { useMaterialCurrency, useObservationScope } from './use-observation-scope'
-import {
-  EVIDENCE_UNOBSERVED,
-  MATERIAL_CURRENCY_LABELS,
-  MATERIAL_OUTCOME_LABELS,
-  evidenceWording,
-  projectReceipts,
-  shortDigest,
-  type ReceiptMaterialView,
-  type ReceiptView
-} from '../../../shared/observability/receipt'
-import { projectActivity, type ActivityColumnView, type ActivityInput } from '../../../shared/observability/activity'
-import { observationHealthView, type ObservationHealthTone } from '../../../shared/observability/store'
-import type { JSX } from 'react'
 
 /**
  * ObservationPanel（S0 G3 第二片，design §6.3 / review/03 场景 B）：

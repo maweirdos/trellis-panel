@@ -1,11 +1,11 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
-import { createHash } from 'node:crypto'
-import { canonicalWorkflowJson } from '../../../../shared/workflow'
-import { JIRA_LIMITS } from '../../../../shared/jira-integration'
-import { readBounded, writeAtomic } from '../../../platform/files'
-import { jiraPolicyFile } from '../workspace-state'
-import { compressTextIfSmaller, decompressTextIfNeeded } from '../../storage/zstd-codec'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { jiraPolicyFile } from '@main/services/integrations/workspace-state'
+import { compressTextIfSmaller, decompressTextIfNeeded } from '@main/services/storage/zstd-codec'
+import { JIRA_LIMITS } from '@shared/jira-integration'
+import { canonicalWorkflowJson } from '@shared/workflow'
 import { previewMaterialSchema, repositoryStateSchema, JiraWorkspaceError, type JiraRepositoryState, type JiraPreviewMaterial } from './types'
 
 export function digest(value: unknown): string { return createHash('sha256').update(canonicalWorkflowJson(value)).digest('hex') }

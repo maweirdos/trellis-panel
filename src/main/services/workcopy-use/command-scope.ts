@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
-import type { WorkcopyLease } from '../../../shared/workcopy-use'
+import type { WorkcopyLease } from '@shared/workcopy-use'
 
 type CommandScope = { root: string; lease: WorkcopyLease; sequence: number }
 const scope = new AsyncLocalStorage<CommandScope>()

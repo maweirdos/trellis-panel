@@ -4,25 +4,25 @@
  * 确认原进程容器完整清理后返回。只发 initialize，不发 session/new / prompt；
  * 探测不安装引擎，程序启动本身仍可能产生副作用。
  */
-import { spawn, type ChildProcess } from 'child_process'
-import { tmpdir } from 'os'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { realpathSync } from 'node:fs'
-import type { AcpProcessLaunch } from './v2'
-import type { AcpAgentConfig, AcpAgentStatus, AcpConnectionProbeResult } from '../../../shared/types'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
+import { tmpdir } from 'node:os'
+import { assertRuntimeExecutionHost } from '@main/services/runtime-host'
+import { workcopyUseDirectory } from '@main/services/workcopy-use'
+import { createAcpJobOwner } from '@main/services/workcopy-use/acp-jobs'
+import { acpSpawnEnv } from '@shared/acp-launch-options'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
+import type { AcpAgentConfig, AcpAgentStatus, AcpConnectionProbeResult } from '@shared/types'
+import { geminiStartup } from './gemini-startup'
+import { isBuiltinAcpPreset, runtimeProtocolVersions } from './runtime-definitions'
+import { rememberRuntimeVerification, type RuntimeConnectionProbeResult } from './runtime-verification'
 import { batchShell, isSupportedRuntimeSnapshot, LEGACY_CUSTOM_RUNTIME_ERROR, listAcpAgents, runtimeDefinitions, runtimeLaunchSnapshot } from './setup'
 import { errorMessage, objectValue } from './types'
-import { rememberRuntimeVerification, type RuntimeConnectionProbeResult } from './runtime-verification'
-import { isBuiltinAcpPreset, runtimeProtocolVersions } from './runtime-definitions'
-import { geminiStartup } from './gemini-startup'
+import type { AcpProcessLaunch } from './v2'
 import { AcpV2Client } from './v2/client'
 import { AcpProtocolError } from './v2/errors'
 import { hasAcpCapability } from './v2/normalize'
-import { acpSpawnEnv } from '../../../shared/acp-launch-options'
-import { createAcpJobOwner } from '../workcopy-use/acp-jobs'
-import { workcopyUseDirectory } from '../workcopy-use'
-import { assertRuntimeExecutionHost } from '../runtime-host'
 
 const HANDSHAKE_TIMEOUT_MS = 10_000
 const PRESET_HANDSHAKE_TIMEOUT_MS = 30_000

@@ -1,31 +1,33 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import './onboarding-wizard.css'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
-import type { CruxSpaceTemplate } from '@shared/crux'
-import type { ResolvedThemeMode } from '@shared/theme'
-import type { AcpAgentStatus } from '../../../shared/types'
-import { api, hasIpc } from '../api'
-import { openChatProject, selectChatDirectory } from '../conversation-workbench/open-chat-project'
-import { projectRootKey } from '../my/navigation'
-import { useApp } from '../store'
-import { useMy } from '../my/store'
-import { useCrux } from '../crux/store'
-import { bindSpaceGitRepo } from '../crux/git/space-git-repos'
-import { BrandMark } from '../my/BrandMark'
-import { BrandWordmark } from '../my/BrandWordmark'
-import { Button } from '../my/ui'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { api, hasIpc } from '@/api'
+import { openChatProject, selectChatDirectory } from '@/conversation-workbench/open-chat-project'
+import { bindSpaceGitRepo } from '@/crux/git/space-git-repos'
 import {
   resolveRuntimeInstanceId,
   toCruxRuntimeKind,
   useLocalExecutionSlot
-} from '../crux/local-execution-slot'
-import { OnboardingShell, type OnboardingStepItem } from './OnboardingShell'
-import { OnboardingStage, type StageAgentItem, type StageDirectorySlot } from './OnboardingStage'
+} from '@/crux/local-execution-slot'
+import { useCrux } from '@/crux/store'
+import { BrandMark } from '@/my/BrandMark'
+import { BrandWordmark } from '@/my/BrandWordmark'
+import { projectRootKey } from '@/my/navigation'
+import { useMy } from '@/my/store'
+import { Button } from '@/my/ui'
+import { useApp } from '@/store'
+import type { CruxSpaceTemplate } from '@shared/crux'
+import type { ResolvedThemeMode } from '@shared/theme'
+import type { AcpAgentStatus } from '@shared/types'
 import {
   AgentDiscoveryStep,
   PI_PROVIDER_PRESETS,
   isAdapterPendingExternalAgent,
   isReadyExternalAgent
 } from './AgentDiscoveryStep'
+import { DirectoryBindingStep } from './DirectoryBindingStep'
+import { OnboardingShell, type OnboardingStepItem } from './OnboardingShell'
+import { OnboardingStage, type StageAgentItem, type StageDirectorySlot } from './OnboardingStage'
 import {
   TeamOnboardingStep,
   type TeamFooterSpec,
@@ -35,9 +37,7 @@ import {
   type TeamSubView,
   type WorkModeChoice
 } from './TeamOnboardingStep'
-import { DirectoryBindingStep } from './DirectoryBindingStep'
 import { isEngineeringSpace } from './space-utils'
-import './onboarding-wizard.css'
 
 type WizardStepId = 'appearance' | 'agents' | 'workspace' | 'directory'
 

@@ -1,17 +1,21 @@
-import { useEffect, useMemo, type JSX } from 'react'
+import './task-execution.css'
 import { clsx } from 'clsx'
 import { ChevronDown, Play, Plus, Users } from 'lucide-react'
+import { useEffect, useMemo, type JSX } from 'react'
+import { formatRelativeTime } from '@/acp/conversation-selection'
+import { AgentAvatar } from '@/crux/AgentAvatar'
+import { ProductTaskEntry } from '@/crux/development/ProductTaskEntry'
+import { productTaskApi } from '@/crux/development/product-task-api'
+import { taskSourceKey } from '@/crux/pages/task-detail/use-task-source'
+import { useCrux } from '@/crux/store'
+import { Button, Dropdown, DropdownHeader, DropdownItem } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import {
   TASK_EXECUTION_INTENT_META,
   TASK_EXECUTION_STATUS_META,
   type TaskExecutionSession,
 } from '@shared/task-execution-session'
-import { formatRelativeTime } from '../../acp/conversation-selection'
-import { Button, Dropdown, DropdownHeader, DropdownItem } from '../../my/ui'
-import { AgentAvatar } from '../AgentAvatar'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
-import { useCrux } from '../store'
 import {
   executorDisplayName,
   isSessionActive,
@@ -21,11 +25,7 @@ import {
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { TaskLaunchPopover } from './TaskLaunchPopover'
 import { matchesPanelTask, resolveLaunchSubject, usesTeamTaskEntry } from './launch-helpers'
-import { ProductTaskEntry } from '../development/ProductTaskEntry'
-import { productTaskApi } from '../development/product-task-api'
-import { taskSourceKey } from '../pages/task-detail/use-task-source'
 import { useTaskExecutions } from './useTaskExecutions'
-import './task-execution.css'
 
 export interface TaskLaunchActionProps {
   subject?: TaskLaunchSubject

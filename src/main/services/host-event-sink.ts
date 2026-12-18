@@ -1,4 +1,4 @@
-import type { TimelineEventKind } from '../../shared/types'
+import type { TimelineEventKind } from '@shared/types'
 
 export type HostEventSink = (channel: string, payload: unknown) => void
 export type NonDaemonTimelineForwarder = (

@@ -1,6 +1,10 @@
-import { app } from 'electron'
 import { statSync } from 'node:fs'
 import { join } from 'node:path'
+import { app } from 'electron'
+import { managedNodePath, resolveNodeRuntime } from '@main/platform/managed-node'
+import { findExecutable } from '@main/services/acp/setup'
+import { broadcastToWindows } from '@main/services/bridge'
+import { ipcEvent } from '@shared/ipc-channels'
 import {
   DEFAULT_SPEECH_MODEL_ID,
   type SpeechAcceleration,
@@ -12,12 +16,8 @@ import {
   type SpeechSettings,
   type SpeechStatus,
   type SpeechTranscribeRequestOptions,
-} from '../../../shared/speech'
-import { effectiveSpeechLanguage } from '../../../shared/speech-utils'
-import { ipcEvent } from '../../../shared/ipc-channels'
-import { managedNodePath, resolveNodeRuntime } from '../../platform/managed-node'
-import { findExecutable } from '../acp/setup'
-import { broadcastToWindows } from '../bridge'
+} from '@shared/speech'
+import { effectiveSpeechLanguage } from '@shared/speech-utils'
 import { getSpeechCatalogModel, SILERO_VAD, SPEECH_CATALOG_MODELS } from './catalog'
 import {
   cleanupStalePartialDownloads,

@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto'
-import type { ProviderId } from '../../../../shared/integrations'
-import type { Connector } from '../registry'
-import { IntegrationError, type ResolvedConnection } from '../types'
+import type { Connector } from '@main/services/integrations/registry'
+import { IntegrationError, type ResolvedConnection } from '@main/services/integrations/types'
+import type { ProviderId } from '@shared/integrations'
 
 interface WebhookProtocol {
   id: ProviderId
@@ -24,7 +24,7 @@ function webhookConnector(protocol: WebhookProtocol): Connector {
     apiVersion: 1,
     validate(connection) { endpoint(connection) },
     async activate() {
-      const { readRemoteJson, recordOf } = await import('../transport')
+      const { readRemoteJson, recordOf } = await import('@main/services/integrations/transport')
       return {
         notification: {
           async send(connection, title, body) {

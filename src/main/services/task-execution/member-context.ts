@@ -1,12 +1,12 @@
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { isActiveTaskExecutionStatus, type TaskExecutionSession } from '../../../shared/task-execution-session'
-import type { CodeDeliveryLocation } from '../../../shared/task-code-delivery'
-import type { WorkcopyIdentity } from '../../../shared/workcopy-use'
-import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from '../private-conversations/files'
-import { resolveWorkcopy, assertWorkcopyObservation } from '../workcopy-use'
-import { assertPanelDirectories, capturePanelSource } from './panel-admission'
-import { getTaskExecutionOrchestrator } from './orchestrator'
+import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from '@main/services/private-conversations/files'
+import { resolveWorkcopy, assertWorkcopyObservation } from '@main/services/workcopy-use'
+import type { CodeDeliveryLocation } from '@shared/task-code-delivery'
+import { isActiveTaskExecutionStatus, type TaskExecutionSession } from '@shared/task-execution-session'
+import type { WorkcopyIdentity } from '@shared/workcopy-use'
 import { activeIntegrations, integrationIdentity } from './code-delivery-copies'
+import { getTaskExecutionOrchestrator } from './orchestrator'
+import { assertPanelDirectories, capturePanelSource } from './panel-admission'
 
 function childDirectory(parent: string, key: string, recorded: string): string {
   const directory = checkedDirectory(recorded)

@@ -1,10 +1,10 @@
-import type { ProviderSchemaParsers } from '../../shared/daemon-domains'
 import { randomUUID } from 'node:crypto'
-import { GITLAB_IPC, gitlabRequests, gitlabResults, type GitlabInput, type GitlabMethod, type GitlabOutput } from '../../shared/gitlab-integration'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
-import { IntegrationError } from '../services/integrations/types'
-import { DaemonError } from '../platform/errors'
-import type { GitlabWorkspaceActions } from '../services/integrations/gitlab-workspace'
+import { DaemonError } from '@main/platform/errors'
+import type { GitlabWorkspaceActions } from '@main/services/integrations/gitlab-workspace'
+import { IntegrationError } from '@main/services/integrations/types'
+import type { ProviderSchemaParsers } from '@shared/daemon-domains'
+import { GITLAB_IPC, gitlabRequests, gitlabResults, type GitlabInput, type GitlabMethod, type GitlabOutput } from '@shared/gitlab-integration'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 /** The action facade must forward to the authenticated daemon owner. Central main

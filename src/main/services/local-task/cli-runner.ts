@@ -2,12 +2,12 @@ import { createHash, randomUUID } from 'node:crypto'
 import { lstatSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { WorkcopyLease } from '../../../shared/workcopy-use'
-import { runNativeWorkcopyCommand, recoverNativeWorkcopyCommand } from '../workcopy-use/native-command'
-import { resolveWorkcopy, assertWorkcopyObservation } from '../workcopy-use/identity'
-import { DaemonError } from '../../platform/errors'
-import { workcopyUseClientContext } from '../workcopy-use/client'
-import { checkedDirectory, directoryIdentity } from '../private-conversations/files'
+import { DaemonError } from '@main/platform/errors'
+import { checkedDirectory, directoryIdentity } from '@main/services/private-conversations/files'
+import { workcopyUseClientContext } from '@main/services/workcopy-use/client'
+import { resolveWorkcopy, assertWorkcopyObservation } from '@main/services/workcopy-use/identity'
+import { runNativeWorkcopyCommand, recoverNativeWorkcopyCommand } from '@main/services/workcopy-use/native-command'
+import type { WorkcopyLease } from '@shared/workcopy-use'
 
 /**
  * task.py CLI 执行器（design §7.2）：

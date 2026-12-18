@@ -1,13 +1,5 @@
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type DragEvent,
-  type JSX,
-  type PointerEvent as ReactPointerEvent
-} from 'react'
+import './crux-workspace.css'
+import './kb/kb-web.css'
 import {
   FilePlus2,
   FileUp,
@@ -21,6 +13,16 @@ import {
   Upload,
   X
 } from 'lucide-react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type JSX,
+  type PointerEvent as ReactPointerEvent
+} from 'react'
 import type {
   KbCollection,
   KbDocument,
@@ -41,14 +43,6 @@ import {
 } from '@workspace/controls/ui'
 import { useEscLayer } from '@workspace/controls/use-esc-layer'
 import {
-  teamMaterialVersionSchema,
-  type TeamMaterialVersion,
-  type TeamProject,
-  type TeamPublishedDocument,
-  type TeamSession
-} from './contracts'
-import { usePage } from './hooks'
-import {
   fileToKbUploadItem,
   isKbNotFoundError,
   kbCreateCollection,
@@ -64,17 +58,23 @@ import {
   kbUploadDocuments,
   type KbRequestContext
 } from './api'
-import { KbRail, type KbNavSelection } from './kb/KbRail'
+import {
+  teamMaterialVersionSchema,
+  type TeamMaterialVersion,
+  type TeamProject,
+  type TeamPublishedDocument,
+  type TeamSession
+} from './contracts'
+import { usePage } from './hooks'
 import { KbDocumentList, type KbViewMode } from './kb/KbDocumentList'
-import { KbMaterialsList } from './kb/KbMaterialsList'
-import { KbHitTesting } from './kb/KbHitTesting'
-import { KbReaderDrawer, type DrawerTarget } from './kb/KbReaderDrawer'
 import {
   KbDragOverlay,
   type TwKbActiveDrag,
   type TwKbDropState,
   type TwKbPeekState
 } from './kb/KbDragOverlay'
+import { KbHitTesting } from './kb/KbHitTesting'
+import { KbMaterialsList } from './kb/KbMaterialsList'
 import {
   AdoptTaskModal,
   CollectionModal,
@@ -82,9 +82,9 @@ import {
   PublishMaterialModal,
   UploadFilesModal
 } from './kb/KbModals'
+import { KbRail, type KbNavSelection } from './kb/KbRail'
+import { KbReaderDrawer, type DrawerTarget } from './kb/KbReaderDrawer'
 import { kbModeShortLabel } from './kb/kb-helpers'
-import './crux-workspace.css'
-import './kb/kb-web.css'
 
 type StatusBanner = {
   tone: 'neutral' | 'danger'

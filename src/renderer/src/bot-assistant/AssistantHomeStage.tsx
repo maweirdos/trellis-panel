@@ -1,7 +1,7 @@
-import { useMemo, useState, type JSX } from 'react'
-import { BookmarkPlus, Eye, GitPullRequest, RefreshCw, Sparkles } from 'lucide-react'
-import { pickAssistantSuggestions, type AssistantStarterSuggestion } from './assistant-suggestions'
 import './assistant.css'
+import { BookmarkPlus, Eye, GitPullRequest, RefreshCw, Sparkles } from 'lucide-react'
+import { useMemo, useState, type JSX } from 'react'
+import { pickAssistantSuggestions, type AssistantStarterSuggestion } from './assistant-suggestions'
 
 interface AssistantWelcomeHeaderProps {
   readonly attentionCount: number

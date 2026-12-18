@@ -1,20 +1,25 @@
-import { useEffect, useRef, useState } from 'react'
 import { Activity, CircleAlert, Loader2, Pencil, RefreshCw, Unlink } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { api } from '@/api'
+import { confirmDialog } from '@/components/Dialogs'
+import { ConnectionPanel } from '@/crux/ConnectionPanel'
+import { memberOf, statusOf, useCrux } from '@/crux/store'
+import { ACTIVITY_LABELS, executionLabel } from '@/crux/task-progress-labels'
+import { Field, inputClass, MemberChip, Select } from '@/crux/ui'
+import { Button, Modal, ModalPresence, Tooltip } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
-import type { CruxProgressApi, CruxProgressReportInput, CruxProgressResult, CruxProgressValue } from '@shared/crux-task-progress'
-import { cruxProgressReportSchema } from '@shared/crux-task-progress'
-import type { TeamTaskProgressState } from '@shared/team-task-progress'
+import {
+  type CruxProgressApi,
+  type CruxProgressReportInput,
+  type CruxProgressResult,
+  type CruxProgressValue,
+  cruxProgressReportSchema,
+} from '@shared/crux-task-progress'
 import { taskSignal } from '@shared/crux-task-sync'
-import { api } from '../../../api'
-import { confirmDialog } from '../../../components/Dialogs'
-import { Button, Modal, ModalPresence, Tooltip } from '../../../my/ui'
-import { useInteractionActive } from '../../../utils/interaction-scope'
-import { memberOf, statusOf, useCrux } from '../../store'
-import { Field, inputClass, MemberChip, Select } from '../../ui'
-import { taskActorId, useTaskSource } from './use-task-source'
+import type { TeamTaskProgressState } from '@shared/team-task-progress'
 import { useTaskDraft, useTaskDraftField } from './task-drafts'
-import { ConnectionPanel } from '../../ConnectionPanel'
-import { ACTIVITY_LABELS, executionLabel } from '../../task-progress-labels'
+import { taskActorId, useTaskSource } from './use-task-source'
 
 const PROGRESS_FIELDS = ['activity', 'step', 'blocker']
 const messageOf = (error: unknown): string => error instanceof Error ? error.message : '进度暂不可用，请重试。'

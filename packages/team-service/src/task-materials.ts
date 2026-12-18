@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { SOURCE_PART_BYTES, sourcePartQuery, sourcePartData, taskSourceFiles } from '../../../src/shared/task-source-files'
-import type { CruxSpace, CruxTask } from '../../../src/shared/crux'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
-import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
-import { teamCommandIdSchema, teamIdSchema, type TeamMaterialVersion, type TeamPage } from '../../../src/shared/team-platform'
-import { teamTaskProgressResourceIdSchema } from '../../../src/shared/team-task-progress'
+import type { CruxSpace, CruxTask } from '@shared/crux'
+import { canReadCruxSpace } from '@shared/crux-domain/commands'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
+import { TASK_OUTPUT_KINDS, type TaskOutputOriginBundle, type TaskOutputVersionOrigin } from '@shared/task-output-origin'
+import { SOURCE_PART_BYTES, sourcePartQuery, sourcePartData, taskSourceFiles } from '@shared/task-source-files'
+import { teamCommandIdSchema, teamIdSchema, type TeamMaterialVersion, type TeamPage } from '@shared/team-platform'
+import { teamExecutionRecordSchema, teamTaskIdentity } from '@shared/team-task-execution'
 import {
   teamTaskMaterialCommandSchema, teamTaskMaterialListInputSchema, teamTaskMaterialMetadataSchema,
   teamTaskMaterialReadInputSchema, teamTaskMaterialReceiptSchema, teamTaskMaterialScopeSchema,
@@ -13,15 +14,14 @@ import {
   type TeamTaskMaterialCommand, type TeamTaskMaterialCommandReply, type TeamTaskMaterialList,
   type TeamTaskMaterialMetadata, type TeamTaskMaterialReceipt, type TeamTaskMaterialReference,
   type TeamTaskMaterialScope, type TeamTaskMaterialSubmission, type TeamTaskMaterialVersion, type TeamTaskMaterialView
-} from '../../../src/shared/team-task-materials'
+} from '@shared/team-task-materials'
+import { teamTaskProgressResourceIdSchema } from '@shared/team-task-progress'
+import { BLOB_EXISTS_SQL, BLOB_USAGE_SQL, MAX_BLOB_BYTES } from './blob-quota'
 import type { CreationsHost } from './creations'
 import type { CruxWorkspaceHost } from './crux-workspace'
-import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import type { StoreActor, StorePrincipal } from './store-types'
 import { createStoredDecoder } from './stored-decoder'
-import { BLOB_EXISTS_SQL, BLOB_USAGE_SQL, MAX_BLOB_BYTES } from './blob-quota'
-import { TASK_OUTPUT_KINDS, type TaskOutputOriginBundle, type TaskOutputVersionOrigin } from '../../../src/shared/task-output-origin'
-import { teamExecutionRecordSchema, teamTaskIdentity } from '../../../src/shared/team-task-execution'
 import { taskBrief } from './task-requirements'
 
 export type TaskMaterialsHost = Omit<CreationsHost, 'identity'> & Pick<CruxWorkspaceHost, 'identity'> & {

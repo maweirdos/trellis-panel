@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { ConversationDriverSummary } from '../../../shared/conversation/driverCatalog'
-import type { AcpAgentStatus } from '../../../shared/types'
-import { hasIpc } from '../api'
-import { useConversationModelCatalog, type ConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
-import { useCrux } from '../crux/store'
-import { useMy } from '../my/store'
-import { useApp } from '../store'
+import { hasIpc } from '@/api'
+import { useConversationModelCatalog, type ConversationModelCatalog } from '@/conversation-workbench/useConversationModelCatalog'
+import { useCrux } from '@/crux/store'
+import { useMy } from '@/my/store'
+import { useApp } from '@/store'
+import type { ConversationDriverSummary } from '@shared/conversation/driverCatalog'
+import type { AcpAgentStatus } from '@shared/types'
 import { runtimeConnectionState, runtimeHealthLabel as inventoryLabel } from './runtime-status'
 
 export function runtimeInstanceId(agent: AcpAgentStatus): string {

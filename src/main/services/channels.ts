@@ -1,8 +1,8 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
-import { errorText } from '../../shared/errors'
-import { join } from 'path'
-import { spawn } from 'child_process'
-import type { ChannelEvent, ChannelSummary } from '../../shared/types'
+import { spawn } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { errorText } from '@shared/errors'
+import type { ChannelEvent, ChannelSummary } from '@shared/types'
 
 /**
  * crux channel runtime reader.

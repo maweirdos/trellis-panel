@@ -2,6 +2,10 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { extname, join, resolve, sep } from 'node:path'
 import { z } from 'zod'
+import type { MobileConversationPort } from '@main/daemon/capabilities/ports'
+import { DaemonError } from '@main/platform/errors'
+import { scanProject } from '@main/services/scan'
+import { listTodos, saveTodo } from '@main/services/todo'
 import {
   MOBILE_GATEWAY_API_PREFIX,
   MOBILE_GATEWAY_APP_BASE_PATH,
@@ -16,11 +20,7 @@ import {
   type MobileTaskSummary,
   type MobileThreadEventsResponse,
   type MobileTodoItem,
-} from '../../../shared/mobile-gateway'
-import { DaemonError } from '../../platform/errors'
-import { scanProject } from '../../services/scan'
-import { listTodos, saveTodo } from '../../services/todo'
-import type { MobileConversationPort } from '../capabilities/ports'
+} from '@shared/mobile-gateway'
 import type { MobileGatewayAuthStore } from './auth-store'
 import { discoverMobileEndpoints, isAllowedOrigin, isAllowedRemoteAddress, normalizeRemoteIp } from './network'
 import { MobileStreamHub, type MobileWsClientContext } from './stream-hub'

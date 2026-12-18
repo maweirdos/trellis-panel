@@ -1,6 +1,10 @@
 import { randomBytes } from 'node:crypto'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { DaemonError, daemonFailure } from '@main/platform/errors'
+import { canonicalDirectory } from '@main/platform/path-utils'
+import { sameOwner } from '@main/platform/windows-native'
+import type { DaemonNotification, DaemonRequest, DaemonResult, ProcessOwner, WorkspaceGrant } from '@shared/daemon'
 import {
   authenticateSchema,
   kernelPayloads,
@@ -10,20 +14,15 @@ import {
   RUNTIME_BULK,
   runtimeWireSchema,
   type RuntimeBlob
-} from '../../shared/daemon/kernel-protocol'
-import { CONTROL_DAEMON_METHODS, RUNTIME_WIRE_METHODS } from '../../shared/daemon/method-manifest'
-import type { DaemonNotification, DaemonRequest, DaemonResult, ProcessOwner, WorkspaceGrant } from '../../shared/daemon'
-import type { DaemonContext } from './context'
-import type { DaemonLease } from './lease'
-import { assertLease } from './lease'
-import { sameOwner } from '../platform/windows-native'
-import { canonicalDirectory } from '../platform/path-utils'
+} from '@shared/daemon/kernel-protocol'
+import { CONTROL_DAEMON_METHODS, RUNTIME_WIRE_METHODS } from '@shared/daemon/method-manifest'
+import { isBoundedNativeTaskControl } from '@shared/daemon/task-control-guard'
 import { authenticationProof, equalProof, serverProof } from './auth'
-import { DaemonError, daemonFailure } from '../platform/errors'
-import { listenNativePipe, type NativeServer } from './transport'
+import type { DaemonContext } from './context'
 import type { DaemonDispatcher } from './dispatcher'
+import { type DaemonLease, assertLease } from './lease'
 import { authenticateNativeGuiGrant, releaseNativeGuiGrant, type NativeGuiAuthority } from './native-gui-grant'
-import { isBoundedNativeTaskControl } from '../../shared/daemon/task-control-guard'
+import { listenNativePipe, type NativeServer } from './transport'
 
 export async function startDaemonServer(
   context: DaemonContext,

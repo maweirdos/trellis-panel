@@ -1,10 +1,10 @@
-import { useState, type JSX } from 'react'
 import { ArrowDown, ArrowUp, Undo2 } from 'lucide-react'
-import { describeFlow, flowIssue, type StepFlowRule } from '@shared/workflow/dynamic'
+import { useState, type JSX } from 'react'
+import { Field, Select, textareaClass } from '@/crux/ui'
+import { Button, Checkbox, LabeledDisclosure } from '@/my/ui'
 import { previewWorkflow, suggestWorkflow, workflowChanges, type DraftStep, type WorkflowDraft } from '@shared/workflow/draft'
+import { describeFlow, flowIssue, type StepFlowRule } from '@shared/workflow/dynamic'
 import { workflowOutputNames as outputLabels, type PortableWorkflowDefinition } from '@shared/workflow/portable-definition'
-import { Button, Checkbox, LabeledDisclosure } from '../../my/ui'
-import { Field, Select, textareaClass } from '../ui'
 
 type Suggestion = { original?: WorkflowDraft; next: WorkflowDraft; includeSteps: boolean; includeLimit: boolean }
 

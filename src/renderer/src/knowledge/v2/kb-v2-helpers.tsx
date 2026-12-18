@@ -1,4 +1,3 @@
-import type { JSX, ReactNode } from 'react'
 import {
   BookOpen,
   BookOpenText,
@@ -14,6 +13,7 @@ import {
   ScrollText,
   StickyNote
 } from 'lucide-react'
+import type { JSX, ReactNode } from 'react'
 import type {
   KbCollection,
   KbDocumentFormat,

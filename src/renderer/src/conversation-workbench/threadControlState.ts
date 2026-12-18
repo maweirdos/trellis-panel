@@ -1,7 +1,7 @@
 import type {
   ConversationProjectedWorkItem,
   ConversationRuntimeRequest,
-} from '../../../shared/conversation/command-runtime'
+} from '@shared/conversation/command-runtime'
 import type {
   ConversationMessage,
   ConversationRun,

@@ -1,21 +1,21 @@
 import { z } from 'zod'
+import { PersonalGovernance, personalCommandInputSchema } from '@main/services/crux/personal/governance'
+import { personalTransfer } from '@main/services/crux/personal/transfer'
+import { governanceTransportPinSchema, validateGovernanceCommand, validateGovernanceReceipt, validateLessonCommand, validateLessonReceipt, type GovernanceTransport, type GovernanceTransportPin } from '@main/services/team-platform/governance-transport'
+import type { DesktopTeamService } from '@main/services/team-platform/service'
+import { DesktopTeamError } from '@main/services/team-platform/types'
+import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
+import { taskMaterialInputReferenceSchema, type TaskMaterialInputReference } from '@shared/task-material-inputs'
 import {
   governanceCommandInputSchema, governanceCommandSchema, governanceReceiptSchema, governanceListInputSchema, governanceReadInputSchema, governanceRecoveryInputSchema,
   governanceRecoveryScopeSchema, governanceScopeSchema, type GovernanceCommand, type GovernanceReply, type GovernanceRecoveryScope,
   type DesktopTeamGovernanceApi, type GovernanceReceipt, type TeamGovernanceApi
-} from '../../../../shared/team-governance'
-import { taskInputAdoptInputSchema, taskInputCommandSchema, taskInputReceiptSchema, taskInputRevisionInputSchema, taskInputScopeSchema, taskInputDocumentViewSchema, type TaskInputCommand, type TaskInputReceipt, type TaskInputScope } from '../../../../shared/team-task-inputs'
-import { taskMaterialInputReferenceSchema, type TaskMaterialInputReference } from '../../../../shared/task-material-inputs'
-import type { CruxWorkspaceContext } from '../../../../shared/crux-remote'
-import { IpcErrorCode, ipcFail } from '../../../../shared/ipc-errors'
-import type { DesktopTeamService } from '../../team-platform/service'
-import { DesktopTeamError } from '../../team-platform/types'
-import { governanceTransportPinSchema, validateGovernanceCommand, validateGovernanceReceipt, validateLessonCommand, validateLessonReceipt, type GovernanceTransport, type GovernanceTransportPin } from '../../team-platform/governance-transport'
+} from '@shared/team-governance'
 import { lessonCommandInputSchema, lessonCommandSchema, lessonListDesktopSchema, lessonReadInputSchema, lessonReceiptSchema,
-  type LessonReceipt, type LessonRecord } from '../../../../shared/team-lessons'
+  type LessonReceipt, type LessonRecord } from '@shared/team-lessons'
+import { taskInputAdoptInputSchema, taskInputCommandSchema, taskInputReceiptSchema, taskInputRevisionInputSchema, taskInputScopeSchema, taskInputDocumentViewSchema, type TaskInputCommand, type TaskInputReceipt, type TaskInputScope } from '@shared/team-task-inputs'
 import { GovernanceJournal, governanceOwnerKey, type GovernanceJournalRow } from './journal'
-import { PersonalGovernance, personalCommandInputSchema } from '../personal/governance'
-import { personalTransfer } from '../personal/transfer'
 
 export type GovernanceHost = { workspaceStatus(): Promise<CruxWorkspaceContext>; workspaceGeneration(): number; withService<T>(work: (service: DesktopTeamService) => Promise<T>): Promise<T> }
 type Context = { pin: GovernanceTransportPin; current(): Promise<void>; journal: GovernanceJournal; remote<T>(action: (transport: GovernanceTransport) => Promise<T>): Promise<T> }

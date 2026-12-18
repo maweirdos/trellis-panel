@@ -1,4 +1,4 @@
-import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type JSX, type ReactNode, type RefObject } from 'react'
+import { clsx } from 'clsx'
 import {
   Brain,
   Braces,
@@ -21,21 +21,21 @@ import {
   Wrench,
   WrapText,
 } from 'lucide-react'
-import { clsx } from 'clsx'
+import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type JSX, type ReactNode, type RefObject } from 'react'
+import { ChatCodeText } from '@/components/ChatCodeBlock'
+import { Button, ContentClamp, DisclosureGrid, Tooltip, useRetainedValue } from '@/my/ui'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import { readCommandFile, stripShellWrapper, tokenizeSimpleShell } from '@shared/conversation/command-summary'
-import { ChatCodeText } from '../components/ChatCodeBlock'
-import { useCopyFeedback } from '../utils/use-copy-feedback'
-import { Button, ContentClamp, DisclosureGrid, Tooltip, useRetainedValue } from '../my/ui'
 import { ChatMarkdown } from './ChatMarkdown'
-import { formatCompactDuration, formatDuration } from './chatTimestamp'
 import { AssistantTimelineRow } from './TimelineMessageRows'
-import { isMarkdownProseOutput, prepareWorkMarkdown, workOutputPresentation, type WorkOutputPresentation } from './workOutputLanguage'
+import { formatCompactDuration, formatDuration } from './chatTimestamp'
 import type {
   ConversationTimelineProcessEntry,
   ConversationTimelineReasoningEntry,
   ConversationTimelineRow,
   ConversationTimelineWorkEntry,
 } from './useConversationThread'
+import { isMarkdownProseOutput, prepareWorkMarkdown, workOutputPresentation, type WorkOutputPresentation } from './workOutputLanguage'
 
 export const WorkSearchQuery = createContext<{ readonly query: string; readonly entryId?: string } | undefined>(undefined)
 

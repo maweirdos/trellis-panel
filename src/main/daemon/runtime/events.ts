@@ -1,7 +1,7 @@
-import { ipcEvent } from '../../../shared/ipc-channels'
-import type { RuntimeCursor } from '../../../shared/daemon/wire'
-import { canonicalDirectory } from '../../platform/path-utils'
-import { privateAcpEventIdentity, canAccessPrivateAcpRecord } from '../../services/private-conversations/private-acp-scope'
+import { canonicalDirectory } from '@main/platform/path-utils'
+import { privateAcpEventIdentity, canAccessPrivateAcpRecord } from '@main/services/private-conversations/private-acp-scope'
+import type { RuntimeCursor } from '@shared/daemon/wire'
+import { ipcEvent } from '@shared/ipc-channels'
 const allowed = new Set<string>([ipcEvent.acpOutput, ipcEvent.acpState, ipcEvent.acpDone, ipcEvent.acpPermission, ipcEvent.acpHistoryChanged])
 export type RuntimeObservation = { sequence: number; root: string; channel: string; payload: unknown; reset: boolean }
 /** Replay is a bounded delivery cache; ACP archive/native permission maps remain authoritative. */

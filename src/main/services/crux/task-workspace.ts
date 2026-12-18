@@ -1,35 +1,35 @@
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { z } from 'zod'
+import { DaemonError } from '@main/platform/errors'
+import { resolveAuthorizedDocumentPath } from '@main/services/documents/paths'
+import { IntegrationError } from '@main/services/integrations/types'
+import { materialRead, materialWrite } from '@main/services/knowledge-access/materials'
+import { runTaskCreateCli, recoverTaskCliOperation } from '@main/services/local-task/cli-runner'
+import { sha256Hex, todayPrefix } from '@main/services/local-task/operations'
+import { assertTeamProjectCapabilities, TeamProjectCapabilitiesError } from '@main/services/local-task/team-capabilities'
+import { resolveWorkcopy, assertWorkcopyObservation } from '@main/services/workcopy-use'
+import { inspectWorkcopyUse } from '@main/services/workcopy-use/client'
+import { withNativeWorkcopyPreparation } from '@main/services/workcopy-use/preparation'
+import type { CreationMaterialReference, CreationMaterialFile } from '@shared/creation-materials'
 import {
   cruxWorkPrepareSchema, cruxWorkQuerySchema, cruxWorkChangeSchema, cruxDevelopmentRefSchema, cruxGovernanceInputPath,
   type CruxWorkFailure, type CruxWorkFailureReason, type CruxWorkLocal,
   type CruxWorkPrepareInput, type CruxWorkQuery, type CruxWorkResult, type CruxDevelopmentView, type CruxDevelopmentRef
-} from '../../../shared/crux-work'
-import { IpcErrorCode, ipcFail } from '../../../shared/ipc-errors'
-import { materialRead, materialWrite } from '../knowledge-access/materials'
-import { resolveAuthorizedDocumentPath } from '../documents/paths'
-import { IntegrationError } from '../integrations/types'
-import { runTaskCreateCli, recoverTaskCliOperation } from '../local-task/cli-runner'
-import { assertTeamProjectCapabilities, TeamProjectCapabilitiesError } from '../local-task/team-capabilities'
-import { sha256Hex, todayPrefix } from '../local-task/operations'
+} from '@shared/crux-work'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
+import { taskMaterialInputPath, type TaskMaterialInputReference } from '@shared/task-material-inputs'
+import type { TeamTaskCodeResourceDto } from '@shared/team-code-resources'
+import type { WorkcopyLease } from '@shared/workcopy-use'
 import { cruxWorkspaceGeneration, cruxWorkspaceSnapshot, cruxWorkspaceStatus } from './connection-service'
-import { CruxWorkError, readCruxWorkSource, type CruxWorkSource, type CruxWorkSourceDependencies } from './task-workspace-source'
-import type { CreationMaterialReference, CreationMaterialFile } from '../../../shared/creation-materials'
-import { cruxWorkProjectIdentity, inspectCruxWorkProject, inspectCruxWorkExecutionProject, type CruxWorkProjectPreview } from './work-project'
-import type { TeamTaskCodeResourceDto } from '../../../shared/team-code-resources'
-import { taskMaterialInputPath, type TaskMaterialInputReference } from '../../../shared/task-material-inputs'
+import { taskDevelopmentKey } from './task-development-identity'
 import {
   CruxWorkBindings, bindingKey, freshCruxWorkRecord, cruxPrepDirectoryExists, cruxWorkMeta, cruxWorkReferencePathSchema,
   nativeRootKey, plannedCruxPrd, pristineCruxPrd, reconcileCruxWork, validateCruxProject,
   summarizeCruxWork, type CruxWorkDiskTask, type CruxWorkRecord, type StoredCruxWorkRecord
 } from './task-workspace-records'
-import { inspectWorkcopyUse } from '../workcopy-use/client'
-import { taskDevelopmentKey } from './task-development-identity'
-import { withNativeWorkcopyPreparation } from '../workcopy-use/preparation'
-import { resolveWorkcopy, assertWorkcopyObservation } from '../workcopy-use'
-import type { WorkcopyLease } from '../../../shared/workcopy-use'
-import { DaemonError } from '../../platform/errors'
+import { CruxWorkError, readCruxWorkSource, type CruxWorkSource, type CruxWorkSourceDependencies } from './task-workspace-source'
+import { cruxWorkProjectIdentity, inspectCruxWorkProject, inspectCruxWorkExecutionProject, type CruxWorkProjectPreview } from './work-project'
 
 export type CruxTaskWorkspaceDependencies = {
   /** Main-owned profile root; never a renderer argument. */

@@ -1,11 +1,11 @@
+import { api } from '@/api'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import { taskInputCanonical } from '@shared/team-canonical'
 import type { TeamGovernanceApi } from '@shared/team-governance'
 import { sameTeamTaskRef, type TeamExecutionRecord } from '@shared/team-task-execution'
 import type { TaskInputBundle, TaskInputScope } from '@shared/team-task-inputs'
 import type { TeamTaskMaterialSubmission } from '@shared/team-task-materials'
-import { taskInputCanonical } from '@shared/team-canonical'
 import { taskMaterialDigest } from '@workspace/collaboration/task-materials/material-presentation'
-import { api } from '../../api'
 
 export type ExecutionScope = {
   context: CruxWorkspaceContext

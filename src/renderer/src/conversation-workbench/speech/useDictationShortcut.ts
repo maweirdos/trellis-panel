@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
+import { useMy } from '@/my/store'
 import type { SpeechShortcutMode } from '@shared/speech'
-import { useMy } from '../../my/store'
 
 const HOLD_THRESHOLD_MS = 300
 

@@ -1,10 +1,10 @@
-import { DatabaseSync } from 'node:sqlite'
-import { compactSqliteDatabase } from '../storage/zstd-codec'
-import { applyBoundedSqlitePragmas, runBoundedIncrementalVacuum } from '../sqlite-pragmas'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, statSync } from 'fs'
-import { join } from 'path'
-import { OBSERVABILITY_SCHEMA_VERSION, parseContextEvent, type ContextEventV1 } from '../../../shared/observability/schema'
+import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { applyBoundedSqlitePragmas, runBoundedIncrementalVacuum } from '@main/services/sqlite-pragmas'
+import { compactSqliteDatabase } from '@main/services/storage/zstd-codec'
+import { OBSERVABILITY_SCHEMA_VERSION, parseContextEvent, type ContextEventV1 } from '@shared/observability/schema'
 import {
   OBSERVATION_DIAGNOSTICS_LIMIT_BYTES,
   OBSERVATION_EVENT_ENCODE_LIMIT_BYTES,
@@ -16,7 +16,7 @@ import {
   type ObservationHealth,
   type ObservationInsertOutcome,
   type ObservationItem
-} from '../../../shared/observability/store'
+} from '@shared/observability/store'
 
 /**
  * 观测/控制存储核心（design §4，S0 G3 第一片；D-SQLITE 登记，backend/database.md）。

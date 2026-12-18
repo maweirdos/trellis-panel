@@ -1,7 +1,7 @@
 import { createServer } from 'node:net'
-import type { ApplicationConfig, ApplicationLaunch, ApplicationPort } from '../../../shared/app-runtime'
-import { canChangeGroupPorts, portRuleProblem, type TaskRuntimeGroupNode } from '../../../shared/task-runtime-group'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
+import type { ApplicationConfig, ApplicationLaunch, ApplicationPort } from '@shared/app-runtime'
+import { IpcErrorCode } from '@shared/ipc-errors'
+import { canChangeGroupPorts, portRuleProblem, type TaskRuntimeGroupNode } from '@shared/task-runtime-group'
 import type { GroupInspection } from './task-runtime-group-inspection'
 import { AppRuntimeError, type RuntimePortAssignment } from './types'
 

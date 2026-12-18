@@ -1,8 +1,8 @@
+import { isAbsolute } from 'node:path'
 import { z } from 'zod'
-import { isAbsolute } from 'path'
+import { acpSkillPathsSchema } from '@shared/acp-context'
+import { acpEnvVarSchema, acpExtraArgSchema, acpModelIdSchema } from '@shared/acp-launch-options'
 import { promptImagesSchema } from './images'
-import { acpSkillPathsSchema } from '../../../shared/acp-context'
-import { acpEnvVarSchema, acpExtraArgSchema, acpModelIdSchema } from '../../../shared/acp-launch-options'
 
 export const idSchema = z.string().min(1).max(200).regex(/^[\w.-]+$/)
 export const taskDirSchema = z.string().min(1).max(200).regex(/^[^\\/]+$/).refine((value) => value !== '.' && value !== '..' && value !== 'archive')
@@ -30,7 +30,7 @@ export const profileSchema = z.object({
   env: z.array(acpEnvVarSchema).max(50).optional(),
   args: z.array(acpExtraArgSchema).max(50).optional()
 })
-export { acpConfigurationSchema as configureSchema } from '../../../shared/acp-configuration'
+export { acpConfigurationSchema as configureSchema } from '@shared/acp-configuration'
 
 export function objectValue(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}

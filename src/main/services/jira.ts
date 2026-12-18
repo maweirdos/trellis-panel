@@ -1,4 +1,6 @@
-import { protectedStorage as safeStorage } from '../platform/protected-storage'
+import { protectedStorage as safeStorage } from '@main/platform/protected-storage'
+import { errorMessage } from '@shared/errors'
+import { JIRA_CATEGORY_STATUS } from '@shared/labels-shared'
 import type {
   JiraConfig,
   JiraDistributionResult,
@@ -10,9 +12,7 @@ import type {
   JiraTransition,
   JiraVersionDistribution,
   JiraVersionTypeCount
-} from '../../shared/types'
-import { JIRA_CATEGORY_STATUS } from '../../shared/labels-shared'
-import { errorMessage } from '../../shared/errors'
+} from '@shared/types'
 import { jiraInstanceIdFor } from './jira-instance'
 
 export { jiraInstanceIdFor }

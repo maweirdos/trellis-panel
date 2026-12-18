@@ -1,8 +1,8 @@
-import { useId, useState, type JSX, type ReactNode } from 'react'
 import { Check, ChevronRight, Copy, ExternalLink, LoaderCircle } from 'lucide-react'
-import { JIRA_OAUTH_REDIRECT_URI, connectionAuthentication, type AuthenticationMethod, type IntegrationConnection, type ProviderManifest } from '../../../../../shared/integrations'
-import { api, hasIpc } from '../../../api'
-import { Button, DisclosureGrid } from '../../ui'
+import { useId, useState, type JSX, type ReactNode } from 'react'
+import { api, hasIpc } from '@/api'
+import { Button, DisclosureGrid } from '@/my/ui'
+import { JIRA_OAUTH_REDIRECT_URI, connectionAuthentication, type AuthenticationMethod, type IntegrationConnection, type ProviderManifest } from '@shared/integrations'
 import { useConnectionBinding } from './useConnectionBinding'
 
 function IntegrationDisclosure({ label, className = '', children }: { label: string; className?: string; children: ReactNode }): JSX.Element {

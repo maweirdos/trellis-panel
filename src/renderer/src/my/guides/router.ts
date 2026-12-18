@@ -1,12 +1,12 @@
+import { getRuntimeInventorySnapshot } from '@/acp/useRuntimeInventoryRefresh'
+import { hasIpc } from '@/api'
+import { useCrux } from '@/crux/store'
+import type { KbSection } from '@/knowledge/v2/kb-v2-store'
+import { preloadPage } from '@/my/layout/page-registry'
+import { projectNameFromPath } from '@/my/navigation'
+import { useMy } from '@/my/store'
+import { useApp } from '@/store'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
-import { hasIpc } from '../../api'
-import { getRuntimeInventorySnapshot } from '../../acp/useRuntimeInventoryRefresh'
-import { useCrux } from '../../crux/store'
-import type { KbSection } from '../../knowledge/v2/kb-v2-store'
-import { useApp } from '../../store'
-import { preloadPage } from '../layout/page-registry'
-import { projectNameFromPath } from '../navigation'
-import { useMy } from '../store'
 import type { GuideContext, GuideRouteTarget } from './types'
 
 let cachedKbSection: KbSection = 'kb'
@@ -88,7 +88,7 @@ export function navigateToGuideTarget(target: GuideRouteTarget): void {
   if (target.kbSection) {
     cachedKbSection = target.kbSection
     const section = target.kbSection
-    void import('../../knowledge/v2/kb-v2-store')
+    void import('@/knowledge/v2/kb-v2-store')
       .then((mod) => {
         mod.useKbV2Ui.getState().setSection(section)
       })

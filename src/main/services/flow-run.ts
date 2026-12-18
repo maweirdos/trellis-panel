@@ -1,15 +1,10 @@
-import { profileRoot } from '../platform/storage-paths'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from 'node:fs'
+import { join } from 'node:path'
 import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync } from 'fs'
-import { join } from 'path'
-import { broadcastToWindows } from './bridge'
-import { getSettings } from './store'
-import { aiChatStream, decryptKeyOf, type AgentLoopMessage, type StreamTarget } from './ai'
-import { GatewayManager } from './gateway/manager'
-import { getProjectRoot, getSnapshot } from '../state'
-import { noteUpsert } from './knowledge'
-import { ipcEvent } from '../../shared/ipc-channels'
-import { ipcFail, IpcErrorCode } from '../../shared/ipc-errors'
+import { profileRoot } from '@main/platform/storage-paths'
+import { getProjectRoot, getSnapshot } from '@main/state'
+import { ipcEvent } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode } from '@shared/ipc-errors'
 import type {
   AgentStep,
   FlowDef,
@@ -17,7 +12,12 @@ import type {
   FlowRunRecord,
   GateStep,
   ToolStep
-} from '../../shared/types'
+} from '@shared/types'
+import { aiChatStream, decryptKeyOf, type AgentLoopMessage, type StreamTarget } from './ai'
+import { broadcastToWindows } from './bridge'
+import { GatewayManager } from './gateway/manager'
+import { noteUpsert } from './knowledge'
+import { getSettings } from './store'
 
 /**
  * 工作流运行时：展平 phases 为步骤序列顺序执行；

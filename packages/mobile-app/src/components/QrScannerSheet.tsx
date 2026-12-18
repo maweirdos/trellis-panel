@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
 import { CameraOff } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { canScanWebCameraQr, haptics } from '@mobile/native/bridge'
 import { Button } from '@workspace/controls/ui'
 import { BottomSheet } from './BottomSheet'
-import { canScanWebCameraQr, haptics } from '../native/bridge'
 
 interface QrScannerSheetProps {
   readonly open: boolean

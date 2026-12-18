@@ -2,15 +2,15 @@ import { randomUUID } from 'node:crypto'
 import { readdirSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { extname } from 'node:path'
-import * as contract from '../../../shared/private-conversations'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../../shared/ipc-errors'
-import type { AcpSessionRecord } from '../../../shared/types'
-import type { AcpHistoryEventPage } from '../../../shared/acp-history'
-import type { RuntimeBody, RuntimeBodyMethod, RuntimeCursor } from '../../../shared/daemon-runtime'
-import { ipcEvent } from '../../../shared/ipc-channels'
-import type { ResourceTier } from '../../../shared/resource-tier'
+import { conversationConfigureSchema, conversationRecoverModelSchema } from '@shared/acp-configuration'
+import type { AcpHistoryEventPage } from '@shared/acp-history'
+import type { RuntimeBody, RuntimeBodyMethod, RuntimeCursor } from '@shared/daemon-runtime'
+import { ipcEvent } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
+import * as contract from '@shared/private-conversations'
+import type { ResourceTier } from '@shared/resource-tier'
+import type { AcpSessionRecord } from '@shared/types'
 import { checkedDirectory, directoryIdentity, eligibleWorkspaceFile, FileSizeLimitError, hash, ownedDirectory, readRegular, workspaceFiles, importSelectedFiles, removeImportedFiles, pathKey, inputFileName } from './files'
-import { conversationConfigureSchema, conversationRecoverModelSchema } from '../../../shared/acp-configuration'
 import { ConversationStorage, ConversationStorageError as ConversationError, type ConversationRow as Row, type ConversationMigrationBatch } from './storage'
 export { ConversationStorageError as ConversationError } from './storage'
 
@@ -577,7 +577,7 @@ export class PrivateConversations {
   }
   async image(id: string, imageId: string) {
     const row = await this.owned(id)
-    const value = await this.ports.native<{ ok: true; image: { mimeType: import('../../../shared/acp-images').AcpImageMimeType; data: string } } | IpcFail, 'runtime.privateRead'>('runtime.privateRead', { ...this.nativeOwner(row), operation: 'image', imageId })
+    const value = await this.ports.native<{ ok: true; image: { mimeType: import('@shared/acp-images').AcpImageMimeType; data: string } } | IpcFail, 'runtime.privateRead'>('runtime.privateRead', { ...this.nativeOwner(row), operation: 'image', imageId })
     await this.authorized(row)
     return value.ok ? { ok: true as const, value: value.image } : value
   }

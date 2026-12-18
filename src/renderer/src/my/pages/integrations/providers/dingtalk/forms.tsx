@@ -1,9 +1,9 @@
 import { useRef, useState, type JSX } from 'react'
+import { api as desktopApi } from '@/api'
+import { Select } from '@/components/Select'
+import { useIntegrationAction } from '@/my/pages/integrations/hooks'
+import { Button, Checkbox } from '@/my/ui'
 import type { DingApp, DingAssistant, DingPolicy, DingTalkApi } from '@shared/dingtalk-integration'
-import { Button, Checkbox } from '../../../../ui'
-import { Select } from '../../../../../components/Select'
-import { useIntegrationAction } from '../../hooks'
-import { api as desktopApi } from '../../../../../api'
 import { DingTalkDetails, DingTalkDialog } from './presentation'
 
 function Field({ label, value, onChange, secret = false, required = true, maxLength = 256 }: { label: string; value: string; onChange(value: string): void; secret?: boolean; required?: boolean; maxLength?: number }): JSX.Element {

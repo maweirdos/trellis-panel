@@ -1,13 +1,13 @@
-import { useState, type JSX } from 'react'
 import { CheckCircle2, Circle, CircleAlert, Clock3, History, RefreshCw } from 'lucide-react'
+import { useState, type JSX } from 'react'
+import { api } from '@/api'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { Button, EmptyState, LabeledDisclosure, ModalPresence, SummaryDisclosure } from '@/my/ui'
 import { isCollaborationApi } from '@shared/collaboration-api-models'
-import { dynamicProgress, matchingQuestions, pendingInvestigations, reviewVerdict } from '@shared/workflow/dynamic-evidence'
 import type {
   CollaborationAttempt, CollaborationItem, CollaborationList, CollaborationPolicy, CollaborationRun, CollaborationTarget
 } from '@shared/model-collaboration'
-import { api } from '../api'
-import { FeedbackNotice } from '../my/FeedbackNotice'
-import { Button, EmptyState, LabeledDisclosure, ModalPresence, SummaryDisclosure } from '../my/ui'
+import { dynamicProgress, matchingQuestions, pendingInvestigations, reviewVerdict } from '@shared/workflow/dynamic-evidence'
 import {
   actionNames, RunActions, RunDecision, StepActions, type ActionState, type RunDecisionState, type RunRequest
 } from './RunActions'

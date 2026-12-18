@@ -1,8 +1,8 @@
-import { createServer, type Server } from 'http'
-import { readFileSync } from 'fs'
-import { join } from 'path'
-import { errorMessage } from '../../shared/errors'
-import type { ProjectSnapshot } from '../../shared/types'
+import { readFileSync } from 'node:fs'
+import { createServer, type Server } from 'node:http'
+import { join } from 'node:path'
+import { errorMessage } from '@shared/errors'
+import type { ProjectSnapshot } from '@shared/types'
 
 /**
  * Local HTTP surface for the panel:

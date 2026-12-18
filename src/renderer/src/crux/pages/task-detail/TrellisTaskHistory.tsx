@@ -1,11 +1,11 @@
 import { useEffect, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { useCrux } from '@/crux/store'
+import { Button } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import { importTaskSourceSchema, type ImportHistoryEntry, type ImportTaskSource } from '@shared/team-import'
 import { personalImportMappingSchema, type TaskHistoryReader } from '@shared/trellis-task-history'
 import { bodyDigest } from '@workspace/collaboration/intake/requirements'
-import { api } from '../../../api'
-import { Button } from '../../../my/ui'
-import { useCrux } from '../../store'
 import type { TaskSourceOwner } from './use-task-source'
 
 type Props = { task: CruxTask; source: TaskSourceOwner }

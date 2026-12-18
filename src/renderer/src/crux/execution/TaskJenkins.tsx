@@ -1,9 +1,9 @@
-import { useState, type JSX } from 'react'
 import { Box, Check, CircleAlert, Clock3, ExternalLink, Loader2, Play, RefreshCw, Server } from 'lucide-react'
+import { useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Select } from '@/components/Select'
+import { Button, DisclosureGrid, SummaryDisclosure } from '@/my/ui'
 import { sameBinding, type ReleaseBinding, type ReleaseConnection, type TaskReleaseRecord, type TaskReleaseRequest, type TaskReleaseResult } from '@shared/task-release'
-import { api } from '../../api'
-import { Select } from '../../components/Select'
-import { Button, DisclosureGrid, SummaryDisclosure } from '../../my/ui'
 
 const jobStates = {
   idle: '已核对', queued: '排队中', running: '执行中', passed: '作业成功', failed: '作业失败', unknown: '结果待核对',

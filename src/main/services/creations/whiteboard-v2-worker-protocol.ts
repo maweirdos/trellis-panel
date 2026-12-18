@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { whiteboardV2CommandSchema, whiteboardV2ListInputSchema, whiteboardV2ViewInputSchema } from '../../../shared/creation-whiteboard-v2'
+import { whiteboardV2CommandSchema, whiteboardV2ListInputSchema, whiteboardV2ViewInputSchema } from '@shared/creation-whiteboard-v2'
 
 export const WHITEBOARD_WORKER_MAX_MESSAGE_BYTES = 3 * 1024 * 1024
 export const WHITEBOARD_WORKER_MAX_PENDING_BYTES = 24 * 1024 * 1024

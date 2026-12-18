@@ -1,21 +1,21 @@
 import { realpathSync } from 'node:fs'
+import type { OpenCodeClient } from '@opencode/client/effect'
 import * as Effect from 'effect/Effect'
 import * as Stream from 'effect/Stream'
-import type { OpenCodeClient } from '@opencode/client/effect'
-import type { ConversationDriverDescriptor } from '../../../../../shared/conversation/driverCatalog'
-import type { RuntimeMode } from '../../../../../shared/conversation/providerPolicy'
-import type { OpenArtifactMcpGrant } from '../../../../../shared/open-artifact'
-import { DaemonError } from '../../../../platform/errors'
-import type { CodexOwnedProcess } from '../codex/process-owner'
-import { driverActionEvidence, hostUnsupported } from '../core/catalog'
-import { nativeImageAttachment, nativeTextAttachment } from '../core/attachment-input'
-import { normalizeTurnConfig } from '../core/turn-config'
-import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '../core/turn-errors'
+import { DaemonError } from '@main/platform/errors'
+import type { CodexOwnedProcess } from '@main/services/conversation/providers/codex/process-owner'
+import { nativeImageAttachment, nativeTextAttachment } from '@main/services/conversation/providers/core/attachment-input'
+import { driverActionEvidence, hostUnsupported } from '@main/services/conversation/providers/core/catalog'
+import { normalizeTurnConfig } from '@main/services/conversation/providers/core/turn-config'
+import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '@main/services/conversation/providers/core/turn-errors'
 import type {
   ConversationDriverOpenInput, ConversationDriverSession, ConversationDriverEventListener,
   ConversationDriverWorkItem, ConversationForkThreadInput, ConversationRespondToRuntimeRequestInput,
   ConversationResumeThreadInput, ConversationInterruptTurnInput, ConversationSteerTurnInput, ConversationStartTurnContext,
-} from '../registry'
+} from '@main/services/conversation/providers/registry'
+import type { ConversationDriverDescriptor } from '@shared/conversation/driverCatalog'
+import type { RuntimeMode } from '@shared/conversation/providerPolicy'
+import type { OpenArtifactMcpGrant } from '@shared/open-artifact'
 import { subscribeOpenCode, type OpenCodeNativeEvent } from './OpenCode2Client'
 import { openCodeConfigurationKey, openCodeServer } from './OpenCode2Server'
 

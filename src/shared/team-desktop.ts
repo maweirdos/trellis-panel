@@ -1,8 +1,8 @@
 /** Desktop transport DTOs contain no protected credential or local source grant. */
 import { z } from 'zod'
-import { deviceEnrollmentInputSchema, teamCommandIdSchema, teamFeedbackInputSchema, teamIdSchema, teamMaterialKindSchema, teamVisibilitySchema, type TeamCommandReply, type TeamDevice, type TeamEventPage, type TeamFeedback, type TeamMaterialVersion, type TeamPage, type TeamPerson, type TeamProject, type TeamPublishedDocument, type TeamTeam } from './team-platform'
-import type { TeamInvitation } from './team-invitations'
 import type { DesktopTeamAccount, DesktopTeamAuthOptions, DesktopTeamConnectWorkspaceInput, DesktopTeamCreateInvitationInput, DesktopTeamCreatedInvitation, DesktopTeamCreatedOrganization, DesktopTeamCreatedWorkspace, DesktopTeamCreateOrganizationInput, DesktopTeamCreateWorkspaceInput, DesktopTeamInvitationAcceptInput, DesktopTeamInvitationInput, DesktopTeamInvitationListInput, DesktopTeamInvitationRevokeInput, DesktopTeamLoginInput, DesktopTeamPageOptions, DesktopTeamRegisterInput } from './team-desktop-account'
+import type { TeamInvitation } from './team-invitations'
+import { deviceEnrollmentInputSchema, teamCommandIdSchema, teamFeedbackInputSchema, teamIdSchema, teamMaterialKindSchema, teamVisibilitySchema, type TeamCommandReply, type TeamDevice, type TeamEventPage, type TeamFeedback, type TeamMaterialVersion, type TeamPage, type TeamPerson, type TeamProject, type TeamPublishedDocument, type TeamTeam } from './team-platform'
 
 export const desktopConnectionIdSchema = z.string().uuid()
 export const desktopPairingInputSchema = deviceEnrollmentInputSchema.extend({ origin: z.string().min(1).max(2048) }).strict()

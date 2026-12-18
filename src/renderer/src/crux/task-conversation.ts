@@ -1,12 +1,12 @@
-import type { CruxTask } from '@shared/crux'
+import { api } from '@/api'
+import { useMy } from '@/my/store'
+import { useApp, type Page } from '@/store'
 import { isOrdinaryConversationTask, sameConversationTaskLocator, type ConversationTaskScope } from '@shared/conversation/task-scope'
-import { api } from '../api'
-import { useApp, type Page } from '../store'
-import { useMy } from '../my/store'
-import { useCrux, type CruxModule } from './store'
-import { canReadTaskSpace, taskSourceKey } from './pages/task-detail/use-task-source'
-import { captureWorkPage, restoreWorkPage } from './local-work'
+import type { CruxTask } from '@shared/crux'
 import type { WorkPageSnapshot } from './development/types'
+import { captureWorkPage, restoreWorkPage } from './local-work'
+import { canReadTaskSpace, taskSourceKey } from './pages/task-detail/use-task-source'
+import { useCrux, type CruxModule } from './store'
 
 interface TaskConversationOrigin {
   workspaceKey: string

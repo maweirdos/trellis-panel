@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import './conversation-enhancements.css'
 import { Folder, Gauge } from 'lucide-react'
-import { Dropdown, NumberTicker, Tooltip, useSmoothValue } from '../my/ui'
-import { projectRootKey } from '../my/navigation'
-import { useMy } from '../my/store'
-import { useApp } from '../store'
-import { useTaskExecutions } from '../crux/execution/useTaskExecutions'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
+import { projectRootKey } from '@/my/navigation'
+import { useMy } from '@/my/store'
+import { Dropdown, NumberTicker, Tooltip, useSmoothValue } from '@/my/ui'
+import { useApp } from '@/store'
 import { ComposerUsageLimitsView, useComposerUsageLimits } from './ComposerUsageLimits'
 import type { ConversationThreadProjection } from './useConversationThread'
-import './conversation-enhancements.css'
 
 export interface ComposerTelemetryBarProps {
   readonly root: string

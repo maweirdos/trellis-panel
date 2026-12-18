@@ -1,10 +1,9 @@
 import { getSchema, type JSONContent } from '@tiptap/core'
-import StarterKit from '@tiptap/starter-kit'
-import { Markdown, MarkdownManager } from '@tiptap/markdown'
-import { Table, TableKit, renderTableToMarkdown } from '@tiptap/extension-table'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
-import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
-import { Fragment, Slice } from '@tiptap/pm/model'
+import { Table, TableKit, renderTableToMarkdown } from '@tiptap/extension-table'
+import { Markdown, MarkdownManager } from '@tiptap/markdown'
+import { type Node as ProseMirrorNode, Fragment, Slice } from '@tiptap/pm/model'
+import StarterKit from '@tiptap/starter-kit'
 import { Marked, type marked as MarkedFunction } from 'marked'
 
 const MarkdownTable = Table.extend({

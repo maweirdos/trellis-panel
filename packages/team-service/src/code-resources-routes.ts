@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { teamIdSchema } from '../../../src/shared/team-platform'
-import { teamCodeResourceScopeIdSchema } from '../../../src/shared/team-code-resources'
+import { teamCodeResourceScopeIdSchema } from '@shared/team-code-resources'
+import { teamIdSchema } from '@shared/team-platform'
 import type { TeamAuthentication } from './auth'
 import type { TeamStore } from './store-client'
 

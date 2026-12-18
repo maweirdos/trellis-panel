@@ -1,7 +1,7 @@
 import { useEffect, useState, type JSX } from 'react'
-import type { IntegrationConnection } from '../../../shared/integrations'
-import type { KnowledgeCollection } from '../../../shared/knowledge-access'
-import { Button, Checkbox } from '../my/ui'
+import { Button, Checkbox } from '@/my/ui'
+import type { IntegrationConnection } from '@shared/integrations'
+import type { KnowledgeCollection } from '@shared/knowledge-access'
 import { CollectionChoices } from './KnowledgeScopeControl'
 import { knowledgeBridge, knowledgeError, knowledgeUnavailable, requireKnowledge, useKnowledgeOwner, useProjectKnowledge } from './bridge'
 

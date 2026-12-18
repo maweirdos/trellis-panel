@@ -1,19 +1,19 @@
 import { z as schema } from 'zod'
-import type { CruxSpace, CruxTask } from '../../../src/shared/crux'
-import { cruxSnapshotSchema } from '../../../src/shared/crux-schema'
-import { canReadCruxSpace } from '../../../src/shared/crux-domain/commands'
-import { teamIdSchema } from '../../../src/shared/team-platform'
+import type { CruxSpace, CruxTask } from '@shared/crux'
+import { canReadCruxSpace } from '@shared/crux-domain/commands'
+import { cruxSnapshotSchema } from '@shared/crux-schema'
 import {
   teamCodeResourceSchema, teamCodeResourceCommandSchema, teamCodeResourceListInputSchema, teamCodeResourceListSchema,
   teamSpaceResourceLinkSchema, teamTaskResourceSelectionSchema, teamTaskCodeResourceDtoSchema,
   teamCodeResourceReceiptSchema, teamCodeResourceScopeIdSchema,
   type TeamCodeResource, type TeamCodeResourceCommand, type TeamCodeResourceCommandReply, type TeamCodeResourceList,
   type TeamCodeResourceReceipt, type TeamSpaceResourceLink, type TeamTaskResourceSelection, type TeamTaskCodeResourceDto
-} from '../../../src/shared/team-code-resources'
+} from '@shared/team-code-resources'
+import { teamIdSchema } from '@shared/team-platform'
 import type { CreationsHost } from './creations'
 import type { CruxWorkspaceHost } from './crux-workspace'
-import type { StoreActor, StorePrincipal } from './store-types'
 import { TeamServiceError } from './errors'
+import type { StoreActor, StorePrincipal } from './store-types'
 import { createStoredDecoder } from './stored-decoder'
 import { invalidateTaskResourceProgress, taskProgressFence } from './task-progress'
 

@@ -1,6 +1,6 @@
-import type { FileEntry, TaskInfo, TaskPhase } from '../../../shared/types'
+import { taskMaterialGroup, type TaskMaterialGroup } from '@/reader/task-materials'
+import type { FileEntry, TaskInfo, TaskPhase } from '@shared/types'
 import { relativePathUnderRoot } from '@workspace/reader/reader-paths'
-import { taskMaterialGroup, type TaskMaterialGroup } from '../reader/task-materials'
 
 export interface CapsuleDocument {
   file: FileEntry

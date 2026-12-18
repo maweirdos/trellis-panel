@@ -1,12 +1,22 @@
-import { useLayoutEffect, useState, type JSX, type ReactNode } from 'react'
 import { ArrowRight, ChevronRight, MoreHorizontal, Plus, X } from 'lucide-react'
-import type { IntegrationBinding, IntegrationConnection, ProviderManifest, RemoteRepository } from '../../../../../shared/integrations'
+import { useLayoutEffect, useState, type JSX, type ReactNode } from 'react'
+import { api } from '@/api'
+import { Select } from '@/components/Select'
+import { hasExternalWorkPlugin, openExternalSourceInMyTasks } from '@/external-work'
+import { KnowledgeBindingFields, KnowledgeLegacyImport } from '@/knowledge/KnowledgeBindingFields'
+import { knowledgeBridge, knowledgeUnavailableFor, useProjectKnowledge } from '@/knowledge/bridge'
+import { projectRootKey } from '@/my/navigation'
+import { Button, Checkbox, DisclosureGrid, Dropdown, DropdownItem, Modal, ModalPresence } from '@/my/ui'
+import { useApp } from '@/store'
+import type { IntegrationBinding, IntegrationConnection, ProviderManifest, RemoteRepository } from '@shared/integrations'
 import { parseJenkinsBinding } from '@shared/jenkins-delivery'
+import { ConnectionAuthorization } from './ConnectionAuthorization'
+import { ConnectionEditor } from './ConnectionEditor'
+import { IntegrationSection } from './IntegrationSections'
 import { JenkinsBindingFields, jenkinsDraft, jenkinsScope } from './JenkinsBindingFields'
-import { api } from '../../../api'
-import { useApp } from '../../../store'
-import { hasExternalWorkPlugin, openExternalSourceInMyTasks } from '../../../external-work'
-import { Button, Checkbox, DisclosureGrid, Dropdown, DropdownItem, Modal, ModalPresence } from '../../ui'
+import { boundRequest, RepositoryBrowser, PullRequestBrowser } from './RepositoryBrowser'
+import { WorkItemIntegrations } from './WorkItemIntegrations'
+import { useIntegrationAction, useIntegrationOwner } from './hooks'
 
 function FailureDisclosure({ label, children }: { label: string; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -18,16 +28,6 @@ function FailureDisclosure({ label, children }: { label: string; children: React
     <DisclosureGrid open={open}>{children}</DisclosureGrid>
   </div>
 }
-import { projectRootKey } from '../../navigation'
-import { Select } from '../../../components/Select'
-import { ConnectionEditor } from './ConnectionEditor'
-import { ConnectionAuthorization } from './ConnectionAuthorization'
-import { boundRequest, RepositoryBrowser, PullRequestBrowser } from './RepositoryBrowser'
-import { WorkItemIntegrations } from './WorkItemIntegrations'
-import { IntegrationSection } from './IntegrationSections'
-import { useIntegrationAction, useIntegrationOwner } from './hooks'
-import { KnowledgeBindingFields, KnowledgeLegacyImport } from '../../../knowledge/KnowledgeBindingFields'
-import { knowledgeBridge, knowledgeUnavailableFor, useProjectKnowledge } from '../../../knowledge/bridge'
 
 const checkLabels = { unverified: '尚未验证', authenticated: '身份已验证', configured: '配置已检查', failed: '检查失败' }
 
@@ -171,7 +171,6 @@ function ConnectedPanel({ provider, connection, root, bindings, authorizationAva
   const add = (): void => { if (action.current()) { if (onConnect) onConnect(); else setEditing({ kind: 'new' }) } }
   const edit = (): void => { if (action.current()) { if (onEditConnection) onEditConnection(); else setEditing({ kind: 'edit', connection }) } }
   const open = (next: WorkspaceDialog): void => { if (action.current()) setDialog(next) }
-  const dialogTitle = dialog?.kind === 'repositories' ? '浏览仓库' : dialog?.kind === 'pull-requests' ? 'Pull Request / Merge Request' : dialog?.kind === 'work-items' ? (provider.category === 'messaging' ? '工作项通知' : '工作项关联') : '连接详情'
   return <>
     <IntegrationSection title={title ?? connectionTitle(provider)}>
       <div className="flex flex-wrap items-center justify-between gap-4"><div className="min-w-0 flex-1">

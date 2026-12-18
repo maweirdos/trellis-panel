@@ -2,12 +2,12 @@ import { createHash } from 'node:crypto'
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { applyBoundedSqlitePragmas } from '../sqlite-pragmas'
 import { z } from 'zod'
-import { assertCreationMember, assertCreationRevision, authorizeWhiteboardCommand, canReadWhiteboard, executeWhiteboardCommand, summarizeWhiteboard, visibleCreationComments, CreationError } from '../../../shared/creations-domain'
-import { CREATION_MAX_RESPONSE_BYTES, creationBodySchema, creationCommandReplySchema, creationCommandResultSchema, type CreationActorContext, type CreationCommandReply, type CreationCommandResult } from '../../../shared/creations'
-import { whiteboardV2CommandSchema, whiteboardV2RecordSchema, whiteboardV2ReadMetadataSchema, whiteboardV2SummaryBasisSchema, whiteboardV2ListInputSchema, whiteboardV2ListSchema, whiteboardV2ViewInputSchema, whiteboardV2ViewSchema, type WhiteboardV2Command, type WhiteboardV2Record, type WhiteboardV2ReadMetadata, type WhiteboardV2List, type WhiteboardV2View } from '../../../shared/creation-whiteboard-v2'
-import { whiteboardDocumentSchema } from '../../../shared/creation-whiteboard'
+import { applyBoundedSqlitePragmas } from '@main/services/sqlite-pragmas'
+import { whiteboardDocumentSchema } from '@shared/creation-whiteboard'
+import { whiteboardV2CommandSchema, whiteboardV2RecordSchema, whiteboardV2ReadMetadataSchema, whiteboardV2SummaryBasisSchema, whiteboardV2ListInputSchema, whiteboardV2ListSchema, whiteboardV2ViewInputSchema, whiteboardV2ViewSchema, type WhiteboardV2Command, type WhiteboardV2Record, type WhiteboardV2ReadMetadata, type WhiteboardV2List, type WhiteboardV2View } from '@shared/creation-whiteboard-v2'
+import { CREATION_MAX_RESPONSE_BYTES, creationBodySchema, creationCommandReplySchema, creationCommandResultSchema, type CreationActorContext, type CreationCommandReply, type CreationCommandResult } from '@shared/creations'
+import { assertCreationMember, assertCreationRevision, authorizeWhiteboardCommand, canReadWhiteboard, executeWhiteboardCommand, summarizeWhiteboard, visibleCreationComments, CreationError } from '@shared/creations-domain'
 
 const digest = (body: string): string => createHash('sha256').update(body, 'utf8').digest('hex')
 const sourceSchema = z.object({ workspaceKey: z.string().min(1), actorId: z.string().min(1), projectId: z.literal('local'), epoch: z.string().uuid().optional(), sourceIdentity: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict()

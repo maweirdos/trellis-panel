@@ -1,6 +1,6 @@
+import type { ConversationModelCatalog } from '@/conversation-workbench/useConversationModelCatalog'
 import { isCollaborationApi } from '@shared/collaboration-api-models'
 import type { CollaborationStep, CollaborationTarget } from '@shared/model-collaboration'
-import type { ConversationModelCatalog } from '../conversation-workbench/useConversationModelCatalog'
 import { dependsOn } from './StepFlow'
 import { describeTarget } from './StepModel'
 

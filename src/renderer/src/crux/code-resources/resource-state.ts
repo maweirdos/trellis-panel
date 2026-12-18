@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { api } from '@/api'
+import { useCrux } from '@/crux/store'
+import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
+import { registerBoundedMap } from '@/utils/memory-hygiene'
 import { BoundedMap } from '@shared/collections/bounded-map'
 import type { CruxResourcePending } from '@shared/crux-code-resources'
 import { teamCodeResourceCommandSchema, type TeamCodeResourceCommand, type TeamCodeResourceCommandReply, type TeamCodeResourceList } from '@shared/team-code-resources'
-import { api } from '../../api'
-import { useInteractionActive, useInteractionGuard } from '../../utils/interaction-scope'
-import { registerBoundedMap } from '../../utils/memory-hygiene'
-import { useCrux } from '../store'
 
 type State = ReturnType<typeof useCrux.getState>
 function identity(state: State, spaceId: string, taskId?: string): string {

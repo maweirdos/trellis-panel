@@ -22,7 +22,7 @@ import {
   scanBreakPoints,
   type BreakPoint,
   type CodeFenceRegion,
-} from "../upstream/chunking";
+} from "@kb-engine/upstream/chunking";
 
 export interface StructuredChunk {
   seq: number;

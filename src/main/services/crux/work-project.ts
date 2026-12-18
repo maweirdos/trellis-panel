@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto'
 import { realpathSync, statSync } from 'node:fs'
-import type { GitWorkspaceSnapshot } from '../../../shared/git-workspace'
-import { gitWorkspace } from '../git-workspace'
-import { codeRepositoryIdentity } from '../../../shared/code-repository-identity'
-import type { TeamCodeResource } from '../../../shared/team-code-resources'
-import { repositoryExecutionIdentity } from '../git-workspace/lib/state'
+import { gitWorkspace } from '@main/services/git-workspace'
+import { repositoryExecutionIdentity } from '@main/services/git-workspace/lib/state'
+import { codeRepositoryIdentity } from '@shared/code-repository-identity'
+import type { GitWorkspaceSnapshot } from '@shared/git-workspace'
+import type { TeamCodeResource } from '@shared/team-code-resources'
 
 export interface CruxWorkExecutionProject {
   git: Pick<GitWorkspaceSnapshot, 'repoRoot' | 'branch' | 'head' | 'detached'> | null

@@ -1,8 +1,8 @@
-import type { DaemonStatus } from '../../shared/daemon'
+import { sameOwner } from '@main/platform/windows-native'
+import type { DaemonStatus } from '@shared/daemon'
 import { daemonManager, daemonIsAbsent } from './daemon-client/manager'
-import { sameOwner } from '../platform/windows-native'
-import { showDaemonQuitDialog } from './daemon-quit-dialog'
 import { setRuntimeClientAdmissionClosed } from './daemon-client/runtime'
+import { showDaemonQuitDialog } from './daemon-quit-dialog'
 interface Ports { closeGuiAdmission(closed: boolean): void; hideWindows?(): void; restoreWindows?(): void; stopGuiWork(): Promise<void>; detach(): Promise<void>; finalize(): void; quit(): void; reportError(error: unknown): void }
 /** Serialized fresh-state decision. Cancel changes neither preference nor admission. */
 export function createDaemonQuitGate(ports: Ports): { beforeQuit(event: { preventDefault(): void }): void; whenIdle(): Promise<void> } {

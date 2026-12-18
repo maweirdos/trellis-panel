@@ -1,5 +1,5 @@
+import { installWorkcopyUseClientPort } from '@main/services/workcopy-use/client'
 import { daemonClientContext } from './manager'
-import { installWorkcopyUseClientPort } from '../workcopy-use/client'
 
 /** GUI 主进程侧工作副本端口实现：懒加载 daemon-client/runtime，避免启动期静态拉入全量协议。 */
 export function installGuiWorkcopyUseClientPort(): () => void {

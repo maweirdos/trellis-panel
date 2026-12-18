@@ -1,8 +1,8 @@
 import { app, shell, webContents, type WebContents } from 'electron'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail } from '../../shared/ipc-errors'
-import { PiWebPreviewService, type PiWebPreviewDependencies } from '../services/pi-web-preview'
-import { installPiWebPreviewNavigation } from '../services/pi-web-preview/navigation'
+import { PiWebPreviewService, type PiWebPreviewDependencies } from '@main/services/pi-web-preview'
+import { installPiWebPreviewNavigation } from '@main/services/pi-web-preview/navigation'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 export function registerPiWebPreviewIpc(deps: PiWebPreviewDependencies): void {

@@ -1,8 +1,8 @@
 import { join } from 'node:path'
-import { boundedEntries } from './paths'
+import type { NativeIdentity, NativeHistoryFile } from '@main/services/task-conversations/types'
+import type { ExternalConversation } from '@shared/task-conversations'
 import { projectRows, readNativeDatabase } from './native-sqlite'
-import type { ExternalConversation } from '../../../../shared/task-conversations'
-import type { NativeIdentity, NativeHistoryFile } from '../types'
+import { boundedEntries } from './paths'
 
 export function isCodexSubagent(conversation: Pick<ExternalConversation, 'source' | 'role'>): boolean {
   return conversation.source === 'codex' && conversation.role === 'subagent'

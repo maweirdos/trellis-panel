@@ -1,9 +1,9 @@
 import { readdirSync } from 'node:fs'
 import { z } from 'zod'
-import { DESIGN_MAX_PAGES, type DesignFrame, type DesignPage } from '../../../shared/design-workspace'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
-import { checkedDirectory, hash, ownedDirectory } from '../private-conversations/files'
-import { utf8, writeRevision } from '../private-conversations/requirement-files'
+import { checkedDirectory, hash, ownedDirectory } from '@main/services/private-conversations/files'
+import { utf8, writeRevision } from '@main/services/private-conversations/requirement-files'
+import { DESIGN_MAX_PAGES, type DesignFrame, type DesignPage } from '@shared/design-workspace'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import { readDesignRecord } from './interrupted-publication'
 import { designSnapshotSchema, DesignWorkspaceError, type DesignSnapshot } from './types'
 

@@ -1,16 +1,16 @@
 import { z } from 'zod'
-import type { ConversationEventPage, ConversationRunEvidence, ConversationWireEvent } from './desktop'
-import type { OrchestrationV2AppThread, OrchestrationV2ConversationMessage, OrchestrationV2Run } from './contracts'
+import { modelSelectionIdSchema } from '@shared/model-selection'
 import { conversationAttachmentReferenceFields } from './attachments'
 import type { ChatAttachment } from './chatAttachment'
+import type { OrchestrationV2AppThread, OrchestrationV2ConversationMessage, OrchestrationV2Run } from './contracts'
+import type { ConversationEventPage, ConversationRunEvidence, ConversationWireEvent } from './desktop'
 import type { ProviderRequestKind, RuntimeMode, ProviderInteractionMode } from './providerPolicy'
 import { INTERACTION_MODES, RUNTIME_MODES } from './runtime-modes'
-import { modelSelectionIdSchema } from '../model-selection'
-import { workTaskSourceTextSchema } from './work-task-action'
 import {
   conversationForkSourceSchema, conversationHistoryReferencesSchema,
   type ConversationThreadRelation, type ConversationThreadRelations,
 } from './thread-relations'
+import { workTaskSourceTextSchema } from './work-task-action'
 
 const id = z.string().min(1).max(200)
 const text = z.string().max(120_000)

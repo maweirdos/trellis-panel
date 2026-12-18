@@ -1,4 +1,4 @@
-import { fmtBytes } from '../utils/format'
+import { fmtBytes } from '@/utils/format'
 
 export function formatAttachmentSize(size: number | null): string {
   return size !== null && Number.isFinite(size) ? fmtBytes(size) : ''

@@ -1,7 +1,7 @@
 import type { JSX } from 'react'
+import { Select } from '@/components/Select'
+import { Field, textareaClass } from '@/crux/ui'
 import type { TaskDelivery, TaskTestRunInput } from '@shared/task-delivery'
-import { Select } from '../../components/Select'
-import { Field, textareaClass } from '../ui'
 
 type Result = TaskTestRunInput['results'][number]['steps'][number]
 type Outcome = Result['outcome']

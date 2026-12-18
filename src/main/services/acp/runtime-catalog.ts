@@ -1,1 +1,1 @@
-export * from '../../../shared/acp-runtime-catalog'
+export * from '@shared/acp-runtime-catalog'

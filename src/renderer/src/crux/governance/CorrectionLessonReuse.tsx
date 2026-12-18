@@ -1,12 +1,12 @@
 import { useEffect, useState, type JSX } from 'react'
+import { api } from '@/api'
+import type { TaskSourceOwner } from '@/crux/pages/task-detail/use-task-source'
+import { Button, SummaryDisclosure } from '@/my/ui'
 import { effectiveTaskDescription, type CruxTask } from '@shared/crux'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
 import { supportsCorrectionLessons, type GovernanceVersion } from '@shared/team-governance'
 import type { LessonRecord } from '@shared/team-lessons'
 import { containsPrivateLessonData } from '@shared/team-rule-safety'
-import { api } from '../../api'
-import { Button, SummaryDisclosure } from '../../my/ui'
-import type { TaskSourceOwner } from '../pages/task-detail/use-task-source'
 
 type Props = { task: CruxTask; context: CruxWorkspaceContext; source: TaskSourceOwner }
 type Check = { title: string; body: string; version: GovernanceVersion }

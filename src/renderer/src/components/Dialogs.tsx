@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import type { JSX } from 'react'
-import { Check, ChevronRight, Copy } from 'lucide-react'
 import { clsx } from 'clsx'
-import { BrandErrorMark, Button, DisclosureGrid, Modal, sanitizeErrorDiagnostic, type ErrorStateTone } from '../my/ui'
-import { useCopyFeedback } from '../utils/use-copy-feedback'
+import { Check, ChevronRight, Copy } from 'lucide-react'
+import { useEffect, useRef, useState, type JSX } from 'react'
+import { BrandErrorMark, Button, DisclosureGrid, Modal, sanitizeErrorDiagnostic, type ErrorStateTone } from '@/my/ui'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 
 /**
  * 命令式对话框（Promise API）。

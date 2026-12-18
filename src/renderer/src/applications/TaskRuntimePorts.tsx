@@ -1,8 +1,8 @@
-import type { JSX } from 'react'
 import { Info, Plus, X } from 'lucide-react'
+import type { JSX } from 'react'
+import { Select } from '@/components/Select'
+import { Button, DisclosureGrid, Switch, Tooltip, useRetainedValue } from '@/my/ui'
 import { portRewriteSchema, portRuleProblem, type PortRewrite, type TaskRuntimeGroupNode } from '@shared/task-runtime-group'
-import { Select } from '../components/Select'
-import { Button, DisclosureGrid, Switch, Tooltip, useRetainedValue } from '../my/ui'
 
 type UrlBinding = PortRewrite['urls'][number]
 const original = (node: TaskRuntimeGroupNode) => node.originalPorts ?? node.ports

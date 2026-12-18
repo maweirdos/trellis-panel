@@ -1,4 +1,4 @@
-import { useApp } from '../store'
+import { useApp } from '@/store'
 
 export function copyText(text: string, label: string): void {
   void navigator.clipboard?.writeText(text)

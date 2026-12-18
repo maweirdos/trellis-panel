@@ -1,5 +1,5 @@
-import { api, hasIpc } from '../../../api'
-import type { IntegrationApi } from '../../../../../shared/integrations'
+import { api, hasIpc } from '@/api'
+import type { IntegrationApi } from '@shared/integrations'
 
 export type IntegrationBridgeState = 'ready' | 'browser-preview' | 'preload-outdated' | 'preload-unavailable'
 

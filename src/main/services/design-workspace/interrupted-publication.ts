@@ -1,8 +1,8 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, opendirSync, readSync, realpathSync, unlinkSync, type BigIntStats } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { IpcErrorCode } from '../../../shared/ipc-errors'
-import { checkedDirectory, directoryIdentity, FileSizeLimitError, hash, pathKey, readRegular } from '../private-conversations/files'
-import { readOptional } from '../private-conversations/requirement-files'
+import { checkedDirectory, directoryIdentity, FileSizeLimitError, hash, pathKey, readRegular } from '@main/services/private-conversations/files'
+import { readOptional } from '@main/services/private-conversations/requirement-files'
+import { IpcErrorCode } from '@shared/ipc-errors'
 import { DesignWorkspaceError } from './types'
 
 type DesignRecordFile = { bytes: Buffer; finishPublication?: (current: () => void) => void }

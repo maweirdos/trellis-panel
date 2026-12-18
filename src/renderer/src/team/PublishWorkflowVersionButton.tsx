@@ -1,11 +1,11 @@
-import { useEffect, useState, type JSX } from 'react'
-import { Share2 } from 'lucide-react'
-import type { TeamPublicationInput } from '../../../shared/team-platform'
-import { api } from '../api'
-import { Button } from '../my/ui'
-import { PublicationDialog, type WorkflowPublicationSource } from './PublicationDialog'
-import { useTeamOwner } from '@workspace/team/use-team-owner'
 import './team.css'
+import { Share2 } from 'lucide-react'
+import { useEffect, useState, type JSX } from 'react'
+import { api } from '@/api'
+import { Button } from '@/my/ui'
+import type { TeamPublicationInput } from '@shared/team-platform'
+import { useTeamOwner } from '@workspace/team/use-team-owner'
+import { PublicationDialog, type WorkflowPublicationSource } from './PublicationDialog'
 
 export type PublishWorkflowVersionButtonProps = { expectedRoot: string; source: WorkflowPublicationSource; title: string; kind?: TeamPublicationInput['kind'] }
 export function PublishWorkflowVersionButton({ expectedRoot, source, title, kind }: PublishWorkflowVersionButtonProps): JSX.Element | null {

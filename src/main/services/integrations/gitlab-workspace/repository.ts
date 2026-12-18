@@ -1,7 +1,7 @@
 import { existsSync, lstatSync } from 'node:fs'
-import { gitlabWorkspaceFile } from '../workspace-state'
-import { readBounded, writeAtomic } from '../../../platform/files'
-import { IntegrationError } from '../types'
+import { readBounded, writeAtomic } from '@main/platform/files'
+import { IntegrationError } from '@main/services/integrations/types'
+import { gitlabWorkspaceFile } from '@main/services/integrations/workspace-state'
 import { gitlabStateSchema, type GitlabState } from './types'
 
 const EMPTY_GITLAB_STATE: GitlabState = { version: 1, bindings: [], accounts: [], permissions: [], previews: [], baselines: [], conflicts: [], effects: [], hookEvents: [], notes: [], failures: [], intents: [] }

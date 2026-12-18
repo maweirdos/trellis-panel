@@ -1,9 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { hasIpc } from '@/api'
+import { useCrux } from '@/crux/store'
+import { useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
 import type { CruxFailure, CruxSnapshot } from '@shared/crux'
 import { canReadTaskSpace, taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
-import { hasIpc } from '../../../api'
-import { useInteractionGuard, useInteractionSignal } from '../../../utils/interaction-scope'
-import { useCrux } from '../../store'
 
 export { taskActorId, canReadTaskSpace, taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
 

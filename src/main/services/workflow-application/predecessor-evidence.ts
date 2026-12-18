@@ -1,7 +1,7 @@
-import { canonicalWorkflowJson, runRefSchema, type RunRef } from '../../../shared/workflow'
-import type { WorkflowApplicationSnapshot } from '../../../shared/workflow-application'
-import type { WorkspaceLease, WorkflowControlService } from '../workflow-control'
-import type { WorkcopyUseFact } from '../../../shared/workcopy-use'
+import type { WorkspaceLease, WorkflowControlService } from '@main/services/workflow-control'
+import type { WorkcopyUseFact } from '@shared/workcopy-use'
+import { canonicalWorkflowJson, runRefSchema, type RunRef } from '@shared/workflow'
+import type { WorkflowApplicationSnapshot } from '@shared/workflow-application'
 
 /** All inputs are observations from the native owner, never renderer claims. */
 export function requireReleasedPredecessor(input: { projection: WorkflowApplicationSnapshot; workspaceOwner: WorkspaceLease | null; uses: WorkcopyUseFact[]; nativeSessionIds: string[]; expectedRun?: RunRef; noDispatchEvidence?: string }): RunRef {

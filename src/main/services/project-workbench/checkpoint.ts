@@ -1,10 +1,10 @@
 import { isAbsolute, relative, sep } from 'node:path'
-import { DaemonError } from '../../platform/errors'
-import type { ConversationThreadSnapshot } from '../../../shared/conversation/command-runtime'
-import type { WorkcopyIdentity } from '../../../shared/workcopy-use'
-import { checkedDirectory, pathKey } from '../private-conversations/files'
-import { inspectWorkcopyUse } from '../workcopy-use/client'
-import { resolveWorkcopy } from '../workcopy-use/identity'
+import { DaemonError } from '@main/platform/errors'
+import { checkedDirectory, pathKey } from '@main/services/private-conversations/files'
+import { inspectWorkcopyUse } from '@main/services/workcopy-use/client'
+import { resolveWorkcopy } from '@main/services/workcopy-use/identity'
+import type { ConversationThreadSnapshot } from '@shared/conversation/command-runtime'
+import type { WorkcopyIdentity } from '@shared/workcopy-use'
 import { registeredGitWorktrees, workbenchGitStatus, workbenchHasUntrackedFiles } from './git'
 
 export interface WorkbenchCheckpointEvidence {

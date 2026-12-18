@@ -1,5 +1,5 @@
 import type { JSX, ReactNode } from 'react'
-import { PageContent, PageLayout } from '../../layout/PageLayout'
+import { PageContent, PageLayout } from '@/my/layout/PageLayout'
 
 export interface IssueDetailLayoutProps {
   header: ReactNode

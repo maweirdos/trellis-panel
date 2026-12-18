@@ -1,8 +1,8 @@
 import { useEffect, useState, type JSX } from 'react'
+import { conversationClient, conversationError, conversationValue } from '@/conversations/client'
+import { Button, Modal } from '@/my/ui'
 import type { DesignDocument } from '@shared/design-workspace'
 import type { TimelineEvent } from '@shared/types'
-import { conversationClient, conversationError, conversationValue } from '../conversations/client'
-import { Button, Modal } from '../my/ui'
 import { requireDesignClient } from './client'
 
 export function DesignSourceDialog({ document, onClose }: { document: DesignDocument; onClose(): void }): JSX.Element {

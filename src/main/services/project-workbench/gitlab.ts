@@ -1,11 +1,11 @@
 import { z } from 'zod'
-import { codeRepositoryIdentity } from '../../../shared/code-repository-identity'
-import type { ProjectWorkbenchAction, ProjectWorkbenchResult } from '../../../shared/conversation/project-workbench'
-import type { GitWorkspaceSnapshot } from '../../../shared/git-workspace'
-import { DaemonError } from '../../platform/errors'
-import { readGit } from '../git-readonly-reader'
-import { getGitlabAccessToken } from '../gitlab'
-import { getSettings } from '../store'
+import { DaemonError } from '@main/platform/errors'
+import { readGit } from '@main/services/git-readonly-reader'
+import { getGitlabAccessToken } from '@main/services/gitlab'
+import { getSettings } from '@main/services/store'
+import { codeRepositoryIdentity } from '@shared/code-repository-identity'
+import type { ProjectWorkbenchAction, ProjectWorkbenchResult } from '@shared/conversation/project-workbench'
+import type { GitWorkspaceSnapshot } from '@shared/git-workspace'
 import { WorkbenchError } from './errors'
 
 const webUrl = z.string().url().max(8192)

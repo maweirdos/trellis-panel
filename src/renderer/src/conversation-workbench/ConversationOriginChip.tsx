@@ -1,17 +1,17 @@
-import type { JSX } from 'react'
 import { ArrowUpRight, Sparkles } from 'lucide-react'
-import type { BotAdoptedThreadView } from '../../../shared/bot-domain'
-import type { OrchestrationV2AppThread } from '../../../shared/conversation/contracts'
+import type { JSX } from 'react'
+import { useCrux } from '@/crux/store'
+import { openExternalWorkItemInMyTasks } from '@/external-work/store'
+import { Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
+import type { BotAdoptedThreadView } from '@shared/bot-domain'
 import {
   resolveConversationBotOwner,
   resolveConversationThreadOrigin,
   type ConversationThreadOrigin,
-} from '../../../shared/conversation/agent-binding'
-import type { TaskExecutionSession } from '../../../shared/task-execution-session'
-import { openExternalWorkItemInMyTasks } from '../external-work/store'
-import { useApp } from '../store'
-import { useCrux } from '../crux/store'
-import { Tooltip } from '../my/ui'
+} from '@shared/conversation/agent-binding'
+import type { OrchestrationV2AppThread } from '@shared/conversation/contracts'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
 
 export function resolveThreadOriginMeta(
   thread: Pick<OrchestrationV2AppThread, 'tags'> | null | undefined,

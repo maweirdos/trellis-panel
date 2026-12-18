@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { AcpAgentStatus } from '../../../../shared/types'
 import {
   ensureRuntimeInventoryLoaded,
   getRuntimeInventorySnapshot,
   subscribeRuntimeInventory
-} from '../../acp/useRuntimeInventoryRefresh'
-import { useCollaborationPlatform } from '../../crux/collaboration-platform-store'
-import { useTaskExecutions } from '../../crux/execution/useTaskExecutions'
-import { statusOf, useCrux } from '../../crux/store'
-import { useApp } from '../../store'
-import { preloadPage } from '../layout/page-registry'
+} from '@/acp/useRuntimeInventoryRefresh'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
+import { statusOf, useCrux } from '@/crux/store'
+import { preloadPage } from '@/my/layout/page-registry'
+import { useApp } from '@/store'
+import type { AcpAgentStatus } from '@shared/types'
 import type { GuideMilestoneStep } from './types'
 
 export interface GuideMilestonesState {

@@ -1,12 +1,11 @@
 import { createHash } from 'node:crypto'
-import { z } from 'zod'
-import type { CruxTask, CruxTransitionTaskInput } from '../../../src/shared/crux'
-import { canonicalWorkflowJson } from '../../../src/shared/workflow'
-import { teamCommandIdSchema, teamIdSchema } from '../../../src/shared/team-platform'
-import { jiraBusinessDispatchSchema, jiraBusinessRouteCommandSchema, jiraBusinessRouteSchema, jiraBusinessDispatchReceiptSchema, jiraBusinessTaskMappingSchema, type JiraBusinessDispatch, type JiraBusinessRoute } from '../../../src/shared/jira-business-hooks'
+import type { CruxTask, CruxTransitionTaskInput } from '@shared/crux'
+import { jiraBusinessDispatchSchema, jiraBusinessRouteCommandSchema, jiraBusinessRouteSchema, jiraBusinessDispatchReceiptSchema, jiraBusinessTaskMappingSchema, type JiraBusinessDispatch, type JiraBusinessRoute } from '@shared/jira-business-hooks'
+import { teamCommandIdSchema, teamIdSchema } from '@shared/team-platform'
+import { canonicalWorkflowJson } from '@shared/workflow'
+import { TeamServiceError } from './errors'
 import type { JiraBusinessHooksHost } from './jira-business-hooks'
 import type { StoreActor, StorePrincipal } from './store-types'
-import { TeamServiceError } from './errors'
 
 const digest = (value: unknown): string => createHash('sha256').update(canonicalWorkflowJson(value)).digest('hex')
 const uuid = (value: unknown): string => { const bytes = createHash('sha256').update(canonicalWorkflowJson(value)).digest(); bytes[6] = (bytes[6] & 15) | 80; bytes[8] = (bytes[8] & 63) | 128; const h = bytes.toString('hex'); return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20, 32) }

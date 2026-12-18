@@ -1,6 +1,6 @@
+import { api, hasIpc } from '@/api'
 import type { ProductTaskApi, ProductTaskResults } from '@shared/product-task-entry'
 import type { TaskInputRead } from '@shared/team-task-inputs'
-import { api, hasIpc } from '../../api'
 
 /**
  * 返回兼容期的 productTask IPC 客户端；无 IPC 或不存在该通道时返回 null。

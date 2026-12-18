@@ -1,4 +1,3 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { clsx } from 'clsx'
 import {
   Bookmark,
@@ -18,19 +17,7 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import type { ExternalWorkItem, ExternalWorkItemDetail } from '@shared/external-work'
-import { useApp } from '../../../store'
-import {
-  Button,
-  CopyMorphIcon,
-  DisclosureGrid,
-  Dropdown,
-  DropdownDivider,
-  DropdownHeader,
-  DropdownItem,
-  Segmented,
-  Tooltip
-} from '../../../my/ui'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import {
   addSavedQueryPreset,
   compareVersionNamesDesc,
@@ -43,14 +30,27 @@ import {
   updateSavedQueryPreset,
   type JiraRelationKey,
   type SavedQueryPreset
-} from '../../jql-presets'
+} from '@/external-work/jql-presets'
 import type {
   ExternalDeliverySlotProps,
   ExternalFilterSlotProps,
   ExternalRailProperty,
   ExternalWorkFrontendPlugin,
   ExternalWorkStatusScope
-} from '../../types'
+} from '@/external-work/types'
+import {
+  Button,
+  CopyMorphIcon,
+  DisclosureGrid,
+  Dropdown,
+  DropdownDivider,
+  DropdownHeader,
+  DropdownItem,
+  Segmented,
+  Tooltip
+} from '@/my/ui'
+import { useApp } from '@/store'
+import type { ExternalWorkItem, ExternalWorkItemDetail } from '@shared/external-work'
 
 const JIRA_RELATIONS: ReadonlyArray<{ id: JiraRelationKey; label: string }> = [
   { id: 'assigned', label: '我负责' },

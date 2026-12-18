@@ -1,7 +1,7 @@
-import { taskPlanningPolicySchema, type TaskPlanningPolicy } from '../../../shared/private-conversations'
-import { taskInputCanonical } from '../../../shared/team-canonical'
+import type { ConversationRuntimePermissionRequest } from '@main/services/pi/runtime-port'
+import { taskPlanningPolicySchema, type TaskPlanningPolicy } from '@shared/private-conversations'
+import { taskInputCanonical } from '@shared/team-canonical'
 import type { AcpPermissionDecision } from './v2'
-import type { ConversationRuntimePermissionRequest } from '../pi/runtime-port'
 
 type ConfigOption = { id: string; currentValue: string; options: Array<{ value: string }> }
 export interface PlanningObservation {

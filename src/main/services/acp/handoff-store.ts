@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { z } from 'zod'
-import { acpHandoffOperationSchema, acpHandoffPreviewSchema } from '../../../shared/acp-handoff'
+import { acpHandoffOperationSchema, acpHandoffPreviewSchema } from '@shared/acp-handoff'
 import { readSessionPreferences, sessionPreferencesPath, updateSessionPreferences } from './session-preferences'
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/)

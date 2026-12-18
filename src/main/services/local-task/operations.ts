@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync, statSync } from 'fs'
-import { join, resolve } from 'path'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 
 /**
  * LocalTaskService 纯函数层（design §7.2）：操作键/operationId 派生、磁盘对账扫描、

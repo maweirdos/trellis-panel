@@ -1,11 +1,13 @@
-import type { CompiledWorkflow, ExecutorBinding, WorkflowDefinition, WorkflowScope, RunManifest, WorkflowRun, DriverDispatch, WorkflowCommand, DriverStopResult } from '../../../shared/workflow'
-import type { WorkflowRevisionPreview, WorkflowRevisionState } from '../../../shared/workflow-revisions'
-import type { WorkflowApplicationSnapshot } from '../../../shared/workflow-application'
-import type { WorkflowOwner } from '../workflow-control'
-import type { WorkflowOrigin } from '../../../shared/workflow-application'
-import type { WorkflowAcpPort, WorkflowStagePlan, PreparedWorkflowContext } from '../workflow-runtime'
-import type { WorkflowControlService } from '../workflow-control'
-import type { WorkflowMaterialStore } from '../workflow-runtime'
+import type { WorkflowOwner, WorkflowControlService } from '@main/services/workflow-control'
+import type {
+  WorkflowAcpPort,
+  WorkflowStagePlan,
+  PreparedWorkflowContext,
+  WorkflowMaterialStore,
+} from '@main/services/workflow-runtime'
+import type { CompiledWorkflow, ExecutorBinding, WorkflowDefinition, WorkflowScope, RunManifest, WorkflowRun, DriverDispatch, WorkflowCommand, DriverStopResult } from '@shared/workflow'
+import type { WorkflowApplicationSnapshot, WorkflowOrigin } from '@shared/workflow-application'
+import type { WorkflowRevisionPreview, WorkflowRevisionState } from '@shared/workflow-revisions'
 import type { PreparedApplicationFeedback } from './feedback-materials'
 
 export class WorkflowApplicationError extends Error {
@@ -31,11 +33,11 @@ export type WorkflowApplicationOptions = {
   resolveDefinition: (input: { projectRoot: string; flowId: string; origin: WorkflowOrigin; taskDir: string }) => Promise<ResolvedApplicationDefinition>;
   /** Main owns project lifetime; switching selected chat does not change this. */
   assertProject?: () => void;
-  checkRequirementPredecessor?: (predecessor: import('../../../shared/conversation-requirements').RequirementPredecessor, run: import('../../../shared/workflow').RunRef) => Promise<void>;
+  checkRequirementPredecessor?: (predecessor: import('@shared/conversation-requirements').RequirementPredecessor, run: import('@shared/workflow').RunRef) => Promise<void>;
   contextBudgetBytes?: number; previewTtlMs?: number; driverTimeouts?: { startupTimeoutMs?: number; turnTimeoutMs?: number }
 }
 export type PreparedApplicationStage = { context: PreparedWorkflowContext; compiled: CompiledWorkflow; manifest: RunManifest; request: DriverDispatch; policy: ApplicationNodePolicy }
-export type ApplicationPriorNode = Omit<WorkflowApplicationSnapshot['nodes'][number], 'run'> & { run: import('../../../shared/workflow').RunRef }
+export type ApplicationPriorNode = Omit<WorkflowApplicationSnapshot['nodes'][number], 'run'> & { run: import('@shared/workflow').RunRef }
 export type ApplicationRevisionCandidate = { dto: WorkflowRevisionPreview; live: ApplicationLiveRun }
 export type PendingApplicationRevision = {
   candidate: ApplicationRevisionCandidate; command: WorkflowCommand; state: WorkflowRevisionState;
@@ -47,10 +49,10 @@ export type ApplicationLiveRun = {
   scope: WorkflowScope; origin: WorkflowOrigin; taskDir: string; source: ResolvedApplicationDefinition;
   compiled: CompiledWorkflow; owner: WorkflowOwner; run: WorkflowRun; stage: PreparedApplicationStage;
   stopRequested: boolean; dispatchStarted: boolean; stopOperationIds: string[]; promise?: Promise<void>;
-  inputs: Record<string, import('../../../shared/workflow').WorkflowJson>;
-  baseSelections: Array<{ owner: import('../workflow-runtime').MaterialOwner; ref: string; purpose: 'baseline' | 'spec' | 'delta' | 'other'; reason: string }>;
+  inputs: Record<string, import('@shared/workflow').WorkflowJson>;
+  baseSelections: Array<{ owner: import('@main/services/workflow-runtime').MaterialOwner; ref: string; purpose: 'baseline' | 'spec' | 'delta' | 'other'; reason: string }>;
   feedback?: PreparedApplicationFeedback;
-  outputs: Map<string, Array<{ ref: string; material: import('../../../shared/workflow').MaterialVersion }>>
+  outputs: Map<string, Array<{ ref: string; material: import('@shared/workflow').MaterialVersion }>>
   pendingRevision?: PendingApplicationRevision
   startIndex?: number; priorNodes?: ApplicationPriorNode[]
   gateRetries?: Map<string, number>; gateFeedback?: Map<string, string[]>; attempts?: Map<string, number>

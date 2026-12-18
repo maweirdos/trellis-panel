@@ -62,7 +62,7 @@ export type AcpV2ProvidersRequest = ListProvidersRequest
 export type AcpV2McpServer = McpServer
 
 export type AcpV2RuntimeEvent =
-  | { type: 'text_delta'; text: string; stream?: 'output' | 'thought'; tag?: string; messageId?: string; meta?: { origin?: string; kind?: string; source?: string; acpText?: import('../../../../shared/acp-text-blocks').ConversationTextBlock } }
+  | { type: 'text_delta'; text: string; stream?: 'output' | 'thought'; tag?: string; messageId?: string; meta?: { origin?: string; kind?: string; source?: string; acpText?: import('@shared/acp-text-blocks').ConversationTextBlock } }
   | { type: 'status'; text: string; tag?: string; availableCommands?: Array<{ name: string; description?: string; hasInput?: boolean }> }
   | { type: 'tool_call'; text: string; tag?: string; toolCallId?: string; status?: string; title?: string; kind?: 'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'fetch' | 'think' | 'switch_mode' | 'other'; rawInput?: unknown; rawOutput?: unknown; content?: unknown[] }
   | { type: 'error'; message: string }
