@@ -26,7 +26,8 @@ and Windsurf remain distinct. Arbitrary names are not matched by substring.
 Snow, Reasonix, OhMyPi (`omp`) and Grok currently lack a verified coding
 product mark in this bounded collection and use the neutral unknown fallback.
 `panel`, custom engines and unbound entries are also neutral. Inflection Pi,
-Microsoft Copilot, Z.ai and generic OpenAI/Claude marks are not substitutions.
+Microsoft Copilot, Z.ai and generic Claude marks are not substitutions;
+Codex uses LobeHub's official OpenAI/ChatGPT blossom mark (`openai.svg`).
 
 | Brand | File | Mode | Source | License |
 | --- | --- | --- | --- | --- |
@@ -85,8 +86,9 @@ Microsoft Copilot, Z.ai and generic OpenAI/Claude marks are not substitutions.
 ## Product identity evidence
 
 - ZCode: original `packages/desktop/build/icons/64x64.png` in `zai-org/ZCode`.
-- Codex and Claude Code: distinct `codex.svg` and `claudecode-color.svg` in
-  LobeHub's static SVG package, not `openai.svg` or `claude.svg`.
+- Codex and Claude Code: Codex uses `packages/static-svg/icons/openai.svg`
+  (monochrome `mask` mode) and Claude Code uses `claudecode-color.svg` in
+  LobeHub's static SVG package (not `claude.svg`).
 - Gemini CLI: dedicated upstream `geminicli-color.svg` product entry.
 - Kimi Code: the official `KimiCliBrand` component imports `web/public/logo.png`.
 - Qwen Code: the official desktop bootstrap imports `qwen-code-logo.svg`.

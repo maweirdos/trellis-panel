@@ -13,13 +13,13 @@
       "mode": "mask",
       "repository": "https://github.com/lobehub/lobe-icons",
       "commit": "21b2144f4ebe87ead9b7c0e10067759ae261b03e",
-      "sourcePath": "packages/static-svg/icons/codex.svg",
-      "sourceUrl": "https://raw.githubusercontent.com/lobehub/lobe-icons/21b2144f4ebe87ead9b7c0e10067759ae261b03e/packages/static-svg/icons/codex.svg",
+      "sourcePath": "packages/static-svg/icons/openai.svg",
+      "sourceUrl": "https://raw.githubusercontent.com/lobehub/lobe-icons/21b2144f4ebe87ead9b7c0e10067759ae261b03e/packages/static-svg/icons/openai.svg",
       "license": "MIT",
       "licenseFile": "LICENSE.lobe-icons.txt",
-      "note": null,
-      "sha256": "d08b4e824cd6727e89617f59e4737273ff53e44c1da849d016dd64dfd08b33e1",
-      "bytes": 1368
+      "note": "Uses LobeHub's upstream OpenAI/ChatGPT blossom mark (openai.svg) rendered as a CSS currentColor mask for Codex.",
+      "sha256": "a595df6b423920c67a7f8f73c063e4bfb72d415948097b6cac063a2366bb5186",
+      "bytes": 1687
     },
     {
       "id": "claude-code",

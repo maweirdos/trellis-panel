@@ -12,7 +12,7 @@ Known products use actual local artwork. The initial catalog contains 49 product
 
 ## Color and layout
 
-Preserve original colored artwork in `image` mode. Use controlled `currentColor` masks for selected monochrome artwork so it follows the app theme. Do not globally gray/filter colored images, invent a green default, or tint one product to imitate another. Colored official marks (such as Codex, Claude Code, ZCode and other colored assets) render in `image` mode to preserve brand fidelity — and colored SVGs with interior glyphs (such as `codex.svg`'s `>_`) must fill those glyphs explicitly instead of relying on `evenodd` transparent cutouts that turn black on dark cards; monochrome dark marks (such as `cursor` and `openhands`) use `mask` mode so they adapt cleanly to light and dark surfaces.
+Preserve original colored artwork in `image` mode. Use controlled `currentColor` masks for selected monochrome artwork so it follows the app theme. Do not globally gray/filter colored images, invent a green default, or tint one product to imitate another. Colored official marks (such as Claude Code, ZCode and other colored assets) render in `image` mode to preserve brand fidelity — and colored SVGs with interior glyphs must fill those glyphs explicitly instead of relying on `evenodd` transparent cutouts that turn black on dark cards; monochrome marks (such as `codex`, `cursor` and `openhands`) use `mask` mode so they adapt cleanly to light and dark surfaces.
 
 Static imports are required; no render-time CDN requests or dynamic URL from user data. Keep object-fit/mask contain in the existing square slot. The homepage entry remains 220×28 with unchanged source/text/trailing-action alignment, global control radius, task/status/priority and click ownership. Native source/destination text should not repeat the same brand name; retain meaningful terminal/workspace information.
 
@@ -20,7 +20,7 @@ Use `ToolBrandIcon` consistently across homepage native entries, association can
 
 ## Provenance and distribution
 
-Artwork and source records live in `src/renderer/src/assets/tool-brands/`: pinned repository revision or retrieval date, SHA-256, source path/URL, license status and original notices. Do not replace a dedicated product mark with a different company/model mark. Preserve the distinction between GitHub Copilot and Microsoft Copilot.
+Artwork and source records live in `src/renderer/src/assets/tool-brands/`: pinned repository revision or retrieval date, SHA-256, source path/URL, license status and original notices. Keep intentional brand choices explicitly documented in `provenance.json` (for example, Codex using LobeHub's `openai.svg` mark). Preserve the distinction between GitHub Copilot and Microsoft Copilot.
 
 Distribute the matching licenses, notices and provenance through `resources/licenses/tool-brands/`, which is included by the existing package resource glob. Keep the Kimi NOTICE. Some official website assets have no stated open license; preserve that fact instead of describing the entire catalog as MIT. Updating art or its attribution requires updating the distributed declaration copies as well.
 
