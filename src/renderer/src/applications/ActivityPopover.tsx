@@ -18,6 +18,7 @@ import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
 import { Button, EmptyState, NumberTicker, ShimmerText, Tooltip, useGlideHighlight } from '@/my/ui'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import type { ApplicationInstanceSummary } from '@shared/app-runtime'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { ActivityGlyph, DiffRatioBlocks, ElapsedClock } from './ActivityPrimitives'
 import {
   primaryServicePort,
@@ -282,14 +283,21 @@ function ReviewRow({
   rowRef,
   onHover,
   onOpen,
+  onApply,
+  onCommit,
+  onDismiss,
 }: {
   readonly item: ActivityItem
   readonly highlighted: boolean
   readonly rowRef?: Ref<HTMLDivElement>
   readonly onHover: () => void
   readonly onOpen: (item: ActivityItem) => void
+  readonly onApply?: (session: TaskExecutionSession) => void
+  readonly onCommit?: (session: TaskExecutionSession) => void
+  readonly onDismiss?: (session: TaskExecutionSession) => void
 }): JSX.Element {
   const showKey = item.displayKey && item.displayKey !== item.title
+  const isWorktree = item.session.workspace.isolation === 'worktree'
 
   return (
     <div
@@ -319,10 +327,40 @@ function ReviewRow({
           )}
         </div>
         <div className="my-activity-actions" onClick={(event) => event.stopPropagation()}>
-          <Button variant="ghost" size="sm" className="my-activity-row-cta" onClick={() => onOpen(item)}>
-            <span>验收</span>
-            <ChevronRight size={12} aria-hidden="true" />
-          </Button>
+          {isWorktree && onApply && (
+            <Button
+              variant="soft"
+              size="sm"
+              className="my-activity-row-cta"
+              title="将隔离副本的改动写入原项目"
+              onClick={() => onApply(item.session)}
+            >
+              应用
+            </Button>
+          )}
+          {onCommit && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="my-activity-row-cta"
+              title="提交或推送代码"
+              onClick={() => onCommit(item.session)}
+            >
+              提交
+            </Button>
+          )}
+          {onDismiss && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="my-activity-row-cta"
+              aria-label={`忽略 ${item.displayKey}`}
+              title="忽略"
+              onClick={() => onDismiss(item.session)}
+            >
+              <X size={12} aria-hidden="true" />
+            </Button>
+          )}
         </div>
       </div>
     </div>
@@ -441,6 +479,9 @@ export interface ActivityPopoverProps {
   readonly onClose: () => void
   readonly onRefresh: () => void
   readonly onOpenOpsModal: (selected?: ApplicationInstanceSummary | null) => void
+  readonly onApplyDelivery?: (session: TaskExecutionSession) => void
+  readonly onCommitDelivery?: (session: TaskExecutionSession) => void
+  readonly onDismissReview?: (session: TaskExecutionSession) => void
 }
 
 export function ActivityPopover({
@@ -454,6 +495,9 @@ export function ActivityPopover({
   onClose,
   onRefresh,
   onOpenOpsModal,
+  onApplyDelivery,
+  onCommitDelivery,
+  onDismissReview,
 }: ActivityPopoverProps): JSX.Element | null {
   const presence = usePresence(open, MOTION_POP_EXIT_MS)
   const panelRef = useRef<HTMLDivElement | null>(null)
@@ -528,6 +572,10 @@ export function ActivityPopover({
   const openSession = useCallback(
     (item: ActivityItem) => {
       onClose()
+      if (item.kind === 'review') {
+        openExecutionSessionConversation(item.session, 'global', { openChanges: true })
+        return
+      }
       openExecutionSessionConversation(item.session, 'home')
     },
     [onClose],
@@ -748,9 +796,9 @@ export function ActivityPopover({
             )}
 
             {sections.readyForReview.length > 0 && (
-              <section className="my-activity-section" aria-label="待验收">
+              <section className="my-activity-section" aria-label="待处理改动">
                 <div className="my-activity-section-head">
-                  <span>待验收</span>
+                  <span>待处理改动</span>
                   <span className="tabular-nums">{sections.readyForReview.length}</span>
                 </div>
                 <div className="my-activity-list">
@@ -765,6 +813,9 @@ export function ActivityPopover({
                         rowRef={isHighlighted ? highlightedRowRef : undefined}
                         onHover={() => hoverItem(idx)}
                         onOpen={openSession}
+                        onApply={onApplyDelivery ? (session) => { onClose(); onApplyDelivery(session) } : undefined}
+                        onCommit={onCommitDelivery ? (session) => { onClose(); onCommitDelivery(session) } : undefined}
+                        onDismiss={onDismissReview}
                       />
                     )
                   })}

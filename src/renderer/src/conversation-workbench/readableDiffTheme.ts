@@ -1,4 +1,6 @@
-import { getResolvedOrResolveTheme, registerCustomTheme } from '@pierre/diffs'
+import { getResolvedOrResolveTheme, i18n, registerCustomTheme } from '@pierre/diffs'
+import type { WorkerInitializationRenderOptions, WorkerPoolOptions } from '@pierre/diffs/react'
+import PierreDiffWorker from './pierreDiff.worker?worker'
 
 export const READABLE_DIFF_THEME = 'crux-light'
 export const READABLE_CODE_DARK_THEME = 'crux-dark'
@@ -48,3 +50,29 @@ async function readableTheme(dark: boolean) {
 
 registerCustomTheme(READABLE_DIFF_THEME, () => readableTheme(false))
 registerCustomTheme(READABLE_CODE_DARK_THEME, () => readableTheme(true))
+
+i18n.set({
+  locale: 'zh-CN',
+  messages: {
+    unmodifiedLines: '省略 {count} 行未改动',
+    unknownUnmodifiedLines: '展开更多未改动上下文',
+    expandAll: '展开全部',
+    noNewlineAtEndOfFile: '文件末尾无换行符',
+  },
+})
+
+export const PIERRE_WORKER_POOL_OPTIONS: WorkerPoolOptions = {
+  workerFactory: () => new PierreDiffWorker(),
+  poolSize: 2,
+  totalASTLRUCacheSize: 120,
+  onWorkerError: (event) => {
+    event.preventDefault()
+  },
+}
+
+export const PIERRE_WORKER_HIGHLIGHTER_OPTIONS: WorkerInitializationRenderOptions = {
+  theme: { light: READABLE_DIFF_THEME, dark: READABLE_CODE_DARK_THEME },
+  preferredHighlighter: 'shiki-js',
+  lineDiffType: 'word-alt',
+  useTokenTransformer: false,
+}

@@ -57,18 +57,35 @@
   flex: none;
 }
 
-.conversation-fixed-directory {
-  display: inline-grid;
-  place-items: center;
-  width: var(--my-space-24);
-  height: var(--my-space-24);
+.conversation-title-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+  max-width: 100%;
+  height: var(--my-space-28);
+  padding-inline: var(--my-space-6);
+  margin-inline-start: calc(-1 * var(--my-space-6));
+  border: 0;
   border-radius: var(--my-radius-base);
-  color: var(--my-txt-tertiary);
-  cursor: help;
+  background: transparent;
+  color: var(--my-txt-primary);
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
 }
 
-.conversation-fixed-directory:is(:hover, :focus-visible) {
-  color: var(--my-txt-primary);
+.conversation-title-trigger:hover {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.conversation-title-trigger:active {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.conversation-title-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 1px;
 }
 
 .conversation-message {
@@ -2413,170 +2430,3 @@
   overflow-wrap: anywhere;
 }
 
-/* ---------------- Notification chime audition microinteractions ---------------- */
-
-.my-root .conversation-chime-item {
-  position: relative;
-  overflow: hidden;
-}
-
-.my-root .conversation-chime-item > :not(.conversation-chime-sweep) {
-  position: relative;
-  z-index: 1;
-}
-
-.my-root .conversation-chime-item:has(.conversation-chime-status[data-state='playing']) {
-  background: color-mix(in oklab, var(--my-txt-primary) 7%, transparent);
-  color: var(--my-txt-primary);
-}
-
-.my-root .conversation-chime-item:has(.conversation-chime-status[data-state='playing']) .my-menu-icon {
-  color: var(--my-txt-icon-primary);
-}
-
-.my-root .conversation-chime-item:has(.conversation-chime-status[data-state='error']) .my-menu-icon {
-  color: var(--my-txt-warning-primary);
-}
-
-.my-root .conversation-chime-sweep {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    color-mix(in oklab, var(--my-txt-primary) 10%, transparent) 55%,
-    transparent 100%
-  );
-  pointer-events: none;
-  animation: conversation-chime-sweep-anim 480ms var(--my-ease-out) both;
-}
-
-@keyframes conversation-chime-sweep-anim {
-  0% {
-    transform: translateX(-100%);
-    opacity: 0.95;
-  }
-  100% {
-    transform: translateX(100%);
-    opacity: 0;
-  }
-}
-
-.my-root .conversation-chime-wave {
-  display: inline-flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: var(--my-space-2);
-  width: var(--my-space-14);
-  height: var(--my-space-14);
-  padding-block: 1px;
-}
-
-.my-root .conversation-chime-wave > span {
-  width: 2px;
-  height: 100%;
-  border-radius: var(--my-radius-full);
-  background: currentColor;
-  transform-origin: center bottom;
-  transform: scaleY(0.28);
-}
-
-.my-root .conversation-chime-wave[data-kind='completion'] > span:nth-child(1) {
-  animation: conversation-chime-rise-low 420ms var(--my-ease-out) both;
-}
-
-.my-root .conversation-chime-wave[data-kind='completion'] > span:nth-child(2) {
-  animation: conversation-chime-rise-mid 420ms var(--my-ease-out) both;
-}
-
-.my-root .conversation-chime-wave[data-kind='completion'] > span:nth-child(3) {
-  animation: conversation-chime-rise-high 420ms var(--my-ease-out) both;
-}
-
-.my-root .conversation-chime-wave[data-kind='attention'] > span:nth-child(1) {
-  animation: conversation-chime-pulse-side 420ms var(--my-ease-out) both;
-}
-
-.my-root .conversation-chime-wave[data-kind='attention'] > span:nth-child(2) {
-  animation: conversation-chime-pulse-center 420ms var(--my-ease-out) both;
-}
-
-.my-root .conversation-chime-wave[data-kind='attention'] > span:nth-child(3) {
-  animation: conversation-chime-pulse-side 420ms var(--my-ease-out) 15ms both;
-}
-
-@keyframes conversation-chime-rise-low {
-  0% { transform: scaleY(0.28); }
-  22% { transform: scaleY(0.68); }
-  62% { transform: scaleY(0.42); }
-  100% { transform: scaleY(0.28); }
-}
-
-@keyframes conversation-chime-rise-mid {
-  0% { transform: scaleY(0.28); }
-  18% { transform: scaleY(0.45); }
-  42% { transform: scaleY(0.84); }
-  80% { transform: scaleY(0.38); }
-  100% { transform: scaleY(0.28); }
-}
-
-@keyframes conversation-chime-rise-high {
-  0% { transform: scaleY(0.28); }
-  26% { transform: scaleY(0.36); }
-  58% { transform: scaleY(1); }
-  88% { transform: scaleY(0.54); }
-  100% { transform: scaleY(0.28); }
-}
-
-@keyframes conversation-chime-pulse-side {
-  0% { transform: scaleY(0.28); }
-  16% { transform: scaleY(0.76); }
-  36% { transform: scaleY(0.32); }
-  46% { transform: scaleY(0.32); }
-  64% { transform: scaleY(0.82); }
-  100% { transform: scaleY(0.28); }
-}
-
-@keyframes conversation-chime-pulse-center {
-  0% { transform: scaleY(0.28); }
-  16% { transform: scaleY(0.95); }
-  36% { transform: scaleY(0.34); }
-  46% { transform: scaleY(0.34); }
-  64% { transform: scaleY(1); }
-  100% { transform: scaleY(0.28); }
-}
-
-.my-root .conversation-chime-reduced-icon {
-  display: none;
-}
-
-.my-root .conversation-chime-status {
-  margin-left: auto;
-  padding-left: var(--my-space-8);
-  font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-normal);
-  line-height: 1;
-  color: var(--my-txt-secondary);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.my-root .conversation-chime-status[data-state='error'] {
-  color: var(--my-txt-warning-primary);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .my-root .conversation-chime-sweep,
-  .my-root .conversation-chime-wave {
-    display: none;
-  }
-
-  .my-root .conversation-chime-reduced-icon {
-    display: inline-block;
-  }
-
-  .my-root .conversation-chime-status {
-    animation: none;
-  }
-}

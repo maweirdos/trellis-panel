@@ -9,6 +9,7 @@ export interface PendingConversationOpenTarget {
   readonly source: 'work' | 'code'
   readonly threadId: string
   readonly issuedAt: number
+  readonly openChanges?: boolean
 }
 
 const PREFS_STORAGE_KEY = 'crux.conversation.sidebarPrefs.v1'

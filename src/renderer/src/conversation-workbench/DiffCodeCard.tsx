@@ -1,9 +1,11 @@
 import { parsePatchFiles, processFile, type FileDiffMetadata } from '@pierre/diffs'
 import { FileDiff, type FileDiffOptions } from '@pierre/diffs/react'
-import { ChevronRight, ExternalLink, FileCode, Layers, Loader2 } from 'lucide-react'
-import { memo, useMemo, type JSX, type ReactNode } from 'react'
+import { ChevronRight, ExternalLink, Layers, Loader2 } from 'lucide-react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { UnifiedDiff } from '@/my/git/UnifiedDiff'
+import { MOTION_DISCLOSURE_MS, usePresence } from '@/my/motion'
 import { useMy } from '@/my/store'
+import { DisclosureGrid } from '@/my/ui'
 import { themeColorScheme } from '@shared/theme'
 import { READABLE_CODE_DARK_THEME, READABLE_DIFF_THEME } from './readableDiffTheme'
 import { splitDisplayFilePath } from './turnChangedFiles'
@@ -22,19 +24,37 @@ const PIERRE_SURFACE_CSS = `
   :host {
     --diffs-bg: var(--my-bg-canvas);
     --diffs-font-size: var(--my-text-xs);
-    --diffs-line-height: 1.55;
+    --diffs-line-height: 1.5;
+    --diffs-font-family: var(--my-font-mono);
+    --diffs-gap-inline: 6px;
+    --diffs-gap-block: 4px;
   }
 `
 
-function parseDiffMetadata(patch: string, name: string): FileDiffMetadata[] {
+function hashCacheSuffix(patch: string): string {
+  let acc = patch.length
+  const step = Math.max(1, Math.floor(patch.length / 32))
+  for (let i = 0; i < patch.length; i += step) {
+    acc = ((acc << 5) - acc + patch.charCodeAt(i)) | 0
+  }
+  return `${patch.length}:${acc >>> 0}`
+}
+
+function parseDiffMetadata(patch: string, name: string, fileKey: string): FileDiffMetadata[] {
   const trimmed = patch.trim()
   if (!trimmed) return []
+  const suffix = hashCacheSuffix(trimmed)
   try {
     if (!trimmed.startsWith('@@ ')) {
-      return parsePatchFiles(patch, { throwOnError: true }).flatMap(entry => entry.files)
+      return parsePatchFiles(patch, { throwOnError: true }).flatMap((entry, entryIdx) =>
+        entry.files.map((file, fileIdx) => ({
+          ...file,
+          cacheKey: `${fileKey}:${entryIdx}:${fileIdx}:${suffix}`,
+        })),
+      )
     }
     const file = processFile(`diff --git a/file b/file\n${trimmed}`, { throwOnError: true })
-    return file?.hunks.length ? [{ ...file, name }] : []
+    return file?.hunks.length ? [{ ...file, name, cacheKey: `${fileKey}:0:${suffix}` }] : []
   } catch {
     return []
   }
@@ -56,11 +76,14 @@ export interface DiffCodeCardProps {
   readonly expanded: boolean
   readonly focused?: boolean
   readonly layout: DiffViewLayout
-  readonly onToggle: () => void
-  readonly onOpenFile?: () => void
-  readonly onRetry?: () => void
+  readonly wrapLines: boolean
+  readonly scrollRootRef?: RefObject<HTMLDivElement | null>
+  readonly onToggle: (fileKey: string) => void
+  readonly onEnsureLoaded?: (fileKey: string) => void
+  readonly onOpenFile?: (path: string) => void
+  readonly onRetry?: (fileKey: string) => void
   readonly headerActions?: ReactNode
-  readonly cardRef?: (el: HTMLElement | null) => void
+  readonly onRegisterEl?: (fileKey: string, el: HTMLElement | null) => void
 }
 
 export const DiffCodeCard = memo(function DiffCodeCard({
@@ -79,72 +102,118 @@ export const DiffCodeCard = memo(function DiffCodeCard({
   expanded,
   focused = false,
   layout,
+  wrapLines,
+  scrollRootRef,
   onToggle,
+  onEnsureLoaded,
   onOpenFile,
   onRetry,
   headerActions,
-  cardRef,
+  onRegisterEl,
 }: DiffCodeCardProps): JSX.Element {
   const theme = themeColorScheme(useMy(state => state.theme))
   const { fileName, compactDirectory } = useMemo(() => splitDisplayFilePath(path), [path])
+  const articleRef = useRef<HTMLElement | null>(null)
+  const [nearViewport, setNearViewport] = useState(focused)
+
+  const setRef = useCallback((el: HTMLElement | null) => {
+    articleRef.current = el
+    onRegisterEl?.(fileKey, el)
+  }, [fileKey, onRegisterEl])
+
+  useEffect(() => {
+    if (focused) setNearViewport(true)
+  }, [focused])
+
+  useEffect(() => {
+    if (!expanded || nearViewport) return
+    const node = articleRef.current
+    if (!node || typeof IntersectionObserver !== 'function') {
+      setNearViewport(true)
+      return
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setNearViewport(true)
+          observer.disconnect()
+        }
+      },
+      {
+        root: scrollRootRef?.current ?? null,
+        rootMargin: '420px 0px',
+        threshold: 0,
+      },
+    )
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [expanded, nearViewport, scrollRootRef])
+
+  useEffect(() => {
+    if (expanded && nearViewport) {
+      onEnsureLoaded?.(fileKey)
+    }
+  }, [expanded, fileKey, nearViewport, onEnsureLoaded])
+
+  const isBinary = binary || (additions === 0 && deletions === 0 && /^Binary files /m.test(diff))
+  const approxLines = additions + deletions
+  const shouldAnimateDisclosure = approxLines <= 40
+  const bodyPresence = usePresence(expanded, shouldAnimateDisclosure ? MOTION_DISCLOSURE_MS : 0)
 
   const parsedFiles = useMemo(
-    () => (expanded && !loading && !binary && diff ? parseDiffMetadata(diff, path) : []),
-    [expanded, loading, binary, diff, path],
+    () => (bodyPresence.mounted && nearViewport && !loading && !binary && diff ? parseDiffMetadata(diff, path, fileKey) : []),
+    [bodyPresence.mounted, nearViewport, loading, binary, diff, path, fileKey],
   )
 
   const pierreOptions = useMemo<FileDiffOptions<undefined, undefined>>(() => ({
     diffStyle: layout,
-    diffIndicators: 'bars',
+    diffIndicators: 'classic',
     disableFileHeader: true,
     lineDiffType: 'word-alt',
-    overflow: 'scroll',
+    overflow: wrapLines ? 'wrap' : 'scroll',
     theme: { light: READABLE_DIFF_THEME, dark: READABLE_CODE_DARK_THEME },
     themeType: theme,
     preferredHighlighter: 'shiki-js',
     unsafeCSS: PIERRE_SURFACE_CSS,
-  }), [layout, theme])
-
-  const isBinary = binary || (additions === 0 && deletions === 0 && /^Binary files /m.test(diff))
+  }), [layout, wrapLines, theme])
 
   return (
     <article
-      ref={cardRef}
+      ref={setRef}
       data-diff-file-key={fileKey}
       data-expanded={expanded ? 'true' : 'false'}
       data-focused={focused ? 'true' : undefined}
-      className="conversation-diff-card"
+      className="conversation-diff-section"
     >
-      <header className="conversation-diff-card-head">
+      <header className="conversation-diff-section-head">
         <button
           type="button"
-          className="conversation-diff-card-toggle"
+          className="conversation-diff-section-toggle"
           aria-expanded={expanded}
           title={path}
-          onClick={onToggle}
+          onClick={() => onToggle(fileKey)}
         >
           <ChevronRight
-            size={13}
+            size={12}
             className="conversation-diff-card-chevron"
             data-open={expanded ? 'true' : 'false'}
             aria-hidden="true"
           />
-          <span className="conversation-changed-file-status" data-kind={status} aria-hidden="true">
-            {STATUS_BADGE[status]}
-          </span>
           {isArtifact ? (
-            <Layers size={13} className="conversation-changed-file-icon" aria-hidden="true" />
+            <Layers size={12} className="conversation-changed-file-icon" aria-hidden="true" />
           ) : (
-            <FileCode size={13} className="conversation-changed-file-icon" aria-hidden="true" />
+            <span className="conversation-diff-status-code" data-kind={status} aria-hidden="true">
+              {STATUS_BADGE[status]}
+            </span>
           )}
-          <span className="conversation-diff-card-name">{fileName}</span>
+          <span className="conversation-diff-section-name">{fileName}</span>
           {compactDirectory && (
-            <span className="conversation-diff-card-dir">{compactDirectory}</span>
+            <span className="conversation-diff-section-dir">{compactDirectory}</span>
           )}
-          {badge && <span className="conversation-diff-card-badge">{badge}</span>}
+          {badge && <span className="conversation-diff-section-badge">{badge}</span>}
         </button>
 
-        <div className="conversation-diff-card-right">
+        <div className="conversation-diff-section-right">
           {(additions > 0 || deletions > 0) && (
             <span className="conversation-changed-flat-stats tabular-nums">
               {additions > 0 && <span className="is-added">+{additions}</span>}
@@ -155,10 +224,10 @@ export const DiffCodeCard = memo(function DiffCodeCard({
           {onOpenFile && status !== 'deleted' && !isArtifact && (
             <button
               type="button"
-              className="my-icon-control conversation-diff-card-icon-btn"
+              className="my-icon-control conversation-diff-section-open"
               title={`打开源文件 ${path}`}
               aria-label={`打开源文件 ${path}`}
-              onClick={onOpenFile}
+              onClick={() => onOpenFile(path)}
             >
               <ExternalLink size={12} aria-hidden="true" />
             </button>
@@ -166,51 +235,53 @@ export const DiffCodeCard = memo(function DiffCodeCard({
         </div>
       </header>
 
-      {expanded && (
-        <div className="conversation-diff-card-body">
-          {loading ? (
-            <div className="conversation-diff-card-state" role="status">
-              <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-              <span>读取差异…</span>
-            </div>
-          ) : error ? (
-            <div className="conversation-diff-card-state is-error" role="alert">
-              <span>{error}</span>
-              {onRetry && (
-                <button type="button" className="conversation-diff-card-retry" onClick={onRetry}>
-                  重试
-                </button>
-              )}
-            </div>
-          ) : isBinary ? (
-            <div className="conversation-diff-card-state">二进制文件</div>
-          ) : parsedFiles.length > 0 ? (
-            <div className="conversation-diff-pierre-wrap" role="region" tabIndex={0} aria-label={`${path} 代码差异`}>
-              {parsedFiles.map((file, idx) => (
-                <FileDiff key={`${file.name}:${idx}`} fileDiff={file} options={pierreOptions} />
-              ))}
-              {truncated && (
-                <div className="conversation-diff-card-truncated" role="status">已达预览上限</div>
-              )}
-            </div>
-          ) : diff.trim() ? (
-            <div className="conversation-diff-fallback-wrap">
-              <UnifiedDiff
-                hideStatsBar
-                value={{
-                  diff,
-                  added: additions,
-                  removed: deletions,
-                  binary: false,
-                  truncated,
-                }}
-              />
-            </div>
-          ) : (
-            <div className="conversation-diff-card-state">无文本差异</div>
-          )}
-        </div>
-      )}
+      <DisclosureGrid mode="flow" open={expanded} animated={shouldAnimateDisclosure}>
+        {bodyPresence.mounted && (
+          <div className="conversation-diff-section-body">
+            {!nearViewport || loading ? (
+              <div className="conversation-diff-card-state" role="status">
+                <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                <span>读取差异…</span>
+              </div>
+            ) : error ? (
+              <div className="conversation-diff-card-state is-error" role="alert">
+                <span>{error}</span>
+                {onRetry && (
+                  <button type="button" className="conversation-diff-card-retry" onClick={() => onRetry(fileKey)}>
+                    重试
+                  </button>
+                )}
+              </div>
+            ) : isBinary ? (
+              <div className="conversation-diff-card-state">二进制文件</div>
+            ) : parsedFiles.length > 0 ? (
+              <div className="conversation-diff-pierre-wrap" role="region" tabIndex={0} aria-label={`${path} 代码差异`}>
+                {parsedFiles.map((file, idx) => (
+                  <FileDiff key={`${file.name}:${idx}`} fileDiff={file} options={pierreOptions} />
+                ))}
+                {truncated && (
+                  <div className="conversation-diff-card-truncated" role="status">已达预览上限</div>
+                )}
+              </div>
+            ) : diff.trim() ? (
+              <div className="conversation-diff-fallback-wrap">
+                <UnifiedDiff
+                  hideStatsBar
+                  value={{
+                    diff,
+                    added: additions,
+                    removed: deletions,
+                    binary: false,
+                    truncated,
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="conversation-diff-card-state">无文本差异</div>
+            )}
+          </div>
+        )}
+      </DisclosureGrid>
     </article>
   )
 })

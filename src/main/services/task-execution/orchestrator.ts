@@ -87,6 +87,7 @@ import { withTreeChanges } from './adoption-guard'
 import {
   buildContextInspectionSnapshot,
   buildInitialWirePayload,
+  computeTaskBriefDigest,
 } from './context-envelope'
 import { recheckJiraTargets } from './jira-targets'
 import { checkLaunchMembers, fetchLaunchBranches, launchTargets } from './launch-members'
@@ -1517,7 +1518,7 @@ export class TaskExecutionOrchestrator {
         intent: req.intent,
         userNote: req.userNote?.trim() || undefined,
         ...(req.reviewContext ? { reviewContext: req.reviewContext } : {}),
-        contextDigest: randomUUID(),
+        contextDigest: computeTaskBriefDigest(req.acceptanceCriteria, req.confirmedNotes),
       },
       ...(req.externalRef ? { externalRef: req.externalRef } : {}),
       ...(req.delegatedByBot ? { delegatedByBot: req.delegatedByBot } : {}),

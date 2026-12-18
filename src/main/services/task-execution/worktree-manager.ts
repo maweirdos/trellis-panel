@@ -67,8 +67,78 @@ export const SAFE_GIT_OPTIONS = [
 const RECOVERY_REF_PREFIX = 'refs/crux/worktree-recovery/'
 const RECOVERY_REF_TTL_MS = 7 * 24 * 60 * 60 * 1000
 const DANGEROUS_GIT_CONFIG_REGEX = '^(filter\\.[^.]+\\.(clean|smudge|process)|merge\\.[^.]+\\.driver|diff\\.[^.]+\\.textconv)$'
-const DANGEROUS_CONFIG_CACHE_TTL_MS = 30_000
+const DANGEROUS_CONFIG_CACHE_TTL_MS = 5 * 60_000
+const MAX_CONCURRENT_GIT = 8
 const dangerousConfigOverrideCache = new Map<string, { readonly expiresAt: number; readonly args: readonly string[] }>()
+const inFlightDangerousConfigOverrides = new Map<string, Promise<readonly string[]>>()
+let activeGitCount = 0
+const gitWaitQueue: Array<() => void> = []
+
+async function withGitConcurrency<T>(run: () => Promise<T>): Promise<T> {
+  if (activeGitCount >= MAX_CONCURRENT_GIT) {
+    await new Promise<void>((resolveWait) => {
+      gitWaitQueue.push(resolveWait)
+    })
+  }
+  activeGitCount += 1
+  try {
+    return await run()
+  } finally {
+    activeGitCount -= 1
+    const next = gitWaitQueue.shift()
+    if (next) next()
+  }
+}
+
+/**
+ * Pure-Node fast path for `--local` dangerous config check: skips spawning `git config --local`
+ * when standard `.git/config` (+ optional `config.worktree`) is small, has no `[include*]` directives,
+ * and mentions none of `clean|smudge|process|driver|textconv`. Fail-closed: returns `null` to run real Git.
+ */
+function tryFastLocalSafeGitOverrides(cwd: string): readonly string[] | null {
+  try {
+    const dotGit = join(cwd, '.git')
+    const dotStat = lstatSync(dotGit)
+    if (dotStat.isSymbolicLink()) return null
+    let worktreeGitDir: string
+    let commonDir: string
+    if (dotStat.isDirectory()) {
+      worktreeGitDir = dotGit
+      commonDir = dotGit
+    } else if (dotStat.isFile() && dotStat.size <= 4096) {
+      const pointer = readFileSync(dotGit, 'utf8').trim()
+      const match = /^gitdir:\s*(.+)$/i.exec(pointer)
+      if (!match?.[1]) return null
+      worktreeGitDir = resolve(cwd, match[1].trim())
+      const wtStat = lstatSync(worktreeGitDir)
+      if (wtStat.isSymbolicLink() || !wtStat.isDirectory()) return null
+      const commonFile = join(worktreeGitDir, 'commondir')
+      if (existsSync(commonFile)) {
+        const commonStat = lstatSync(commonFile)
+        if (commonStat.isSymbolicLink() || !commonStat.isFile() || commonStat.size > 4096) return null
+        commonDir = resolve(worktreeGitDir, readFileSync(commonFile, 'utf8').trim())
+      } else {
+        commonDir = worktreeGitDir
+      }
+    } else {
+      return null
+    }
+    const configFiles = [join(commonDir, 'config')]
+    const wtConfig = join(worktreeGitDir, 'config.worktree')
+    if (existsSync(wtConfig)) configFiles.push(wtConfig)
+    for (const file of configFiles) {
+      const st = lstatSync(file)
+      if (st.isSymbolicLink() || !st.isFile() || st.size > 256 * 1024) return null
+      const text = readFileSync(file, 'utf8')
+      if (/\[\s*include/i.test(text) || /\b(?:clean|smudge|process|driver|textconv)\b/i.test(text)) {
+        return null
+      }
+    }
+    return []
+  } catch {
+    return null
+  }
+}
 
 const WINDOWS_SAFE_ENV_KEYS = [
   'PATH',
@@ -215,64 +285,81 @@ function assertAllowedGitCommand(args: readonly string[]): void {
  * 采用 fail-closed 原则：若枚举本身因配置损坏/权限异常失败（退出码非 0 且非 1），直接抛出安全错误阻断后续 Git 操作。
  */
 async function resolveDynamicSafeGitOverrides(cwd: string): Promise<readonly string[]> {
+  const fastOverrides = tryFastLocalSafeGitOverrides(cwd)
+  if (fastOverrides) {
+    return fastOverrides
+  }
   const cacheKey = normalizePathCompare(cwd)
   const cached = dangerousConfigOverrideCache.get(cacheKey)
   if (cached && cached.expiresAt > Date.now()) {
     return cached.args
   }
-
-  const overrides = await new Promise<string[]>((resolvePromise, rejectPromise) => {
-    execFile(
-      'git',
-      [...SAFE_GIT_OPTIONS, 'config', '--local', '--name-only', '--get-regexp', DANGEROUS_GIT_CONFIG_REGEX],
-      {
-        cwd,
-        env: safeGitEnv(),
-        windowsHide: true,
-        timeout: 10_000,
-        maxBuffer: 1024 * 1024,
-        encoding: 'utf8',
-      },
-      (error, stdout, stderr) => {
-        if (error) {
-          const exitCode = typeof (error as { code?: unknown }).code === 'number'
-            ? (error as { code: number }).code
-            : undefined
-          // git config --local --get-regexp 在无匹配项时返回退出码 1，属于完全安全的正常结果
-          if (exitCode === 1) {
-            resolvePromise([])
-            return
-          }
-          const detail = (stderr || error.message || '').trim()
-          // 非 Git 目录调用 rev-parse 探测时，--local 会明确提示不在 git 仓库内，交由后续命令按非 Git 目录处理
-          if (/can only be used inside a git repository|not a git repository/i.test(detail)) {
-            resolvePromise([])
-            return
-          }
-          rejectPromise(new Error(`安全拦截：无法校验仓库 Git 危险配置项 (${detail || 'unknown'})`))
-          return
-        }
-        const args: string[] = []
-        const seen = new Set<string>()
-        for (const rawLine of (stdout ?? '').split(/\r?\n/)) {
-          const key = rawLine.trim()
-          if (!key || seen.has(key)) continue
-          seen.add(key)
-          args.push('-c', `${key}=`)
-        }
-        resolvePromise(args)
-      },
-    )
-  })
-
-  if (dangerousConfigOverrideCache.size >= 128) {
-    dangerousConfigOverrideCache.clear()
+  const existing = inFlightDangerousConfigOverrides.get(cacheKey)
+  if (existing) {
+    return existing
   }
-  dangerousConfigOverrideCache.set(cacheKey, {
-    expiresAt: Date.now() + DANGEROUS_CONFIG_CACHE_TTL_MS,
-    args: overrides,
+
+  const pending = (async (): Promise<readonly string[]> => {
+    const overrides = await withGitConcurrency(() => new Promise<string[]>((resolvePromise, rejectPromise) => {
+      execFile(
+        'git',
+        [...SAFE_GIT_OPTIONS, 'config', '--local', '--name-only', '--get-regexp', DANGEROUS_GIT_CONFIG_REGEX],
+        {
+          cwd,
+          env: safeGitEnv(),
+          windowsHide: true,
+          timeout: 10_000,
+          maxBuffer: 1024 * 1024,
+          encoding: 'utf8',
+        },
+        (error, stdout, stderr) => {
+          if (error) {
+            const exitCode = typeof (error as { code?: unknown }).code === 'number'
+              ? (error as { code: number }).code
+              : undefined
+            // git config --local --get-regexp 在无匹配项时返回退出码 1，属于完全安全的正常结果
+            if (exitCode === 1) {
+              resolvePromise([])
+              return
+            }
+            const detail = (stderr || error.message || '').trim()
+            // 非 Git 目录调用 rev-parse 探测时，--local 会明确提示不在 git 仓库内，交由后续命令按非 Git 目录处理
+            if (/can only be used inside a git repository|not a git repository/i.test(detail)) {
+              resolvePromise([])
+              return
+            }
+            rejectPromise(new Error(`安全拦截：无法校验仓库 Git 危险配置项 (${detail || 'unknown'})`))
+            return
+          }
+          const args: string[] = []
+          const seen = new Set<string>()
+          for (const rawLine of (stdout ?? '').split(/\r?\n/)) {
+            const key = rawLine.trim()
+            if (!key || seen.has(key)) continue
+            seen.add(key)
+            args.push('-c', `${key}=`)
+          }
+          resolvePromise(args)
+        },
+      )
+    }))
+
+    if (dangerousConfigOverrideCache.size >= 128) {
+      dangerousConfigOverrideCache.clear()
+    }
+    dangerousConfigOverrideCache.set(cacheKey, {
+      expiresAt: Date.now() + DANGEROUS_CONFIG_CACHE_TTL_MS,
+      args: overrides,
+    })
+    return overrides
+  })().finally(() => {
+    if (inFlightDangerousConfigOverrides.get(cacheKey) === pending) {
+      inFlightDangerousConfigOverrides.delete(cacheKey)
+    }
   })
-  return overrides
+
+  inFlightDangerousConfigOverrides.set(cacheKey, pending)
+  return pending
 }
 
 async function execGitText(
@@ -295,7 +382,7 @@ async function execGitText(
     ...args,
   ]
 
-  return await new Promise((resolvePromise, rejectPromise) => {
+  return await withGitConcurrency(() => new Promise((resolvePromise, rejectPromise) => {
     const child = execFile(
       'git',
       fullArgs,
@@ -320,7 +407,7 @@ async function execGitText(
     if (options.input !== undefined && child.stdin) {
       child.stdin.end(options.input)
     }
-  })
+  }))
 }
 
 async function execGitBuffer(
@@ -337,7 +424,7 @@ async function execGitBuffer(
   const dynamicOverrides = args[0] === 'config' ? [] : await resolveDynamicSafeGitOverrides(options.cwd)
   const fullArgs = [...SAFE_GIT_OPTIONS, ...dynamicOverrides, '-c', 'core.quotepath=false', ...args]
 
-  return await new Promise((resolvePromise, rejectPromise) => {
+  return await withGitConcurrency(() => new Promise((resolvePromise, rejectPromise) => {
     const child = execFile(
       'git',
       fullArgs,
@@ -362,7 +449,7 @@ async function execGitBuffer(
     if (options.input !== undefined && child.stdin) {
       child.stdin.end(options.input)
     }
-  })
+  }))
 }
 
 async function getWorktreesContainerPath(): Promise<string> {
@@ -1521,6 +1608,63 @@ export function changeBudget() {
   return { filesRemaining: MAX_DIFF_FILES, patchBytesRemaining: MAX_PATCH_BYTES_TOTAL }
 }
 
+function unquoteDiffHeaderPath(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+  }
+  return trimmed
+}
+
+function splitBatchDiffByPath(rawDiff: string): ReadonlyMap<string, string> {
+  const map = new Map<string, string>()
+  if (!rawDiff.trim()) return map
+  const chunks = rawDiff.split(/(?=^diff --git )/m).filter(chunk => chunk.startsWith('diff --git '))
+  for (const chunk of chunks) {
+    const lines = chunk.split(/\r?\n/, 10)
+    let key: string | null = null
+    for (let i = 1; i < lines.length; i += 1) {
+      const line = lines[i]
+      if (line.startsWith('+++ b/')) { key = unquoteDiffHeaderPath(line.slice(6)); break }
+      if (line.startsWith('+++ "b/')) { key = unquoteDiffHeaderPath(`"${line.slice(7)}`); break }
+      if (line.startsWith('rename to ')) { key = unquoteDiffHeaderPath(line.slice(10)); break }
+    }
+    if (!key) {
+      for (let i = 1; i < lines.length; i += 1) {
+        const line = lines[i]
+        if (line.startsWith('--- a/')) { key = unquoteDiffHeaderPath(line.slice(6)); break }
+        if (line.startsWith('--- "a/')) { key = unquoteDiffHeaderPath(`"${line.slice(7)}`); break }
+      }
+    }
+    if (!key) {
+      const first = lines[0] ?? ''
+      const match = /^diff --git a\/(.+?) b\/(.+)$/.exec(first)
+      if (match?.[2]) key = match[2]
+    }
+    if (key) map.set(key, chunk.trimEnd())
+  }
+  return map
+}
+
+function clampPatchString(raw: string, limit: number): { readonly text: string; readonly bytes: number } {
+  const buf = Buffer.from(raw, 'utf8')
+  if (buf.length <= limit) return { text: raw, bytes: buf.length }
+  return { text: `${buf.toString('utf8', 0, limit)}\n…（差异已截断）`, bytes: limit }
+}
+
+const TREE_DIFF_CACHE_MAX = 64
+interface TreeDiffCacheEntry {
+  readonly files: readonly TaskExecutionDiffFile[]
+  readonly truncated: boolean
+  readonly filesUsed: number
+  readonly patchBytesUsed: number
+}
+const treeDiffCache = new Map<string, TreeDiffCacheEntry>()
+
+function cloneDiffFiles(files: readonly TaskExecutionDiffFile[]): TaskExecutionDiffFile[] {
+  return files.map(file => ({ ...file }))
+}
+
 /** Compare immutable trees, or the real index for staged changes canceled out on disk. */
 export async function collectTreeDiff(
   root: string,
@@ -1533,6 +1677,22 @@ export async function collectTreeDiff(
   const oid = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/
   if (!oid.test(from) || (to && !oid.test(to))) throw new Error('缺少可核对的 Git 起点。')
   if (from === to) return { files: [], truncated: false }
+
+  const initialFilesBudget = budget.filesRemaining
+  const initialPatchBudget = budget.patchBytesRemaining
+  // Content-addressed tree-to-tree diffs (`from` & `to` are immutable Git OIDs) are pure functions of their inputs.
+  const cacheKey = to
+    ? JSON.stringify([from, to, exclude, stagedPaths ?? null, initialFilesBudget, initialPatchBudget])
+    : null
+  if (cacheKey) {
+    const hit = treeDiffCache.get(cacheKey)
+    if (hit) {
+      budget.filesRemaining -= hit.filesUsed
+      budget.patchBytesRemaining -= hit.patchBytesUsed
+      return { files: cloneDiffFiles(hit.files), truncated: hit.truncated }
+    }
+  }
+
   const options = { cwd: root, envExtra: { GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1' } }
   const args = ['--no-ext-diff', '--no-textconv', ...(to ? ['-M', from, to] : ['--no-renames', '--cached', from])]
   const paths = stagedPaths ? stagedPaths.map(path => `:(literal)${path}`) : ['.', ...buildExcludePathspecs(exclude)]
@@ -1540,13 +1700,38 @@ export async function collectTreeDiff(
     const bytes = await execGitBuffer(['diff', format, '-z', ...args, '--', ...paths], options)
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   }
-  const [labels, numbers] = await Promise.all([read('--name-status'), read('--numstat')])
+  // Run name-status, numstat, and full batch patch in ONE parallel wave to save an entire ~110ms serial spawn round.
+  const [labels, numbers, prefetchedPatchBuf] = await Promise.all([
+    read('--name-status'),
+    read('--numstat'),
+    budget.patchBytesRemaining > 0
+      ? execGitBuffer(
+          ['diff', '--src-prefix=a/', '--dst-prefix=b/', ...args, '--', ...paths],
+          { ...options, maxBuffer: 4 * 1024 * 1024 },
+        ).catch(() => null)
+      : Promise.resolve(null),
+  ])
   const names = labels.split('\0')
   const stats = parseNumstat(numbers)
   const files: TaskExecutionDiffFile[] = []
   // -z preserves tabs, literal " => " and Unicode filenames. Renames have two separate path fields.
   for (let i = 0; names[i];) {
-    if (!budget.filesRemaining) return { files, truncated: true }
+    if (!budget.filesRemaining) {
+      const result = { files, truncated: true }
+      if (cacheKey) {
+        if (treeDiffCache.size >= TREE_DIFF_CACHE_MAX) {
+          const oldest = treeDiffCache.keys().next()
+          if (!oldest.done) treeDiffCache.delete(oldest.value)
+        }
+        treeDiffCache.set(cacheKey, {
+          files: cloneDiffFiles(files),
+          truncated: true,
+          filesUsed: initialFilesBudget - budget.filesRemaining,
+          patchBytesUsed: initialPatchBudget - budget.patchBytesRemaining,
+        })
+      }
+      return result
+    }
     const status = classifyDiffStatus(names[i++])
     const previousPath = status === 'renamed' ? names[i++] : undefined
     const path = names[i++]
@@ -1560,19 +1745,73 @@ export async function collectTreeDiff(
       ...(row.binary && { binary: true }),
       ...(!to && { stagedOnly: true }),
     }
-    if (!file.binary && budget.patchBytesRemaining > 0) {
-      const selected = previousPath ? [previousPath, path] : [path]
-      try {
-        const patch = await execGitBuffer(['diff', ...args, '--', ...selected.map(name => `:(literal)${name}`)], options)
-        const limit = Math.min(MAX_PATCH_BYTES_PER_FILE, budget.patchBytesRemaining)
-        file.patch = patch.length > limit ? `${patch.toString('utf8', 0, limit)}\n…（差异已截断）` : patch.toString('utf8')
-        budget.patchBytesRemaining -= Math.min(limit, patch.length)
-      } catch { /* The file list remains usable if an individual patch exceeds the preview limit. */ }
-    }
     budget.filesRemaining--
     files.push(file)
   }
   if (stats.length !== files.length) throw new Error('差异统计已变化，请刷新。')
+
+  // Reuse the single-wave prefetched batch diff; fall back to bounded per-file diff only if >4 MiB or missed.
+  const patchTargets = files.filter(file => !file.binary)
+  if (patchTargets.length > 0 && budget.patchBytesRemaining > 0) {
+    const batchMap = prefetchedPatchBuf ? splitBatchDiffByPath(prefetchedPatchBuf.toString('utf8')) : null
+
+    const fallbackFiles: TaskExecutionDiffFile[] = []
+    for (const file of patchTargets) {
+      if (budget.patchBytesRemaining <= 0) break
+      const hit = batchMap?.get(file.path)
+      if (hit !== undefined) {
+        const limit = Math.min(MAX_PATCH_BYTES_PER_FILE, budget.patchBytesRemaining)
+        const clamped = clampPatchString(hit, limit)
+        file.patch = clamped.text
+        budget.patchBytesRemaining -= clamped.bytes
+      } else {
+        fallbackFiles.push(file)
+      }
+    }
+
+    // Bounded concurrent fallback only when batch output exceeded 4 MiB or missed an edge-case path.
+    if (fallbackFiles.length > 0 && budget.patchBytesRemaining > 0) {
+      const concurrency = 4
+      const results = new Array<Buffer | undefined>(fallbackFiles.length)
+      let cursor = 0
+      const worker = async (): Promise<void> => {
+        while (cursor < fallbackFiles.length) {
+          const index = cursor++
+          const file = fallbackFiles[index]
+          const selected = file.previousPath ? [file.previousPath, file.path] : [file.path]
+          try {
+            results[index] = await execGitBuffer(
+              ['diff', ...args, '--', ...selected.map(name => `:(literal)${name}`)],
+              options,
+            )
+          } catch { /* Individual patch preview may exceed cap without failing file list. */ }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(concurrency, fallbackFiles.length) }, () => worker()))
+      for (let idx = 0; idx < fallbackFiles.length && budget.patchBytesRemaining > 0; idx += 1) {
+        const patch = results[idx]
+        if (!patch) continue
+        const limit = Math.min(MAX_PATCH_BYTES_PER_FILE, budget.patchBytesRemaining)
+        fallbackFiles[idx].patch = patch.length > limit
+          ? `${patch.toString('utf8', 0, limit)}\n…（差异已截断）`
+          : patch.toString('utf8')
+        budget.patchBytesRemaining -= Math.min(limit, patch.length)
+      }
+    }
+  }
+
+  if (cacheKey) {
+    if (treeDiffCache.size >= TREE_DIFF_CACHE_MAX) {
+      const oldest = treeDiffCache.keys().next()
+      if (!oldest.done) treeDiffCache.delete(oldest.value)
+    }
+    treeDiffCache.set(cacheKey, {
+      files: cloneDiffFiles(files),
+      truncated: false,
+      filesUsed: initialFilesBudget - budget.filesRemaining,
+      patchBytesUsed: initialPatchBudget - budget.patchBytesRemaining,
+    })
+  }
   return { files, truncated: false }
 }
 

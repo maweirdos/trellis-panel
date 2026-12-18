@@ -1,10 +1,10 @@
-import { FolderGit2, GitBranch, LoaderCircle, Terminal } from 'lucide-react'
+import { LoaderCircle, Terminal } from 'lucide-react'
 import { useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
 import { ApplicationPanel } from '@/applications/ApplicationPanel'
 import { GitBranchControl } from '@/git-workspace/GitBranchControl'
-import { projectNameFromPath, projectRootKey } from '@/my/navigation'
-import { Dropdown, Tooltip } from '@/my/ui'
+import { projectRootKey } from '@/my/navigation'
+import { Tooltip } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionGuard } from '@/utils/interaction-scope'
 import { conversationError } from './conversation-error'
@@ -44,26 +44,14 @@ export function ConversationEngineeringActions({ root, worktreePath, terminalThr
   root: string
   worktreePath?: string | null
   terminalThreadId?: string
-}): JSX.Element {
+}): JSX.Element | null {
   const appRoot = useApp(state => state.snapshot?.meta.root)
   const directory = worktreePath || root
   const isolated = projectRootKey(directory) !== projectRootKey(root)
   const current = !isolated && projectRootKey(appRoot) === projectRootKey(root)
+  if (!current && !terminalThreadId) return null
   return <div className="conversation-engineering-actions">
-    {current ? <><GitBranchControl root={root} /><ApplicationPanel root={root} /></> :
-      <Dropdown align="right" width={320} trigger={({ open, toggle }) =>
-        <button type="button" className="my-control my-control-ghost min-w-0 gap-1 text-my-xs"
-          aria-expanded={open} aria-label="查看会话工程目录" onClick={toggle}>
-          {isolated ? <GitBranch size={14} /> : <FolderGit2 size={14} />}
-          <span className="truncate">{isolated ? '隔离目录' : '其他项目'}</span>
-        </button>}>
-        {() => <div className="grid gap-2 p-3 [overflow-wrap:anywhere]">
-          <strong className="my-item-title">{projectNameFromPath(root)}</strong>
-          <p className="my-item-description">会话执行目录</p>
-          <code className="text-my-xs">{directory}</code>
-          {appRoot && <p className="my-item-description">运行配置属于 {appRoot}</p>}
-        </div>}
-      </Dropdown>}
+    {current && <><GitBranchControl root={root} /><ApplicationPanel root={root} /></>}
     {terminalThreadId && <TerminalAction key={JSON.stringify([root, terminalThreadId])} root={root} threadId={terminalThreadId} />}
   </div>
 }

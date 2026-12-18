@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react'
 import { assessApprovalRisk, type ApprovalRiskLevel } from '@/conversation-workbench/approval-risk'
 import type { ApplicationInstanceSummary } from '@shared/app-runtime'
 import {
@@ -71,6 +72,81 @@ export interface ActivitySections {
 const FAILED_RECENCY_WINDOW_MS = 12 * 60 * 60 * 1000
 const MAX_FAILED_ITEMS = 5
 const MAX_REVIEW_ITEMS = 8
+const DISMISSED_REVIEW_STORAGE_KEY = 'crux.activity.dismissedReviews.v1'
+const MAX_DISMISSED_REVIEWS = 120
+
+let dismissedCache: Readonly<Record<string, string>> | null = null
+const dismissedListeners = new Set<() => void>()
+
+function readDismissedReviews(): Readonly<Record<string, string>> {
+  if (dismissedCache) return dismissedCache
+  if (typeof window === 'undefined') return {}
+  try {
+    const raw = window.localStorage.getItem(DISMISSED_REVIEW_STORAGE_KEY)
+    if (!raw) {
+      dismissedCache = {}
+      return dismissedCache
+    }
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      dismissedCache = {}
+      return dismissedCache
+    }
+    const entries = Object.entries(parsed).filter(
+      (entry): entry is [string, string] => typeof entry[0] === 'string' && typeof entry[1] === 'string',
+    )
+    dismissedCache = Object.fromEntries(entries.slice(-MAX_DISMISSED_REVIEWS))
+    return dismissedCache
+  } catch {
+    dismissedCache = {}
+    return dismissedCache
+  }
+}
+
+export function getDismissedReviewSessions(): Readonly<Record<string, string>> {
+  return readDismissedReviews()
+}
+
+function subscribeDismissedReviews(listener: () => void): () => void {
+  dismissedListeners.add(listener)
+  return () => {
+    dismissedListeners.delete(listener)
+  }
+}
+
+export function useDismissedReviewSessions(): Readonly<Record<string, string>> {
+  return useSyncExternalStore(subscribeDismissedReviews, getDismissedReviewSessions, () => ({}))
+}
+
+function reviewStampOf(session: Pick<TaskExecutionSession, 'updatedAt' | 'createdAt'>): string {
+  return session.updatedAt || session.createdAt || ''
+}
+
+export function isReviewSessionDismissed(
+  session: Pick<TaskExecutionSession, 'id' | 'updatedAt' | 'createdAt'>,
+  dismissed: Readonly<Record<string, string>> = readDismissedReviews(),
+): boolean {
+  const recorded = dismissed[session.id]
+  return Boolean(recorded && recorded === reviewStampOf(session))
+}
+
+export function dismissReviewSession(session: Pick<TaskExecutionSession, 'id' | 'updatedAt' | 'createdAt'>): void {
+  const stamp = reviewStampOf(session)
+  if (!stamp) return
+  const current = readDismissedReviews()
+  if (current[session.id] === stamp) return
+  const entries = Object.entries({ ...current, [session.id]: stamp }).slice(-MAX_DISMISSED_REVIEWS)
+  const next: Readonly<Record<string, string>> = Object.fromEntries(entries)
+  dismissedCache = next
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.setItem(DISMISSED_REVIEW_STORAGE_KEY, JSON.stringify(next))
+    } catch {
+      /* ignore storage quota */
+    }
+  }
+  for (const listener of dismissedListeners) listener()
+}
 
 const KIND_PRIORITY: Record<ActivityKind, number> = {
   approval: 1,
@@ -212,12 +288,16 @@ function extractShortErrorCode(errorText: string | undefined): string | undefine
   return trimmed.length > 36 ? `${trimmed.slice(0, 35)}…` : trimmed
 }
 
-function classifySessionKind(session: TaskExecutionSession, nowMs: number): ActivityKind | null {
+function classifySessionKind(
+  session: TaskExecutionSession,
+  nowMs: number,
+  dismissedReviews: Readonly<Record<string, string>>,
+): ActivityKind | null {
   if (session.status === 'awaiting_approval') return 'approval'
   if (session.status === 'running' || session.status === 'preparing') return 'running'
   if (session.status === 'queued') return 'queued'
   if (session.status === 'awaiting_review') {
-    return session.delivery?.adoptedAt ? null : 'review'
+    return session.delivery?.adoptedAt || isReviewSessionDismissed(session, dismissedReviews) ? null : 'review'
   }
   if (session.status === 'failed') {
     const updatedMs = parseTimestampMs(session.updatedAt) || parseTimestampMs(session.createdAt)
@@ -243,9 +323,11 @@ export function buildActivitySections(
     readonly focused: { readonly threadId?: string; readonly sessionId?: string } | null
     readonly isViewingChat: boolean
     readonly nowMs?: number
+    readonly dismissedReviews?: Readonly<Record<string, string>>
   },
 ): ActivitySections {
   const nowMs = options.nowMs ?? Date.now()
+  const dismissedReviews = options.dismissedReviews ?? readDismissedReviews()
   const dedupedByKey = new Map<string, ActivityItem>()
 
   const sorted = [...sessions].sort((a, b) => {
@@ -255,7 +337,7 @@ export function buildActivitySections(
   })
 
   for (const session of sorted) {
-    const kind = classifySessionKind(session, nowMs)
+    const kind = classifySessionKind(session, nowMs, dismissedReviews)
     if (!kind) continue
     const dedupeKey = session.threadId ?? session.id
     if (dedupedByKey.has(dedupeKey)) continue
@@ -301,8 +383,8 @@ export function buildActivitySections(
 
 /**
  * 顶栏动态胶囊状态计算：
- * - 单一最高优先级信号（待审 > 失败 > 运行 > 排队 > 验收 > 静默）
- * - 焦点静默机制：若唯一的待审/失败会话正是当前主屏正在查看的对话，顶栏不重复大声预警
+ * - 仅将需要实时盯控的状态升格为彩色胶囊（待审 > 失败 > 运行 > 排队 > 焦点静默）
+ * - 已完成待处理改动（review）留在工作活动浮层内处理，不常驻霸占顶栏
  */
 export function computeTopbarActivitySummary(
   sections: ActivitySections,
@@ -390,19 +472,6 @@ export function computeTopbarActivitySummary(
       hasWarning: serviceState.hasWarning,
     }
   }
-  if (review.length > 0) {
-    return {
-      tone: 'review',
-      count: review.length,
-      label: '验收',
-      urgentCount,
-      activeCount,
-      reviewCount,
-      hasServices,
-      serviceCount,
-      hasWarning: serviceState.hasWarning,
-    }
-  }
 
   return {
     tone: 'idle',
@@ -410,7 +479,7 @@ export function computeTopbarActivitySummary(
     label: '',
     urgentCount: 0,
     activeCount: 0,
-    reviewCount: 0,
+    reviewCount,
     hasServices,
     serviceCount,
     hasWarning: serviceState.hasWarning,
@@ -439,6 +508,6 @@ export function sessionActivityKind(session: TaskExecutionSession): ActivityKind
   if (session.status === 'failed') return 'failed'
   if (session.status === 'running' || session.status === 'preparing') return 'running'
   if (session.status === 'queued') return 'queued'
-  if (session.status === 'awaiting_review' && !session.delivery?.adoptedAt) return 'review'
+  if (session.status === 'awaiting_review' && !session.delivery?.adoptedAt && !isReviewSessionDismissed(session)) return 'review'
   return isActiveTaskExecutionStatus(session.status) ? 'running' : 'idle'
 }

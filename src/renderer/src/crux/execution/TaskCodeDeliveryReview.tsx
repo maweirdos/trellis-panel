@@ -1,5 +1,6 @@
 import { ArrowDown, ArrowUp, ChevronRight, FileDiff, GitCommitHorizontal, History } from 'lucide-react'
-import { memo, useId, useState, type JSX } from 'react'
+import { memo, useId, useState, type JSX, type ReactNode } from 'react'
+import { splitDisplayFilePath } from '@/conversation-workbench/turnChangedFiles'
 import { UnifiedDiff } from '@/my/git/UnifiedDiff'
 import { Button, Checkbox, DisclosureGrid, SummaryDisclosure } from '@/my/ui'
 import type { CodeDeliveryMember, CodeDeliveryRecord } from '@shared/task-code-delivery'
@@ -57,13 +58,17 @@ function Change({ path, file, checked, disabled, animated, toggle }: {
   const [open, setOpen] = useState(false)
   const diffId = useId()
   const label = file?.previousPath ? `${file.previousPath} → ${path}` : path
+  const { fileName, compactDirectory } = splitDisplayFilePath(path)
   return <li className="min-w-0">
     <div className="te-code-file">
       {checked !== undefined && <Checkbox checked={checked} disabled={disabled} ariaLabel={`提交 ${path}`} onChange={toggle} />}
       <button type="button" className="te-dev-trigger min-w-0 flex-1" aria-expanded={open}
-        aria-controls={open ? diffId : undefined} onClick={() => setOpen(!open)}>
+        aria-controls={open ? diffId : undefined} title={label} onClick={() => setOpen(!open)}>
         <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={open} />
-        <span className={`min-w-0 flex-1 font-mono ${open ? 'break-all' : 'truncate'}`} title={label}>{label}</span>
+        <span className="te-code-file-path">
+          <span className="te-code-file-name">{fileName}</span>
+          {compactDirectory && <span className="te-code-file-dir">{compactDirectory}</span>}
+        </span>
         {file && <span className={file.status === 'modified' && !file.stagedOnly ? 'sr-only' : 'shrink-0 text-my-secondary'}>
           {fileStatus[file.status]}{file.stagedOnly && ' · 暂存'}
         </span>}
@@ -83,9 +88,11 @@ function Change({ path, file, checked, disabled, animated, toggle }: {
   </li>
 }
 
-export const TaskCodeDeliveryReview = memo(function TaskCodeDeliveryReview({ member, disabled, select }: {
+export const TaskCodeDeliveryReview = memo(function TaskCodeDeliveryReview({ member, disabled, selectable = true, headerExtra, select }: {
   member: CodeDeliveryMember
   disabled: boolean
+  selectable?: boolean
+  headerExtra?: ReactNode
   select: (paths: string[]) => void
 }): JSX.Element {
   const { commits, files, availablePaths, selectedPaths, records } = member
@@ -96,20 +103,25 @@ export const TaskCodeDeliveryReview = memo(function TaskCodeDeliveryReview({ mem
   const all = available.size === selected.size
   const latest = records.at(-1)
   return <div className="grid min-w-0 gap-2">
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 tabular-nums">
       <span className="my-item-title inline-flex items-center gap-1.5"><FileDiff size={14} />差异 {files.length}</span>
       {member.remoteHead && <>
         <span className="inline-flex items-center gap-1"><ArrowDown size={13} />待合入 {member.incoming}</span>
         <span className="inline-flex items-center gap-1"><ArrowUp size={13} />领先 {member.outgoing}</span>
       </>}
-      {available.size > 0 && <Button size="sm" variant="ghost" className="ml-auto" disabled={disabled}
-        onClick={() => select(all ? [] : availablePaths)}>
-        <span className="sr-only">已选</span>{selected.size}/{available.size} {all ? '取消全选' : '全选'}
-      </Button>}
+      {(headerExtra || (selectable && available.size > 0)) && (
+        <div className="ml-auto flex items-center gap-1.5">
+          {selectable && available.size > 0 && <Button size="sm" variant="ghost" disabled={disabled}
+            onClick={() => select(all ? [] : availablePaths)}>
+            <span className="sr-only">已选</span>{selected.size}/{available.size} {all ? '取消全选' : '全选'}
+          </Button>}
+          {headerExtra}
+        </div>
+      )}
     </div>
     {paths.length > 0 && <ul className="te-code-files my-scrollbar" data-long={paths.length > 40} aria-label="文件差异">
       {paths.map(path => <Change key={path} path={path} file={changes.get(path)} animated={paths.length <= 40}
-        checked={available.has(path) ? selected.has(path) : undefined} disabled={disabled}
+        checked={selectable && available.has(path) ? selected.has(path) : undefined} disabled={disabled}
         toggle={checked => select(checked ? [...selectedPaths, path] : selectedPaths.filter(item => item !== path))} />)}
     </ul>}
     {commits.length > 0 && <SummaryDisclosure summary={<><GitCommitHorizontal size={14} />提交 {commits.length}</>}>

@@ -9,10 +9,11 @@ const text = z.string().min(1).max(4096).regex(/^[^\u0000-\u001f\u007f]+$/u)
 const id = z.string().min(1).max(200).regex(/^[\w.-]+$/)
 const gitName = text.max(250)
 const repoPath = text.max(250).optional()
+const inspectRepoPath = z.union([z.literal(''), text.max(250)]).optional()
 const revision = z.string().regex(/^[a-f0-9]{64}$/)
 const run = { appId: applicationIdSchema, runId: applicationRunIdSchema }
 export const projectWorkbenchActionSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('inspect'), repoPath }),
+  z.strictObject({ kind: z.literal('inspect'), repoPath: inspectRepoPath }),
   z.strictObject({ kind: z.literal('files'), directory: text.optional() }),
   z.strictObject({ kind: z.literal('file'), path: text }),
   z.strictObject({ kind: z.literal('diff'), path: text, mode: z.enum(['staged', 'unstaged', 'untracked', 'branch']), baseBranch: gitName.optional(), repoPath }),

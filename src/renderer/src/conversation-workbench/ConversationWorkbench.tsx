@@ -1,11 +1,11 @@
 import '@/acp/workspace.css'
 import './conversation-workbench.css'
-import { ArrowLeft, Check, ChevronDown, Clock, Cpu, ExternalLink, FileDiff, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
+import { Archive, ArrowLeft, ArrowUpRight, Check, ChevronDown, Clock, CodeXml, Copy, Cpu, ExternalLink, FileDiff, FolderOpen, GitCommitHorizontal, History, ListFilter, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ConversationListRow } from '@/acp/ConversationListRow'
 import { ConversationSidebar } from '@/acp/ConversationSidebar'
 import { ConversationWorkspaceHeader } from '@/acp/ConversationWorkspaceHeader'
-import { ManagedWorkflowRecovery } from '@/acp/workflow/ManagedWorkflowRecovery'
+import { canInspectManagedWorkflow, ManagedWorkflowRecovery } from '@/acp/workflow/ManagedWorkflowRecovery'
 import { api, hasIpc } from '@/api'
 import { AdoptThreadModal, AdoptedThreadBar } from '@/bot-assistant/AdoptedThreadBar'
 import type { AssistantDrawerTab } from '@/bot-assistant/AssistantCompanionDrawer'
@@ -26,7 +26,9 @@ import {
   formatAgentStandingInstructions,
 } from '@/crux/agent-chat-bridge'
 import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import type { DeliveryTabMode } from '@/crux/execution/TaskCodeDeliveryDialog'
 import { taskExecutionApi } from '@/crux/execution/api'
+import { prewarmDeliverySession } from '@/crux/execution/delivery-preview-cache'
 import { openExecutionSessionConversation, openFocusedConversationInHome } from '@/crux/execution/navigation'
 import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '@/crux/local-execution-slot'
@@ -91,7 +93,7 @@ import { ConversationBotOwnerChip, ConversationOriginChip, openWorkOrigin, resol
 import { ConversationHeaderPlanMenu, selectHeaderPlan } from './ConversationPlanProgress'
 import { ConversationProjectSurfaces } from './ConversationProjectSurfaces'
 import { ConversationQueue } from './ConversationQueue'
-import { ConversationRelations, ConversationSubagentBar } from './ConversationRelations'
+import { ConversationSubagentBar } from './ConversationRelations'
 import { ConversationFullscreenToolbar, ConversationRightPanel, useNarrowConversationPanel } from './ConversationRightPanel'
 import { ConversationRuntimeRequests } from './ConversationRuntimeRequests'
 import { ConversationSideThreadComposer, sideThreadDraftScope } from './ConversationSideThreadComposer'
@@ -101,7 +103,7 @@ import { ConversationTranscript } from './ConversationTranscript'
 import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from './SessionDeleteConfirmModal'
 import { SideThreadPane } from './SideThreadPane'
 import { ThreadFindBar } from './ThreadFindBar'
-import { ThreadNotificationMenu } from './ThreadNotificationMenu'
+import { ConversationOverflowMenu } from './ThreadNotificationMenu'
 import { ThreadTagsSnoozeModal, formatSnoozeLabel } from './ThreadTagsSnoozeModal'
 import type { InlineMessageEditState, TaskLaunchCardMeta } from './TimelineMessageRows'
 import { insertAssistantCitationIntoDraft, type CitationDraftHandle } from './assistantCitationDraft'
@@ -159,6 +161,8 @@ const ConversationChangesPanel = lazy(() => import('./ConversationChangesPanel')
 const ConversationQuickSearchModal = lazy(() => import('./ConversationQuickSearchModal').then((m) => ({ default: m.ConversationQuickSearchModal })))
 const PersonalPreferencesPanel = lazy(() => import('./PersonalPreferencesPanel').then((m) => ({ default: m.PersonalPreferencesPanel })))
 const CollaborationWorkbench = lazy(() => import('@/model-collaboration/Workbench').then(module => ({ default: module.CollaborationWorkbench })))
+const loadTaskCodeDeliveryDialog = () => import('@/crux/execution/TaskCodeDeliveryDialog')
+const TaskCodeDeliveryDialog = lazy(() => loadTaskCodeDeliveryDialog().then((m) => ({ default: m.TaskCodeDeliveryDialog })))
 const EMPTY_RECENT_PROJECTS: string[] = []
 
 function summarizeRollbackArtifactImpact(
@@ -359,6 +363,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     readonly error?: string
   }>()
   const changingThread = useRef(false)
+  const pendingOpenChangesRef = useRef<string | null>(null)
+  const [workflowRecoveryOpen, setWorkflowRecoveryOpen] = useState(false)
+  const [deliveryDialog, setDeliveryDialog] = useState<{
+    readonly mode?: DeliveryTabMode
+    readonly repoKey?: string
+  } | null>(null)
   const [target, setTarget] = useState<ThreadReadTarget | null>(() => {
     const pending = useConversationNavigation.getState().pendingOpen
     if (
@@ -368,6 +378,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       (projectRootKey(pending.cwd) ?? pending.cwd) === (projectRootKey(root) ?? root)
     ) {
       useConversationNavigation.getState().consumePendingOpen()
+      if (pending.openChanges) pendingOpenChangesRef.current = pending.threadId
       rememberThread(rootKey, pending.threadId)
       return { threadId: pending.threadId }
     }
@@ -871,10 +882,28 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     if (!aggregatedMode || !pendingOpen || Date.now() - pendingOpen.issuedAt >= 15_000) return
     if (pendingOpen.source !== source || (projectRootKey(pendingOpen.cwd) ?? pendingOpen.cwd) !== (projectRootKey(root) ?? root)) return
     useConversationNavigation.getState().consumePendingOpen()
+    if (pendingOpen.openChanges) pendingOpenChangesRef.current = pendingOpen.threadId
     if (targetRef.current?.threadId !== pendingOpen.threadId) {
       select({ threadId: pendingOpen.threadId })
+    } else if (pendingOpen.openChanges && panelKey) {
+      pendingOpenChangesRef.current = null
+      setAssistantDrawerOpen(false)
+      panel.open(conversationChangesSurface())
     }
-  }, [aggregatedMode, pendingOpen, root, source])
+  }, [aggregatedMode, panel, panelKey, pendingOpen, root, source])
+
+  useEffect(() => {
+    const pendingThreadId = pendingOpenChangesRef.current
+    if (!pendingThreadId || !panelKey || projection?.thread.id !== pendingThreadId) return
+    pendingOpenChangesRef.current = null
+    setAssistantDrawerOpen(false)
+    panel.open(conversationChangesSurface())
+  }, [panel, panelKey, projection?.thread.id])
+
+  useEffect(() => {
+    setWorkflowRecoveryOpen(false)
+    setDeliveryDialog(null)
+  }, [rootKey, target?.threadId])
 
   useEffect(() => {
     if (!lockedThread?.threadId) return
@@ -2100,6 +2129,86 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     () => (selectedThread ? executionSessions.find((item) => item.threadId === selectedThread.id) ?? null : null),
     [executionSessions, selectedThread],
   )
+  const activeThreadRecord = useMemo(() => {
+    const id = projection?.thread.id
+    if (!id) return null
+    if (aggregatedMode) {
+      const hit = sidebarAggregatedItems.find((item) => item.thread.id === id)
+      return hit ? { thread: hit.thread, cwd: hit.cwd } : null
+    }
+    const hit = threads?.find((item) => item.id === id)
+    return hit ? { thread: hit, cwd: root } : null
+  }, [aggregatedMode, projection?.thread.id, root, sidebarAggregatedItems, threads])
+  const retainedDeliverySession = useRetainedValue(deliveryDialog ? linkedSession : null)
+  const threadOrigin = useMemo(
+    () => resolveThreadOriginMeta(selectedThread, linkedSession),
+    [linkedSession, selectedThread],
+  )
+  const canDeliverLinkedSession = Boolean(
+    !compact && !taskScope && linkedSession
+    && linkedSession.intent === 'implement'
+    && linkedSession.workspace.isolation !== 'readonly',
+  )
+  const triggerDeliveryPrewarm = useCallback((minAgeMs: number) => {
+    if (!canDeliverLinkedSession || !linkedSession) return
+    void loadTaskCodeDeliveryDialog()
+    prewarmDeliverySession(linkedSession, { minAgeMs })
+  }, [canDeliverLinkedSession, linkedSession])
+
+  useEffect(() => {
+    if (
+      !canDeliverLinkedSession
+      || !linkedSession
+      || activeRun
+      || isActiveTaskExecutionStatus(linkedSession.status)
+      || linkedSession.stopIntent
+      || deliveryDialog
+    ) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      triggerDeliveryPrewarm(15_000)
+    }, 350)
+    return () => window.clearTimeout(timer)
+  }, [
+    activeRun,
+    canDeliverLinkedSession,
+    deliveryDialog,
+    linkedSession?.delivery?.adoptedAt,
+    linkedSession?.id,
+    linkedSession?.status,
+    linkedSession?.stopIntent,
+    linkedSession?.turnDelivery?.commandId,
+    triggerDeliveryPrewarm,
+  ])
+  const openSessionDirectory = useCallback(async (action: { kind: 'open.directory' } | { kind: 'open.ide'; ideId: 'vscode' }): Promise<void> => {
+    if (!hostThreadId || !canInteract()) return
+    try {
+      const result = await api.conversationProjectWorkbench({ cwd: root, threadId: hostThreadId, action })
+      if (!result.ok && canInteract()) {
+        useApp.getState().pushToast({
+          kind: 'warn',
+          title: action.kind === 'open.ide' ? '未能打开 VS Code' : '未能打开目录',
+          body: result.error,
+        })
+      }
+    } catch (error) {
+      if (canInteract()) {
+        useApp.getState().pushToast({
+          kind: 'warn',
+          title: action.kind === 'open.ide' ? '未能打开 VS Code' : '未能打开目录',
+          body: conversationError(error),
+        })
+      }
+    }
+  }, [canInteract, hostThreadId, root])
+  const copySessionDirectory = useCallback((): void => {
+    const dir = projection?.thread.worktreePath ?? root
+    if (!dir) return
+    void navigator.clipboard?.writeText(dir).then(() => {
+      if (canInteract()) useApp.getState().pushToast({ kind: 'info', title: '已复制目录路径', body: dir })
+    }).catch(() => undefined)
+  }, [canInteract, projection?.thread.worktreePath, root])
   const openBotFromHeader = useCallback((): void => {
     useAgentChatBridge.getState().startAgentChat(null)
     useCrux.getState().setModule('chat')
@@ -2243,11 +2352,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
   }, [assistant, composer, panel.active, workspaceContext.key])
 
-  const relatedWork = <ConversationRelations
-    relations={projection?.relations}
-    onOpenRelatedThread={openRelatedThread}
-    onStopSubagent={writable ? handleStopSubagent : undefined}
-    stoppingChildThreadId={stoppingSubagentId} />
   const agentPickerControl = !lockedThread && supportsAgent && !target && !draftRole ? (
     <Dropdown width={300} className="min-w-0 max-w-52" trigger={({ open, toggle }) => (
       <button type="button" className="my-control my-control-ghost inline-flex max-w-full min-w-0 items-center gap-1.5 text-my-xs text-my-primary"
@@ -2291,66 +2395,56 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   ) : null
 
   const directoryChoices = projectChoices(appRoot, recentProjects)
-  const workdirControl = (source === 'work' || source === 'code') && !taskScope && !compact ? (
-    target ? (
-      <Tooltip side="bottom" wrap label={`新建对话可切换工作目录 · ${projection?.thread.worktreePath ?? root}`}>
-        <span tabIndex={0} className="conversation-fixed-directory" role="img"
-          aria-label={`工作目录已固定，新建对话可切换 · ${projection?.thread.worktreePath ?? root}`}
-          {...guideAnchorProps(GUIDE_ANCHORS.chatWorkdir)}>
-          <Lock size={13} aria-hidden="true" />
-        </span>
-      </Tooltip>
-    ) : (
-      <Dropdown width={300} className="min-w-0 max-w-48" trigger={({ open, toggle }) => (
-        <button type="button" className="my-control my-control-ghost inline-flex max-w-full min-w-0 items-center gap-1.5 text-my-xs text-my-secondary hover:text-my-primary"
-          aria-label="选择工作目录" aria-expanded={open} onClick={toggle}
-          {...guideAnchorProps(GUIDE_ANCHORS.chatWorkdir)}>
-          <FolderOpen size={13} className="shrink-0" aria-hidden="true" />
-          <span className="min-w-0 truncate">{code ? projectNameFromPath(root) : '默认托管目录'}</span>
-          <ChevronDown size={12} className="shrink-0" aria-hidden="true" />
-        </button>
-      )}>
-        {(close) => (
-          <div className="flex flex-col gap-0.5 p-1">
-            <DropdownHeader>新建对话工作目录</DropdownHeader>
-            <button type="button" onClick={() => {
+  const workdirControl = (source === 'work' || source === 'code') && !taskScope && !compact && !target ? (
+    <Dropdown width={300} className="min-w-0 max-w-48" trigger={({ open, toggle }) => (
+      <button type="button" className="my-control my-control-ghost inline-flex max-w-full min-w-0 items-center gap-1.5 text-my-xs text-my-secondary hover:text-my-primary"
+        aria-label="选择工作目录" aria-expanded={open} onClick={toggle}
+        {...guideAnchorProps(GUIDE_ANCHORS.chatWorkdir)}>
+        <FolderOpen size={13} className="shrink-0" aria-hidden="true" />
+        <span className="min-w-0 truncate">{code ? projectNameFromPath(root) : '默认托管目录'}</span>
+        <ChevronDown size={12} className="shrink-0" aria-hidden="true" />
+      </button>
+    )}>
+      {(close) => (
+        <div className="flex flex-col gap-0.5 p-1">
+          <DropdownHeader>新建对话工作目录</DropdownHeader>
+          <button type="button" onClick={() => {
+            close()
+            if (code) openNewChatInDirectory('default')
+          }}
+            className="flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary">
+            <FolderOpen size={14} className="shrink-0" />
+            <span className="min-w-0 flex-1 truncate">默认托管目录（无仓库门槛）</span>
+            {!code && <Check size={14} className="shrink-0 text-my-icon-accent" />}
+          </button>
+          {directoryChoices.map((path) => {
+            const selected = code && projectRootKey(path) === projectRootKey(root)
+            return (
+              <button key={projectRootKey(path)} type="button" disabled={!canOpenLocalProject}
+                onClick={() => {
+                  close()
+                  if (!selected) void openLocalDirectoryForNewChat(path)
+                }}
+                className="flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary disabled:text-my-disabled">
+                <FolderOpen size={14} className="shrink-0" />
+                <span className="min-w-0 flex-1 truncate" title={path}>{projectNameFromPath(path)}</span>
+                {selected && <Check size={14} className="shrink-0 text-my-icon-accent" />}
+              </button>
+            )
+          })}
+          <div className="my-menu-divider" role="separator" />
+          <button type="button" disabled={!canOpenLocalProject}
+            onClick={() => {
               close()
-              if (code) openNewChatInDirectory('default')
+              void openLocalDirectoryForNewChat()
             }}
-              className="flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary">
-              <FolderOpen size={14} className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate">默认托管目录（无仓库门槛）</span>
-              {!code && <Check size={14} className="shrink-0 text-my-icon-accent" />}
-            </button>
-            {directoryChoices.map((path) => {
-              const selected = code && projectRootKey(path) === projectRootKey(root)
-              return (
-                <button key={projectRootKey(path)} type="button" disabled={!canOpenLocalProject}
-                  onClick={() => {
-                    close()
-                    if (!selected) void openLocalDirectoryForNewChat(path)
-                  }}
-                  className="flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary disabled:text-my-disabled">
-                  <FolderOpen size={14} className="shrink-0" />
-                  <span className="min-w-0 flex-1 truncate" title={path}>{projectNameFromPath(path)}</span>
-                  {selected && <Check size={14} className="shrink-0 text-my-icon-accent" />}
-                </button>
-              )
-            })}
-            <div className="my-menu-divider" role="separator" />
-            <button type="button" disabled={!canOpenLocalProject}
-              onClick={() => {
-                close()
-                void openLocalDirectoryForNewChat()
-              }}
-              className="flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary disabled:text-my-disabled">
-              <FolderOpen size={14} className="shrink-0" />
-              <span>选择本机目录…</span>
-            </button>
-          </div>
-        )}
-      </Dropdown>
-    )
+            className="flex min-h-8 w-full items-center gap-2 rounded-my-base px-2.5 py-1.5 text-left text-my-sm text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary disabled:text-my-disabled">
+            <FolderOpen size={14} className="shrink-0" />
+            <span>选择本机目录…</span>
+          </button>
+        </div>
+      )}
+    </Dropdown>
   ) : null
   const currentCleanup = sideCleanup?.owner === panelKey ? sideCleanup : pendingSideCleanup(sideCleanupKey)
   const chatLinks = useMemo(() => (
@@ -2977,41 +3071,50 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
   }, [linkedSession, selectedThread])
 
-  function toggleSurface(surface: ConversationRightPanelSurface, trigger: HTMLElement | null = null): void {
-    if (!canInteract() || !panelKey || targetRef.current?.threadId !== hostThreadId) return
-    panelReturnFocus.current = trigger
-    if (panel.active?.id === surface.id) {
-      hidePanel()
-    } else {
-      setAssistantDrawerOpen(false)
-      panel.open(surface)
-    }
-  }
-
-  const threadActions = projection && <>
-    {panelKey && !taskScope && !compact && (projectAvailable || projection.checkpoints.length > 0) && (
-      <Tooltip label="查看变更" side="bottom">
-        <button type="button" className="my-icon-control" aria-label="查看变更" aria-pressed={panel.active?.kind === 'changes'}
-          onClick={event => toggleSurface(conversationChangesSurface(), event.currentTarget)}>
-          <FileDiff size={15} aria-hidden="true" />
-        </button>
-      </Tooltip>
-    )}
-    <Tooltip label="在当前对话中查找 · Ctrl F" side="bottom">
-      <button type="button" className="my-icon-control" aria-label="在当前对话中查找" aria-pressed={threadFindOpen}
-        onClick={() => setThreadFindOpen(value => !value)}><Search size={15} aria-hidden="true" /></button>
+  const canOpenChanges = Boolean(
+    panelKey && projection && !taskScope && !compact && (projectAvailable || projection.checkpoints.length > 0),
+  )
+  const canToggleRightPanel = Boolean(
+    panelKey && projection && (canOpenChanges || panel.state.surfaces.length > 0),
+  )
+  const panelButton = canToggleRightPanel && (
+    <Tooltip
+      label={canOpenChanges
+        ? (panel.active?.kind === 'changes' ? '收起变更' : '查看变更')
+        : (panel.active ? '收起侧栏' : '展开侧栏')}
+      side="bottom"
+    >
+      <button
+        type="button"
+        ref={panelTrigger}
+        className="my-icon-control"
+        aria-label={canOpenChanges ? '查看变更' : '侧栏视图'}
+        aria-expanded={Boolean(panel.active)}
+        aria-pressed={canOpenChanges ? panel.active?.kind === 'changes' : Boolean(panel.active)}
+        {...guideAnchorProps(GUIDE_ANCHORS.chatRightPanel)}
+        onClick={() => {
+          if (!canInteract()) return
+          if (canOpenChanges) {
+            if (panel.active?.kind === 'changes') hidePanel()
+            else {
+              setAssistantDrawerOpen(false)
+              panelReturnFocus.current = panelTrigger.current
+              panel.open(conversationChangesSurface())
+            }
+            return
+          }
+          if (panel.active) hidePanel()
+          else {
+            setAssistantDrawerOpen(false)
+            panelReturnFocus.current = panelTrigger.current
+            panel.show()
+          }
+        }}
+      >
+        {canOpenChanges ? <FileDiff size={15} aria-hidden="true" /> : <PanelRight size={16} aria-hidden="true" />}
+      </button>
     </Tooltip>
-  </>
-  const panelButton = panelKey && projection &&
-    (projectAvailable || projection.relations.children.length > 0 || projection.checkpoints.length > 0 || panel.state.surfaces.length > 0) &&
-    <button type="button" ref={panelTrigger} className="my-icon-control"
-      title="会话工作台" aria-label="会话工作台" aria-expanded={Boolean(panel.active)}
-      {...guideAnchorProps(GUIDE_ANCHORS.chatRightPanel)}
-      onClick={() => {
-        if (!canInteract()) return
-        if (panel.active) hidePanel()
-        else { setAssistantDrawerOpen(false); panelReturnFocus.current = panelTrigger.current; panel.show() }
-      }}><PanelRight size={16} aria-hidden="true" /></button>
+  )
 
   return <ChatProjectFileLinks.Provider value={chatLinks}><div className="acp-workspace conversation-workbench" style={sidebarWidth}>
     {workTask.dialog}
@@ -3232,6 +3335,25 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         </form>
       })()}
     </Modal>
+    {interactive && code && !compact && (
+      <ManagedWorkflowRecovery
+        key={rootKey}
+        root={root}
+        open={workflowRecoveryOpen}
+        onClose={() => setWorkflowRecoveryOpen(false)}
+      />
+    )}
+    {retainedDeliverySession && (
+      <Suspense fallback={null}>
+        <TaskCodeDeliveryDialog
+          open={Boolean(deliveryDialog && linkedSession)}
+          session={retainedDeliverySession}
+          initialRepoKey={deliveryDialog?.repoKey}
+          initialMode={deliveryDialog?.mode}
+          close={() => setDeliveryDialog(null)}
+        />
+      </Suspense>
+    )}
     <SessionDeleteConfirmModal
       target={deleteConfirmTarget?.scope === readScopeKey ? deleteConfirmTarget : null}
       busy={deleteConfirmBusy}
@@ -3436,7 +3558,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       {showFullscreenChrome && projection && (
         <ConversationFullscreenToolbar
           panel={panel}
-          projectAvailable={projectAvailable}
           conversationTitle={fullscreenConversationTitle}
           conversationRunning={Boolean(activeRun)}
           pendingApprovalCount={pendingRuntimeRequestCount}
@@ -3446,12 +3567,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             panel.activate(surfaceId)
             setFullscreenTab('panel')
           }}
-          onOpenSurfaceKind={(kind) => {
-            panel.open(kind === 'changes' ? { id: 'changes', kind: 'changes' } : { id: kind, kind })
-            setFullscreenTab('panel')
-          }}
           onCloseTab={closePanelTab}
-          onOpenSideChat={openSideChatFromPanel}
           onExitFullscreen={() => {
             setPanelExpanded(false)
             setFullscreenTab('panel')
@@ -3483,7 +3599,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               : agentBadge
           })()}
           {lockedThread?.headerInlineMeta}
-          {!lockedThread && <span className="shrink-0 text-my-xs text-my-tertiary">仅本机所有者可见</span>}
           {selectedThreadTitle && !lockedThread?.hideDuplicateTitle && (
             <>
               <span className="shrink-0 text-my-tertiary" aria-hidden="true">/</span>
@@ -3541,8 +3656,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             {panelButton}
             {(Boolean(lockedThread.overflowActions)
               || Boolean(activeAgentContext && embeddedCrux.onOpenSettings)
-              || Boolean(panelKey && code && !taskScope && !compact && projectAvailable)
-              || Boolean(panelKey && projection && projection.checkpoints.length > 0)
               || Boolean(isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute)) && (
               <Dropdown
                 align="right"
@@ -3564,17 +3677,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               >
                 {(close) => (
                   <>
-                    {panelKey && !taskScope && !compact && (projectAvailable || Boolean(projection && projection.checkpoints.length > 0)) && (
-                      <DropdownItem
-                        icon={<FileDiff size={14} aria-hidden="true" />}
-                        onClick={() => {
-                          close()
-                          toggleSurface(conversationChangesSurface(), panelTrigger.current)
-                        }}
-                      >
-                        查看变更
-                      </DropdownItem>
-                    )}
                     {isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute && (
                       <DropdownItem
                         icon={<Sparkles size={14} aria-hidden="true" />}
@@ -3686,7 +3788,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               </button>
             </Tooltip>
           )}
-          {threadActions}
           {isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute && (
             <Tooltip label="交给 CruxBot 托管">
               <button
@@ -3745,7 +3846,167 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       </>}
         identity={<div className="conversation-thread-identity">
           {agentPickerControl ?? (
-            selectedThreadAgent ? (
+            projection && !compact ? (
+              <Dropdown
+                align="left"
+                width={236}
+                className="min-w-0"
+                trigger={({ open, toggle }) => (
+                  <button
+                    type="button"
+                    className="conversation-title-trigger"
+                    aria-expanded={open}
+                    aria-haspopup="menu"
+                    title={selectedThreadTitle ?? taskScope?.title}
+                    onClick={toggle}
+                    {...guideAnchorProps(GUIDE_ANCHORS.chatWorkdir)}
+                  >
+                    {selectedThreadAgent && (
+                      <span className="shrink-0" aria-label={selectedThreadAgent.name}>
+                        <AgentAvatar avatarId={selectedThreadAgent.avatarId} size={18} />
+                      </span>
+                    )}
+                    <strong className="min-w-0 truncate">{selectedThreadTitle ?? taskScope?.title ?? '会话'}</strong>
+                    <ChevronDown size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                  </button>
+                )}
+              >
+                {(close) => {
+                  const pinned = Boolean(activeThreadRecord?.thread.pinnedAt)
+                  const archived = Boolean(projection.thread.archivedAt)
+                  const recordCwd = activeThreadRecord?.cwd ?? root
+                  const canOpenOrigin = Boolean(threadOrigin && threadOrigin.kind !== 'direct')
+                  const canOpenDir = Boolean(interactive && code && projectAvailable && hostThreadId)
+                  const hasLocationSection = canOpenOrigin || canOpenDir || Boolean(projection.thread.worktreePath || root)
+                  return (
+                    <>
+                      {writable && (
+                        <>
+                          {activeThreadRecord && (
+                            <DropdownItem
+                              icon={<Pencil size={14} aria-hidden="true" />}
+                              onClick={() => {
+                                close()
+                                setManagement({
+                                  thread: activeThreadRecord.thread,
+                                  cwd: activeThreadRecord.cwd,
+                                  title: selectedThreadTitle ?? activeThreadRecord.thread.title,
+                                })
+                              }}
+                            >
+                              重命名
+                            </DropdownItem>
+                          )}
+                          {activeThreadRecord && (
+                            <DropdownItem
+                              icon={<Pin size={14} aria-hidden="true" />}
+                              onClick={() => {
+                                close()
+                                void changeThread({ type: 'thread.pin', threadId: projection.thread.id, pinned: !pinned }, recordCwd)
+                              }}
+                            >
+                              {pinned ? '取消置顶' : '置顶'}
+                            </DropdownItem>
+                          )}
+                          <DropdownItem
+                            icon={<Sparkles size={14} aria-hidden="true" />}
+                            onClick={() => {
+                              close()
+                              void changeThread({ type: 'thread.title.regenerate', threadId: projection.thread.id }, recordCwd)
+                            }}
+                          >
+                            重新生成标题
+                          </DropdownItem>
+                          {!archived && (
+                            <DropdownItem
+                              icon={<Tag size={14} aria-hidden="true" />}
+                              onClick={() => {
+                                close()
+                                setTagsSnoozeOpen(true)
+                              }}
+                            >
+                              标签与置后提醒
+                            </DropdownItem>
+                          )}
+                          <DropdownItem
+                            icon={<Archive size={14} aria-hidden="true" />}
+                            onClick={() => {
+                              close()
+                              void changeThread({ type: 'thread.archive', threadId: projection.thread.id, archived: !archived }, recordCwd)
+                            }}
+                          >
+                            {archived ? '取消归档' : '归档'}
+                          </DropdownItem>
+                          {activeThreadRecord && (
+                            <DropdownItem
+                              danger
+                              icon={<Trash2 size={14} aria-hidden="true" />}
+                              onClick={() => {
+                                close()
+                                void requestDeleteThread(
+                                  activeThreadRecord.thread,
+                                  activeThreadRecord.cwd,
+                                  selectedThreadTitle ?? activeThreadRecord.thread.title,
+                                )
+                              }}
+                            >
+                              删除
+                            </DropdownItem>
+                          )}
+                        </>
+                      )}
+                      {writable && hasLocationSection && <DropdownDivider />}
+                      {canOpenOrigin && threadOrigin && (
+                        <DropdownItem
+                          icon={<ArrowUpRight size={14} aria-hidden="true" />}
+                          onClick={() => {
+                            close()
+                            openWorkOrigin(threadOrigin, linkedSession)
+                          }}
+                        >
+                          {threadOrigin.kind === 'external-work'
+                            ? `打开 ${threadOrigin.providerId === 'jira' ? 'Jira' : threadOrigin.providerId.toUpperCase()} 工单 ${threadOrigin.id}`
+                            : `打开任务 ${threadOrigin.id}`}
+                        </DropdownItem>
+                      )}
+                      {canOpenDir && (
+                        <>
+                          <DropdownItem
+                            icon={<FolderOpen size={14} aria-hidden="true" />}
+                            onClick={() => {
+                              close()
+                              void openSessionDirectory({ kind: 'open.directory' })
+                            }}
+                          >
+                            在文件夹中打开
+                          </DropdownItem>
+                          <DropdownItem
+                            icon={<CodeXml size={14} aria-hidden="true" />}
+                            onClick={() => {
+                              close()
+                              void openSessionDirectory({ kind: 'open.ide', ideId: 'vscode' })
+                            }}
+                          >
+                            在 VS Code 中打开
+                          </DropdownItem>
+                        </>
+                      )}
+                      {(projection.thread.worktreePath || root) && (
+                        <DropdownItem
+                          icon={<Copy size={14} aria-hidden="true" />}
+                          onClick={() => {
+                            close()
+                            copySessionDirectory()
+                          }}
+                        >
+                          复制目录路径
+                        </DropdownItem>
+                      )}
+                    </>
+                  )
+                }}
+              </Dropdown>
+            ) : selectedThreadAgent ? (
               <>
                 <Tooltip label={selectedThreadAgent.name}>
                   <span className="shrink-0" aria-label={selectedThreadAgent.name}><AgentAvatar avatarId={selectedThreadAgent.avatarId} size={18} /></span>
@@ -3757,15 +4018,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             )
           )}
           {selectedThread && (
-            <>
-              <ConversationOriginChip thread={selectedThread} session={linkedSession} />
-              <ConversationBotOwnerChip
-                thread={selectedThread}
-                route={currentAdoptedRoute}
-                session={linkedSession}
-                onOpenBot={isPersonalBriefHost ? () => toggleAssistantDrawer('activity') : openBotFromHeader}
-              />
-            </>
+            <ConversationBotOwnerChip
+              thread={selectedThread}
+              route={currentAdoptedRoute}
+              session={linkedSession}
+              onOpenBot={isPersonalBriefHost ? () => toggleAssistantDrawer('activity') : openBotFromHeader}
+            />
           )}
           {projection && (
             (() => {
@@ -3788,7 +4046,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               ) : null
             })()
           )}
-          {aggregatedMode && <span className="shrink-0 text-my-xs text-my-tertiary">仅本机所有者可见</span>}
           {workdirControl}
         </div>}
         actions={<>
@@ -3799,18 +4056,32 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               onQuote={writable && projection && !archivedThread && !read?.error && !inlineMessageEdit ? quotePlanStep : undefined}
             />
           )}
+          {canDeliverLinkedSession && linkedSession && (
+            <Button
+              size="sm"
+              variant={linkedSession.status === 'awaiting_review' && !linkedSession.delivery?.adoptedAt ? 'soft' : 'ghost'}
+              onMouseEnter={() => triggerDeliveryPrewarm(3_000)}
+              onFocus={() => triggerDeliveryPrewarm(3_000)}
+              onClick={() => setDeliveryDialog({})}
+            >
+              <GitCommitHorizontal size={14} aria-hidden="true" />
+              <span>交付</span>
+            </Button>
+          )}
           {interactive && code && !compact && !taskScope && (!target || projection?.thread.id === hostThreadId) &&
             <ConversationEngineeringActions root={root} worktreePath={projection?.thread.worktreePath}
               terminalThreadId={projectAvailable && writable && !archivedThread && !read?.error ? hostThreadId : undefined} />}
-          {interactive && code && !compact && <ManagedWorkflowRecovery key={rootKey} root={root} />}
           {compact && projection && writable && !archivedThread && <button type="button" className="my-icon-control"
             title="标签与置后提醒" aria-label="标签与置后提醒"
             onClick={() => setTagsSnoozeOpen(true)}><Tag size={15} aria-hidden="true" /></button>}
-          {threadActions}
-          {!compact && <ThreadNotificationMenu
-            onTags={projection && writable && !archivedThread ? () => setTagsSnoozeOpen(true) : undefined}
+          {!compact && <ConversationOverflowMenu
+            onFind={projection ? () => setThreadFindOpen(value => !value) : undefined}
+            onTags={Boolean(agentPickerControl) && projection && writable && !archivedThread
+              ? () => setTagsSnoozeOpen(true) : undefined}
             onAdopt={isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute
-              ? () => setAdoptModalOpen(true) : undefined} />}
+              ? () => setAdoptModalOpen(true) : undefined}
+            onInspectWorkflow={interactive && code && canInspectManagedWorkflow()
+              ? () => setWorkflowRecoveryOpen(true) : undefined} />}
           {isPersonalBriefHost && (
             <>
               {assistantActiveCount > 0 && (
@@ -4079,13 +4350,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         key={panelKey}
         panel={panel}
         narrow={narrowPanel}
-        projectAvailable={projectAvailable}
         expanded={showFullscreenChrome}
         hideToolbar={showFullscreenChrome}
         onToggleExpand={togglePanelFullscreen}
         onHide={hidePanel}
         onCloseTab={closePanelTab}
-        onOpenSideChat={openSideChatFromPanel}
         surfaceActions={renderPanelSurfaceActions}
         threadTitle={threadId => projection.relations.children.find(item => item.childThreadId === threadId)?.title}
       >
@@ -4101,9 +4370,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             surface={surface}
             selected={selected}
             projectAvailable={projectAvailable}
-            writable={writable && !archivedThread}
-            activeRun={Boolean(activeRun)}
             canRollback={supportsPersonalModes && !activeRun && writable && !read?.error}
+            linkedSession={linkedSession}
+            canDeliverSession={canDeliverLinkedSession}
             onUpdateSurface={panel.open}
             onOpenFile={projectAvailable ? path => openProjectFile({ path }) : undefined}
             onOpenArtifact={(artifactId, title) => {
@@ -4114,6 +4383,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                 item => item.runId === runId && item.phase === boundary && item.status === 'captured',
               )
               setRollbackDialog({ threadId: projection.thread.id, targetRunId: runId, boundary, restoreFiles: hasCaptured, pending: false })
+            }}
+            onOpenDeliveryDialog={(mode, repoKey) => {
+              setDeliveryDialog({ mode, repoKey })
             }}
           /></Suspense>
         ) : surface.kind === 'artifact' ? <Suspense fallback={null}><OpenArtifactFrame
@@ -4159,10 +4431,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             task={task} threadId={threadId}
             citationDraftRef={sideCitationDraftRef} onOpenCitation={openAssistantCitation}
             controller={childController} catalog={catalog} writable={writable} />} />
-          : projectAvailable ? <ConversationProjectSurfaces selected={selected}
-            target={{ cwd: root, threadId: hostThreadId, ...(task && { task }) }} surface={surface} open={panel.open}
-            activeRun={Boolean(activeRun)} writable={writable && !archivedThread}>{relatedWork}</ConversationProjectSurfaces>
-            : relatedWork}
+          : surface.kind === 'file' && projectAvailable ? <ConversationProjectSurfaces selected={selected}
+            target={{ cwd: root, threadId: hostThreadId, ...(task && { task }) }} surface={surface} />
+            : null}
       </ConversationRightPanel>}
     {isPersonalBriefHost && assistantDrawerOpen && (
       <Suspense fallback={null}><AssistantCompanionDrawer

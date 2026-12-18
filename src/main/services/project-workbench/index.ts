@@ -135,6 +135,8 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
       const failure = projectWorkbenchFailure(error)
       return { available: false, reason: failure.error, code: failure.code }
     })
+  const hasUncommittedChanges = (git: ProjectWorkbenchGit): boolean =>
+    git.available && (git.snapshot.staged.length > 0 || git.snapshot.unstaged.length > 0 || git.snapshot.untracked.length > 0)
   const action = input.action
   const kind = action.kind
   let result: ProjectWorkbenchResult
@@ -145,10 +147,12 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
       const requestedRepo = action.repoPath
       let targetCwd = cwd
       let activeRepo: string | null = null
-      if (requestedRepo) {
-        const resolved = resolveGitCwd(requestedRepo)
-        targetCwd = resolved.gitCwd
-        activeRepo = resolved.activeRepo
+      if (requestedRepo !== undefined) {
+        if (requestedRepo.length > 0) {
+          const resolved = resolveGitCwd(requestedRepo)
+          targetCwd = resolved.gitCwd
+          activeRepo = resolved.activeRepo
+        }
       } else if (!rootHasGit && nestedRepos.length > 0) {
         const resolved = resolveGitCwd(nestedRepos[0])
         targetCwd = resolved.gitCwd
@@ -157,7 +161,21 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
       const gitRepos = nestedRepos.length > 0
         ? (rootHasGit ? ['', ...nestedRepos] : nestedRepos)
         : undefined
-      const [observed, scripts] = await Promise.all([inspectGitAt(targetCwd), appRuntime.list(cwd)])
+      let [observed, scripts] = await Promise.all([inspectGitAt(targetCwd), appRuntime.list(cwd)])
+      if (requestedRepo === undefined && nestedRepos.length > 0 && !hasUncommittedChanges(observed)) {
+        const candidates = rootHasGit ? nestedRepos : nestedRepos.slice(1)
+        for (const repo of candidates) {
+          current()
+          const resolved = resolveGitCwd(repo)
+          const candidateGit = await inspectGitAt(resolved.gitCwd)
+          current()
+          if (hasUncommittedChanges(candidateGit)) {
+            observed = candidateGit
+            activeRepo = resolved.activeRepo
+            break
+          }
+        }
+      }
       const editor = workbenchEditor()
       const terminal = workbenchTerminal()
       const writable = writeCurrent() && !initial.thread.archivedAt

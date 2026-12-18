@@ -2,7 +2,7 @@ import { pathKey } from '@main/services/private-conversations/files'
 import type { RuntimeBody } from '@shared/daemon-runtime'
 import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
 import { formatUserFacingExecutionError, type TaskExecutionSession } from '@shared/task-execution-session'
-import { buildRideAlongDelta } from './context-envelope'
+import { buildRideAlongDelta, computeTaskBriefDigest } from './context-envelope'
 import { assertPanelDirectories, assertPanelPurpose, capturePanelSource, panelExecutionDirectory } from './panel-admission'
 
 export type TaskConversationApplyBody = RuntimeBody<'runtime.conversationApply'>
@@ -190,7 +190,17 @@ export async function prepareTaskExecutionCommand(
     )) {
       return failNotAdmitted(IpcErrorCode.Conflict, '验收条件或已确认笔记已变化，请查看任务里的最新要求。')
     }
-    const previousDigest = session.sourceDigest === source.digest ? session.brief.contextDigest : undefined
+    const previousEmpty = !session.brief.acceptanceCriteria.some((item) => item.trim().length > 0)
+      && !session.brief.confirmedNotes.some((item) => item.trim().length > 0)
+    const latestEmpty = !latestBrief.acceptanceCriteria.some((item) => item.trim().length > 0)
+      && !latestBrief.confirmedNotes.some((item) => item.trim().length > 0)
+    const previousDigest = previousEmpty && latestEmpty
+      ? undefined
+      : session.sourceDigest === source.digest
+        ? session.brief.contextDigest
+        : previousEmpty
+          ? undefined
+          : computeTaskBriefDigest(session.brief.acceptanceCriteria, session.brief.confirmedNotes)
     const delta = buildRideAlongDelta(previousDigest, latestBrief, command.text)
     const nextHidden = mergeHiddenContext(command.hiddenContext, delta.hiddenContext)
     const enrichedCommand = nextHidden !== command.hiddenContext

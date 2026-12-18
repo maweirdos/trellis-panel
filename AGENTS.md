@@ -66,6 +66,7 @@ Managed by Trellis. Edits outside this block are preserved; edits inside may be 
   - **长内容展开**：长正文/日志/预览解裁切**必须**使用 `<ContentClamp>`，**严禁**硬切 `max-height: none` 导致下方内容跳动。
   - **加载与页面交接**：懒加载、路由与异步就绪交接**必须**经 `<LazyStage>` + `<PageLoading>` 平滑过渡（快于 `140ms` 不显转圈/流光条），**严禁**加载完毕硬切闪现或露出空白/临时界面。
   - **AI 工作台与高频微交互**：AI 思考扫光与阶段切换、工具轨迹、数字滚动、非虚拟列表重排、复制图标切换、同步骨架屏、上下文树图、高危长按确认、菜单光枕跟随、连接心跳与空状态，**必须**优先复用 `MOTION.md` §5 已有共享原语（`ShimmerText`、`NumberTicker`、`useSmoothValue`、`useFlipList`、`useGlideHighlight`、`CopyMorphIcon`、`SkeletonGroup`、`ContextMapBar`、`HoldToConfirmButton`、`KnockIndicator`、`EmptyState`）。
+  - **以视觉与动效直接表意（替代解释文字）**：当界面去掉解释文字后用户仍可能困惑意图、分不清选项差异或难以预判后果时，**必须**优先通过视觉形态与因果动效直接表意（结果预演、形态连续、物理阻尼、状态节律），不再靠文字段落补救；图形须 100% 源自产品既有令牌与几何语法（拒绝卡通插画与死板循环蚂蚁线），围绕真实对象标识紧凑嵌入，不挤压主内容区；交互预演遵循「切换/初见演 1 遍后静驻终态，悬停/聚焦控制项或图示时温和呼吸循环」节奏，不得在打开时触发额外重型子进程。
 - **零抖动与渲染安全硬约束**：
   - **零抖动按压**：普通按钮、图标按钮、导航项与可点击卡片在 `:hover` / `:active` **严禁**施加 `translateY` 位移或 `scale` 缩放，仅允许 `45ms` 底色沉降与 `--my-shadow-pressed` 阴影收平；激活/选中/展开态**严禁**改 `font-weight`、`padding`、`border-width` 或宽度引起位移抖动。
   - **ClearType 与 Sticky 安全**：所有进场 `@keyframes` 终态**必须**归零至 `transform: none` 且使用 `backwards` 或省略 fill-mode，**严禁** `forwards` 锁留合成层；全视口遮罩与吸顶头**严禁** `backdrop-filter`；`:hover / :focus / :active` **严禁**改写 `overflow` / `scrollbar-*`。
@@ -84,6 +85,7 @@ Managed by Trellis. Edits outside this block are preserved; edits inside may be 
 - 系统能可靠判断的直接给结果，能安全代办的直接执行并反馈；仅缺少必要业务信息或需授权/决策时就地提问。
 - 权限、数据丢失风险与不可逆影响在用户决定前明确呈现；破坏性操作远离常用入口，需授权的操作获准后执行。
 - 同一项操作保持一致名称、入口与反馈；操作立即回应并保持焦点或按组件规则恢复焦点，可逆操作提供撤销。
+- **单一控制轴（严禁功能重叠）**：多模式操作坚持「1 个模式选择 = 1 套真实预演状态 = 1 组匹配表单与主动作」；切换模式时同步隐去无关输入项，严禁在同屏并排放置职责重叠的入口、下拉项或互相打架的操作按钮。
 
 ## 前端验收（按改动风险分级）
 

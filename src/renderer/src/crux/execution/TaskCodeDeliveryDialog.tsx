@@ -1,9 +1,11 @@
+import './task-execution.css'
+import './task-development.css'
 import './TaskCodeDelivery.css'
 import {
   ArrowRight, Check, CircleAlert, CircleCheck, ClipboardCheck, Cloud, ExternalLink, FolderGit2,
-  GitBranch, GitCommitHorizontal, GitFork, GitMerge, Link2, Loader2, Play, RefreshCw, Upload, X,
+  GitCommitHorizontal, GitFork, GitMerge, Link2, Loader2, Play, RefreshCw, Upload, X,
 } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
 import { TaskMemberApplications } from '@/applications/TaskMemberApplications'
 import { Select } from '@/components/Select'
@@ -14,15 +16,41 @@ import type {
 } from '@shared/task-code-delivery'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { currentPush, unresolvedReleases, type TaskReleaseRecord } from '@shared/task-release'
+import { GitDeliveryGraph, type GitDeliveryGraphPhase } from './GitDeliveryGraph'
 import { TaskCodeDeliveryReview } from './TaskCodeDeliveryReview'
 import { TaskEditorActions } from './TaskEditorActions'
 import { TaskRelease } from './TaskRelease'
 import { taskExecutionApi } from './api'
+import {
+  deliverySessionSignature,
+  fetchDeliveryPreview,
+  hasDeliveryMember,
+  invalidateCachedDeliveryPreview,
+  PREVIEW_FRESH_SKIP_MS,
+  readCachedDeliveryPreview,
+  sortDeliveryMembers,
+  writeCachedDeliveryPreview,
+} from './delivery-preview-cache'
+import { useTaskExecutions } from './useTaskExecutions'
 
-const modes = [
-  { value: 'local', label: '仅本地' },
+export type DeliveryTabMode = 'adopt' | CodeDeliveryChoice['mode']
+
+const worktreeTabs = [
+  { value: 'adopt', label: '合回工作区' },
+  { value: 'local', label: '本地提交' },
   { value: 'direct', label: '直接推送' },
   { value: 'review', label: '平台审核' },
+] as const
+
+const commitOnlyTabs = [
+  { value: 'local', label: '本地提交' },
+  { value: 'direct', label: '直接推送' },
+  { value: 'review', label: '平台审核' },
+] as const
+
+const directTabs = [
+  { value: 'local', label: '本地提交' },
+  { value: 'direct', label: '直接推送' },
 ] as const
 const effects = { present: '目标已包含', absent: '目标未包含', changed: '目标内容有变化', unconfirmed: '当前效果待核对' }
 const locations = { task: '任务副本', original: '原项目' }
@@ -35,17 +63,22 @@ function draftKey(member: CodeDeliveryMember): string {
   return JSON.stringify([member.key, member.target, member.location, member.integrationCopy?.id])
 }
 
-function hasDelivery(member: CodeDeliveryMember): boolean {
-  return Boolean(member.availablePaths.length || member.files.length || member.outgoing || member.published ||
-    member.needsSource || member.reviewUrl || member.actions.includes('reconcile') ||
-    member.records.some(record => record.action !== 'sync' && record.action !== 'reconcile'))
+function defaultCommitMessage(session: TaskExecutionSession): string {
+  const displayKey = session.externalRef?.displayKey?.trim()
+  const title = session.brief.taskTitle.trim()
+  if (displayKey && title) {
+    return title.startsWith(displayKey) ? title : `${displayKey}: ${title}`
+  }
+  return title || displayKey || ''
 }
 
-function priority(member: CodeDeliveryMember): number {
-  if (member.actions.includes('reconcile')) return 0
-  if (!hasDelivery(member)) return 4
-  if (member.actions.some(action => action !== 'sync' && (action !== 'review' || !member.reviewUrl))) return 1
-  return member.published ? 3 : 2
+function worktreeFolderHint(session: TaskExecutionSession, memberKey: string): string | null {
+  if (session.workspace.isolation !== 'worktree') return null
+  const child = session.workspace.childWorktrees?.find(item => item.relPath === memberKey)
+  const rawPath = child?.worktreePath ?? session.workspace.worktreePath
+  if (!rawPath) return null
+  const parts = rawPath.replace(/\\/g, '/').split('/').filter(Boolean)
+  return parts.at(-1) ?? null
 }
 
 function publicationLabel(member: CodeDeliveryMember): string {
@@ -63,18 +96,54 @@ function memberIcon(member: CodeDeliveryMember): JSX.Element {
   return <FolderGit2 size={14} />
 }
 
-function Branch({ name, head }: { name: string; head?: string | null }): JSX.Element {
-  return <span className="te-code-branch">
-    <GitBranch size={14} aria-hidden="true" />
-    <bdi className="my-item-title">{name}</bdi>
-    {head && <code title={head}>{head.slice(0, 8)}</code>}
-  </span>
+function resolveGraphPhase(params: {
+  readonly session: TaskExecutionSession
+  readonly member: CodeDeliveryMember
+  readonly activeTab: DeliveryTabMode
+  readonly hoverPhase: GitDeliveryGraphPhase | null
+  readonly pending?: CodeDeliveryAction
+  readonly adopting: boolean
+  readonly adoptedInLocal: boolean
+  readonly adoptMismatch: boolean
+}): GitDeliveryGraphPhase {
+  const { session, member, activeTab, hoverPhase, pending, adopting, adoptedInLocal, adoptMismatch } = params
+  const worktree = session.workspace.isolation === 'worktree'
+  if (adopting) return 'running-local'
+  if (pending === 'commit') {
+    return member.choice.mode === 'review' ? 'running-pr' : member.choice.mode === 'direct' ? 'running-push' : 'running-local'
+  }
+  if (pending === 'integrate') return member.choice.mode === 'direct' ? 'running-push' : 'running-local'
+  if (pending === 'push') return member.choice.mode === 'review' ? 'running-pr' : 'running-push'
+  if (hoverPhase) return hoverPhase
+  if (activeTab === 'adopt') {
+    if (adoptMismatch) return 'conflict'
+    if (adoptedInLocal) return 'in-local'
+    return 'hover-local'
+  }
+  if (member.problem || member.needsSource || member.actions.includes('reconcile')) return 'conflict'
+  if (member.published && activeTab === member.choice.mode) return activeTab === 'review' ? 'pr-opened' : 'pushed'
+  if (activeTab === 'review' && worktree) return 'hover-pr'
+  if (activeTab === 'direct') return 'hover-push'
+  if (!member.availablePaths.length && (member.outgoing > 0 || member.files.length > 0)) return 'committed-local'
+  return 'hover-commit-local'
 }
 
-function DeliveryRoute({ session, member, disabled, choose, release }: {
+function DeliveryRoute({
+  session,
+  member,
+  isAdoptTab,
+  disabled,
+  graphPhase,
+  loopPreview,
+  choose,
+  release,
+}: {
   session: TaskExecutionSession
   member: CodeDeliveryMember
+  isAdoptTab: boolean
   disabled: boolean
+  graphPhase: GitDeliveryGraphPhase
+  loopPreview: boolean
   choose: (choice: CodeDeliveryChoice) => void
   release: () => void
 }): JSX.Element {
@@ -82,72 +151,75 @@ function DeliveryRoute({ session, member, disabled, choose, release }: {
   const integration = member.integrationCopy
   const [testingId, setTestingId] = useState<string>()
   const additional = member.versionId && member.versionId !== session.externalRef?.selectedFixVersionId
-  const branch = location === 'integration' ? integration?.branch : location === 'task' ? taskBranch : originalBranch
   const worktree = session.workspace.isolation === 'worktree'
-  const local = choice.mode === 'local'
-  const merging = member.integration === 'merge'
-  const current = local && !merging && !choice.isolated
-  const destination = current ? branch : target
+  const local = choice.mode === 'local' || isAdoptTab
+  const fileCount = isAdoptTab
+    ? (member.files.length || member.availablePaths.length)
+    : (member.selectedPaths.length || member.files.length)
+  const sourceBranch = location === 'integration' ? integration?.branch : taskBranch
+  const targetBranch = target || originalBranch || taskBranch
+  const remoteName = choice.remote || remotes[0] || 'origin'
+
   return <>
-    <div className="te-code-route" data-current={current} role="group" aria-label="分支路径">
-      <div className="grid min-w-0 gap-1">
-        <span className="my-item-description">来源</span>
-        {location === 'integration' ? <span className="my-item-title truncate" title={integration?.root}>隔离目录</span> :
-          additional ? <span className="my-item-title">修复提交</span> :
-          worktree ? <Select<'task' | 'original' | ''> className="w-full" size="sm" ariaLabel="代码来源"
-          disabled={disabled} value={needsSource ? '' : location} placeholder="选择来源"
-          options={[{ value: 'task', label: locations.task }, { value: 'original', label: locations.original }]}
-          onChange={next => {
-            if (!next) return
-            const { paths, sourceRevision, ...rest } = choice
-            choose({ ...rest, location: next })
-          }} /> : <span className="my-item-title">{locations.original}</span>}
-        {!needsSource && !current && <Branch name={branch || '分支待核对'} head={member.head} />}
+    <GitDeliveryGraph
+      isolation={worktree ? 'worktree' : 'direct'}
+      sourceBranch={sourceBranch}
+      targetBranch={targetBranch}
+      remoteName={remoteName}
+      worktreeHint={worktreeFolderHint(session, member.key)}
+      fileCount={fileCount}
+      phase={graphPhase}
+      loopPreview={loopPreview}
+      statusText={member.problem ? '待核对' : undefined}
+    />
+
+    {(needsSource && !isAdoptTab || (!local && remotes.length > 1)) && (
+      <div className="te-code-inline-controls">
+        {needsSource && worktree && !additional && (
+          <div className="min-w-0 flex-1">
+            <Select<'task' | 'original' | ''>
+              className="w-full"
+              size="sm"
+              ariaLabel="代码来源"
+              disabled={disabled}
+              value=""
+              placeholder="选择代码来源"
+              options={[{ value: 'task', label: locations.task }, { value: 'original', label: locations.original }]}
+              onChange={next => {
+                if (!next) return
+                const { paths, sourceRevision, ...rest } = choice
+                choose({ ...rest, location: next })
+              }}
+            />
+          </div>
+        )}
+        {!local && remotes.length > 1 && (
+          <div className="min-w-0 flex-1">
+            <Select
+              className="w-full"
+              size="sm"
+              ariaLabel="目标远端"
+              value={choice.remote ?? ''}
+              options={remotes}
+              placeholder="选择远端"
+              disabled={disabled}
+              onChange={remote => choose({ ...choice, remote })}
+            />
+          </div>
+        )}
       </div>
-      <ArrowRight size={15} className="text-my-tertiary" aria-hidden="true" />
-      <div className="grid min-w-0 gap-1">
-        <span className="my-item-description">{current ? '当前分支' : local ? '合入目标' : choice.mode === 'review' ? '审核目标' : '远端目标'}</span>
-        {local && !current && <span className="my-item-title">{choice.isolated ? '隔离目录' : '原项目'}</span>}
-        {!local && <Select className="w-full" size="sm" ariaLabel="目标远端" value={choice.remote ?? ''} options={remotes}
-          placeholder={remotes.length ? '选择远端' : '无可用远端'} disabled={disabled || !remotes.length}
-          onChange={remote => choose({ ...choice, remote })} />}
-        <Branch name={current && needsSource ? '待选来源' : destination || '目标待核对'}
-          head={current && !needsSource ? member.head : !local ? member.remoteHead : undefined} />
+    )}
+
+    {integration && (
+      <div className="te-dev-bar text-my-xs">
+        <span className="min-w-0 flex-1 truncate" title={integration.root}>隔离目录 · {integration.branch}</span>
+        {member.actions.includes('release') && (
+          <Button size="sm" variant="ghost" disabled={disabled} onClick={release}>回收隔离目录</Button>
+        )}
       </div>
-    </div>
-    <div className="te-dev-bar">
-      <SummaryDisclosure className="min-w-0 flex-1 text-my-xs" summary={worktree ? '分支与验证' : '分支详情'}>
-        <div className="grid select-text gap-1.5 break-all">
-          {worktree && <span>任务副本 · {taskBranch || '分支待核对'}</span>}
-          <span>原项目 · {originalBranch || '分支待核对'}</span>
-          {!current && <span>目标 · {destination || '待核对'}</span>}
-          {member.head && <code>HEAD {member.head}</code>}
-          {!local && member.remoteHead && <code>远端 {member.remoteHead}</code>}
-          {integration && <div className="te-dev-bar">
-            <span className="min-w-0 flex-1 break-all">{integration.branch} · {integration.root}</span>
-            {member.actions.includes('release') && <Button size="sm" variant="ghost" disabled={disabled}
-              onClick={release}>回收隔离目录</Button>}
-          </div>}
-          {member.releaseProblem && <span className="text-my-warning-text">{member.releaseProblem}</span>}
-          {worktree && <div className="flex items-center gap-2">
-            <Checkbox checked={!!choice.verifyBeforeIntegration} disabled={disabled} ariaLabel="合入前先验证"
-              onChange={verifyBeforeIntegration => choose({ ...choice, verifyBeforeIntegration })} />
-            合入前先验证
-          </div>}
-          {worktree && <div className="te-dev-bar">
-            {location === 'task' ? '原项目' : '任务副本'}
-            <TaskEditorActions sessionId={session.id} memberKey={member.key} location={location === 'task' ? 'original' : 'task'} />
-          </div>}
-        </div>
-      </SummaryDisclosure>
-      {worktree && !additional && <label className="inline-flex items-center gap-1.5">
-        <Checkbox checked={!!choice.isolated} disabled={disabled} ariaLabel="隔离验证"
-          onChange={isolated => choose({ ...choice, isolated, location: undefined, paths: undefined, sourceRevision: undefined })} />
-        隔离验证
-      </label>}
-      <TaskEditorActions sessionId={session.id} memberKey={member.key} location={location}
-        integrationId={location === 'integration' ? integration?.id : undefined} />
-    </div>
+    )}
+    {member.releaseProblem && <span className="text-my-xs text-my-warning-text">{member.releaseProblem}</span>}
+
     {integration?.id && !member.actions.includes('reconcile') && <div>
       <button type="button" className="te-dev-trigger" aria-expanded={testingId === integration.id}
         onClick={() => setTestingId(testingId === integration.id ? undefined : integration.id)}>
@@ -157,6 +229,7 @@ function DeliveryRoute({ session, member, disabled, choose, release }: {
         <TaskMemberApplications session={session} memberKey={member.key} integrationId={integration.id} />
       </DisclosureGrid>
     </div>}
+
     {!!member.fixCommits?.length && <SummaryDisclosure summary={<>
       <GitCommitHorizontal size={14} />选择移植提交 · {choice.fixCommits?.length ?? 0}
     </>}>
@@ -176,6 +249,7 @@ function DeliveryRoute({ session, member, disabled, choose, release }: {
         </label>)}
       </div>
     </SummaryDisclosure>}
+
     {(needsSource || member.problem) && <div className="my-decision-enter flex items-start gap-1.5 break-all text-my-warning-text" role="status">
       <CircleAlert size={14} className="shrink-0" />
       <span>{member.problem || '两处都有修改，请选择代码来源。'}</span>
@@ -207,21 +281,35 @@ function VerificationForm({ disabled, submit, cancel }: {
   </section>
 }
 
-function DeliveryActions({ member, platform, disabled, pending, execute, drafts, updateDraft }: {
+function DeliveryActions({
+  member,
+  platform,
+  defaultMessage,
+  disabled,
+  pending,
+  execute,
+  drafts,
+  updateDraft,
+  onHoverPhase,
+}: {
   member: CodeDeliveryMember
   platform?: TaskReleaseRecord
+  defaultMessage: string
   disabled: boolean
   pending?: CodeDeliveryAction
   execute: (action: CodeDeliveryAction, extra?: Extra) => void
   drafts: Drafts
   updateDraft: (draft: Drafts) => void
+  onHoverPhase: (phase: GitDeliveryGraphPhase | null) => void
 }): JSX.Element {
   const [verifyRevision, setVerifyRevision] = useState<string>()
   const [restoreVerifyFocus, setRestoreVerifyFocus] = useState(false)
   useLayoutEffect(() => {
     if (restoreVerifyFocus) setRestoreVerifyFocus(false)
   }, [restoreVerifyFocus])
-  const { commit: message = '', integrate: mergeMessage = '', review: url = '' } = drafts
+  const message = drafts.commit !== undefined ? drafts.commit : defaultMessage
+  const mergeMessage = drafts.integrate ?? ''
+  const url = drafts.review ?? ''
   const [linkError, setLinkError] = useState('')
   const [editReview, setEditReview] = useState(false)
   const { actions, reviewUrl, reviewPage, choice, integration } = member
@@ -241,20 +329,48 @@ function DeliveryActions({ member, platform, disabled, pending, execute, drafts,
   const mergeInto = choice.isolated ? `${member.target} · 隔离目录` : reviewing ? member.taskBranch : member.originalBranch
   const primary = (['reconcile', 'commit', 'prepare', 'integrate', 'push', 'review', 'verify', 'sync'] as const)
     .find(action => action === 'review' ? register : actions.includes(action))
+
+  const hoverTargetFor = (action: CodeDeliveryAction): GitDeliveryGraphPhase | null => {
+    if (action === 'push') return reviewing ? 'hover-pr' : 'hover-push'
+    if (action === 'integrate') return choice.mode === 'direct' ? 'hover-push' : 'hover-commit-local'
+    if (action === 'commit') return reviewing ? 'hover-pr' : choice.mode === 'direct' ? 'hover-push' : 'hover-commit-local'
+    if (action === 'review') return 'hover-pr'
+    return null
+  }
+
   const button = (action: CodeDeliveryAction, label: string, icon: JSX.Element, extra?: Extra, blocked = false) =>
-    actions.includes(action) && <Button size="sm" variant={primary === action ? 'primary' : 'ghost'}
-      autoFocus={action === 'verify' && restoreVerifyFocus}
-      disabled={disabled || blocked} onClick={() => action === 'verify' ? setVerifyRevision(member.revision) : execute(action, extra)}>
-      {pending === action ? <Loader2 size={14} className="motion-safe:animate-spin" /> : icon}{label}
-    </Button>
+    actions.includes(action) && (
+      <Button
+        size="sm"
+        variant={primary === action ? 'primary' : 'ghost'}
+        autoFocus={action === 'verify' && restoreVerifyFocus}
+        disabled={disabled || blocked}
+        onMouseEnter={() => onHoverPhase(hoverTargetFor(action))}
+        onFocus={() => onHoverPhase(hoverTargetFor(action))}
+        onMouseLeave={() => onHoverPhase(null)}
+        onBlur={() => onHoverPhase(null)}
+        onClick={() => action === 'verify' ? setVerifyRevision(member.revision) : execute(action, extra)}
+      >
+        {pending === action ? <Loader2 size={14} className="motion-safe:animate-spin" /> : icon}{label}
+      </Button>
+    )
+
   if (!primary && !page && !member.verified) return <></>
   return <div className="te-code-actions">
     {reviewing && page && <div className="flex min-w-0 flex-wrap items-center gap-1.5">
       {reviewUrl && member.effect !== 'present' && <span>等待审核</span>}
-      <Button size="sm" variant="ghost" title={page} disabled={disabled} onClick={() => {
-        setLinkError('')
-        void api.openExternal(page).catch(() => setLinkError('无法打开审核平台，请核对链接。'))
-      }}><ExternalLink size={13} />{reviewUrl ? '查看审核' : '打开审核平台'}</Button>
+      <Button
+        size="sm"
+        variant="ghost"
+        title={page}
+        disabled={disabled}
+        onMouseEnter={() => onHoverPhase('hover-pr')}
+        onMouseLeave={() => onHoverPhase(null)}
+        onClick={() => {
+          setLinkError('')
+          void api.openExternal(page).catch(() => setLinkError('无法打开审核平台，请核对链接。'))
+        }}
+      ><ExternalLink size={13} />{reviewUrl ? '查看审核' : '打开审核平台'}</Button>
       {reviewUrl && actions.includes('review') && <Button size="sm" variant="ghost" disabled={disabled}
         onClick={() => { updateDraft({ review: reviewUrl }); setEditReview(!editReview) }}>{editReview ? '取消' : '修改链接'}</Button>}
       {linkError && <span role="alert" className="text-my-danger-text">{linkError}</span>}
@@ -266,7 +382,8 @@ function DeliveryActions({ member, platform, disabled, pending, execute, drafts,
       }}
         submit={verification => execute('verify', { verification })} /> : <>
         {actions.includes('commit') && <textarea className="my-input my-scrollbar w-full resize-none" aria-label="提交说明"
-          rows={2} value={message} disabled={!!pending} maxLength={65536} placeholder="提交说明" onChange={event => updateDraft({ commit: event.target.value })} />}
+          rows={2} value={message} disabled={!!pending} maxLength={65536} placeholder="提交说明"
+          onChange={event => updateDraft({ commit: event.target.value })} />}
         {actions.includes('integrate') && <>
           <span className="te-code-branch">
             <GitMerge size={14} /><span className="truncate" title={mergeFrom ?? undefined}>{mergeFrom}</span>
@@ -281,8 +398,8 @@ function DeliveryActions({ member, platform, disabled, pending, execute, drafts,
           <span className="mr-auto inline-flex min-w-0 items-center gap-1.5" role="status">
             {member.verified && <><CircleCheck size={14} className="shrink-0 text-my-success-text" />验证通过</>}
             {!member.verified && actions.includes('verify') && '待验证'}
-            {actions.includes('commit') && !member.verified && choice.mode !== 'local' &&
-              <span className="truncate" title={currentBranch ?? undefined}>提交到 {currentBranch}</span>}
+            {actions.includes('commit') && !member.verified && currentBranch &&
+              <span className="truncate" title={currentBranch}>提交到 {currentBranch}</span>}
             {actions.includes('push') && <span className="truncate">{choice.remote}/{reviewing ? currentBranch : member.target}</span>}
           </span>
           {button('sync', '同步远端', <Cloud size={14} />)}
@@ -299,14 +416,23 @@ function DeliveryActions({ member, platform, disabled, pending, execute, drafts,
   </div>
 }
 
-export function TaskCodeDeliveryDialog({ session, open, close }: {
+export function TaskCodeDeliveryDialog({
+  session,
+  open,
+  close,
+  initialRepoKey,
+  initialMode,
+}: {
   session: TaskExecutionSession
   open: boolean
   close: () => void
+  initialRepoKey?: string
+  initialMode?: DeliveryTabMode
 }): JSX.Element {
   const active = useInteractionActive()
   const canInteract = useInteractionGuard()
   const signal = useInteractionSignal()
+  const adoptChanges = useTaskExecutions(state => state.adoptChanges)
   const writing = useRef(false)
   const [drafts, setDrafts] = useState<Record<string, Drafts>>({})
   const primaryVersion = session.externalRef?.selectedFixVersionId
@@ -316,11 +442,16 @@ export function TaskCodeDeliveryDialog({ session, open, close }: {
   const versionId = selectedVersion && versions.includes(selectedVersion) ? selectedVersion : primaryVersion
   const byVersion = useRef(new Map<string, Record<string, CodeDeliveryChoice>>())
   const changedMember = useRef<string | undefined>(undefined)
+  const skipInitialFetchRef = useRef(false)
   const [selected, setSelected] = useState<string>()
+  const [selectedTab, setSelectedTab] = useState<DeliveryTabMode | null>(null)
   const [preview, setPreview] = useState<CodeDeliveryPreview>()
   const [refresh, setRefresh] = useState(0)
   const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState<CodeDeliveryAction>()
+  const [adopting, setAdopting] = useState(false)
+  const [adoptedKey, setAdoptedKey] = useState<string | null>(null)
+  const [hoverPhase, setHoverPhase] = useState<GitDeliveryGraphPhase | null>(null)
   const [error, setError] = useState('')
   const [feedback, setFeedback] = useState('')
   const members = preview?.members ?? []
@@ -330,38 +461,77 @@ export function TaskCodeDeliveryDialog({ session, open, close }: {
   const platform = push && session.releaseHistory?.slice().reverse().find(record => record.pushId === push.id && record.source === 'gitlab')
   const unresolved = unresolvedReleases(session).filter(row => row.id !== push?.id && row.key === member?.key &&
     (row.versionId ?? primaryVersion) === versionId)
-  const affected = members.filter(hasDelivery)
+  const affected = members.filter(hasDeliveryMember)
   const published = affected.filter(item => item.published).length
   const counted = affected.length > 1 && published > 0
   const publication = member?.published ? publicationLabel(member) : undefined
   const showEffect = member && (publication || member.effect !== 'unconfirmed') &&
     !(publication === '远端已包含' && member.effect === 'present' && member.choice.mode === 'direct')
-  const disabled = loading || !!pending || !!error
+  const disabled = loading || !!pending || adopting || !!error
+  const browsingDisabled = !!pending || adopting || !!error
   const recovery = member?.actions.includes('reconcile')
+  const defaultMessage = useMemo(() => defaultCommitMessage(session), [session])
+
   const reload = useCallback(() => {
     if (!writing.current) {
+      skipInitialFetchRef.current = false
       changedMember.current = undefined
+      invalidateCachedDeliveryPreview(session.id)
       setLoading(true)
       setRefresh(value => value + 1)
     }
-  }, [])
+  }, [session.id])
+
+  const deliverySignature = deliverySessionSignature(session)
 
   useLayoutEffect(() => {
     if (!open) {
+      skipInitialFetchRef.current = false
       changedMember.current = undefined
       byVersion.current.clear()
+      setHoverPhase(null)
+      setAdoptedKey(null)
+      setSelectedTab(null)
       return
     }
     if (!active) return
-    setPreview(undefined)
+    const cachedHit = readCachedDeliveryPreview(session.id, versionId)
+    const cached = cachedHit?.preview
+    const needsCustomModeChoice = Boolean(initialRepoKey && initialMode && initialMode !== 'adopt')
+    setPreview(cached)
     setFeedback('')
-    setLoading(true)
-    window.addEventListener('focus', reload)
-    return () => window.removeEventListener('focus', reload)
-  }, [open, active, reload])
+    setAdoptedKey(null)
+    setHoverPhase(null)
+    setSelectedTab(initialMode ?? null)
+    if (initialRepoKey) {
+      setSelected(initialRepoKey)
+      if (needsCustomModeChoice && initialMode && initialMode !== 'adopt') {
+        const version = versionId ?? ''
+        const existing = session.codeDelivery?.choices?.[initialRepoKey]
+        byVersion.current.set(version, {
+          [initialRepoKey]: { ...(existing ?? {}), mode: initialMode },
+        })
+      }
+    } else if (cached) {
+      setSelected(key => (key && cached.members.some(item => item.key === key)) ? key : cached.members[0]?.key)
+    }
+    const ultraFresh = Boolean(
+      cachedHit
+      && cachedHit.signature === deliverySignature
+      && !needsCustomModeChoice
+      && Date.now() - cachedHit.at < PREVIEW_FRESH_SKIP_MS,
+    )
+    skipInitialFetchRef.current = ultraFresh
+    setLoading(!ultraFresh)
+  }, [open, active, deliverySignature, initialRepoKey, initialMode, session.codeDelivery?.choices, session.id, versionId])
 
   useEffect(() => {
-    if (!open || !active || pending) return
+    if (!open || !active || pending || adopting) return
+    if (skipInitialFetchRef.current) {
+      skipInitialFetchRef.current = false
+      setLoading(false)
+      return
+    }
     let current = true
     setLoading(true)
     setError('')
@@ -374,33 +544,43 @@ export function TaskCodeDeliveryDialog({ session, open, close }: {
     const onlyKey = changedMember.current
     changedMember.current = undefined
     const choices = byVersion.current.get(versionId ?? '')
-    void client.previewCodeDelivery({ sessionId: session.id, choices, onlyKey, versionId }).then(result => {
+    void fetchDeliveryPreview({ sessionId: session.id, choices, onlyKey, versionId }, deliverySignature).then(result => {
       if (!current || signal?.aborted) return
       if (!result.ok) {
         setError(result.error)
         return
       }
-      const rows = [...result.data.members].sort((a, b) => priority(a) - priority(b))
-      // Keep the native source revision with explicit choices across focus changes.
+      const rows = sortDeliveryMembers(result.data.members)
       for (const row of rows) {
         if (choices && Object.hasOwn(choices, row.key) && row.revision) choices[row.key] = row.choice
       }
       if (onlyKey && rows.length === 1 && rows[0].key === onlyKey) {
-        setPreview(previous => previous ? {
-          members: previous.members.map(row => row.key === onlyKey ? rows[0] : row),
-        } : { members: rows })
+        setPreview(previous => {
+          const next = previous ? {
+            members: previous.members.map(row => row.key === onlyKey ? rows[0] : row),
+          } : { members: rows }
+          writeCachedDeliveryPreview(session.id, versionId, next, deliverySignature)
+          return next
+        })
         return
       }
-      setPreview({ members: rows })
-      setSelected(key => rows.some(item => item.key === key) ? key : rows[0]?.key)
+      const nextPreview = { members: rows }
+      writeCachedDeliveryPreview(session.id, versionId, nextPreview, deliverySignature)
+      setPreview(nextPreview)
+      setSelected(key => {
+        if (key && rows.some(item => item.key === key)) return key
+        if (initialRepoKey && rows.some(item => item.key === initialRepoKey)) return initialRepoKey
+        return rows[0]?.key
+      })
     }).catch(() => {
       if (current) setError('读取仓库失败，请刷新重试。')
     }).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [open, active, session.id, session.updatedAt, refresh, pending, signal, versionId])
+  }, [open, active, session.id, deliverySignature, refresh, pending, adopting, signal, versionId, initialRepoKey])
 
   const choose = useCallback((choice: CodeDeliveryChoice) => {
     if (!member || writing.current) return
+    skipInitialFetchRef.current = false
     setFeedback('')
     setLoading(true)
     changedMember.current = member.key
@@ -420,6 +600,7 @@ export function TaskCodeDeliveryDialog({ session, open, close }: {
     writing.current = true
     setPending(action)
     setFeedback('')
+    setHoverPhase(null)
     try {
       const result = await taskExecutionApi()?.executeCodeDelivery({
         sessionId: session.id, key: member.key, versionId, revision: member.revision, choice: member.choice, action, ...extra,
@@ -440,12 +621,138 @@ export function TaskCodeDeliveryDialog({ session, open, close }: {
     }
   }
 
-  return <Modal open={open} width={720} placement="top" ariaLabel="提交代码" onClose={() => { if (!writing.current) close() }}>
+  async function adoptLocal(): Promise<void> {
+    if (!open || !canInteract() || writing.current || disabled || !member) return
+    const client = taskExecutionApi()
+    if (!client?.previewAdoption) {
+      setFeedback(unavailable)
+      return
+    }
+    writing.current = true
+    setAdopting(true)
+    setFeedback('')
+    setHoverPhase(null)
+    try {
+      const previewRes = await client.previewAdoption({ sessionId: session.id })
+      if (!canInteract() || signal?.aborted) return
+      if (!previewRes.ok) {
+        setFeedback(previewRes.error)
+        return
+      }
+      const targetMember = previewRes.data.members.find(item => item.key === member.key)
+      if (!targetMember) {
+        setFeedback('未找到对应 Worktree 仓库，请刷新核对。')
+        return
+      }
+      if (targetMember.applied) {
+        setAdoptedKey(member.key)
+        return
+      }
+      if (targetMember.problem || !targetMember.target || targetMember.branch !== targetMember.target) {
+        setFeedback(targetMember.problem || `原项目当前分支为 ${targetMember.branch ?? '未知'}，请先切回 ${targetMember.target ?? '目标分支'}。`)
+        return
+      }
+      if (targetMember.files.length === 0) {
+        setAdoptedKey(member.key)
+        return
+      }
+      const response = await adoptChanges({
+        sessionId: session.id,
+        revision: previewRes.data.revision,
+        selected: [member.key],
+      })
+      if (!canInteract() || signal?.aborted) return
+      if (response.ok) setAdoptedKey(member.key)
+      else setFeedback(response.error)
+    } catch {
+      if (canInteract() && !signal?.aborted) setFeedback('合回结果待核对，请检查原项目。')
+    } finally {
+      writing.current = false
+      setAdopting(false)
+      reload()
+    }
+  }
+
+  const tabHoverPhase = (tabValue: DeliveryTabMode): GitDeliveryGraphPhase => {
+    if (tabValue === 'adopt') return 'hover-local'
+    if (tabValue === 'review') return 'hover-pr'
+    if (tabValue === 'direct') return 'hover-push'
+    return 'hover-commit-local'
+  }
+
+  const isWorktree = session.workspace.isolation === 'worktree'
+  const isAdditionalVersion = Boolean(member?.versionId && member.versionId !== session.externalRef?.selectedFixVersionId)
+  const canUseAdoptTab = Boolean(
+    member
+    && isWorktree
+    && !member.choice.isolated
+    && !isAdditionalVersion
+    && !recovery,
+  )
+  const defaultAdoptTab = Boolean(
+    canUseAdoptTab
+    && member
+    && member.choice.mode === 'local'
+    && member.location === 'task'
+    && !member.published
+    && !member.records.some(rec => rec.status === 'succeeded' && (rec.action === 'commit' || rec.action === 'integrate' || rec.action === 'push')),
+  )
+  const activeTab: DeliveryTabMode = !member
+    ? 'local'
+    : selectedTab === 'adopt'
+      ? (canUseAdoptTab ? 'adopt' : member.choice.mode)
+      : selectedTab !== null
+        ? selectedTab
+        : (defaultAdoptTab ? 'adopt' : member.choice.mode)
+
+  const visibleTabs = isWorktree
+    ? (canUseAdoptTab ? worktreeTabs : commitOnlyTabs)
+    : (member?.choice.mode === 'review' ? commitOnlyTabs : directTabs)
+
+  const selectTab = (nextTab: DeliveryTabMode): void => {
+    if (!member || writing.current) return
+    setFeedback('')
+    setHoverPhase(null)
+    setSelectedTab(nextTab)
+    if (nextTab === 'adopt') return
+    if (member.choice.mode !== nextTab) {
+      choose({ ...member.choice, mode: nextTab })
+    }
+  }
+
+  const adoptBranchMismatch = Boolean(
+    member
+    && isWorktree
+    && member.originalBranch
+    && member.target
+    && member.originalBranch !== member.target,
+  )
+  const adoptedInLocal = Boolean(
+    member
+    && isWorktree
+    && (adoptedKey === member.key || (member.location === 'original' && !member.needsSource)),
+  )
+  const adoptFileCount = member ? (member.files.length || member.availablePaths.length) : 0
+
+  const graphPhase = member
+    ? resolveGraphPhase({
+        session,
+        member,
+        activeTab,
+        hoverPhase,
+        pending,
+        adopting,
+        adoptedInLocal,
+        adoptMismatch: adoptBranchMismatch,
+      })
+    : 'idle'
+
+  return <Modal open={open} width={720} placement="top" ariaLabel="交付代码" onClose={() => { if (!writing.current) close() }}>
     <div className="te-launch-modal te-code-dialog">
       <header className="te-modal-header">
-        <h2 className="te-popover-title">提交代码</h2>
+        <h2 className="te-popover-title">交付代码</h2>
         {versions.length > 1 && <Select size="sm" className="min-w-0 flex-1" ariaLabel="修复版本"
-          disabled={!!pending} value={versionId ?? ''}
+          disabled={!!pending || adopting} value={versionId ?? ''}
           options={versions.map(value => ({
             value, label: session.externalRef?.fixVersionDetails?.find(item => item.id === value)?.name ?? value,
           }))}
@@ -454,41 +761,82 @@ export function TaskCodeDeliveryDialog({ session, open, close }: {
             changedMember.current = undefined
             setPreview(undefined)
             setFeedback('')
+            setSelectedTab(null)
             setLoading(true)
             setSelectedVersion(value)
           }} />}
         <div className="flex items-center gap-1">
-          <Button size="sm" variant="ghost" title="刷新本地状态" aria-label="刷新本地状态" disabled={loading || !!pending}
+          <Button size="sm" variant="ghost" title="刷新本地状态" aria-label="刷新本地状态" disabled={loading || !!pending || adopting}
             onClick={reload}><RefreshCw size={14} className={loading ? 'motion-safe:animate-spin' : undefined} /></Button>
-          <Button size="sm" variant="ghost" aria-label="关闭" disabled={!!pending} onClick={close}><X size={16} /></Button>
+          <Button size="sm" variant="ghost" aria-label="关闭" disabled={!!pending || adopting} onClick={close}><X size={16} /></Button>
         </div>
       </header>
-      <div className="te-dev-content my-scrollbar" aria-busy={loading || !!pending}>
+      <div className="te-dev-content my-scrollbar" aria-busy={loading || !!pending || adopting}>
         <LazyStage layout="flow" loading={!preview && loading} label="正在读取仓库" revealKey={member?.key}>
           {preview && !member && <p role="status" className="my-item-description py-4">无可交付仓库</p>}
           {member && <>
             <div className="te-code-toolbar">
               {members.length > 1 ? <Select className="min-w-0 flex-1" size="sm" ariaLabel="选择交付仓库" value={member.key}
                 options={members.map(item => ({ value: item.key, label: item.name, icon: memberIcon(item) }))}
-                disabled={!!pending} onChange={key => { setSelected(key); setFeedback('') }} /> :
+                disabled={!!pending || adopting} onChange={key => { setSelected(key); setSelectedTab(null); setFeedback(''); setHoverPhase(null) }} /> :
                 <span className="my-item-title inline-flex min-w-0 flex-1 items-center gap-1.5">{memberIcon(member)}
                   <span className="truncate" title={member.name}>{member.name}</span></span>}
-              <Segmented size="sm" value={member.choice.mode} ariaLabel="交付方式">
-                {modes.map(mode => <button key={mode.value} type="button" className="my-segment my-segment-label"
-                  aria-pressed={mode.value === member.choice.mode} disabled={disabled || recovery}
-                  onClick={() => choose({ ...member.choice, mode: mode.value })}>{mode.label}</button>)}
+              <Segmented size="sm" value={activeTab} ariaLabel="交付方式">
+                {visibleTabs.map(tab => (
+                  <button
+                    key={tab.value}
+                    type="button"
+                    className="my-segment my-segment-label"
+                    aria-pressed={tab.value === activeTab}
+                    disabled={browsingDisabled || recovery}
+                    onMouseEnter={() => setHoverPhase(tabHoverPhase(tab.value))}
+                    onFocus={() => setHoverPhase(tabHoverPhase(tab.value))}
+                    onMouseLeave={() => setHoverPhase(null)}
+                    onBlur={() => setHoverPhase(null)}
+                    onClick={() => selectTab(tab.value)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </Segmented>
             </div>
             <div key={JSON.stringify([versionId, member.key])} className="grid min-w-0 gap-3 pb-3">
-              <DeliveryRoute session={session} member={member} disabled={disabled || !!recovery} choose={choose} release={() => void execute('release')} />
-              <TaskCodeDeliveryReview member={member} disabled={disabled || !!recovery || member.needsSource} select={selectPaths} />
-              {(counted || publication || showEffect) && <div className="flex flex-wrap items-center gap-2" role="status">
+              <DeliveryRoute
+                session={session}
+                member={member}
+                isAdoptTab={activeTab === 'adopt'}
+                disabled={disabled || !!recovery}
+                graphPhase={graphPhase}
+                loopPreview={Boolean(hoverPhase)}
+                choose={choose}
+                release={() => void execute('release')}
+              />
+              <TaskCodeDeliveryReview
+                member={member}
+                disabled={disabled || !!recovery || member.needsSource}
+                selectable={activeTab !== 'adopt'}
+                headerExtra={(
+                  <TaskEditorActions
+                    sessionId={session.id}
+                    memberKey={member.key}
+                    location={activeTab === 'adopt' && adoptedInLocal ? 'original' : member.location}
+                    alternateLocation={isWorktree && member.location !== 'integration'
+                      ? ((activeTab === 'adopt' && adoptedInLocal) || member.location === 'original'
+                        ? { location: 'task', label: '在 IDE 中打开任务分支' }
+                        : { location: 'original', label: '在 IDE 中打开原项目' })
+                      : undefined}
+                    integrationId={member.location === 'integration' ? member.integrationCopy?.id : undefined}
+                  />
+                )}
+                select={selectPaths}
+              />
+              {activeTab !== 'adopt' && (counted || publication || showEffect) && <div className="flex flex-wrap items-center gap-2" role="status">
                 {counted && <span>远端回执 {published}/{affected.length}</span>}
                 {publication && <span className="inline-flex items-center gap-1"><Check size={14} className="my-check-draw text-my-success-text" />{publication}</span>}
                 {showEffect && <span>{effects[member.effect]}</span>}
               </div>}
-              {push && <TaskRelease key={push.id} session={session} push={push} disabled={disabled || !!recovery} />}
-              {unresolved.map(row => <TaskRelease key={row.id} session={session} push={row} disabled={disabled} historical />)}
+              {activeTab !== 'adopt' && push && <TaskRelease key={push.id} session={session} push={push} disabled={disabled || !!recovery} />}
+              {activeTab !== 'adopt' && unresolved.map(row => <TaskRelease key={row.id} session={session} push={row} disabled={disabled} historical />)}
             </div>
           </>}
         </LazyStage>
@@ -498,9 +846,73 @@ export function TaskCodeDeliveryDialog({ session, open, close }: {
         {error && <div className="flex items-center justify-between gap-2"><p>{error}</p>
           <Button size="sm" variant="outline" onClick={reload}>重试</Button></div>}
       </div>}
-      {member && <DeliveryActions key={JSON.stringify([versionId, member.key, member.location, member.reviewUrl])}
-        member={member} platform={platform} disabled={disabled} pending={pending} execute={execute}
-        drafts={drafts[draftKey(member)] ?? {}} updateDraft={updateDraft} />}
+      {member && (activeTab === 'adopt' ? (
+        <div className="te-code-actions">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <span className="mr-auto inline-flex min-w-0 items-center gap-1.5" role="status">
+              {adoptedInLocal ? (
+                <>
+                  <CircleCheck size={14} className="shrink-0 text-my-success-text" />
+                  <span className="truncate">已合回至 {member.target ?? member.originalBranch}</span>
+                </>
+              ) : adoptBranchMismatch ? (
+                <>
+                  <CircleAlert size={14} className="shrink-0 text-my-warning-text" />
+                  <span className="truncate text-my-warning-text">
+                    原项目在 {member.originalBranch}，请切到 {member.target}
+                  </span>
+                </>
+              ) : (
+                <span className="truncate" title={member.target ?? undefined}>
+                  目标 {member.target ?? member.originalBranch ?? '当前分支'}
+                </span>
+              )}
+            </span>
+            {adoptedInLocal ? (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={disabled}
+                onMouseEnter={() => setHoverPhase('hover-push-local')}
+                onFocus={() => setHoverPhase('hover-push-local')}
+                onMouseLeave={() => setHoverPhase(null)}
+                onBlur={() => setHoverPhase(null)}
+                onClick={() => selectTab('direct')}
+              >
+                <Upload size={14} />继续推送
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={disabled || adopting || !member.target || adoptBranchMismatch || adoptFileCount === 0}
+                aria-busy={adopting}
+                onMouseEnter={() => setHoverPhase('hover-local')}
+                onFocus={() => setHoverPhase('hover-local')}
+                onMouseLeave={() => setHoverPhase(null)}
+                onBlur={() => setHoverPhase(null)}
+                onClick={() => void adoptLocal()}
+              >
+                {adopting ? <Loader2 size={14} className="motion-safe:animate-spin" /> : <GitMerge size={14} />}
+                合回当前分支
+              </Button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <DeliveryActions
+          key={JSON.stringify([versionId, member.key, member.location, member.reviewUrl])}
+          member={member}
+          platform={platform}
+          defaultMessage={defaultMessage}
+          disabled={disabled}
+          pending={pending}
+          execute={execute}
+          drafts={drafts[draftKey(member)] ?? {}}
+          updateDraft={updateDraft}
+          onHoverPhase={setHoverPhase}
+        />
+      ))}
     </div>
   </Modal>
 }

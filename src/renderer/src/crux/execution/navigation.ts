@@ -12,6 +12,7 @@ export function openConversationInGlobalChat(target: {
   readonly threadId: string
   readonly cwd: string
   readonly source: 'work' | 'code'
+  readonly openChanges?: boolean
 }): void {
   const nav = useConversationNavigation.getState()
   nav.setPendingOpen({
@@ -19,6 +20,7 @@ export function openConversationInGlobalChat(target: {
     source: target.source,
     threadId: target.threadId,
     issuedAt: Date.now(),
+    ...(target.openChanges ? { openChanges: true } : {}),
   })
   if (target.source === 'work') {
     nav.setActiveCodeTarget(null)
@@ -42,13 +44,14 @@ export function openFocusedConversationInHome(target: FocusedConversationTarget)
 export function openExecutionSessionConversation(
   session: TaskExecutionSession,
   mode: 'home' | 'global' = 'home',
+  options?: { readonly openChanges?: boolean },
 ): void {
   const cwd = session.workspace.isolation === 'worktree' ? session.workspace.worktreePath : session.workspace.repoRoot
   if (!session.worktreeReclamation && session.threadId && cwd && session.intent === 'implement' && session.workspace.isolation !== 'readonly' &&
     (session.workspaceKey === 'local' || isExternalPanelTask(session)) &&
     useCrux.getState().workspaceContext.key === session.workspaceKey) {
     if (mode === 'global') {
-      openConversationInGlobalChat({ threadId: session.threadId, cwd, source: 'code' })
+      openConversationInGlobalChat({ threadId: session.threadId, cwd, source: 'code', openChanges: options?.openChanges })
       return
     }
     const agentId =

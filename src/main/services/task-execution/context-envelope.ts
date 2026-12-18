@@ -372,17 +372,17 @@ export function buildRideAlongDelta(
   },
   userText: string,
 ): RideAlongDeltaResult {
-  const nextDigest = computeTaskBriefDigest(latest.acceptanceCriteria, latest.confirmedNotes)
-  if (nextDigest === previousDigest) {
+  const criteria = normalizeStringList(latest.acceptanceCriteria)
+  const notes = normalizeStringList(latest.confirmedNotes)
+  const nextDigest = computeTaskBriefDigest(criteria, notes)
+  const isEmpty = criteria.length === 0 && notes.length === 0
+  if (nextDigest === previousDigest || (previousDigest === undefined && isEmpty)) {
     return {
       userText,
       nextDigest,
       hasDelta: false,
     }
   }
-
-  const criteria = normalizeStringList(latest.acceptanceCriteria)
-  const notes = normalizeStringList(latest.confirmedNotes)
 
   const deltaLines: string[] = [
     '[Task Update Delta]',

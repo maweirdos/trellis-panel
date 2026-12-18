@@ -13,6 +13,7 @@ import { normalizeSettings, useApp } from '@/store'
 import type { McpInfo, Settings } from '@shared/types'
 import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 import { version as appVersion, license as appLicense } from '../../../../package.json'
+import { NotificationPreferences } from './settings/NotificationPreferences'
 import { ProfileSettings } from './settings/ProfileSettings'
 import { StorageSettings } from './settings/StorageSettings'
 import { VoiceSettings } from './settings/VoiceSettings'
@@ -222,6 +223,8 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
             className="my-input font-mono" placeholder="Alt+N" />
         </PreferenceRow>
       </PreferenceSection>}
+
+      {view === 'preferences' && <NotificationPreferences />}
 
       {view === 'daemon' && <>
         <DaemonSettings />

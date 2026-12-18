@@ -1,4 +1,4 @@
-import { ArchiveRestore, ArrowUpRight, ChevronRight, RefreshCw, Square } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, RefreshCw, Square } from 'lucide-react'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
@@ -32,8 +32,19 @@ const sameRun = (left: RunRef | undefined, right: RunRef): boolean =>
   left?.runId === right.runId && left.revision === right.revision
 type StopReceipt = { commandId: string; run: RunRef; pending: boolean; text: string }
 
-export function ManagedWorkflowRecovery({ root }: { root: string }): JSX.Element | null {
-  const [open, setOpen] = useState(false)
+export function canInspectManagedWorkflow(): boolean {
+  return hasIpc && typeof api.managedWorkflow?.inspectRecovery === 'function'
+}
+
+export function ManagedWorkflowRecovery({
+  root,
+  open,
+  onClose,
+}: {
+  readonly root: string
+  readonly open: boolean
+  readonly onClose: () => void
+}): JSX.Element | null {
   const [record, setRecord] = useState<WorkflowWorkspaceRecovery>()
   const [target, setTarget] = useState<RunRef>()
   const [busy, setBusy] = useState(false)
@@ -41,9 +52,10 @@ export function ManagedWorkflowRecovery({ root }: { root: string }): JSX.Element
   const [receipts, setReceipts] = useState<StopReceipt[]>([])
   const generation = useRef(0)
   const lock = useRef(false)
+  const wasOpen = useRef(false)
   const canInteract = useInteractionGuard()
   const signal = useInteractionSignal()
-  if (!hasIpc || typeof api.managedWorkflow?.inspectRecovery !== 'function') return null
+  const available = canInspectManagedWorkflow()
 
   function current(ticket: number): boolean {
     return generation.current === ticket && !signal?.aborted && canInteract() &&
@@ -128,19 +140,33 @@ export function ManagedWorkflowRecovery({ root }: { root: string }): JSX.Element
     })
   }
 
-  return <>
-    <button type="button" className="my-icon-control" aria-label="核对受管工作流" title="核对受管工作流" onClick={() => {
+  useEffect(() => {
+    if (!available) return
+    if (open && !wasOpen.current) {
+      wasOpen.current = true
       if (lock.current || !canInteract()) return
       generation.current++
-      setTarget(undefined); setRecord(undefined)
-      setOpen(true)
+      setTarget(undefined)
+      setRecord(undefined)
+      setIssue('')
       void execute(ticket => read(undefined, ticket))
-    }}><ArchiveRestore size={16} aria-hidden="true" /></button>
+    } else if (!open && wasOpen.current) {
+      wasOpen.current = false
+      generation.current++
+      setTarget(undefined)
+      setRecord(undefined)
+      setBusy(false)
+    }
+  }, [available, open])
+
+  if (!available) return null
+
+  return (
     <Modal open={open} placement="center" onClose={() => {
       if (lock.current) return
       generation.current++
       setTarget(undefined); setRecord(undefined)
-      setOpen(false)
+      onClose()
     }} ariaLabel="受管工作流" width={560}>
       <section className="space-y-3 p-4">
         <h2 className="my-item-title">受管工作流</h2>
@@ -180,5 +206,5 @@ export function ManagedWorkflowRecovery({ root }: { root: string }): JSX.Element
         </div>
       </section>
     </Modal>
-  </>
+  )
 }

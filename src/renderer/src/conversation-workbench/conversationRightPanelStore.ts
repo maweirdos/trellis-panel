@@ -24,7 +24,6 @@ export type ConversationRightPanelSurface =
   | ConversationThreadSurface
   | ConversationArtifactSurface
   | ConversationChangesSurface
-  | { readonly id: 'project' | 'files' | 'scripts' | 'terminal'; readonly kind: 'project' | 'files' | 'scripts' | 'terminal' }
   | { readonly id: `file:${string}`; readonly kind: 'file'; readonly path: string; readonly line?: number }
 
 export interface ConversationRightPanelState {
@@ -72,7 +71,7 @@ export function conversationChangesSurface(options?: {
     ...(options?.scope ? { scope: options.scope } : {}),
     ...(options?.runId ? { runId: options.runId } : {}),
     ...(options?.focusPath ? { focusPath: options.focusPath } : {}),
-    ...(options?.repoPath ? { repoPath: options.repoPath } : {}),
+    ...(options?.repoPath !== undefined ? { repoPath: options.repoPath } : {}),
   }
 }
 
@@ -97,8 +96,6 @@ export function conversationArtifactSurface(input: {
 function decodeSurface(value: unknown): ConversationRightPanelSurface | undefined {
   if (!value || typeof value !== 'object' || !('kind' in value)) return undefined
   switch (value.kind) {
-    case 'project': case 'files': case 'scripts': case 'terminal':
-      return { id: value.kind, kind: value.kind }
     case 'changes': {
       const scope = 'scope' in value && (value.scope === 'turn' || value.scope === 'workspace' || value.scope === 'branch')
         ? value.scope : undefined
@@ -106,7 +103,7 @@ function decodeSurface(value: unknown): ConversationRightPanelSurface | undefine
         ? value.runId : undefined
       const focusPath = 'focusPath' in value && typeof value.focusPath === 'string' && value.focusPath.length > 0 && value.focusPath.length <= 4096
         ? value.focusPath : undefined
-      const repoPath = 'repoPath' in value && typeof value.repoPath === 'string' && value.repoPath.length > 0 && value.repoPath.length <= 250
+      const repoPath = 'repoPath' in value && typeof value.repoPath === 'string' && value.repoPath.length <= 250
         ? value.repoPath : undefined
       return conversationChangesSurface({ scope, runId, focusPath, repoPath })
     }
@@ -243,7 +240,7 @@ export function useConversationRightPanel(ownerKey: string | null, hostThreadId:
   const hide = (): void => update(current => current.isOpen ? { ...current, isOpen: false } : current)
   const show = (): void => update(current => visiblePanel(current, relatedThreads).surfaces.length
     ? { ...current, isOpen: true }
-    : openConversationSurface(current, { id: 'project', kind: 'project' }))
+    : openConversationSurface(current, conversationChangesSurface()))
   const move = (surfaceId: string, toIndex: number): void => update(current => {
     const target = visiblePanel(current, relatedThreads).surfaces[toIndex]
     const fromIndex = current.surfaces.findIndex(surface => surface.id === surfaceId)

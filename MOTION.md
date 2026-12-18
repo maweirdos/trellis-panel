@@ -155,6 +155,7 @@ tactile:
 | **Diff 逐块确认与折叠** | 采纳变更时删除行以 `230ms standard`（`1fr → 0fr`）平滑折叠收拢，保留行执行 `420ms` `.my-diff-accept-flash` 淡绿确认微光；保存预览弹窗统一走 `Modal` 双态进退场 | `.my-diff-line-collapse`、`.my-diff-accept-flash` | 严禁裸 `animate-fade-in` 绕过 `usePresence` 退场 |
 | **连接心跳信号** | 统一 `KnockIndicator` 与网关状态灯语义：在线慢呼吸（`2200ms out`）、重连/待批准敏捷琥珀脉冲（`1100ms out`）、离线静止红点 | `KnockIndicator`、`.my-signal-pulse` | 离屏或 `prefers-reduced-motion` 时立即停止脉冲循环 |
 | **交互式极简空状态** | 默认 `EmptyState` 使用纯主题色极简双层纸页矢量图；悬停或聚焦操作按钮时纸页轻柔扇形探出（`220ms spring`），静息终态归位无抖动 | `EmptyState`、`.my-empty-folder` | 传入自定义 `icon` 时保留调用方图标不做干扰 |
+| **表意与结果预演动效** | 面向去掉文字后仍难一眼看懂意图或选项差异的界面：采用产品同源令牌与几何语法（虚实线、空实心、连断、节点形变与阻断符），以「起点 → 推进 → 形变确认 → 停顿留白」演练因果；遵循混合节奏（切项演 1 遍后静驻终态，悬停/聚焦控制项或图示时温和循环），杜绝死板蚂蚁线与卡通插画 | 业务专用预演原语（如 `GitDeliveryGraph`） | 仅在真有理解门槛时紧凑启用（不挤占主内容区）；围绕真实对象标识且不因预演触发额外重型 I/O；`reduced-motion` 下取消循环仅留清晰静帧终态 |
 
 ---
 

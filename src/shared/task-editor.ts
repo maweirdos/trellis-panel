@@ -7,11 +7,20 @@ export const taskEditorRequestSchema = z.strictObject({
       part !== '' && part !== '.' && part !== '..' && !/[\\:\0\r\n]/.test(part))),
   location: z.enum(['task', 'original', 'integration']).optional(),
   integrationId: z.string().uuid().optional(),
-  action: z.enum(['open', 'choose', 'folder', 'copy']),
+  action: z.enum(['open', 'choose', 'detect', 'folder', 'copy']),
+  executable: z.string().min(1).max(4096).optional(),
 })
 
 export type TaskEditorRequest = z.infer<typeof taskEditorRequestSchema>
 
+export interface TaskEditorCandidate {
+  readonly executable: string
+  readonly name: string
+  readonly recommended?: boolean
+  readonly iconDataUrl?: string
+}
+
 export type TaskEditorResponse =
   | { status: 'configured' | 'requested'; editor: string }
+  | { status: 'detected'; saved: TaskEditorCandidate | null; candidates: TaskEditorCandidate[] }
   | { status: 'canceled' | 'folderOpened' | 'pathCopied' }

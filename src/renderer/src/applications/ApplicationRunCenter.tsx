@@ -1,12 +1,12 @@
 import { Activity, ArrowLeft, ChevronRight, FolderOpen, Loader2, RefreshCw, Square, Terminal, X } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
 import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
 import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import { useCrux } from '@/crux/store'
 import { projectRootKey } from '@/my/navigation'
 import { useMy } from '@/my/store'
-import { Button, DisclosureGrid, Modal, Tooltip } from '@/my/ui'
+import { Button, DisclosureGrid, Modal, Tooltip, useRetainedValue } from '@/my/ui'
 import { useApp } from '@/store'
 import type { ApplicationInstanceSummary, ApplicationTaskServiceUse } from '@shared/app-runtime'
 import { ActivityPopover } from './ActivityPopover'
@@ -14,8 +14,20 @@ import { ActivityGlyph } from './ActivityPrimitives'
 import { ProcessStatus, ReadinessStatus } from './ApplicationList'
 import { ApplicationRunFacts } from './ApplicationRunFacts'
 import { InstanceOutput } from './InstanceOutput'
-import { buildActivitySections, computeTopbarActivitySummary } from './activity-model'
+import {
+  buildActivitySections,
+  computeTopbarActivitySummary,
+  dismissReviewSession,
+  useDismissedReviewSessions,
+} from './activity-model'
 import { instanceKey, operateInstance, refreshApplicationInstances, runReceiptMessage, useApplicationInstances } from './useApplicationInstances'
+
+const TaskAdoptionDialog = lazy(() =>
+  import('@/crux/execution/TaskAdoptionDialog').then((m) => ({ default: m.TaskAdoptionDialog })),
+)
+const TaskCodeDeliveryDialog = lazy(() =>
+  import('@/crux/execution/TaskCodeDeliveryDialog').then((m) => ({ default: m.TaskCodeDeliveryDialog })),
+)
 
 const OPEN_ACTIVITY_EVENT = 'crux:open-activity-popover'
 
@@ -61,6 +73,7 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
   const page = useApp((s) => s.page)
   const cruxModule = useCrux((s) => s.module)
   const focusedThread = useAgentChatBridge((s) => s.focusedThread)
+  const dismissedReviews = useDismissedReviewSessions()
 
   useEffect(() => ensureExecutionsSubscribed(), [ensureExecutionsSubscribed])
 
@@ -70,8 +83,9 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
       buildActivitySections(executionSessions, {
         focused: focusedThread ? { threadId: focusedThread.threadId, sessionId: focusedThread.sessionId } : null,
         isViewingChat,
+        dismissedReviews,
       }),
-    [executionSessions, focusedThread, isViewingChat],
+    [dismissedReviews, executionSessions, focusedThread, isViewingChat],
   )
 
   const uncertain = state.receipts.some((item) => item.unknown || item.result?.ok === false)
@@ -87,6 +101,7 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
 
   const [popoverOpen, setPopoverOpen] = useState(false)
   const [opsModalOpen, setOpsModalOpen] = useState(false)
+  const [deliveryDialog, setDeliveryDialog] = useState<{ readonly kind: 'apply' | 'commit'; readonly sessionId: string } | null>(null)
   const [selected, setSelected] = useState<ApplicationInstanceSummary | null>(null)
   const [locating, setLocating] = useState(false)
   const [locateError, setLocateError] = useState<{ key: string; message: string } | null>(null)
@@ -146,10 +161,17 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
   const pillTooltip = !hasIpc
     ? '工作活动 (Alt+A)'
     : topbarSummary.tone === 'idle'
-      ? topbarSummary.hasServices
-        ? `工作活动 · ${topbarSummary.serviceCount} 个本机服务 (Alt+A)`
-        : '工作活动 (Alt+A)'
+      ? topbarSummary.reviewCount > 0
+        ? `工作活动 · ${topbarSummary.reviewCount} 项待处理改动 (Alt+A)`
+        : topbarSummary.hasServices
+          ? `工作活动 · ${topbarSummary.serviceCount} 个本机服务 (Alt+A)`
+          : '工作活动 (Alt+A)'
       : `工作活动 · ${topbarSummary.count} ${topbarSummary.label} (Alt+A)`
+  const deliverySession = deliveryDialog
+    ? executionSessions.find((item) => item.id === deliveryDialog.sessionId) ?? null
+    : null
+  const retainedApplySession = useRetainedValue(deliveryDialog?.kind === 'apply' ? deliverySession : null)
+  const retainedCommitSession = useRetainedValue(deliveryDialog?.kind === 'commit' ? deliverySession : null)
 
   const recordReferenceOperation = (key: string, value: Omit<ReferenceOperation, 'sequence'>): void => {
     const receipt = { ...value, sequence: ++referenceSequence.current }
@@ -262,6 +284,9 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
             onClose={() => setPopoverOpen(false)}
             onRefresh={refreshAll}
             onOpenOpsModal={openOpsModal}
+            onApplyDelivery={(session) => setDeliveryDialog({ kind: 'apply', sessionId: session.id })}
+            onCommitDelivery={(session) => setDeliveryDialog({ kind: 'commit', sessionId: session.id })}
+            onDismissReview={(session) => dismissReviewSession(session)}
           />
         </span>
       ) : (
@@ -479,6 +504,24 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
           </div>
         </div>
       </Modal>
+      {retainedApplySession && (
+        <Suspense fallback={null}>
+          <TaskAdoptionDialog
+            open={Boolean(deliveryDialog?.kind === 'apply' && deliverySession)}
+            session={retainedApplySession}
+            close={() => setDeliveryDialog(null)}
+          />
+        </Suspense>
+      )}
+      {retainedCommitSession && (
+        <Suspense fallback={null}>
+          <TaskCodeDeliveryDialog
+            open={Boolean(deliveryDialog?.kind === 'commit' && deliverySession)}
+            session={retainedCommitSession}
+            close={() => setDeliveryDialog(null)}
+          />
+        </Suspense>
+      )}
     </>
   )
 }

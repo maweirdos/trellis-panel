@@ -38,6 +38,13 @@
   padding-block: var(--my-space-14);
 }
 
+.te-code-inline-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
 .te-code-route {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
@@ -119,6 +126,36 @@
 
 .te-code-file .te-dev-trigger {
   padding-block: var(--my-space-6);
+  gap: var(--my-space-6);
+}
+
+.te-code-file-path {
+  display: flex;
+  align-items: baseline;
+  gap: var(--my-space-6);
+  min-width: 0;
+  flex: 1 1 0;
+}
+
+.te-code-file-name {
+  flex: 0 0 auto;
+  max-width: 68%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+}
+
+.te-code-file-dir {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
 }
 
 .te-code-file .te-dev-trigger:hover {

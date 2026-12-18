@@ -15,6 +15,7 @@ import { GitReadError, readGit } from './git-readonly-reader'
 export interface FastRepoMeta {
   repoRoot: string
   gitDirectory: string
+  commonDirectory: string
   indexPath: string
   objectFormat: 'sha1' | 'sha256'
 }
@@ -32,13 +33,14 @@ interface CleanFilterCacheEntry {
   fingerprints: StatFingerprint[]
 }
 
-const FILTER_CACHE_TTL_MS = 30_000
+const FILTER_CACHE_TTL_MS = 5 * 60_000
 const REPO_META_CACHE_MAX = 64
 const MAX_ATTR_SCAN_BYTES = 256 * 1024
 const LS_FILES_CAP_BYTES = 16 * 1024 * 1024
 
 const repoMetaCache = new Map<string, FastRepoMeta>()
 const cleanFilterCache = new Map<string, CleanFilterCacheEntry>()
+const cleanCommonNoDriverCache = new Map<string, CleanFilterCacheEntry>()
 const inFlightFilterChecks = new Map<string, Promise<void>>()
 
 function normPathKey(p: string): string {
@@ -85,6 +87,12 @@ function expandHomePath(raw: string): string {
     return join(homedir(), trimmed.slice(2))
   }
   return trimmed
+}
+
+function defaultGlobalConfigPath(): string {
+  const xdg = process.env.XDG_CONFIG_HOME?.trim()
+  if (xdg) return join(xdg, 'git', 'config')
+  return join(homedir(), '.config', 'git', 'config')
 }
 
 function defaultGlobalAttributesPath(): string {
@@ -145,11 +153,53 @@ export async function fastResolveRepoMeta(inputRoot: string): Promise<FastRepoMe
             const meta: FastRepoMeta = {
               repoRoot: canonicalInput,
               gitDirectory: dotGitPath,
+              commonDirectory: dotGitPath,
               indexPath: join(dotGitPath, 'index'),
               objectFormat
             }
             lruPut(repoMetaCache, key, meta, REPO_META_CACHE_MAX)
             return meta
+          }
+        }
+      }
+    } else if (!dotGitStat.isSymbolicLink() && dotGitStat.isFile() && dotGitStat.size <= 4096) {
+      // Fast-path Git worktree `.git` pointer file (`gitdir: ...`) to avoid spawning `git rev-parse`.
+      const pointer = readFileSync(dotGitPath, 'utf8').trim()
+      const match = /^gitdir:\s*(.+)$/i.exec(pointer)
+      if (match?.[1]) {
+        const worktreeGitDir = resolve(canonicalInput, match[1].trim())
+        const wtStat = lstatSync(worktreeGitDir)
+        if (!wtStat.isSymbolicLink() && wtStat.isDirectory() && existsSync(join(worktreeGitDir, 'HEAD'))) {
+          const commonDirFile = join(worktreeGitDir, 'commondir')
+          const commonDir = existsSync(commonDirFile)
+            ? resolve(worktreeGitDir, readFileSync(commonDirFile, 'utf8').trim())
+            : worktreeGitDir
+          const configPath = join(commonDir, 'config')
+          if (existsSync(configPath)) {
+            const configStat = statSync(configPath)
+            if (configStat.isFile() && configStat.size <= MAX_ATTR_SCAN_BYTES) {
+              const cfgText = readFileSync(configPath, 'utf8')
+              const worktreeConfigPath = join(worktreeGitDir, 'config.worktree')
+              const worktreeCfgText = existsSync(worktreeConfigPath)
+                ? readFileSync(worktreeConfigPath, 'utf8')
+                : ''
+              if (!/^\s*worktree\s*=/im.test(cfgText) && !/^\s*worktree\s*=/im.test(worktreeCfgText)) {
+                const objectFormat: 'sha1' | 'sha256' =
+                  /\bobjectformat\s*=\s*sha256\b/i.test(cfgText) ||
+                  /\bobjectformat\s*=\s*sha256\b/i.test(worktreeCfgText)
+                    ? 'sha256'
+                    : 'sha1'
+                const meta: FastRepoMeta = {
+                  repoRoot: canonicalInput,
+                  gitDirectory: worktreeGitDir,
+                  commonDirectory: commonDir,
+                  indexPath: join(worktreeGitDir, 'index'),
+                  objectFormat
+                }
+                lruPut(repoMetaCache, key, meta, REPO_META_CACHE_MAX)
+                return meta
+              }
+            }
           }
         }
       }
@@ -162,6 +212,7 @@ export async function fastResolveRepoMeta(inputRoot: string): Promise<FastRepoMe
     'rev-parse',
     '--show-toplevel',
     '--absolute-git-dir',
+    '--git-common-dir',
     '--git-path',
     'index',
     '--show-object-format'
@@ -170,14 +221,15 @@ export async function fastResolveRepoMeta(inputRoot: string): Promise<FastRepoMe
     throw new GitReadError(IpcErrorCode.NotFound, '所选目录不是 Git 仓库')
   }
   const lines = res.out.trim().split(/\r?\n/)
-  if (lines.length < 4) {
+  if (lines.length < 5) {
     throw new GitReadError(IpcErrorCode.Io, '无法解析 Git 工作区元数据')
   }
   const repoRoot = realpathSync(lines[0].trim())
   const gitDirectory = resolve(canonicalInput, lines[1].trim())
-  const indexPath = resolve(canonicalInput, lines[2].trim())
-  const objectFormat = lines[3].trim() === 'sha256' ? 'sha256' : 'sha1'
-  const meta: FastRepoMeta = { repoRoot, gitDirectory, indexPath, objectFormat }
+  const commonDirectory = resolve(canonicalInput, lines[2].trim())
+  const indexPath = resolve(canonicalInput, lines[3].trim())
+  const objectFormat = lines[4].trim() === 'sha256' ? 'sha256' : 'sha1'
+  const meta: FastRepoMeta = { repoRoot, gitDirectory, commonDirectory, indexPath, objectFormat }
   lruPut(repoMetaCache, key, meta, REPO_META_CACHE_MAX)
   lruPut(repoMetaCache, normPathKey(repoRoot), meta, REPO_META_CACHE_MAX)
   return meta
@@ -186,16 +238,20 @@ export async function fastResolveRepoMeta(inputRoot: string): Promise<FastRepoMe
 export function invalidateFilterSafetyCache(root?: string): void {
   if (!root) {
     cleanFilterCache.clear()
+    cleanCommonNoDriverCache.clear()
     repoMetaCache.clear()
     return
   }
   const key = normPathKey(root)
+  const meta = repoMetaCache.get(key)
+  if (meta) cleanCommonNoDriverCache.delete(normPathKey(meta.commonDirectory))
   cleanFilterCache.delete(key)
   repoMetaCache.delete(key)
 }
 
 export interface FilterSafetyOptions {
   gitDirectory?: string
+  commonDirectory?: string
   includeUntracked?: boolean
   paths?: readonly string[]
   deniedMessage?: string
@@ -234,13 +290,38 @@ export async function ensureNoActiveWorktreeFilters(
     return
   }
 
-  // Deduplicate concurrent whole-repo verifications (e.g. History + Workspace racing on cold start).
+  // Share clean no-driver cache across main repo + linked worktrees sharing the same commonDirectory.
+  let resolvedGitDirectory = options.gitDirectory
+  let resolvedCommonDirectory = options.commonDirectory
+  if (!resolvedGitDirectory || !resolvedCommonDirectory) {
+    const meta = await fastResolveRepoMeta(repoRoot)
+    resolvedGitDirectory = resolvedGitDirectory ?? meta.gitDirectory
+    resolvedCommonDirectory = resolvedCommonDirectory ?? meta.commonDirectory
+  }
+  const commonKey = normPathKey(resolvedCommonDirectory)
+  const worktreeConfigPath = join(resolvedGitDirectory, 'config.worktree')
+  const sharedCommonCached = cleanCommonNoDriverCache.get(commonKey)
+  if (
+    sharedCommonCached &&
+    sharedCommonCached.expiresAt > Date.now() &&
+    !existsSync(worktreeConfigPath) &&
+    fingerprintsMatch(sharedCommonCached.fingerprints)
+  ) {
+    return
+  }
+
+  // Deduplicate concurrent whole-repo verifications (sharing across worktrees of the same commonDir when no config.worktree).
   const isWholeRepo = !options.paths || options.paths.length === 0
+  const flightKey = isWholeRepo && !existsSync(worktreeConfigPath) ? `common:${commonKey}` : key
   if (isWholeRepo) {
-    const existing = inFlightFilterChecks.get(key)
+    const existing = inFlightFilterChecks.get(flightKey)
     if (existing) {
       await existing
       // Re-check cache after concurrent run; if the other run didn't cover untracked, continue.
+      const afterCommon = cleanCommonNoDriverCache.get(commonKey)
+      if (afterCommon && afterCommon.expiresAt > Date.now() && !existsSync(worktreeConfigPath) && fingerprintsMatch(afterCommon.fingerprints)) {
+        return
+      }
       const after = cleanFilterCache.get(key)
       if (after && after.expiresAt > Date.now() && (!includeUntracked || after.includesUntracked)) {
         return
@@ -249,19 +330,16 @@ export async function ensureNoActiveWorktreeFilters(
   }
 
   const runCheck = async (): Promise<void> => {
-    const gitDirectory = options.gitDirectory ?? (await fastResolveRepoMeta(repoRoot)).gitDirectory
+    const commonDirectory = resolvedCommonDirectory
     const lsArgs = ['ls-files', '--cached', '--others', '--exclude-standard', '-z']
 
-    const [configRes, lsRes] = await Promise.all([
-      readGit(repoRoot, [
-        'config',
-        '--null',
-        '--get-regexp',
-        '^(filter\\..*\\.(clean|smudge|process)|core\\.attributesfile)$'
-      ]),
-      isWholeRepo
-        ? readGit(repoRoot, lsArgs, { maxBytes: LS_FILES_CAP_BYTES })
-        : Promise.resolve(null)
+    // Check configured filter drivers first: 99% of repositories have no external filter
+    // drivers and can skip the full-repo `git ls-files --cached --others` scan completely.
+    const configRes = await readGit(repoRoot, [
+      'config',
+      '--null',
+      '--get-regexp',
+      '^(filter\\..*\\.(clean|smudge|process)|core\\.attributesfile)$'
     ])
 
     if (configRes.code !== 0 && configRes.code !== 1) {
@@ -285,11 +363,17 @@ export async function ensureNoActiveWorktreeFilters(
       }
     }
 
-    const infoAttributesPath = join(gitDirectory, 'info', 'attributes')
+    const infoAttributesPath = join(commonDirectory, 'info', 'attributes')
     const globalAttributesPath = configuredAttrFile ?? defaultGlobalAttributesPath()
     const rootAttributesPath = join(repoRoot, '.gitattributes')
+    const commonConfigFingerprints: StatFingerprint[] = [
+      statFingerprint(join(commonDirectory, 'config')),
+      statFingerprint(join(homedir(), '.gitconfig')),
+      statFingerprint(defaultGlobalConfigPath())
+    ]
     const baseFingerprints: StatFingerprint[] = [
-      statFingerprint(join(gitDirectory, 'config')),
+      ...commonConfigFingerprints,
+      statFingerprint(worktreeConfigPath),
       statFingerprint(infoAttributesPath),
       statFingerprint(globalAttributesPath),
       statFingerprint(rootAttributesPath)
@@ -303,9 +387,21 @@ export async function ensureNoActiveWorktreeFilters(
           { expiresAt: Date.now() + FILTER_CACHE_TTL_MS, includesUntracked: true, fingerprints: baseFingerprints },
           REPO_META_CACHE_MAX
         )
+        if (!existsSync(worktreeConfigPath)) {
+          lruPut(
+            cleanCommonNoDriverCache,
+            commonKey,
+            { expiresAt: Date.now() + FILTER_CACHE_TTL_MS, includesUntracked: true, fingerprints: commonConfigFingerprints },
+            REPO_META_CACHE_MAX
+          )
+        }
       }
       return
     }
+
+    const lsRes = isWholeRepo
+      ? await readGit(repoRoot, lsArgs, { maxBytes: LS_FILES_CAP_BYTES })
+      : null
 
     // Collect every attributes file that Git could consult; skip check-attr only when NONE mention `filter`.
     let mustRunCheckAttr =
@@ -395,9 +491,9 @@ export async function ensureNoActiveWorktreeFilters(
 
   if (isWholeRepo) {
     const promise = runCheck().finally(() => {
-      if (inFlightFilterChecks.get(key) === promise) inFlightFilterChecks.delete(key)
+      if (inFlightFilterChecks.get(flightKey) === promise) inFlightFilterChecks.delete(flightKey)
     })
-    inFlightFilterChecks.set(key, promise)
+    inFlightFilterChecks.set(flightKey, promise)
     await promise
   } else {
     await runCheck()

@@ -1,0 +1,1239 @@
+/* Native Crux Git Delivery Topology Graph & 5-Mode Kinetic Motion.
+ * Consumes only canonical tokens from packages/workspace-ui/src/styles/my-tokens.css. */
+
+.my-root .crux-gdg {
+  position: relative;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-canvas);
+  padding: var(--my-space-8) var(--my-space-12);
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-2);
+  min-width: 0;
+}
+
+.my-root .crux-gdg.is-compact {
+  padding: var(--my-space-8) var(--my-space-10) var(--my-space-6);
+}
+
+.my-root .crux-gdg.is-compact .crux-gdg-top {
+  padding-left: var(--my-space-20);
+}
+
+.my-root .crux-gdg-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding-left: var(--my-space-36);
+  min-height: var(--my-space-20);
+}
+
+.my-root .crux-gdg.is-direct .crux-gdg-top {
+  padding-left: 0;
+  justify-content: flex-end;
+}
+
+.my-root .crux-gdg-ident {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+  max-width: 100%;
+  transition: opacity var(--my-motion-normal) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-ident.is-settled {
+  opacity: 0.48;
+}
+
+.my-root .crux-gdg-swatch {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--my-radius-full);
+  flex-shrink: 0;
+}
+
+.my-root .crux-gdg-swatch.is-lane-0 {
+  background: var(--my-git-lane-0);
+  box-shadow: 0 0 0 3px var(--my-git-lane-0-halo);
+}
+
+.my-root .crux-gdg-swatch.is-lane-1 {
+  background: var(--my-git-lane-1);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--my-git-lane-1) 18%, transparent);
+}
+
+.my-root .crux-gdg-branch {
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.my-root .crux-gdg-branch-prefix {
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .crux-gdg-branch-core {
+  color: var(--my-txt-primary);
+}
+
+.my-root .crux-gdg-pill {
+  height: 18px;
+  padding: 0 var(--my-space-6);
+  border-radius: var(--my-radius-full);
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-pill.is-work {
+  background: color-mix(in oklab, var(--my-git-lane-1) 15%, transparent);
+  color: var(--my-git-lane-1);
+}
+
+.my-root .crux-gdg-pill.is-pr {
+  background: color-mix(in oklab, var(--my-git-lane-4) 15%, transparent);
+  color: var(--my-git-lane-4);
+}
+
+.my-root .crux-gdg-pill.is-done {
+  background: color-mix(in oklab, var(--my-git-lane-3) 16%, transparent);
+  color: var(--my-git-lane-3);
+}
+
+.my-root .crux-gdg-pill.is-head {
+  background: color-mix(in oklab, var(--my-git-lane-0) 13%, transparent);
+  color: var(--my-git-lane-0);
+  font-family: var(--my-font-sans);
+}
+
+.my-root .crux-gdg-status {
+  height: 19px;
+  padding: 0 var(--my-space-7);
+  border-radius: var(--my-radius-full);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--my-txt-tertiary);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+  animation: crux-gdg-status-in var(--my-motion-page) var(--my-ease-spring) backwards;
+}
+
+.my-root .crux-gdg-status.is-local {
+  background: color-mix(in oklab, var(--my-git-lane-0) 13%, transparent);
+  color: var(--my-git-lane-0);
+}
+
+.my-root .crux-gdg-status.is-push {
+  background: color-mix(in oklab, var(--my-git-lane-3) 14%, transparent);
+  color: var(--my-git-lane-3);
+}
+
+.my-root .crux-gdg-status.is-pr {
+  background: color-mix(in oklab, var(--my-git-lane-4) 14%, transparent);
+  color: var(--my-git-lane-4);
+}
+
+.my-root .crux-gdg-status.is-warn {
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-git-lane-2);
+}
+
+@keyframes crux-gdg-status-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--my-space-3));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Hover popover revealing full real branch name & worktree dir (opens downward inside card to avoid clipping) */
+.my-root .crux-gdg-tip {
+  position: absolute;
+  left: 0;
+  top: calc(100% + var(--my-space-4));
+  max-width: min(360px, calc(100vw - 32px));
+  padding: var(--my-space-6) var(--my-space-8);
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-strong);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-overlay-100);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(calc(-1 * var(--my-motion-shift-xs))) scale(var(--my-motion-tooltip-scale));
+  transition:
+    opacity var(--my-motion-exit) var(--my-ease-exit),
+    transform var(--my-motion-exit) var(--my-ease-exit);
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-2);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.my-root .crux-gdg-ident:hover .crux-gdg-tip {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-spring),
+    transform var(--my-motion-fast) var(--my-ease-spring);
+}
+
+.my-root .crux-gdg-tip-row {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+  font-size: var(--my-text-2xs);
+  font-family: var(--my-font-mono);
+  color: var(--my-txt-primary);
+}
+
+.my-root .crux-gdg-tip-row > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.my-root .crux-gdg-tip-key {
+  font-family: var(--my-font-sans);
+  color: var(--my-txt-tertiary);
+}
+
+/* Middle Vector Railway Plane */
+.my-root .crux-gdg-rail {
+  position: relative;
+  width: 100%;
+  height: 46px;
+}
+
+.my-root .crux-gdg.is-direct .crux-gdg-rail {
+  height: 34px;
+}
+
+.my-root .crux-gdg-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.my-root .crux-gdg-lane-main {
+  fill: none;
+  stroke: var(--my-git-lane-0);
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-lane-uncommitted {
+  fill: none;
+  stroke: var(--my-git-lane-0);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-dasharray: 3.2 3.2;
+  opacity: 0;
+  transition: opacity var(--my-motion-normal) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-lane-uncommitted.is-visible {
+  opacity: 1;
+}
+
+.my-root .crux-gdg-lane-work {
+  fill: none;
+  stroke: var(--my-git-lane-1);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  transition: opacity var(--my-motion-normal) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-lane-work.is-settled {
+  opacity: 0.34;
+}
+
+.my-root .crux-gdg-lane-guide {
+  fill: none;
+  stroke: var(--my-border-strong);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 3 4;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-lane-guide.is-dim {
+  opacity: 0.28;
+}
+
+.my-root .crux-gdg-lane-guide.is-hidden {
+  opacity: 0;
+}
+
+.my-root .crux-gdg-draw {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  opacity: 0;
+  transition:
+    stroke-dashoffset var(--my-motion-slow) var(--my-ease-spring),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-draw.is-active {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+
+.my-root .crux-gdg-draw.is-trunk-local {
+  stroke: var(--my-git-lane-0);
+}
+
+.my-root .crux-gdg-draw.is-warn {
+  stroke: var(--my-git-lane-2);
+}
+
+.my-root .crux-gdg-draw-push {
+  fill: none;
+  stroke: var(--my-git-lane-3);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  opacity: 0;
+  transition:
+    stroke-dashoffset var(--my-motion-slow) var(--my-ease-spring) 90ms,
+    opacity var(--my-motion-fast) var(--my-ease-out) 60ms;
+}
+
+.my-root .crux-gdg-draw-push.is-active {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+
+.my-root .crux-gdg-draw-push.is-instant {
+  transition-delay: 0ms, 0ms;
+}
+
+.my-root .crux-gdg-pr-arc {
+  fill: none;
+  stroke: var(--my-git-lane-4);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-dasharray: 3.5 3.5;
+  opacity: 0;
+  transition: opacity var(--my-motion-normal) var(--my-ease-out) 110ms;
+}
+
+.my-root .crux-gdg-pr-arc.is-visible {
+  opacity: 0.92;
+}
+
+.my-root .crux-gdg-pr-arrow {
+  fill: none;
+  stroke: var(--my-git-lane-4);
+  stroke-width: 1.65;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transition: opacity var(--my-motion-normal) var(--my-ease-out) 120ms;
+}
+
+.my-root .crux-gdg-pr-arrow.is-visible {
+  opacity: 1;
+}
+
+/* PR text with canvas cutout halo so it never clashes with the dashed arc */
+.my-root .crux-gdg-pr-label {
+  font-family: var(--my-font-mono);
+  font-size: 9px;
+  fill: var(--my-git-lane-4);
+  paint-order: stroke;
+  stroke: var(--my-bg-canvas);
+  stroke-width: 4.5px;
+  stroke-linejoin: round;
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out) 120ms;
+}
+
+.my-root .crux-gdg-pr-label.is-visible {
+  opacity: 1;
+}
+
+/* Comet tail locked strictly behind traveling orb (16 -> -84 = exact 100-unit sync!) */
+.my-root .crux-gdg-comet {
+  fill: none;
+  stroke-width: 2.8;
+  stroke-linecap: round;
+  stroke-dasharray: 16 140;
+  stroke-dashoffset: 16;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.my-root .crux-gdg-rail.is-preview-local .crux-gdg-comet-local,
+.my-root .crux-gdg-rail.is-preview-pr .crux-gdg-comet-pr,
+.my-root .crux-gdg-rail.is-preview-push-local .crux-gdg-comet-push-local,
+.my-root .crux-gdg-rail.is-preview-direct-local .crux-gdg-comet-direct-local {
+  animation: crux-gdg-comet-short 2.3s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-push .crux-gdg-comet-push,
+.my-root .crux-gdg-rail.is-preview-direct-push .crux-gdg-comet-direct-push {
+  animation: crux-gdg-comet-long 2.6s var(--my-ease-standard) infinite;
+}
+
+@keyframes crux-gdg-comet-short {
+  0% {
+    stroke-dashoffset: 16;
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.68;
+  }
+  52% {
+    stroke-dashoffset: -84;
+    opacity: 0.68;
+  }
+  60% {
+    stroke-dashoffset: -100;
+    opacity: 0;
+  }
+  100% {
+    stroke-dashoffset: -100;
+    opacity: 0;
+  }
+}
+
+@keyframes crux-gdg-comet-long {
+  0% {
+    stroke-dashoffset: 16;
+    opacity: 0;
+  }
+  7% {
+    opacity: 0.72;
+  }
+  60% {
+    stroke-dashoffset: -84;
+    opacity: 0.72;
+  }
+  68% {
+    stroke-dashoffset: -100;
+    opacity: 0;
+  }
+  100% {
+    stroke-dashoffset: -100;
+    opacity: 0;
+  }
+}
+
+/* Physical Traveling Commit Orbs */
+.my-root .crux-gdg-mover,
+.my-root .crux-gdg-mover-base {
+  opacity: 0;
+  pointer-events: none;
+  offset-rotate: 0deg;
+}
+
+.my-root .crux-gdg-mover-cutout {
+  fill: var(--my-bg-canvas);
+}
+
+.my-root .crux-gdg-mover-core {
+  fill: var(--my-git-lane-1);
+}
+
+.my-root .crux-gdg-mover-base .crux-gdg-mover-core {
+  fill: var(--my-git-lane-0);
+}
+
+.my-root .crux-gdg-rail.is-preview-local .crux-gdg-mover {
+  offset-path: var(--crux-gdg-path-local);
+  animation: crux-gdg-mover-short 2.3s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-local .crux-gdg-mover .crux-gdg-mover-core {
+  animation: crux-gdg-amber-blue 2.3s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-local .crux-gdg-mover-base {
+  offset-path: var(--crux-gdg-path-head);
+  animation: crux-gdg-mover-base-local 2.3s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-push .crux-gdg-mover {
+  offset-path: var(--crux-gdg-path-push);
+  animation: crux-gdg-mover-long 2.6s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-push .crux-gdg-mover .crux-gdg-mover-core {
+  animation: crux-gdg-amber-green 2.6s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-push .crux-gdg-mover-base {
+  offset-path: var(--crux-gdg-path-head);
+  animation: crux-gdg-mover-base-push 2.6s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-push .crux-gdg-mover-base .crux-gdg-mover-core {
+  animation: crux-gdg-blue-green-fast 2.6s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-pr .crux-gdg-mover {
+  offset-path: var(--crux-gdg-path-pr);
+  animation: crux-gdg-mover-short 2.3s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-pr .crux-gdg-mover .crux-gdg-mover-core {
+  animation: crux-gdg-amber-violet 2.3s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-push-local .crux-gdg-mover {
+  offset-path: var(--crux-gdg-path-push-local);
+  animation: crux-gdg-mover-short 2.3s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-push-local .crux-gdg-mover .crux-gdg-mover-core {
+  fill: var(--my-git-lane-3);
+}
+
+.my-root .crux-gdg-rail.is-preview-direct-local .crux-gdg-mover {
+  offset-path: var(--crux-gdg-path-direct-local);
+  animation: crux-gdg-mover-short 2.3s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-direct-local .crux-gdg-mover .crux-gdg-mover-core {
+  fill: var(--my-git-lane-0);
+}
+
+.my-root .crux-gdg-rail.is-preview-direct-push .crux-gdg-mover {
+  offset-path: var(--crux-gdg-path-direct-push);
+  animation: crux-gdg-mover-long 2.6s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-direct-push .crux-gdg-mover .crux-gdg-mover-core {
+  animation: crux-gdg-blue-green 2.6s var(--my-ease-standard) infinite;
+}
+
+/* Active execution sweep */
+.my-root .crux-gdg-rail.is-run-local .crux-gdg-mover {
+  offset-path: var(--crux-gdg-path-local);
+  animation: crux-gdg-mover-run 0.9s var(--my-ease-spring) infinite;
+}
+
+.my-root .crux-gdg-rail.is-run-local .crux-gdg-mover .crux-gdg-mover-core {
+  fill: var(--my-git-lane-0);
+}
+
+.my-root .crux-gdg-rail.is-run-push .crux-gdg-mover {
+  offset-path: var(--crux-gdg-path-push);
+  animation: crux-gdg-mover-run 1.05s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-run-push .crux-gdg-mover .crux-gdg-mover-core {
+  fill: var(--my-git-lane-3);
+}
+
+.my-root .crux-gdg-rail.is-run-pr .crux-gdg-mover {
+  offset-path: var(--crux-gdg-path-pr);
+  animation: crux-gdg-mover-run 0.95s var(--my-ease-spring) infinite;
+}
+
+.my-root .crux-gdg-rail.is-run-pr .crux-gdg-mover .crux-gdg-mover-core {
+  fill: var(--my-git-lane-4);
+}
+
+.my-root .crux-gdg-rail.is-run-push-local .crux-gdg-mover {
+  offset-path: var(--crux-gdg-path-push-local);
+  animation: crux-gdg-mover-run 0.9s var(--my-ease-spring) infinite;
+}
+
+.my-root .crux-gdg-rail.is-run-push-local .crux-gdg-mover .crux-gdg-mover-core {
+  fill: var(--my-git-lane-3);
+}
+
+.my-root .crux-gdg-rail.is-run-direct-local .crux-gdg-mover {
+  offset-path: var(--crux-gdg-path-direct-local);
+  animation: crux-gdg-mover-run 0.85s var(--my-ease-spring) infinite;
+}
+
+.my-root .crux-gdg-rail.is-run-direct-local .crux-gdg-mover .crux-gdg-mover-core {
+  fill: var(--my-git-lane-0);
+}
+
+.my-root .crux-gdg-rail.is-run-direct-push .crux-gdg-mover {
+  offset-path: var(--crux-gdg-path-direct-push);
+  animation: crux-gdg-mover-run 1s var(--my-ease-standard) infinite;
+}
+
+.my-root .crux-gdg-rail.is-run-direct-push .crux-gdg-mover .crux-gdg-mover-core {
+  fill: var(--my-git-lane-3);
+}
+
+@keyframes crux-gdg-mover-short {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  8% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  52% {
+    offset-distance: 100%;
+    opacity: 1;
+    transform: scale(1);
+  }
+  60% {
+    offset-distance: 100%;
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+@keyframes crux-gdg-mover-long {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+    transform: scale(0.65);
+  }
+  7% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  60% {
+    offset-distance: 100%;
+    opacity: 1;
+    transform: scale(1);
+  }
+  68% {
+    offset-distance: 100%;
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+    transform: scale(0.5);
+  }
+}
+
+@keyframes crux-gdg-mover-base-local {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  10% {
+    opacity: 0.8;
+    transform: scale(0.85);
+  }
+  52% {
+    offset-distance: 100%;
+    opacity: 0.8;
+    transform: scale(0.85);
+  }
+  60% {
+    offset-distance: 100%;
+    opacity: 0;
+    transform: scale(0.45);
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+    transform: scale(0.45);
+  }
+}
+
+@keyframes crux-gdg-mover-base-push {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  6% {
+    opacity: 0.85;
+    transform: scale(0.88);
+  }
+  23% {
+    offset-distance: 100%;
+    opacity: 0.85;
+    transform: scale(0.88);
+  }
+  28% {
+    offset-distance: 100%;
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+
+@keyframes crux-gdg-mover-run {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+    transform: scale(0.75);
+  }
+  16% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  84% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+    transform: scale(0.55);
+  }
+}
+
+@keyframes crux-gdg-amber-blue {
+  0%, 22% { fill: var(--my-git-lane-1); }
+  45%, 100% { fill: var(--my-git-lane-0); }
+}
+
+@keyframes crux-gdg-amber-green {
+  0%, 20% { fill: var(--my-git-lane-1); }
+  44%, 100% { fill: var(--my-git-lane-3); }
+}
+
+@keyframes crux-gdg-amber-violet {
+  0%, 24% { fill: var(--my-git-lane-1); }
+  48%, 100% { fill: var(--my-git-lane-4); }
+}
+
+@keyframes crux-gdg-blue-green {
+  0%, 22% { fill: var(--my-git-lane-0); }
+  44%, 100% { fill: var(--my-git-lane-3); }
+}
+
+@keyframes crux-gdg-blue-green-fast {
+  0%, 10% { fill: var(--my-git-lane-0); }
+  22%, 100% { fill: var(--my-git-lane-3); }
+}
+
+/* Native Crux Commit Node Grammar */
+.my-root .crux-gdg-halo-0 {
+  fill: var(--my-git-lane-0-halo);
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-core-0 {
+  fill: var(--my-git-lane-0);
+}
+
+.my-root .crux-gdg-halo-1 {
+  fill: color-mix(in oklab, var(--my-git-lane-1) 18%, transparent);
+  transition: opacity var(--my-motion-normal) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-core-1 {
+  fill: var(--my-git-lane-1);
+  transition: opacity var(--my-motion-normal) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-head-ring {
+  fill: var(--my-bg-canvas);
+  stroke: var(--my-git-lane-0);
+  stroke-width: 2.4;
+  transition:
+    fill var(--my-motion-fast) var(--my-ease-out),
+    stroke-width var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-head-ring.is-past {
+  stroke-width: 0;
+  fill: var(--my-git-lane-0);
+}
+
+.my-root .crux-gdg-wt-dashed {
+  fill: var(--my-bg-canvas);
+  stroke: var(--my-git-lane-1);
+  stroke-width: 1.7;
+  stroke-dasharray: 2.8 2.2;
+  transition: opacity var(--my-motion-normal) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-wt-dashed.is-settled {
+  opacity: 0.38;
+  stroke-dasharray: none;
+}
+
+.my-root .crux-gdg-ripple {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 1.5;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+}
+
+.my-root .crux-gdg-rail.is-preview-local .crux-gdg-ripple,
+.my-root .crux-gdg-rail.is-preview-direct-local .crux-gdg-ripple {
+  stroke: var(--my-git-lane-0);
+  animation: crux-gdg-ripple-short 2.3s var(--my-ease-out) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-push .crux-gdg-ripple,
+.my-root .crux-gdg-rail.is-preview-direct-push .crux-gdg-ripple {
+  stroke: var(--my-git-lane-3);
+  animation: crux-gdg-ripple-mid 2.6s var(--my-ease-out) infinite;
+}
+
+@keyframes crux-gdg-ripple-short {
+  0%, 48% {
+    opacity: 0;
+    transform: scale(1);
+  }
+  54% {
+    opacity: 0.72;
+    transform: scale(1.06);
+  }
+  78%, 100% {
+    opacity: 0;
+    transform: scale(2.02);
+  }
+}
+
+@keyframes crux-gdg-ripple-mid {
+  0%, 18% {
+    opacity: 0;
+    transform: scale(1);
+  }
+  24% {
+    opacity: 0.65;
+    transform: scale(1.06);
+  }
+  46%, 100% {
+    opacity: 0;
+    transform: scale(1.9);
+  }
+}
+
+.my-root .crux-gdg-target-halo {
+  fill: transparent;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0.6);
+  transition:
+    fill var(--my-motion-fast) var(--my-ease-out),
+    transform var(--my-motion-normal) var(--my-ease-spring);
+}
+
+.my-root .crux-gdg-target-halo.is-local {
+  fill: var(--my-git-lane-0-halo);
+  transform: scale(1);
+}
+
+.my-root .crux-gdg-target-halo.is-push {
+  fill: color-mix(in oklab, var(--my-git-lane-3) 18%, transparent);
+  transform: scale(1);
+}
+
+.my-root .crux-gdg-target-halo.is-warn {
+  fill: color-mix(in oklab, var(--my-git-lane-2) 18%, transparent);
+  transform: scale(1);
+}
+
+.my-root .crux-gdg-target-ghost {
+  fill: var(--my-bg-canvas);
+  stroke: var(--my-border-strong);
+  stroke-width: 1.5;
+  stroke-dasharray: 2.5 2.5;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-target-ghost.is-hidden {
+  opacity: 0;
+}
+
+.my-root .crux-gdg-target-uncommitted {
+  fill: var(--my-bg-canvas);
+  stroke: var(--my-git-lane-0);
+  stroke-width: 1.85;
+  stroke-dasharray: 2.8 2.2;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0.72);
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-spring),
+    transform var(--my-motion-normal) var(--my-ease-spring);
+}
+
+.my-root .crux-gdg-target-uncommitted.is-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.my-root .crux-gdg-target-dot {
+  fill: var(--my-git-lane-0);
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-target-dot.is-visible {
+  opacity: 1;
+}
+
+.my-root .crux-gdg-target-commit {
+  fill: var(--my-git-lane-3);
+  stroke: var(--my-bg-canvas);
+  stroke-width: 1.6;
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0.5);
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-spring),
+    transform var(--my-motion-normal) var(--my-ease-spring-subtle),
+    fill var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-target-commit.is-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.my-root .crux-gdg-target-commit.is-local {
+  fill: var(--my-git-lane-0);
+}
+
+.my-root .crux-gdg-target-commit.is-warn {
+  fill: var(--my-git-lane-2);
+}
+
+.my-root .crux-gdg-pr-node {
+  opacity: 0;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(0.6);
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-spring),
+    transform var(--my-motion-normal) var(--my-ease-spring-subtle);
+}
+
+.my-root .crux-gdg-pr-node.is-visible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.my-root .crux-gdg-pr-ripple {
+  fill: none;
+  stroke: var(--my-git-lane-4);
+  stroke-width: 1.4;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+}
+
+.my-root .crux-gdg-rail.is-preview-pr .crux-gdg-pr-ripple {
+  animation: crux-gdg-ripple-short 2.3s var(--my-ease-out) infinite;
+}
+
+.my-root .crux-gdg-pr-halo {
+  fill: color-mix(in oklab, var(--my-git-lane-4) 18%, transparent);
+}
+
+.my-root .crux-gdg-pr-disc {
+  fill: var(--my-git-lane-4);
+  stroke: var(--my-bg-canvas);
+  stroke-width: 1.5;
+}
+
+.my-root .crux-gdg-check {
+  fill: none;
+  stroke: var(--my-txt-on-color);
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 16;
+  stroke-dashoffset: 16;
+  opacity: 0;
+}
+
+.my-root .crux-gdg-check.is-drawn {
+  opacity: 1;
+  stroke-dashoffset: 0;
+  animation: crux-gdg-check-draw var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+@keyframes crux-gdg-check-draw {
+  from {
+    stroke-dashoffset: 16;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.my-root .crux-gdg-bang {
+  fill: none;
+  stroke: var(--my-txt-on-color);
+  stroke-width: 1.85;
+  stroke-linecap: round;
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-bang.is-visible {
+  opacity: 1;
+}
+
+.my-root .crux-gdg-bang-dot {
+  fill: var(--my-txt-on-color);
+  stroke: none;
+}
+
+.my-root .crux-gdg-guard {
+  stroke: var(--my-git-lane-2);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-guard.is-visible {
+  opacity: 1;
+}
+
+/* Remote Cloud Endpoint */
+.my-root .crux-gdg-cloud-ripple {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 1.4;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+}
+
+.my-root .crux-gdg-rail.is-preview-push .crux-gdg-cloud-ripple,
+.my-root .crux-gdg-rail.is-preview-direct-push .crux-gdg-cloud-ripple {
+  stroke: var(--my-git-lane-3);
+  animation: crux-gdg-cloud-arrive-long 2.6s var(--my-ease-out) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-push-local .crux-gdg-cloud-ripple {
+  stroke: var(--my-git-lane-3);
+  animation: crux-gdg-ripple-short 2.3s var(--my-ease-out) infinite;
+}
+
+@keyframes crux-gdg-cloud-arrive-long {
+  0%, 56% {
+    opacity: 0;
+    transform: scale(1);
+  }
+  62% {
+    opacity: 0.72;
+    transform: scale(1.04);
+  }
+  84%, 100% {
+    opacity: 0;
+    transform: scale(1.55);
+  }
+}
+
+.my-root .crux-gdg-cloud {
+  opacity: 0.5;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-cloud.is-dim {
+  opacity: 0.25;
+}
+
+.my-root .crux-gdg-cloud.is-push,
+.my-root .crux-gdg-cloud.is-done,
+.my-root .crux-gdg-cloud.is-pr {
+  opacity: 1;
+}
+
+.my-root .crux-gdg-cloud-ring {
+  fill: var(--my-bg-canvas);
+  stroke: var(--my-border-strong);
+  stroke-width: 1.5;
+  transition:
+    fill var(--my-motion-fast) var(--my-ease-out),
+    stroke var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-cloud.is-push .crux-gdg-cloud-ring,
+.my-root .crux-gdg-cloud.is-done .crux-gdg-cloud-ring {
+  fill: var(--my-bg-success-subtle);
+  stroke: var(--my-git-lane-3);
+}
+
+.my-root .crux-gdg-cloud.is-pr .crux-gdg-cloud-ring {
+  fill: color-mix(in oklab, var(--my-git-lane-4) 11%, var(--my-bg-canvas));
+  stroke: var(--my-git-lane-4);
+  stroke-dasharray: 3 2.5;
+}
+
+.my-root .crux-gdg-cloud-glyph {
+  fill: none;
+  stroke: var(--my-txt-secondary);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: stroke var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-cloud.is-push .crux-gdg-cloud-glyph,
+.my-root .crux-gdg-cloud.is-done .crux-gdg-cloud-glyph {
+  stroke: var(--my-git-lane-3);
+}
+
+.my-root .crux-gdg-cloud.is-pr .crux-gdg-cloud-glyph {
+  stroke: var(--my-git-lane-4);
+}
+
+.my-root .crux-gdg-cloud-up {
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-rail.is-preview-push .crux-gdg-cloud-up,
+.my-root .crux-gdg-rail.is-preview-direct-push .crux-gdg-cloud-up {
+  animation: crux-gdg-cloud-arrow-long 2.6s var(--my-ease-spring) infinite;
+}
+
+.my-root .crux-gdg-rail.is-preview-push-local .crux-gdg-cloud-up {
+  animation: crux-gdg-cloud-arrow-short 2.3s var(--my-ease-spring) infinite;
+}
+
+.my-root .crux-gdg-cloud.is-done .crux-gdg-cloud-up,
+.my-root .crux-gdg-cloud.is-pr .crux-gdg-cloud-up {
+  opacity: 0;
+}
+
+@keyframes crux-gdg-cloud-arrow-long {
+  0%, 54% { transform: translateY(0); }
+  65% { transform: translateY(-2.2px); }
+  82%, 100% { transform: translateY(0); }
+}
+
+@keyframes crux-gdg-cloud-arrow-short {
+  0%, 46% { transform: translateY(0); }
+  58% { transform: translateY(-2.2px); }
+  78%, 100% { transform: translateY(0); }
+}
+
+.my-root .crux-gdg-cloud-ok {
+  fill: none;
+  stroke: var(--my-git-lane-3);
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 14;
+  stroke-dashoffset: 14;
+  opacity: 0;
+}
+
+.my-root .crux-gdg-cloud.is-done .crux-gdg-cloud-ok {
+  opacity: 1;
+  stroke-dashoffset: 0;
+  animation: crux-gdg-check-draw var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+/* Bottom Row */
+.my-root .crux-gdg-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-10);
+  padding-left: var(--my-space-10);
+  min-height: var(--my-space-20);
+}
+
+.my-root .crux-gdg-origin {
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+  opacity: 0.62;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    color var(--my-motion-fast) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .crux-gdg-origin.is-dim {
+  opacity: 0.3;
+}
+
+.my-root .crux-gdg-origin.is-push,
+.my-root .crux-gdg-origin.is-done {
+  color: var(--my-git-lane-3);
+  opacity: 1;
+}
+
+.my-root .crux-gdg-origin.is-pr {
+  color: var(--my-git-lane-4);
+  opacity: 1;
+}
+
+.my-root .crux-gdg-rail.is-once .crux-gdg-comet,
+.my-root .crux-gdg-rail.is-once .crux-gdg-mover,
+.my-root .crux-gdg-rail.is-once .crux-gdg-mover-base,
+.my-root .crux-gdg-rail.is-once .crux-gdg-mover-core,
+.my-root .crux-gdg-rail.is-once .crux-gdg-ripple,
+.my-root .crux-gdg-rail.is-once .crux-gdg-pr-ripple,
+.my-root .crux-gdg-rail.is-once .crux-gdg-cloud-ripple,
+.my-root .crux-gdg-rail.is-once .crux-gdg-cloud-up {
+  animation-iteration-count: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .crux-gdg,
+  .my-root .crux-gdg * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .my-root .crux-gdg-mover,
+  .my-root .crux-gdg-mover-base,
+  .my-root .crux-gdg-comet,
+  .my-root .crux-gdg-ripple,
+  .my-root .crux-gdg-pr-ripple,
+  .my-root .crux-gdg-cloud-ripple,
+  .my-root .crux-gdg-cloud-up {
+    animation: none !important;
+  }
+}

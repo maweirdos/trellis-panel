@@ -5,7 +5,7 @@ import type { TaskAdoptionMember, TaskAdoptionPreview, TaskAdoptionRecord, TaskA
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { withTreeChanges } from './adoption-guard'
 import {
-  assertSnapshotRoot, changedFiles, checkedPatch, fingerprint, mergedTree, snapshot, writePatch,
+  assertSnapshotRoot, changedFiles, checkedPatch, fingerprint, lightSnapshot, materializeSnapshot, mergedTree, snapshot, writePatch,
   type AdoptionSnapshot,
 } from './adoption-snapshot'
 import { adoptionGit } from './worktree-manager'
@@ -26,6 +26,7 @@ interface Plan {
   member: TaskAdoptionMember
   source?: AdoptionSnapshot
   target?: AdoptionSnapshot
+  targetRevision?: string
   previous?: TaskAdoptionRecord
   write?: {
     input: Buffer
@@ -77,7 +78,10 @@ function unique(files: string[]): string[] {
 }
 
 function repositoryPair(
-  session: TaskExecutionSession, repo: Repository, source: AdoptionSnapshot, target: AdoptionSnapshot,
+  session: TaskExecutionSession,
+  repo: Repository,
+  source: Pick<AdoptionSnapshot, 'id' | 'commonId' | 'branch'>,
+  target: Pick<AdoptionSnapshot, 'id' | 'commonId' | 'branch'>,
 ): string {
   if (source.commonId !== target.commonId || source.id === target.id || !repo.branch || source.branch !== repo.branch) {
     throw new Error('工作树分支或仓库身份已变化，请核对原任务目录。')
@@ -114,24 +118,37 @@ async function prepare(
   }
   const plan: Plan = { repo, member }
   try {
-    const [source, target] = await Promise.all([snapshot(repo.source, repo.exclude), snapshot(repo.root, repo.exclude)])
+    const [source, lightTarget] = await Promise.all([snapshot(repo.source, repo.exclude), lightSnapshot(repo.root, repo.exclude)])
     plan.source = source
-    plan.target = target
-    member.branch = target.branch
-    member.localFiles = target.localFiles
-    member.dirty = target.localFiles.length > 0
+    plan.targetRevision = lightTarget.revision
+    member.branch = lightTarget.branch
+    member.localFiles = [...lightTarget.localFiles]
+    member.dirty = lightTarget.localFiles.length > 0
     member.files = source.localFiles
-    const identity = repositoryPair(session, repo, source, target)
+    const identity = repositoryPair(session, repo, source, lightTarget)
     if (!repo.base || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(repo.base)) {
       throw new Error('缺少任务起点提交，请先核对改动范围。')
     }
-    const cumulative = await changedFiles(repo.source, repo.base, source.tree, repo.exclude)
+    const cumulative = source.head === repo.base && source.partial.length === 0
+      ? (source.tree === source.headTree ? [] : source.localFiles)
+      : await changedFiles(repo.source, repo.base, source.tree, repo.exclude)
     member.files = cumulative
     if (!member.target) throw new Error('请先确认原项目的目标分支。')
     if (requested && requested !== member.target) throw new Error(`任务目标为 ${member.target}，请核对所选分支。`)
-    if (target.branch !== member.target) {
-      throw new Error(`原项目当前为 ${target.branch ?? '分离 HEAD'}，请切换到 ${member.target} 后重新预览。`)
+    if (lightTarget.branch !== member.target) {
+      throw new Error(`原项目当前为 ${lightTarget.branch ?? '分离 HEAD'}，请切换到 ${member.target} 后重新预览。`)
     }
+    const hasPriorRecord = (session.adoptionRecords ?? []).some(
+      record => record.key === repo.key && record.target === lightTarget.branch && record.state !== 'rolled-back',
+    )
+    if (!hasPriorRecord && !cumulative.length) {
+      return plan
+    }
+    const target = await materializeSnapshot(lightTarget)
+    plan.target = target
+    plan.targetRevision = target.revision
+    member.localFiles = target.localFiles
+    member.dirty = target.localFiles.length > 0
     const previous = await priorApplication(session.adoptionRecords ?? [], repo, target)
     plan.previous = previous
     let from = previous?.sourceTree ?? repo.base
@@ -200,8 +217,8 @@ async function review(session: TaskExecutionSession, targets?: Record<string, st
   const revision = hash(JSON.stringify([
     session.id, session.createdAt, session.updatedAt, session.threadId, session.workspace,
     session.sourceDigest, session.externalRef, session.adoptionRecords,
-    plans.map(({ repo, member, source, target, write }) => [
-      repo, member, source?.revision, target?.revision,
+    plans.map(({ repo, member, source, target, targetRevision, write }) => [
+      repo, member, source?.revision, target?.revision ?? targetRevision,
       write && [write.afterTree, write.beforeDigest, write.sourceDigest, hash(write.input)],
     ]),
   ]))

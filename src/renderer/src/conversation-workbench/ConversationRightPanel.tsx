@@ -3,18 +3,12 @@ import { clsx } from 'clsx'
 import {
   FileCode,
   FileDiff,
-  FolderOpen,
   Layers,
-  ListTree,
   LoaderCircle,
   Maximize2,
   MessageSquare,
-  MessageSquarePlus,
   Minimize2,
   PanelRightClose,
-  Play,
-  Plus,
-  Terminal,
   X,
 } from 'lucide-react'
 import {
@@ -32,7 +26,7 @@ import {
   type ReactNode,
 } from 'react'
 import { usePresence } from '@/my/motion'
-import { Button, Dropdown, DropdownDivider, DropdownItem, Modal } from '@/my/ui'
+import { Button, Modal } from '@/my/ui'
 import { InteractionScope } from '@/utils/interaction-scope'
 import type { ConversationRightPanelSurface, useConversationRightPanel } from './conversationRightPanelStore'
 
@@ -77,17 +71,11 @@ function clampPanelWidth(candidate: number, containerWidth: number): number {
 }
 
 const surfaceTypes = {
-  project: { label: '工程', icon: FolderOpen },
-  files: { label: '文件', icon: ListTree },
   file: { label: '文件', icon: FileCode },
   changes: { label: '变更', icon: FileDiff },
-  scripts: { label: '脚本', icon: Play },
-  terminal: { label: '终端', icon: Terminal },
   thread: { label: '子会话', icon: MessageSquare },
   artifact: { label: '产物', icon: Layers },
 }
-
-const PROJECT_MENU_KINDS = ['project', 'files', 'changes', 'scripts', 'terminal'] as const
 
 type Panel = ReturnType<typeof useConversationRightPanel>
 
@@ -106,79 +94,15 @@ function resolveSurfaceTitle(
   return label
 }
 
-function AddTabMenu({
-  projectAvailable,
-  onOpenSideChat,
-  onSelectKind,
-}: {
-  readonly projectAvailable: boolean
-  readonly onOpenSideChat?: () => void
-  readonly onSelectKind: (kind: (typeof PROJECT_MENU_KINDS)[number]) => void
-}): JSX.Element | null {
-  if (!projectAvailable && !onOpenSideChat) return null
-  return (
-    <Dropdown
-      align="right"
-      trigger={({ open, toggle }) => (
-        <button
-          type="button"
-          className="my-icon-control"
-          title="打开新标签"
-          aria-label="打开工作台标签"
-          aria-expanded={open}
-          onClick={toggle}
-        >
-          <Plus size={16} aria-hidden="true" />
-        </button>
-      )}
-    >
-      {(dismiss) => (
-        <>
-          {onOpenSideChat && (
-            <DropdownItem
-              icon={<MessageSquarePlus size={14} aria-hidden="true" />}
-              onClick={() => {
-                dismiss()
-                onOpenSideChat()
-              }}
-            >
-              侧边聊天
-            </DropdownItem>
-          )}
-          {onOpenSideChat && projectAvailable && <DropdownDivider />}
-          {projectAvailable && PROJECT_MENU_KINDS.map((kind) => {
-            const { label, icon: Icon } = surfaceTypes[kind]
-            return (
-              <DropdownItem
-                key={kind}
-                icon={<Icon size={14} aria-hidden="true" />}
-                onClick={() => {
-                  dismiss()
-                  onSelectKind(kind)
-                }}
-              >
-                {label}
-              </DropdownItem>
-            )
-          })}
-        </>
-      )}
-    </Dropdown>
-  )
-}
-
 export interface ConversationFullscreenToolbarProps {
   readonly panel: Panel
-  readonly projectAvailable: boolean
   readonly conversationTitle: string
   readonly conversationRunning?: boolean
   readonly pendingApprovalCount?: number
   readonly activeTab: 'conversation' | 'panel'
   readonly onSelectConversation: () => void
   readonly onSelectSurface: (surfaceId: string) => void
-  readonly onOpenSurfaceKind: (kind: (typeof PROJECT_MENU_KINDS)[number]) => void
   readonly onCloseTab?: (surface: ConversationRightPanelSurface) => void
-  readonly onOpenSideChat?: () => void
   readonly onExitFullscreen: () => void
   readonly threadTitle: (threadId: string) => string | undefined
   readonly surfaceActions?: (surface: ConversationRightPanelSurface) => ReactNode
@@ -186,16 +110,13 @@ export interface ConversationFullscreenToolbarProps {
 
 export function ConversationFullscreenToolbar({
   panel,
-  projectAvailable,
   conversationTitle,
   conversationRunning = false,
   pendingApprovalCount = 0,
   activeTab,
   onSelectConversation,
   onSelectSurface,
-  onOpenSurfaceKind,
   onCloseTab,
-  onOpenSideChat,
   onExitFullscreen,
   threadTitle,
   surfaceActions,
@@ -347,11 +268,6 @@ export function ConversationFullscreenToolbar({
             <span className="conversation-right-toolbar-divider" aria-hidden="true" />
           </>
         )}
-        <AddTabMenu
-          projectAvailable={projectAvailable}
-          onOpenSideChat={onOpenSideChat}
-          onSelectKind={onOpenSurfaceKind}
-        />
         <Button
           size="sm"
           variant="outline"
@@ -369,26 +285,22 @@ export function ConversationFullscreenToolbar({
 export function ConversationRightPanel({
   panel,
   narrow,
-  projectAvailable,
   expanded = false,
   hideToolbar = false,
   onToggleExpand,
   onHide,
   onCloseTab,
-  onOpenSideChat,
   threadTitle,
   surfaceActions,
   children,
 }: {
   panel: Panel
   narrow: boolean
-  projectAvailable: boolean
   expanded?: boolean
   hideToolbar?: boolean
   onToggleExpand?(): void
   onHide(): void
   onCloseTab?(surface: ConversationRightPanelSurface): void
-  onOpenSideChat?(): void
   threadTitle(threadId: string): string | undefined
   surfaceActions?(surface: ConversationRightPanelSurface): ReactNode
   children(surface: ConversationRightPanelSurface, selected: boolean): ReactNode
@@ -449,10 +361,13 @@ export function ConversationRightPanel({
     const region = regionRef.current
     if (!region) return
     region.toggleAttribute('inert', !isOpen)
-  }, [isOpen])
+    if (expanded || customWidth === null) {
+      region.style.removeProperty('--conversation-right-width')
+    }
+  }, [isOpen, expanded, customWidth])
 
   useLayoutEffect(() => {
-    if (!isOpen || hideToolbar) {
+    if (!isOpen || hideToolbar || state.surfaces.length <= 1) {
       focusTabs.current = true
       return
     }
@@ -505,13 +420,24 @@ export function ConversationRightPanel({
     setResizing(true)
 
     let latestWidth = customWidthRef.current ?? Math.round(region.getBoundingClientRect().width)
+    let rafId: number | null = null
+
+    const applyWidthToDom = (width: number): void => {
+      region.style.setProperty('--conversation-right-width', `${width}px`)
+    }
 
     const updateWidth = (clientX: number): void => {
       const rect = parent.getBoundingClientRect()
       if (rect.width <= 0) return
       const next = clampPanelWidth(rect.right - clientX, rect.width)
+      if (next === latestWidth) return
       latestWidth = next
-      setCustomWidth(next)
+      if (rafId === null) {
+        rafId = requestAnimationFrame(() => {
+          rafId = null
+          applyWidthToDom(latestWidth)
+        })
+      }
     }
 
     const onPointerMove = (moveEvent: PointerEvent): void => {
@@ -519,6 +445,10 @@ export function ConversationRightPanel({
     }
 
     const finish = (): void => {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId)
+        rafId = null
+      }
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerup', finish)
       window.removeEventListener('pointercancel', finish)
@@ -529,7 +459,9 @@ export function ConversationRightPanel({
       }
       document.body.style.cursor = previousCursor
       document.body.style.userSelect = previousUserSelect
+      applyWidthToDom(latestWidth)
       setResizing(false)
+      setCustomWidth(latestWidth)
       savePanelWidth(latestWidth)
       dragCleanupRef.current = null
     }
@@ -606,41 +538,53 @@ export function ConversationRightPanel({
     }
   }
 
+  const hasMultipleTabs = renderedSurfaces.length > 1
   const activeSurfaceActions = renderedActive ? surfaceActions?.(renderedActive) : null
 
   const content = renderedActive ? <div className="conversation-right-surface">
     {!hideToolbar && (
       <div className="conversation-right-toolbar">
-        <div className="conversation-right-tabs" role="tablist" aria-label="工作台标签">
-          {renderedSurfaces.map((surface, index) => {
-            const { icon: Icon } = surfaceTypes[surface.kind]
-            const title = resolveSurfaceTitle(surface, threadTitle)
-            const selected = surface.id === renderedActive.id
-            return <div key={surface.id} role="presentation" className="conversation-right-tab" data-selected={selected} draggable
-              onDragStart={event => {
-                movingTab.current = surface.id
-                event.dataTransfer.setData('application/x-crux-workbench-tab', surface.id)
-                event.dataTransfer.effectAllowed = 'move'
-              }}
-              onDragEnd={() => { movingTab.current = undefined }}
-              onDragOver={event => { if (movingTab.current) event.preventDefault() }}
-              onDrop={event => {
-                if (!movingTab.current) return
-                event.preventDefault()
-                panel.move(movingTab.current, index)
-                movingTab.current = undefined
-              }}>
-              <button type="button" role="tab" id={tabId(surface)} title={title} aria-selected={selected}
-                aria-controls={`${tabId(surface)}-body`} tabIndex={selected ? 0 : -1}
-                ref={button => { if (button) tabs.current.set(surface.id, button); else tabs.current.delete(surface.id) }}
-                onClick={() => panel.activate(surface.id)} onKeyDown={event => onKey(event, surface, index)}>
-                <Icon size={14} aria-hidden="true" /><span>{title}</span>
-              </button>
-              <button type="button" className="my-icon-control conversation-right-tab-close" tabIndex={selected ? 0 : -1}
-                aria-label={`关闭标签：${title}`} onClick={() => close(surface)}><X size={13} aria-hidden="true" /></button>
+        {hasMultipleTabs ? (
+          <div className="conversation-right-tabs" role="tablist" aria-label="工作台标签">
+            {renderedSurfaces.map((surface, index) => {
+              const { icon: Icon } = surfaceTypes[surface.kind]
+              const title = resolveSurfaceTitle(surface, threadTitle)
+              const selected = surface.id === renderedActive.id
+              return <div key={surface.id} role="presentation" className="conversation-right-tab" data-selected={selected} draggable
+                onDragStart={event => {
+                  movingTab.current = surface.id
+                  event.dataTransfer.setData('application/x-crux-workbench-tab', surface.id)
+                  event.dataTransfer.effectAllowed = 'move'
+                }}
+                onDragEnd={() => { movingTab.current = undefined }}
+                onDragOver={event => { if (movingTab.current) event.preventDefault() }}
+                onDrop={event => {
+                  if (!movingTab.current) return
+                  event.preventDefault()
+                  panel.move(movingTab.current, index)
+                  movingTab.current = undefined
+                }}>
+                <button type="button" role="tab" id={tabId(surface)} title={title} aria-selected={selected}
+                  aria-controls={`${tabId(surface)}-body`} tabIndex={selected ? 0 : -1}
+                  ref={button => { if (button) tabs.current.set(surface.id, button); else tabs.current.delete(surface.id) }}
+                  onClick={() => panel.activate(surface.id)} onKeyDown={event => onKey(event, surface, index)}>
+                  <Icon size={14} aria-hidden="true" /><span>{title}</span>
+                </button>
+                <button type="button" className="my-icon-control conversation-right-tab-close" tabIndex={selected ? 0 : -1}
+                  aria-label={`关闭标签：${title}`} onClick={() => close(surface)}><X size={13} aria-hidden="true" /></button>
+              </div>
+            })}
+          </div>
+        ) : (() => {
+          const { icon: Icon } = surfaceTypes[renderedActive.kind]
+          const title = resolveSurfaceTitle(renderedActive, threadTitle)
+          return (
+            <div className="conversation-right-heading" id={tabId(renderedActive)} title={title}>
+              <Icon size={14} aria-hidden="true" />
+              <span>{title}</span>
             </div>
-          })}
-        </div>
+          )
+        })()}
         <div className="conversation-right-toolbar-actions">
           {activeSurfaceActions && (
             <>
@@ -648,25 +592,14 @@ export function ConversationRightPanel({
               <span className="conversation-right-toolbar-divider" aria-hidden="true" />
             </>
           )}
-          <AddTabMenu
-            projectAvailable={projectAvailable}
-            onOpenSideChat={onOpenSideChat}
-            onSelectKind={(kind) => {
-              if (renderedActive.id === kind) activate(kind)
-              else {
-                focusTabs.current = true
-                panel.open(kind === 'changes' ? { id: 'changes', kind: 'changes' } : { id: kind, kind })
-              }
-            }}
-          />
           {onToggleExpand && !narrow && <button type="button" className="my-icon-control"
-            title={expanded ? '退出全屏视图' : '全屏标签视图'}
-            aria-label={expanded ? '退出全屏视图' : '全屏标签视图'}
+            title={expanded ? '退出全屏视图' : '全屏视图'}
+            aria-label={expanded ? '退出全屏视图' : '全屏视图'}
             aria-pressed={expanded}
             onClick={onToggleExpand}>
             {expanded ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
           </button>}
-          <button type="button" className="my-icon-control" title="收起工作台" aria-label="收起工作台" onClick={onHide}>
+          <button type="button" className="my-icon-control" title="收起侧栏" aria-label="收起侧栏" onClick={onHide}>
             <PanelRightClose size={16} aria-hidden="true" />
           </button>
         </div>
@@ -683,7 +616,7 @@ export function ConversationRightPanel({
       )
       if (!keepMounted) return null
       return <div key={surface.id} ref={selected ? body : undefined} id={`${tabId(surface)}-body`}
-        role="tabpanel" aria-labelledby={tabId(surface)} data-surface-kind={surface.kind} hidden={!selected}
+        role={hasMultipleTabs ? 'tabpanel' : undefined} aria-labelledby={tabId(surface)} data-surface-kind={surface.kind} hidden={!selected}
         onScroll={event => { if (selected) positions.current.set(surface.id, event.currentTarget.scrollTop) }}
         className="conversation-right-body my-scrollbar" tabIndex={selected ? 0 : -1}>{children(surface, selected)}</div>
     })}

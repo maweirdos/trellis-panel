@@ -20,7 +20,7 @@ import { snapshot } from './adoption-snapshot'
 import { preflightBatch } from './code-delivery-batch'
 import { deliveryChoices, integrationIdentity } from './code-delivery-copies'
 import { applyFixes, reconcilePatch } from './code-delivery-fixes'
-import { commitTree, contains, remoteIdentity, type DeliveryCopy } from './code-delivery-git'
+import { commitTree, contains, readGitWorkspaceRevision, remoteIdentity, type DeliveryCopy } from './code-delivery-git'
 import { inspectPlan, type DeliveryPlan } from './code-delivery-plan'
 import { localTarget, prepareIntegration, reconcileIntegration, releaseIntegration } from './code-delivery-worktree'
 import { recheckJiraTargets } from './jira-targets'
@@ -88,9 +88,10 @@ function resultFields(result: GitWorkspaceMutationResult, action: CodeDeliveryRe
 }
 
 async function syncRemote(plan: DeliveryPlan, options: GitWorkspaceOperationOptions): Promise<ActionResult> {
-  const { root, git } = plan.destination
+  const { root } = plan.destination
+  const revision = await readGitWorkspaceRevision(plan.destination)
   const result = await gitWorkspace.fetch(root, {
-    expectedRoot: root, revision: git.revision, confirm: true, remote: requireRemote(plan),
+    expectedRoot: root, revision, confirm: true, remote: requireRemote(plan),
   }, options)
   if (!result.ok) return resultFields(result, 'sync')
   const facts = await observeRemote(plan)
@@ -214,7 +215,12 @@ async function perform(
       return true
     },
   }
-  const base = { expectedRoot: root, revision: git.revision, confirm: true }
+  const needsWorkspaceRevision = action === 'commit'
+    || (action === 'integrate' && member.integration !== 'pick')
+    || action === 'push'
+  const base = needsWorkspaceRevision
+    ? { expectedRoot: root, revision: await readGitWorkspaceRevision(copy), confirm: true }
+    : { expectedRoot: root, revision: '', confirm: true }
   switch (action) {
     case 'reconcile':
       if (!pending) throw new Error('未找到上次操作。')

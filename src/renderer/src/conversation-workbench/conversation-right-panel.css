@@ -25,7 +25,7 @@
 }
 
 .conversation-right-region {
-  --conversation-right-width: min(var(--my-inspector-width-wide), 42vw);
+  --conversation-right-width: min(calc(var(--my-inspector-width-wide) + 60px), 44vw);
   position: relative;
   flex: none;
   width: var(--conversation-right-width);
@@ -135,11 +135,13 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  height: var(--my-modal-max-height);
   max-height: var(--my-modal-max-height);
   background: var(--my-bg-panel);
 }
 
 .conversation-right-panel > .conversation-right-surface {
+  height: 100%;
   max-height: none;
 }
 
@@ -246,6 +248,30 @@
   margin-inline: var(--my-space-2);
   background: var(--my-border-subtle);
   flex-shrink: 0;
+}
+
+.conversation-right-heading {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+  padding-inline: var(--my-space-4);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-medium);
+}
+
+.conversation-right-heading > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-right-heading > svg {
+  flex-shrink: 0;
+  color: var(--my-txt-secondary);
 }
 
 .conversation-right-tabs {
@@ -361,7 +387,8 @@
   display: none;
 }
 
-.conversation-right-body[data-surface-kind='artifact']:not([hidden]) {
+.conversation-right-body[data-surface-kind='artifact']:not([hidden]),
+.conversation-right-body[data-surface-kind='changes']:not([hidden]) {
   display: flex;
   flex-direction: column;
   overflow: hidden;

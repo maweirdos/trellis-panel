@@ -14,7 +14,19 @@ import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { changedFiles, mergedTree, selectedTree } from './adoption-snapshot'
 import { activeIntegrations, deliveryChoices, deliveryRecords, integrationIdentity } from './code-delivery-copies'
 import { planFixes, reviewExternalMerge } from './code-delivery-fixes'
-import { contains, deliveryCopy, deliveryEffect, divergence, integrationTree, remoteIdentity, type DeliveryCopy } from './code-delivery-git'
+import {
+  contains,
+  deliveryCopy,
+  deliveryCopyLight,
+  deliveryEffect,
+  divergence,
+  integrationTree,
+  materializeDeliveryCopy,
+  remoteIdentity,
+  unmaterializedDeliveryCopy,
+  type DeliveryCopy,
+  type LightDeliveryCopy,
+} from './code-delivery-git'
 import { checkRelease, localTarget } from './code-delivery-worktree'
 import { memberDirectories } from './member-context'
 import { reviewPage } from './review-links'
@@ -494,22 +506,58 @@ async function buildPlan(session: TaskExecutionSession, member: CodeDeliveryMemb
   const { root, originalRoot } = memberDirectories(session, repo.key)
   const isolated = session.workspace.isolation === 'worktree'
   const taskRead = deliveryCopy(root, repo.exclude)
-  const [task, original] = await Promise.all([taskRead, member.choice.isolated ? undefined : isolated ? deliveryCopy(originalRoot, repo.exclude) : taskRead])
+  const originalLightRead: Promise<LightDeliveryCopy | undefined> = member.choice.isolated || !isolated
+    ? Promise.resolve(undefined)
+    : deliveryCopyLight(originalRoot, repo.exclude)
+  const [task, originalLight] = await Promise.all([taskRead, originalLightRead])
+  const originalMeta = !isolated ? task.state : originalLight?.light
   member.taskBranch = task.state.branch
-  member.originalBranch = original?.state.branch ?? null
-  if (isolated && (original && (task.state.commonId !== original.state.commonId || task.state.id === original.state.id) || task.state.branch !== repo.branch)) {
+  member.originalBranch = originalMeta?.branch ?? null
+  if (isolated && (originalMeta && (task.state.commonId !== originalMeta.commonId || task.state.id === originalMeta.id) || task.state.branch !== repo.branch)) {
     throw new Error('任务工作树或分支已变化，请核对原任务。')
   }
   if (!repo.base || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(repo.base)) throw new Error('缺少任务起点，请在 IDE 中核对。')
   const target = member.target
   if (!target || target === 'HEAD') throw new Error('请先核对交付目标。')
-  if (!original) {
+  if (member.choice.isolated) {
     if (repo.branch && task.state.branch !== repo.branch) throw new Error('请切回任务开始时的分支。')
     const plan = await isolatedPlan(session, member, repo, task, originalRoot, repo.base, target)
     return finishPlan(session, repo, plan)
   }
-  const changed = await changedFiles(root, repo.base, task.state.tree, repo.exclude)
-  const source = await chooseSource(session, member, repo, task, original, changed)
+  // When HEAD === base and there are no partially staged files, `localFiles` is provably identical to `diff(base, tree)`.
+  const changed = task.state.head === repo.base && task.state.partial.length === 0
+    ? (task.state.tree === task.state.headTree ? [] : task.state.localFiles)
+    : await changedFiles(root, repo.base, task.state.tree, repo.exclude)
+
+  let original: DeliveryCopy
+  if (!isolated) {
+    original = task
+  } else {
+    if (!originalLight) throw new Error('请重新核对目标目录。')
+    const applied = session.adoptionRecords?.findLast(item =>
+      item.key === repo.key && item.state === 'applied' && item.target === member.target)
+    const onTarget = originalLight.light.branch === member.target
+    const originalPaths = new Set(originalLight.light.localFiles)
+    const touched = changed.some(path => originalPaths.has(path))
+    const needsMaterialize = Boolean(
+      originalLight.light.materialized
+      || member.choice.location === 'original'
+      || applied
+      || (changed.length > 0 && (originalLight.light.clean || touched || (onTarget && originalLight.light.head !== repo.base)))
+      || (!task.state.localFiles.length && task.state.head !== repo.base),
+    )
+    original = needsMaterialize
+      ? await materializeDeliveryCopy(originalLight)
+      : unmaterializedDeliveryCopy(originalLight)
+  }
+
+  const source = original.state.tree
+    ? await chooseSource(session, member, repo, task, original, changed)
+    : (() => {
+      member.needsSource = false
+      member.location = 'task'
+      return task
+    })()
   const destination = member.choice.mode === 'review' ? source : original
   const branch = member.choice.mode === 'direct' ? target : source.state.branch!
   member.head = source.state.head
@@ -539,7 +587,12 @@ async function finishPlan(session: TaskExecutionSession, repo: Repository, plan:
   const selectingFixes = !plan.copy && member.fixCommits
   if (!selectingFixes || plan.picks?.length) {
     const from = selectingFixes ? plan.targetTip ?? plan.base : clean ? baseline : source.state.head
-    const diff = await collectTreeDiff(source.root, from, plan.tree, repo.exclude, changeBudget())
+    const isUnchangedTree =
+      (from === source.state.head && plan.tree === source.state.headTree) ||
+      (from === task.state.head && plan.tree === task.state.headTree)
+    const diff = isUnchangedTree
+      ? { files: [], truncated: false }
+      : await collectTreeDiff(source.root, from, plan.tree, repo.exclude, changeBudget())
     member.files = diff.files
     if (diff.truncated) member.problem = '文件过多，请在 IDE 中核对完整范围。'
   }
@@ -569,8 +622,8 @@ async function finishPlan(session: TaskExecutionSession, repo: Repository, plan:
   }
   member.revision = hash(JSON.stringify([session.id, session.sourceDigest, turnId, session.workspace, repo.key, codeDeliveryChoiceSchema.parse(member.choice),
     member.records, target, branch, plan.remoteId, plan.tree, plan.integrateHead, plan.evidence, member.selectedPaths,
-    member.versionId, plan.targetTip, plan.copy, plan.picks, task.state.revision, task.git.revision,
-    original?.state.revision, original?.git.revision, destination.state.revision, destination.git.revision]))
+    member.versionId, plan.targetTip, plan.copy, plan.picks, task.state.revision, task.git.remotesDigest,
+    original?.state.revision, original?.git.remotesDigest, destination.state.revision, destination.git.remotesDigest]))
   return plan
 }
 
@@ -580,23 +633,72 @@ export async function inspectPlan(session: TaskExecutionSession, key: string, ch
   return buildPlan(session, initialMember(session, repo, choice), repo)
 }
 
+const PREVIEW_REPO_CONCURRENCY = 4
+const inFlightPreviews = new Map<string, Promise<CodeDeliveryPreview>>()
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (items.length <= 1) {
+    return items.length === 1 ? [await worker(items[0])] : []
+  }
+  const results = new Array<R>(items.length)
+  let nextIndex = 0
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (true) {
+      const idx = nextIndex
+      nextIndex += 1
+      if (idx >= items.length) return
+      results[idx] = await worker(items[idx])
+    }
+  })
+  await Promise.all(runners)
+  return results
+}
+
 export async function previewCodeDelivery(
   session: TaskExecutionSession, input: CodeDeliveryPreviewRequest, guard: () => void,
 ): Promise<CodeDeliveryPreview> {
+  guard()
   const repos = repositories(session, input.versionId).filter(repo => !input.onlyKey || input.onlyKey === repo.key)
   if (input.onlyKey && !repos.length) throw new Error('仓库已变化，请刷新全部成员。')
-  const members: CodeDeliveryMember[] = []
-  for (const repo of repos) {
+
+  const flightKey = JSON.stringify([
+    session.id,
+    session.sourceDigest,
+    session.updatedAt,
+    input.versionId ?? '',
+    input.onlyKey ?? '',
+    input.choices ?? null,
+  ])
+  const existing = inFlightPreviews.get(flightKey)
+  if (existing) {
+    const shared = await existing
     guard()
-    const choice = input.choices && Object.hasOwn(input.choices, repo.key) ? input.choices[repo.key] : undefined
-    const member = initialMember(session, repo, choice)
-    try {
-      await buildPlan(session, member, repo)
-    } catch (error) {
-      member.actions = []
-      member.problem = error instanceof Error ? error.message : '无法读取仓库，请刷新。'
-    }
-    members.push(member)
+    return structuredClone(shared)
   }
-  return { members, versionId: input.versionId ?? session.externalRef?.selectedFixVersionId }
+
+  const pending = (async (): Promise<CodeDeliveryPreview> => {
+    const members = await mapWithConcurrency(repos, PREVIEW_REPO_CONCURRENCY, async repo => {
+      const choice = input.choices && Object.hasOwn(input.choices, repo.key) ? input.choices[repo.key] : undefined
+      const member = initialMember(session, repo, choice)
+      try {
+        await buildPlan(session, member, repo)
+      } catch (error) {
+        member.actions = []
+        member.problem = error instanceof Error ? error.message : '无法读取仓库，请刷新。'
+      }
+      return member
+    })
+    return { members, versionId: input.versionId ?? session.externalRef?.selectedFixVersionId }
+  })().finally(() => {
+    if (inFlightPreviews.get(flightKey) === pending) inFlightPreviews.delete(flightKey)
+  })
+
+  inFlightPreviews.set(flightKey, pending)
+  const preview = await pending
+  guard()
+  return structuredClone(preview)
 }
