@@ -1,151 +1,165 @@
-import type { EmbeddedCruxChatConfig } from '../../../../packages/workspace-ui/src/workspace-host'
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import '@/acp/workspace.css'
+import './conversation-workbench.css'
 import { ArrowLeft, Check, ChevronDown, Clock, Cpu, ExternalLink, FileDiff, FolderOpen, History, ListFilter, Lock, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
-import type { PersonalAssistantIntent } from '../../../shared/bot-intent'
-import { AdoptThreadModal, AdoptedThreadBar } from '../bot-assistant/AdoptedThreadBar'
-import type { AssistantDrawerTab } from '../bot-assistant/AssistantCompanionDrawer'
-import { AssistantHealthStrip } from '../bot-assistant/AssistantHealthStrip'
-import { AssistantSuggestionRows, AssistantWelcomeHeader } from '../bot-assistant/AssistantHomeStage'
-import { AssistantIntentHint } from '../bot-assistant/AssistantIntentHint'
-import { AssistantSpotlightDock } from '../bot-assistant/AssistantSpotlightDock'
-import { DailyBriefCard } from '../bot-assistant/DailyBriefCard'
-import { summarizeBotAttention, usePersonalAssistant } from '../bot-assistant/usePersonalAssistant'
-import { buildArtifactCommentsReference } from '../../../shared/conversation/artifactCommentMessage'
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { ConversationListRow } from '@/acp/ConversationListRow'
+import { ConversationSidebar } from '@/acp/ConversationSidebar'
+import { ConversationWorkspaceHeader } from '@/acp/ConversationWorkspaceHeader'
+import { ManagedWorkflowRecovery } from '@/acp/workflow/ManagedWorkflowRecovery'
+import { api, hasIpc } from '@/api'
+import { AdoptThreadModal, AdoptedThreadBar } from '@/bot-assistant/AdoptedThreadBar'
+import type { AssistantDrawerTab } from '@/bot-assistant/AssistantCompanionDrawer'
+import { AssistantHealthStrip } from '@/bot-assistant/AssistantHealthStrip'
+import { AssistantSuggestionRows, AssistantWelcomeHeader } from '@/bot-assistant/AssistantHomeStage'
+import { AssistantIntentHint } from '@/bot-assistant/AssistantIntentHint'
+import { AssistantSpotlightDock } from '@/bot-assistant/AssistantSpotlightDock'
+import { DailyBriefCard } from '@/bot-assistant/DailyBriefCard'
+import { summarizeBotAttention, usePersonalAssistant } from '@/bot-assistant/usePersonalAssistant'
+import { AgentAvatar } from '@/crux/AgentAvatar'
+import {
+  buildCruxAgentContext,
+  listChatEligibleAgents,
+  matchCatalogModelForRuntime,
+  resolveCatalogPresetOptions,
+  useAgentChatBridge,
+  useCruxAgentContext,
+  formatAgentStandingInstructions,
+} from '@/crux/agent-chat-bridge'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { taskExecutionApi } from '@/crux/execution/api'
+import { openExecutionSessionConversation, openFocusedConversationInHome } from '@/crux/execution/navigation'
+import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
+import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '@/crux/local-execution-slot'
+import { useCrux } from '@/crux/store'
+import {
+  notifyRendererDaemonIssue,
+  shouldSuppressDaemonCascadeError,
+  useDaemonHealth,
+  useDaemonRecoveryEffect,
+} from '@/daemon/useDaemonHealth'
+import { closeGitWorkspace } from '@/git-workspace/useGitWorkspace'
+import { ProjectConversationIntake } from '@/knowledge/ProjectConversationIntake'
+import { BrandMark } from '@/my/BrandMark'
+import { BrandWordmark } from '@/my/BrandWordmark'
+import { FeedbackNotice, isDaemonOutdatedError, normalizeFeedbackDiagnostic, summarizeFeedbackMessage } from '@/my/FeedbackNotice'
+import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
+import { ContextRegion } from '@/my/layout/ContextRegion'
+import { ModuleLinks } from '@/my/layout/ModuleLinks'
+import { useSidebarWidthStyle } from '@/my/layout/SidebarResizeHandle'
+import { projectChoices, projectNameFromPath, projectRootKey } from '@/my/navigation'
+import { useMy, type ChatWorkdirMode } from '@/my/store'
+import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Segmented, Tooltip, useRetainedValue } from '@/my/ui'
+import type { OpenArtifactAskSelection, OpenArtifactFrameHandle, OpenArtifactViewportInsets } from '@/open-artifact/frame-types'
+import { useApp } from '@/store'
+import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
+import { useEscLayer } from '@/utils/use-esc-layer'
+import type { PersonalAssistantIntent } from '@shared/bot-intent'
+import { isCollaborationApi } from '@shared/collaboration-file-scope'
 import {
   displayConversationThreadTitle,
   resolveConversationThreadAgent,
   type ConversationAggregatedThread,
   type ConversationKnownAgent,
   type ConversationThreadSummary,
-} from '../../../shared/conversation/agent-binding'
-import type { ConversationCheckpointSummary } from '../../../shared/conversation/command-runtime'
-import type { ComposerCodeTaskSelection } from '../../../shared/conversation/code-task-action'
-import type { OrchestrationV2AppThread } from '../../../shared/conversation/contracts'
-import type { ConversationProjectRole } from '../../../shared/conversation/project-role'
-import type { ConversationTaskScope } from '../../../shared/conversation/task-scope'
-import type { ProviderInteractionMode, RuntimeMode } from '../../../shared/conversation/providerPolicy'
-import { ConversationListRow } from '../acp/ConversationListRow'
-import { ConversationSidebar } from '../acp/ConversationSidebar'
-import { ConversationWorkspaceHeader } from '../acp/ConversationWorkspaceHeader'
-import { ManagedWorkflowRecovery } from '../acp/workflow/ManagedWorkflowRecovery'
-import { api, hasIpc } from '../api'
+  encodeConversationAgentTags,
+} from '@shared/conversation/agent-binding'
+import { buildArtifactCommentsReference } from '@shared/conversation/artifactCommentMessage'
+import { LOCAL_ASSISTANT_CITATION_ENVIRONMENT } from '@shared/conversation/assistantCitationText'
+import type { AssistantCitation } from '@shared/conversation/assistantCitations'
+import type { ComposerCodeTaskSelection } from '@shared/conversation/code-task-action'
+import type { ConversationCheckpointSummary } from '@shared/conversation/command-runtime'
+import type { OrchestrationV2AppThread } from '@shared/conversation/contracts'
+import type { ConversationProjectRole } from '@shared/conversation/project-role'
+import type { ProviderInteractionMode, RuntimeMode } from '@shared/conversation/providerPolicy'
+import type { ConversationTaskScope } from '@shared/conversation/task-scope'
+import { isDaemonUnavailableError } from '@shared/daemon/health-errors'
+import type { CollaborationSource, CollaborationTarget } from '@shared/model-collaboration'
+import { isActiveTaskExecutionStatus, TASK_EXECUTION_INTENT_META } from '@shared/task-execution-session'
+import type { EmbeddedCruxChatConfig } from '@workspace/workspace-host'
+import { ArtifactIntentBanner, ArtifactWakeBanner } from './ArtifactIntentBanner'
+import { ChatView } from './ChatView'
+import { ChildThreadApprovals } from './ChildThreadApprovals'
+import type { ComposerDockedNotice } from './ComposerDockedTray'
+import type { ComposerPromptEditorHandle } from './ComposerPromptEditorTiptap'
+import { ComposerTelemetryBar } from './ComposerTelemetryBar'
+import { ConversationActivityControls } from './ConversationActivityControls'
+import { ConversationComposer } from './ConversationComposer'
 import { ConversationEngineeringActions } from './ConversationEngineeringActions'
+import type { FloatingDockMode } from './ConversationFullscreenFloatingDock'
 import { ConversationHistoryControls } from './ConversationHistoryControls'
-import { AgentAvatar } from '../crux/AgentAvatar'
-import { BrandMark } from '../my/BrandMark'
-import { BrandWordmark } from '../my/BrandWordmark'
-import { useCrux } from '../crux/store'
-import { buildCruxAgentContext, listChatEligibleAgents, matchCatalogModelForRuntime, resolveCatalogPresetOptions, useAgentChatBridge, useCruxAgentContext } from '../crux/agent-chat-bridge'
-import { useCollaborationPlatform } from '../crux/collaboration-platform-store'
-import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '../crux/local-execution-slot'
-import { closeGitWorkspace } from '../git-workspace/useGitWorkspace'
-import { ProjectConversationIntake } from '../knowledge/ProjectConversationIntake'
-import { isDaemonUnavailableError } from '../../../shared/daemon/health-errors'
-import { FeedbackNotice, isDaemonOutdatedError, normalizeFeedbackDiagnostic, summarizeFeedbackMessage } from '../my/FeedbackNotice'
-import {
-  notifyRendererDaemonIssue,
-  shouldSuppressDaemonCascadeError,
-  useDaemonHealth,
-  useDaemonRecoveryEffect,
-} from '../daemon/useDaemonHealth'
-import { ContextRegion } from '../my/layout/ContextRegion'
-import { ModuleLinks } from '../my/layout/ModuleLinks'
-import { useSidebarWidthStyle } from '../my/layout/SidebarResizeHandle'
-import { projectChoices, projectNameFromPath, projectRootKey } from '../my/navigation'
-import { useMy, type ChatWorkdirMode } from '../my/store'
-import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Segmented, Tooltip, useRetainedValue } from '../my/ui'
-import { GUIDE_ANCHORS, guideAnchorProps } from '../my/guides/anchors'
-import { useApp } from '../store'
-import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
+import { ConversationBotOwnerChip, ConversationOriginChip, openWorkOrigin, resolveThreadOriginMeta } from './ConversationOriginChip'
+import { ConversationHeaderPlanMenu, selectHeaderPlan } from './ConversationPlanProgress'
+import { ConversationProjectSurfaces } from './ConversationProjectSurfaces'
+import { ConversationQueue } from './ConversationQueue'
+import { ConversationRelations, ConversationSubagentBar } from './ConversationRelations'
+import { ConversationFullscreenToolbar, ConversationRightPanel, useNarrowConversationPanel } from './ConversationRightPanel'
+import { ConversationRuntimeRequests } from './ConversationRuntimeRequests'
+import { ConversationSideThreadComposer, sideThreadDraftScope } from './ConversationSideThreadComposer'
+import { ConversationSidebarList, isThreadUnread, visibleThreadTags, type ConversationSidebarStatusFilter } from './ConversationSidebarList'
+import type { ConversationCitationNavigation } from './ConversationTimeline'
+import { ConversationTranscript } from './ConversationTranscript'
+import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from './SessionDeleteConfirmModal'
+import { SideThreadPane } from './SideThreadPane'
+import { ThreadFindBar } from './ThreadFindBar'
+import { ThreadNotificationMenu } from './ThreadNotificationMenu'
+import { ThreadTagsSnoozeModal, formatSnoozeLabel } from './ThreadTagsSnoozeModal'
+import type { InlineMessageEditState, TaskLaunchCardMeta } from './TimelineMessageRows'
+import { insertAssistantCitationIntoDraft, type CitationDraftHandle } from './assistantCitationDraft'
+import { ChatProjectFileLinks, type ChatProjectFile } from './chatProjectFileLinks'
+import { conversationError } from './conversation-error'
+import { useConversationNavigation } from './conversation-navigation-store'
 import { savedWorkRoot } from './conversation-storage'
-import {
-  clearCachedThreadList, pendingSideCleanup, readCachedThreadList, readPendingThreadChange,
-  rememberProjectRole, rememberSideCleanup, rememberThread, savedProjectRole, savedThread,
-  savePendingThreadChange, writeCachedThreadList, type PendingThreadChangeRecord, type ThreadChange
-} from './workbench-persistence'
-import { useEscLayer } from '../utils/use-esc-layer'
+import { conversationArtifactSurface, conversationChangesSurface, conversationFileSurface, conversationPanelKey, conversationPanelScope, conversationThreadSurface, useConversationRightPanel, type ConversationArtifactSurface, type ConversationRightPanelSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
+import { modelSettingsOwner } from './model-settings-navigation'
+import { modelPickerKey, readModelPickerPreferences } from './modelPickerPreferences'
+import { openChatProject, selectChatDirectory } from './open-chat-project'
 import {
   applyOptimisticUserMessagesAction,
   emptyOptimisticUserMessages,
   reconcileOptimisticUserMessages,
   type OptimisticUserMessage,
 } from './optimisticUserMessages'
-import { ArtifactIntentBanner, ArtifactWakeBanner } from './ArtifactIntentBanner'
-import type { ComposerDockedNotice } from './ComposerDockedTray'
-import { ComposerTelemetryBar } from './ComposerTelemetryBar'
-import { ConversationComposer } from './ConversationComposer'
-import type { InlineMessageEditState } from './TimelineMessageRows'
-import type { OpenArtifactAskSelection, OpenArtifactFrameHandle, OpenArtifactViewportInsets } from '../open-artifact/frame-types'
-import { useConversationOpenArtifact } from './useConversationOpenArtifact'
-import { insertAssistantCitationIntoDraft, type CitationDraftHandle } from './assistantCitationDraft'
-import { ChatView } from './ChatView'
-import { ChatProjectFileLinks, type ChatProjectFile } from './chatProjectFileLinks'
-import { ChildThreadApprovals } from './ChildThreadApprovals'
-import { ConversationActivityControls } from './ConversationActivityControls'
-import { ConversationHeaderPlanMenu, selectHeaderPlan } from './ConversationPlanProgress'
-import { ConversationProjectSurfaces } from './ConversationProjectSurfaces'
-import { ConversationQueue } from './ConversationQueue'
-import { selectActiveRunHasVisibleActivity } from './threadControlState'
-import { deriveThreadSessionMachine } from './threadSessionMachine'
-import { useThreadHandoffController } from './useThreadHandoffController'
-import { deriveThreadDockedNotice } from './useThreadDockedNotice'
-import { userMessageText } from './threadProjectionModel'
-import { ConversationRelations, ConversationSubagentBar } from './ConversationRelations'
-import type { FloatingDockMode } from './ConversationFullscreenFloatingDock'
-import { ConversationFullscreenToolbar, ConversationRightPanel, useNarrowConversationPanel } from './ConversationRightPanel'
-import { ConversationRuntimeRequests } from './ConversationRuntimeRequests'
-import { ConversationSidebarList, isThreadUnread, visibleThreadTags, type ConversationSidebarStatusFilter } from './ConversationSidebarList'
-import { ConversationSideThreadComposer, sideThreadDraftScope } from './ConversationSideThreadComposer'
-import type { ConversationCitationNavigation } from './ConversationTimeline'
-import { ConversationTranscript } from './ConversationTranscript'
-import { ThreadFindBar } from './ThreadFindBar'
-import { findThreadMatches } from './threadFindHighlights'
-import { ThreadTagsSnoozeModal, formatSnoozeLabel } from './ThreadTagsSnoozeModal'
 import { deriveNextPromptSuggestion } from './promptSuggestion'
-import { useMultipleModelSend } from './useMultipleModelSend'
-import { formatAgentStandingInstructions } from '../crux/agent-chat-bridge'
-import { encodeConversationAgentTags } from '../../../shared/conversation/agent-binding'
-import { ThreadNotificationMenu } from './ThreadNotificationMenu'
-import { useThreadNotifications } from './useThreadNotifications'
-import { useConversationNavigation } from './conversation-navigation-store'
-import { ConversationBotOwnerChip, ConversationOriginChip, openWorkOrigin, resolveThreadOriginMeta } from './ConversationOriginChip'
-import { isActiveTaskExecutionStatus, TASK_EXECUTION_INTENT_META } from '@shared/task-execution-session'
-import type { TaskLaunchCardMeta } from './TimelineMessageRows'
-import { openExecutionSessionConversation, openFocusedConversationInHome } from '../crux/execution/navigation'
-import { taskExecutionApi } from '../crux/execution/api'
-import { useTaskExecutions } from '../crux/execution/useTaskExecutions'
-import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from './SessionDeleteConfirmModal'
-import { conversationArtifactSurface, conversationCheckpointsSurface, conversationFileSurface, conversationPanelKey, conversationPanelScope, conversationThreadSurface, useConversationRightPanel, type ConversationArtifactSurface, type ConversationRightPanelSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
-import { SideThreadPane } from './SideThreadPane'
-import { CONVERSATION_TEXT_LIMIT, composerDraftKey, readComposerDraft, hasComposerDraftContent, updateComposerDraft, useComposerDraftInMemory } from './useComposerDraft'
-import { conversationError } from './conversation-error'
-import { buildComposerOutgoingText, useComposerSend, type ComposerModel, type ComposerReceipt, type ComposerWorkTaskSelection } from './useComposerSend'
-import type { CollaborationSource, CollaborationTarget } from '@shared/model-collaboration'
-import { isCollaborationApi } from '@shared/collaboration-file-scope'
-import { unavailableModelReason, useConversationModelCatalog } from './useConversationModelCatalog'
-import { modelSettingsOwner } from './model-settings-navigation'
-import { openChatProject, selectChatDirectory } from './open-chat-project'
-import { usePersonalPreferenceNotice } from './usePersonalPreferences'
-const ConversationFullscreenFloatingDock = lazy(() => import('./ConversationFullscreenFloatingDock').then(m => ({ default: m.ConversationFullscreenFloatingDock })))
-const AssistantCompanionDrawer = lazy(() => import('../bot-assistant/AssistantCompanionDrawer').then((m) => ({ default: m.AssistantCompanionDrawer })))
-const OpenArtifactFrame = lazy(() => import('../open-artifact/OpenArtifactFrame').then((m) => ({ default: m.OpenArtifactFrame })))
-const ConversationCheckpointsPanel = lazy(() => import('./ConversationCheckpointsPanel').then((m) => ({ default: m.ConversationCheckpointsPanel })))
-const ConversationQuickSearchModal = lazy(() => import('./ConversationQuickSearchModal').then((m) => ({ default: m.ConversationQuickSearchModal })))
-const PersonalPreferencesPanel = lazy(() => import('./PersonalPreferencesPanel').then((m) => ({ default: m.PersonalPreferencesPanel })))
-const CollaborationWorkbench = lazy(() => import('../model-collaboration/Workbench').then(module => ({ default: module.CollaborationWorkbench })))
-const EMPTY_RECENT_PROJECTS: string[] = []
-import { modelPickerKey, readModelPickerPreferences } from './modelPickerPreferences'
-import type { ComposerPromptEditorHandle } from './ComposerPromptEditorTiptap'
-import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
-import { LOCAL_ASSISTANT_CITATION_ENVIRONMENT } from '../../../shared/conversation/assistantCitationText'
+import { selectActiveRunHasVisibleActivity } from './threadControlState'
+import { findThreadMatches } from './threadFindHighlights'
+import { userMessageText } from './threadProjectionModel'
+import { deriveThreadSessionMachine } from './threadSessionMachine'
 import { useCodeTaskActions } from './useCodeTaskActions'
-import { closeUnusedSideThread, useSideChat } from './useSideChat'
-import { useWorkTaskActions } from './useWorkTaskActions'
+import { CONVERSATION_TEXT_LIMIT, composerDraftKey, readComposerDraft, hasComposerDraftContent, updateComposerDraft, useComposerDraftInMemory } from './useComposerDraft'
+import {
+  useComposerSend,
+  type ComposerModel,
+  type ComposerReceipt,
+  type ComposerWorkTaskSelection,
+} from './useComposerSend'
+import { unavailableModelReason, useConversationModelCatalog } from './useConversationModelCatalog'
+import { useConversationOpenArtifact } from './useConversationOpenArtifact'
 import {
   isActiveRun, partitionQueuedRuns, pendingApprovalCount, queuedRunsWithText, retainConversationProjection, runStartIso, useConversationThread,
   type ConversationApplyResult, type ConversationRun, type ConversationTimelineRow, type ThreadReadTarget,
 } from './useConversationThread'
+import { useMultipleModelSend } from './useMultipleModelSend'
+import { usePersonalPreferenceNotice } from './usePersonalPreferences'
+import { closeUnusedSideThread, useSideChat } from './useSideChat'
+import { deriveThreadDockedNotice } from './useThreadDockedNotice'
+import { useThreadHandoffController } from './useThreadHandoffController'
+import { useThreadNotifications } from './useThreadNotifications'
 import { useThreadRecoveryActions } from './useThreadRecoveryActions'
+import { useWorkTaskActions } from './useWorkTaskActions'
+import {
+  clearCachedThreadList, pendingSideCleanup, readCachedThreadList, readPendingThreadChange,
+  rememberProjectRole, rememberSideCleanup, rememberThread, savedProjectRole, savedThread,
+  savePendingThreadChange, writeCachedThreadList, type PendingThreadChangeRecord, type ThreadChange
+} from './workbench-persistence'
+
+const ConversationFullscreenFloatingDock = lazy(() => import('./ConversationFullscreenFloatingDock').then(m => ({ default: m.ConversationFullscreenFloatingDock })))
+const AssistantCompanionDrawer = lazy(() => import('@/bot-assistant/AssistantCompanionDrawer').then((m) => ({ default: m.AssistantCompanionDrawer })))
+const OpenArtifactFrame = lazy(() => import('@/open-artifact/OpenArtifactFrame').then((m) => ({ default: m.OpenArtifactFrame })))
+const ConversationChangesPanel = lazy(() => import('./ConversationChangesPanel').then((m) => ({ default: m.ConversationChangesPanel })))
+const ConversationQuickSearchModal = lazy(() => import('./ConversationQuickSearchModal').then((m) => ({ default: m.ConversationQuickSearchModal })))
+const PersonalPreferencesPanel = lazy(() => import('./PersonalPreferencesPanel').then((m) => ({ default: m.PersonalPreferencesPanel })))
+const CollaborationWorkbench = lazy(() => import('@/model-collaboration/Workbench').then(module => ({ default: module.CollaborationWorkbench })))
+const EMPTY_RECENT_PROJECTS: string[] = []
 
 function summarizeRollbackArtifactImpact(
   runs: readonly ConversationRun[],
@@ -203,8 +217,6 @@ function summarizeRollbackArtifactImpact(
   }
   return { restoreTitles, removeTitles, hasUserEdits }
 }
-import '../acp/workspace.css'
-import './conversation-workbench.css'
 
 type ThreadChangeIntent = ThreadChange extends infer Change ? Change extends ThreadChange ? Omit<Change, 'commandId'> : never : never
 
@@ -1964,7 +1976,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     return result.ok ? result.items : null
   }, [])
 
-  const searchContentAggregated = useCallback(async (searchQuery: string): Promise<readonly import('../../../shared/conversation/desktop').ConversationAggregatedSearchMatch[] | null> => {
+  const searchContentAggregated = useCallback(async (searchQuery: string): Promise<readonly import('@shared/conversation/desktop').ConversationAggregatedSearchMatch[] | null> => {
     if (!hasIpc) return null
     if (aggregatedMode && typeof api.conversationSearchAll === 'function') {
       const result = await api.conversationSearchAll({ query: searchQuery, limit: 25 })
@@ -2865,11 +2877,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     openRelatedThread,
     panelActive: Boolean(panel.active),
   }
-  const stableOpenTurnDiff = useCallback((runId: string) => {
+  const stableOpenTurnDiff = useCallback((runId: string, filePath?: string) => {
     const cur = timelineHandlersRef.current
     if (!cur.canInteract()) return
     if (!cur.panelActive && document.activeElement instanceof HTMLElement) panelReturnFocus.current = document.activeElement
-    cur.openPanel(conversationCheckpointsSurface(runId))
+    cur.openPanel(conversationChangesSurface({ scope: 'turn', runId, focusPath: filePath }))
   }, [])
   const stableOpenChangedFile = useCallback((path: string) => {
     timelineHandlersRef.current.openProjectFile({ path })
@@ -2977,21 +2989,14 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }
 
   const threadActions = projection && <>
-    {panelKey && code && !taskScope && !compact && projectAvailable && (
-      <Tooltip label="查看工程改动" side="bottom">
-        <button type="button" className="my-icon-control" aria-label="查看工程改动" aria-pressed={panel.active?.id === 'changes'}
-          onClick={event => toggleSurface({ kind: 'changes', id: 'changes' }, event.currentTarget)}>
+    {panelKey && !taskScope && !compact && (projectAvailable || projection.checkpoints.length > 0) && (
+      <Tooltip label="查看变更" side="bottom">
+        <button type="button" className="my-icon-control" aria-label="查看变更" aria-pressed={panel.active?.kind === 'changes'}
+          onClick={event => toggleSurface(conversationChangesSurface(), event.currentTarget)}>
           <FileDiff size={15} aria-hidden="true" />
         </button>
       </Tooltip>
     )}
-    {panelKey && projection.checkpoints.length > 0 && <Tooltip label="检查点与文件差异" side="bottom">
-      <button type="button" className="my-icon-control" aria-label="查看检查点与文件差异"
-        aria-pressed={panel.active?.kind === 'checkpoints'}
-        onClick={event => toggleSurface(conversationCheckpointsSurface(), event.currentTarget)}>
-        <History size={15} aria-hidden="true" />
-      </button>
-    </Tooltip>}
     <Tooltip label="在当前对话中查找 · Ctrl F" side="bottom">
       <button type="button" className="my-icon-control" aria-label="在当前对话中查找" aria-pressed={threadFindOpen}
         onClick={() => setThreadFindOpen(value => !value)}><Search size={15} aria-hidden="true" /></button>
@@ -3442,7 +3447,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             setFullscreenTab('panel')
           }}
           onOpenSurfaceKind={(kind) => {
-            panel.open(kind === 'checkpoints' ? { id: 'checkpoints', kind: 'checkpoints' } : { id: kind, kind })
+            panel.open(kind === 'changes' ? { id: 'changes', kind: 'changes' } : { id: kind, kind })
             setFullscreenTab('panel')
           }}
           onCloseTab={closePanelTab}
@@ -3559,26 +3564,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               >
                 {(close) => (
                   <>
-                    {panelKey && code && !taskScope && !compact && projectAvailable && (
+                    {panelKey && !taskScope && !compact && (projectAvailable || Boolean(projection && projection.checkpoints.length > 0)) && (
                       <DropdownItem
                         icon={<FileDiff size={14} aria-hidden="true" />}
                         onClick={() => {
                           close()
-                          toggleSurface({ kind: 'changes', id: 'changes' }, panelTrigger.current)
+                          toggleSurface(conversationChangesSurface(), panelTrigger.current)
                         }}
                       >
-                        查看工程改动
-                      </DropdownItem>
-                    )}
-                    {panelKey && projection && projection.checkpoints.length > 0 && (
-                      <DropdownItem
-                        icon={<History size={14} aria-hidden="true" />}
-                        onClick={() => {
-                          close()
-                          toggleSurface(conversationCheckpointsSurface(), panelTrigger.current)
-                        }}
-                      >
-                        检查点与文件差异
+                        查看变更
                       </DropdownItem>
                     )}
                     {isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute && (
@@ -4095,19 +4089,23 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         surfaceActions={renderPanelSurfaceActions}
         threadTitle={threadId => projection.relations.children.find(item => item.childThreadId === threadId)?.title}
       >
-        {(surface, selected) => surface.kind === 'checkpoints' ? (
-          selected && <Suspense fallback={null}><ConversationCheckpointsPanel
+        {(surface, selected) => surface.kind === 'changes' ? (
+          selected && <Suspense fallback={null}><ConversationChangesPanel
             cwd={root}
             threadId={hostThreadId}
             task={task}
             runs={projection.runs}
             messages={projection.messages}
+            turnItems={projection.turnItems ?? []}
             checkpoints={projection.checkpoints}
-            initialRunId={surface.focusRunId}
+            surface={surface}
+            selected={selected}
             projectAvailable={projectAvailable}
+            writable={writable && !archivedThread}
+            activeRun={Boolean(activeRun)}
             canRollback={supportsPersonalModes && !activeRun && writable && !read?.error}
-            hasThreadArtifacts={openArtifact.threadEnabled || panel.state.surfaces.some(item => item.kind === 'artifact')}
-            onOpenSurface={panel.open}
+            onUpdateSurface={panel.open}
+            onOpenFile={projectAvailable ? path => openProjectFile({ path }) : undefined}
             onOpenArtifact={(artifactId, title) => {
               void openArtifact.openArtifactUrl(`open-artifact://artifact/${artifactId}`, title)
             }}

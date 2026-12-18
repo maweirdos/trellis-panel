@@ -1,23 +1,31 @@
+import './conversation-enhancements.css'
+import { ChevronDown, Diff, ExternalLink, FileCode, Undo2 } from 'lucide-react'
 import { useMemo, useState, type JSX } from 'react'
-import { ChevronDown, Diff, Undo2 } from 'lucide-react'
-import { DisclosureGrid } from '../my/ui'
+import { DisclosureGrid } from '@/my/ui'
 import {
   extractRunChangedFiles,
+  splitDisplayFilePath,
   type TurnChangedFileEntry,
 } from './turnChangedFiles'
-import './conversation-enhancements.css'
 
 export {
   extractRunChangedFiles,
   type TurnChangedFileEntry,
 }
 
-const INITIAL_VISIBLE_COUNT = 3
+const INITIAL_VISIBLE_COUNT = 4
+
+const STATUS_BADGE: Record<TurnChangedFileEntry['kind'], string> = {
+  added: 'A',
+  modified: 'M',
+  deleted: 'D',
+  renamed: 'R',
+}
 
 export interface ChangedFilesTreeProps {
   readonly runId: string
   readonly files: readonly TurnChangedFileEntry[]
-  readonly onOpenTurnDiff?: (runId: string) => void
+  readonly onOpenTurnDiff?: (runId: string, filePath?: string) => void
   readonly onOpenFile?: (path: string) => void
   readonly onRollbackRun?: (runId: string, boundary: 'before' | 'after') => void
 }
@@ -44,17 +52,35 @@ export function ChangedFilesTree({
   const overflowFiles = files.slice(INITIAL_VISIBLE_COUNT)
 
   const renderFileRow = (file: TurnChangedFileEntry): JSX.Element => {
-    const clickable = Boolean(onOpenFile && file.kind !== 'deleted')
+    const { fileName, compactDirectory } = splitDisplayFilePath(file.path)
+    const canOpenDiff = Boolean(onOpenTurnDiff)
+    const canOpenSource = Boolean(onOpenFile && file.kind !== 'deleted')
+    const primaryClick = canOpenDiff
+      ? () => onOpenTurnDiff?.(runId, file.path)
+      : canOpenSource
+        ? () => onOpenFile?.(file.path)
+        : undefined
     return (
-      <li key={`file:${file.path}`}>
+      <li key={`file:${file.path}`} className="conversation-changed-flat-item">
         <button
           type="button"
           className="conversation-changed-flat-row"
-          disabled={!clickable}
+          disabled={!primaryClick}
           title={file.path}
-          onClick={() => onOpenFile?.(file.path)}
+          onClick={primaryClick}
         >
-          <span className="conversation-changed-flat-path">{file.path}</span>
+          <span
+            className="conversation-changed-file-status"
+            data-kind={file.kind}
+            aria-hidden="true"
+          >
+            {STATUS_BADGE[file.kind]}
+          </span>
+          <FileCode size={13} className="conversation-changed-file-icon" aria-hidden="true" />
+          <span className="conversation-changed-file-name">{fileName}</span>
+          {compactDirectory && (
+            <span className="conversation-changed-file-dir">{compactDirectory}</span>
+          )}
           {(file.additions > 0 || file.deletions > 0) && (
             <span className="conversation-changed-flat-stats tabular-nums">
               {file.additions > 0 && <span className="is-added">+{file.additions}</span>}
@@ -62,6 +88,17 @@ export function ChangedFilesTree({
             </span>
           )}
         </button>
+        {canOpenSource && canOpenDiff && (
+          <button
+            type="button"
+            className="my-icon-control conversation-changed-file-open"
+            title={`打开源文件 ${file.path}`}
+            aria-label={`打开源文件 ${file.path}`}
+            onClick={() => onOpenFile?.(file.path)}
+          >
+            <ExternalLink size={12} aria-hidden="true" />
+          </button>
+        )}
       </li>
     )
   }
@@ -74,7 +111,11 @@ export function ChangedFilesTree({
             <Diff size={15} />
           </span>
           <div className="conversation-changed-card-summary">
-            <span className="conversation-changed-card-title tabular-nums">已编辑 {files.length} 个文件</span>
+            <span className="conversation-changed-card-title tabular-nums">
+              {files.length === 1
+                ? `已编辑 ${splitDisplayFilePath(files[0].path).fileName}`
+                : `已编辑 ${files.length} 个文件`}
+            </span>
             {(totals.additions > 0 || totals.deletions > 0) && (
               <span className="conversation-changed-card-totals tabular-nums">
                 {totals.additions > 0 && <span className="is-added">+{totals.additions}</span>}
@@ -128,7 +169,7 @@ export function ChangedFilesTree({
               onClick={() => setShowAll(current => !current)}
             >
               <span className="tabular-nums">
-                {showAll ? '收起文件列表' : `再显示 ${overflowFiles.length} 个文件`}
+                {showAll ? '收起文件列表' : `展开其余 ${overflowFiles.length} 个文件`}
               </span>
               <ChevronDown
                 size={12}

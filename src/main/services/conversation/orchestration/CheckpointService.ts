@@ -1,23 +1,22 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { BoundedMap } from '../../../../shared/collections/bounded-map'
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { temporaryRoot } from '../../../platform/temporary.mts'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { DaemonError } from '@main/platform/errors'
+import { temporaryRoot } from '@main/platform/temporary.mts'
+import type { ConversationProjectionStore, StoredCheckpointArtifact } from '@main/services/conversation/persistence/ProjectionStore'
+import { BoundedMap } from '@shared/collections/bounded-map'
+import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from '@shared/conversation/checkpointDiff'
 import type {
-  ConversationCheckpointArtifactSummary,
   ConversationCheckpointSummary,
   ConversationRollbackArtifactsReport,
   ConversationRunChangedFile,
-} from '../../../../shared/conversation/command-runtime'
+} from '@shared/conversation/command-runtime'
 import type {
   ConversationCheckpointArtifactDiffSummary,
   ConversationCheckpointDiffFile,
   ConversationCheckpointDiffResult,
-} from '../../../../shared/conversation/desktop'
-import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from '../../../../shared/conversation/checkpointDiff'
-import { DaemonError } from '../../../platform/errors'
-import type { ConversationProjectionStore, StoredCheckpointArtifact } from '../persistence/ProjectionStore'
+} from '@shared/conversation/desktop'
 import type { ConversationEventSink } from './EventSink'
 import { lifecycleEvent } from './ThreadCommands'
 
@@ -710,7 +709,8 @@ export class CheckpointService {
       const statusSummary = shadowDir
         ? { dirtyFileCount: 0, untrackedCount: 0, untrackedPaths: [] as string[] }
         : parsePorcelainStatus((await execGit(['status', '--porcelain=v1', '-z'], repoRoot)).stdout)
-      const nestedRepos = shadowDir ? {} : await this.captureNestedRepoTrees(repoRoot, checkpointId)
+      // 即使父目录本身不是 Git 仓库（走 shadowDir），也要捕获一级嵌套子仓快照（如多仓工作区下的前后端子仓）。
+      const nestedRepos = await this.captureNestedRepoTrees(repoRoot, checkpointId)
       const artifactSnapshots = await this.captureThreadArtifacts(input.threadId, checkpointId, canonicalRepoRoot)
       const artifactSummaries = artifactSnapshots.map(item => item.summary)
       const beforeStored = input.phase === 'after'
@@ -781,6 +781,7 @@ export class CheckpointService {
     readonly checkpoint: ConversationCheckpointSummary
     readonly repoRoot: string
     readonly gitRefName: string | null
+    readonly nestedRepos: Readonly<Record<string, string>>
     readonly artifactSnapshots: readonly StoredCheckpointArtifact[]
   } {
     const canonicalCwd = normalizeCanonicalPath(input.cwd)
@@ -815,6 +816,7 @@ export class CheckpointService {
       checkpoint: stored.checkpoint,
       repoRoot: stored.scope.repoRoot,
       gitRefName: stored.scope.gitRefName,
+      nestedRepos: parseNestedReposFromManifest(stored.scope.untrackedManifestJson),
       artifactSnapshots: stored.artifactSnapshots,
     }
   }
@@ -894,7 +896,7 @@ export class CheckpointService {
   }
 
   async restoreFiles(input: CheckpointRestoreInput): Promise<CheckpointRestoreResult> {
-    const { checkpoint, repoRoot, gitRefName, artifactSnapshots } = this.checkRestoreSafety(input)
+    const { checkpoint, repoRoot, gitRefName, nestedRepos, artifactSnapshots } = this.checkRestoreSafety(input)
     const targetTree = checkpoint.gitTreeRef!
     const gitCtx = this.resolveGitEnv(repoRoot, gitRefName)
     try {
@@ -905,6 +907,11 @@ export class CheckpointService {
 
     try {
       await this.restoreDirectoryFromTree(repoRoot, gitCtx, targetTree)
+      for (const [name, nestedTree] of Object.entries(nestedRepos)) {
+        const childRoot = join(repoRoot, name)
+        if (!existsSync(childRoot)) continue
+        await this.restoreDirectoryFromTree(childRoot, { execCwd: childRoot, env: {} }, nestedTree)
+      }
     } catch (error) {
       if (error instanceof DaemonError) throw error
       throw new DaemonError(
@@ -973,6 +980,7 @@ export class CheckpointService {
       const rootFiles = await this.diffTreeSummary(input.gitCtx.execCwd, input.gitCtx.env, input.beforeTreeRef, input.afterTreeRef)
       files.push(...rootFiles)
     }
+    const seen = new Set(files.map(file => file.path))
     const nestedNames = Object.keys(input.afterNestedRepos).filter(name => Boolean(input.beforeNestedRepos[name]))
     if (nestedNames.length > 0) {
       const nestedLists = await Promise.all(nestedNames.map(async (name) => {
@@ -985,7 +993,13 @@ export class CheckpointService {
           return []
         }
       }))
-      for (const list of nestedLists) files.push(...list)
+      for (const list of nestedLists) {
+        for (const file of list) {
+          if (seen.has(file.path)) continue
+          seen.add(file.path)
+          files.push(file)
+        }
+      }
     }
     files.sort((left, right) => left.path.localeCompare(right.path))
     return files.slice(0, MAX_RUN_CHECKPOINT_FILES)
@@ -1141,13 +1155,15 @@ export class CheckpointService {
   async readCheckpointDiff(input: {
     readonly threadId: string
     readonly runId: string
+    readonly fromRunId?: string
     readonly fromPhase?: 'before' | 'after'
     readonly toPhase?: 'before' | 'after' | 'workspace'
     readonly ignoreWhitespace?: boolean
   }): Promise<ConversationCheckpointDiffResult> {
     const fromPhase = input.fromPhase ?? 'before'
     const toPhase = input.toPhase ?? 'after'
-    const fromStored = this.projections.readCheckpointWithScope(input.threadId, input.runId, fromPhase)
+    const fromRunId = input.fromRunId ?? input.runId
+    const fromStored = this.projections.readCheckpointWithScope(input.threadId, fromRunId, fromPhase)
     const toStored = toPhase === 'workspace'
       ? null
       : this.projections.readCheckpointWithScope(input.threadId, input.runId, toPhase)
@@ -1178,6 +1194,7 @@ export class CheckpointService {
           files.push(...pair.files)
           if (pair.diff) patches.push(pair.diff)
         }
+        const seenWorkspacePaths = new Set(files.map(file => file.path))
         const fromNested = parseNestedReposFromManifest(fromStored.scope.untrackedManifestJson)
         const toNested = toPhase === 'workspace' ? {} : parseNestedReposFromManifest(toStored?.scope?.untrackedManifestJson)
         for (const [name, fromTree] of Object.entries(fromNested)) {
@@ -1202,8 +1219,17 @@ export class CheckpointService {
                 dstPrefix: `b/${name}/`,
                 fileMeta: { scope: 'workspace' },
               })
-              files.push(...pair.files.map(file => ({ ...file, path: `${name}/${file.path}` })))
-              if (pair.diff) patches.push(pair.diff)
+              const prefixed = pair.files
+                .map(file => ({ ...file, path: `${name}/${file.path}` }))
+                .filter(file => {
+                  if (seenWorkspacePaths.has(file.path)) return false
+                  seenWorkspacePaths.add(file.path)
+                  return true
+                })
+              if (prefixed.length > 0) {
+                files.push(...prefixed)
+                if (pair.diff) patches.push(pair.diff)
+              }
             }
           } catch {
             // 单个嵌套子仓差异读取失败不影响主仓与其他子仓。

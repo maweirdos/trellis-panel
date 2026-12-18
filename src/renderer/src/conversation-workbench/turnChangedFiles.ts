@@ -1,7 +1,7 @@
 import type {
   ConversationProjectedWorkItem,
   ConversationRunChangedFile,
-} from '../../../shared/conversation/command-runtime'
+} from '@shared/conversation/command-runtime'
 
 type FileChangeItem = Extract<ConversationProjectedWorkItem, { readonly type: 'file_change' }>
 type PatchCounts = { readonly added: number; readonly removed: number }
@@ -144,6 +144,108 @@ function buildContinuationChainMap(
     chainByRun.set(run.id, chain)
   }
   return chainByRun
+}
+
+export interface SplitDisplayFilePath {
+  readonly fileName: string
+  readonly directory: string
+  readonly compactDirectory: string
+}
+
+/**
+ * 统一文件展示格式：文件名优先 + 相对目录中间截断（遵守 DESIGN.md §2.2），
+ * 供消息底部变更卡、右侧统一变更面板与文件列表复用，消除各处路径表达割裂。
+ */
+export function splitDisplayFilePath(rawPath: string): SplitDisplayFilePath {
+  const normalized = normalizePath(rawPath)
+  const lastSlash = normalized.lastIndexOf('/')
+  if (lastSlash === -1) {
+    return { fileName: normalized || rawPath, directory: '', compactDirectory: '' }
+  }
+  const fileName = normalized.slice(lastSlash + 1)
+  const directory = normalized.slice(0, lastSlash)
+  const segments = directory.split('/').filter(Boolean)
+  const compactDirectory = segments.length <= 3
+    ? directory
+    : `${segments[0]}/…/${segments.slice(-2).join('/')}`
+  return { fileName, directory, compactDirectory }
+}
+
+export interface TurnFallbackFilePatch {
+  readonly path: string
+  readonly status: TurnChangedFileEntry['kind']
+  readonly additions: number
+  readonly deletions: number
+  readonly diff: string
+}
+
+/**
+ * 当某轮或历史会话未捕获到有效检查点快照差异时，从模型/工具上报的 file_change 补丁中
+ * 提取兜底文件差异，确保“查看变更”与底部变更卡片始终一致可看。
+ */
+export function extractRunFilePatches(
+  turnItems: readonly ConversationProjectedWorkItem[],
+  runId: string,
+  includedRunIds?: ReadonlySet<string>,
+): readonly TurnFallbackFilePatch[] {
+  const byPath = new Map<string, {
+    status: TurnChangedFileEntry['kind']
+    additions: number
+    deletions: number
+    patches: string[]
+  }>()
+  for (const item of turnItems) {
+    if (item.type !== 'file_change') continue
+    if (includedRunIds ? !item.runId || !includedRunIds.has(item.runId) : item.runId !== runId) continue
+    const changes = item.changes?.length
+      ? item.changes
+      : item.fileName
+        ? [{ path: item.fileName, operation: 'modified' }]
+        : []
+    const counts = changes.length === 1 ? countTurnPatch(item) : undefined
+    const rawPatch = (item.diffStr ?? '').trim()
+    for (const change of changes) {
+      const cleaned = normalizePath(change.path)
+      if (!cleaned) continue
+      const nextKind = normalizeChangeKind(change.operation)
+      const normalizedPatch = rawPatch
+        ? (rawPatch.startsWith('diff --git ')
+            ? rawPatch
+            : `diff --git a/${cleaned} b/${cleaned}\n--- a/${cleaned}\n+++ b/${cleaned}\n${rawPatch}`)
+        : ''
+      const existing = byPath.get(cleaned)
+      if (existing) {
+        existing.additions += counts?.added ?? 0
+        existing.deletions += counts?.removed ?? 0
+        if (nextKind === 'deleted' || existing.status !== 'added') existing.status = nextKind
+        if (normalizedPatch) existing.patches.push(normalizedPatch)
+      } else {
+        byPath.set(cleaned, {
+          status: nextKind,
+          additions: counts?.added ?? 0,
+          deletions: counts?.removed ?? 0,
+          patches: normalizedPatch ? [normalizedPatch] : [],
+        })
+      }
+    }
+  }
+  return [...byPath.entries()]
+    .map(([path, meta]) => ({
+      path,
+      status: meta.status,
+      additions: meta.additions,
+      deletions: meta.deletions,
+      diff: meta.patches.join('\n'),
+    }))
+    .sort((left, right) => left.path.localeCompare(right.path))
+}
+
+export function resolveContinuationChainRunIds(
+  runs: readonly ContinuationChainRunLike[] | undefined,
+  runId: string,
+): readonly string[] {
+  const chainMap = buildContinuationChainMap(runs)
+  return chainMap?.get(runId) ?? [runId]
 }
 
 export function createChangedFilesSelector() {

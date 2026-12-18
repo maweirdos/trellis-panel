@@ -1,3 +1,22 @@
+import './conversation-right-panel.css'
+import { clsx } from 'clsx'
+import {
+  FileCode,
+  FileDiff,
+  FolderOpen,
+  Layers,
+  ListTree,
+  LoaderCircle,
+  Maximize2,
+  MessageSquare,
+  MessageSquarePlus,
+  Minimize2,
+  PanelRightClose,
+  Play,
+  Plus,
+  Terminal,
+  X,
+} from 'lucide-react'
 import {
   useCallback,
   useEffect,
@@ -12,30 +31,10 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
-import { clsx } from 'clsx'
-import {
-  FileCode,
-  FolderOpen,
-  GitCompare,
-  History,
-  Layers,
-  ListTree,
-  LoaderCircle,
-  Maximize2,
-  MessageSquare,
-  MessageSquarePlus,
-  Minimize2,
-  PanelRightClose,
-  Play,
-  Plus,
-  Terminal,
-  X,
-} from 'lucide-react'
-import { Button, Dropdown, DropdownDivider, DropdownItem, Modal } from '../my/ui'
-import { usePresence } from '../my/motion'
-import { InteractionScope } from '../utils/interaction-scope'
+import { usePresence } from '@/my/motion'
+import { Button, Dropdown, DropdownDivider, DropdownItem, Modal } from '@/my/ui'
+import { InteractionScope } from '@/utils/interaction-scope'
 import type { ConversationRightPanelSurface, useConversationRightPanel } from './conversationRightPanelStore'
-import './conversation-right-panel.css'
 
 const narrowWindow = '(max-width: 1100px)'
 const WIDTH_STORAGE_KEY = 'crux.conversation.right-panel.width.v1'
@@ -81,16 +80,14 @@ const surfaceTypes = {
   project: { label: '工程', icon: FolderOpen },
   files: { label: '文件', icon: ListTree },
   file: { label: '文件', icon: FileCode },
-  diff: { label: '分支比较', icon: GitCompare },
-  changes: { label: '改动', icon: GitCompare },
+  changes: { label: '变更', icon: FileDiff },
   scripts: { label: '脚本', icon: Play },
   terminal: { label: '终端', icon: Terminal },
   thread: { label: '子会话', icon: MessageSquare },
   artifact: { label: '产物', icon: Layers },
-  checkpoints: { label: '检查点', icon: History },
 }
 
-const PROJECT_MENU_KINDS = ['project', 'files', 'changes', 'diff', 'checkpoints', 'scripts', 'terminal'] as const
+const PROJECT_MENU_KINDS = ['project', 'files', 'changes', 'scripts', 'terminal'] as const
 
 type Panel = ReturnType<typeof useConversationRightPanel>
 
@@ -658,7 +655,7 @@ export function ConversationRightPanel({
               if (renderedActive.id === kind) activate(kind)
               else {
                 focusTabs.current = true
-                panel.open(kind === 'checkpoints' ? { id: 'checkpoints', kind: 'checkpoints' } : { id: kind, kind })
+                panel.open(kind === 'changes' ? { id: 'changes', kind: 'changes' } : { id: kind, kind })
               }
             }}
           />

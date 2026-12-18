@@ -1,5 +1,5 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react'
-import { projectRootKey } from '../my/navigation'
+import { projectRootKey } from '@/my/navigation'
 
 export type ConversationThreadSurface = { readonly id: `thread:${string}`; readonly kind: 'thread'; readonly threadId: string }
 export type ConversationArtifactSurface = {
@@ -11,16 +11,20 @@ export type ConversationArtifactSurface = {
   readonly viewUrl: string
   readonly artifactType?: string
 }
-export type ConversationCheckpointsSurface = {
-  readonly id: 'checkpoints'
-  readonly kind: 'checkpoints'
-  readonly focusRunId?: string
+export type ConversationChangesScope = 'turn' | 'workspace' | 'branch'
+export type ConversationChangesSurface = {
+  readonly id: 'changes'
+  readonly kind: 'changes'
+  readonly scope?: ConversationChangesScope
+  readonly runId?: string
+  readonly focusPath?: string
+  readonly repoPath?: string
 }
 export type ConversationRightPanelSurface =
   | ConversationThreadSurface
   | ConversationArtifactSurface
-  | ConversationCheckpointsSurface
-  | { readonly id: 'project' | 'files' | 'diff' | 'scripts' | 'terminal' | 'changes'; readonly kind: 'project' | 'files' | 'diff' | 'scripts' | 'terminal' | 'changes' }
+  | ConversationChangesSurface
+  | { readonly id: 'project' | 'files' | 'scripts' | 'terminal'; readonly kind: 'project' | 'files' | 'scripts' | 'terminal' }
   | { readonly id: `file:${string}`; readonly kind: 'file'; readonly path: string; readonly line?: number }
 
 export interface ConversationRightPanelState {
@@ -56,8 +60,20 @@ export function conversationFileSurface(path: string, line?: number): Extract<Co
   return { id: `file:${path}`, kind: 'file', path, ...(line !== undefined && { line }) }
 }
 
-export function conversationCheckpointsSurface(focusRunId?: string): ConversationCheckpointsSurface {
-  return { id: 'checkpoints', kind: 'checkpoints', ...(focusRunId ? { focusRunId } : {}) }
+export function conversationChangesSurface(options?: {
+  readonly scope?: ConversationChangesScope
+  readonly runId?: string
+  readonly focusPath?: string
+  readonly repoPath?: string
+}): ConversationChangesSurface {
+  return {
+    id: 'changes',
+    kind: 'changes',
+    ...(options?.scope ? { scope: options.scope } : {}),
+    ...(options?.runId ? { runId: options.runId } : {}),
+    ...(options?.focusPath ? { focusPath: options.focusPath } : {}),
+    ...(options?.repoPath ? { repoPath: options.repoPath } : {}),
+  }
 }
 
 export function conversationArtifactSurface(input: {
@@ -81,14 +97,28 @@ export function conversationArtifactSurface(input: {
 function decodeSurface(value: unknown): ConversationRightPanelSurface | undefined {
   if (!value || typeof value !== 'object' || !('kind' in value)) return undefined
   switch (value.kind) {
-    case 'project': case 'files': case 'diff': case 'scripts': case 'terminal': case 'changes':
+    case 'project': case 'files': case 'scripts': case 'terminal':
       return { id: value.kind, kind: value.kind }
+    case 'changes': {
+      const scope = 'scope' in value && (value.scope === 'turn' || value.scope === 'workspace' || value.scope === 'branch')
+        ? value.scope : undefined
+      const runId = 'runId' in value && typeof value.runId === 'string' && /^[\w.-]{1,200}$/u.test(value.runId)
+        ? value.runId : undefined
+      const focusPath = 'focusPath' in value && typeof value.focusPath === 'string' && value.focusPath.length > 0 && value.focusPath.length <= 4096
+        ? value.focusPath : undefined
+      const repoPath = 'repoPath' in value && typeof value.repoPath === 'string' && value.repoPath.length > 0 && value.repoPath.length <= 250
+        ? value.repoPath : undefined
+      return conversationChangesSurface({ scope, runId, focusPath, repoPath })
+    }
+    case 'diff':
+      return conversationChangesSurface({ scope: 'branch' })
     case 'checkpoints':
-      return conversationCheckpointsSurface(
-        'focusRunId' in value && typeof value.focusRunId === 'string' && /^[\w.-]{1,200}$/u.test(value.focusRunId)
+      return conversationChangesSurface({
+        scope: 'turn',
+        runId: 'focusRunId' in value && typeof value.focusRunId === 'string' && /^[\w.-]{1,200}$/u.test(value.focusRunId)
           ? value.focusRunId
           : undefined,
-      )
+      })
     case 'thread':
       return 'threadId' in value && typeof value.threadId === 'string' && /^[\w.-]{1,200}$/u.test(value.threadId)
         ? conversationThreadSurface(value.threadId) : undefined
@@ -143,7 +173,12 @@ export function openConversationSurface(state: ConversationRightPanelState, surf
   const existing = state.surfaces.find(item => item.id === surface.id)
   const shouldReplace = Boolean(existing && (
     (surface.kind === 'file' && existing.kind === 'file' && existing.line !== surface.line)
-    || (surface.kind === 'checkpoints' && existing.kind === 'checkpoints' && existing.focusRunId !== surface.focusRunId)
+    || (surface.kind === 'changes' && existing.kind === 'changes' && (
+      existing.scope !== surface.scope
+      || existing.runId !== surface.runId
+      || existing.focusPath !== surface.focusPath
+      || existing.repoPath !== surface.repoPath
+    ))
     || (surface.kind === 'artifact' && existing.kind === 'artifact' && (
       existing.viewUrl !== surface.viewUrl
       || existing.title !== surface.title

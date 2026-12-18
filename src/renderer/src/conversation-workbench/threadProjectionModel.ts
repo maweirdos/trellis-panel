@@ -1,3 +1,5 @@
+import { stripConversationAgentWirePrefix } from '@shared/conversation/agent-binding'
+import { formatArtifactCommentsTextForDisplay } from '@shared/conversation/artifactCommentMessage'
 import type {
   ConversationCheckpointSummary,
   ConversationCompaction,
@@ -6,25 +8,22 @@ import type {
   ConversationProjectedWorkItem,
   ConversationRunChangedFile,
   ConversationRuntimeRequest,
-  ConversationThreadCommand,
   ConversationThreadCommandState,
   ConversationThreadHistoryCursor,
   ConversationThreadHistoryPage,
   ConversationThreadSnapshot,
   ConversationTurnUsage,
   ConversationUsageLimitRecovery,
-} from '../../../shared/conversation/command-runtime'
-import type { ConversationFailureClass } from '../../../shared/conversation/failure-taxonomy'
-import { IpcErrorCode, type CommandRecoveryAction, type IpcFail } from '../../../shared/ipc-errors'
+} from '@shared/conversation/command-runtime'
+import type { ConversationFailureClass } from '@shared/conversation/failure-taxonomy'
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
-} from '../../../shared/conversation/orchestrationV2'
-import type { ConversationTaskLocator } from '../../../shared/conversation/task-scope'
-import type { ConversationThreadRelations } from '../../../shared/conversation/thread-relations'
-import { formatArtifactCommentsTextForDisplay } from '../../../shared/conversation/artifactCommentMessage'
-import { stripConversationAgentWirePrefix } from '../../../shared/conversation/agent-binding'
+} from '@shared/conversation/orchestrationV2'
+import type { ConversationTaskLocator } from '@shared/conversation/task-scope'
+import type { ConversationThreadRelations } from '@shared/conversation/thread-relations'
+import { IpcErrorCode, type CommandRecoveryAction, type IpcFail } from '@shared/ipc-errors'
 
 export type ConversationThread = Pick<
   OrchestrationV2AppThread,
@@ -116,7 +115,6 @@ type ConversationTimelineEntry =
       readonly at?: string
     }
   | { readonly kind: 'plan'; readonly id: string; readonly run: ConversationRun; readonly item: Extract<ConversationProjectedWorkItem, { readonly type: 'proposed_plan' | 'todo_list' }> }
-  | { readonly kind: 'file-change'; readonly id: string; readonly item: Extract<ConversationProjectedWorkItem, { readonly type: 'file_change' }> }
   | { readonly kind: 'relation'; readonly id: string; readonly item: ConversationThreadRelations['children'][number] }
 
 export type ConversationTimelineProcessEntry =
@@ -761,7 +759,21 @@ export function deriveTimelineRows(
         } else if (item.type === 'proposed_plan' || item.type === 'todo_list') {
           append({ kind: 'plan', id: item.id, item, run }, item.startedAt)
         } else if (item.type === 'file_change') {
-          append({ kind: 'file-change', id: item.id, item }, item.startedAt)
+          const state = workState(run, item)
+          const rawPaths = (item.changes?.length ? item.changes.map(change => change.path) : [item.fileName]).filter(Boolean)
+          const first = rawPaths[0]?.replace(/\\/g, '/') ?? '文件'
+          const base = first.slice(first.lastIndexOf('/') + 1) || first
+          const label = rawPaths.length > 1 ? `编辑 ${base} 等 ${rawPaths.length} 个文件` : `编辑 ${base}`
+          append({
+            kind: 'work',
+            id: item.id,
+            text: label,
+            ...(rawPaths.length === 1 && first !== base ? { detail: first, detailTitle: first } : {}),
+            toolName: 'file_change',
+            state,
+            ...itemTiming(item.startedAt, state === 'done' || state === 'failed' ? item.completedAt : undefined),
+            ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
+          }, item.startedAt)
         } else if (item.type === 'system_notice' && item.message.trim()) {
           append({
             kind: 'notice',

@@ -1,25 +1,27 @@
-import { lazy, memo, Suspense, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
+import './conversation-timeline-work.css'
+import './conversation-timeline.css'
 import { LegendList, type LegendListRef } from '@legendapp/list/react'
-import { flushSync } from 'react-dom'
 import { ArrowDown, Info, RotateCw } from 'lucide-react'
-import { AgentActivityMark } from '../acp/AgentActivityMark'
-import { MOTION_EXIT_MS, usePresence } from '../my/motion'
-import { Button, Tooltip } from '../my/ui'
-import { ConversationPlanProgress, currentPlanStep } from './ConversationPlanProgress'
-import { useInteractionActive, useInteractionGuard } from '../utils/interaction-scope'
-import type { AssistantCitation } from '../../../shared/conversation/assistantCitations'
-import type { ConversationProjectedWorkItem } from '../../../shared/conversation/command-runtime'
-import { LOCAL_ASSISTANT_CITATION_ENVIRONMENT } from '../../../shared/conversation/assistantCitationText'
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
+import { flushSync } from 'react-dom'
+import { AgentActivityMark } from '@/acp/AgentActivityMark'
+import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
+import { Button, Tooltip } from '@/my/ui'
+import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
+import { LOCAL_ASSISTANT_CITATION_ENVIRONMENT } from '@shared/conversation/assistantCitationText'
+import type { AssistantCitation } from '@shared/conversation/assistantCitations'
+import type { ConversationProjectedWorkItem } from '@shared/conversation/command-runtime'
 import { resolveAssistantCitationRange } from './AssistantCitationSource'
 import { AssistantSelectionToolbar } from './AssistantSelectionToolbar'
 import { ChangedFilesTree } from './ChangedFilesTree'
-import { createChangedFilesSelector, type TurnChangedFileEntry } from './turnChangedFiles'
-import { ChatMarkdown } from './ChatMarkdown'
+import { ConversationPlanProgress, currentPlanStep } from './ConversationPlanProgress'
 import { ConversationTimelineRelationRow, type ConversationThreadTab } from './ConversationRelations'
 import { ProposedPlanCard } from './ProposedPlanCard'
-import { applyThreadFindHighlights, clearThreadFindHighlights, unfoldRowDetails, type ThreadFindMatch } from './threadFindHighlights'
 import { AssistantTimelineRow, UserMessageRow, WorkingTimelineRow, type TimelineMessageActions } from './TimelineMessageRows'
 import { TimelineMinimap } from './TimelineMinimap'
+import { ReasoningDisclosureRow, WorkLogDisclosure, WorkLogGroup, WorkLogRow, WorkTaskList, WorkSearchQuery, type WorkLogView } from './WorkLog'
+import { resolveListMarkerSansEm } from './listMarker'
+import { applyThreadFindHighlights, clearThreadFindHighlights, unfoldRowDetails, type ThreadFindMatch } from './threadFindHighlights'
 import {
   deriveTimelineMinimapItems,
   isTimelineMinimapTurnVisible,
@@ -30,19 +32,14 @@ import {
   TIMELINE_MINIMAP_TARGET_OFFSET,
 } from './timelineMinimapLogic'
 import { forwardWheelToTimeline } from './timelineMinimapWheel'
-import { ReasoningDisclosureRow, WorkLogDisclosure, WorkLogGroup, WorkLogRow, WorkTaskList, WorkSearchQuery, type WorkLogView } from './WorkLog'
-import { resolveListMarkerSansEm } from './listMarker'
+import { createChangedFilesSelector, type TurnChangedFileEntry } from './turnChangedFiles'
 import type { ConversationTimelineRow } from './useConversationThread'
-import './conversation-timeline-work.css'
-import './conversation-timeline.css'
 
 
 const FOLLOW_THRESHOLD_PX = 40
 const SCROLL_RESTORE_STORAGE_PREFIX = 'crux.conversation.readPosition.'
 const MAX_RESTORE_PAGES = 12
 const ROW_SELECTOR = '[data-conversation-row-id]'
-const ConversationTurnFileChange = lazy(() => import('./ConversationTurnFileChange')
-  .then(module => ({ default: module.ConversationTurnFileChange })))
 const visiblePosition = { data: true, size: true }
 
 export interface ConversationTimelineProps extends TimelineMessageActions {
@@ -79,7 +76,7 @@ export interface ConversationTimelineProps extends TimelineMessageActions {
   readonly turnItems?: readonly ConversationProjectedWorkItem[]
   readonly runs?: readonly import('./useConversationThread').ConversationRun[]
   readonly messages?: readonly import('./useConversationThread').ConversationMessage[]
-  readonly onOpenTurnDiff?: (runId: string) => void
+  readonly onOpenTurnDiff?: (runId: string, filePath?: string) => void
   readonly onOpenChangedFile?: (path: string) => void
   readonly onSideChatQuote?: (citation: AssistantCitation) => void
 }
@@ -916,9 +913,6 @@ function ConversationRow({
       />
     )
   }
-  if (row.kind === 'file-change') return <Suspense fallback={<p className="my-item-description" role="status">正在加载文件差异：{row.item.fileName}</p>}>
-    <ConversationTurnFileChange item={row.item} />
-  </Suspense>
   if (row.kind === 'work') return <WorkTaskList entries={[row]} />
   if (row.kind === 'plan') {
     const item = row.item

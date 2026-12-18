@@ -1,16 +1,15 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, ChevronRight, Code, FileText, Folder, FolderOpen, GitBranch, Monitor, Play, RefreshCw, Square, Terminal } from 'lucide-react'
-import type { ProjectWorkbenchAction, ProjectWorkbenchInput, ProjectWorkbenchProject, ProjectWorkbenchResult, ProjectWorkbenchStats } from '../../../shared/conversation/project-workbench'
-import type { ApplicationProcessState } from '../../../shared/app-runtime'
-import { api } from '../api'
-import { Select } from '../components/Select'
-import { FeedbackNotice } from '../my/FeedbackNotice'
-import { UnifiedDiff } from '../my/git/UnifiedDiff'
-import { Button } from '../my/ui'
-import { useInteractionGuard } from '../utils/interaction-scope'
-import { conversationFileSurface, type ConversationRightPanelSurface } from './conversationRightPanelStore'
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { api } from '@/api'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { Button } from '@/my/ui'
+import { useInteractionGuard } from '@/utils/interaction-scope'
+import type { ApplicationProcessState } from '@shared/app-runtime'
+import type { ProjectWorkbenchAction, ProjectWorkbenchInput, ProjectWorkbenchProject, ProjectWorkbenchResult, ProjectWorkbenchStats } from '@shared/conversation/project-workbench'
 import { conversationError } from './conversation-error'
-import { ConversationProjectGit, type ExecuteProjectAction } from './ConversationProjectGit'
+import { conversationChangesSurface, conversationFileSurface, type ConversationRightPanelSurface } from './conversationRightPanelStore'
+
+type ExecuteProjectAction = (action: ProjectWorkbenchAction) => Promise<ProjectWorkbenchResult | undefined>
 
 type ProjectTarget = Omit<ProjectWorkbenchInput, 'action'>
 type ReadState = { result?: ProjectWorkbenchResult; error?: string; refreshing?: boolean }
@@ -81,8 +80,8 @@ function ProjectOverview({ project, execute, pending, open, children }: {
       </div>}
       <div className="conversation-project-actions">
         <Button size="sm" variant="ghost" onClick={() => open({ id: 'files', kind: 'files' })}>文件</Button>
-        {git.available && <Button size="sm" variant="ghost" onClick={() => open({ id: 'changes', kind: 'changes' })}>改动</Button>}
-        {git.available && git.snapshot.head && <Button size="sm" variant="ghost" onClick={() => open({ id: 'diff', kind: 'diff' })}>分支比较</Button>}
+        {git.available && <Button size="sm" variant="ghost" onClick={() => open(conversationChangesSurface({ scope: 'workspace' }))}>变更</Button>}
+        {git.available && git.snapshot.head && <Button size="sm" variant="ghost" onClick={() => open(conversationChangesSurface({ scope: 'branch' }))}>分支比较</Button>}
         {project.ides.map(ide => <Button key={ide.id} size="sm" variant="ghost" disabled={pending}
           onClick={() => void execute({ kind: 'open.ide', ideId: ide.id })}><Code size={14} aria-hidden="true" />{ide.label}</Button>)}
         {project.terminal.available && <Button variant="ghost" size="sm" onClick={() => open({ id: 'terminal', kind: 'terminal' })}>终端</Button>}
@@ -150,45 +149,6 @@ function ProjectFile({ target, path, line, selected }: { target: ProjectTarget; 
   </>
 }
 
-type DiffAction = Extract<ProjectWorkbenchAction, { kind: 'diff' }>
-
-export function ProjectFileDiff({ target, action, revision }: { target: ProjectTarget; action?: DiffAction; revision: number }): JSX.Element | null {
-  const [retry, setRetry] = useState(0)
-  const read = useProjectRead(target, action, revision + retry)
-  const result = read.result
-  if (!action) return null
-  return result?.ok && result.kind === 'diff' ? <UnifiedDiff value={result} />
-    : <ProjectReadStatus read={read} retry={() => setRetry(value => value + 1)} />
-}
-
-function BranchComparison({ target, project, refresh }: { target: ProjectTarget; project: ProjectWorkbenchProject; refresh: number }): JSX.Element {
-  const [base, setBase] = useState('')
-  const [file, setFile] = useState('')
-  const [retry, setRetry] = useState(0)
-  const refs = project.git.available ? project.git.snapshot.branches.filter(branch => !branch.current) : []
-  const comparison = refs.some(branch => branch.name === base) ? base : ''
-  const read = useProjectRead(target, comparison ? { kind: 'branch.diff', baseBranch: comparison } : undefined, refresh + retry)
-  const result = read.result
-  return <>
-    <ProjectToolbar title="分支比较" />
-    {!project.git.available ? <p className="my-item-description">{project.git.reason}</p>
-      : !refs.length ? <p className="my-item-description">当前仓库没有可比较的本地分支。</p>
-        : <Select ariaLabel="基准分支" placeholder="选择基准分支" value={comparison} options={refs.map(ref => ref.name)}
-          onChange={value => { setBase(value); setFile('') }} />}
-    {comparison && (result?.ok && result.kind === 'branch.diff' ? <>
-      <div className="conversation-project-row"><span>{result.stats.files.length} 个文件</span><ChangeStats stats={result.stats} /></div>
-      <ul className="conversation-project-list">
-        {result.stats.files.map(change => <li key={change.path}><button type="button" className="my-nav-item"
-          aria-pressed={change.path === file} onClick={() => setFile(change.path === file ? '' : change.path)}>
-          <span className="my-item-title" title={change.path}>{change.path}</span><ChangeStats stats={change} />
-        </button>
-        {file === change.path && <ProjectFileDiff target={target} action={{ kind: 'diff', mode: 'branch', path: file, baseBranch: comparison }} revision={refresh} />}
-        </li>)}
-      </ul>
-    </> : <ProjectReadStatus read={read} retry={() => setRetry(value => value + 1)} />)}
-  </>
-}
-
 function ProjectScripts({ target, project, writable, pending, execute }: {
   target: ProjectTarget; project: ProjectWorkbenchProject; writable: boolean; pending: boolean; execute: ExecuteProjectAction
 }): JSX.Element {
@@ -226,9 +186,9 @@ function ProjectScripts({ target, project, writable, pending, execute }: {
   </>
 }
 
-export function ConversationProjectSurfaces({ target, surface, selected, open, writable, activeRun, children }: {
-  target: ProjectTarget; surface: Exclude<ConversationRightPanelSurface, { kind: 'thread' }>
-  selected: boolean; open(surface: ConversationRightPanelSurface): void; writable: boolean; activeRun: boolean; children?: ReactNode
+export function ConversationProjectSurfaces({ target, surface, selected, open, writable, children }: {
+  target: ProjectTarget; surface: Exclude<ConversationRightPanelSurface, { kind: 'thread' | 'artifact' | 'changes' }>
+  selected: boolean; open(surface: ConversationRightPanelSurface): void; writable: boolean; activeRun?: boolean; children?: ReactNode
 }): JSX.Element {
   const canInteract = useInteractionGuard()
   const [refresh, setRefresh] = useState(0)
@@ -283,10 +243,6 @@ export function ConversationProjectSurfaces({ target, surface, selected, open, w
       if (!project) body = <><ProjectReadStatus read={read} retry={reload} />{surface.kind === 'project' && children}</>
       else switch (surface.kind) {
         case 'project': body = <ProjectOverview project={project} execute={execute} pending={pending} open={open}>{children}</ProjectOverview>; break
-        case 'diff': body = <BranchComparison target={target} project={project} refresh={refresh} />; break
-        case 'changes': body = <ConversationProjectGit project={project} pending={pending || Boolean(read.refreshing)}
-          writable={writable && !activeRun} execute={execute} reload={reload}
-          renderDiff={action => <ProjectFileDiff target={target} action={action} revision={refresh} />} />; break
         case 'scripts': body = <ProjectScripts target={target} project={project} writable={writable} pending={pending} execute={execute} />; break
         case 'terminal': body = <><ProjectToolbar title="工程终端" />
           {project.terminal.available ? <Button size="sm" variant="neutral" disabled={!writable || pending}

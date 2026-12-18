@@ -1,18 +1,19 @@
-import { profileData, profileRoot } from '../platform/storage-paths'
-import { app, dialog, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { join } from 'node:path'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { ipcFail, IpcErrorCode, type IpcFail } from '../../shared/ipc-errors'
-import { projectWorkbenchInputSchema } from '../../shared/conversation/project-workbench'
-import type { NativeConversationTask } from '../../shared/conversation/task-native'
-import { getProjectGeneration, getProjectRoot } from '../state'
-import { readConversationThread } from '../services/daemon-client/conversation'
-import { checkedDirectory, pathKey } from '../services/private-conversations/files'
-import { projectWorkbench, projectWorkbenchFailure } from '../services/project-workbench'
+import { app, dialog, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { profileData, profileRoot } from '@main/platform/storage-paths'
+import { readConversationThread } from '@main/services/daemon-client/conversation'
+import { checkedDirectory, pathKey } from '@main/services/private-conversations/files'
+import { projectWorkbench, projectWorkbenchFailure } from '@main/services/project-workbench'
+import { getProjectGeneration, getProjectRoot } from '@main/state'
+import { projectWorkbenchInputSchema } from '@shared/conversation/project-workbench'
+import type { NativeConversationTask } from '@shared/conversation/task-native'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 interface WorkbenchScope {
   root: string
+  isRecentProject?: boolean
   matchesRoot(value: unknown): boolean
   isCurrent(): boolean
   task?: NativeConversationTask
@@ -31,10 +32,16 @@ export function registerProjectWorkbenchIpc(getMain: () => BrowserWindow | null,
       if (!('root' in scope)) return scope
       const window = getMain()
       const isCurrent = () => Boolean(window && !window.isDestroyed() && scope.isCurrent())
+      const managedWorkspaceKey = pathKey(join(profileRoot(app), 'conversation-v2-workspace'))
+      const profileWorkspaceKey = pathKey(profileData(profileRoot(app)).workspace)
       const canWrite = (): boolean => {
-        if (!isCurrent() || scope.task || !selectedRoot || getProjectRoot() !== selectedRoot || getProjectGeneration() !== generation ||
-          pathKey(scope.root) === pathKey(profileData(profileRoot(app)).workspace)) return false
-        try { return pathKey(checkedDirectory(selectedRoot)) === pathKey(scope.root) } catch { return false }
+        if (!isCurrent() || scope.task) return false
+        const rootKey = pathKey(scope.root)
+        if (rootKey === profileWorkspaceKey || rootKey === managedWorkspaceKey) return false
+        if (selectedRoot && getProjectRoot() === selectedRoot && getProjectGeneration() === generation) {
+          try { if (pathKey(checkedDirectory(selectedRoot)) === rootKey) return true } catch { /* fall through */ }
+        }
+        return Boolean(scope.isRecentProject)
       }
       if (!scope.matchesRoot(input.cwd) || !isCurrent()) return ipcFail(IpcErrorCode.Conflict, '原项目页面已变化。')
       return await projectWorkbench(input, {
