@@ -40,6 +40,7 @@ export interface TaskLaunchActionProps {
   resourceRefresh?: number
   onOpenSession?: (session: TaskExecutionSession) => void
   onSessionLaunched?: (session: TaskExecutionSession) => void
+  smartStart?: boolean
 }
 
 function sessionSummaryLine(session: TaskExecutionSession): string {
@@ -97,6 +98,7 @@ function PanelLaunchAction({
   companion,
   onOpenSession,
   onSessionLaunched,
+  smartStart = true,
 }: TaskLaunchActionProps): JSX.Element {
   const ensureSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
   const sessions = useTaskExecutions((state) => state.sessions)
@@ -148,6 +150,7 @@ function PanelLaunchAction({
           companion={companion}
           onOpenSession={onOpenSession}
           onSessionLaunched={onSessionLaunched}
+          smartStart={smartStart}
           disabled={disabled}
           className="w-full"
           trigger={({ open, toggle }) => (
@@ -268,6 +271,7 @@ function PanelLaunchAction({
         companion={companion}
         onOpenSession={onOpenSession}
         onSessionLaunched={onSessionLaunched}
+        smartStart={smartStart}
         disabled={disabled}
         trigger={({ open, toggle }) => (
           <Button
@@ -316,6 +320,7 @@ function PanelLaunchAction({
         companion={companion}
         onOpenSession={onOpenSession}
         onSessionLaunched={onSessionLaunched}
+        smartStart={false}
         disabled={disabled}
         trigger={({ open, toggle }) => (
           <Button

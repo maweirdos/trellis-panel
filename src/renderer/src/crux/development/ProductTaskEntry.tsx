@@ -1,17 +1,17 @@
 import { Code2, Loader2, Play, RefreshCw, Square } from 'lucide-react'
-import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { openLocalProviders } from '@/acp/runtime-settings'
 import { TaskRemoteRuntime } from '@/applications/TaskRemoteRuntime'
 import { TaskContinuation } from '@/crux/execution/TaskContinuation'
 import { useTaskDraft, useTaskDraftField } from '@/crux/pages/task-detail/task-drafts'
 import { useCrux } from '@/crux/store'
 import { Field, inputClass, textareaClass } from '@/crux/ui'
-import { Button, Checkbox, LabeledDisclosure } from '@/my/ui'
-import { useApp } from '@/store'
+import { Button, Checkbox, Dropdown, DropdownItem, LabeledDisclosure } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import type { ProductTaskApi } from '@shared/product-task-entry'
 import { ProductTaskEnginePicker, useProductTaskEngine } from './ProductTaskEngine'
 import { ProductTaskEvidence, TaskPermission } from './ProductTaskEvidence'
-import { executionLabel, isFileOutput, matchesPreparedLaunch, outputNames, selectOutputs } from './product-task-launch'
+import { executionLabel, isFileOutput, matchesPreparedLaunch, outputNames, selectOutputs, taskFileChoices } from './product-task-launch'
 import { useProductTask } from './useProductTask'
 
 interface EntryProps {
@@ -66,9 +66,13 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
   const confirmed = Boolean(entryId && reviewDigest && acknowledged?.entryId === entryId && acknowledged.digest === reviewDigest)
   const fixedPaths = Object.fromEntries((view?.outputSelections ?? []).flatMap(item =>
     item.source.kind === 'file' ? [[item.outputId, item.source.relativePath]] : []))
-  const selectedPaths = { ...fixedPaths, ...paths }
+  const retry = Boolean(view?.retryOf && !view.successor)
+  const selectedPaths = retry ? fixedPaths : { ...fixedPaths, ...paths }
   const selected = view ? selectOutputs(view, selectedPaths) : { outputs: [] }
   const changed = Boolean((prepare || prepared && !view?.retryOf) && view?.taskUpdatedAt && view.taskUpdatedAt !== task.updatedAt)
+  const fileChoices = useMemo(() => writable && (prepare || prepared) && !changed && !retry && !readError &&
+    view?.outputs.some(item => item.kind === 'selected-file') ? taskFileChoices(task) : [],
+    [task, writable, prepare, prepared, changed, retry, readError, view?.outputs])
   const canLaunch = !busy && !loading && !readError && !changed && writable && !selected.issue &&
     (prepare ? Boolean(engine.engine && view?.sourceDigest && view.blockers.every(item => ['directory', 'runtime'].includes(item.target)))
       : prepared && !view?.blockers.length && !view?.contextPreflightError && (!view?.contextPreflight?.needsConfirmation || confirmed))
@@ -135,21 +139,36 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
   const stopButton = canStop && <Button size="sm" variant="ghost" disabled={stopping} onClick={() => void entry.stop()}>
     <Square size={13} />{stopping ? '正在停止' : '停止'}
   </Button>
-  const targetLine = <p className="my-item-description min-w-0 break-all">
-    {[(prepare ? agent?.name : view?.agentName) ?? view?.nodeName, view?.resourceName, view?.directoryName && `工程目录 ${view.directoryName}`,
-      modelName && (compact || !prepare) && `${isAcp ? 'Codex ACP' : target?.conversation?.instanceId} · ${modelName}`].filter(Boolean).join(' · ')}
-  </p>
+  const agentName = prepare ? agent?.name : view?.agentName
+  const targetLine = !readError && !changed && <div className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 break-all text-my-xs text-my-secondary">
+    {context.projectName && <span>团队项目 {context.projectName}</span>}
+    {view?.resourceName && <span>仓库 {view.resourceName}</span>}
+    {view?.directoryName && <span>工程目录 {view.directoryName}</span>}
+    {agentName && <span>Agent {agentName}</span>}
+    {target && modelName && (compact || !prepare) && <span>{isAcp ? 'Codex ACP' : target.conversation?.instanceId} · {modelName}</span>}
+  </div>
   const fileOutputs = view?.outputs.filter(item => isFileOutput(item.kind)) ?? []
-  const retry = Boolean(view?.retryOf && !view.successor)
-  const fileFields = fileOutputs.map(item => <Field key={item.id} label={`${outputNames[item.kind]}${item.required ? '' : '（选填）'}`}>
-    <input className={inputClass} aria-label={`${outputNames[item.kind]}的工程相对路径`} placeholder="工程内相对路径，例如 src/App.tsx"
-      maxLength={4096} value={selectedPaths[item.id] ?? ''} readOnly={retry} disabled={busy}
-      onChange={event => setPaths({ ...paths, [item.id]: event.target.value })} />
-  </Field>)
+  const fields = fileOutputs.map(item => <div key={item.id} className="min-w-0 space-y-1">
+    <Field label={`${outputNames[item.kind]}相对路径${item.required ? '' : '（选填）'}`}>
+      <input className={inputClass} aria-label={`${outputNames[item.kind]}的工程相对路径`}
+        maxLength={4096} value={selectedPaths[item.id] ?? ''} readOnly={retry} disabled={busy}
+        onChange={event => setPaths({ ...paths, [item.id]: event.target.value })} />
+    </Field>
+    {item.kind === 'selected-file' && fileChoices.length > 0 && <Dropdown disabled={busy} width={320} trigger={({ open, toggle }) =>
+      <Button size="sm" variant="ghost" disabled={busy} aria-expanded={open} onClick={toggle}>从需求与方案选取</Button>}>
+      {close => fileChoices.map(path => <DropdownItem key={path} selected={selectedPaths[item.id] === path}
+        onClick={() => { setPaths({ ...paths, [item.id]: path }); close() }}>
+        <span className="whitespace-normal break-all">{path}</span>
+      </DropdownItem>)}
+    </Dropdown>}
+  </div>)
+  const fileFields = fileOutputs.length && fileOutputs.every(item => !item.required)
+    ? <LabeledDisclosure label="指定交付文件（选填）" defaultOpen={fileOutputs.some(item => Boolean(selectedPaths[item.id]))}>{fields}</LabeledDisclosure>
+    : fields
   const sharedOutputs = selected.outputs.map(item => item.source.kind === 'file' ? item.source.relativePath
     : outputNames[view?.outputs.find(output => output.id === item.outputId)?.kind ?? ''] ?? '最终答复')
   const shareNotice = isAcp && selected.outputs.length > 0 &&
-    <p className="my-item-description break-all">开发结束后会将{sharedOutputs.join('、')}同步到此团队任务。</p>
+    <p className="my-item-description break-all">开发结束后自动同步到团队任务 · {sharedOutputs.join('、')}</p>
   if (compact) {
     const direct = compact === 'rail' && writable && (prepare || prepared) && target && !feedback && !retry && !view?.continuation &&
       !instruction && !view?.blockers.length && !view?.contextPreflightError && !view?.contextPreflight?.needsConfirmation &&
@@ -158,7 +177,8 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
       view?.successor ? '查看退回问题' : canStop ? '查看进度' :
         prepare && view?.continuation ? view.continuation.selection.mode === 'device' ? '查看设备交接' : '查看需求变化' :
         view?.state === 'stopped' ? '查看执行结果' :
-        view?.state === 'preparing' || readError ? '核对原操作' : view ? '进入开发' : '查看工作记录'
+        view?.state === 'preparing' || readError ? '核对原操作' : view?.blockers.length ? '补齐开发条件' :
+          prepare && !target && engine.catalog.status === 'ready' ? '选择开发模型' : view ? '进入开发' : '查看工作记录'
     return <div className="min-w-0 space-y-1">
       {compact === 'rail' && view && targetLine}
       {direct && fileFields}
@@ -179,6 +199,8 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
   const correctionText = view?.correctionPending?.text ?? correction
   const respondDisabled = !writable || stopping || Boolean(readError || changed || view?.blockers.length)
   const canRetry = !view?.historical && view?.cleanupConfirmed && view.state === 'stopped' && (view.canRetry || view.canRestart)
+  const requiredOutputFields = fileOutputs.some(item => item.required)
+  const showOutputFields = requiredOutputFields || Boolean(selected.issue)
   return <section ref={root} tabIndex={-1} className="min-w-0 space-y-3" aria-label="团队任务开发">
     <header className="flex flex-wrap items-center gap-2">
       <Code2 size={15} className="text-my-icon-secondary" />
@@ -202,7 +224,7 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
         {target === 'assignment' && writable && onOpenAssignment && <Button size="sm" variant="ghost" onClick={onOpenAssignment}>选择执行配置</Button>}
         {['inputs', 'workflow'].includes(target) && onOpenInputs && <Button size="sm" variant="ghost" onClick={onOpenInputs}>选择流程与材料</Button>}
         {target === 'resource' && onOpenResources && <Button size="sm" variant="ghost" onClick={onOpenResources}>选择代码资源</Button>}
-        {target === 'runtime' && <Button size="sm" variant="ghost" onClick={() => useApp.getState().setPage('settings')}>模型设置</Button>}
+        {target === 'runtime' && <Button size="sm" variant="ghost" onClick={openLocalProviders}>模型设置</Button>}
       </div>)}
       {changed && <p role="alert" className="text-my-xs text-my-warning-text">任务内容已更新，请刷新原任务后核对。</p>}
       {view.contextPreflightError && !view.successor && <p role="alert" className="text-my-xs text-my-warning-text">{view.contextPreflightError}</p>}
@@ -210,18 +232,24 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
         request={request} disabled={respondDisabled} respond={entry.respond} />)}
       {!view.successor && <ProductTaskEvidence view={view} actor={handler?.name ?? view.actorId ?? '待核对'} />}
       {showLaunch && <>
-        {prepare && <ProductTaskEnginePicker selection={engine} disabled={busy || loading} />}
-        {fileFields}
-        {!retry && <LabeledDisclosure label="补充要求（选填）" defaultOpen={Boolean(instruction)}>
-          <textarea className={textareaClass} aria-label="补充要求" rows={2} value={instruction} disabled={busy}
-            maxLength={view.instructionRemaining ?? 32000} onChange={event => setInstruction(event.target.value)} />
-        </LabeledDisclosure>}
+        {prepare && !target && <ProductTaskEnginePicker selection={engine} disabled={busy || loading} />}
+        {showOutputFields && fileFields}
         {prepared && view.contextPreflight?.needsConfirmation && entryId && reviewDigest && <label className="flex items-center gap-2 text-my-xs">
           <Checkbox checked={confirmed} disabled={busy} ariaLabel="按所示范围带入建议材料"
             onChange={checked => setAcknowledged(checked ? { entryId, digest: reviewDigest } : undefined)} />
           按所示范围带入建议材料
         </label>}
-        {shareNotice || <p className="my-item-description">开发会修改已授权工程，成果经你确认后再同步到此任务。</p>}
+        <LabeledDisclosure label="更多选项" defaultOpen={Boolean(instruction)}>
+          <div className="mt-2 space-y-2">
+            {prepare && target && <ProductTaskEnginePicker selection={engine} disabled={busy || loading} />}
+            {!showOutputFields && fileFields}
+            {!retry && <LabeledDisclosure label="补充要求（选填）" defaultOpen={Boolean(instruction)}>
+              <textarea className={textareaClass} aria-label="补充要求" rows={2} value={instruction} disabled={busy}
+                maxLength={view.instructionRemaining ?? 32000} onChange={event => setInstruction(event.target.value)} />
+            </LabeledDisclosure>}
+            {shareNotice}
+          </div>
+        </LabeledDisclosure>
         <div className="flex flex-wrap items-center gap-2">{launchButton}
           {selected.issue && <span className="my-item-description">{selected.issue}</span>}
         </div>

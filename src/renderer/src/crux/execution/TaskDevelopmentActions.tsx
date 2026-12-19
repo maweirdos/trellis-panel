@@ -1,13 +1,13 @@
 import './task-development.css'
 import {
   Check, ChevronRight, CircleCheck, CircleX, ClipboardCheck, FileDiff, FolderGit2,
-  GitBranch, GitCommitHorizontal, Network, Play, RefreshCw, SquareArrowOutUpRight, X,
+  GitBranch, GitCommitHorizontal, MoreHorizontal, Network, Play, RefreshCw, SquareArrowOutUpRight, X,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { TaskMemberApplications } from '@/applications/TaskMemberApplications'
 import { TaskRuntimeGroup, supportsRuntimeGroup } from '@/applications/TaskRuntimeGroup'
 import { Select } from '@/components/Select'
-import { Button, LazyStage, Modal, Segmented, SummaryDisclosure } from '@/my/ui'
+import { Button, Dropdown, DropdownItem, LazyStage, Modal, Segmented, SummaryDisclosure } from '@/my/ui'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import type { TaskVerificationRecord, TaskVerificationSnapshot } from '@shared/task-verification'
 import { TaskAdoptionDialog } from './TaskAdoptionDialog'
@@ -136,10 +136,12 @@ function Verification({ session, active }: { session: TaskExecutionSession; acti
   </LazyStage>
 }
 
-export function TaskDevelopmentActions({ session, expanded, toggle }: {
+export function TaskDevelopmentActions({ session, expanded, toggle, inline = false, onOpenGit }: {
   session: TaskExecutionSession
   expanded: boolean
   toggle: () => void
+  inline?: boolean
+  onOpenGit?: () => void
 }): JSX.Element {
   const { workspace, delivery } = session
   const members = [
@@ -167,7 +169,63 @@ export function TaskDevelopmentActions({ session, expanded, toggle }: {
     if (dialog === 'test') header.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus({ preventScroll: true })
   }, [dialog, view])
 
-  return <div className="te-dev-tools">
+  const openTestDialog = (): void => {
+    setView(grouped && members.length > 1 ? 'group' : 'services')
+    setDialog('test')
+  }
+
+  const controls = inline ? (
+    <div className="te-dev-inline">
+      <Button
+        size="sm"
+        variant={expanded ? 'soft' : 'ghost'}
+        aria-label={count > 0 ? `查看结果（${count} 个文件）` : '查看结果'}
+        title={count > 0 ? `结果 ${count} 个文件` : '查看结果'}
+        aria-expanded={expanded}
+        onClick={toggle}
+      >
+        <FileDiff size={14} aria-hidden="true" />
+        <span className="te-dev-inline-label">结果</span>
+        {count > 0 && <span className="tabular-nums">{count}</span>}
+        {checks.length > 0 && (
+          passed === checks.length
+            ? <CircleCheck size={12} className="text-my-success-text" aria-hidden="true" />
+            : <CircleX size={12} className="text-my-danger-text" aria-hidden="true" />
+        )}
+        <ChevronRight size={11} className="my-disclosure-chevron" data-open={expanded} aria-hidden="true" />
+      </Button>
+      <Dropdown
+        align="right"
+        width={184}
+        trigger={({ open, toggle }) => (
+          <Button size="sm" variant="ghost" aria-label="结果操作" title="结果操作" aria-expanded={open} onClick={toggle}>
+            <MoreHorizontal size={14} aria-hidden="true" />
+          </Button>
+        )}
+      >
+        {(close) => (
+          <>
+            <DropdownItem icon={<Play size={14} aria-hidden="true" />} onClick={() => { close(); openTestDialog() }}>
+              运行测试
+            </DropdownItem>
+            <DropdownItem icon={<GitCommitHorizontal size={14} aria-hidden="true" />} onClick={() => { close(); setDialog('code') }}>
+              交付代码
+            </DropdownItem>
+            {onOpenGit && (
+              <DropdownItem icon={<GitBranch size={14} aria-hidden="true" />} onClick={() => { close(); onOpenGit() }}>
+                Git 工作区
+              </DropdownItem>
+            )}
+            {workspace.isolation === 'worktree' && (
+              <DropdownItem icon={<SquareArrowOutUpRight size={14} aria-hidden="true" />} onClick={() => { close(); setDialog('apply') }}>
+                合回工作区
+              </DropdownItem>
+            )}
+          </>
+        )}
+      </Dropdown>
+    </div>
+  ) : (
     <div className="te-dev-bar">
       <Button size="sm" variant={expanded ? 'soft' : 'ghost'} aria-label={`查看改动，上次记录 ${count} 个文件`} title="查看改动 · 上次任务记录" aria-expanded={expanded} onClick={toggle}>
         <FileDiff size={15} /><span className="te-dev-label">改动</span>
@@ -183,16 +241,17 @@ export function TaskDevelopmentActions({ session, expanded, toggle }: {
       {workspace.isolation === 'worktree' && <Button size="sm" variant="ghost" aria-label="应用到原项目" title="应用到原项目" onClick={() => setDialog('apply')}>
         <SquareArrowOutUpRight size={14} /><span className="te-apply-label">应用<span className="te-apply-target">到原项目</span></span>
       </Button>}
-      <Button size="sm" variant="ghost" aria-label="运行测试" title="运行测试" onClick={() => {
-        setView(grouped && members.length > 1 ? 'group' : 'services')
-        setDialog('test')
-      }}>
+      <Button size="sm" variant="ghost" aria-label="运行测试" title="运行测试" onClick={openTestDialog}>
         <Play size={13} /><span className="te-run-label">运行测试</span>
       </Button>
-      <Button size="sm" variant="soft" aria-label="提交代码" title="提交代码" onClick={() => setDialog('code')}>
-        <GitCommitHorizontal size={15} /><span className="te-code-label">提交代码</span>
+      <Button size="sm" variant="soft" aria-label="交付代码" title="交付代码" onClick={() => setDialog('code')}>
+        <GitCommitHorizontal size={15} /><span className="te-code-label">交付代码</span>
       </Button>
     </div>
+  )
+
+  return <div className={inline ? 'te-dev-tools te-dev-tools--inline' : 'te-dev-tools'}>
+    {controls}
     <TaskAdoptionDialog open={dialog === 'apply'} session={session} close={close} />
     <TaskCodeDeliveryDialog open={dialog === 'code'} session={session} close={close} />
     <Modal open={dialog === 'test'} onClose={close} width={grouped ? 620 : 540} placement="top" ariaLabel="运行测试">

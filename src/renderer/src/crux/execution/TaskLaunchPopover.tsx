@@ -1,6 +1,6 @@
 import './task-execution.css'
 import { clsx } from 'clsx'
-import { FolderGit2, Loader2, Plus, Settings2, SlidersHorizontal, Users } from 'lucide-react'
+import { FolderGit2, Loader2, MoreHorizontal, Plus, Settings2, SlidersHorizontal, Users } from 'lucide-react'
 import { useMemo, useState, type JSX, type MouseEvent, type ReactNode } from 'react'
 import { getRuntimeInventorySnapshot } from '@/acp/useRuntimeInventoryRefresh'
 import { AgentAvatar } from '@/crux/AgentAvatar'
@@ -36,6 +36,7 @@ import {
   panelRuntimeMode,
   panelScopeError,
   resolveCandidateRepo,
+  resolveInitialChoiceKey,
   resolveLaunchSubject,
   resolvePolicyAgent,
   type ExecutorChoice,
@@ -105,6 +106,8 @@ export interface TaskLaunchPopoverProps {
   align?: 'left' | 'right'
   placement?: 'auto' | 'top' | 'bottom'
   className?: string
+  /** 有可用首选 Agent 时直接开始。高级配置仍保留在右侧菜单。 */
+  smartStart?: boolean
   trigger: (ctx: { open: boolean; toggle: () => void; hasExecutors: boolean }) => JSX.Element
 }
 
@@ -142,6 +145,7 @@ function ExecutorPopover({
   align = 'right',
   placement = 'auto',
   className,
+  smartStart = false,
   trigger,
 }: TaskLaunchPopoverProps): JSX.Element {
   const workspaceContext = useCrux((state) => state.workspaceContext)
@@ -172,7 +176,7 @@ function ExecutorPopover({
     [resolvedSnapshot, subjectProp, taskProp],
   )
 
-  const { allAgents, definedCrews } = useMemo(
+  const { spaceAgents, allAgents, definedCrews } = useMemo(
     () => listLaunchExecutors(resolvedSnapshot, subject),
     [resolvedSnapshot, subject],
   )
@@ -190,6 +194,15 @@ function ExecutorPopover({
     }))
     return [...agentChoices, ...crewChoices]
   }, [allAgents, definedCrews])
+
+  const preferredChoiceKey = useMemo(
+    () => resolveInitialChoiceKey(allAgents, spaceAgents, definedCrews, null, subject),
+    [allAgents, definedCrews, spaceAgents, subject],
+  )
+  const preferredChoice = useMemo(
+    () => allChoices.find(choice => choice.key === preferredChoiceKey),
+    [allChoices, preferredChoiceKey],
+  )
 
   const [search, setSearch] = useState('')
   const [launchingKey, setLaunchingKey] = useState<string | null>(null)
@@ -256,10 +269,10 @@ function ExecutorPopover({
     const runtimeMode = showExecDetails ? panelRuntimeMode(policyAgent?.id, slot) : null
     const permissionTag = runtimeMode
       ? runtimeMode === 'full-access'
-        ? { label: '免确认', tone: 'warning' as const }
+        ? { label: '完全访问', tone: 'warning' as const }
         : runtimeMode === 'approval-required'
-          ? { label: '需确认', tone: 'neutral' as const }
-          : { label: '自动改码', tone: 'neutral' as const }
+          ? { label: '审批执行', tone: 'neutral' as const }
+          : { label: '自动修改', tone: 'neutral' as const }
       : null
 
     const tooltipParts: string[] = [engineName]
@@ -316,190 +329,226 @@ function ExecutorPopover({
     }
   }
 
+  const renderMenu = (close: () => void): ReactNode => (
+    collaboration.visible ? collaboration.menuItems(close) :
+    scopeError ? <p role="status" className="te-modal-hint px-2 py-1">{scopeError}</p> : allChoices.length === 0 ? (
+      <div className="te-quick-empty">
+        <div className="te-quick-empty-title">暂无执行 Agent</div>
+        <div className="te-quick-empty-actions">
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => {
+              close()
+              openCreateAgent({ spaceId: createSpaceId })
+            }}
+          >
+            <Plus size={12} aria-hidden="true" />
+            <span>创建专属 Agent…</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              close()
+              setModule('all-agents')
+            }}
+          >
+            <span>前往全部 Agent</span>
+          </Button>
+        </div>
+      </div>
+    ) : (
+      <div className="te-quick-menu">
+        {previous && (companion || onOpenSession) && (
+          <>
+            <DropdownItem icon={<FolderGit2 size={13} aria-hidden="true" />}
+              description={[previous.workspace.repoName, previousTarget].filter(Boolean).join(' · ')}
+              onClick={() => {
+                close()
+                if (onOpenSession) onOpenSession(previous)
+                else companion?.openTaskExecution({ sessionId: previous.id, taskId: subject.taskId, title: subject.taskTitle })
+              }}>
+              继续原工作树
+            </DropdownItem>
+            <DropdownDivider />
+          </>
+        )}
+        {allChoices.length >= 5 ? (
+          <div className="te-quick-search">
+            <SearchInput
+              size="sm"
+              autoFocus
+              value={search}
+              onChange={setSearch}
+              placeholder="搜索 Agent 或小队…"
+              ariaLabel="搜索 Agent 或小队"
+            />
+          </div>
+        ) : null}
+
+        <DropdownHeader>{subject.defaultIntent === 'implement' ? '本地开始' : '选择工作区 Agent'}{version ? ` · ${version.name}` : ''}</DropdownHeader>
+
+        {filteredChoices.length > 0 ? (
+          <div className="te-quick-list">
+            {filteredChoices.map((choice) => {
+              const isLaunching = launchingKey === choice.key
+              const meta = buildChoiceMeta(choice)
+              return (
+                <div key={choice.key} className="te-quick-row">
+                  <button
+                    type="button"
+                    className="te-quick-row-main"
+                    disabled={Boolean(launchingKey)}
+                    aria-busy={isLaunching}
+                    title={meta.fullTooltip}
+                    onClick={() => {
+                      void handleQuickLaunch(choice, close)
+                    }}
+                  >
+                    <span className="te-quick-row-avatar" aria-hidden="true">
+                      {choice.kind === 'defined_agent' ? (
+                        <AgentAvatar avatarId={choice.agent.avatarId} size={24} />
+                      ) : (
+                        <span className="te-quick-crew-icon">
+                          <Users size={12} />
+                        </span>
+                      )}
+                    </span>
+                    <span className="te-quick-row-text">
+                      <span className="te-quick-row-head">
+                        <span className="te-quick-row-name">{choiceDisplayName(choice)}</span>
+                        <span className="te-quick-engine-tag">{meta.engineBadge}</span>
+                        {meta.activeText && (
+                          <span className="te-quick-active-tag">工作中 {meta.activeText}</span>
+                        )}
+                      </span>
+                      <span className="te-quick-row-meta">
+                        <FolderGit2 size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                        <span className={clsx('min-w-0 truncate', !meta.repoReady && 'text-my-warning-text')}>
+                          {meta.repoLabel}
+                        </span>
+                        {meta.isolationTag && (
+                          <>
+                            <span className="te-quick-dot" aria-hidden="true">·</span>
+                            <span className="shrink-0">{meta.isolationTag}</span>
+                          </>
+                        )}
+                        {meta.permissionTag && (
+                          <>
+                            <span className="te-quick-dot" aria-hidden="true">·</span>
+                            <span className={clsx('shrink-0', meta.permissionTag.tone === 'warning' && 'text-my-warning-text')}>
+                              {meta.permissionTag.label}
+                            </span>
+                          </>
+                        )}
+                      </span>
+                    </span>
+                    {isLaunching ? (
+                      <Loader2 size={13} className="animate-spin te-quick-spinner" aria-hidden="true" />
+                    ) : null}
+                  </button>
+                  <Tooltip label="配置仓库、模型或权限…">
+                    <button
+                      type="button"
+                      className="my-icon-control te-quick-row-gear"
+                      aria-label={`配置 ${choiceDisplayName(choice)} 的工作区参数`}
+                      disabled={Boolean(launchingKey)}
+                      onClick={(event: MouseEvent<HTMLButtonElement>) => {
+                        event.stopPropagation()
+                        close()
+                        openConfigModal(choice.key)
+                      }}
+                    >
+                      <Settings2 size={13} aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                </div>
+              )
+            })}
+          </div>
+        ) : (
+          <div className="te-quick-no-match">未找到匹配的 Agent 或小队</div>
+        )}
+
+        <DropdownDivider />
+
+        <DropdownItem
+          icon={<SlidersHorizontal size={13} aria-hidden="true" />}
+          onClick={() => {
+            close()
+            openConfigModal()
+          }}
+        >
+          自定义工作区参数…
+        </DropdownItem>
+        <DropdownItem
+          icon={<Plus size={13} aria-hidden="true" />}
+          onClick={() => {
+            close()
+            openCreateAgent({ spaceId: createSpaceId })
+          }}
+        >
+          新建专属 Agent…
+        </DropdownItem>
+      </div>
+    )
+  )
+
+  const menu = (
+    <Dropdown
+      align={align}
+      placement={placement}
+      gap={6}
+      width={288}
+      layoutKey={filteredChoices.length}
+      disabled={disabled}
+      className={smartStart ? undefined : className}
+      onOpenChange={(open) => {
+        if (!open) setSearch('')
+      }}
+      trigger={({ open, toggle }) => smartStart ? (
+        <button
+          type="button"
+          className="my-icon-control te-smart-launch-more"
+          aria-label="更多启动方式"
+          aria-expanded={open}
+          aria-haspopup="menu"
+          onClick={toggle}
+        >
+          <MoreHorizontal size={15} aria-hidden="true" />
+        </button>
+      ) : trigger({ open, toggle, hasExecutors })}
+    >
+      {renderMenu}
+    </Dropdown>
+  )
+
   return (
     <>
-      <Dropdown
-        align={align}
-        placement={placement}
-        gap={6}
-        width={288}
-        layoutKey={filteredChoices.length}
-        disabled={disabled}
-        className={className}
-        onOpenChange={(open) => {
-          if (!open) setSearch('')
-        }}
-        trigger={({ open, toggle }) => trigger({ open, toggle, hasExecutors })}
-      >
-        {(close) =>
-          collaboration.visible ? collaboration.menuItems(close) :
-          scopeError ? <p role="status" className="te-modal-hint px-2 py-1">{scopeError}</p> : allChoices.length === 0 ? (
-            <div className="te-quick-empty">
-              <div className="te-quick-empty-title">请先创建执行 Agent</div>
-              <p className="te-quick-empty-desc">
-                先为当前空间配置一个专属 Agent，之后即可一键派发并自动打开右侧执行台。
-              </p>
-              <div className="te-quick-empty-actions">
-                <Button
-                  size="sm"
-                  variant="primary"
-                  onClick={() => {
-                    close()
-                    openCreateAgent({ spaceId: createSpaceId })
-                  }}
-                >
-                  <Plus size={12} aria-hidden="true" />
-                  <span>创建专属 Agent…</span>
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    close()
-                    setModule('all-agents')
-                  }}
-                >
-                  <span>前往全部 Agent</span>
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="te-quick-menu">
-              {previous && (companion || onOpenSession) && (
-                <>
-                  <DropdownItem icon={<FolderGit2 size={13} aria-hidden="true" />}
-                    description={[previous.workspace.repoName, previousTarget].filter(Boolean).join(' · ')}
-                    onClick={() => {
-                      close()
-                      if (onOpenSession) onOpenSession(previous)
-                      else companion?.openTaskExecution({ sessionId: previous.id, taskId: subject.taskId, title: subject.taskTitle })
-                    }}>
-                    继续原工作树
-                  </DropdownItem>
-                  <DropdownDivider />
-                </>
-              )}
-              {allChoices.length >= 5 ? (
-                <div className="te-quick-search">
-                  <SearchInput
-                    size="sm"
-                    autoFocus
-                    value={search}
-                    onChange={setSearch}
-                    placeholder="搜索 Agent 或小队…"
-                    ariaLabel="搜索 Agent 或小队"
-                  />
-                </div>
-              ) : null}
-
-              <DropdownHeader>{subject.defaultIntent === 'implement' ? '本地开始' : '选择工作区 Agent'}{version ? ` · ${version.name}` : ''}</DropdownHeader>
-
-              {filteredChoices.length > 0 ? (
-                <div className="te-quick-list">
-                  {filteredChoices.map((choice) => {
-                    const isLaunching = launchingKey === choice.key
-                    const meta = buildChoiceMeta(choice)
-                    return (
-                      <div key={choice.key} className="te-quick-row">
-                        <button
-                          type="button"
-                          className="te-quick-row-main"
-                          disabled={Boolean(launchingKey)}
-                          aria-busy={isLaunching}
-                          title={meta.fullTooltip}
-                          onClick={() => {
-                            void handleQuickLaunch(choice, close)
-                          }}
-                        >
-                          <span className="te-quick-row-avatar" aria-hidden="true">
-                            {choice.kind === 'defined_agent' ? (
-                              <AgentAvatar avatarId={choice.agent.avatarId} size={24} />
-                            ) : (
-                              <span className="te-quick-crew-icon">
-                                <Users size={12} />
-                              </span>
-                            )}
-                          </span>
-                          <span className="te-quick-row-text">
-                            <span className="te-quick-row-head">
-                              <span className="te-quick-row-name">{choiceDisplayName(choice)}</span>
-                              <span className="te-quick-engine-tag">{meta.engineBadge}</span>
-                              {meta.activeText && (
-                                <span className="te-quick-active-tag">工作中 {meta.activeText}</span>
-                              )}
-                            </span>
-                            <span className="te-quick-row-meta">
-                              <FolderGit2 size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                              <span className={clsx('min-w-0 truncate', !meta.repoReady && 'text-my-warning-text')}>
-                                {meta.repoLabel}
-                              </span>
-                              {meta.isolationTag && (
-                                <>
-                                  <span className="te-quick-dot" aria-hidden="true">·</span>
-                                  <span className="shrink-0">{meta.isolationTag}</span>
-                                </>
-                              )}
-                              {meta.permissionTag && (
-                                <>
-                                  <span className="te-quick-dot" aria-hidden="true">·</span>
-                                  <span className={clsx('shrink-0', meta.permissionTag.tone === 'warning' && 'text-my-warning-text')}>
-                                    {meta.permissionTag.label}
-                                  </span>
-                                </>
-                              )}
-                            </span>
-                          </span>
-                          {isLaunching ? (
-                            <Loader2 size={13} className="animate-spin te-quick-spinner" aria-hidden="true" />
-                          ) : null}
-                        </button>
-                        <Tooltip label="配置仓库、模型或权限…">
-                          <button
-                            type="button"
-                            className="my-icon-control te-quick-row-gear"
-                            aria-label={`配置 ${choiceDisplayName(choice)} 的工作区参数`}
-                            disabled={Boolean(launchingKey)}
-                            onClick={(event: MouseEvent<HTMLButtonElement>) => {
-                              event.stopPropagation()
-                              close()
-                              openConfigModal(choice.key)
-                            }}
-                          >
-                            <Settings2 size={13} aria-hidden="true" />
-                          </button>
-                        </Tooltip>
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : (
-                <div className="te-quick-no-match">未找到匹配的 Agent 或小队</div>
-              )}
-
-              <DropdownDivider />
-
-              <DropdownItem
-                icon={<SlidersHorizontal size={13} aria-hidden="true" />}
-                onClick={() => {
-                  close()
-                  openConfigModal()
-                }}
-              >
-                自定义工作区参数…
-              </DropdownItem>
-              <DropdownItem
-                icon={<Plus size={13} aria-hidden="true" />}
-                onClick={() => {
-                  close()
-                  openCreateAgent({ spaceId: createSpaceId })
-                }}
-              >
-                新建专属 Agent…
-              </DropdownItem>
-            </div>
-          )
-        }
-      </Dropdown>
+      {smartStart && preferredChoice && !scopeError ? (
+        <div className="te-smart-launch">
+          <Button
+            size="sm"
+            variant="soft"
+            className={className}
+            disabled={disabled || Boolean(launchingKey)}
+            aria-label={`开始处理，使用 ${choiceDisplayName(preferredChoice)}`}
+            onClick={() => void handleQuickLaunch(preferredChoice, () => undefined)}
+          >
+            {launchingKey === preferredChoice.key ? (
+              <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />
+            ) : preferredChoice.kind === 'defined_agent' ? (
+              <AgentAvatar avatarId={preferredChoice.agent.avatarId} size={16} />
+            ) : (
+              <span className="te-smart-launch-dot" aria-hidden="true" />
+            )}
+            <span>开始处理</span>
+            <span className="te-smart-launch-agent">{choiceDisplayName(preferredChoice)}</span>
+          </Button>
+          {menu}
+        </div>
+      ) : menu}
 
       {collaboration.dialog}
       <TaskLaunchModal

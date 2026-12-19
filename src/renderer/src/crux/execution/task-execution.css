@@ -22,6 +22,37 @@
   gap: var(--my-space-4);
 }
 
+.te-smart-launch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-2);
+}
+
+.te-smart-launch > .my-control {
+  gap: var(--my-space-6);
+}
+
+.te-smart-launch-dot {
+  width: var(--my-space-6);
+  height: var(--my-space-6);
+  flex-shrink: 0;
+  border-radius: var(--my-radius-round);
+  background: var(--my-txt-success-primary);
+}
+
+.te-smart-launch-agent {
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+}
+
+.te-smart-launch-more {
+  flex-shrink: 0;
+}
+
 .te-launch-add-btn {
   padding-inline: var(--my-space-6);
 }
@@ -824,7 +855,7 @@
 .te-manual-start-head {
   display: flex;
   flex-direction: column;
-  gap: var(--my-space-4);
+  gap: var(--my-space-8);
 }
 
 .te-manual-start-form {
@@ -852,13 +883,19 @@
 
 /* 任务伴随舞台合并单层紧凑上下文顶栏：收敛高度至 38px，与上方页签栏自然区分、消除三层堆叠 */
 .te-stage .acp-workspace-header {
+  container-type: inline-size;
   height: 38px;
   min-height: 38px;
-  padding: 0 var(--my-space-14);
+  padding: 0 var(--my-space-12);
+  gap: var(--my-space-8);
   background: var(--my-bg-layer-1);
   border-bottom: 1px solid var(--my-border-subtle);
   font-size: var(--my-text-xs);
   color: var(--my-txt-secondary);
+}
+
+.te-stage .acp-workspace-header .te-header-agent {
+  max-width: 148px;
 }
 
 .te-stage .acp-workspace-header .acp-header-identity strong {
@@ -876,6 +913,41 @@
 
 .te-stage .acp-workspace-header .te-stop-icon-btn {
   width: var(--my-space-26);
+}
+
+.te-stage .acp-workspace-header .te-dev-inline .my-control {
+  height: var(--my-space-26);
+  min-height: var(--my-space-26);
+  padding-inline: var(--my-space-7);
+}
+
+@container (max-width: 640px) {
+  .te-stage .acp-workspace-header .te-header-agent {
+    max-width: 96px;
+  }
+
+  .te-stage .acp-workspace-header .te-workspace-chip {
+    max-width: 128px;
+  }
+
+  .te-stage .acp-workspace-header .te-dev-inline-label,
+  .te-stage .acp-workspace-header .te-ide-label {
+    display: none;
+  }
+}
+
+@container (max-width: 500px) {
+  .te-stage .acp-workspace-header .te-header-agent > strong {
+    display: none;
+  }
+
+  .te-stage .acp-workspace-header .te-workspace-chip {
+    max-width: 100px;
+  }
+
+  .te-stage .acp-workspace-header .te-dev-inline-deliver {
+    display: none;
+  }
 }
 
 .te-inline-meta {
