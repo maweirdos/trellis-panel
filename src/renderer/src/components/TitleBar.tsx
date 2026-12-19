@@ -13,6 +13,7 @@ import { useMy } from '@/my/store'
 import { Tooltip } from '@/my/ui'
 import { useApp } from '@/store'
 import { MobileGatewayPill } from './MobileGatewayPill'
+import { ResourceMonitorButton } from './ResourceMonitorButton'
 
 function WinButton({ onClick, children, label, danger, action }: {
   onClick: () => void; children: ReactNode; label: string; danger?: boolean; action?: 'pip' | 'minimize' | 'maximize' | 'close'
@@ -60,6 +61,7 @@ export function TitleBar(): JSX.Element {
         <div className="my-header-right-cluster">
           <MobileGatewayPill />
           <DaemonStatusPill />
+          <ResourceMonitorButton />
           <ApplicationRunCenter variant="activity" />
           <button type="button" disabled={hasIpc && !snapshot && pageRequiresProject(page)} onClick={() => setPaletteOpen(true)}
             className="my-window-search no-drag"
