@@ -59,7 +59,7 @@ export function createTaskBriefPreset(): Extract<GovernanceSettings, { kind: 'wo
   }
 }
 
-/** Explicit engineering authoring preset; published settings keep the existing custom contract. */
+/** Keep v1 immutable for existing adoptions. Changes require a new built-in version ID. */
 export function createEngineeringImplementationPreset(): Extract<GovernanceSettings, { kind: 'workflow-template' }> {
   return governanceSettingsSchema.options[1].parse({
     kind: 'workflow-template', preset: 'custom',
@@ -81,6 +81,24 @@ export function createEngineeringImplementationPreset(): Extract<GovernanceSetti
     ]
   })
 }
+
+// UUIDv5 URL namespace, urn:crux:workflow:engineering-implementation and its :1 revision.
+// Team-authored packages and versions use UUIDv4.
+export const BUILT_IN_ENGINEERING = {
+  packageId: '24363b17-1081-5d9a-9a38-384778c5a57c',
+  versionId: '8fe0f291-589d-554a-97be-497302d90030',
+} as const
+export const BUILT_IN_ENGINEERING_TEXT = '按已确认的实施方案和本轮采用的需求、验收项与工程规范修改代码。交付选定的工程文件和实施报告，记录实际检查结果，交由测试人员复核。'
+export const BUILT_IN_AUTHOR_ID = '00000000-0000-0000-0000-000000000000'
+
+export function isBuiltInEngineering(ref: Pick<GovernanceVersion, 'packageId' | 'versionId'> | null | undefined): boolean {
+  return ref?.packageId === BUILT_IN_ENGINEERING.packageId && ref.versionId === BUILT_IN_ENGINEERING.versionId
+}
+
+export function builtInEngineeringText(ref: Pick<GovernanceVersion, 'packageId' | 'versionId'>): string | undefined {
+  return isBuiltInEngineering(ref) ? BUILT_IN_ENGINEERING_TEXT : undefined
+}
+
 export const governanceLessonOriginSchema = z.object({
   task: teamTaskRefSchema, artifact: executionArtifactRefSchema,
   base: z.object({ packageId: teamIdSchema, versionId: teamIdSchema, bodyDigest: teamDigestSchema, revision: serial }).strict()
@@ -113,8 +131,17 @@ export const governanceCommandSchema = z.discriminatedUnion('action', [
 ])
 export const governanceListQuerySchema = teamPageInputSchema.extend({ spaceId: governanceSpaceIdSchema }).strict()
 export const governanceListSchema = z.object({ ...governanceIdentityShape, projectId: teamIdSchema, spaceId: governanceSpaceIdSchema, page: teamPageSchema(governancePackageSchema) }).strict()
+// A read-only projection has no team author, maintainers, approvers or publication.
+// Real governance packages still require nonempty grants.
+const builtInViewPackage = governancePackageSchema.extend({
+  packageId: z.literal(BUILT_IN_ENGINEERING.packageId), kind: z.literal('workflow-template'),
+  ownerId: z.literal(BUILT_IN_AUTHOR_ID),
+  maintainerIds: z.array(teamIdSchema).length(0), approverIds: z.array(teamIdSchema).length(0),
+  status: z.literal('disabled'), publicationActive: z.literal(false), submittedVersionId: z.null(),
+  published: z.null(), publishedBy: z.null(), publishedAt: z.null(),
+})
 export const governanceViewSchema = z.object({
-  ...governanceIdentityShape, package: governancePackageSchema, selected: governanceVersionSchema,
+  ...governanceIdentityShape, package: z.union([governancePackageSchema, builtInViewPackage]), selected: governanceVersionSchema,
   text: z.string().min(1).max(1024 * 1024),
   versions: z.array(z.strictObject({ versionId: teamIdSchema, number: serial })).max(1000).optional(),
   workcopyRestricted: z.boolean().optional(),

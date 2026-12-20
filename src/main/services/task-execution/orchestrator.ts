@@ -41,7 +41,7 @@ import type {
   ConversationThreadSnapshot,
 } from '@shared/conversation/command-runtime'
 import { CONVERSATION_READ_PAGE_LIMIT } from '@shared/conversation/desktop'
-import type { ConversationDriverSummary } from '@shared/conversation/driverCatalog'
+import type { ConversationDriverDescriptor, ConversationDriverSummary } from '@shared/conversation/driverCatalog'
 import { providerIdSchema } from '@shared/integrations'
 import { ipcEvent } from '@shared/ipc-channels'
 import { IpcErrorCode } from '@shared/ipc-errors'
@@ -120,6 +120,7 @@ import { dueForReclamation, manageWorktree } from './worktree-management'
 import {
   captureWorkspaceBaselineTree,
   collectDelivery,
+  disposeWorktreePool,
   inspectRepository,
   provisionWorktree,
   pruneOrphanWorktreeDirs,
@@ -147,6 +148,7 @@ interface SessionPoller {
   timer?: NodeJS.Timeout
   disposeObserver?: () => void
   inFlight: boolean
+  pendingWakeup: boolean
   consecutiveFailures: number
 }
 
@@ -180,6 +182,16 @@ function succeed<T>(data: T): TaskExecutionResult<T> {
 }
 
 const personalModeDrivers = new Set(['codex', 'claudeCode', 'pi', 'opencode'])
+
+function needsLiveDescriptorRefresh(descriptor: ConversationDriverDescriptor): boolean {
+  return Boolean(
+    descriptor.provisional
+    || !descriptor.configurationKey
+    || !descriptor.models.length
+    || descriptor.actions.chat.state === 'unsupported'
+    || descriptor.actions.toolApproval.state !== 'verified',
+  )
+}
 
 function engineSummary(driver: ConversationDriverSummary): TaskExecutionEngineChoice {
   return {
@@ -393,11 +405,17 @@ export class TaskExecutionOrchestrator {
     driver: ConversationDriverSummary,
     current: () => boolean,
     refresh = false,
+    refreshedInstances?: Set<string>,
   ): Promise<TaskExecutionEngineChoice> {
     const summary = engineSummary(driver)
     if (summary.unavailableReason) return summary
     let result = await describeConversationDriver(executionCwd, { instanceId: driver.instanceId, refresh }, current)
-    if (result.ok && !refresh && (result.descriptor.provisional || !result.descriptor.configurationKey || !result.descriptor.models.length)) {
+    if (refresh) refreshedInstances?.add(driver.instanceId)
+    if (result.ok && !refresh && needsLiveDescriptorRefresh(result.descriptor)) {
+      if (!current()) {
+        return { ...summary, unavailableReason: '任务来源或工作目录已变化，请重新选择。' }
+      }
+      refreshedInstances?.add(driver.instanceId)
       result = await describeConversationDriver(executionCwd, { instanceId: driver.instanceId, refresh: true }, current)
     }
     if (!result.ok) {
@@ -431,6 +449,7 @@ export class TaskExecutionOrchestrator {
     current: () => boolean,
     expectedDriver?: string,
     refresh = false,
+    refreshedInstances?: Set<string>,
   ): Promise<TaskExecutionEngineChoice[]> {
     await this.ensureDaemonReady()
     if (!current()) throw new Error('任务来源或工作目录已变化，请重新选择。')
@@ -444,7 +463,7 @@ export class TaskExecutionOrchestrator {
     if (!current()) throw new Error('任务来源或工作目录已变化，请重新选择。')
     const choices = await Promise.all(driversRes.drivers.map(driver => driver.instanceId === instanceId &&
       (!expectedDriver || driver.driverKind === expectedDriver)
-      ? this.describeSingleDriverChoice(executionCwd, driver, current, refresh)
+      ? this.describeSingleDriverChoice(executionCwd, driver, current, refresh, refreshedInstances)
       : engineSummary(driver)))
     if (!current()) throw new Error('任务来源或工作目录已变化，请重新选择。')
     return choices
@@ -458,12 +477,13 @@ export class TaskExecutionOrchestrator {
   ): Promise<TaskExecutionEngine> {
     const driverKind = !req.configurationKey && req.instanceId === 'claude' && req.driverKind === 'claude'
       ? 'claudeCode' : req.driverKind
-    let choices = await this.discoverEngineChoices(executionCwd, req.instanceId, current, driverKind, refresh)
+    const refreshedInstances = new Set<string>()
+    let choices = await this.discoverEngineChoices(executionCwd, req.instanceId, current, driverKind, refresh, refreshedInstances)
     let chosen = choices.find(choice => choice.instanceId === req.instanceId)
     if (chosen && chosen.driverKind !== driverKind) throw new Error('原引擎驱动已变化，请重新选择。')
     let error = panelSelectionError(chosen, req.model, req.modelOptions)
-    // 优先命中缓存目录（<5ms）；仅当所选模型/参数在缓存中缺失时再向引擎实时拉取一次目录兜底。
-    if (!refresh && (!chosen || error)) {
+    // 优先命中缓存目录（<5ms）；仅当所选模型/参数在缓存中缺失且本轮尚未实时刷新时，再向引擎拉取一次目录兜底。
+    if (!refresh && !refreshedInstances.has(req.instanceId) && (!chosen || error)) {
       choices = await this.discoverEngineChoices(executionCwd, req.instanceId, current, driverKind, true)
       chosen = choices.find(choice => choice.instanceId === req.instanceId)
       if (chosen && chosen.driverKind !== driverKind) throw new Error('原引擎驱动已变化，请重新选择。')
@@ -616,8 +636,9 @@ export class TaskExecutionOrchestrator {
     sessionId: string,
     req: TaskExecutionLaunchRequest,
     current: () => boolean,
+    preInspected?: TaskExecutionRepoInspection,
   ): Promise<{ workspace: TaskExecutionWorkspace; baseSha?: string }> {
-    let inspection = await inspectRepository(req.repoRoot, { bypassCache: true })
+    let inspection = preInspected ?? await inspectRepository(req.repoRoot, { bypassCache: true })
     if (!current() || inspection.repoIdentity !== req.repoIdentity || pathKey(inspection.repoRoot) !== pathKey(req.repoRoot)) {
       throw new Error('任务来源或原仓库已变化，请重新选择。')
     }
@@ -662,6 +683,9 @@ export class TaskExecutionOrchestrator {
             : {}),
           ...(provisioned.materializedIncludes.length > 0
             ? { materializedIncludes: provisioned.materializedIncludes }
+            : {}),
+          ...(provisioned.hydratedDependencies.length > 0
+            ? { hydratedDependencies: provisioned.hydratedDependencies }
             : {}),
         },
         baseSha: provisioned.baseSha || undefined,
@@ -1033,37 +1057,72 @@ export class TaskExecutionOrchestrator {
     const current = this.sessions.get(sessionId)
     if (!current) return
 
-    const before = current.delivery?.turnChanges?.before
-    const after = before?.length && current.turnDelivery?.state === 'delivered' && !current.turnDelivery.continuityLost
-      ? await captureTurnPoints(current.workspace, before).catch(() => undefined)
-      : undefined
-    let nextDelivery: TaskExecutionDelivery
-    try {
-      nextDelivery = await refreshDelivery(current, snapshot ? directFileWrites(current, snapshot) : [])
-    } catch {
-      nextDelivery = { ...current.delivery, comparison: 'unavailable', files: [], artifacts: [], checks: current.delivery?.checks ?? [] }
-    }
-
-    nextDelivery.turnChanges = before && after ? { before, after } : undefined
-    let finalStatus: TaskExecutionStatus = terminalStatus
-    if (terminalStatus === 'completed') {
-      const hasFiles = (nextDelivery?.files.length ?? 0) > 0
-      finalStatus = current.intent === 'implement' && hasFiles ? 'awaiting_review' : 'completed'
-    }
-
+    const directWrites = snapshot ? directFileWrites(current, snapshot) : []
     const now = new Date().toISOString()
+    // 第一阶段：立即结算运行状态与队列，避免顶栏/全局运行数被全仓 Git Diff 拖延 5-15 秒；
+    // 同时参考本轮文件变更项，避免 worktree 首轮结束时出现"已完成 -> 待验收"瞬间跳变。
+    const hasTurnFileChanges = Boolean(
+      snapshot?.turnItems?.some((item) => item.type === 'file_change' && item.status === 'completed'),
+    )
+    const hasImmediateFiles = (current.delivery?.files.length ?? 0) > 0 || directWrites.length > 0 || hasTurnFileChanges
+    const initialFinalStatus: TaskExecutionStatus =
+      terminalStatus === 'completed' && current.intent === 'implement' && hasImmediateFiles
+        ? 'awaiting_review'
+        : terminalStatus
+
     const finalized: TaskExecutionSession = {
       ...current,
-      status: finalStatus,
+      status: initialFinalStatus,
       activeRunId: undefined,
       stopIntent: undefined,
-      delivery: nextDelivery,
       error: terminalStatus === 'failed' ? runError ?? current.error : current.error,
       updatedAt: now,
       finishedAt: now,
     }
     this.saveAndEmit(finalized)
     void this.drainQueuedSessions()
+
+    // 第二阶段：后台并行刷新变更点与多仓 diff，仅在未开启新一轮执行且仍在同一结算标记时回写。
+    const before = current.delivery?.turnChanges?.before
+    const shouldCaptureAfter = Boolean(
+      before?.length && current.turnDelivery?.state === 'delivered' && !current.turnDelivery.continuityLost,
+    )
+    const settleMarker = now
+    void (async () => {
+      try {
+        const [after, nextDelivery] = await Promise.all([
+          shouldCaptureAfter && before
+            ? captureTurnPoints(current.workspace, before).catch(() => undefined)
+            : Promise.resolve(undefined),
+          refreshDelivery(finalized, directWrites).catch((): TaskExecutionDelivery => ({
+            ...finalized.delivery,
+            comparison: 'unavailable',
+            files: [],
+            artifacts: [],
+            checks: finalized.delivery?.checks ?? [],
+          })),
+        ])
+        if (this.disposed) return
+        nextDelivery.turnChanges = before && after ? { before, after } : undefined
+        await this.withSessionLock(sessionId, async () => {
+          const latest = this.sessions.get(sessionId)
+          if (!latest || latest.finishedAt !== settleMarker || latest.activeRunId) return
+          let resolvedStatus: TaskExecutionStatus = latest.status
+          if (terminalStatus === 'completed' && (latest.status === 'completed' || latest.status === 'awaiting_review')) {
+            const hasFiles = (nextDelivery.files.length ?? 0) > 0
+            resolvedStatus = latest.intent === 'implement' && hasFiles ? 'awaiting_review' : 'completed'
+          }
+          this.saveAndEmit({
+            ...latest,
+            status: resolvedStatus,
+            delivery: nextDelivery,
+            updatedAt: new Date().toISOString(),
+          })
+        })
+      } catch {
+        // 异步 diff 刷新失败不影响已结算状态
+      }
+    })()
   }
 
   private async resumeObservation(session: TaskExecutionSession): Promise<void> {
@@ -1116,6 +1175,7 @@ export class TaskExecutionOrchestrator {
       stopped: false,
       cursor: initialCursor,
       inFlight: false,
+      pendingWakeup: false,
       consecutiveFailures: 0,
     }
     this.pollers.set(sessionId, poller)
@@ -1155,7 +1215,10 @@ export class TaskExecutionOrchestrator {
 
     const drainDelta = async (): Promise<boolean> => {
       if (this.disposed || poller.stopped) return false
-      if (poller.inFlight) return false
+      if (poller.inFlight) {
+        poller.pendingWakeup = true
+        return false
+      }
       const session = this.sessions.get(sessionId)
       if (!session || !session.threadId) {
         this.stopPoller(sessionId)
@@ -1167,6 +1230,7 @@ export class TaskExecutionOrchestrator {
       }
 
       let hasMoreWork = false
+      poller.pendingWakeup = false
       poller.inFlight = true
       try {
         await this.withSessionLock(sessionId, async () => {
@@ -1265,7 +1329,16 @@ export class TaskExecutionOrchestrator {
       } finally {
         poller.inFlight = false
         if (!this.disposed && !poller.stopped) {
-          scheduleFallbackHeartbeat()
+          if (hasMoreWork || poller.pendingWakeup) {
+            poller.pendingWakeup = false
+            if (poller.timer) clearTimeout(poller.timer)
+            poller.timer = setTimeout(() => {
+              poller.timer = undefined
+              void drainDelta()
+            }, 16)
+          } else {
+            scheduleFallbackHeartbeat()
+          }
         }
       }
       return hasMoreWork
@@ -1449,6 +1522,7 @@ export class TaskExecutionOrchestrator {
     let source: Awaited<ReturnType<typeof capturePanelSource>>
     let engine: TaskExecutionEngine
     let deliveryRules: TaskExecutionSession['deliveryRules']
+    let preInspected: TaskExecutionRepoInspection | undefined
     try {
       source = await capturePanelSource(req, () => !this.disposed && current() &&
         directoryIdentity(req.repoRoot) === req.repoIdentity)
@@ -1465,6 +1539,7 @@ export class TaskExecutionOrchestrator {
         if (members.some(member => member.fetchRevision) && !this.canFetchForLaunch(inspection)) {
           return fail('请先通过目录选择器确认本次同步的仓库根目录。')
         }
+        preInspected = inspection
       }
       if (req.intent === 'implement') {
         const { runtimeGroupStore } = await import('@main/services/app-runtime/task-runtime-group-store')
@@ -1539,7 +1614,7 @@ export class TaskExecutionOrchestrator {
     }
     this.saveAndEmit(preparingSession)
     if (blocker) this.pendingQueuedRequests.set(sessionId, { req, current: source.isCurrent })
-    else void this.startPreparedSession(sessionId, req, source.isCurrent)
+    else void this.startPreparedSession(sessionId, req, source.isCurrent, preInspected)
     return succeed(preparingSession)
   }
 
@@ -1547,6 +1622,7 @@ export class TaskExecutionOrchestrator {
     sessionId: string,
     req: TaskExecutionLaunchRequest,
     current: () => boolean,
+    preInspected?: TaskExecutionRepoInspection,
   ): Promise<TaskExecutionResult<TaskExecutionSession>> {
     const original = this.sessions.get(sessionId)
     if (!original) return fail('已取消任务启动。')
@@ -1568,7 +1644,12 @@ export class TaskExecutionOrchestrator {
           steps: original.steps.map(step => ({ ...step, title: '正在核对执行引擎和工作目录…' })) })
         await this.resolveEngine(req.repoRoot, req, current)
       }
-      const { workspace, baseSha } = await this.prepareWorkspace(sessionId, req, current)
+      const { workspace, baseSha } = await this.prepareWorkspace(
+        sessionId,
+        req,
+        current,
+        original.status === 'queued' ? undefined : preInspected,
+      )
       prepared = workspace
 
       // 若用户在准备期间主动删除会话，立即原子回滚已建 Worktree
@@ -1586,11 +1667,16 @@ export class TaskExecutionOrchestrator {
       if (!isCurrent()) throw new Error('任务或执行目录已变化，已取消发送。')
       const before = await captureTurnPoints(workspace).catch(() => [])
       if (!isCurrent()) throw new Error('任务或执行目录已变化，已取消发送。')
+      // A queued issue may have entered the team workflow while its worktree was being prepared.
+      if (req.workspaceKey !== 'local' && req.externalRef?.providerId === 'jira' && !req.skipInitialTurn &&
+        !this.stopRequestedDuringPreparation.has(sessionId)) {
+        await capturePanelSource(req, isCurrent)
+      }
       const wire = buildInitialWirePayload(req, workspace)
       const contextSnapshot = buildContextInspectionSnapshot(req, workspace, wire, engine.driverKind)
 
-      // 若用户在工作区准备期间点了「停止/打断首轮」，保留已就绪的工作树与上下文，不自动发出首轮消息，交回用户直接发指令
-      if (this.stopRequestedDuringPreparation.has(sessionId)) {
+      // 若用户在启动选项勾选"仅准备工作区"或在准备期间点了"停止/打断首轮"，保留已就绪的工作树与上下文，不自动发出首轮消息
+      if (this.stopRequestedDuringPreparation.has(sessionId) || req.skipInitialTurn) {
         this.stopRequestedDuringPreparation.delete(sessionId)
         const stoppedAt = new Date().toISOString()
         const readyStoppedSession: TaskExecutionSession = {
@@ -2089,9 +2175,10 @@ export class TaskExecutionOrchestrator {
         }
         const { executionCwd, isCurrent, engine } = await this.authorizeInput(session, current)
 
-        // 若用户在准备期打断了首轮自动发送，此时工作树已就绪但尚未建线程：直接以用户当前输入作为干净首轮建线程
+        // 若用户在准备期打断了首轮自动发送或选择仅准备工作区，此时工作树已就绪但尚未建线程：直接以用户当前输入作为干净首轮建线程
         if (!session.threadId) {
-          if (!engine.runtimeMode) return fail('原任务没有明确的执行权限，请重新选择。')
+          const effectiveEngine = input.runtimeMode ? { ...engine, runtimeMode: input.runtimeMode } : engine
+          if (!effectiveEngine.runtimeMode) return fail('原任务没有明确的执行权限，请重新选择。')
           const now = new Date().toISOString()
           const messageId = randomUUID()
           const snapshot = session.brief.contextSnapshot
@@ -2126,7 +2213,7 @@ export class TaskExecutionOrchestrator {
           const commandId = randomUUID()
           const before = await captureTurnPoints(session.workspace).catch(() => [])
           if (!isCurrent()) throw new Error('执行目录已变化，请重新核对。')
-          const starting = this.saveAndEmit({ ...session, engine, status: 'preparing', manualStartReady: undefined, updatedAt: now,
+          const starting = this.saveAndEmit({ ...session, engine: effectiveEngine, status: 'preparing', manualStartReady: undefined, updatedAt: now,
             delivery: { files: [], checks: [], artifacts: [], ...session.delivery, turnChanges: { before } },
             turnDelivery: { commandId, messageId, kind: 'initial', state: 'pending', digest: session.brief.contextDigest, sourceDigest: session.sourceDigest },
             messages: [...session.messages, { id: messageId, role: 'user', text: input.text, createdAt: now, turnIndex: 0 }],
@@ -2138,12 +2225,12 @@ export class TaskExecutionOrchestrator {
               text: input.text,
               ...(snapshot?.standingInstructions ? { standingInstructions: snapshot.standingInstructions } : {}),
               ...(snapshot?.evidenceBlock ? { hiddenContext: snapshot.evidenceBlock } : {}),
-              model: engine.model,
-              ...(engine.modelOptions?.length ? { options: engine.modelOptions } : {}),
-              instanceId: engine.instanceId,
+              model: effectiveEngine.model,
+              ...(effectiveEngine.modelOptions?.length ? { options: effectiveEngine.modelOptions } : {}),
+              instanceId: effectiveEngine.instanceId,
               commandId,
               messageId,
-              runtimeMode: engine.runtimeMode,
+              runtimeMode: effectiveEngine.runtimeMode,
               interactionMode: 'default',
               tags: ['crux-task-execution', `task:${session.taskId}`, ...agentTags, ...originTags],
             },
@@ -2504,14 +2591,18 @@ export class TaskExecutionOrchestrator {
         }
 
         if (isActiveTaskExecutionStatus(session.status)) return fail('请等原回合和工具结束后再运行检查。')
-        await capturePanelSource(session, () => !this.disposed && this.sessions.get(session.id) === session)
+        const source = await capturePanelSource(session, () => !this.disposed && this.sessions.get(session.id) === session)
         const executionCwd = assertPanelDirectories(session.workspace)
         const checkResults = await runHostVerificationChecks(
           executionCwd,
           input.commands,
           session.workspace.childWorktrees,
         )
+        if (!checkResults.length) return fail('未找到项目检查命令，请在原会话中验证并记录结果。')
         const collected = await refreshDelivery(session)
+        if (!source.isCurrent() || assertPanelDirectories(session.workspace) !== executionCwd) {
+          return fail('任务或工作目录已变化，请返回原会话重新检查。')
+        }
 
         const mergedChecks = [...(session.delivery?.checks ?? [])]
         for (const result of checkResults) {
@@ -2721,11 +2812,18 @@ export class TaskExecutionOrchestrator {
   ): Promise<TaskExecutionResult<TaskAdoptionPreview>> {
     const parsed = taskAdoptionPreviewRequestSchema.safeParse(input)
     if (!parsed.success) return fail('请选择任务和有效的目标分支。', 'INVALID_ARGS')
-    return this.withAdoption(parsed.data.sessionId, current, async (session, guard) => {
+    return this.withAdoption(parsed.data.sessionId, current, async (session, guard, save) => {
       const targets = await recheckJiraTargets(session)
       guard()
+      let persisted = session
       const scope = targets ? { ...session, workspace: { ...session.workspace, targetBranches: targets } } : session
-      return previewAdoption(scope, parsed.data.targets)
+      return previewAdoption(scope, parsed.data.targets, healedRecords => {
+        persisted = { ...persisted, adoptionRecords: healedRecords, updatedAt: new Date().toISOString() }
+        save(persisted)
+        return targets
+          ? { ...persisted, workspace: { ...persisted.workspace, targetBranches: targets } }
+          : persisted
+      })
     })
   }
 
@@ -3219,6 +3317,7 @@ export class TaskExecutionOrchestrator {
   dispose(): void {
     this.disposed = true
     clearTimeout(this.retentionTimer)
+    disposeWorktreePool()
     for (const sessionId of Array.from(this.pollers.keys())) {
       this.stopPoller(sessionId)
     }

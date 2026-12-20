@@ -152,6 +152,8 @@ export interface CruxTaskRelation {
 export interface CruxTask {
   feishuSource?: z.infer<typeof import('./crux-schema').cruxFeishuSourceSchema>
   externalRef?: ExternalWorkItemRef
+  /** Team read projection only. Mappings carry no personal connection or write credentials. */
+  jiraIssues?: readonly { instanceId: string; remoteId: string; projectId: string }[]
   sharedMaterials?: CruxTaskSharedMaterial[]
   outputReview?: CruxTaskOutputReview
   conversations?: { id: string; title: string; actorId: string }[]

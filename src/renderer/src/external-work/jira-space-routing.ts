@@ -9,8 +9,14 @@ import {
 } from '@/crux/collaboration-platform-store'
 import { useCrux } from '@/crux/store'
 import type { CruxSnapshot, CruxSpace, CruxStatusCategory, CruxTask } from '@shared/crux'
-import type { ExternalWorkItem, ExternalWorkItemDetail, ExternalWorkStatusCategory } from '@shared/external-work'
+import type { ExternalWorkAction, ExternalWorkItem, ExternalWorkItemDetail, ExternalWorkStatusCategory } from '@shared/external-work'
 import { sameTaskExternalRef } from '@shared/task-execution-session'
+import { canReadTaskSpace, taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
+import { issueProjectChanged, linkedIssue } from './delivery-task'
+
+export function isStartAction(action: ExternalWorkAction): boolean {
+  return action.semantic === 'start' && action.targetCategory === 'in_progress' && !action.requiresComment && !action.requiredFields.length
+}
 
 export interface SpaceMatchCandidate {
   space: CruxSpace
@@ -68,6 +74,19 @@ export function resolveEffectiveAutoPromote(
   mapping?: SpaceJiraMapping | null
 ): boolean {
   return mapping?.autoPromoteOnImplement ?? globalDefaults.autoPromoteOnImplement
+}
+
+export function automaticJiraSpace(
+  routing: ExternalSpaceRoutingResult,
+  spaces: readonly CruxSpace[],
+  settings: Record<string, SpaceExtendedSettings>,
+  defaults: JiraGlobalDefaults,
+): CruxSpace | undefined {
+  const space = routing.recommendedSpace
+  if (!space) return
+  const mapping = settings[space.id]?.jiraMapping
+  if (!resolveEffectiveAutoPromote(defaults, mapping)) return
+  if (routing.kind === 'unique' || spaces.length === 1 && !mapping?.enabled) return space
 }
 
 export function resolveEffectiveAutoReopen(
@@ -311,6 +330,7 @@ export interface PromoteExternalItemOptions {
   iterationId?: string
   assigneeIds?: string[]
   milestones?: JiraMilestoneMapping
+  startWorkflow?: boolean
 }
 
 export interface PromoteExternalItemResult {
@@ -320,11 +340,7 @@ export interface PromoteExternalItemResult {
   error?: string
 }
 
-/**
- * 方案 C+ 幂等升格入口：
- * - 若该外部工单已存在关联空间任务，则直接复用（必要时补充挂载 iterationId）
- * - 否则在目标空间创建带 externalRef 的关联任务，并按 3 里程碑规则设置初始状态
- */
+/** 同一工单在当前项目只有一个归属。版本拉单仍按 Jira 状态入库，研发开工由工作流决定初始状态。 */
 export async function promoteExternalItemToSpace(
   options: PromoteExternalItemOptions
 ): Promise<PromoteExternalItemResult> {
@@ -334,21 +350,19 @@ export async function promoteExternalItemToSpace(
     return { ok: false, created: false, error: '协作工作台尚未初始化完成' }
   }
 
-  const existing = snapshot.tasks.find((t) => sameTaskExternalRef(t.externalRef, options.item.ref))
-  if (existing) {
-    if (options.iterationId && !existing.iterationIds.includes(options.iterationId) && existing.spaceId === options.spaceId) {
-      const nextIterationIds = [...new Set([...existing.iterationIds, options.iterationId])]
-      await crux.run(`加入迭代`, () => api.crux.updateTask({ id: existing.id, patch: { iterationIds: nextIterationIds } }))
-    }
-    return { ok: true, task: existing, created: false }
-  }
-
-  const descriptionText = options.detail?.descriptionText?.trim()
-    || options.item.descriptionExcerpt?.trim()
-    || [
+  const origin = taskSourceKey(snapshot, crux.workspaceContext)
+  const matches = (task: CruxTask): boolean => linkedIssue(task, options.item.ref)
+  const failed = (error: string): PromoteExternalItemResult => ({ ok: false, created: false, error })
+  const { detail, iterationId, spaceId, startWorkflow } = options
+  if (detail && (!sameTaskExternalRef(detail.item.ref, options.item.ref) ||
+    detail.item.ref.connectionId !== options.item.ref.connectionId ||
+    detail.item.ref.connectionRevision !== options.item.ref.connectionRevision)) return failed('工单来源已变化，请刷新')
+  if (startWorkflow && crux.workspaceContext.state !== 'connected') return failed('团队连接已断开，请重新连接')
+  const descriptionText = detail?.descriptionText?.trim() || options.item.descriptionExcerpt?.trim()
+    || (!startWorkflow && [
       options.item.projectName ? `外部项目：${options.item.projectName}` : null,
       options.item.ref.url ? `来源链接：${options.item.ref.url}` : null
-    ].filter(Boolean).join('\n')
+    ].filter(Boolean).join('\n'))
 
   const targetCategory = options.desiredCategory
     ?? mapExternalStatusToCruxCategory(
@@ -358,25 +372,47 @@ export async function promoteExternalItemToSpace(
     )
   const statusId = resolveTargetCruxStatusId(snapshot, options.spaceId, targetCategory)
 
-  const res = await crux.run(`纳入空间「${options.spaceName}」`, () =>
-    api.crux.createTask({
-      spaceId: options.spaceId,
+  let created = false
+  // 在工作区写队列内重新读取，避免看板、抽屉和版本拉单并发时覆盖迭代或重复建单。
+  const res = await crux.run(`纳入空间「${options.spaceName}」`, async () => {
+    const { snapshot: current, workspaceContext } = useCrux.getState()
+    if (!current || taskSourceKey(current, workspaceContext) !== origin || !canReadTaskSpace(current, workspaceContext, spaceId) ||
+      !current.spaces.some(space => space.id === spaceId && !space.archived) || startWorkflow && workspaceContext.state !== 'connected') {
+      return { ok: false as const, error: '空间已变化，请刷新' }
+    }
+    const linked = current.tasks.filter(matches)
+    if (linked.length > 1) return { ok: false as const, error: '工单关联了多个任务，请核对归属' }
+    const existing = linked[0]
+    if (existing) {
+      if (issueProjectChanged(existing, options.item.ref)) return { ok: false as const, error: '工单所属项目已变化，请核对原任务' }
+      if (existing.spaceId !== spaceId) return { ok: false as const, error: `工单已关联其他空间任务 ${existing.id}` }
+      if (!iterationId || existing.iterationIds.includes(iterationId)) return { ok: true as const, data: current }
+      return api.crux.updateTask({ id: existing.id, patch: { iterationIds: [...existing.iterationIds, iterationId] } })
+    }
+    created = true
+    return api.crux.createTask({
+      spaceId,
       title: options.item.title,
       ...(descriptionText ? { description: descriptionText } : {}),
-      ...(statusId ? { statusId } : {}),
+      ...(startWorkflow ? { workKind: 'code' as const } : { statusId }),
       ...(options.assigneeIds && options.assigneeIds.length > 0 ? { assigneeIds: options.assigneeIds } : {}),
       ...(options.iterationId ? { iterationIds: [options.iterationId] } : {}),
       priority: options.item.priority,
       externalRef: options.item.ref
     })
-  )
-
-  if (!res?.ok) {
-    return { ok: false, created: false, error: res && !res.ok ? res.error : '创建空间关联任务失败' }
+  })
+  if (!res || !res.ok && 'outcomeUnknown' in res && res.outcomeUnknown) {
+    await crux.bootstrap()
+  } else if (!res.ok) {
+    return failed(res.error)
   }
-
-  const createdTask = res.data.tasks.find((t) => sameTaskExternalRef(t.externalRef, options.item.ref))
-  return { ok: true, task: createdTask, created: true }
+  const latest = useCrux.getState()
+  if (!latest.snapshot || taskSourceKey(latest.snapshot, latest.workspaceContext) !== origin) return failed('工作区已切换')
+  const task = latest.snapshot.tasks.find(matches)
+  if (!task || task.spaceId !== spaceId || iterationId && !task.iterationIds.includes(iterationId)) {
+    return failed(res && !res.ok ? res.error : '未找到关联任务，请刷新后重试')
+  }
+  return { ok: true, task, created: created && Boolean(res?.ok) }
 }
 
 const REOPEN_STATUS_REGEX = /重新打开|打回|退回|驳回|不通过|reopen|reject/i

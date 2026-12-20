@@ -1,5 +1,6 @@
 import { useEffect, useRef, type JSX } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { openLocalProviders } from '@/acp/runtime-settings'
 import { api } from '@/api'
 import { ConversationModelPicker } from '@/conversation-workbench/ConversationModelPicker'
 import type { ComposerModel } from '@/conversation-workbench/useComposerSend'
@@ -42,6 +43,7 @@ type Choice = { route: 'acp'; model: string } | { route: 'conversation'; model: 
 export function useProductTaskEngine(draft: TaskDraft, agent: CruxAgent | undefined, view: ProductTaskView | undefined,
   enabled: boolean) {
   const defaults = useApp(state => state.settings?.acp?.runtimeDefaults)
+  const settingsRevision = useApp(state => state.settingsRevision)
   const configs = useCollaborationPlatform(state => state.runtimeLaunchConfigs)
   const slot = useLocalExecutionSlot(useShallow(state => agent ? state.resolveAgentSlot(agent.id, agent).slot : undefined))
   const [choice, setChoice] = useTaskDraftField<Choice | null>(draft, 'engine', null)
@@ -51,7 +53,7 @@ export function useProductTaskEngine(draft: TaskDraft, agent: CruxAgent | undefi
   const route: Route = choice?.route ?? (original ? original.conversation ? 'conversation' : 'acp' : boundAcp ? 'acp' : 'conversation')
   const expectedAcp = choice?.route === 'acp' ? choice.model : original ? view?.codexAcpModel : configuredAcp
   const selectedAcp = route === 'acp' ? expectedAcp : undefined
-  const catalog = useConversationModelCatalog('', enabled && route === 'conversation', draft.key, undefined, catalogSource)
+  const catalog = useConversationModelCatalog('', enabled && route === 'conversation', `${draft.key}:${settingsRevision}`, undefined, catalogSource)
   const instanceId = choice?.route === 'conversation' && choice.model ? choice.model.instanceId : original?.conversation?.instanceId ?? slot?.runtimeId
   const { status, refresh, ensure, instances } = catalog
   useEffect(() => {
@@ -75,7 +77,8 @@ export function useProductTaskEngine(draft: TaskDraft, agent: CruxAgent | undefi
   const engine: ProductTaskEngine | undefined = parsed.success ? parsed.data : undefined
   const issue = route === 'acp'
     ? !configuredAcp ? '请先设置 Codex ACP 默认模型并测试连接。' : configuredAcp !== selectedAcp ? '原 Codex ACP 模型已变化，请重新选择。' : ''
-    : reason || catalog.error || (status === 'ready' && !instances.length ? '未找到可在此工程开发的引擎。' : '')
+    : reason || catalog.error || (status === 'ready' && !instances.length ? '未找到可在此工程开发的引擎。'
+      : driver?.read?.status === 'ready' && !driver.read.refreshing && !engine ? '模型配置无法核实，请重新选择。' : '')
   const chooseModel = (next: ComposerModel): void => setChoice({
     route: 'conversation', model: { ...next, options: next.options ?? resolveCatalogPresetOptions(catalog, next, configs) },
   })
@@ -95,7 +98,7 @@ export function ProductTaskEnginePicker({ selection, disabled }: {
         <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setChoice({ route: 'conversation', model: null })}>选择原生模型</Button>
       </> : <>
         <ConversationModelPicker anchor={anchor} catalog={catalog} value={model} onChange={chooseModel} disabled={disabled}
-          onOpenModelSettings={() => useApp.getState().setPage('settings')} />
+          onOpenModelSettings={openLocalProviders} />
         {configuredAcp && <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setChoice({ route: 'acp', model: configuredAcp })}>使用 Codex ACP</Button>}
       </>}
     </div>
@@ -103,7 +106,7 @@ export function ProductTaskEnginePicker({ selection, disabled }: {
       {issue}
       {configuredAcp && route === 'acp' && configuredAcp !== selectedAcp &&
         <Button size="sm" variant="ghost" disabled={disabled} onClick={() => setChoice({ route: 'acp', model: configuredAcp })}>改用 {configuredAcp}</Button>}
-      <Button size="sm" variant="ghost" onClick={() => useApp.getState().setPage('settings')}>模型设置</Button>
+      <Button size="sm" variant="ghost" onClick={openLocalProviders}>模型设置</Button>
     </div>}
   </div>
 }

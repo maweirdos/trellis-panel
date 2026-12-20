@@ -126,6 +126,12 @@ export class TaskSessionStore {
     const file = this.checkedFile(session.id)
     const text = JSON.stringify(session, null, 2)
     if (Buffer.byteLength(text) > maxBytes) throw new Error('会话记录超过 64 MiB，已保留上一版')
+    // 写侧与 restore() 对齐 Schema 与严格深度等价校验，防止任何不合规字段覆盖磁盘导致重启丢失会话。
+    const serialized = JSON.parse(text)
+    const validated = taskExecutionSessionSchema.parse(serialized)
+    if (!isDeepStrictEqual(serialized, validated)) {
+      throw new Error('会话记录包含未声明或格式不合规的字段，已阻止写入以保护历史会话。')
+    }
     if (this.revisions.has(session.id)) writeAtomic(file, text, { retryWindowsRename: true })
     else writeExclusiveAtomic(file, text)
     this.revisions.set(session.id, revision(file))

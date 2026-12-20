@@ -11,6 +11,7 @@ import { assertSnapshotRoot, snapshot } from './adoption-snapshot'
 import { activeIntegrations } from './code-delivery-copies'
 import { assertPanelDirectories } from './panel-admission'
 import { inspectWorktreeDeletion, umbrellaFiles, worktreeRepositories } from './worktree-adoption'
+import { isValidHydratedDependency } from './worktree-dependency-links'
 import { adoptionGit as git, assertManagedWorktree, removeManagedMember } from './worktree-manager'
 
 type Member = ReturnType<typeof worktreeRepositories>[number]
@@ -94,7 +95,24 @@ async function checkPrivateFiles(session: TaskExecutionSession, repo: Member): P
   }
   const lock = await git.text(['rev-parse', '--path-format=absolute', '--git-path', 'locked'], { cwd: repo.source, envExtra })
   if (lstatSync(lock.stdout.trim(), { throwIfNoEntry: false })) throw new Error('工作树已被 Git 锁定')
-  const args = ['ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', '.', ...git.buildExcludePathspecs(repo.exclude)]
+  // 校验并放行由系统挂载的 node_modules 依赖（目录联接或离线安装产物），避免 ls-files 深入扫描十万级依赖文件并误报私有文件
+  const repoHydratedExcludes: string[] = []
+  for (const rawDep of session.workspace.hydratedDependencies ?? []) {
+    const rel = repo.key === '.'
+      ? rawDep
+      : rawDep.startsWith(`${repo.key}/`)
+        ? rawDep.slice(repo.key.length + 1)
+        : null
+    if (!rel) continue
+    if (repo.key === '.' && repo.exclude.some(key => rel === key || rel.startsWith(`${key}/`))) continue
+    if (isValidHydratedDependency(repo.source, repo.root, rel)) {
+      repoHydratedExcludes.push(rel)
+    }
+  }
+  const args = [
+    'ls-files', '--others', '--ignored', '--exclude-standard', '-z', '--', '.',
+    ...git.buildExcludePathspecs([...repo.exclude, ...repoHydratedExcludes]),
+  ]
   const bytes = await git.buffer(args, { cwd: repo.source, envExtra })
   const ignored = new TextDecoder('utf-8', { fatal: true }).decode(bytes).split('\0').filter(Boolean)
   const included = new Set(session.workspace.materializedIncludes)

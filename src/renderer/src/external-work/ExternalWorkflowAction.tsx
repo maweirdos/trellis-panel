@@ -42,7 +42,7 @@ function TaskPanel({ task, origin, companion, detail, onClose }: {
     </div>
   }
   if (selected && selected !== task.id) {
-    return <div className="p-4"><Button size="sm" onClick={() => useCrux.getState().openTask(null)}>切换到 {task.id}</Button></div>
+    return <div className="p-4"><Button size="sm" onClick={() => useCrux.getState().openTask(task.id)}>切换到 {task.id}</Button></div>
   }
   return <LazyStage><EmbeddedTaskPost taskId={task.id} companion={companion} hideCloseButton onClose={onClose}
     focusTarget={{ key: `${task.id}:${task.createdAt}`, tab: 'workflow',
@@ -80,7 +80,11 @@ export function ExternalWorkflowAction({ detail, scope, task, companion, openDel
   const enabled = resolveEffectiveAutoPromote(defaults, routing.kind === 'unique' || spaces.length === 1
     ? settings[recommended?.id ?? '']?.jiraMapping : undefined)
   const local = context.state === 'local'
-  const direct = scope.providerId !== 'jira' || local || !task && (!spaces.length || !enabled)
+  // A team Jira issue must enter the managed task path before any execution can
+  // start. The external panel session is reserved for personal workspaces and
+  // non-Jira providers where no team task authority exists.
+  const managedTeamJira = scope.providerId === 'jira' && !local
+  const direct = !managedTeamJira
   const step = externalStep(item, task, sessions, bounce?.toStatus === item.statusName ? bounce.detectedAt : 0)
 
   useEffect(() => {
@@ -162,6 +166,11 @@ export function ExternalWorkflowAction({ detail, scope, task, companion, openDel
     </Modal>
   </div>
   if (!step && (item.statusCategory === 'done' || item.statusCategory === 'cancelled')) return null
+  if (managedTeamJira && !task && spaces.length === 0) {
+    return <div className="ew-workflow-line" role="alert">
+      <span className="text-my-xs text-my-warning-text">没有可用的团队空间</span>
+    </div>
+  }
   const choose = !step && !automaticOrOnlySpace
   const offline = !step && context.state !== 'connected'
   const Icon = step?.label === '继续修复' ? RotateCcw : step?.status === '自测通过' ? CheckCircle2

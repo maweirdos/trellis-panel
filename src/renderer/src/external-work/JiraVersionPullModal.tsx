@@ -7,7 +7,7 @@ import { Button, Checkbox, EmptyState, Modal } from '@/my/ui'
 import { useApp } from '@/store'
 import type { CruxIteration, CruxSnapshot, CruxSpace } from '@shared/crux'
 import { hasExternalWorkApi, type ExternalWorkItem } from '@shared/external-work'
-import { sameTaskExternalRef } from '@shared/task-execution-session'
+import { linkedIssue } from './delivery-task'
 import {
   buildSpaceVersionJql,
   promoteExternalItemToSpace,
@@ -90,7 +90,7 @@ function JiraVersionPullBody({
     const pending: Array<{ item: ExternalWorkItem; existingSpaceTaskId?: string }> = []
     const already: Array<{ item: ExternalWorkItem; taskId: string }> = []
     for (const item of items) {
-      const matched = snapshot.tasks.find((t) => sameTaskExternalRef(t.externalRef, item.ref))
+      const matched = snapshot.tasks.find((t) => linkedIssue(t, item.ref))
       if (matched && iterationTaskIds.has(matched.id)) {
         already.push({ item, taskId: matched.id })
       } else {
@@ -128,7 +128,7 @@ function JiraVersionPullBody({
       setItems(res.data.items)
       const initialSelected: Record<string, boolean> = {}
       for (const item of res.data.items) {
-        const matched = snapshot.tasks.find((t) => sameTaskExternalRef(t.externalRef, item.ref))
+        const matched = snapshot.tasks.find((t) => linkedIssue(t, item.ref))
         if (!matched || !iterationTaskIds.has(matched.id)) {
           initialSelected[item.ref.remoteId] = true
         }

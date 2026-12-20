@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState, type JSX, type ReactNode } from 'react'
-import { Button, SummaryDisclosure } from '@/my/ui'
+import { Button, ContentClamp, LazyStage, SummaryDisclosure } from '@/my/ui'
 import { TeamMarkdown } from '@/team/TeamMarkdown'
 import { effectiveTaskDescription, type CruxTask } from '@shared/crux'
 import type { TeamGovernanceApi } from '@shared/team-governance'
@@ -40,6 +40,9 @@ export function TaskRequirementSummary({ task, api, workspaceKey, showComment, c
   const blocked = inputs.admission.status !== 'ready'
   const newVersion = prd && prd.draft.versionId !== reference?.versionId
   const pending = prd?.latestSubmission?.status === 'pending' ? prd.latestSubmission : undefined
+  const editing = documents.inputsOpen && inputs.adoption?.canAdopt && inputs.adoption.canRevise
+  if (!bundle && !prd && !task.descriptionHistory?.length && !different && !blocked &&
+    (editing || !mayRevise && !criteria.length)) return null
   const open = (versionId?: string): void => documents.showEditor({
     kind: 'prd', mode: versionId ? 'review' : 'work', documentId: prd?.documentId ?? reference?.documentId, versionId
   })
@@ -54,23 +57,23 @@ export function TaskRequirementSummary({ task, api, workspaceKey, showComment, c
       {newVersion && prd.draft.versionId !== pending?.versionId && prd.draft.versionId !== prd.approved?.versionId &&
         <Button size="sm" variant="ghost" onClick={() => open()}>查看新草稿 v{prd.draft.number}</Button>}
     </div>
-    {reference && (body?.key !== identity ? <p role="status" className="my-item-description">正在核对本轮正文…</p>
-      : body.error ? <p role="alert" className="text-my-xs text-my-warning-text">{body.error}</p>
-        : <div className="my-scrollbar max-h-52 overflow-auto"><TeamMarkdown text={body.text ?? ''} identity={identity} /></div>)}
+    {reference && <LazyStage layout="flow" loading={body?.key !== identity} label="读取本轮需求">
+      {body?.key === identity && (body.error ? <p role="alert" className="text-my-xs text-my-warning-text">{body.error}</p>
+        : <ContentClamp><TeamMarkdown text={body.text ?? ''} identity={identity} /></ContentClamp>)}
+    </LazyStage>}
     {!reference && basis && basis.description !== effectiveTaskDescription(task) &&
       <p className="whitespace-pre-wrap break-words text-my-sm text-my-secondary">{basis.description}</p>}
-    {criteria.length ? renderCriteria(criteria, bundle?.requirement)
-      : <p className="my-item-description">还缺验收项，请写明要检查的行为和预期结果。</p>}
+    {criteria.length > 0 && (!editing || bundle) && renderCriteria(criteria, bundle?.requirement)}
     {fixed?.sources.map(source => <p key={source.id} className="my-item-description break-words">
       本轮附件 · {source.files.map(file => file.name).join('、')}
     </p>)}
     {showComment && fixed?.clarifications?.map((entry, index) =>
       <Button key={entry.commentId} size="sm" variant="ghost" onClick={() => showComment(entry.commentId)}>查看第 {index + 1} 条确认补充</Button>)}
-    {different && <p role="status" className="text-my-xs text-my-warning-text">当前任务有尚未采用的变化。</p>}
-    {blocked && <p role="status" className="text-my-xs text-my-warning-text">{inputs.admission.blockers[0]}</p>}
-    {mayRevise && (different || blocked || !criteria.length || unchecked && inputs.adoption?.canRevise) &&
+    {different && <p role="status" className="text-my-xs text-my-warning-text">待采用的变更</p>}
+    {blocked && !editing && <p role="status" className="text-my-xs text-my-warning-text">{inputs.admission.blockers[0]}</p>}
+    {mayRevise && !editing && (!bundle || different || blocked || !criteria.length || unchecked && inputs.adoption?.canRevise) &&
       <Button size="sm" variant="outline" onClick={() => documents.showInputs()}>
-        {unchecked && inputs.adoption?.canRevise ? '从确认补充拟验收项' : criteria.length ? '核对本轮依据' : '补充验收项'}
+        {unchecked && inputs.adoption?.canRevise ? '核对补充' : bundle ? '核对本轮依据' : '核对需求'}
       </Button>}
     {task.descriptionHistory?.[0] && <SummaryDisclosure summary="最初的诉求" className="my-item-description">
       <p className="whitespace-pre-wrap break-words">{task.descriptionHistory[0].description}</p>

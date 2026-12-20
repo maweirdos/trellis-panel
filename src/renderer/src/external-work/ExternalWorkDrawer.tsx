@@ -3,14 +3,12 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Bug,
-  Check,
   CheckSquare,
   ChevronDown,
   GitCommitHorizontal,
   Image as ImageIcon,
   ImageOff,
   Layers,
-  Link2,
   Loader2,
   Maximize2,
   PanelRight,
@@ -22,21 +20,14 @@ import {
   Wrench,
   X
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
 import { MarkdownView } from '@/components/MarkdownView'
-import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
-import {
-  TaskLaunchAction,
-  externalWorkToLaunchSubject,
-  useTaskExecutions,
-} from '@/crux/execution'
 import { useCrux } from '@/crux/store'
 import { PriorityIcon } from '@/my/icons'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
-import { Button, Checkbox, CopyMorphIcon, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip } from '@/my/ui'
+import { Button, CopyMorphIcon, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, LazyStage, Modal, Tooltip } from '@/my/ui'
 import { useApp } from '@/store'
-import type { CruxStatusCategory } from '@shared/crux'
 import {
   hasExternalWorkApi,
   type ExternalCodeActivity,
@@ -49,7 +40,7 @@ import {
   type ExternalWorkPriority,
   type ExternalWorkStatusCategory
 } from '@shared/external-work'
-import { PANEL_READONLY_UNAVAILABLE, sameTaskExternalRef, type TaskExecutionSession } from '@shared/task-execution-session'
+import { PANEL_READONLY_UNAVAILABLE, type TaskExecutionSession } from '@shared/task-execution-session'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
 import {
   ExternalDeliveryPanel,
@@ -64,12 +55,9 @@ import {
   loadExternalAttachment
 } from './attachment-cache'
 import { formatAttachmentSize, formatDateTime } from './format'
-import {
-  matchSpacesForExternalItem,
-  promoteExternalItemToSpace,
-  resolveEffectiveAutoPromote,
-  resolveEffectiveJiraMilestones
-} from './jira-space-routing'
+import { issueProjectChanged, linkedIssue } from './delivery-task'
+import { isStartAction } from './jira-space-routing'
+import { ExternalWorkflowAction } from './ExternalWorkflowAction'
 import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
 import type { ExternalWorkFrontendPlugin, ExternalWorkSourceDescriptor } from './types'
 
@@ -315,15 +303,26 @@ export function ExternalWorkDrawer({
 }: ExternalWorkDrawerProps): JSX.Element {
   const activeIssueKey = useRef('')
   activeIssueKey.current = externalLiveKey(summaryItem.ref)
-  const cachedEntry = useExternalWorkLiveCache.getState().entries[externalLiveKey(summaryItem.ref)]
+  const entryAtOpen = useExternalWorkLiveCache.getState().entries[activeIssueKey.current]
+  const cachedEntry = entryAtOpen?.detail?.item.ref.connectionRevision === source.scope.connectionRevision ? entryAtOpen : undefined
   const [detail, setDetail] = useState<ExternalWorkItemDetail | null>(() => cachedEntry?.detail ?? null)
   const [loading, setLoading] = useState(() => !cachedEntry?.detail)
   const [refetching, setRefetching] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const drawer = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false)
   const [propertiesOpen, setPropertiesOpen] = useState(true)
-  const [showAllProps, setShowAllProps] = useState(false)
+  const [propertiesModal, setPropertiesModal] = useState(false)
+  useLayoutEffect(() => {
+    const node = drawer.current
+    if (!node) return
+    const measure = (): void => setNarrow(node.clientWidth <= 620)
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
   const [showBotComments, setShowBotComments] = useState(false)
-  const [checkedIds, setCheckedIds] = useState<Record<string, boolean>>({})
   const [commentText, setCommentText] = useState('')
   const [sendingComment, setSendingComment] = useState(false)
   const [thumbs, setThumbs] = useState<Record<string, string>>(() => {
@@ -343,7 +342,9 @@ export function ExternalWorkDrawer({
   const mounted = useRef(true)
   const handledIntentRef = useRef<number | null>(null)
 
+  const readId = useRef(0)
   const loadDetail = useCallback(async (isRefetch = false) => {
+    const request = ++readId.current
     if (isRefetch) setRefetching(true)
     else setLoading(true)
     setError(null)
@@ -357,11 +358,12 @@ export function ExternalWorkDrawer({
       ...source.scope,
       remoteId: summaryItem.ref.remoteId,
       displayKey: summaryItem.ref.displayKey
-    })
-    if (!mounted.current || activeIssueKey.current !== externalLiveKey(summaryItem.ref)) return
+    }).catch(() => ({ ok: false as const, error: '工单读取失败，请重试' }))
+    if (!mounted.current || request !== readId.current || activeIssueKey.current !== externalLiveKey(summaryItem.ref)) return
     if (!result.ok) {
       setError(result.error)
-    } else if (externalLiveKey(result.data.item.ref) !== activeIssueKey.current) {
+    } else if (externalLiveKey(result.data.item.ref) !== activeIssueKey.current ||
+      result.data.item.ref.connectionRevision !== source.scope.connectionRevision) {
       setError('工单来源已变化，请刷新。')
     } else {
       setDetail(result.data)
@@ -377,13 +379,11 @@ export function ExternalWorkDrawer({
   useEffect(() => {
     mounted.current = true
     const entry = useExternalWorkLiveCache.getState().entries[externalLiveKey(summaryItem.ref)]
-    const cachedDetail = entry?.detail ?? null
+    const cachedDetail = entry?.detail?.item.ref.connectionRevision === source.scope.connectionRevision ? entry.detail : null
     setDetail(cachedDetail)
     setLoading(!cachedDetail)
     setError(null)
-    setCheckedIds({})
     setShowBotComments(false)
-    setShowAllProps(false)
     setLightboxAttachmentId(null)
     setThumbErrors({})
     if (cachedDetail) {
@@ -469,124 +469,15 @@ export function ExternalWorkDrawer({
   }, [detail, source.scope])
 
   const activeItem = detail?.item ?? summaryItem
-  const showRail = !companion.isSplit && propertiesOpen
+  const showRail = !companion.isSplit && !narrow && propertiesOpen && !propertiesModal
   const cruxSnapshot = useCrux((state) => state.snapshot)
-  const pendingOpenSession = useTaskExecutions((state) => state.pendingOpenSession)
-  const consumePendingOpenSession = useTaskExecutions((state) => state.consumePendingOpenSession)
-  const spaceSettings = useCollaborationPlatform((state) => state.spaceSettings)
-  const lastJiraTargetSpaceId = useCollaborationPlatform((state) => state.lastJiraTargetSpaceId)
-  const setLastJiraTargetSpaceId = useCollaborationPlatform((state) => state.setLastJiraTargetSpaceId)
-  const [adoptingToSpace, setAdoptingToSpace] = useState(false)
-  const [spacePickOpen, setSpacePickOpen] = useState(false)
-  const [pickedSpaceId, setPickedSpaceId] = useState('')
-
-  const availableSpaces = useMemo(
-    () => (cruxSnapshot?.spaces ?? []).filter((sp) => !sp.archived),
-    [cruxSnapshot?.spaces],
-  )
-  const linkedSpaceTask = useMemo(
-    () => cruxSnapshot?.tasks.find((item) => sameTaskExternalRef(item.externalRef, activeItem.ref)),
-    [activeItem.ref, cruxSnapshot?.tasks],
-  )
-  const spaceRouting = useMemo(
-    () => matchSpacesForExternalItem(activeItem, availableSpaces, spaceSettings, lastJiraTargetSpaceId, detail),
-    [activeItem, availableSpaces, detail, lastJiraTargetSpaceId, spaceSettings],
-  )
-  const orderedSpaces = useMemo(() => {
-    const recId = spaceRouting.recommendedSpace?.id
-    if (!recId) return availableSpaces
-    return [...availableSpaces].sort((a, b) => (a.id === recId ? -1 : b.id === recId ? 1 : 0))
-  }, [availableSpaces, spaceRouting.recommendedSpace?.id])
-
-  const handleOpenLinkedSpaceTask = useCallback((taskId: string, spaceId?: string) => {
-    const crux = useCrux.getState()
-    if (spaceId) crux.setCurrentSpace(spaceId)
-    crux.setModule('tasks')
-    useApp.getState().setPage('crux')
-    crux.openTask(taskId)
-  }, [])
-
-  const handleAdoptToSpace = useCallback(async (
-    spaceId: string,
-    spaceName: string,
-    desiredCategory?: CruxStatusCategory
-  ): Promise<void> => {
-    if (adoptingToSpace || linkedSpaceTask) return
-    setAdoptingToSpace(true)
-    try {
-      const mapping = useCollaborationPlatform.getState().getSpaceJiraMapping(spaceId)
-      const milestones = resolveEffectiveJiraMilestones(useCollaborationPlatform.getState().jiraGlobalDefaults, mapping)
-      const result = await promoteExternalItemToSpace({
-        item: activeItem,
-        detail,
-        spaceId,
-        spaceName,
-        desiredCategory,
-        milestones
-      })
-      if (result.ok) {
-        setLastJiraTargetSpaceId(spaceId)
-        const createdTask = result.task
-        useApp.getState().pushToast({
-          kind: 'info',
-          title: `已纳入空间「${spaceName}」`,
-          body: createdTask ? `空间任务 ${createdTask.id} 已建立，历史执行记录与对话将自动衔接` : undefined,
-          ...(createdTask
-            ? {
-                action: {
-                  label: '打开任务',
-                  onClick: () => handleOpenLinkedSpaceTask(createdTask.id, spaceId),
-                },
-              }
-            : {}),
-        })
-      }
-    } finally {
-      setAdoptingToSpace(false)
-    }
-  }, [activeItem, adoptingToSpace, detail, handleOpenLinkedSpaceTask, linkedSpaceTask, setLastJiraTargetSpaceId])
-
-  /** 方案 C+ 意图分流：仅在「编码实现 (implement)」时自动路由并升格为空间任务；只读排查分析绝不建单。 */
-  const handleSessionLaunched = useCallback((session: TaskExecutionSession): void => {
-    if (session.intent !== 'implement') return
-    if (linkedSpaceTask || availableSpaces.length === 0) return
-
-    const platform = useCollaborationPlatform.getState()
-    const routing = matchSpacesForExternalItem(
-      activeItem,
-      availableSpaces,
-      platform.spaceSettings,
-      platform.lastJiraTargetSpaceId,
-      detail
-    )
-    if (routing.kind === 'unique' || availableSpaces.length === 1) {
-      const target = routing.recommendedSpace ?? availableSpaces[0]
-      if (!target) return
-      const mapping = platform.getSpaceJiraMapping(target.id)
-      if (!resolveEffectiveAutoPromote(platform.jiraGlobalDefaults, mapping)) return
-      void handleAdoptToSpace(target.id, target.name, 'in_progress')
-      return
-    }
-    if (platform.jiraGlobalDefaults.autoPromoteOnImplement) {
-      setPickedSpaceId(routing.recommendedSpace?.id ?? availableSpaces[0]?.id ?? '')
-      setSpacePickOpen(true)
-    }
-  }, [activeItem, availableSpaces, detail, handleAdoptToSpace, linkedSpaceTask])
-
-  const launchSubject = useMemo(
-    () => externalWorkToLaunchSubject(activeItem, detail, source.scope),
-    [activeItem, detail, source.scope],
+  const linkedTasks = useMemo(
+    () => cruxSnapshot?.tasks.filter(task => linkedIssue(task, activeItem.ref)) ?? [],
+    [activeItem.ref, cruxSnapshot?.tasks]
   )
 
-  useEffect(() => {
-    if (!pendingOpenSession || pendingOpenSession.taskId !== launchSubject.taskId) return
-    companion.openTaskExecution({
-      sessionId: pendingOpenSession.sessionId,
-      taskId: pendingOpenSession.taskId,
-      title: pendingOpenSession.title,
-    })
-    consumePendingOpenSession(pendingOpenSession.nonce)
-  }, [companion, consumePendingOpenSession, launchSubject.taskId, pendingOpenSession])
+  const linkedSpaceTask = linkedTasks[0]
+  const conflictingSource = linkedTasks.length > 1 || Boolean(linkedSpaceTask && issueProjectChanged(linkedSpaceTask, activeItem.ref))
 
   const openDocTab = useCallback((doc: ExternalDocReference, initialPreview?: ExternalLinkPreview | null): void => {
     const key = `ew-doc:${activeItem.ref.remoteId}:${doc.id}`
@@ -627,14 +518,14 @@ export function ExternalWorkDrawer({
     })
   }, [activeItem.ref.displayKey, activeItem.ref.remoteId, companion])
 
-  const openDeliveryTab = useCallback((preferredActionId?: string): void => {
-    if (!detail) return
+  const openDeliveryTab = useCallback((preferredActionId?: string, session?: TaskExecutionSession): void => {
+    if (!detail || conflictingSource || error) return
     const key = `ew-delivery:${externalLiveKey(detail.item.ref)}:${source.scope.connectionRevision}`
     companion.openArtifact({
       key,
       kind: 'custom',
       icon: 'delivery',
-      title: `交付回写 · ${detail.item.ref.displayKey}`,
+      title: `提测与记录 · ${detail.item.ref.displayKey}`,
       externalUrl: detail.item.ref.url,
       allowPairWithAgent: false,
       render: () => (
@@ -642,7 +533,11 @@ export function ExternalWorkDrawer({
           scope={source.scope}
           detail={detail}
           plugin={plugin}
-          task={linkedSpaceTask?.externalRef && externalLiveKey(linkedSpaceTask.externalRef) === externalLiveKey(detail.item.ref) ? linkedSpaceTask : undefined}
+          task={linkedSpaceTask}
+          session={session}
+          onOpenSession={row => companion.openTaskExecution({
+            sessionId: row.id, taskId: row.taskId, title: `${row.taskId} · ${row.brief.taskTitle}`, showVerification: true
+          })}
           initialActionId={preferredActionId}
           onCompleted={async fresh => {
             if (!mounted.current || activeIssueKey.current !== externalLiveKey(fresh.item.ref)) return
@@ -652,7 +547,7 @@ export function ExternalWorkDrawer({
         />
       )
     })
-  }, [companion, detail, linkedSpaceTask, onItemMutated, plugin, source.scope])
+  }, [companion, conflictingSource, detail, error, linkedSpaceTask, onItemMutated, plugin, source.scope])
 
   useEffect(() => {
     if (!initialIntent || !detail) return
@@ -665,19 +560,18 @@ export function ExternalWorkDrawer({
 
   const handleSelectAction = useCallback((action: ExternalWorkAction): void => {
     if (!detail) return
-    if (action.semantic === 'start') {
+    if (isStartAction(action)) {
       onScheduleUndoStart(detail.item, action)
     } else {
       openDeliveryTab(action.id)
     }
   }, [detail, onScheduleUndoStart, openDeliveryTab])
 
-  const copyWithFeedback = useCallback((id: string, value: string, toastTitle: string): void => {
+  const copyWithFeedback = useCallback((id: string, value: string): void => {
     void navigator.clipboard.writeText(value).then(() => {
       setCopiedAction(id)
       window.setTimeout(() => setCopiedAction((prev) => (prev === id ? null : prev)), 1500)
-      useApp.getState().pushToast({ kind: 'success', title: toastTitle })
-    }).catch(() => undefined)
+    }).catch(() => useApp.getState().pushToast({ kind: 'error', title: '复制失败，请重试' }))
   }, [])
 
   const handlePostComment = async (bodyOverride?: string): Promise<void> => {
@@ -739,13 +633,6 @@ export function ExternalWorkDrawer({
 
   const displayedComments = showBotComments ? (detail?.comments ?? []) : humanComments
 
-  // 仅当正文真的写了 Markdown 复选框时才渲染清单，绝不把普通文字拼成假勾选框
-  const realChecklist = useMemo(() => {
-    if (!detail) return []
-    const hasMarkdownTask = /^\s*[-*•]?\s*\[[ xX]?\]\s+/m.test(detail.descriptionText)
-    return hasMarkdownTask ? detail.brief.checklist : []
-  }, [detail])
-
   const railExtraProps = useMemo(
     () => (detail && plugin.extractRailProperties ? plugin.extractRailProperties(detail) : []),
     [detail, plugin]
@@ -779,8 +666,89 @@ export function ExternalWorkDrawer({
 
   const hasEvidence = imageAttachments.length > 0 || (detail?.externalDocs.length ?? 0) > 0 || fileAttachments.length > 0
 
+  const properties = (
+    <aside className="ew-drawer-rail my-scrollbar" aria-label="工单属性与操作">
+      <section className="ew-rail-group" aria-label="属性">
+        <div className="flex items-center justify-between">
+          <h3 className="ew-rail-heading">属性</h3>
+          {propertiesModal && <Button size="sm" variant="ghost" aria-label="关闭属性" onClick={() => setPropertiesModal(false)}><X size={14} /></Button>}
+        </div>
+        <dl className="ew-prop-list">
+          {!narrow && <>
+            <div className="ew-prop-row is-control">
+              <dt>状态</dt>
+              <dd>
+                <StatusActionDropdown
+                  item={activeItem}
+                  actions={detail?.actions ?? []}
+                  disabled={!detail || conflictingSource || Boolean(error)}
+                  onSelectAction={handleSelectAction}
+                  onOpenDelivery={() => openDeliveryTab()}
+                />
+              </dd>
+            </div>
+            <div className="ew-prop-row is-control">
+              <dt>优先级</dt>
+              <dd>
+                <span className={clsx('inline-flex items-center gap-1.5 text-my-xs', priorityTextClass(activeItem.priority))}>
+                  <PriorityIcon priority={activeItem.priority} size={12} />
+                  <span>{activeItem.priorityName}</span>
+                </span>
+              </dd>
+            </div>
+          </>}
+          <div className="ew-prop-row is-control">
+            <dt>类型</dt>
+            <dd>
+              <span className={clsx('inline-flex items-center gap-1.5 text-my-xs ew-type-inline', `is-${typeMeta.tone}`)}>
+                <DrawerTypeIcon tone={typeMeta.tone} />
+                <span>{typeMeta.label}</span>
+              </span>
+            </dd>
+          </div>
+          {extraDetailProps.map((prop) => {
+            const isVersionLike = prop.mono || /版本|version|epic/i.test(prop.label)
+            return (
+              <div key={prop.id} className="ew-prop-row is-control">
+                <dt title={prop.label}>{prop.label}</dt>
+                <dd className={clsx(isVersionLike && 'font-mono text-my-2xs text-my-primary')}>
+                  {prop.value}
+                </dd>
+              </div>
+            )
+          })}
+          <div className="ew-prop-row">
+            <dt>更新于</dt>
+            <dd className="tabular-nums text-my-secondary">{formatDateTime(activeItem.updatedAt) || '—'}</dd>
+          </div>
+        </dl>
+      </section>
+
+      {/* 3. 参与人（统一迷你头像，对齐同一 64px 标签列） */}
+      <section className="ew-rail-group" aria-label="参与人">
+        <h3 className="ew-rail-heading">参与人</h3>
+        <dl className="ew-prop-list">
+          <div className="ew-prop-row is-control">
+            <dt>负责人</dt>
+            <dd><DrawerPersonValue name={activeItem.assigneeName} /></dd>
+          </div>
+          <div className="ew-prop-row is-control">
+            <dt>报告人</dt>
+            <dd><DrawerPersonValue name={activeItem.reporterName} /></dd>
+          </div>
+          {extraPeopleProps.map((prop) => (
+            <div key={prop.id} className="ew-prop-row is-control">
+              <dt title={prop.label}>{prop.label}</dt>
+              <dd><DrawerPersonValue name={prop.value} /></dd>
+            </div>
+          ))}
+        </dl>
+      </section>
+    </aside>
+  )
+
   return (
-    <div className="ew-drawer">
+    <div className="ew-drawer" ref={drawer}>
       {/* 单层静谧顶栏：严格对齐 crux 原生 collab-task-detail-header 与右侧伴随舞台顶栏 */}
       <header className="ew-drawer-header">
         {!hideCloseButton && (
@@ -800,25 +768,12 @@ export function ExternalWorkDrawer({
             type="button"
             className="ew-header-key-btn"
             aria-label={`复制单号 ${activeItem.ref.displayKey}`}
-            onClick={() => copyWithFeedback('key', activeItem.ref.displayKey, `已复制单号 ${activeItem.ref.displayKey}`)}
+            onClick={() => copyWithFeedback('key', activeItem.ref.displayKey)}
           >
             <span className="font-mono text-my-sm">{activeItem.ref.displayKey}</span>
             <CopyMorphIcon copied={copiedAction === 'key'} size={11} />
           </button>
         </Tooltip>
-        <span className="collab-task-source-chip">{plugin.displayName}</span>
-        {linkedSpaceTask && (
-          <button
-            type="button"
-            className="collab-task-source-chip cursor-pointer hover:border-my-line-strong hover:text-my-primary"
-            title={`打开关联的空间任务 ${linkedSpaceTask.id}`}
-            onClick={() => handleOpenLinkedSpaceTask(linkedSpaceTask.id)}
-          >
-            <span>已纳入空间 · {linkedSpaceTask.id}</span>
-            <ArrowUpRight size={11} aria-hidden="true" />
-          </button>
-        )}
-
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {activeItem.ref.url && (
             <Tooltip label={copiedAction === 'url' ? '已复制链接' : '复制工单链接'} side="bottom">
@@ -826,9 +781,9 @@ export function ExternalWorkDrawer({
                 size="sm"
                 variant="ghost"
                 aria-label="复制工单链接"
-                onClick={() => copyWithFeedback('url', activeItem.ref.url, '已复制工单链接')}
+                onClick={() => copyWithFeedback('url', activeItem.ref.url)}
               >
-                {copiedAction === 'url' ? <Check size={14} className="text-my-success-text" /> : <Link2 size={14} />}
+                <CopyMorphIcon copied={copiedAction === 'url'} size={14} />
               </Button>
             </Tooltip>
           )}
@@ -845,13 +800,13 @@ export function ExternalWorkDrawer({
             </Tooltip>
           )}
           {!companion.isSplit && (
-            <Tooltip label={propertiesOpen ? '收起属性栏' : '展开属性栏'} side="bottom">
+            <Tooltip label={showRail ? '收起属性栏' : '展开属性栏'} side="bottom">
               <Button
                 size="sm"
                 variant="ghost"
-                aria-label={propertiesOpen ? '收起属性栏' : '展开属性栏'}
-                aria-pressed={propertiesOpen}
-                onClick={() => setPropertiesOpen((v) => !v)}
+                aria-label={showRail ? '收起属性栏' : '展开属性栏'}
+                aria-pressed={showRail || propertiesModal}
+                onClick={() => narrow ? setPropertiesModal(true) : setPropertiesOpen(v => !v)}
               >
                 <PanelRight size={15} />
               </Button>
@@ -860,29 +815,23 @@ export function ExternalWorkDrawer({
         </div>
       </header>
 
-      {/* 主体：左纯白文档阅读流 + 右 248px 属性与快捷操作栏（对齐原生 collab-task-detail-body） */}
       <div className={clsx('ew-drawer-body', !showRail && 'is-single')}>
         <div className="ew-doc-pane">
           <div className="ew-doc-scroll my-scrollbar">
             <article className="ew-doc-article" aria-label="外部工单详情">
               {/* 标题区：与右侧属性栏零重复；仅在右栏收起/分屏时展现紧凑内联元信息行 */}
               <header className="flex flex-col gap-2.5">
-                <h2 className="text-my-title font-semibold leading-snug text-my-primary">{activeItem.title}</h2>
+                <h2 className="break-words text-my-title font-semibold leading-snug text-my-primary">{activeItem.title}</h2>
 
+                {conflictingSource && <div role="alert" className="text-my-xs text-my-warning-text">工单归属冲突，请核对原任务</div>}
+                {detail && !error && !conflictingSource && <ExternalWorkflowAction detail={detail} scope={source.scope} companion={companion}
+                  task={linkedSpaceTask} openDelivery={openDeliveryTab} />}
                 {!showRail && (
-                  <div className="collab-inline-meta-bar">
-                    <TaskLaunchAction
-                      subject={launchSubject}
-                      snapshot={cruxSnapshot ?? undefined}
-                      companion={companion}
-                      variant="inline"
-                      onSessionLaunched={handleSessionLaunched}
-                    />
-                    <span className="collab-inline-meta-divider" aria-hidden="true" />
+                  <div className="collab-inline-meta-bar flex flex-wrap items-center gap-2">
                     <StatusActionDropdown
                       item={activeItem}
                       actions={detail?.actions ?? []}
-                      disabled={!detail}
+                      disabled={!detail || conflictingSource || Boolean(error)}
                       compact
                       onSelectAction={handleSelectAction}
                       onOpenDelivery={() => openDeliveryTab()}
@@ -905,14 +854,8 @@ export function ExternalWorkDrawer({
                 )}
               </header>
 
-              {loading && !detail && (
-                <div className="ew-centered-state py-12" role="status">
-                  <Loader2 size={18} className="animate-spin motion-reduce:animate-none text-my-icon-secondary" />
-                  <span className="text-my-xs text-my-tertiary">正在同步工单内容与流转状态…</span>
-                </div>
-              )}
-
-              {error && !detail && (
+              <LazyStage layout="flow" loading={loading && !detail} contentClassName="flex flex-col gap-5">
+              {error && (
                 <div className="rounded-my-base bg-my-danger-subtle p-4 text-my-sm text-my-danger-text" role="alert">
                   <p className="font-medium">未能读取工单详情</p>
                   <p className="mt-1 text-my-xs">{error}</p>
@@ -931,33 +874,7 @@ export function ExternalWorkDrawer({
                         <MarkdownView content={descriptionMarkdown} />
                       </div>
                     ) : (
-                      <p className="text-my-xs text-my-tertiary">远端工单正文为空。</p>
-                    )}
-
-                    {/* 仅当工单正文真实存在 Markdown 待办勾选行时展示 */}
-                    {realChecklist.length > 0 && (
-                      <div className="mt-4 space-y-1 rounded-my-base border border-my-line bg-my-layer-1 p-3">
-                        <div className="mb-1.5 flex items-center justify-between text-my-xs text-my-tertiary">
-                          <span>正文待办</span>
-                          <span className="tabular-nums">
-                            {Object.values(checkedIds).filter(Boolean).length}/{realChecklist.length}
-                          </span>
-                        </div>
-                        {realChecklist.map((step) => {
-                          const checked = Boolean(checkedIds[step.id])
-                          return (
-                            <label key={step.id} className="flex cursor-pointer items-start gap-2 rounded-my-base px-1.5 py-1 text-my-sm hover:bg-my-layer-2">
-                              <Checkbox
-                                checked={checked}
-                                onChange={() => setCheckedIds((prev) => ({ ...prev, [step.id]: !prev[step.id] }))}
-                              />
-                              <span className={clsx('leading-relaxed', checked ? 'line-through text-my-tertiary' : 'text-my-primary')}>
-                                <InlineLinkedText text={step.text} />
-                              </span>
-                            </label>
-                          )
-                        })}
-                      </div>
+                      <p className="text-my-xs text-my-tertiary">暂无描述</p>
                     )}
 
                     {/* 信息缺口轻提示（仅当既无足够正文、又无截图/外链文档且无评论时展示） */}
@@ -976,7 +893,7 @@ export function ExternalWorkDrawer({
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => copyWithFeedback(`ask-${idx}`, item.draftReply, '已复制追问话术')}
+                                onClick={() => copyWithFeedback(`ask-${idx}`, item.draftReply)}
                               >
                                 复制话术
                               </Button>
@@ -1116,7 +1033,7 @@ export function ExternalWorkDrawer({
                             className="text-my-2xs text-my-success-text hover:underline"
                             onClick={() => openDeliveryTab()}
                           >
-                            已有提交，推进状态 →
+                            提测与记录
                           </button>
                         )}
                       </div>
@@ -1214,6 +1131,7 @@ export function ExternalWorkDrawer({
                   )}
                 </>
               )}
+              </LazyStage>
             </article>
           </div>
 
@@ -1230,189 +1148,26 @@ export function ExternalWorkDrawer({
                   void handlePostComment()
                 }
               }}
-              placeholder={`添加 ${plugin.displayName} 评论（Ctrl + Enter 发送）…`}
+              placeholder={`添加 ${plugin.displayName} 评论`}
               aria-label={`添加 ${plugin.displayName} 评论`}
               className="ew-composer-input"
             />
             <Button
               size="sm"
-              variant="primary"
+              variant="ghost"
+              aria-label="发送评论"
               disabled={!detail || !commentText.trim() || sendingComment}
               onClick={() => void handlePostComment()}
             >
               {sendingComment ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" /> : <Send size={13} />}
-              <span>发送</span>
             </Button>
           </div>
         </div>
 
-        {/* 右侧 264px 统一平面属性与操作栏（零框中套框、唯一主动作、严格垂直左轴对齐） */}
-        {showRail && (
-          <aside className="ew-drawer-rail my-scrollbar" aria-label="工单属性与操作">
-            {/* 1. 唯一主入口：启动工作区（已关联空间时在下方展示低调直达链接） */}
-            <div className="ew-rail-primary-stack">
-              <TaskLaunchAction
-                subject={launchSubject}
-                snapshot={cruxSnapshot ?? undefined}
-                companion={companion}
-                variant="rail"
-                onSessionLaunched={handleSessionLaunched}
-              />
-
-              {linkedSpaceTask && (
-                <button
-                  type="button"
-                  className="ew-rail-linked-row"
-                  onClick={() => handleOpenLinkedSpaceTask(linkedSpaceTask.id)}
-                >
-                  <span className="truncate">已关联空间任务 · <span className="font-mono">{linkedSpaceTask.id}</span></span>
-                  <ArrowUpRight size={12} className="shrink-0" aria-hidden="true" />
-                </button>
-              )}
-            </div>
-
-            {/* 2. 核心属性（无白框嵌套，直接沉于侧栏表面，版本信息置顶易扫读） */}
-            <section className="ew-rail-group" aria-label="属性">
-              <h3 className="ew-rail-heading">属性</h3>
-              <dl className="ew-prop-list">
-                <div className="ew-prop-row is-control">
-                  <dt>状态</dt>
-                  <dd>
-                    <StatusActionDropdown
-                      item={activeItem}
-                      actions={detail?.actions ?? []}
-                      disabled={!detail}
-                      onSelectAction={handleSelectAction}
-                      onOpenDelivery={() => openDeliveryTab()}
-                    />
-                  </dd>
-                </div>
-                <div className="ew-prop-row is-control">
-                  <dt>优先级</dt>
-                  <dd>
-                    <span className={clsx('inline-flex items-center gap-1.5 text-my-xs', priorityTextClass(activeItem.priority))}>
-                      <PriorityIcon priority={activeItem.priority} size={12} />
-                      <span>{activeItem.priorityName}</span>
-                    </span>
-                  </dd>
-                </div>
-                <div className="ew-prop-row is-control">
-                  <dt>类型</dt>
-                  <dd>
-                    <span className={clsx('inline-flex items-center gap-1.5 text-my-xs ew-type-inline', `is-${typeMeta.tone}`)}>
-                      <DrawerTypeIcon tone={typeMeta.tone} />
-                      <span>{typeMeta.label}</span>
-                    </span>
-                  </dd>
-                </div>
-                {(showAllProps ? extraDetailProps : extraDetailProps.slice(0, 4)).map((prop) => {
-                  const isVersionLike = prop.mono || /版本|version|epic/i.test(prop.label)
-                  return (
-                    <div key={prop.id} className="ew-prop-row is-control">
-                      <dt title={prop.label}>{prop.label}</dt>
-                      <dd className={clsx(isVersionLike && 'font-mono text-my-2xs text-my-primary')}>
-                        {prop.value}
-                      </dd>
-                    </div>
-                  )
-                })}
-                <div className="ew-prop-row">
-                  <dt>更新于</dt>
-                  <dd className="tabular-nums text-my-secondary">{formatDateTime(activeItem.updatedAt) || '—'}</dd>
-                </div>
-              </dl>
-              {extraDetailProps.length > 4 && (
-                <button
-                  type="button"
-                  className="mt-2 text-my-2xs text-my-tertiary hover:text-my-primary"
-                  onClick={() => setShowAllProps((prev) => !prev)}
-                >
-                  {showAllProps ? '收起其余字段' : `展开其余 ${extraDetailProps.length - 4} 项字段`}
-                </button>
-              )}
-            </section>
-
-            {/* 3. 参与人（统一迷你头像，对齐同一 64px 标签列） */}
-            <section className="ew-rail-group" aria-label="参与人">
-              <h3 className="ew-rail-heading">参与人</h3>
-              <dl className="ew-prop-list">
-                <div className="ew-prop-row is-control">
-                  <dt>负责人</dt>
-                  <dd><DrawerPersonValue name={activeItem.assigneeName} /></dd>
-                </div>
-                <div className="ew-prop-row is-control">
-                  <dt>报告人</dt>
-                  <dd><DrawerPersonValue name={activeItem.reporterName} /></dd>
-                </div>
-                {extraPeopleProps.map((prop) => (
-                  <div key={prop.id} className="ew-prop-row is-control">
-                    <dt title={prop.label}>{prop.label}</dt>
-                    <dd><DrawerPersonValue name={prop.value} /></dd>
-                  </div>
-                ))}
-              </dl>
-            </section>
-          </aside>
-        )}
+        {showRail && properties}
       </div>
-
-      {/* 多空间未唯一命中时的轻量确认弹窗（方案 C+ 编码实现升格确认） */}
-      <Modal
-        open={spacePickOpen}
-        onClose={() => setSpacePickOpen(false)}
-        width={420}
-        placement="center"
-        ariaLabel="选择归属空间"
-      >
-        <div className="flex flex-col gap-4 px-6 py-5">
-          <div>
-            <h2 className="text-my-md font-medium text-my-primary">确认 {activeItem.ref.displayKey} 的归属空间</h2>
-            <p className="my-item-description mt-1">{spaceRouting.reason}</p>
-          </div>
-          <div className="space-y-1.5">
-            {orderedSpaces.map((sp) => {
-              const selected = pickedSpaceId === sp.id
-              const isRec = spaceRouting.recommendedSpace?.id === sp.id
-              return (
-                <button
-                  key={sp.id}
-                  type="button"
-                  aria-pressed={selected}
-                  onClick={() => setPickedSpaceId(sp.id)}
-                  className={clsx(
-                    'flex w-full items-center justify-between gap-2 rounded-my-base border px-3 py-2 text-left transition-colors',
-                    selected
-                      ? 'border-my-line-strong bg-my-navigation-selected text-my-primary'
-                      : 'border-my-line bg-my-canvas text-my-secondary hover:bg-my-layer-1'
-                  )}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span className="my-item-title truncate">{sp.name}</span>
-                    <span className="font-mono text-my-2xs text-my-tertiary">{sp.key}</span>
-                  </span>
-                  {isRec && <span className="my-chip text-my-secondary">推荐</span>}
-                </button>
-              )
-            })}
-          </div>
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <Button size="sm" variant="ghost" onClick={() => setSpacePickOpen(false)}>
-              暂不纳入空间
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={!pickedSpaceId || adoptingToSpace}
-              onClick={() => {
-                const sp = availableSpaces.find((item) => item.id === pickedSpaceId)
-                setSpacePickOpen(false)
-                if (sp) void handleAdoptToSpace(sp.id, sp.name, 'in_progress')
-              }}
-            >
-              纳入所选空间
-            </Button>
-          </div>
-        </div>
+      <Modal open={propertiesModal} onClose={() => setPropertiesModal(false)} width={360} ariaLabel="工单属性">
+        {properties}
       </Modal>
 
       <ExternalImageLightbox

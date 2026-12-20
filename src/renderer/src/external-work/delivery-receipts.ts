@@ -6,7 +6,7 @@ import {
 import { deliveryExpectation, deliveryExpectationSchema, deliveryHistorySchema } from '@shared/external-work/delivery'
 import type { CodeDeliveryRecord } from '@shared/task-code-delivery'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
-import { currentPush, deliveryRequirements, releaseStatus, unresolvedReleases } from '@shared/task-release'
+import { currentPush, deliveryRequirements, deliveryTargets, releaseStatus, requiredDeliveries, unresolvedReleases } from '@shared/task-release'
 
 const digest = z.string().regex(/^[a-f0-9]{64}$/)
 const memberKey = z.string().min(1).refine(value => value === '.' ||
@@ -19,12 +19,15 @@ const commitSchema = z.strictObject({
 export type DeliveryCommit = z.infer<typeof commitSchema>
 
 function chronological(session?: TaskExecutionSession): CodeDeliveryRecord[] {
-  return (session?.codeDelivery?.records ?? []).filter(record => record.turnId === session?.turnDelivery?.commandId)
-    .map(record => record.versionId ? record : { ...record, versionId: session?.externalRef?.selectedFixVersionId })
+  if (!session?.codeDelivery) return []
+  const targets = deliveryTargets(session)
+  return session.codeDelivery.records.filter(record => record.turnId === session.turnDelivery?.commandId)
+    .map(record => record.versionId ? record : { ...record, versionId: session.externalRef?.selectedFixVersionId })
+    .filter(record => targets.some(target => target.versionId === record.versionId))
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at))
 }
 
-function destination(row: CodeDeliveryRecord): string {
+function destination(row: Pick<CodeDeliveryRecord, 'key' | 'versionId'>): string {
   return JSON.stringify([row.key, row.versionId])
 }
 
@@ -46,25 +49,118 @@ const checkSchema = z.strictObject({
 })
 type DeliveryCheck = z.infer<typeof checkSchema>
 
-/** A recorded check belongs to one repository and revision. A newer failed or uncertain check supersedes it. */
-export function deliveryChecks(session?: TaskExecutionSession, after = 0): (DeliveryCheck & { note: string })[] {
-  const latest = new Map<string, CodeDeliveryRecord>()
-  const verified = new Map<string, CodeDeliveryRecord>()
-  for (const row of chronological(session)) {
-    if (row.action === 'verify') verified.set(destination(row), row)
-    if (row.status !== 'failed' && row.action !== 'release') latest.set(destination(row), row)
+function verificationStart(session: TaskExecutionSession, after: number): number {
+  const turn = session.turnDelivery
+  if (session.intent !== 'implement' || !['completed', 'awaiting_review'].includes(session.status) ||
+      session.activeRunId || turn && (turn.state !== 'delivered' || turn.continuityLost)) return Infinity
+  let start = Math.max(after, Date.parse(session.finishedAt ?? session.createdAt),
+    session.delivery?.adoptedAt ? Date.parse(session.delivery.adoptedAt) : 0)
+  for (const adoption of session.adoptionRecords ?? []) {
+    if (adoption.state === 'pending') return Infinity
+    if (adoption.state === 'applied') start = Math.max(start, Date.parse(adoption.at))
   }
+  return start
+}
+
+/** A push can retain a check only for the same copy, code tree and destination. */
+function sameRevision(check: CodeDeliveryRecord, row: CodeDeliveryRecord): boolean {
+  return check.head === row.head && check.tree === row.tree && check.branch === row.branch &&
+    check.location === row.location && check.integrationId === row.integrationId && check.target === row.target &&
+    check.mode === row.mode && check.remoteIdentity === row.remoteIdentity && check.targetHead === row.targetHead
+}
+
+function currentChecks(session: TaskExecutionSession, records: CodeDeliveryRecord[], after: number) {
+  const targets = deliveryTargets(session)
+  const verified = new Map<string, CodeDeliveryRecord>()
+  for (const row of records) {
+    const id = destination(row)
+    if (row.action === 'verify') {
+      verified.delete(id)
+      const branches = targets.find(target => target.versionId === row.versionId)?.branches
+      const branch = branches && Object.hasOwn(branches, row.key) ? branches[row.key] : undefined
+      const rule = session.deliveryRules?.find(rule => rule.memberKey === row.key)
+      if (row.status === 'succeeded' && row.head && row.evidence && row.verification && Date.parse(row.at) > after &&
+          (!branch || branch === row.target) && (!rule || rule.mode === row.mode)) verified.set(id, row)
+      continue
+    }
+    const check = verified.get(id)
+    if (!check || row.status === 'failed' || row.action === 'release') continue
+    if (row.status !== 'succeeded' || !['push', 'review'].includes(row.action) || !sameRevision(check, row)) verified.delete(id)
+  }
+  return verified
+}
+
+export function deliveryChecks(session?: TaskExecutionSession, after = 0): (DeliveryCheck & { note: string })[] {
+  if (!session) return []
+  const verified = currentChecks(session, chronological(session), verificationStart(session, after))
   return Array.from(verified.values()).flatMap(row => {
-    const current = latest.get(destination(row))
-    if (!current || current.status !== 'succeeded' || row.status !== 'succeeded' || !row.verification ||
-        !row.head || Date.parse(row.at) <= after || row.head !== current.head || row.branch !== current.branch ||
-        row.location !== current.location || row.target !== current.target || row.mode !== current.mode ||
-        row.remoteIdentity !== current.remoteIdentity || ['sync', 'integrate', 'commit'].includes(current.action)) return []
+    if (!row.verification || row.verification.result === 'passed' && row.verification.route === 'unknown') return []
     const { result, route, note } = row.verification
     const parsed = checkSchema.safeParse({ key: row.key, head: row.head, at: row.at, result, route,
       ...(session?.externalRef?.additionalFixTargets?.length && { target: row.target }) })
     return parsed.success ? [{ ...parsed.data, note }] : []
   })
+}
+
+function verificationEvidence(session: TaskExecutionSession, after: number) {
+  const start = verificationStart(session, after)
+  const records = chronological(session)
+  const verified = currentChecks(session, records, start)
+  const required = new Set(requiredDeliveries(session).map(destination))
+  for (const target of session.externalRef?.additionalFixTargets ?? []) {
+    for (const key of Object.keys(target.targetBranches)) required.add(destination({ key, versionId: target.versionId }))
+  }
+  // Command and manual checks predate per-turn IDs. Only consider observations
+  // made after settlement, adoption, returns and the last change of code.
+  let since = session.finishedAt ? start : Infinity
+  for (const row of records) {
+    if (row.action === 'release' || row.action === 'review') continue
+    required.add(destination(row))
+    if (row.action !== 'verify' && row.status !== 'failed') since = Math.max(since, Date.parse(row.at))
+  }
+  const checks = session.delivery?.checks.filter(check => Date.parse(check.ranAt) > since) ?? []
+  const latest = session.verifications?.at(-1)
+  const manual = latest && Date.parse(latest.observedAt) > since && Date.parse(latest.recordedAt) >= Date.parse(latest.observedAt)
+    ? latest : undefined
+  return { checks, manual, verified, required }
+}
+
+export function externalVerification(session: TaskExecutionSession, after = 0): 'pending' | 'failed' | 'passed' {
+  const { checks, manual, verified, required } = verificationEvidence(session, after)
+  if (checks.some(check => !check.passed || check.exitCode !== 0) || manual?.result === 'failed') return 'failed'
+  for (const row of verified.values()) {
+    if (row.verification?.result === 'failed') return 'failed'
+    if (row.verification?.route !== 'unknown') required.delete(destination(row))
+  }
+  if (required.size || manual?.route === 'unknown' || manual && !manual.members.length) return 'pending'
+  // Child checks run independently when the root has no project check command.
+  // A successful check in one child cannot stand in for an unchecked sibling.
+  if (checks.length && checks.every(check => check.command?.startsWith('['))) {
+    const adopted = new Map(session.adoptionRecords?.map(record => [record.key, record.state]))
+    const covered = new Set(manual?.members.map(member => member.key))
+    for (const row of verified.values()) covered.add(row.key)
+    for (const child of session.workspace.childWorktrees ?? []) {
+      const key = child.relPath
+      const changed = adopted.get(key) === 'applied' || session.delivery?.files?.some(file => file.path.startsWith(`${key}/`))
+      if (changed && !covered.has(key) && !checks.some(check => check.command.startsWith(`[${key}] `))) return 'pending'
+    }
+  }
+  return verified.size || checks.length || manual?.members.length ? 'passed' : 'pending'
+}
+
+export function manualVerificationRevision(session: TaskExecutionSession, after: number): string | undefined {
+  return verificationEvidence(session, after).manual?.revision
+}
+
+export function isHandoff(action: ExternalWorkAction | null): boolean {
+  return !!action && (action.semantic === 'deliver' || action.targetCategory === 'review' || action.targetCategory === 'done')
+}
+
+export function deliveryBlocker(action: ExternalWorkAction | null, session?: TaskExecutionSession, after = 0): string | undefined {
+  if (!session || !isHandoff(action)) return
+  if (externalVerification(session, after) !== 'passed') return '请先验证本轮交付版本。'
+  const missing = deliveryRequirements(session).find(item => !item.ready)
+  if (missing) return `${missing.label} · ${missing.message}`
 }
 
 export function describeChecks(checks: DeliveryCheck[]): string {
@@ -165,7 +261,7 @@ interface DeliveryOperation {
   formal?: DeliveryReceipt['formal']
   current: () => boolean
   sync: (detail: ExternalWorkItemDetail, receipt: DeliveryReceipt) => Promise<void>
-  submit?: { action: ExternalWorkAction; comment: string; session?: TaskExecutionSession; after?: number }
+  submit?: { action: ExternalWorkAction; comment: string; session?: TaskExecutionSession; after?: number; authorize: () => Promise<void> }
 }
 
 async function readIssue({ client, scope, detail }: DeliveryOperation): Promise<ExternalWorkItemDetail> {
@@ -189,26 +285,41 @@ async function send(key: string, operation: DeliveryOperation, submit: NonNullab
   const before = await readIssue(operation)
   const selected = before.actions.find(row => row.id === action.id)
   if (!action.targetStatusName || selected?.targetStatusName !== action.targetStatusName || selected.name !== action.name || selected.requiredFields.length ||
+      selected.semantic !== action.semantic || selected.targetCategory !== action.targetCategory ||
       selected.requiresComment !== action.requiresComment || JSON.stringify(deliveryExpectation(before.item)) !== JSON.stringify(expected)) {
     throw new Error('工单或修复版本已变化，请刷新后核对。')
   }
   if (action.requiresComment && !comment) throw new Error('请填写评论。')
   const delivery = selected.semantic === 'deliver' || selected.targetCategory === 'review'
-  if (delivery) {
-    const missing = deliveryRequirements(session).find(item => !item.ready)
-    if (missing) throw new Error(`${missing.label} · ${missing.message}`)
-  }
   const history = deliveryHistorySchema.parse(before.providerDetail.deliveryHistory)
+  const after = Math.max(submit.after ?? 0, ...history.transitions.filter(row => row.returned).map(row => row.at))
+  const blocker = deliveryBlocker(selected, session, after)
+  if (blocker) throw new Error(blocker)
+  if (isHandoff(selected) && session?.externalRef) {
+    const saved = session.externalRef
+    if (saved.connectionRevision !== scope.connectionRevision || saved.connectionId !== scope.connectionId ||
+        saved.providerId !== scope.providerId || saved.instanceId !== scope.instanceId || saved.remoteId !== remoteId ||
+        (saved.projectId ?? '') !== expected.projectId) throw new Error('开发会话来源已变化，请重新选择。')
+    for (const { versionId } of deliveryTargets(session)) {
+      if (!versionId) continue
+      const original = saved.fixVersionDetails?.find(version => version.id === versionId)
+      const live = expected.versions.filter(version => version.id === versionId)
+      if (live.length !== 1 || live[0].archived || original && original.name !== live[0].name) {
+        throw new Error('会话的修复版本已变化，请核对原工单。')
+      }
+    }
+  }
   const commandId = crypto.randomUUID()
   const receipt: DeliveryReceipt = {
     commandId, workspace, localTask, formal, sessionId: session?.id, revision: scope.connectionRevision, expected,
     actionId: action.id, target: action.targetStatusName, delivery,
     commits: deliveryCommits(session),
-    checks: deliveryChecks(session, submit.after).map(({ key, head, at, result, route, target }) => ({ key, head, at, result, route, target })),
+    checks: deliveryChecks(session, after).map(({ key, head, at, result, route, target }) => ({ key, head, at, result, route, target })),
     commentDigest: comment ? await fingerprint(comment.trim().replace(/\r\n?/g, '\n')) : undefined,
     priorTransitions: history.transitions.map(row => row.id), priorComments: history.comments.map(row => row.id),
     at: Date.now(), transitioned: false, commented: false, state: 'pending',
   }
+  await submit.authorize()
   if (!operation.current()) throw new Error('任务已变化，请重新打开。')
   save(key, receipt)
   const result = await client.executeAction({ ...scope, remoteId, displayKey, actionId: action.id,

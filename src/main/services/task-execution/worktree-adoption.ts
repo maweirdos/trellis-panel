@@ -5,7 +5,7 @@ import type { TaskAdoptionMember, TaskAdoptionPreview, TaskAdoptionRecord, TaskA
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { withTreeChanges } from './adoption-guard'
 import {
-  assertSnapshotRoot, changedFiles, checkedPatch, fingerprint, lightSnapshot, materializeSnapshot, mergedTree, snapshot, writePatch,
+  assertSnapshotRoot, changedFiles, changedFilesIgnoreEol, checkedPatch, fingerprint, lightSnapshot, materializeSnapshot, mergedTree, snapshot, writePatch,
   type AdoptionSnapshot,
 } from './adoption-snapshot'
 import { adoptionGit } from './worktree-manager'
@@ -28,6 +28,7 @@ interface Plan {
   target?: AdoptionSnapshot
   targetRevision?: string
   previous?: TaskAdoptionRecord
+  healedPending?: { readonly originalIndex: number; readonly healed: TaskAdoptionRecord }
   write?: {
     input: Buffer
     afterTree: string
@@ -94,18 +95,47 @@ function repositoryPair(
 }
 
 async function priorApplication(
-  records: TaskAdoptionRecord[], repo: Repository, target: AdoptionSnapshot,
-): Promise<TaskAdoptionRecord | undefined> {
-  for (const record of records.slice().reverse()) {
+  records: TaskAdoptionRecord[], repo: Repository, source: AdoptionSnapshot, target: AdoptionSnapshot,
+): Promise<{
+  readonly record?: TaskAdoptionRecord
+  readonly healedPending?: { readonly originalIndex: number; readonly healed: TaskAdoptionRecord }
+}> {
+  for (let i = records.length - 1; i >= 0; i -= 1) {
+    const record = records[i]
     if (record.key !== repo.key || record.target !== target.branch || record.state === 'rolled-back') continue
-    if (record.state === 'applied') return record
-    // A crash can leave the intent on disk before or after Git changed the working files.
+    if (record.state === 'applied') return { record }
+    // A crash or Windows CRLF/IDE index-cache false mismatch can leave a pending record after Git already wrote the files.
     const current = fingerprint(repo.root, record.files)
     if (current === record.beforeDigest) continue
-    const changed = await changedFiles(repo.root, record.afterTree, target.tree, repo.exclude)
-    if (!changed.some(path => record.files.includes(path))) return record
+    const [changed, eolChanged] = await Promise.all([
+      changedFiles(repo.root, record.afterTree, target.tree, repo.exclude),
+      changedFilesIgnoreEol(repo.root, record.afterTree, target.tree, repo.exclude),
+    ])
+    if (!changed.some(path => record.files.includes(path)) || !eolChanged.some(path => record.files.includes(path))) {
+      const healed: TaskAdoptionRecord = {
+        ...record,
+        afterTree: target.tree,
+        afterDigest: current,
+        state: 'applied',
+      }
+      return { record: healed, healedPending: { originalIndex: i, healed } }
+    }
+    // 若原项目相关文件已与当前任务工作树内容一致（仅忽略 EOL），说明改码已落盘，自动自愈避免永久死锁
+    const sourceDiff = await changedFilesIgnoreEol(repo.root, source.tree, target.tree, repo.exclude)
+    if (!sourceDiff.some(path => record.files.includes(path))) {
+      const healed: TaskAdoptionRecord = {
+        ...record,
+        sourceHead: source.head,
+        sourceTree: source.tree,
+        afterTree: target.tree,
+        afterDigest: current,
+        state: 'applied',
+      }
+      return { record: healed, healedPending: { originalIndex: i, healed } }
+    }
     throw new Error('上次应用中断，原项目的部分文件已变化，请核对后再试。')
   }
+  return {}
 }
 
 async function prepare(
@@ -149,14 +179,16 @@ async function prepare(
     plan.targetRevision = target.revision
     member.localFiles = target.localFiles
     member.dirty = target.localFiles.length > 0
-    const previous = await priorApplication(session.adoptionRecords ?? [], repo, target)
+    const prior = await priorApplication(session.adoptionRecords ?? [], repo, source, target)
+    const previous = prior.record
     plan.previous = previous
+    plan.healedPending = prior.healedPending
     let from = previous?.sourceTree ?? repo.base
     if (previous) {
       const [priorFiles, changes, delta] = await Promise.all([
         changedFiles(repo.source, repo.base, previous.sourceTree, repo.exclude),
-        changedFiles(repo.root, previous.afterTree, target.tree, repo.exclude),
-        changedFiles(repo.source, from, source.tree, repo.exclude),
+        changedFilesIgnoreEol(repo.root, previous.afterTree, target.tree, repo.exclude),
+        changedFilesIgnoreEol(repo.source, from, source.tree, repo.exclude),
       ])
       member.files = delta.length ? delta : cumulative
       // A user may have committed the patch, edited another line or reverted it.
@@ -174,7 +206,8 @@ async function prepare(
         }
       }
       if (from === previous.sourceTree && !delta.length) {
-        if (fingerprint(repo.source, previous.files) !== previous.sourceDigest) {
+        if (fingerprint(repo.source, previous.files) !== previous.sourceDigest &&
+            (await changedFilesIgnoreEol(repo.source, previous.sourceTree, source.tree, repo.exclude)).some(file => previous.files.includes(file))) {
           throw new Error('任务文件的实际内容或权限已变化，请核对换行和文件模式。')
         }
         member.applied = true
@@ -185,7 +218,7 @@ async function prepare(
     }
     await adoptionGit.text(['merge-base', '--is-ancestor', repo.base, source.head], { cwd: repo.source })
     const afterTree = await mergedTree(repo.root, from, source.tree, target.tree, repo.exclude)
-    if (afterTree === target.tree) {
+    if (afterTree === target.tree || (await changedFilesIgnoreEol(repo.root, target.tree, afterTree, repo.exclude)).length === 0) {
       member.applied = true
       return plan
     }
@@ -201,7 +234,11 @@ async function prepare(
   return plan
 }
 
-async function review(session: TaskExecutionSession, targets?: Record<string, string>): Promise<{
+async function review(
+  session: TaskExecutionSession,
+  targets?: Record<string, string>,
+  onHeal?: (records: TaskAdoptionRecord[]) => TaskExecutionSession | void,
+): Promise<{
   preview: TaskAdoptionPreview
   plans: Plan[]
 }> {
@@ -214,9 +251,19 @@ async function review(session: TaskExecutionSession, targets?: Record<string, st
     plans.push(...await Promise.all(repos.slice(i, i + 3).map(repo =>
       prepare(session, repo, targets && Object.hasOwn(targets, repo.key) ? targets[repo.key] : undefined))))
   }
+  let revisionSession = session
+  const healedEntries = plans.map(plan => plan.healedPending).filter((item): item is NonNullable<Plan['healedPending']> => Boolean(item))
+  if (healedEntries.length > 0 && session.adoptionRecords && onHeal) {
+    const nextRecords = [...session.adoptionRecords]
+    for (const entry of healedEntries) {
+      nextRecords[entry.originalIndex] = entry.healed
+    }
+    const updated = onHeal(nextRecords)
+    revisionSession = updated ?? { ...session, adoptionRecords: nextRecords }
+  }
   const revision = hash(JSON.stringify([
-    session.id, session.createdAt, session.updatedAt, session.threadId, session.workspace,
-    session.sourceDigest, session.externalRef, session.adoptionRecords,
+    revisionSession.id, revisionSession.createdAt, revisionSession.updatedAt, revisionSession.threadId, revisionSession.workspace,
+    revisionSession.sourceDigest, revisionSession.externalRef, revisionSession.adoptionRecords,
     plans.map(({ repo, member, source, target, targetRevision, write }) => [
       repo, member, source?.revision, target?.revision ?? targetRevision,
       write && [write.afterTree, write.beforeDigest, write.sourceDigest, hash(write.input)],
@@ -225,8 +272,12 @@ async function review(session: TaskExecutionSession, targets?: Record<string, st
   return { plans, preview: { revision, members: plans.map(plan => plan.member) } }
 }
 
-export async function previewAdoption(session: TaskExecutionSession, targets?: Record<string, string>): Promise<TaskAdoptionPreview> {
-  return (await review(session, targets)).preview
+export async function previewAdoption(
+  session: TaskExecutionSession,
+  targets?: Record<string, string>,
+  onHeal?: (records: TaskAdoptionRecord[]) => TaskExecutionSession | void,
+): Promise<TaskAdoptionPreview> {
+  return (await review(session, targets, onHeal)).preview
 }
 
 export function umbrellaFiles(source: string, root: string, children: Set<string>): string[] {
@@ -387,11 +438,35 @@ export async function adoptWorktreeChanges(
         await writePatch(repo.root, write.input)
         const afterDigest = fingerprint(repo.root, write.files)
         const after = await snapshot(repo.root, repo.exclude)
-        if (after.tree !== write.afterTree || after.index !== target.index || after.head !== target.head ||
+        let treeMatched = after.tree === write.afterTree
+        if (!treeMatched) {
+          // Windows 下 CRLF 补丁适配会令磁盘 blob 与未适配的 LF afterTree 哈希不同；
+          // 通过 --ignore-cr-at-eol 验证全文零内容差异，并核对修改路径严格落在预期范围内。
+          const [eolDiff, touched] = await Promise.all([
+            changedFilesIgnoreEol(repo.root, write.afterTree, after.tree, repo.exclude),
+            changedFiles(repo.root, target.tree, after.tree, repo.exclude),
+          ])
+          const expectedSet = new Set(write.files)
+          treeMatched = eolDiff.length === 0 && touched.every(file => expectedSet.has(file))
+        }
+        if (!treeMatched || after.index !== target.index || after.head !== target.head ||
             after.id !== target.id || after.branch !== target.branch || fingerprint(repo.root, write.files) !== afterDigest) {
+          // 仅在目录、分支、HEAD 与暂存区均未漂移时尝试安全逆向撤回当前仓库，避免残留 pending 记录导致下次死锁
+          if (after.id === target.id && after.branch === target.branch && after.head === target.head && after.index === target.index) {
+            try {
+              await writePatch(repo.root, write.input, true)
+              if (fingerprint(repo.root, write.files) === write.beforeDigest) {
+                records[index] = { ...record, state: 'rolled-back' }
+                guard()
+                save([...records])
+              }
+            } catch {
+              // 撤回失败时保留 pending 记录待人工核对
+            }
+          }
           throw new Error('写入后仓库发生变化，请核对原项目。')
         }
-        records[index] = { ...record, state: 'applied', afterDigest }
+        records[index] = { ...record, afterTree: after.tree, state: 'applied', afterDigest }
         applied.push({ plan, index })
         guard()
         save([...records])
@@ -404,7 +479,7 @@ export async function adoptWorktreeChanges(
           const after = await snapshot(repo.root, repo.exclude)
           await check()
           await assertSnapshotRoot(repo.root, target)
-          if (after.tree !== write.afterTree || fingerprint(repo.root, write.files) !== records[index].afterDigest) {
+          if (after.tree !== records[index].afterTree || fingerprint(repo.root, write.files) !== records[index].afterDigest) {
             throw new Error('写入后文件已变化。')
           }
           guard()

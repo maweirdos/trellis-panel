@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { ExternalWorkItem, ExternalWorkItemDetail } from '@shared/external-work'
-import type { ExternalStatusCheckpoint } from './jira-space-routing'
+import { detectExternalBounce, type ExternalStatusCheckpoint } from './jira-space-routing'
 
 export interface ExternalBounceAlert {
   detectedAt: number
@@ -90,9 +90,13 @@ export const useExternalWorkLiveCache = create<ExternalWorkLiveCacheStore>()((se
     const nextCheckpoints = { ...get().checkpoints, [key]: nextCheckpoint }
     saveCheckpoints(nextCheckpoints)
 
-    const resolvedBounce = payload.bounce !== undefined
-      ? payload.bounce
-      : prevEntry?.bounce ?? null
+    const transition = detectExternalBounce(get().checkpoints[key], payload.item)
+    const completed = payload.item.statusCategory === 'review' || payload.item.statusCategory === 'done'
+    let resolvedBounce = completed ? null : prevEntry?.bounce ?? null
+    if (payload.bounce !== undefined) resolvedBounce = payload.bounce
+    else if (transition.bounced) {
+      resolvedBounce = { detectedAt: payload.item.updatedAt ?? Date.now(), fromStatus: transition.fromStatus, toStatus: transition.toStatus }
+    }
 
     set((state) => ({
       checkpoints: nextCheckpoints,

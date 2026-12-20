@@ -1,0 +1,102 @@
+.workflow-editor,
+.crux-governance-editor {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+.workflow-layout,
+.workflow-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--my-space-12);
+}
+
+.workflow-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  align-items: center;
+}
+
+.workflow-fields > *,
+.workflow-fields button {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.workflow-fields .workflow-exclusion {
+  height: auto;
+  min-height: var(--my-control-height);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.workflow-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  padding: var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.workflow-toggle:is(:hover, [aria-expanded='true']) {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.workflow-toggle:active {
+  background: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
+.workflow-role {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--my-space-10);
+}
+
+.workflow-preview {
+  padding: var(--my-space-12);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.workflow-stages > li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--my-space-10);
+  position: relative;
+}
+
+.workflow-stages > li:not(:last-child) {
+  padding-bottom: var(--my-space-12);
+}
+
+.workflow-stages > li:not(:last-child)::before {
+  content: '';
+  position: absolute;
+  inset: var(--my-space-20) auto 0 var(--my-space-10);
+  border-inline-start: 1px solid var(--my-border-strong);
+}
+
+.workflow-level {
+  display: grid;
+  place-items: center;
+  width: var(--my-space-20);
+  height: var(--my-space-20);
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-round);
+  font-size: var(--my-text-2xs);
+}
+
+@container (min-width: 46rem) {
+  .workflow-layout {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: var(--my-space-20);
+  }
+}

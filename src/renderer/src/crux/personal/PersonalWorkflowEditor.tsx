@@ -1,5 +1,6 @@
 import type { JSX } from 'react'
 import { CollaborationPolicyEditor, collaborationPolicyError } from '@/crux/governance/CollaborationPolicyEditor'
+import { WorkflowAction } from '@/crux/governance/WorkflowComposer'
 import { useCrux } from '@/crux/store'
 import { Field, Select, inputClass, textareaClass } from '@/crux/ui'
 import { Button, Checkbox, SummaryDisclosure } from '@/my/ui'
@@ -14,6 +15,7 @@ export type PersonalDraft = {
   commandId: string
   title: string
   text: string
+  description?: string
   generated?: WorkflowFields
   settings: GovernanceSettings
 }
@@ -51,30 +53,31 @@ export function PersonalWorkflowEditor({ draft, change, save, back, spaceId, bus
   const issue = collaborationPolicyError(policy) || (policy && snapshot && workflowRoleIssue(policy, spaceId, snapshot))
   const types = snapshot?.taskTypes.filter(type => type.spaceId === spaceId) ?? []
   const patch = (update: Partial<PersonalDraft>): void => change({ ...draft, ...update, commandId: crypto.randomUUID() })
-  const updatePolicy = (collaboration?: CollaborationPolicy): void => {
+  const updatePolicy = (collaboration?: CollaborationPolicy, description = draft.description): void => {
     if (!workflow) return
     const next = { ...workflow }
     if (!collaboration) {
       delete next.collaboration
-      patch({ settings: next, ...workflowDraftFields(draft) })
+      patch({ settings: next, description, ...workflowDraftFields(draft) })
       return
     }
     next.collaboration = collaboration
     if (!next.nodes[0].label.trim()) {
       next.nodes = next.nodes.map((node, index) => index === 0 ? { ...node, label: '实施' } : node)
     }
-    patch({ settings: next, ...workflowDraftFields(draft, collaboration) })
+    patch({ settings: next, description, ...workflowDraftFields(draft, collaboration) })
   }
   const name = rule ? '规则' : '流程'
+  const saveIssue = issue || (!draft.title.trim() ? `请填写${name}名称` : !draft.text.trim() ? `请填写${rule ? '规则正文' : '执行说明'}`
+    : workflow && !policy && !workflow.nodes[0].label.trim() ? '请填写步骤名称' : '')
   return <fieldset disabled={busy} className="min-w-0 space-y-4 border-0">
-    {workflow && <SummaryDisclosure summary="协作分工" defaultOpen>
-      <CollaborationPolicyEditor policy={policy} spaceId={spaceId} change={updatePolicy} />
-    </SummaryDisclosure>}
+    {workflow && <CollaborationPolicyEditor policy={policy} spaceId={spaceId} change={updatePolicy}
+      prompt={{ text: draft.description ?? '', change: description => change({ ...draft, description }) }} />}
     <Field label={`${name}名称`}>
       <input className={inputClass} aria-label={`${name}名称`} value={draft.title} maxLength={300} onChange={event => patch({ title: event.target.value })} />
     </Field>
-    <Field label={rule ? '规则正文' : '执行说明'} hint="仅保存在本机。执行时随任务交给所选模型，联网取决于引擎。">
-      <textarea className={textareaClass} aria-label={rule ? '规则正文' : '执行说明'} rows={6} value={draft.text} maxLength={4000} onChange={event => patch({ text: event.target.value })} />
+    <Field label={rule ? '规则正文' : '执行说明'}>
+      <textarea className={textareaClass} aria-label={rule ? '规则正文' : '执行说明'} rows={rule ? 6 : 3} value={draft.text} maxLength={4000} onChange={event => patch({ text: event.target.value })} />
     </Field>
     {rule && <>
       <label className="flex items-center gap-2 text-my-sm text-my-secondary">
@@ -89,11 +92,11 @@ export function PersonalWorkflowEditor({ draft, change, save, back, spaceId, bus
       </Field>
       <SummaryDisclosure summary="推荐条件与冲突">
         <div className="space-y-3 pt-2">
-          <Field label="任务关键词" hint="命中任一关键词时推荐，多项用逗号分隔。">
+          <Field label="任务关键词（逗号分隔）">
             <input className={inputClass} value={rule.applicability.actions?.join('，') ?? ''} onChange={event =>
               patch({ settings: { ...rule, applicability: { ...rule.applicability, actions: event.target.value.split(/[,，]/) } } })} />
           </Field>
-          <Field label="冲突项" hint="同一冲突项的必需规则在优先级相同、正文不同时需要调整。">
+          <Field label="冲突项">
             <input className={inputClass} value={rule.conflictKey} maxLength={100} onChange={event =>
               patch({ settings: { ...rule, conflictKey: event.target.value } })} />
           </Field>
@@ -110,10 +113,9 @@ export function PersonalWorkflowEditor({ draft, change, save, back, spaceId, bus
         patch({ settings: { ...workflow, nodes: workflow.nodes.map((node, index) => index === 0 ? { ...node, label } : node) } })
       }} />
     </Field>}
-    {issue && <p role="alert" className="text-my-xs text-my-warning-text">{issue}</p>}
     <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" variant="primary" disabled={busy || Boolean(issue)} onClick={() => save(true)}>保存并启用</Button>
-      <Button size="sm" variant="outline" onClick={() => save(false)}>保存草稿</Button>
+      <WorkflowAction size="sm" variant="primary" disabled={busy} reason={saveIssue} onClick={() => save(true)}>保存并启用</WorkflowAction>
+      <WorkflowAction size="sm" variant="outline" disabled={busy} reason={saveIssue} onClick={() => save(false)}>保存草稿</WorkflowAction>
       <Button size="sm" variant="ghost" onClick={back}>返回</Button>
       {base && <span className="my-item-description">基于 v{base.draft.number}</span>}
     </div>

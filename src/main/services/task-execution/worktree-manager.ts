@@ -13,6 +13,7 @@ import {
   rmdirSync,
   rmSync,
   statSync,
+  symlinkSync,
 } from 'node:fs'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { hostPaths } from '@main/platform/host-env'
@@ -33,6 +34,13 @@ import type {
   TaskExecutionSession,
 } from '@shared/task-execution-session'
 import { launchRepositories, type LaunchMember } from '@shared/task-launch-branches'
+import {
+  findCandidateNodeModules,
+  findExistingNodeModules,
+  lockfileMatchesBetweenRepos,
+  unlinkManagedDependencyLinks,
+} from './worktree-dependency-links'
+import { WorktreePool } from './worktree-pool'
 import { collectRetiredWorktrees, deferWorktreeRemoval } from './worktree-retirement'
 
 export const SAFE_GIT_OPTIONS = [
@@ -204,6 +212,7 @@ const AUTO_LOCAL_INCLUDE_FILES = [
   '.env.development.local',
   '.env.test',
   '.env.test.local',
+  '.npmrc',
   '.mcp.json',
   'CLAUDE.local.md',
   'AGENTS.override.md',
@@ -1254,6 +1263,91 @@ export interface ProvisionedWorktree {
   baseDriftCommits: string[]
   childWorktrees: TaskExecutionChildWorktree[]
   materializedIncludes: string[]
+  hydratedDependencies: string[]
+}
+
+const worktreePool = new WorktreePool({
+  execGitText,
+  assertSafeRepoConfig,
+  assertPathContainedInDir,
+  unlinkManagedDependencyLinks,
+})
+
+export function disposeWorktreePool(): void {
+  worktreePool.dispose()
+}
+
+/**
+ * 为工作树准备前端/Node 依赖：
+ * 1. 若锁文件一致且原仓库已有 `node_modules`，通过 Windows junction / POSIX dir symlink 瞬时挂载（< 2ms，支持 Monorepo 子包）；
+ * 2. 若检测到 `pnpm-lock.yaml` 但原仓缺少依赖或锁文件变化，则尝试短超时离线硬链接安装（失败不阻断启动）。
+ * 仅对命中 `.gitignore` 的路径挂载，绝不污染工作树 Git Diff。
+ */
+async function hydrateWorktreeDependencies(
+  sourceRoot: string,
+  destRoot: string,
+  excludeRelPrefixes?: readonly string[],
+): Promise<string[]> {
+  if (!existsSync(sourceRoot) || !existsSync(destRoot)) return []
+  const sourceReal = realpathSync.native(sourceRoot)
+  const destReal = realpathSync.native(destRoot)
+  const { matched, hasPnpmLock } = lockfileMatchesBetweenRepos(sourceReal, destReal)
+  const candidates = findCandidateNodeModules(sourceReal, destReal, excludeRelPrefixes)
+
+  if (matched && candidates.length > 0) {
+    const ignored = await filterGitIgnoredPaths(destReal, candidates)
+    const hydrated: string[] = []
+    const linkType: 'junction' | 'dir' = process.platform === 'win32' ? 'junction' : 'dir'
+    for (const rel of candidates) {
+      if (!ignored.has(rel.toLowerCase())) continue
+      try {
+        const srcNm = realpathSync.native(join(sourceReal, rel))
+        const dstNm = resolveFileTargetInsideRoot(destReal, rel)
+        if (existsSync(dstNm)) continue
+        mkdirSync(dirname(dstNm), { recursive: true })
+        symlinkSync(srcNm, dstNm, linkType)
+        hydrated.push(rel)
+      } catch {
+        // 单路径挂载失败时静默跳过，避免阻断工作区启动
+      }
+    }
+    if (hydrated.length > 0) return hydrated
+  }
+
+  // 回退路径：含 pnpm-lock.yaml 且未能直接挂载时，尝试离线硬链接恢复（15 秒超时，失败软降级）
+  if (hasPnpmLock && !existsSync(join(destReal, 'node_modules'))) {
+    const ignoredRoot = await filterGitIgnoredPaths(destReal, ['node_modules'])
+    if (ignoredRoot.has('node_modules')) {
+      const ok = await new Promise<boolean>((resolvePromise) => {
+        const isWin = process.platform === 'win32'
+        const file = isWin ? (process.env.COMSPEC || 'cmd.exe') : 'pnpm'
+        const args = isWin
+          ? ['/d', '/s', '/c', 'pnpm install --offline --prefer-offline --ignore-scripts --frozen-lockfile']
+          : ['install', '--offline', '--prefer-offline', '--ignore-scripts', '--frozen-lockfile']
+        execFile(
+          file,
+          args,
+          {
+            cwd: destReal,
+            env: safeGitEnv(),
+            windowsHide: true,
+            timeout: 15_000,
+            maxBuffer: 4 * 1024 * 1024,
+          },
+          (error) => resolvePromise(!error),
+        )
+      })
+      if (ok) {
+        const installed = findExistingNodeModules(destReal, excludeRelPrefixes)
+        if (installed.length > 0) {
+          const ignoredInstalled = await filterGitIgnoredPaths(destReal, installed)
+          return installed.filter((rel) => ignoredInstalled.has(rel.toLowerCase()))
+        }
+      }
+    }
+  }
+
+  return []
 }
 
 /**
@@ -1333,6 +1427,7 @@ export async function provisionWorktree(
   const provisionedChildren: TaskExecutionChildWorktree[] = []
   const safeChildren = (inspection.childRepos ?? []).filter((child) => child.safeForWorktree)
   const childRelPaths = safeChildren.map((child) => child.relPath)
+  const warmTargets: Array<{ repoRoot: string; repoIdentity: string; targetSha: string }> = []
   let parentCreated = false
 
   try {
@@ -1344,11 +1439,26 @@ export async function provisionWorktree(
       baseDriftCommits = await listDriftCommits(inspection.repoRoot, 'HEAD', baseSha)
       worktreeBranch = await resolveUniqueWorktreeBranch(inspection.repoRoot, baseBranchCandidate)
       assertCurrent()
-      await execGitText(
-        ['-c', 'checkout.workers=4', 'worktree', 'add', '--no-track', '-b', worktreeBranch, worktreePath, baseSha],
-        { cwd: inspection.repoRoot },
-      )
+      const claimedFromPool = await worktreePool.claimExactSlot({
+        repoRoot: inspection.repoRoot,
+        repoIdentity: inspection.repoIdentity,
+        targetSha: baseSha,
+        destPath: worktreePath,
+        branchName: worktreeBranch,
+        containerRealPath,
+      })
+      if (!claimedFromPool) {
+        await execGitText(
+          ['-c', 'checkout.workers=0', 'worktree', 'add', '--no-track', '-b', worktreeBranch, worktreePath, baseSha],
+          { cwd: inspection.repoRoot },
+        )
+      }
       parentCreated = true
+      warmTargets.push({
+        repoRoot: inspection.repoRoot,
+        repoIdentity: inspection.repoIdentity,
+        targetSha: baseSha,
+      })
     } else {
       mkdirSync(worktreePath, { recursive: true })
       parentCreated = true
@@ -1358,14 +1468,18 @@ export async function provisionWorktree(
 
     const worktreeRealPath = assertPathContainedInDir(worktreePath, containerRealPath)
     const materializedSet = new Set<string>()
+    const hydratedSet = new Set<string>()
 
     if (inspection.isGit) {
-      for (const item of await materializeWorktreeIncludes(inspection.repoRoot, worktreeRealPath, childRelPaths)) {
-        materializedSet.add(item)
-      }
+      const [includes, deps] = await Promise.all([
+        materializeWorktreeIncludes(inspection.repoRoot, worktreeRealPath, childRelPaths),
+        hydrateWorktreeDependencies(inspection.repoRoot, worktreeRealPath, childRelPaths),
+      ])
+      for (const item of includes) materializedSet.add(item)
+      for (const dep of deps) hydratedSet.add(dep)
     }
 
-    // 并行创建嵌套子仓库隔离工作树（上限 4 并发），多仓项目启动提速数倍；失败时完整记录已创建项用于逆序原子回滚
+    // 并行创建嵌套子仓库隔离工作树（上限 4 并发），优先命中预热池；失败时完整记录已创建项用于逆序原子回滚
     const provisionOneChild = async (
       child: NonNullable<TaskExecutionRepoInspection['childRepos']>[number],
     ): Promise<void> => {
@@ -1391,10 +1505,21 @@ export async function provisionWorktree(
       if (!start) throw new Error(`缺少 ${child.relPath} 的起点。`)
       const childBranch = await resolveUniqueWorktreeBranch(child.repoRoot, baseBranchCandidate, child.repoName)
       assertCurrent()
-      await execGitText(
-        ['-c', 'checkout.workers=4', 'worktree', 'add', '--no-track', '-b', childBranch, childDest, start.sha],
-        { cwd: child.repoRoot },
-      )
+      const childIdentity = child.repoIdentity ?? directoryIdentity(child.repoRoot)
+      const claimedChild = await worktreePool.claimExactSlot({
+        repoRoot: child.repoRoot,
+        repoIdentity: childIdentity,
+        targetSha: start.sha,
+        destPath: childDest,
+        branchName: childBranch,
+        containerRealPath,
+      })
+      if (!claimedChild) {
+        await execGitText(
+          ['-c', 'checkout.workers=0', 'worktree', 'add', '--no-track', '-b', childBranch, childDest, start.sha],
+          { cwd: child.repoRoot },
+        )
+      }
 
       const childRealDest = assertPathContainedInDir(childDest, containerRealPath)
       provisionedChildren.push({
@@ -1407,9 +1532,21 @@ export async function provisionWorktree(
         kind: child.kind,
         dirtyAtStart: child.dirty,
       })
+      warmTargets.push({
+        repoRoot: child.repoRoot,
+        repoIdentity: childIdentity,
+        targetSha: start.sha,
+      })
 
-      for (const inc of await materializeWorktreeIncludes(child.repoRoot, childRealDest)) {
+      const [childIncludes, childDeps] = await Promise.all([
+        materializeWorktreeIncludes(child.repoRoot, childRealDest),
+        hydrateWorktreeDependencies(child.repoRoot, childRealDest),
+      ])
+      for (const inc of childIncludes) {
         materializedSet.add(`${child.relPath}/${inc}`)
+      }
+      for (const dep of childDeps) {
+        hydratedSet.add(`${child.relPath}/${dep}`)
       }
     }
 
@@ -1422,6 +1559,10 @@ export async function provisionWorktree(
     }
 
     assertCurrent()
+    // 异步错峰补充预热槽位（延迟 1.5s 起步），不抢占首轮 Agent 启动 I/O
+    for (const target of warmTargets) {
+      worktreePool.scheduleWarm({ ...target, containerRealPath })
+    }
     return {
       worktreePath: worktreeRealPath,
       worktreeBranch,
@@ -1431,11 +1572,13 @@ export async function provisionWorktree(
       baseDriftCommits,
       childWorktrees: provisionedChildren,
       materializedIncludes: Array.from(materializedSet),
+      hydratedDependencies: Array.from(hydratedSet),
     }
   } catch (error) {
-    // 任一子仓或父仓准备失败，按子→父逆序原子回滚，绝不残留孤儿工作树
+    // 任一子仓或父仓准备失败，按子→父逆序原子回滚，回滚前先解绑全部依赖目录联接
     for (const child of [...provisionedChildren].reverse()) {
       try {
+        unlinkManagedDependencyLinks(child.worktreePath)
         await removeSingleWorktreeDir(child.repoRoot, child.worktreePath, containerRealPath, true)
       } catch {
         // 忽略回滚清理异常
@@ -1443,6 +1586,7 @@ export async function provisionWorktree(
     }
     if (parentCreated && existsSync(worktreePath)) {
       try {
+        unlinkManagedDependencyLinks(worktreePath)
         if (inspection.isGit) {
           await removeSingleWorktreeDir(inspection.repoRoot, worktreePath, containerRealPath, true)
         } else {
@@ -1479,9 +1623,49 @@ async function createTempIndexDir(): Promise<string> {
   return mkdtempSync(join(temporaryRoot(), 'index-'))
 }
 
+function parsePorcelainV1Status(output: Buffer): {
+  readonly hasStaged: boolean
+  readonly dirtyWorktreePaths: string[]
+} {
+  const tokens = new TextDecoder('utf-8', { fatal: true }).decode(output).split('\0')
+  let hasStaged = false
+  const dirtyWorktreePaths: string[] = []
+  const seen = new Set<string>()
+  for (let i = 0; i < tokens.length; i += 1) {
+    const entry = tokens[i]
+    if (!entry || entry.length < 4) continue
+    const x = entry[0]
+    const y = entry[1]
+    const rawPath = entry.slice(3)
+    // 重命名/复制在 -z 输出中额外附带源路径，跳过避免误解析
+    if (x === 'R' || x === 'C') {
+      i += 1
+    }
+    if (!rawPath) continue
+    const cleanPath = rawPath.endsWith('/') ? rawPath.replace(/\/+$/, '') : rawPath
+    if (!cleanPath) continue
+    if (x === '?' && y === '?') {
+      if (!seen.has(cleanPath)) {
+        seen.add(cleanPath)
+        dirtyWorktreePaths.push(cleanPath)
+      }
+      continue
+    }
+    if (x !== ' ') {
+      hasStaged = true
+    }
+    if (y !== ' ' && !seen.has(cleanPath)) {
+      seen.add(cleanPath)
+      dirtyWorktreePaths.push(cleanPath)
+    }
+  }
+  return { hasStaged, dirtyWorktreePaths }
+}
+
 /**
  * 使用临时私有 GIT_INDEX_FILE 捕获目标仓库当前工作区完整树快照（含 HEAD、已修改与未追踪文件），
- * 绝不碰触仓库真实 `.git/index`。通过 pathspec 显式排除嵌套子工作树，避免干扰父仓快照。
+ * 绝不碰触仓库真实 `.git/index`。优先复用真实 index 的 stat cache 并只对脏路径做增量 staging，
+ * 避免全仓重新哈希数万文件；干净仓库直接返回 `HEAD^{tree}`。
  */
 export async function captureWorkspaceBaselineTree(
   repoRoot: string,
@@ -1494,28 +1678,78 @@ export async function captureWorkspaceBaselineTree(
     return { isGit: false }
   }
   let topLevel: string
+  let gitDir: string
   try {
     const resolved = realpathSync.native(repoRoot)
-    const res = await execGitText(['rev-parse', '--show-toplevel'], { cwd: resolved })
-    topLevel = realpathSync.native(res.stdout.trim())
+    const res = await execGitText(['rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir'], { cwd: resolved })
+    const lines = res.stdout.trim().split(/\r?\n/).map((line) => line.trim()).filter(Boolean)
+    if (!lines[0] || !lines[1]) return { isGit: false }
+    topLevel = realpathSync.native(lines[0])
+    gitDir = realpathSync.native(lines[1])
     if (pathKey(topLevel) !== pathKey(resolved)) return { isGit: false }
   } catch {
     return { isGit: false }
   }
 
-  let hasHead = false
+  let headTree: string | undefined
   try {
-    await execGitText(['rev-parse', '--verify', 'HEAD'], { cwd: topLevel })
-    hasHead = true
+    const res = await execGitText(['rev-parse', '--verify', 'HEAD^{tree}'], { cwd: topLevel })
+    const parsed = res.stdout.trim()
+    if (parsed) headTree = parsed
   } catch {
-    hasHead = false
+    headTree = undefined
   }
 
   const excludeSpecs = await buildGitAddExcludePathspecs(topLevel, excludeRelPaths)
+
+  // 有 HEAD 时优先走 stat-cache 快路径：干净仓库 O(1) 返回 HEAD^{tree}；脏仓库仅增量 stage 脏路径
+  if (headTree) {
+    try {
+      const statusBuf = await execGitBuffer(
+        ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=dirty', '--', '.', ...excludeSpecs],
+        { cwd: topLevel },
+      )
+      const { hasStaged, dirtyWorktreePaths } = parsePorcelainV1Status(statusBuf)
+      if (!hasStaged && dirtyWorktreePaths.length === 0) {
+        return { isGit: true, treeSha: headTree }
+      }
+      const realIndexPath = join(gitDir, 'index')
+      const indexStat = existsSync(realIndexPath) ? lstatSync(realIndexPath) : undefined
+      if (indexStat && !indexStat.isSymbolicLink() && indexStat.isFile() && indexStat.size <= 32 * 1024 * 1024) {
+        const tempDir = await createTempIndexDir()
+        const tempIndex = join(tempDir, 'index')
+        try {
+          copyFileSync(realIndexPath, tempIndex)
+          if (dirtyWorktreePaths.length > 0) {
+            const pathspecInput = Buffer.from(
+              `${dirtyWorktreePaths.map((p) => `:(literal)${p}`).join('\0')}\0`,
+              'utf8',
+            )
+            await execGitBuffer(['add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+              cwd: topLevel,
+              envExtra: { GIT_INDEX_FILE: tempIndex },
+              input: pathspecInput,
+            })
+          }
+          const treeRes = await execGitText(['write-tree'], {
+            cwd: topLevel,
+            envExtra: { GIT_INDEX_FILE: tempIndex },
+          })
+          const treeSha = treeRes.stdout.trim()
+          if (treeSha) return { isGit: true, treeSha }
+        } finally {
+          rmSync(tempDir, { recursive: true, force: true })
+        }
+      }
+    } catch {
+      // 快路径异常时回退到全量临时索引逻辑，保证结果一致
+    }
+  }
+
   const tempDir = await createTempIndexDir()
   const tempIndex = join(tempDir, 'index')
   try {
-    if (hasHead) {
+    if (headTree) {
       await execGitText(['read-tree', 'HEAD'], {
         cwd: topLevel,
         envExtra: { GIT_INDEX_FILE: tempIndex },
@@ -1932,7 +2166,7 @@ function detectDefaultVerificationCommands(worktreePath: string): string[] {
           ? 'yarn'
           : 'npm run'
 
-      const preferred = ['typecheck', 'check:ui', 'check:acpx', 'lint', 'check']
+      const preferred = ['typecheck', 'check:ui', 'ui:check', 'check:acpx', 'lint', 'check']
       const commands: string[] = []
       for (const name of preferred) {
         const body = scripts[name]
@@ -1958,6 +2192,11 @@ function detectDefaultVerificationCommands(worktreePath: string): string[] {
     }
   }
 
+  if (existsSync(join(worktreePath, 'pom.xml'))) {
+    const wrapper = process.platform === 'win32' ? 'mvnw.cmd' : 'mvnw'
+    const runner = existsSync(join(worktreePath, wrapper)) ? `.${sep}${wrapper}` : 'mvn'
+    return [`${runner} -B test`]
+  }
   if (existsSync(join(worktreePath, 'tsconfig.json'))) {
     return ['npx tsc --noEmit']
   }
@@ -2208,6 +2447,9 @@ async function removeDirectoryResilient(
     return { removed: true, deferred: false }
   }
 
+  // 递归删除前强制解绑所有依赖目录联接，确保源仓库 node_modules 绝对安全
+  unlinkManagedDependencyLinks(safePath)
+
   try {
     rmSync(safePath, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 })
     return { removed: true, deferred: false }
@@ -2224,6 +2466,7 @@ async function removeDirectoryResilient(
 export async function pruneOrphanWorktreeDirs(activeSessionIds: ReadonlySet<string>): Promise<void> {
   const containerRealPath = await getWorktreesContainerPath()
   collectRetiredWorktrees(containerRealPath, activeSessionIds)
+  worktreePool.pruneStalePoolDirs(containerRealPath)
 }
 
 /** Recovery may revisit an already removed child. Its path must still belong to this session. */
@@ -2252,6 +2495,7 @@ export async function removeManagedMember(
   const safe = assertPathContainedInDir(checkedDirectory(path), container)
   await confirm()
   if (pathKey(checkedDirectory(path)) !== pathKey(safe)) throw new Error('工作树目录已变化。')
+  unlinkManagedDependencyLinks(safe)
   if (git) {
     await execGitText(['worktree', 'remove', safe], { cwd: repoRoot })
     clearRepoInspectionCache()
@@ -2280,8 +2524,9 @@ async function removeSingleWorktreeDir(
     return
   }
 
-  // 调用前 removeWorktree 已完成严格的脏工作树门禁；这里必须带 --force，
-  // 否则自动物化的忽略文件（.mcp.json / .env）或复合子仓目录会让普通 git worktree remove 必然报错。
+  // 调用前 removeWorktree 已完成严格的脏工作树门禁；移除前先解绑依赖目录联接避免误删源仓 node_modules，
+  // 并带 --force 清理自动物化的忽略文件（.mcp.json / .env）或复合子仓目录。
+  unlinkManagedDependencyLinks(safePath)
   try {
     await execGitText(['worktree', 'remove', '--force', safePath], { cwd: repoRoot })
   } catch (error) {

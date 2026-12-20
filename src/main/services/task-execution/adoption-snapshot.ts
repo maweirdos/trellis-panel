@@ -1,5 +1,5 @@
 import { existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { lstat, open, realpath } from 'node:fs/promises'
+import { lstat, open, readlink, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { ensureNoActiveWorktreeFilters } from '@main/services/git-filter-safety'
 import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from '@main/services/private-conversations/files'
@@ -7,7 +7,7 @@ import { adoptionGit as git } from './worktree-manager'
 
 const environment = { GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' }
 const diffOptions = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames']
-const operationMarkers = ['index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']
+const blockingOperationMarkers = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']
 const OID_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const COMMIT_TREE_CACHE_MAX = 512
 const commitTreeCache = new Map<string, string>()
@@ -38,7 +38,10 @@ export interface LightAdoptionSnapshot {
   readonly branch: string | null
   readonly head: string
   readonly headTree: string
+  /** Semantic staged index digest (headTree / stagedTree / stage-entries hash), immune to IDE stat-cache refreshes. */
   readonly index: string
+  /** Raw `.git/index` SHA-256 used only as an O(1) fast-path guard before falling back to semantic check. */
+  readonly rawIndexHash: string
   readonly indexBytesRaw: Buffer
   readonly rootRevision: string
   readonly dirtyPaths: readonly string[]
@@ -192,8 +195,16 @@ async function gitRoot(root: string) {
   return { worktreeGitDir, commonDir, id, commonId, branch, head, headTree, revision: hash(JSON.stringify([id, commonId, branch, head])) }
 }
 
-function indexBytes(directory: string): Buffer {
-  if (operationMarkers.some(name => existsSync(join(directory, name)))) {
+async function indexBytes(directory: string): Promise<Buffer> {
+  if (blockingOperationMarkers.some(name => existsSync(join(directory, name)))) {
+    throw new Error('仓库有进行中的 Git 操作，请结束后重新预览。')
+  }
+  const lockPath = join(directory, 'index.lock')
+  // IDE（如 IntelliJ）在文件变动后可能短暂持有几十毫秒 index.lock 执行 git status，做有界退避避免误报。
+  for (let attempt = 0; attempt < 4 && existsSync(lockPath); attempt += 1) {
+    await new Promise<void>(resolveTimer => setTimeout(resolveTimer, 75))
+  }
+  if (existsSync(lockPath)) {
     throw new Error('仓库有进行中的 Git 操作，请结束后重新预览。')
   }
   return readRegular(directory, 'index', 32 * 1024 * 1024).bytes
@@ -206,12 +217,116 @@ export async function changedFiles(root: string, from: string, to: string, exclu
   return new TextDecoder('utf-8', { fatal: true }).decode(result).split('\0').filter(Boolean)
 }
 
+/**
+ * 忽略 Windows 行尾 `\r` 差异比较两棵树的文件变化，用于校验 CRLF/LF 适配后的写入一致性。
+ * 注意：Git 的 `diff --name-only` 在树对比时会跳过 `--ignore-cr-at-eol`，
+ * 因此必须结合 `--raw -z`（捕捉新增/删除/权限/类型变更）与 `--ignore-cr-at-eol --numstat -z`（捕捉真实非行尾正文与二进制改动）。
+ */
+export async function changedFilesIgnoreEol(root: string, from: string, to: string, exclude: string[]): Promise<string[]> {
+  if (from === to) return []
+  const pathspecs = ['--', '.', ...git.buildExcludePathspecs(exclude)]
+  const rawBuf = await git.buffer([...diffOptions, '--raw', '-z', from, to, ...pathspecs], { cwd: root, envExtra: environment })
+  const rawTokens = new TextDecoder('utf-8', { fatal: true }).decode(rawBuf).split('\0')
+  const definitelyChanged = new Set<string>()
+  const modifiedSameMode = new Set<string>()
+  for (let i = 0; i + 1 < rawTokens.length; i += 2) {
+    const meta = rawTokens[i]
+    const file = rawTokens[i + 1]
+    if (!meta || !file) continue
+    const parts = meta.startsWith(':') ? meta.slice(1).split(' ') : []
+    const [oldMode, newMode, , , status] = parts
+    const isRegularSameMode = status === 'M' && oldMode === newMode && (oldMode === '100644' || oldMode === '100755')
+    if (isRegularSameMode) modifiedSameMode.add(file)
+    else definitelyChanged.add(file)
+  }
+  if (modifiedSameMode.size === 0) return Array.from(definitelyChanged)
+  const numstatBuf = await git.buffer(
+    [...diffOptions, '--ignore-cr-at-eol', '--numstat', '-z', from, to, ...pathspecs],
+    { cwd: root, envExtra: environment },
+  )
+  const numstatTokens = new TextDecoder('utf-8', { fatal: true }).decode(numstatBuf).split('\0')
+  for (const entry of numstatTokens) {
+    if (!entry) continue
+    const firstTab = entry.indexOf('\t')
+    const secondTab = firstTab >= 0 ? entry.indexOf('\t', firstTab + 1) : -1
+    if (firstTab < 0 || secondTab < 0) continue
+    const added = entry.slice(0, firstTab)
+    const deleted = entry.slice(firstTab + 1, secondTab)
+    const file = entry.slice(secondTab + 1)
+    if (!modifiedSameMode.has(file)) continue
+    if (added === '-' || deleted === '-' || added !== '0' || deleted !== '0') {
+      definitelyChanged.add(file)
+    }
+  }
+  return Array.from(definitelyChanged)
+}
+
+/**
+ * 计算暂存区语义摘要（仅反映真实已暂存的文件与冲突阶段，忽略 IDE/git status 刷新的 mtime stat cache）。
+ * 返回值始终归一化为 64 位 SHA-256 十六进制字符串，严格满足 `taskAdoptionRecordSchema.targetIndex` 的 `digest` 契约。
+ * 当暂存区无改动且无冲突时直接复用 `headTree` 哈希（零子进程开销）。
+ */
+async function semanticIndexDigest(
+  cwd: string,
+  indexBytesRaw: Buffer,
+  headTree: string,
+  hasStagedOrExcluded: boolean,
+  conflicts: boolean,
+): Promise<string> {
+  if (!hasStagedOrExcluded && !conflicts) return hash(JSON.stringify(['tree', headTree]))
+  return withIndex(cwd, async options => {
+    writeFileSync(options.envExtra.GIT_INDEX_FILE, indexBytesRaw, { flag: 'wx' })
+    if (conflicts) {
+      const staged = await git.buffer(['ls-files', '--stage', '-z'], options)
+      return hash(staged)
+    }
+    const stagedTree = (await git.text(['write-tree'], options)).stdout.trim()
+    return hash(JSON.stringify(['tree', stagedTree]))
+  })
+}
+
+async function liveSemanticIndexDigest(cwd: string, worktreeGitDir: string): Promise<string> {
+  const bytes = await indexBytes(worktreeGitDir)
+  return withIndex(cwd, async options => {
+    writeFileSync(options.envExtra.GIT_INDEX_FILE, bytes, { flag: 'wx' })
+    try {
+      const stagedTree = (await git.text(['write-tree'], options)).stdout.trim()
+      return hash(JSON.stringify(['tree', stagedTree]))
+    } catch {
+      // 存在未合并冲突阶段时 write-tree 会失败，回退为精确的 ls-files --stage 摘要
+      const staged = await git.buffer(['ls-files', '--stage', '-z'], options)
+      return hash(staged)
+    }
+  })
+}
+
+async function assertIndexDigestUnchanged(
+  cwd: string,
+  worktreeGitDir: string,
+  expectedDigest: string,
+  expectedRawHash: string | undefined,
+  message: string,
+): Promise<void> {
+  const currentBytes = await indexBytes(worktreeGitDir)
+  // 快路径：若 .git/index 原始字节未变，语义必然未变（零子进程）
+  if (expectedRawHash && hash(currentBytes) === expectedRawHash) return
+  // 慢路径：若 IDE（如 IntelliJ）执行 git status 仅刷新了 stat cache，核对语义暂存树是否一致
+  const liveDigest = await liveSemanticIndexDigest(cwd, worktreeGitDir)
+  if (liveDigest !== expectedDigest) {
+    throw new Error(message)
+  }
+}
+
 async function withIndex<T>(root: string, run: (options: { cwd: string; envExtra: Record<string, string> }) => Promise<T>): Promise<T> {
   const folder = await git.createTempIndexDir()
   try {
     return await run({ cwd: root, envExtra: { ...environment, GIT_INDEX_FILE: join(folder, 'index') } })
   } finally {
-    rmSync(folder, { recursive: true, force: true })
+    try {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    } catch {
+      // Windows 杀软短暂占用临时索引目录时忽略清理失败，避免阻断已完成操作或掩盖真实异常。
+    }
   }
 }
 
@@ -229,11 +344,16 @@ export async function selectedTree(root: string, state: AdoptionSnapshot, paths:
   })
 }
 
-async function readRegularAsync(
+/**
+ * 计算工作区单个脏路径的修订指纹（仅用于 snapshot.revision 变更探测）。
+ * 对仓库内与本次任务无关的软链/目录联接（如 `.agents/skills/*`），记录其链接目标摘要而不炸毁整仓快照；
+ * 实际参与合回/写入的目标文件仍由同步 `fingerprint()` 与 `patch()` 严格禁止软链。
+ */
+async function readSnapshotEntryAsync(
   realRoot: string,
   relPath: string,
   maxBytes: number,
-): Promise<{ readonly bytes: Buffer; readonly mode: number }> {
+): Promise<{ readonly digest: string; readonly mode: number; readonly size: number }> {
   let current = realRoot
   const parts = relPath.split('/')
   for (let i = 0; i < parts.length; i += 1) {
@@ -241,9 +361,22 @@ async function readRegularAsync(
     if (!part || part === '.' || part === '..') throw new Error('修改范围包含异常路径，请手动核对。')
     current = join(current, part)
     const stat = await lstat(current)
-    if (stat.isSymbolicLink()) throw new Error('文件目录含链接或已被重定向')
+    if (stat.isSymbolicLink()) {
+      const linkTarget = await readlink(current)
+      return {
+        digest: hash(JSON.stringify(['symlink', parts.slice(0, i + 1).join('/'), linkTarget])),
+        mode: stat.mode,
+        size: 0,
+      }
+    }
     if (i < parts.length - 1) {
-      if (!stat.isDirectory()) throw new Error('文件目录含链接或已被重定向')
+      if (!stat.isDirectory()) {
+        return {
+          digest: hash(JSON.stringify(['special', parts.slice(0, i + 1).join('/'), stat.mode])),
+          mode: stat.mode,
+          size: 0,
+        }
+      }
       try {
         await lstat(join(current, '.git'))
         throw new Error(`文件位于独立仓库内，请单独选择该仓库。${relPath}`)
@@ -251,11 +384,23 @@ async function readRegularAsync(
         if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
     } else {
-      if (!stat.isFile()) throw new Error('文件目录含链接或已被重定向')
+      if (!stat.isFile()) {
+        return {
+          digest: hash(JSON.stringify(['special', relPath, stat.mode])),
+          mode: stat.mode,
+          size: 0,
+        }
+      }
       const handle = await open(current, 'r')
       try {
         const opened = await handle.stat()
-        if (!opened.isFile()) throw new Error('文件目录含链接或已被重定向')
+        if (!opened.isFile()) {
+          return {
+            digest: hash(JSON.stringify(['special', relPath, opened.mode])),
+            mode: opened.mode,
+            size: 0,
+          }
+        }
         if (opened.size > maxBytes) throw new Error('改动文件超过安全读取上限，请手动核对。')
         const buffer = Buffer.allocUnsafe(opened.size)
         let offset = 0
@@ -264,7 +409,8 @@ async function readRegularAsync(
           if (bytesRead <= 0) break
           offset += bytesRead
         }
-        return { bytes: offset === opened.size ? buffer : buffer.subarray(0, offset), mode: opened.mode }
+        const bytes = offset === opened.size ? buffer : buffer.subarray(0, offset)
+        return { digest: hash(bytes), mode: opened.mode, size: bytes.length }
       } finally {
         await handle.close()
       }
@@ -296,10 +442,10 @@ async function fingerprintAsync(root: string, files: string[]): Promise<string> 
       const budget = Math.min(remaining, 16 * 1024 * 1024)
       if (budget < 0) throw new Error('改动文件超过安全读取上限，请手动核对。')
       try {
-        const { bytes, mode } = await readRegularAsync(realRoot, file, budget)
-        remaining -= bytes.length
+        const { digest, mode, size } = await readSnapshotEntryAsync(realRoot, file, budget)
+        remaining -= size
         if (remaining < 0) throw new Error('改动文件超过安全读取上限，请手动核对。')
-        items[idx] = [file, hash(bytes), mode]
+        items[idx] = [file, digest, mode]
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') items[idx] = [file, null]
         else throw error
@@ -438,7 +584,7 @@ export async function lightSnapshot(root: string, exclude: string[]): Promise<Li
     commonDir = actual.commonDir
   }
 
-  const bytes = indexBytes(worktreeGitDir)
+  const bytes = await indexBytes(worktreeGitDir)
   await ensureNoActiveWorktreeFilters(cwd, {
     gitDirectory: worktreeGitDir,
     commonDirectory: commonDir,
@@ -471,7 +617,14 @@ export async function lightSnapshot(root: string, exclude: string[]): Promise<Li
     }
   }
 
-  const index = hash(bytes)
+  const rawIndexHash = hash(bytes)
+  const index = await semanticIndexDigest(
+    cwd,
+    bytes,
+    actual.headTree,
+    summary.staged.length > 0 || exclude.length > 0,
+    summary.conflicts,
+  )
   const branch = actual.branch?.startsWith('refs/heads/') ? actual.branch.slice(11) : null
   const statusLocalFiles = Array.from(new Set([
     ...summary.staged.flatMap(entry => entry.origPath ? [entry.path, entry.origPath] : [entry.path]),
@@ -479,7 +632,7 @@ export async function lightSnapshot(root: string, exclude: string[]): Promise<Li
   ]))
 
   if (exclude.length === 0 && summary.staged.length === 0 && summary.dirtyPaths.length === 0) {
-    if (hash(indexBytes(actual.worktreeGitDir)) !== index) throw new Error('暂存区已变化，请重新预览。')
+    await assertIndexDigestUnchanged(cwd, actual.worktreeGitDir, index, rawIndexHash, '暂存区已变化，请重新预览。')
     const revision = hash(JSON.stringify([actual.revision, index, actual.headTree, hash('[]')]))
     const materialized: AdoptionSnapshot = {
       id: actual.id,
@@ -506,6 +659,7 @@ export async function lightSnapshot(root: string, exclude: string[]): Promise<Li
       head: actual.head,
       headTree: actual.headTree,
       index,
+      rawIndexHash,
       indexBytesRaw: bytes,
       rootRevision: actual.revision,
       dirtyPaths: summary.dirtyPaths,
@@ -518,7 +672,7 @@ export async function lightSnapshot(root: string, exclude: string[]): Promise<Li
     }
   }
 
-  if (hash(indexBytes(actual.worktreeGitDir)) !== index) throw new Error('暂存区已变化，请重新预览。')
+  await assertIndexDigestUnchanged(cwd, actual.worktreeGitDir, index, rawIndexHash, '暂存区已变化，请重新预览。')
   const lightRevision = hash(JSON.stringify(['light', actual.revision, index, summary.staged, summary.dirtyPaths, summary.conflicts]))
   return {
     cwd,
@@ -530,6 +684,7 @@ export async function lightSnapshot(root: string, exclude: string[]): Promise<Li
     head: actual.head,
     headTree: actual.headTree,
     index,
+    rawIndexHash,
     indexBytesRaw: bytes,
     rootRevision: actual.revision,
     dirtyPaths: summary.dirtyPaths,
@@ -574,7 +729,7 @@ export async function materializeSnapshot(light: LightAdoptionSnapshot): Promise
   const stagedNames = new Set(staged)
   const localFiles = Array.from(new Set([...staged, ...unstaged]))
   const revision = hash(JSON.stringify([light.rootRevision, light.index, tree, await fingerprintAsync(cwd, localFiles)]))
-  if (hash(indexBytes(light.worktreeGitDir)) !== light.index) throw new Error('暂存区已变化，请重新预览。')
+  await assertIndexDigestUnchanged(cwd, light.worktreeGitDir, light.index, light.rawIndexHash, '暂存区已变化，请重新预览。')
   return {
     id: light.id,
     commonId: light.commonId,
@@ -599,9 +754,16 @@ export async function snapshot(root: string, exclude: string[]): Promise<Adoptio
 export async function assertSnapshotRoot(root: string, expected: AdoptionSnapshot): Promise<void> {
   const current = await gitRoot(root)
   if (current.id !== expected.id || current.commonId !== expected.commonId || current.head !== expected.head ||
-      current.branch !== `refs/heads/${expected.branch}` || hash(indexBytes(current.worktreeGitDir)) !== expected.index) {
+      current.branch !== `refs/heads/${expected.branch}`) {
     throw new Error('工作副本、分支、提交或暂存区已变化，请重新预览。')
   }
+  await assertIndexDigestUnchanged(
+    checkedDirectory(root),
+    current.worktreeGitDir,
+    expected.index,
+    undefined,
+    '工作副本、分支、提交或暂存区已变化，请重新预览。',
+  )
 }
 
 async function patch(root: string, from: string, to: string, exclude: string[]): Promise<Buffer> {

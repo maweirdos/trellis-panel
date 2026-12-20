@@ -20,6 +20,7 @@ import { VoiceSettings } from './settings/VoiceSettings'
 import { UsageSettings } from './settings/usage/UsageSettings'
 
 const MobileRemoteSettings = lazy(() => import('./settings/MobileRemoteSettings').then((module) => ({ default: module.MobileRemoteSettings })))
+const ResourceMonitorSettings = lazy(() => import('./settings/ResourceMonitorSettings').then((module) => ({ default: module.ResourceMonitorSettings })))
 
 export function SettingsPage(): JSX.Element {
   const settingsView = useMy((state) => state.settingsView)
@@ -70,6 +71,7 @@ export function SettingsPage(): JSX.Element {
   if (settingsView === 'voice') return <VoiceSettings />
   if (settingsView === 'usage') return <UsageSettings />
   if (settingsView === 'providers') return <ProviderEcosystemPanel />
+  if (settingsView === 'resources') return <ResourceMonitorSettings />
   if (settingsView === 'mobile') return <MobileRemoteSettings />
   if (settingsView === 'storage') return <StorageSettings />
   const waitingForSettings = hasIpc && !settings && loadingSettings

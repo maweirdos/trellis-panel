@@ -233,7 +233,7 @@ function captureScope(
       root,
       isProject,
       isRecentProject,
-      canObserve: !taskGrant && (isWork || isProject),
+      canObserve: !taskGrant && (isWork || isProject || isRecentProject),
       matchesRoot: value => {
         const parsed = rootSchema.safeParse(value)
         return parsed.success && [selected, root].some(candidate => pathKey(candidate) === pathKey(parsed.data))

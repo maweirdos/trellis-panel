@@ -1,4 +1,4 @@
-import { createContext, useCallback, useRef, useState } from 'react'
+import { createContext, useCallback, useEffect, useRef, useState } from 'react'
 import { effectiveTaskDescription, type CruxTask } from '@shared/crux'
 import type { TaskInputRead } from '@shared/team-task-inputs'
 import type { TeamTaskMaterialView } from '@shared/team-task-materials'
@@ -9,7 +9,7 @@ export type AdoptionRequest = { document: TeamTaskMaterialView; inputs: TaskInpu
 /** The post and the workflow use one editor, with the original task's draft lease. */
 export function useTaskDocuments(inputs: TaskInputRead | null, owns: () => boolean, task: CruxTask) {
   const [open, setOpen] = useState(false)
-  const [inputsOpen, setInputsOpen] = useState(false)
+  const [inputsOpen, setInputsOpen] = useState<boolean>()
   const [entry, setEntry] = useState<TaskMaterialEntryRequest>()
   const [review, setReview] = useState<TaskMaterialReviewState>({ state: 'loading', document: null, refreshing: true, incomplete: false })
   const [request, setRequest] = useState<AdoptionRequest | null>(null)
@@ -21,6 +21,11 @@ export function useTaskDocuments(inputs: TaskInputRead | null, owns: () => boole
   const verified = inputs && preview && inputs.taskId === task.id && inputs.taskCreatedAt === task.createdAt &&
     inputs.spaceId === task.spaceId && preview.fence.taskUpdatedAt === task.updatedAt &&
     preview.fence.sourceDigest === preview.brief.sourceDigest && preview.brief.description === effectiveTaskDescription(task)
+  useEffect(() => {
+    if (!verified || !preview.canAdopt || inputs.current || task.completedAt ||
+      ['testing', 'acceptance', 'needs_info', 'done'].includes(preview.fence.stage ?? '')) return
+    setInputsOpen(open => open ?? true)
+  }, [verified, inputs, preview, task.completedAt])
   const confirmed = verified ? task.clarifications?.filter(note => !note.withdrawn && note.body.trim() &&
     preview.brief.clarifications?.some(item => item.commentId === note.commentId &&
       item.confirmedAt === note.confirmedAt && item.confirmedBy === note.confirmedBy)) ?? [] : []
@@ -36,7 +41,7 @@ export function useTaskDocuments(inputs: TaskInputRead | null, owns: () => boole
     setInputsOpen(true)
     inputsButton.current?.focus()
   }, [])
-  return { inputs, confirmed, open, setOpen, inputsOpen, setInputsOpen, entry, setEntry, editorButton, inputsButton, review, setReview,
+  return { inputs, confirmed, open, setOpen, inputsOpen: inputsOpen ?? false, setInputsOpen, entry, setEntry, editorButton, inputsButton, review, setReview,
     request, setRequest, showEditor, showInputs }
 }
 

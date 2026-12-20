@@ -6,7 +6,7 @@ import { resolveClaudeSdkExecutablePath } from '@main/services/conversation/prov
 import { hasCodexInstallation } from '@main/services/conversation/providers/codex/config'
 import { configuredCodexCatalog } from '@main/services/conversation/providers/codex/configured-catalog'
 import type { CodexWorktreeWriter } from '@main/services/conversation/providers/codex/process-owner'
-import { driverActionEvidence } from '@main/services/conversation/providers/core/catalog'
+import { applyRegistrationHostCapabilities, driverActionEvidence } from '@main/services/conversation/providers/core/catalog'
 import { DriverDescriptorCache, bundledFallbackDescriptor } from '@main/services/conversation/providers/core/descriptor-cache'
 import type {
   ConversationDriverDescriptor,
@@ -469,14 +469,14 @@ export class ProviderSessionManager {
 
     if (!refresh && (!ownerScope || !hasLiveReady)) {
       const cached = this.descriptorCache.load(cacheLookup)
-      if (cached) return cached
+      if (cached) return applyRegistrationHostCapabilities(cached, registration.capabilities, { ordinaryTask, ownerScope })
       // The trusted planning catalog has its own isolated launch authority.
       // Browsing a conversation or Runtime page must never open a provider.
       if (!ownerScope && (!hasLiveReady || registration.driverKind === 'acp')) {
         if (!ordinaryTask && this.isDriverCliInstalled(registration.driverKind)) {
           if (registration.driverKind === 'codex') {
             const configured = configuredCodexCatalog(fingerprint)
-            if (configured) return configured
+            if (configured) return applyRegistrationHostCapabilities(configured, registration.capabilities, { ordinaryTask, ownerScope })
           }
           const fallback = bundledFallbackDescriptor(registration.driverKind, registration.configurationKey?.(undefined, undefined, cwd) ?? fingerprint)
           if (fallback) return fallback

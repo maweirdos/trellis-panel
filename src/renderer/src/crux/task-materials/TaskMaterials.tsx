@@ -6,7 +6,7 @@ import { useTaskDraft, useTaskDraftField } from '@/crux/pages/task-detail/task-d
 import { taskSourceKey, useTaskSource, useTaskSurfaceGeneration } from '@/crux/pages/task-detail/use-task-source'
 import { useCrux } from '@/crux/store'
 import { Field, inputClass, textareaClass, Select } from '@/crux/ui'
-import { Button, Checkbox, DisclosureGrid, Switch } from '@/my/ui'
+import { Button, Checkbox, DisclosureGrid, LazyStage, Switch } from '@/my/ui'
 import { useInteractionActive } from '@/utils/interaction-scope'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import type { CruxMaterialPending } from '@shared/crux-task-materials'
@@ -16,13 +16,13 @@ import { TASK_MATERIAL_LABELS, initialTaskMaterial, taskMaterialDigest } from '@
 import { TaskMaterialDocument, type MaterialSaveState } from './TaskMaterialDocument'
 import { TaskMaterialHistory } from './TaskMaterialHistory'
 import { TaskDocumentScope } from './task-document-scope'
-import { documentSource, initialPlan, planBasis, suggestedAddition } from './task-document-suggestions'
+import { documentSource, initialPlan, initialRequirement, planBasis, suggestedAddition } from './task-document-suggestions'
 
 function DraftConflictDisclosure({ text }: { text: string }): JSX.Element {
   const [open, setOpen] = useState(false)
   return <div>
     <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={open || undefined} />
       <span>我的未提交正文</span>
     </button>
     <DisclosureGrid open={open}><pre className="my-scrollbar mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words">{text}</pre></DisclosureGrid>
@@ -159,9 +159,7 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
       const template = initialTaskMaterial(kind, source?.brief.title ?? task.title)
       const selectedPlan = kind === 'implement' && planBasis(basis)
       if (kind === 'prd' && source) {
-        const { title, description, acceptanceCriteria } = source.brief
-        const text = [`# ${title}`, description, '## 验收标准', acceptanceCriteria.map(item => `- ${item}`).join('\n')].filter(Boolean).join('\n\n')
-        setCreation({ kind, title: template.title, text, approverId: '',
+        setCreation({ kind, title: template.title, text: initialRequirement(source.brief), approverId: '',
           requirementOrigin: { taskUpdatedAt: source.fence.taskUpdatedAt, sourceDigest: source.fence.sourceDigest } })
       } else if (selectedPlan) {
         setCreation({ kind, title: template.title, text: initialPlan(template.title, selectedPlan), approverId: '', source: documentSource(basis, task) })
@@ -252,21 +250,21 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
     if (!announcedCommits.current.has(receipt.commandId)) { announcedCommits.current.add(receipt.commandId); onCommitted?.(receipt) }
     if (receipt.outcome === 'conflict-preserved') {
       setSaveState('conflict'); setAutoSave(false)
-      setNotice('并发修改已另存为候选，当前共享草稿没有被覆盖。请先比较，再明确合并。')
+      setNotice('共享草稿已变化，请比较并发副本。')
       const next = await open(receipt.documentId, receipt.versionId ?? undefined, true)
       if (next) setIntent((current) => current?.commandId === receipt.commandId ? null : current)
     } else {
       if (receipt.action === 'setAccess') {
         setAccess(null)
         setIntent((current) => current?.commandId === receipt.commandId ? null : current)
-        setNotice('文档协作者已更新。')
+        setNotice('')
         await open(receipt.documentId, latest.current.view?.selected.versionId, true)
         await load()
         return
       }
       // A body read can be slower than the acknowledgement. Keep the live editor
       // until that read completes, then acknowledge only the submitted input.
-      setNotice('已收到原操作回执，正在核对正文…')
+      setNotice('核对正文中…')
       const next = await open(receipt.documentId, receipt.versionId ?? undefined, true)
       if (!next) {
         if (currentOwner.current.owns()) {
@@ -277,7 +275,7 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
         return
       }
       setIntent((current) => current?.commandId === receipt.commandId ? null : current)
-      setNotice(receipt.action === 'approve' ? '此固定版本已批准，任务阶段保持原状态。' : receipt.action === 'submit' ? '此固定版本已提交评审。' : receipt.action === 'reject' ? '已记录退回意见。' : '共享草稿已保存。')
+      setNotice('')
       if (original?.action === 'create' && latest.current.creation?.kind === original.kind && latest.current.creation.title === original.title
         && latest.current.creation.text === original.text && original.approverIds.includes(latest.current.creation.approverId)) setCreation(null)
       const editingContinued = editGeneration.current !== submittedGeneration
@@ -410,7 +408,7 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
           setSaveState('dirty')
         } else { setNotice('当前账号无法创建实施计划。'); return }
         editGeneration.current++
-        setNotice('所选方案已填入本机草稿，核对后请手动保存并提交评审。')
+        setNotice('')
         return
       }
       if (existing) {
@@ -433,13 +431,13 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
     }
   }
 
-  if (!isShared) return <section className="rounded-my-base border border-my-line p-3 text-my-xs text-my-tertiary" aria-label="任务共享材料">连接团队服务后，可共享需求、设计和实施文档；现有本机材料仍保留。</section>
-  return <section className="task-materials min-w-0 space-y-3 rounded-my-base border border-my-line p-3" aria-label="任务共享材料">
-    <header className="flex flex-wrap items-center gap-2"><FileText size={16} /><h3 className="flex-1 text-my-sm font-medium text-my-primary">共享材料与评审</h3><Button size="sm" variant="ghost" aria-label="刷新任务材料" disabled={!bridge || loading || busy} onClick={() => void load()}><RefreshCw size={14} /></Button></header>
+  if (!isShared) return <section className="text-my-xs text-my-tertiary" aria-label="任务共享材料">团队服务未连接</section>
+  return <section className="task-materials min-w-0 space-y-3" aria-label="任务共享材料">
+    <header className="flex flex-wrap items-center gap-2"><FileText size={16} /><h3 className="flex-1 text-my-sm font-medium text-my-primary">共享文档</h3><Button size="sm" variant="ghost" aria-label="刷新任务材料" disabled={!bridge || loading || busy} onClick={() => void load()}><RefreshCw size={14} /></Button></header>
     {!bridge ? <p role="status" className="text-my-xs text-my-secondary">当前客户端尚未加载团队材料能力，请更新并重新打开。</p> : <>
       {error && <p role="alert" className="collab-inline-error">{error}</p>}{notice && <p role="status" className="text-my-xs text-my-secondary">{notice}</p>}
       {context.state === 'offline' && <p role="status" className="text-my-xs text-my-warning-text">{changed || creation ? '离线修改仅保留在当前页，尚未安全保存；关闭或刷新可能丢失。' : '当前离线，正在显示上次已核对的材料。'}</p>}
-      {loading && !list && <p role="status" className="text-my-xs text-my-tertiary">正在读取任务材料…</p>}
+      <LazyStage layout="flow" loading={loading && !list} label="读取共享文档" animateOnlyAfterLoad>
       {list && <div className="flex flex-wrap gap-2">{list.page.items.map(item => {
         const fixed = inputs?.current?.documents.find(doc => doc.documentId === item.documentId)
         const reviewing = item.latestSubmission?.status === 'pending' ? item.latestSubmission : null
@@ -455,10 +453,11 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
           disabled={busy || loading || Boolean(creation || draft || intent) || changed || waitingForSource && (kind === 'prd' || kind === 'implement')}
           onClick={() => void beginDraft(kind)}><Plus size={13} />{TASK_MATERIAL_LABELS[kind]}</Button>)}
       </div>}
-      {waitingForSource && canCreate && <p role="status" className="my-item-description">任务与本轮依据尚未同步，请在「本轮采用与规则」中核对。</p>}
+      </LazyStage>
+      {waitingForSource && canCreate && <p role="status" className="my-item-description">任务依据待同步</p>}
       {list?.page.hasMore && <p role="status" className="text-my-xs text-my-warning-text">材料目录尚不完整，请重新核对后再创建同类材料。</p>}
       {(creation?.kind ?? view?.document.kind) === 'implement' && inputs?.adoption && !plan &&
-        <p role="status" className="my-item-description">请先核对本轮依据，再把确认的范围和验收项带入实施计划。</p>}
+        <p role="status" className="my-item-description">实施计划缺少本轮依据，请先核对需求。</p>}
       {sourceChanged && <div role="status" className="space-y-2 rounded-my-base bg-my-warning-subtle p-3 text-my-xs text-my-warning-text">
         <p>请重新核对带入的依据，当前编辑仍保留。</p>
         {inputs?.adoption && currentSource && <>
@@ -475,7 +474,7 @@ function Materials({ snapshot, task, entryRequest, onReviewState, onCommitted, o
       </div>}
       {creation && <div className="space-y-3 rounded-my-base bg-my-layer-1 p-3">
         <h4 className="text-my-sm font-medium">创建{TASK_MATERIAL_LABELS[creation.kind]}共享草稿</h4>
-        <p className="my-item-description">保存后，能访问此任务和所引材料的成员可阅读下方正文。评审人可以批准或退回。</p>
+        <p className="my-item-description">保存后，有权访问任务和引用材料的成员可阅读正文。</p>
         {originStale && inputs?.adoption && <div className="space-y-2 rounded-my-base bg-my-warning-subtle p-3 text-my-xs text-my-warning-text">
           <p>任务来源已更新，请把下面的内容与草稿比较。</p>
           <p className="whitespace-pre-wrap break-words">{inputs.adoption.brief.description}</p>

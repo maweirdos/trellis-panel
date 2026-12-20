@@ -5,6 +5,7 @@ import { statusOf, useCrux } from '@/crux/store'
 import { useApp } from '@/store'
 import type { CruxTask } from '@shared/crux'
 import { hasExternalWorkApi, type ExternalWorkScope } from '@shared/external-work'
+import { issueProjectChanged, sameTask, sameWorkspace } from './delivery-task'
 import {
   detectExternalBounce,
   resolveEffectiveAutoReopen,
@@ -23,7 +24,8 @@ export function resolveSourceForExternalRef(
   ref: NonNullable<CruxTask['externalRef']>
 ): ExternalWorkScope | null {
   return sources.find(({ scope }) => scope.providerId === ref.providerId &&
-    scope.connectionId === ref.connectionId && scope.instanceId === ref.instanceId)?.scope ?? null
+    scope.connectionId === ref.connectionId && scope.instanceId === ref.instanceId &&
+    (ref.connectionRevision === undefined || ref.connectionRevision === scope.connectionRevision))?.scope ?? null
 }
 
 /** 轻量刷新单条关联了外部工单的空间任务（不做全量同步，只查这一条）。 */
@@ -39,6 +41,12 @@ export async function refreshSingleLinkedTask(
 
   const cache = useExternalWorkLiveCache.getState()
   const key = externalLiveKey(ref)
+  const origin = useCrux.getState().workspaceContext
+  const current = (): boolean => {
+    const state = useCrux.getState()
+    return sameWorkspace(state.workspaceContext, origin) && Boolean(state.snapshot?.tasks.some(row =>
+      sameTask(row, task) && row.updatedAt === task.updatedAt && row.externalRef && externalLiveKey(row.externalRef) === key))
+  }
   if (cache.checkingKeys[key]) return false
 
   cache.setChecking(key, true)
@@ -48,13 +56,15 @@ export async function refreshSingleLinkedTask(
       remoteId: ref.remoteId,
       displayKey: ref.displayKey
     })
+    if (!current()) return false
     if (!res.ok) {
       useExternalWorkLiveCache.getState().recordError(key, res.error)
       return false
     }
 
     const detail = res.data
-    if (externalLiveKey(detail.item.ref) !== key) return false
+    if (externalLiveKey(detail.item.ref) !== key || detail.item.ref.connectionRevision !== scope.connectionRevision ||
+        issueProjectChanged(task, detail.item.ref)) return false
     const prevCheckpoint = useExternalWorkLiveCache.getState().checkpoints[key]
     const bounceCheck = detectExternalBounce(prevCheckpoint, detail.item)
     const latestComment = detail.comments.length > 0 ? detail.comments[detail.comments.length - 1] : undefined
@@ -93,14 +103,15 @@ export async function refreshSingleLinkedTask(
       const autoReopen = resolveEffectiveAutoReopen(platform.jiraGlobalDefaults, mapping)
 
       // 若开启自动回流且当前任务在待验收/已完成，自动切回空间「进行中」状态
-      if (autoReopen && snapshot && !task.workflow) {
+      if (autoReopen && snapshot && !task.workflow && !task.jiraIssues?.length) {
         const curStatus = statusOf(snapshot, task.statusId)
         if (curStatus && (curStatus.category === 'in_review' || curStatus.category === 'done')) {
           const inProgressId = resolveTargetCruxStatusId(snapshot, task.spaceId, 'in_progress')
           if (inProgressId && inProgressId !== task.statusId) {
-            await crux.run(`远端打回 · 恢复进行中`, () =>
-              api.crux.updateTask({ id: task.id, patch: { statusId: inProgressId } })
-            )
+            await crux.run('远端打回 · 恢复进行中', () => {
+              if (!current()) throw new Error('任务已变化，请重新核对')
+              return api.crux.updateTask({ id: task.id, patch: { statusId: inProgressId } })
+            })
           }
         }
       }
@@ -116,6 +127,7 @@ export async function refreshSingleLinkedTask(
             label: '打开任务',
             onClick: () => {
               const state = useCrux.getState()
+              if (!sameWorkspace(state.workspaceContext, origin) || !state.snapshot?.tasks.some(row => sameTask(row, task))) return
               state.setCurrentSpace(task.spaceId)
               state.setModule('tasks')
               useApp.getState().setPage('crux')

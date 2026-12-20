@@ -1,20 +1,21 @@
-import { Plus } from 'lucide-react'
-import { useState, type JSX } from 'react'
+import { ClipboardList, Code2, FileSearch, ListChecks, Plus, Undo2 } from 'lucide-react'
+import { useRef, useState, type JSX, type ReactNode } from 'react'
 import { useCrux } from '@/crux/store'
 import { Field, Select, inputClass, textareaClass } from '@/crux/ui'
 import { normalizeFeedbackDiagnostic } from '@/my/FeedbackNotice'
-import { Button, Checkbox, SummaryDisclosure } from '@/my/ui'
+import { Button, Checkbox, DisclosureGrid, NumberTicker, SummaryDisclosure, useFlipList } from '@/my/ui'
 import { collaborationPolicySchema, type CollaborationPolicy } from '@shared/model-collaboration'
 import type { TaskMaterialInputReference } from '@shared/task-material-inputs'
 import { collaborationPolicyForStage, workflowRoleIssue } from '@shared/team-collaboration-policy'
 import type { GovernanceVersion } from '@shared/team-governance'
 import { generalWorkIsFixed } from '@shared/team-task-inputs'
 import { describeFlow } from '@shared/workflow/dynamic'
-import { FlowFields, OrderControls, WorkflowComposer, WorkflowDifferences, WorkflowPreview } from './WorkflowComposer'
+import { FlowFields, OrderControls, WorkflowAction, WorkflowComposer, WorkflowDifferences, WorkflowPreview } from './WorkflowComposer'
 import { copiedRunStructure } from './workflow-reuse'
 
 type Step = CollaborationPolicy['steps'][number]
 const kinds = { plan: '技术规划', implement: '编码实现', review: '独立审查', check: '本机检查' }
+const kindIcons = { plan: ClipboardList, implement: Code2, review: FileSearch, check: ListChecks }
 const modes = { locked: '锁定分工', adjustable: '允许本次调整' }
 
 export function collaborationPolicyError(policy?: CollaborationPolicy): string {
@@ -44,9 +45,11 @@ export function collaborationPolicyError(policy?: CollaborationPolicy): string {
 }
 
 function PolicyStages({ policy }: { policy: CollaborationPolicy }): JSX.Element | null {
+  const personal = useCrux(state => state.workspaceContext.state === 'local')
+  if (personal) return null
   if (!policy.steps.some(step => step.kind === 'implement' || step.kind === 'check')) return null
   if (!policy.steps.some(step => step.kind === 'plan')) {
-    return <p className="my-item-description">此分工用于开发阶段。技术规划需另行编写并确认。</p>
+    return <p className="my-item-description">开发阶段 · 方案另行确认</p>
   }
   try {
     const planning = collaborationPolicyForStage(policy, 'planning')
@@ -120,7 +123,7 @@ function TaskPolicyPreview({ selection, spaceId }: { selection: TaskPreview; spa
   const phaseName = node?.label ?? (phase === 'planning' ? '技术规划' : '开发')
   return <div className="my-item-description min-w-0 space-y-1 break-words">
     <p>{current ? '本阶段' : '进入' + phaseName + '后'}{handler && current && `由${handler.name}处理`} · {roles.map(({ step }) => step.name).join('、')}</p>
-    {stage === 'planning' && phase === 'developing' && <p>先在任务中确认技术方案，再按这份分工执行。</p>}
+    {stage === 'planning' && phase === 'developing' && <p>开发前待确认技术方案</p>}
     {switchToCode && <p>此流程需要交付代码。采用后将按研发工作安排。</p>}
     {[...issues].map(issue => <p key={issue} role="status" className="text-my-warning-text">{issue}</p>)}
     <SummaryDisclosure summary="查看本任务的分工">
@@ -147,7 +150,6 @@ export function CollaborationPolicySummary({ policy, previous, spaceId, selectio
       className="min-w-0 text-my-xs text-my-secondary"
       summary={`多模型协作 · ${modes[policy.mode]} · ${policy.steps.length} 个岗位`}
     >
-      <p className="my-item-description">最多并行 {policy.maxConcurrency} 步 · 最多重试 {policy.maxRetries} 次</p>
       <PolicyStages policy={policy} />
       <WorkflowPreview plan={policy} />
       <ol className="divide-y divide-my-line">
@@ -191,22 +193,31 @@ function StepOptions({ step, update }: { step: Step; update(patch: Partial<Step>
           </div>
         )
       })}
-      <Button size="sm" variant="ghost" disabled={!step.modelId || options.length >= 32} onClick={() => update({
+      <WorkflowAction size="sm" variant="ghost" reason={!step.modelId ? '请先填写模型 ID' : options.length >= 32 ? '最多 32 个模型参数' : ''} onClick={() => update({
         options: [...options, { id: options.length ? '' : 'reasoningEffort', value: '' }],
-      })}><Plus size={13} />添加思考强度或模型参数</Button>
+      })}><Plus size={13} />添加模型参数</WorkflowAction>
     </div>
   )
 }
 
-export function CollaborationPolicyEditor({ policy, spaceId, change }: {
+export function CollaborationPolicyEditor({ policy, spaceId, change, prompt, preset }: {
   policy?: CollaborationPolicy
   spaceId: string
-  change(policy?: CollaborationPolicy): void
+  change(policy?: CollaborationPolicy, description?: string): void
+  prompt?: { text: string; change(text: string): void }
+  preset?: ReactNode
 }): JSX.Element {
   const agents = useCrux(state => state.snapshot?.agents)
   const available = agents?.filter(agent => agent.spaceId === spaceId && agent.enabled && !agent.archived) ?? []
   const agentLabel = useCrux(state => state.workspaceContext.state === 'local' ? '本机 Agent' : '团队 Agent')
   const [showCopy, setShowCopy] = useState(false)
+  const [removed, setRemoved] = useState<{ original: CollaborationPolicy; next?: CollaborationPolicy }>()
+  const list = useRef<HTMLOListElement>(null)
+  useFlipList(list, JSON.stringify(policy?.steps.map(step => step.id) ?? []))
+  const remove = (original: CollaborationPolicy, next?: CollaborationPolicy): void => {
+    setRemoved({ original, next })
+    change(next)
+  }
   const copied = !policy ? copiedRunStructure(spaceId) : undefined
   const roleIssue = useCrux(state => policy && state.snapshot ? workflowRoleIssue(policy, spaceId, state.snapshot) : '')
   const error = collaborationPolicyError(policy) || roleIssue
@@ -214,6 +225,7 @@ export function CollaborationPolicyEditor({ policy, spaceId, change }: {
     if (policy) change({ ...policy, steps: policy.steps.map(item => item === step ? { ...step, ...patch } : item) })
   }
   const addStep = (): void => {
+    setShowCopy(false)
     if (!policy) {
       change({
         mode: 'adjustable', maxConcurrency: 2, maxRetries: 0,
@@ -231,129 +243,150 @@ export function CollaborationPolicyEditor({ policy, spaceId, change }: {
       steps: [...steps, { id: crypto.randomUUID(), name: kinds.review, kind: 'review', instruction: '', dependsOn: steps.slice(-1).map(step => step.id) }],
     })
   }
-  const composer = <WorkflowComposer value={policy}
-    validate={next => collaborationPolicyError({ mode: policy?.mode ?? 'adjustable', ...next })}
-    change={next => change(next && { mode: policy?.mode ?? 'adjustable', ...next })} />
   return (
-    <section aria-label="多模型协作" className="min-w-0 space-y-3">
-      {composer}
-      {copied && (showCopy ? <div className="space-y-2">
-        <WorkflowDifferences next={copied} />
-        <WorkflowPreview plan={copied} />
-        <p className="my-item-description">只复制分工、依赖和限制。请按本次任务选择岗位、模型与指令。</p>
-        <div className="flex flex-wrap gap-2">
+    <section aria-label="多模型协作" className="workflow-editor min-w-0 space-y-3">
+      <WorkflowComposer value={policy} prompt={prompt}
+        validate={next => collaborationPolicyError({ mode: policy?.mode ?? 'adjustable', ...next })}
+        change={(next, description) => change(next && { mode: policy?.mode ?? 'adjustable', ...next }, description)}
+        actions={<>
+          <Button size="sm" variant="ghost" onClick={addStep}><Plus size={13} />手动设置岗位</Button>
+          {preset}
+          {copied && <Button size="sm" variant="ghost" aria-expanded={showCopy} onClick={() => setShowCopy(!showCopy)}>
+            预览上次复用的分工
+          </Button>}
+        </>} />
+      {removed && removed.next === policy && <Button size="sm" variant="ghost" onClick={() => {
+        change(removed.original)
+        setRemoved(undefined)
+      }}><Undo2 size={13} />撤销移除</Button>}
+      <DisclosureGrid mode="flow" open={!!copied && showCopy}>
+        {copied && <div className="space-y-2">
+          <WorkflowDifferences next={copied} />
+          <WorkflowPreview plan={copied} />
           <Button size="sm" variant="soft" onClick={() => {
             change({ ...copied, mode: 'adjustable' })
             setShowCopy(false)
           }}>采用这份分工</Button>
-          <Button size="sm" variant="ghost" onClick={() => setShowCopy(false)}>取消</Button>
-        </div>
-      </div> : <Button size="sm" variant="outline" onClick={() => setShowCopy(true)}>预览上次复用的分工</Button>)}
-      {!policy ? <Button size="sm" variant="outline" onClick={addStep}><Plus size={13} />手动设置岗位</Button> : <>
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="my-item-title">{policy.steps.length} 个岗位 · 最多同时 {policy.maxConcurrency} 项</h4>
-        <Button size="sm" variant="ghost" onClick={() => change()}>移除协作设置</Button>
-      </header>
-      {!error && <WorkflowPreview plan={policy} />}
-      <SummaryDisclosure summary={`${modes[policy.mode]} · 每项最多重试 ${policy.maxRetries} 次`}>
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="min-w-36 flex-1">
-          <Field label="执行人权限">
-            <Select<CollaborationPolicy['mode']> value={policy.mode} onChange={mode => change({ ...policy, mode })} options={[
-              { value: 'locked', label: modes.locked }, { value: 'adjustable', label: modes.adjustable },
-            ]} />
-          </Field>
-        </div>
-        <Field label="并行上限"><Select value={String(policy.maxConcurrency)} options={Array.from({ length: 8 }, (_, index) => String(index + 1))} onChange={value => change({ ...policy, maxConcurrency: Number(value) })} /></Field>
-        <Field label="重试上限"><Select value={String(policy.maxRetries)} options={Array.from({ length: 9 }, (_, index) => String(index))} onChange={value => change({ ...policy, maxRetries: Number(value) })} /></Field>
-      </div>
-      <p className="my-item-description">{policy.mode === 'locked'
-        ? '执行人只能补选未指定的 Agent、模型和本机引擎。'
-        : '执行人可调整模型、Agent 和岗位指令。岗位类型、依赖、确认点和检查备注保持固定。'}</p>
-      </SummaryDisclosure>
-      {!error && <PolicyStages policy={policy} />}
-      <ol className="divide-y divide-my-line">
-        {policy.steps.map((step, index) => {
-          const label = `岗位 ${index + 1}`
-          const update = (patch: Partial<Step>): void => updateStep(step, patch)
-          const remove = (): void => change({
-            ...policy,
-            steps: policy.steps.filter(item => item !== step).map(item => ({
-              ...item, dependsOn: item.dependsOn.filter(parent => parent !== step.id),
-            })),
-          })
-          return (
-            <li key={step.id} className="min-w-0 py-3">
-              <SummaryDisclosure summary={<span className="min-w-0 break-words text-left">
-                <span className="my-item-title">{step.name || label}</span>
-                <span className="my-item-description block">{[
-                  step.agentId ? available.find(agent => agent.id === step.agentId)?.name ?? '岗位待核对' : kinds[step.kind],
-                  step.flow && describeFlow(step.flow), step.confirmAfter && '完成后需确认',
-                ].filter(Boolean).join(' · ')}</span>
-              </span>} defaultOpen={!step.instruction && !step.flow}>
-              <div className="min-w-0 space-y-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="my-item-description">{index + 1}</span>
-                <input className={`${inputClass} min-w-28 flex-1`} aria-label={`${label} 名称`} value={step.name} maxLength={100} onChange={event => update({ name: event.target.value })} />
-                <Select<Step['kind']> ariaLabel={`${label} 类型`} className="max-w-36" value={step.kind}
-                  options={(Object.keys(kinds) as Step['kind'][]).map(value => ({ value, label: kinds[value] }))}
-                  onChange={kind => update({
-                    kind, name: step.name === kinds[step.kind] ? kinds[kind] : step.name,
-                    ...(kind === 'check' ? { agentId: undefined, modelId: undefined, options: undefined } : {}),
-                    ...(kind === 'check' || step.kind === 'check' ? { instruction: '' } : {}),
-                  })} />
-                <OrderControls steps={policy.steps} index={index} change={steps => change({ ...policy, steps })} />
-                <Button size="sm" variant="ghost" aria-label={`移除${label}`} disabled={policy.steps.length === 1} onClick={remove}>移除</Button>
+        </div>}
+      </DisclosureGrid>
+      {policy && <div className="workflow-layout">
+        <div className="min-w-0 space-y-2">
+          <header className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="my-item-title">岗位分工 · <NumberTicker value={policy.steps.length} /></h4>
+            <WorkflowAction size="sm" variant="ghost" reason={policy.steps.length >= 16 ? '最多 16 个岗位' : ''} onClick={addStep}>
+              <Plus size={13} />添加岗位
+            </WorkflowAction>
+          </header>
+          <SummaryDisclosure summary={`${modes[policy.mode]} · 并行 ${policy.maxConcurrency} · 重试 ${policy.maxRetries}`}>
+            <div className="workflow-fields">
+              <div className="min-w-0">
+                <Field label="执行人权限">
+                  <Select<CollaborationPolicy['mode']> value={policy.mode} onChange={mode => change({ ...policy, mode })} options={[
+                    { value: 'locked', label: modes.locked }, { value: 'adjustable', label: modes.adjustable },
+                  ]} />
+                </Field>
               </div>
-              {step.kind !== 'check' && <>
-                <div className="flex flex-wrap gap-3">
-                  <div className="min-w-36 flex-1">
-                    <Field label={agentLabel}>
-                      <Select ariaLabel={`${label} ${agentLabel}`} value={step.agentId ?? ''} onChange={value => update({ agentId: value || undefined })} options={[
-                        { value: '', label: '按任务分配' },
-                        ...(step.agentId && !available.some(agent => agent.id === step.agentId) ? [{ value: step.agentId, label: '原 Agent 不可用', disabled: true }] : []),
-                        ...available.map(agent => ({ value: agent.id, label: agent.name })),
-                      ]} />
-                    </Field>
-                  </div>
-                  <div className="min-w-36 flex-1">
-                    <Field label="原始模型 ID">
-                      <input className={inputClass} aria-label={`${label} 原始模型 ID`} placeholder="启动时选择模型" value={step.modelId ?? ''} onChange={event => update({ modelId: event.target.value || undefined })} />
-                    </Field>
-                  </div>
-                </div>
-                {step.modelId && <StepOptions step={step} update={update} />}
-              </>}
-              <Field label={step.kind === 'check' ? '检查备注' : '岗位指令'} hint={step.kind === 'check' ? '在独立工作副本中运行 git diff --check，检查空白错误和冲突标记。' : undefined}>
-                <textarea className={textareaClass} aria-label={`${label} ${step.kind === 'check' ? '检查备注' : '岗位指令'}`} rows={2} maxLength={8000} value={step.instruction} onChange={event => update({ instruction: event.target.value })} />
-              </Field>
-              {policy.steps.length > 1 && (
-                <fieldset className="min-w-0">
-                  <legend className="mb-1 text-my-xs text-my-secondary">等待以下岗位完成</legend>
-                  <div className="flex flex-wrap gap-2">
-                    {policy.steps.map((parent, position) => parent !== step && (
-                      <label key={parent.id} className="flex min-w-0 items-center gap-1.5 text-my-xs text-my-secondary">
-                        <Checkbox ariaLabel={`${label} 等待岗位 ${position + 1}`} checked={step.dependsOn.includes(parent.id)}
-                          onChange={checked => update({ dependsOn: checked ? [...step.dependsOn, parent.id] : step.dependsOn.filter(id => id !== parent.id) })} />
-                        <span className="truncate">{position + 1}. {parent.name}</span>
+              <Field label="并行上限"><Select value={String(policy.maxConcurrency)} options={Array.from({ length: 8 }, (_, index) => String(index + 1))} onChange={value => change({ ...policy, maxConcurrency: Number(value) })} /></Field>
+              <Field label="重试上限"><Select value={String(policy.maxRetries)} options={Array.from({ length: 9 }, (_, index) => String(index))} onChange={value => change({ ...policy, maxRetries: Number(value) })} /></Field>
+            </div>
+            <p className="my-item-description mt-2">{policy.mode === 'locked'
+              ? '执行人仅可补选未指定的 Agent、模型和本机引擎。'
+              : '执行人可调整模型、Agent 和岗位指令。'}</p>
+            <Button size="sm" variant="ghost" className="mt-2" onClick={() => remove(policy)}>移除协作设置</Button>
+          </SummaryDisclosure>
+          <ol ref={list} className="divide-y divide-my-line">
+            {policy.steps.map((step, index) => {
+              const label = `岗位 ${index + 1}`
+              const update = (patch: Partial<Step>): void => updateStep(step, patch)
+              const removeStep = (): void => remove(policy, {
+                ...policy,
+                steps: policy.steps.filter(item => item !== step).map(item => ({
+                  ...item, dependsOn: item.dependsOn.filter(parent => parent !== step.id),
+                })),
+              })
+              const Icon = kindIcons[step.kind]
+              const agent = step.agentId && (available.find(agent => agent.id === step.agentId)?.name ?? '岗位待核对')
+              const detail = [agent || (step.name !== kinds[step.kind] && kinds[step.kind]),
+                step.flow && describeFlow(step.flow), step.confirmAfter && '完成后需确认'].filter(Boolean).join(' · ')
+              return (
+                <li key={step.id} data-flip-id={step.id} className="min-w-0 py-1">
+                  <SummaryDisclosure summaryClassName="workflow-toggle w-full" summary={<>
+                    <Icon size={15} className="shrink-0 text-my-icon-secondary" />
+                    <span className="workflow-role min-w-0 flex-1">
+                      <span className="my-item-title break-words">{step.name || label}</span>
+                      {detail && <span className="my-item-description break-words">{detail}</span>}
+                    </span>
+                  </>}>
+                    <div className="min-w-0 space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="my-item-description">{label}</span>
+                        <input className={`${inputClass} min-w-28 flex-1`} aria-label={`${label} 名称`} value={step.name} maxLength={100} onChange={event => update({ name: event.target.value })} />
+                        <Select<Step['kind']> ariaLabel={`${label} 类型`} className="max-w-36" value={step.kind}
+                          options={(Object.keys(kinds) as Step['kind'][]).map(value => ({ value, label: kinds[value] }))}
+                          onChange={kind => update({
+                            kind, name: step.name === kinds[step.kind] ? kinds[kind] : step.name,
+                            ...(kind === 'check' ? { agentId: undefined, modelId: undefined, options: undefined } : {}),
+                            ...(kind === 'check' || step.kind === 'check' ? { instruction: '' } : {}),
+                          })} />
+                        <OrderControls steps={policy.steps} index={index} change={steps => change({ ...policy, steps })} />
+                        <WorkflowAction size="sm" variant="ghost" aria-label={`移除${label}`} reason={policy.steps.length === 1 ? '至少保留一个岗位' : ''}
+                          onClick={removeStep}>移除</WorkflowAction>
+                      </div>
+                      {step.kind !== 'check' && <>
+                        <div className="workflow-fields">
+                          <div className="min-w-0">
+                            <Field label={agentLabel}>
+                              <Select ariaLabel={`${label} ${agentLabel}`} value={step.agentId ?? ''} onChange={value => update({ agentId: value || undefined })} options={[
+                                { value: '', label: '按任务分配' },
+                                ...(step.agentId && !available.some(agent => agent.id === step.agentId) ? [{ value: step.agentId, label: '原 Agent 不可用', disabled: true }] : []),
+                                ...available.map(agent => ({ value: agent.id, label: agent.name })),
+                              ]} />
+                            </Field>
+                          </div>
+                          <SummaryDisclosure summary={step.modelId ? `模型 · ${step.modelId}` : '指定模型与参数'} className="min-w-0 break-all text-my-xs text-my-secondary">
+                            <Field label="模型 ID">
+                              <input className={inputClass} aria-label={`${label} 原始模型 ID`} value={step.modelId ?? ''}
+                                onChange={event => update({ modelId: event.target.value || undefined })} />
+                            </Field>
+                            {(step.modelId || step.options) && <StepOptions step={step} update={update} />}
+                          </SummaryDisclosure>
+                        </div>
+                      </>}
+                      <Field label={step.kind === 'check' ? '检查备注' : '岗位指令'}>
+                        <textarea className={textareaClass} aria-label={`${label} ${step.kind === 'check' ? '检查备注' : '岗位指令'}`} rows={2} maxLength={8000} value={step.instruction} onChange={event => update({ instruction: event.target.value })} />
+                      </Field>
+                      {policy.steps.length > 1 && (
+                        <fieldset className="min-w-0">
+                          <legend className="mb-1 text-my-xs text-my-secondary">前置岗位</legend>
+                          <div className="flex flex-wrap gap-2">
+                            {policy.steps.map((parent, position) => parent !== step && (
+                              <label key={parent.id} className="flex min-w-0 items-center gap-1.5 text-my-xs text-my-secondary">
+                                <Checkbox ariaLabel={`${label} 等待岗位 ${position + 1}`} checked={step.dependsOn.includes(parent.id)}
+                                  onChange={checked => update({ dependsOn: checked ? [...step.dependsOn, parent.id] : step.dependsOn.filter(id => id !== parent.id) })} />
+                                <span className="truncate">{position + 1}. {parent.name}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                      )}
+                      <FlowFields step={step} steps={policy.steps} update={flow => update({ flow })} />
+                      <label className="flex items-center gap-1.5 text-my-xs text-my-secondary">
+                        <Checkbox ariaLabel={`${label} 完成后需确认`} checked={Boolean(step.confirmAfter)} onChange={confirmAfter => update({ confirmAfter })} />完成后需人工确认
                       </label>
-                    ))}
-                  </div>
-                </fieldset>
-              )}
-              <FlowFields step={step} steps={policy.steps} update={flow => update({ flow })} />
-              <label className="flex items-center gap-1.5 text-my-xs text-my-secondary">
-                <Checkbox ariaLabel={`${label} 完成后需确认`} checked={Boolean(step.confirmAfter)} onChange={confirmAfter => update({ confirmAfter })} />完成后需人工确认
-              </label>
-              </div>
-              </SummaryDisclosure>
-            </li>
-          )
-        })}
-      </ol>
-      {error && <p role="alert" className="text-my-xs text-my-danger-text">{error}</p>}
-      <Button size="sm" variant="outline" disabled={policy.steps.length >= 16} onClick={addStep}><Plus size={13} />添加岗位</Button>
-      </>}
+                    </div>
+                  </SummaryDisclosure>
+                </li>
+              )
+            })}
+          </ol>
+        </div>
+        <div className="workflow-preview min-w-0 space-y-2">
+          {error ? <p role="alert" className="text-my-xs text-my-danger-text">{error}</p> : <>
+            <WorkflowPreview plan={policy} defaultOpen />
+            <PolicyStages policy={policy} />
+          </>}
+        </div>
+      </div>}
     </section>
   )
 }

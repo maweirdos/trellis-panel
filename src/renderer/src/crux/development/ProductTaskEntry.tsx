@@ -30,6 +30,7 @@ interface EntryProps {
   onOpenAssignment?(): void
   onOpenResources?(): void
   onExecutionChanged?(): void
+  autoStart?: boolean
 }
 
 const corrections = {
@@ -38,7 +39,7 @@ const corrections = {
 }
 
 export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disabled, usesCollaboration, openRequest, resourceRefresh = 0,
-  planningOwnerRevision = 0, onOpenWorkflow, onOpenInputs, onOpenAssignment, onOpenResources, onExecutionChanged }: EntryProps): JSX.Element | null {
+  planningOwnerRevision = 0, onOpenWorkflow, onOpenInputs, onOpenAssignment, onOpenResources, onExecutionChanged, autoStart = false }: EntryProps): JSX.Element | null {
   const context = useCrux(state => state.workspaceContext)
   const entry = useProductTask(client, task, resourceRefresh, planningOwnerRevision, onExecutionChanged)
   const { view, query, operation, stopping, loading, error, readError, act, canWrite } = entry
@@ -128,6 +129,12 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
       return reply
     })
   }
+  const autoStarted = useRef(false)
+  useEffect(() => {
+    if (!autoStart || autoStarted.current || !canLaunch || collaboration) return
+    autoStarted.current = true
+    launch()
+  }, [autoStart, canLaunch, collaboration])
   if (collaboration) return compact
     ? <Button size="sm" variant="soft" disabled={disabled} onClick={onOpenWorkflow}>查看协作分工</Button>
     : null

@@ -65,9 +65,11 @@ export function SettingsWorkspace({ activePage }: { activePage: SettingsRoutePag
                   </span>
                   <div className="settings-page-copy">
                     <h1 className="my-text-balance">{destination.title}</h1>
-                    <p>{activePage === 'models' && modelSettingsReturn
-                      ? '保存供应商后，添加或获取模型并启用，再回到对话发送。'
-                      : destination.description}</p>
+                    {(activePage === 'models' && modelSettingsReturn ? '保存供应商后，添加或获取模型并启用，再回到对话发送。' : destination.description) && (
+                      <p>{activePage === 'models' && modelSettingsReturn
+                        ? '保存供应商后，添加或获取模型并启用，再回到对话发送。'
+                        : destination.description}</p>
+                    )}
                   </div>
                   {activePage === 'settings' && settingsView === 'preferences' && (
                     <Button

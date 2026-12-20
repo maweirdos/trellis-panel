@@ -1,5 +1,5 @@
 import './workflow-stage/workflow-stage.css'
-import { ArrowRight, Check, CheckCheck, ChevronRight, CircleCheck, ClipboardCheck, Code2, FileQuestion, FileText, Loader2, MoreHorizontal, Palette, Pencil, Play, RotateCcw, Send, ShieldCheck, Users, X, type LucideIcon } from 'lucide-react'
+import { ArrowRight, Check, CheckCheck, ChevronRight, ClipboardCheck, Code2, FileQuestion, FileText, Loader2, MoreHorizontal, Palette, Pencil, Play, RotateCcw, Send, ShieldCheck, Users, X, type LucideIcon } from 'lucide-react'
 import { useContext, useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { api, hasIpc } from '@/api'
@@ -8,7 +8,7 @@ import { Button, Checkbox, DisclosureGrid, Dropdown, DropdownItem, Modal, ModalP
 import { TeamMarkdown } from '@/team/TeamMarkdown'
 import { useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
 import type { CruxExecutorRef, CruxSnapshot, CruxTask, CruxTaskAction, CruxTaskStage, CruxTaskWorkKind, CruxTransitionTaskInput } from '@shared/crux'
-import { currentTaskTestSubmission, getCruxTaskActions, getCruxTaskStageMetadata, isCruxTriageManager } from '@shared/crux-domain/workflow'
+import { canStartAssignedTaskPlan, currentTaskTestSubmission, getCruxTaskActions, isCruxTriageManager } from '@shared/crux-domain/workflow'
 import type { CruxTestDelivery } from '@shared/crux-task-progress'
 import type { CruxWorkLocal } from '@shared/crux-work'
 import type { ProductTaskApi, ProductTaskResults } from '@shared/product-task-entry'
@@ -32,6 +32,7 @@ import { useTaskDraft, useTaskDraftField } from './pages/task-detail/task-drafts
 import type { TaskSourceOwner } from './pages/task-detail/use-task-source'
 import { availableExecutionTargets, useCrux } from './store'
 import { TaskMaterials, type TaskMaterialEntryRequest, type TaskMaterialReviewState } from './task-materials/TaskMaterials'
+import { taskBriefChanged } from './task-materials/task-document-suggestions'
 import { TaskDocumentScope } from './task-materials/task-document-scope'
 import { Field, inputClass, textareaClass } from './ui'
 import { AssignedTaskNextStep } from './workflow-stage/AssignedTaskNextStep'
@@ -47,7 +48,7 @@ function WorkflowDetailsDisclosure({ label, defaultOpen = false, className = '',
   const [open, setOpen] = useState(defaultOpen)
   return <div className={className}>
     <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={`inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary ${summaryClassName}`.trim()}>
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={open} />
       <span>{label}</span>
     </button>
     <DisclosureGrid open={open}>{children}</DisclosureGrid>
@@ -101,7 +102,7 @@ function actorId(snapshot: CruxSnapshot): string | null {
   return context.actorId ?? (context.state === 'local' ? snapshot.members.find((member) => member.role === 'owner')?.id ?? null : null)
 }
 
-function WorkflowRail({ task, cancelled }: { task: CruxTask; cancelled: boolean }): JSX.Element {
+function WorkflowRail({ task }: { task: CruxTask }): JSX.Element {
   const stage = task.workflow?.stage
   const stageIndex = (value: CruxTaskStage | undefined): number => !value || ['accepted', 'needs_info'].includes(value) ? 0 : ['design_ready', 'designing', 'design_review'].includes(value) ? 1 : ['dev_ready', 'planning', 'developing'].includes(value) ? 2 : value === 'testing' ? 3 : 4
   const current = task.triagePending ? 0 : stageIndex(stage === 'needs_info' ? task.workflow?.resumeStage : stage)
@@ -112,17 +113,33 @@ function WorkflowRail({ task, cancelled }: { task: CruxTask; cancelled: boolean 
   return <ol className="collab-stage-rail" aria-label="任务交接阶段">{steps.map(({ label, icon: Icon, index }, i) => {
     const complete = visited.has(index) && (index < current || stage === 'done')
     const skipped = index < current && !visited.has(index)
-    return <li key={label} data-state={cancelled ? 'cancelled' : complete ? 'complete' : skipped ? 'skipped' : index === current ? 'current' : 'upcoming'} aria-current={!cancelled && stage !== 'done' && index === current ? 'step' : undefined}><span className="collab-stage-icon">{cancelled ? <X size={14} /> : complete ? <Check size={14} /> : <Icon size={14} />}</span><span>{label}{skipped ? '（未经过）' : ''}</span>{i < steps.length - 1 && <ArrowRight size={12} className="collab-stage-arrow" aria-hidden="true" />}</li>
+    return <li key={label} data-state={complete ? 'complete' : skipped ? 'skipped' : index === current ? 'current' : 'upcoming'} aria-current={stage !== 'done' && index === current ? 'step' : undefined}><span className="collab-stage-icon">{complete ? <Check size={14} /> : <Icon size={14} />}</span><span>{label}{skipped ? '（未经过）' : ''}</span>{i < steps.length - 1 && <ArrowRight size={12} className="collab-stage-arrow" aria-hidden="true" />}</li>
   })}</ol>
 }
 
-export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, workflowInputs, onOpenInputs, onOpenResources, onMaterialCommitted, collaborationDisabled }: { snapshot: CruxSnapshot; task: CruxTask; source: TaskSourceOwner; resourceRefresh?: number; workflowInputs?: TaskInputRead | null; onOpenInputs?(): void; onOpenResources?(): void; onMaterialCommitted?(): void; collaborationDisabled?: boolean }): JSX.Element {
+interface TaskWorkflowProps {
+  snapshot: CruxSnapshot
+  task: CruxTask
+  source: TaskSourceOwner
+  resourceRefresh?: number
+  workflowInputs?: TaskInputRead | null
+  onOpenInputs?(): void
+  onOpenResources?(): void
+  onMaterialCommitted?(): void
+  collaborationDisabled?: boolean
+  canAdoptInputs?: boolean
+  linkedJira?: boolean
+}
+
+export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, workflowInputs, onOpenInputs, onOpenResources,
+  onMaterialCommitted, collaborationDisabled, linkedJira, canAdoptInputs }: TaskWorkflowProps): JSX.Element {
   const { workspaceContext, busy, run, developmentRevision } = useCrux(useShallow((s) => ({ workspaceContext: s.workspaceContext, busy: s.busy, run: s.run, developmentRevision: s.developmentRevision })))
   const actor = actorId(snapshot)
   const [executionResultsRevision, setExecutionResultsRevision] = useState(0)
   const [nativeResults, setNativeResults] = useState<ProductTaskResults | null>(null)
   const [planningOccupied, setPlanningOccupied] = useState(false)
   const [planningOwnerRevision, setPlanningOwnerRevision] = useState(0)
+  const [autoStartDevelopment, setAutoStartDevelopment] = useState(false)
   const planningOwner = useRef<boolean | null>(null)
   const [dialog, setDialog] = useState<{ action: CruxTaskAction; stage: CruxTaskStage | undefined; body?: string; plan?: TaskMaterialInputReference; inputs?: TaskInputRead; delivery?: ProductTaskResults; webDelivery?: CruxTestDelivery | null } | null>(null)
   const [pending, setPending] = useState(false)
@@ -133,7 +150,6 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
   const documents = useContext(TaskDocumentScope)
   const [localReview, setLocalReview] = useState<TaskMaterialReviewState>({ state: 'loading', document: null, refreshing: true, incomplete: false })
   const reviewState = documents?.review ?? localReview
-  const [success, setSuccess] = useState<{ updatedAt: string; message: string } | null>(null)
   const workbench = useRef<HTMLDivElement>(null)
   const collaboration = useRef<HTMLDivElement>(null)
   const materials = useRef<HTMLDivElement>(null)
@@ -147,40 +163,42 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
   const interactionSignal = useInteractionSignal()
   const scopeKey = workspaceContext.key
   const handler = task.workflow?.handlerId ?? task.assigneeIds[0]
-  const writable = hasIpc && !snapshot.spaces.find((space) => space.id === task.spaceId)?.archived
+  const space = snapshot.spaces.find(item => item.id === task.spaceId)
+  const writable = hasIpc && !space?.archived && Boolean(actor && space?.memberIds.includes(actor)) &&
+    (workspaceContext.state === 'local' || workspaceContext.state === 'connected')
   const owns = (): boolean => {
     const current = useCrux.getState()
     return mounted.current && canInteract() && !interactionSignal?.aborted && source.canWrite() && current.developmentRevision === developmentRevision && Boolean(current.snapshot &&
       current.snapshot.tasks.some((item) => item.id === task.id && item.createdAt === task.createdAt && item.spaceId === task.spaceId &&
         item.workKind === task.workKind && (item.workflow?.handlerId ?? item.assigneeIds[0]) === handler))
   }
-  const canHandle = Boolean(writable && actor && (handler === actor || ((task.triagePending || !task.workflow || task.workflow.stage === 'accepted') && (task.creatorId === actor || isCruxTriageManager(snapshot, task.spaceId, actor)))))
   const canTransfer = Boolean(writable && actor && isCruxTriageManager(snapshot, task.spaceId, actor))
+  const managesIntake = Boolean(writable && actor && (actor === task.creatorId || canTransfer))
+  const canHandle = Boolean(writable && actor && actor === handler)
   const roles = task.workflow?.deliveryState?.roles
-  const canAct = (action: CruxTaskAction): boolean => canHandle || Boolean(writable && actor && roles &&
-    (['pass_test', 'return_development'].includes(action) ? roles.testOwnerId === actor : ['accept_delivery', 'return_delivery'].includes(action) && (task.workKind === 'general' ? roles.acceptanceOwnerId : roles.testOwnerId) === actor))
-  const canInspectBinding = Boolean(canHandle && handler === actor && task.workKind === 'code')
+  const canAct = (action: CruxTaskAction): boolean => {
+    if (canHandle) return true
+    if (action === 'reassign') return canTransfer
+    if (managesIntake && (task.triagePending || action === 'arrange' && (!task.workflow || task.workflow.stage === 'accepted'))) return true
+    if (!writable || !actor || !roles) return false
+    if (action === 'pass_test' || action === 'return_development') return roles.testOwnerId === actor
+    return (action === 'accept_delivery' || action === 'return_delivery') &&
+      (task.workKind === 'general' ? roles.acceptanceOwnerId : roles.testOwnerId) === actor
+  }
   const hasBegunDevelopment = Boolean(task.workflow && (['planning', 'developing', 'testing', 'acceptance', 'done'].includes(task.workflow.stage) || task.workflow.history.some((event) => event.action === 'begin_development')))
-  const showDevelopment = (canInspectBinding || workspaceContext.state !== 'local' && task.workKind === 'code') && !task.triagePending && (task.workflow?.stage === 'dev_ready' || hasBegunDevelopment)
+  const showDevelopment = task.workKind === 'code' && (canHandle || workspaceContext.state !== 'local') && !task.triagePending && (task.workflow?.stage === 'dev_ready' || hasBegunDevelopment)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => { setNativeResults(null) }, [task.id, task.createdAt, task.updatedAt])
   function completed(action: CruxTaskAction, updated: CruxSnapshot): void {
     if (!source.owns()) return
     const next = updated.tasks.find((item) => item.id === task.id && item.createdAt === task.createdAt && item.spaceId === task.spaceId)
     if (!next?.workflow) return
-    const nextHandler = updated.members.find((item) => item.id === next.workflow?.handlerId)?.name ?? '待核对处理人'
-    const ended = next.workflow.stage === 'done'
-    const cancelled = updated.taskStatuses.find((item) => item.id === next.statusId)?.category === 'cancelled'
     setError('')
-    const stage = getCruxTaskStageMetadata(next.workflow.stage).label
-    const message = action === 'arrange' && hasAssignedNextStep(task)
-      ? `${stage} · 处理人：${nextHandler}`
-      : `${workflowActionLabel(action, task)}已确认 · ${cancelled ? '任务已取消' : `当前${stage}`} · ${ended ? `最后处理同事：${nextHandler}` : `由 ${nextHandler} 接续处理`}`
-    setSuccess({ updatedAt: next.updatedAt, message })
     setDialog(null)
     requestAnimationFrame(() => {
       if (!source.owns()) return
-      const target = action === 'approve_plan' ? usesCollaboration ? collaboration.current : development.current : workbench.current
+      const execution = usesCollaboration ? collaboration.current : development.current
+      const target = action === 'approve_plan' && execution ? execution : workbench.current
       target?.focus({ preventScroll: true })
       target?.scrollIntoView({ block: 'nearest' })
     })
@@ -195,19 +213,16 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
     setMaterialEntry((current) => ({ kind, mode, requestId: (current?.requestId ?? 0) + 1, planText }))
     requestAnimationFrame(() => { if (source.owns()) materials.current?.scrollIntoView({ block: 'nearest' }) })
   }
+  const settings = workflowInputs?.current?.template?.settings
+  const missingPlan = settings?.kind === 'workflow-template' && settings.nodes.some(node =>
+    node.stage === 'planning' && node.outputs.includes('implement') || node.stage === 'developing' && node.inputs.includes('implement')) &&
+    !workflowInputs?.current?.documents.some(document => document.kind === 'implement')
   function actionBlocker(action: CruxTaskAction): string | null {
     if (action === 'submit_test' && nativeResults?.device?.pendingRemainingWork !== undefined) {
       return '请先在执行成果中核对上次设备交接。'
     }
     const blocked = workflowActionBlocker(snapshot, task, action, actor, workflowInputs)
-    const settings = workflowInputs?.current?.template?.settings
-    if (blocked || action !== 'approve_plan' || settings?.kind !== 'workflow-template' || !settings.collaboration) return blocked
-    const needsPlan = settings.nodes.some(node => node.stage === 'planning' && node.outputs.includes('implement') ||
-      node.stage === 'developing' && node.inputs.includes('implement'))
-    if (needsPlan && !workflowInputs?.current?.documents.some(document => document.kind === 'implement')) {
-      return '请先在“选择流程与材料”中采纳已批准的实施计划。'
-    }
-    return null
+    return blocked ?? (action === 'approve_plan' && missingPlan ? '尚未采用已批准的实施计划。' : null)
   }
   const openDesign = (): void => openMaterial('design')
   async function enterPlanning(prepared: CruxWorkLocal): Promise<void> {
@@ -229,7 +244,6 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
       setLocatorOpen(true)
       return
     }
-    setDevelopmentOpen(true)
     if (team && task.workflow?.stage === 'dev_ready') {
       inFlight.current = true; setPending(true); setError('')
       try {
@@ -242,17 +256,20 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
           if (!source.owns()) return
           if (!result?.ok) { setError(result && !result.ok ? result.error : '操作未完成，请核对原任务。'); return }
           completed('begin_development', result.data)
+          return
         }
       } catch (cause) { if (source.owns()) setError(cause instanceof Error ? cause.message : '开发环境尚未核对。'); return }
       finally { inFlight.current = false; if (mounted.current) setPending(false) }
     }
-    setError(''); setOpenDevelopment((value) => value + 1)
+    setError('')
+    setDevelopmentOpen(true)
+    setOpenDevelopment(value => value + 1)
   }
   async function invoke(action: CruxTaskAction): Promise<void> {
     if (!owns() || inFlight.current || useCrux.getState().busy) return
     const blocker = actionBlocker(action)
     if (blocker) { setError(blocker); return }
-    if (action === 'begin_development') { await begin(); return }
+    if (action === 'begin_development' && task.workflow) { await begin(); return }
     if (action === 'approve_plan' && workspaceContext.state === 'connected' && api.cruxGovernance) {
       if (planningOccupied) { setError('请先停止并核对原规划清理。'); return }
       inFlight.current = true; setPending(true); setError('')
@@ -350,7 +367,7 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
       setDialog({ action, stage: task.workflow?.stage, ...(nativeResults?.executionId ? { body: deliverySummary(nativeResults), delivery: nativeResults } : {}) })
       return
     }
-    if (action === 'start_design' || action === 'accept') {
+    if (action === 'start_design' || action === 'accept' || action === 'begin_development') {
       inFlight.current = true
       setPending(true); setError('')
       try {
@@ -358,18 +375,24 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
           ? api.crux.transitionTask({ taskId: task.id, action, expectedStage: task.workflow?.stage, expectedUpdatedAt: task.updatedAt })
           : { ok: false as const, error: '原任务来源已不可操作，请重新打开。' })
         if (!source.owns()) return
-        if (result?.ok) { completed(action, result.data); if (action === 'start_design') openDesign() }
+        if (result?.ok) {
+          if (action === 'begin_development' && linkedJira && !task.workflow) setAutoStartDevelopment(true)
+          completed(action, result.data)
+          if (action === 'start_design') openDesign()
+        }
         else setError(result && !result.ok ? result.error : '操作未完成')
       } finally { inFlight.current = false; if (mounted.current) setPending(false) }
       return
     }
-    setDialog({ action, stage: task.workflow?.stage })
+    setDialog({ action, stage: task.workflow?.stage, inputs: action === 'arrange' ? workflowInputs ?? undefined : undefined })
   }
   const cancelled = snapshot.taskStatuses.find((status) => status.id === task.statusId)?.category === 'cancelled'
   const closed = cancelled || snapshot.taskStatuses.find((status) => status.id === task.statusId)?.category === 'done'
   const actions = !closed ? getCruxTaskActions(task) : []
   const reviewingPrd = reviewState.state === 'ready' && reviewState.document?.latestSubmission?.status === 'pending'
-  const primaryCandidate = task.triagePending && actions.includes('arrange') && canHandle ? 'arrange' : actions.find((action) => canAct(action) && !['request_info', 'decline', 'return_design', 'return_development', 'return_delivery', 'reassign'].includes(action))
+  const intake = !task.workflow || task.workflow.stage === 'accepted'
+  const intakeReady = !linkedJira || !intake || Boolean(workflowInputs?.current) || !canAdoptInputs || Boolean(workflowInputs?.admission.blockers.length)
+  const primaryCandidate = !intakeReady ? undefined : task.triagePending && actions.includes('arrange') && canAct('arrange') ? 'arrange' : actions.find((action) => canAct(action) && !['request_info', 'decline', 'return_design', 'return_development', 'return_delivery', 'reassign'].includes(action))
   const previousTest = task.workflow?.history.slice().reverse().find(item => item.action === 'submit_test' && item.executionDelivery)
   const handoffBlocker = testHandoffBlocker(nativeResults, workflowInputs)
   const deliveryReady = Boolean(nativeResults?.executionId && !handoffBlocker && nativeResults.device?.pendingRemainingWork === undefined &&
@@ -378,20 +401,21 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
     && nativeResults.artifacts.length && ['confirmed', 'needs-code'].includes(nativeResults.sync?.state ?? '')))
   const requiresCode = requiresWorkflowCodeDelivery(workflowInputs?.current)
   const needsDesktop = workspaceContext.state !== 'local' && !productTaskApi() && !nativeDevelopmentApi()
-  const checkingInputs = workflowInputs === null && Boolean(onOpenInputs)
+  const checkingInputs = Boolean(linkedJira && intake && !intakeReady)
   const deferDelivery = primaryCandidate === 'submit_test' && workspaceContext.state !== 'local' &&
     (checkingInputs || Boolean(task.executor || requiresCode || handoffBlocker) && Boolean(productTaskApi()) && !deliveryReady)
-  const primary = deferDelivery ? undefined : primaryCandidate
+  const directPlan = linkedJira && primaryCandidate === 'arrange' && canStartAssignedTaskPlan(task, actor ?? undefined) &&
+    settings?.kind === 'workflow-template' && !settings.nodes.some(node => node.stage.startsWith('design')) &&
+    availableExecutionTargets(snapshot, task.spaceId).agents.some(agent => agent.id === task.executor?.id)
+  const primary = deferDelivery ? undefined : directPlan ? 'begin_development' : primaryCandidate
   const secondary = actions.filter((action) => canAct(action) && action !== primaryCandidate && !['request_info', 'decline', 'reassign'].includes(action))
   const more = actions.filter((action) => (['request_info', 'decline', 'reassign'].includes(action) ||
-    deferDelivery && !requiresCode && !handoffBlocker && !checkingInputs && action === 'submit_test') && (canHandle || canTransfer && action === 'reassign'))
-  const executionFirst = showDevelopment && ['developing', 'testing', 'acceptance', 'done'].includes(task.workflow?.stage ?? '')
-  const adoptedTemplate = workflowInputs?.current?.template?.settings
-  const usesCollaboration = adoptedTemplate?.kind === 'workflow-template' && Boolean(adoptedTemplate.collaboration)
+    deferDelivery && !requiresCode && !handoffBlocker && !checkingInputs && action === 'submit_test') && canAct(action))
+  const usesCollaboration = settings?.kind === 'workflow-template' && Boolean(settings.collaboration)
   const developmentCard = showDevelopment && !needsDesktop && <TaskDevelopmentCard snapshot={snapshot} task={task} resourceRefresh={resourceRefresh} usesCollaboration={usesCollaboration}
     planningOwnerRevision={planningOwnerRevision} openRequest={openDevelopment} onOpenInputs={onOpenInputs}
     onOpenAssignment={canHandle && actions.includes('reassign') ? () => void invoke('reassign') : undefined}
-    onOpenResources={onOpenResources} onExecutionChanged={() => setExecutionResultsRevision(revision => revision + 1)}
+    onOpenResources={onOpenResources} onExecutionChanged={() => setExecutionResultsRevision(revision => revision + 1)} autoStart={autoStartDevelopment}
     onEnter={enterPlanning} />
   const deliveryState = task.workflow?.deliveryState
   const eligibleTesters = primaryCandidate === 'submit_test'
@@ -399,32 +423,74 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
       .filter(({ member }) => member.id !== actor && (deliveryState ? member.id === deliveryState.roles.testOwnerId : member.projectRoles?.includes('tester'))) : []
   const designatedTester = eligibleTesters.length === 1 ? eligibleTesters[0].member.id : undefined
   const handoffReady = Boolean(deliveryReady && workflowInputs && nativeResults?.handoffPreflight?.ready && (!deliveryState || deliveryState.currentDeliveryId))
+  const disabled = Boolean(collaborationDisabled || pending || busy)
+  const verifyIntake = linkedJira && intake && onOpenInputs && (!workflowInputs?.current ||
+    workflowInputs.admission.status !== 'ready' || taskBriefChanged(workflowInputs))
+  const adoptionAllowed = canAdoptInputs && workflowInputs?.adoption?.canAdopt !== false
+  const needsInputs = Boolean(verifyIntake && !closed && (adoptionAllowed || primaryCandidate === 'arrange' &&
+    (checkingInputs || workflowInputs?.admission.status !== 'ready')))
+  const showReview = !documents || reviewState.state === 'ready' && Boolean(reviewState.document)
   function actionButton(action: CruxTaskAction, primaryAction = false): JSX.Element {
     if (requiresCode && generalWorkIsFixed(task) && (action === 'arrange' || action === 'submit_delivery') && onOpenInputs) {
-      return <Button key={action} size="sm" variant="outline" disabled={pending || busy} onClick={onOpenInputs}>核对日常工作流程</Button>
+      return <Button key={action} size="sm" variant="outline" disabled={Boolean(pending || busy)} onClick={onOpenInputs}>核对日常工作流程</Button>
     }
-    if (action === 'arrange' && hasAssignedNextStep(task)) return <AssignedTaskNextStep
+    if (action === 'arrange' && !linkedJira && hasAssignedNextStep(task)) return <AssignedTaskNextStep
       key={JSON.stringify([task.id, task.createdAt, handler, task.workflow?.history.at(-1)?.id])}
-      task={task} source={source} disabled={pending || busy || workflowInputs === null && Boolean(onOpenInputs)}
+      task={task} source={source} disabled={Boolean(disabled || checkingInputs)}
       designFirst={workflowInputs?.current?.template?.settings.kind === 'workflow-template' &&
         workflowInputs.current.template.settings.nodes.some(node => node.stage === 'designing' || node.stage === 'design_ready' || node.stage === 'design_review')}
       onCompleted={updated => completed(action, updated)} />
     const Icon = ACTION_ICONS[action]
-    const unavailable = action === 'begin_development' && !nativeDevelopmentApi() && !productTaskApi()
+    const unavailable = action === 'begin_development' && !!task.workflow && !nativeDevelopmentApi() && !productTaskApi()
     const label = action === 'submit_test' && handoffReady && designatedTester
       ? `确认交给${snapshot.members.find(member => member.id === designatedTester)?.name ?? '负责人'}测试`
       : action === 'submit_test' && needsDesktop && requiresCode ? '核对交付并提测'
+      : action === 'arrange' && linkedJira ? '安排处理'
       : action === 'arrange' && task.triagePending ? '分配负责人' : workflowActionLabel(action, task)
     const blocker = actionBlocker(action)
-    return <Tooltip key={action} label={blocker ?? (action === 'approve_plan' && planningOccupied ? '请先停止并核对原规划清理' : unavailable ? '查看原团队、空间与任务的桌面定位信息' : label)} side="bottom"><Button variant={primaryAction ? 'primary' : 'outline'} size="sm" disabled={pending || busy || Boolean(blocker) || action === 'approve_plan' && planningOccupied} onClick={() => void invoke(action)}>{pending && primaryAction ? <Loader2 size={14} className="animate-spin" /> : <Icon size={14} />}{unavailable ? '在桌面继续开发' : label}</Button></Tooltip>
+    const planningNeedsInputs = (action === 'begin_development' || action === 'approve_plan') && workflowInputs &&
+      (workflowInputs.admission.status !== 'ready' || taskBriefChanged(workflowInputs))
+    if (onOpenInputs && (planningNeedsInputs || blocker && (checkingInputs || workflowInputs?.admission.status !== 'ready'))) {
+      return <Button size="sm" variant="soft" onClick={onOpenInputs}>核对本轮依据</Button>
+    }
+    if (action === 'approve_plan' && missingPlan && onOpenInputs) {
+      return <Button size="sm" variant="soft" onClick={onOpenInputs}>采用实施计划</Button>
+    }
+    const blocked = blocker ?? (action === 'approve_plan' && planningOccupied ? '请先停止并核对原规划清理' : null)
+    return <Tooltip key={action} label={blocked ?? (unavailable ? '查看桌面定位信息' : label)} side="bottom" wrap>
+      <Button variant={primaryAction ? 'primary' : 'outline'} size="sm" disabled={disabled || Boolean(blocked)} onClick={() => void invoke(action)}>
+        {pending && primaryAction ? <Loader2 size={14} className="animate-spin motion-reduce:animate-none" /> : <Icon size={14} />}
+        {unavailable ? '在桌面继续开发' : label}
+      </Button>
+    </Tooltip>
   }
-  const workbenchView = <div key="workbench" ref={workbench} tabIndex={-1}><WorkflowWorkbench snapshot={snapshot} task={task} cancelled={cancelled} canHandle={canHandle || actions.some(canAct)} onMaterialWork={openMaterial} onOpenInputs={onOpenInputs} shared={workspaceContext.state !== 'local'} reviewState={reviewState} actorId={actor} writable={Boolean(writable && workspaceContext.state === 'connected')} actions={<>
-      {primary && actionButton(primary, !reviewingPrd)}{secondary.map((action) => actionButton(action))}
-      {more.length > 0 && <Dropdown align="right" width={170} trigger={({ toggle }) => <Button size="sm" variant="ghost" onClick={toggle} aria-label="更多流程操作"><MoreHorizontal size={16} /></Button>}>{close => more.map((action) => <DropdownItem key={action} disabled={busy || pending} onClick={() => { close(); void invoke(action) }} icon={<span>{action === 'decline' ? <X size={14} /> : action === 'reassign' ? <Users size={14} /> : <FileQuestion size={14} />}</span>}>{workflowActionLabel(action, task)}</DropdownItem>)}</Dropdown>}
-    </>} /></div>
-  const collaborationPanel = workspaceContext.state !== 'local' && task.workflow && <div key="collaboration" ref={collaboration} tabIndex={-1}>
+  const workbenchView = <div ref={workbench} tabIndex={-1}>
+    <WorkflowWorkbench snapshot={snapshot} task={task} cancelled={cancelled} canHandle={canHandle}
+      onMaterialWork={openMaterial} onOpenInputs={onOpenInputs} shared={workspaceContext.state !== 'local' && showReview}
+      reviewState={reviewState} actorId={actor} writable={Boolean(writable && workspaceContext.state === 'connected')}
+      actions={<>
+        {checkingInputs
+          ? <span role="status" className="inline-flex items-center gap-1.5 text-my-xs text-my-secondary"><Loader2 size={13} className="animate-spin motion-reduce:animate-none" />正在准备任务</span>
+          : needsInputs && onOpenInputs
+          ? !documents?.inputsOpen && <Button size="sm" variant={reviewingPrd ? 'ghost' : 'soft'} onClick={onOpenInputs}>
+              <ClipboardCheck size={14} />{adoptionAllowed ? '核对需求' : '查看本轮依据'}
+            </Button>
+          : primary && actionButton(primary, !reviewingPrd && !documents?.inputsOpen)}
+        {!needsInputs && secondary.map(action => actionButton(action))}
+        {more.length > 0 && <Dropdown align="right" width={170} trigger={({ toggle, open }) =>
+          <Button size="sm" variant="ghost" onClick={toggle} aria-expanded={open} aria-label="更多流程操作"><MoreHorizontal size={16} /></Button>}>
+          {close => more.map(action => {
+            const Icon = ACTION_ICONS[action]
+            return <DropdownItem key={action} disabled={disabled} icon={<Icon size={14} />}
+              onClick={() => { close(); void invoke(action) }}>{workflowActionLabel(action, task)}</DropdownItem>
+          })}
+        </Dropdown>}
+      </>} />
+    {error && <div className="collab-inline-error" role="alert">{error}</div>}
+  </div>
+  const collaborationPanel = workspaceContext.state !== 'local' && task.workflow && (!linkedJira || !intake) && <div key="collaboration" ref={collaboration} tabIndex={-1}>
       <TaskWorkflowCollaboration task={task} inputs={workflowInputs}
-        disabled={Boolean(collaborationDisabled || busy || pending)} onOpenInputs={onOpenInputs} onOpenResources={onOpenResources}
+        disabled={Boolean(collaborationDisabled || busy || pending)} onOpenInputs={linkedJira ? undefined : onOpenInputs} onOpenResources={onOpenResources}
         onOpenMaterial={() => openMaterial('implement')} onSelectPlan={text => {
           if (owns() && task.workflow?.stage === 'planning') openMaterial('implement', 'work', text)
         }} />
@@ -432,16 +498,20 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
     </div>
   const collaborationFirst = usesCollaboration || task.workflow?.stage === 'planning'
   return <section className="collab-task-workflow" aria-label="任务流程">
-    {(closed || !hasAssignedNextStep(task)) && <WorkflowRail task={task} cancelled={cancelled} />}
-    {success?.updatedAt === task.updatedAt && <p role="status" className="workflow-transition-result"><CircleCheck size={17} /><span>{success.message}</span></p>}
+    {task.workflow && !intake && !cancelled && <WorkflowRail task={task} />}
+    {workbenchView}
     {collaborationFirst && collaborationPanel}
-    {!executionFirst && workbenchView}
     {showDevelopment && workspaceContext.state !== 'local' && <TaskPlanningCard key={`planning:${scopeKey}:${actor}:${task.id}:${task.createdAt}`} snapshot={snapshot} task={task} onOwnerChange={occupied => {
       setPlanningOccupied(occupied)
       if (planningOwner.current !== null && planningOwner.current !== occupied) setPlanningOwnerRevision(revision => revision + 1)
       planningOwner.current = occupied
     }} onOpenMaterial={receipt => {
       if (!source.owns()) return
+      if (documents) {
+        documents.showEditor({ kind: 'implement', mode: 'work', documentId: receipt.documentId, versionId: receipt.versionId ?? undefined })
+        onMaterialCommitted?.()
+        return
+      }
       setMaterialsOpen(true)
       setMaterialEntry(current => ({ kind: 'implement', mode: 'work', requestId: (current?.requestId ?? 0) + 1, documentId: receipt.documentId, versionId: receipt.versionId ?? undefined }))
       onMaterialCommitted?.()
@@ -459,19 +529,18 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
       <div><Button size="sm" variant="outline" onClick={() => setLocatorOpen(true)}>在桌面继续开发</Button></div>}
     {usesCollaboration ? developmentCard : showDevelopment && !needsDesktop && <div key={task.workflow?.stage} ref={development} tabIndex={-1} className="space-y-3">
       <button type="button" aria-expanded={developmentOpen} onClick={() => setDevelopmentOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${developmentOpen ? 'rotate-90' : ''}`} />
+        <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={developmentOpen} />
         <span>工程与执行</span>
       </button>
       <DisclosureGrid open={developmentOpen}>
         {developmentCard}
       </DisclosureGrid>
     </div>}
-    <TaskExecutionResults key={`results:${scopeKey}:${actor}:${task.id}:${task.createdAt}:${workspaceContext.authorizationRevision}:${currentTaskTestSubmission(task)?.executionDelivery?.manifest.versionId ?? ''}`} task={task} inputs={workflowInputs} refreshRevision={executionResultsRevision} onRead={setNativeResults} />
-    {executionFirst && workbenchView}
+    {(!linkedJira || !intake) && <TaskExecutionResults key={`results:${scopeKey}:${actor}:${task.id}:${task.createdAt}:${workspaceContext.authorizationRevision}:${currentTaskTestSubmission(task)?.executionDelivery?.manifest.versionId ?? ''}`} task={task} inputs={workflowInputs} refreshRevision={executionResultsRevision} onRead={setNativeResults} />}
     {!collaborationFirst && collaborationPanel}
-    <div ref={materials} className="workflow-stage-materials">
+    {!documents && <div ref={materials} className="workflow-stage-materials">
       <button type="button" aria-expanded={materialsOpen} onClick={() => setMaterialsOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${materialsOpen ? 'rotate-90' : ''}`} />
+        <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={materialsOpen} />
         <span>阶段材料与版本</span>
       </button>
       <DisclosureGrid open={materialsOpen}>
@@ -480,12 +549,15 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
           onOpenInputs={onOpenInputs} onPlanHandled={requestId => setMaterialEntry(current => current?.requestId === requestId ? { ...current, planText: undefined } : current)}
           onCommitted={() => { if (source.owns()) onMaterialCommitted?.() }} />
       </DisclosureGrid>
-    </div>
-    {error && <div className="collab-inline-error" role="alert">{error}</div>}
+    </div>}
     <ModalPresence value={dialog}>{(activeDialog) => <WorkflowActionDialog key={`${scopeKey}:${actor}:${task.id}:${activeDialog.action}${activeDialog.plan ? `:${taskInputCanonical(activeDialog.plan)}` : ''}`} source={source} snapshot={snapshot} task={task} workflowInputs={activeDialog.inputs ?? workflowInputs} action={activeDialog.action} expectedStage={activeDialog.stage} initialBody={activeDialog.body} initialPlan={activeDialog.plan} delivery={activeDialog.delivery} webDelivery={activeDialog.webDelivery} onEditPlan={plan => {
       if (!source.owns()) return
-      setMaterialsOpen(true)
       setDialog(null)
+      if (documents) {
+        requestAnimationFrame(() => documents.showEditor({ kind: 'implement', mode: 'work', documentId: plan.documentId }))
+        return
+      }
+      setMaterialsOpen(true)
       setMaterialEntry(current => ({ kind: 'implement', mode: 'work', requestId: (current?.requestId ?? 0) + 1, documentId: plan.documentId }))
       requestAnimationFrame(() => { if (source.owns()) materials.current?.scrollIntoView({ block: 'nearest' }) })
     }} onClose={() => setDialog(null)} onCompleted={(updated) => completed(activeDialog.action, updated)} />}</ModalPresence>
@@ -514,20 +586,25 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
   const template = workflowInputs?.current?.template?.settings
   const requiresCode = requiresWorkflowCodeDelivery(workflowInputs?.current)
   const codeAssignment = action === 'arrange' && requiresCode
-  const directDevelopment = template?.kind === 'workflow-template' &&
-    !template.nodes.some(node => ['design_ready', 'designing', 'design_review'].includes(node.stage)) &&
-    template.nodes.some(node => node.stage === 'developing')
+  const jiraArrangement = action === 'arrange' && (task.externalRef?.providerId === 'jira' || Boolean(task.jiraIssues?.length)) && workspaceContext.state === 'connected'
+  const directDevelopment = template?.kind === 'workflow-template'
+    ? !template.nodes.some(node => ['design_ready', 'designing', 'design_review'].includes(node.stage))
+    : jiraArrangement
+  const [nextStage, setNextStage] = useTaskDraftField<'design_ready' | 'dev_ready'>(draft, 'nextStage', directDevelopment ? 'dev_ready' : 'design_ready')
+  const [draftKind, setWorkKind] = useTaskDraftField<CruxTaskWorkKind>(draft, 'workKind', task.workKind ?? 'code')
+  const workKind = codeAssignment ? 'code' : draftKind
+  const responsibility = action === 'arrange' && workKind !== 'general' ? nextStage === 'design_ready' ? 'design' : 'development' : undefined
+  const candidates = workflowRecipients(snapshot, task, action, responsibility, workspaceContext.state === 'local', workflowInputs)
   const [recipient, setRecipient] = useTaskDraftField(draft, 'recipient', () => {
-    if (action === 'arrange' && directDevelopment) {
-      const candidates = workflowRecipients(snapshot, task, action, task.workKind === 'general' && !codeAssignment ? undefined : 'development',
-        workspaceContext.state === 'local', workflowInputs)
+    const handler = task.workflow?.handlerId ?? task.assigneeIds[0]
+    if (action === 'arrange' || action === 'approve_design' || action === 'reassign') {
       const preferred = candidates.filter(candidate => candidate.suggested)
-      if (preferred.length === 1) return preferred[0].member.id
+      if (action !== 'reassign' && preferred.length === 1) return preferred[0].member.id
       if (candidates.length === 1) return candidates[0].member.id
+      if (action !== 'approve_design' && handler && candidates.some(candidate => candidate.member.id === handler)) return handler
+      return ''
     }
     if (!['pass_test', 'submit_test', 'return_development', 'return_delivery'].includes(action)) return ''
-    const candidates = workflowRecipients(snapshot, task, action, undefined, workspaceContext.state === 'local', workflowInputs)
-    const handler = task.workflow?.handlerId ?? task.assigneeIds[0]
     if (action === 'submit_test' && (delivery || webDelivery || requiresCode)) {
       const testers = candidates.filter(item => item.suggested && item.member.id !== identity.actor)
       return testers.length === 1 ? testers[0].member.id : ''
@@ -539,12 +616,15 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
     if (action !== 'pass_test') return ''
     return candidates.length === 1 && candidates[0].member.id === handler ? handler : ''
   })
-  const [target, setTarget] = useTaskDraftField(draft, 'target', task.executor ? `${task.executor.kind}:${task.executor.id}` : 'manual')
+  const [target, setTarget] = useTaskDraftField(draft, 'target', () => {
+    if (task.executor) return `${task.executor.kind}:${task.executor.id}`
+    if (jiraArrangement && workKind === 'code' && agents.length === 1 &&
+      !(template?.kind === 'workflow-template' && template.collaboration)) return `agent:${agents[0].id}`
+    return 'manual'
+  })
   const [design, setDesign] = useTaskDraftField<DesignReference | null>(draft, 'design', () => action === 'approve_design' ? taskDesignReference(task) : null)
   const [version, setVersion] = useTaskDraftField(draft, 'version', task.iterationIds[0] ?? '')
-  const [nextStage, setNextStage] = useTaskDraftField<'design_ready' | 'dev_ready'>(draft, 'nextStage', directDevelopment ? 'dev_ready' : 'design_ready')
-  const [draftKind, setWorkKind] = useTaskDraftField<CruxTaskWorkKind>(draft, 'workKind', task.workKind ?? 'code')
-  const workKind = codeAssignment ? 'code' : draftKind
+  const fixedCriteria = action === 'arrange' ? workflowInputs?.current?.requirement?.brief.acceptanceCriteria : undefined
   const [criteria, setCriteria] = useTaskDraftField(draft, 'criteria', (task.acceptanceCriteria ?? []).join('\n'))
   const fixedDelivery = task.workflow?.deliveryState
   const testedExecution = currentTaskTestSubmission(task)?.executionDelivery
@@ -561,7 +641,10 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
   const [submitting, setSubmitting] = useState(false)
   const [creatingAgent, setCreatingAgent] = useState(false)
   const [configuringMembers, setConfiguringMembers] = useState(false)
-  const [agentNotice, setAgentNotice] = useState('')
+  const recipientField = useRef<HTMLDivElement>(null)
+  const executorField = useRef<HTMLDivElement>(null)
+  const criteriaField = useRef<HTMLTextAreaElement>(null)
+  const bodyField = useRef<HTMLTextAreaElement>(null)
   const [nativeResults, setNativeResults] = useState<ProductTaskResults | null>(delivery ?? null)
   const [checkingDelivery, setCheckingDelivery] = useState(action === 'submit_test' && workspaceContext.state === 'connected')
   const [deliveryError, setDeliveryError] = useState('')
@@ -588,8 +671,7 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
       }).finally(() => { if (current) setCheckingDelivery(false) })
     return () => { current = false }
   }, [action, workspaceContext.key, workspaceContext.state, task.id, task.createdAt])
-  const responsibility = action === 'arrange' && workKind !== 'general' ? nextStage === 'design_ready' ? 'design' : 'development' : undefined
-  const recipients = workflowRecipients(snapshot, task, action, responsibility, workspaceContext.state === 'local', workflowInputs)
+  const recipients = candidates
     .filter(item => action !== 'submit_test' || !webDelivery && !nativeResults?.executionId && !requiresCode ||
       item.member.id !== identity.actor)
   const inputBlocker = workflowActionBlocker(snapshot, task, action, identity.actor, workflowInputs)
@@ -602,7 +684,8 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
       template.nodes.some(node => node.stage === 'planning' && node.approvalRole === 'development')
       ? '请在工作区为负责同事分配开发角色，再将其加入当前空间。'
       : '暂无符合条件的空间成员，请由空间管理员补充成员或指定负责人。'
-  const recipientLabel = action === 'return_delivery' && task.workKind === 'general' ? '负责同事' : recipientRole(action)
+  const recipientLabel = responsibility === 'design' ? '设计负责人' : responsibility === 'development' ? '开发负责人'
+    : action === 'return_delivery' && task.workKind === 'general' ? '负责同事' : recipientRole(action)
   const stageChanged = task.workflow?.stage !== expectedStage
   const deliveryChanged = Boolean((action === 'submit_test' && workspaceContext.state === 'connected' || identity.delivery && ['pass_test', 'accept_delivery', 'return_development', 'return_delivery'].includes(action)) &&
     (identity.updatedAt !== task.updatedAt || identity.revision !== fixedDelivery?.revision ||
@@ -613,16 +696,17 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
     return mounted.current && canInteract() && !interactionSignal?.aborted && source.canWrite() && Boolean(current.snapshot &&
       current.snapshot.tasks.some((item) => item.id === task.id && item.createdAt === task.createdAt && item.spaceId === task.spaceId))
   }
-  function selectTarget(value: string): void {
-    setTarget(value)
-  }
   function suggestArrangementRecipient(stage: 'design_ready' | 'dev_ready', kind: CruxTaskWorkKind): void {
-    if (action !== 'arrange' || kind === 'general') return
-    const candidates = workflowRecipients(snapshot, task, action, stage === 'dev_ready' ? 'development' : 'design',
+    if (kind === 'general') return
+    const choices = workflowRecipients(snapshot, task, action, stage === 'dev_ready' ? 'development' : 'design',
       workspaceContext.state === 'local', workflowInputs)
-    if (candidates.some(candidate => candidate.member.id === recipient)) return
-    const suggestions = candidates.filter((candidate) => candidate.suggested)
-    setRecipient(suggestions.length === 1 ? suggestions[0].member.id : candidates.length === 1 ? candidates[0].member.id : '')
+    const suggestions = choices.filter(candidate => candidate.suggested)
+    if (suggestions.length === 1) setRecipient(suggestions[0].member.id)
+    else if (!choices.some(candidate => candidate.member.id === recipient)) setRecipient(choices.length === 1 ? choices[0].member.id : '')
+  }
+  function invalidField(message: string, field?: HTMLElement | null): void {
+    setError(message)
+    field?.focus()
   }
   async function save(): Promise<void> {
     if (!owns() || useCrux.getState().busy || inFlight.current || creatingAgent || configuringMembers || stageChanged || draft.stale) return
@@ -630,11 +714,11 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
     if (inputBlocker) { setError(inputBlocker); return }
     setError('')
     const handoffBody = fixedPlanBody ?? [body.trim(), design && ['submit_design', 'approve_design'].includes(action) ? designReferenceBody(design) : ''].filter(Boolean).join('\n\n')
-    if (BODY_REQUIRED.has(action) && !handoffBody) { setError(action === 'decline' && task.workflow && !task.triagePending ? '请填写取消原因' : '请填写本次交接内容，或选择共享设计固定版本'); return }
-    if (testedExecution && action === 'pass_test' && !handoffBody) { setError('请填写此交付版本的实际测试结果。'); return }
-    if (HANDED.has(action) && !recipients.some((candidate) => candidate.member.id === recipient)) { setError(`请明确选择本空间的${recipientLabel}；原处理人不会自动代收。`); return }
-    const acceptance = criteria.split('\n').map((item) => item.trim()).filter(Boolean)
-    if (action === 'arrange' && !acceptance.length) { setError('请补充至少一项验收标准'); return }
+    if (BODY_REQUIRED.has(action) && !handoffBody) return invalidField(`请填写${bodyLabel}`, bodyField.current)
+    if (testedExecution && action === 'pass_test' && !handoffBody) return invalidField('请填写实际测试结果', bodyField.current)
+    if (HANDED.has(action) && !recipients.some(candidate => candidate.member.id === recipient)) return invalidField(`请选择${recipientLabel}`, recipientField.current?.querySelector('button'))
+    const acceptance = fixedCriteria ?? criteria.split('\n').map((item) => item.trim()).filter(Boolean)
+    if (action === 'arrange' && !acceptance.length) return invalidField('请补充至少一项验收标准', criteriaField.current)
     const testRun = testing && testDelivery ? buildTaskTestRun(testDelivery, body, testDraft) : null
     if (testing && !testRun) { setError('请填写本轮测试说明并逐项记录实际结果。'); return }
     if (action === 'pass_test' && (fixedDelivery ? !latestTest && !testRun : !task.acceptanceCriteria?.length || task.acceptanceCriteria.some(criterion => !checked.includes(criterion)))) {
@@ -643,9 +727,10 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
     }
     let executor: CruxExecutorRef | null | undefined
     if (assigning) {
-      const [kind, id] = target.split(':')
+      const kind = target.split(':', 1)[0]
+      const id = target.slice(kind.length + 1)
       const entry = kind === 'agent' ? agents.find((item) => item.id === id) : kind === 'crew' ? crews.find((item) => item.id === id) : undefined
-      if (target !== 'manual' && !entry) { setError('原执行配置已不可用，请重新选择。'); return }
+      if (target !== 'manual' && !entry) return invalidField('原执行配置已不可用，请重新选择。', executorField.current?.querySelector('button'))
       executor = entry && (kind === 'agent' || kind === 'crew') ? { kind, id: entry.id, name: entry.name } : null
     }
     const input: CruxTransitionTaskInput = { taskId: task.id, action, expectedStage, expectedUpdatedAt: task.updatedAt,
@@ -667,7 +752,7 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
       const result = await run(workflowActionLabel(action, task), async () => {
         if (!owns()) return { ok: false as const, error: '原任务来源已不可操作，请重新打开。' }
         let reviewedInputs: TaskInputRead | undefined
-        if (workspaceContext.state === 'connected' && workflowNeedsInputCheck(action)) {
+        if (workspaceContext.state === 'connected' && (workflowNeedsInputCheck(action) || action === 'arrange' && originalInputIdentity)) {
           const bridge = api.cruxGovernance
           if (!bridge || !originalInputIdentity) return { ok: false as const, error: '任务流程尚未核对，请关闭交接并核对任务输入。' }
           const inputs = await bridge.inputs({ workspaceKey: workspaceContext.key, taskId: task.id, spaceId: task.spaceId, taskCreatedAt: task.createdAt })
@@ -679,7 +764,7 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
           const blocker = workflowActionBlocker(currentSnapshot, task, action, identity.actor, inputs.value)
           if (blocker) return { ok: false as const, error: blocker }
           if (HANDED.has(action) && !workflowRecipients(currentSnapshot, task, action, responsibility, false, inputs.value).some(candidate => candidate.member.id === recipient)) return { ok: false as const, error: '所选同事不符合当前任务的交接职责，请重新选择。' }
-          input.expectedInputs = taskInputTransitionFence(inputs.value)
+          if (workflowNeedsInputCheck(action)) input.expectedInputs = taskInputTransitionFence(inputs.value)
           reviewedInputs = inputs.value
         }
         if (action === 'approve_plan' && workspaceContext.state === 'connected') {
@@ -749,42 +834,105 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
     catch (cause) { if (owns()) setError(cause instanceof Error ? cause.message : '交接失败') }
     finally { inFlight.current = false; if (mounted.current) setSubmitting(false) }
   }
-  return <Modal open onClose={onClose} width={560} ariaLabel={workflowActionLabel(action, task)} placement="center"><div className="collab-flow-dialog-header"><h2>{action === 'arrange' && task.triagePending ? '接纳并安排' : workflowActionLabel(action, task)}</h2><Button variant="ghost" size="sm" onClick={onClose} aria-label="关闭交接"><X size={16} /></Button></div>
+  const bodyLabel = action === 'decline' && task.workflow && !task.triagePending ? '取消原因'
+    : action === 'pass_test' && testedExecution ? '实际测试结果' : BODY_LABELS[action] ?? '交接说明'
+  const closeMembers = (): void => {
+    setConfiguringMembers(false)
+    recipientField.current?.querySelector('button')?.focus()
+  }
+  const closeAgent = (): void => {
+    setCreatingAgent(false)
+    executorField.current?.querySelector('button')?.focus()
+  }
+  const dialogTitle = jiraArrangement ? '安排处理' : action === 'arrange' && task.triagePending ? '接纳并安排' : workflowActionLabel(action, task)
+  return <Modal open onClose={onClose} width={560} ariaLabel={dialogTitle} placement="center">
+    <div className="collab-flow-dialog-header">
+      <h2>{dialogTitle}</h2>
+      <Button variant="ghost" size="sm" onClick={onClose} aria-label="关闭交接"><X size={16} /></Button>
+    </div>
     <div className="collab-flow-dialog-body my-scrollbar"><fieldset disabled={busy || submitting || stageChanged} className="flex min-w-0 flex-col gap-4">
-      {assigning && <div className="space-y-3"><Field label="执行配置"><Select className="w-full" value={target} onChange={(val) => selectTarget(val)} options={[{ value: 'manual', label: '人工处理' }, ...(target !== 'manual' && ![...agents.map((item) => `agent:${item.id}`), ...crews.map((item) => `crew:${item.id}`)].includes(target) ? [{ value: target, label: '原执行配置已不可用，请重新选择', disabled: true }] : []), ...crews.map((crew) => ({ value: `crew:${crew.id}`, label: `小队 · ${crew.name}` })), ...agents.map((agent) => ({ value: `agent:${agent.id}`, label: `Agent · ${agent.name}` }))] } /></Field>
-        <div className="flex flex-wrap items-center gap-2"><p className="min-w-0 flex-1 text-my-xs text-my-tertiary">{agents.length ? '此处保存执行配置；实际启动需在工作区确认。' : '本空间暂无可独立指派的 Agent，可先创建。'}</p><Button size="sm" variant="outline" disabled={busy || submitting} onClick={() => setCreatingAgent((value) => !value)}>新建空间 Agent</Button></div>
-        {agentNotice && <p role="status" className="text-my-xs text-my-secondary">{agentNotice}</p>}
-        {creatingAgent && <WorkflowAgentSetup snapshot={snapshot} task={task} onClose={() => setCreatingAgent(false)} onCreated={(id) => { if (owns()) { setTarget(`agent:${id}`); setCreatingAgent(false); setAgentNotice('空间 Agent 已创建并选用；交接草稿已保留。') } }} />}
+      {action === 'arrange' && <div className="workflow-arrangement-fields">
+        {!codeAssignment && <Field label="工作内容"><Select ariaLabel="工作内容" className="w-full" value={workKind} onChange={val => {
+          const kind = val === 'general' ? 'general' : 'code'
+          setWorkKind(kind)
+          suggestArrangementRecipient(nextStage, kind)
+        }} options={[{ value: 'code', label: '研发工作' }, { value: 'general', label: '日常工作' }]} /></Field>}
+        {workKind === 'code' && <Field label="下一步"><Select ariaLabel="下一步" className="w-full" value={nextStage} onChange={val => {
+          const stage = val === 'dev_ready' ? 'dev_ready' : 'design_ready'
+          setNextStage(stage)
+          suggestArrangementRecipient(stage, workKind)
+        }} options={[{ value: 'design_ready', label: '先做设计' }, { value: 'dev_ready', label: '直接开发' }]} /></Field>}
+      </div>}
+      {HANDED.has(action) && <div ref={recipientField} className="min-w-0 space-y-1">
+        <Field label={recipientLabel}>
+          <Select ariaLabel={recipientLabel} className="w-full" value={recipient} onChange={setRecipient} options={[
+            { value: '', label: '选择空间成员' },
+            ...(recipient && !recipients.some(candidate => candidate.member.id === recipient) ? [{ value: recipient, label: '原处理人已不可选，请重新选择', disabled: true }] : []),
+            ...recipients.map(({ member }) => ({ value: member.id, label: member.name }))
+          ]} />
+        </Field>
+        <div className="flex flex-wrap items-center gap-2">
+          {!recipients.length ? <p role="status" className="min-w-0 flex-1 text-my-xs text-my-warning-text">
+            {requiredRole ? `请指定${recipientLabel}` : noRecipient}
+          </p> : missingRole && <span className="text-my-xs text-my-warning-text">暂无匹配职责的成员</span>}
+          <Button size="sm" className="ml-auto" variant="ghost" disabled={creatingAgent} aria-expanded={configuringMembers}
+            onClick={() => setConfiguringMembers(value => !value)}>
+            {requiredRole ? '配置任务交付负责人' : workspaceContext.canManage ? '添加空间成员' : '查看空间成员'}
+          </Button>
+        </div>
+        <DisclosureGrid open={configuringMembers} mode="flow">
+          <WorkflowSpaceMembers snapshot={snapshot} task={task} requiredRole={requiredRole} onClose={closeMembers} />
+        </DisclosureGrid>
+      </div>}
+      {assigning && <div ref={executorField} className="min-w-0 space-y-1">
+        <Field label="执行配置"><Select ariaLabel="执行配置" className="w-full" value={target} onChange={setTarget} options={[
+          { value: 'manual', label: '人工处理' },
+          ...(target !== 'manual' && ![...agents.map(item => `agent:${item.id}`), ...crews.map(item => `crew:${item.id}`)].includes(target)
+            ? [{ value: target, label: '原执行配置已不可用，请重新选择', disabled: true }] : []),
+          ...crews.map(crew => ({ value: `crew:${crew.id}`, label: crew.name, icon: <Users size={14} /> })),
+          ...agents.map(agent => ({ value: `agent:${agent.id}`, label: agent.name }))
+        ]} /></Field>
+        <div className="flex flex-wrap items-center gap-2">
+          {!agents.length && <span className="text-my-xs text-my-tertiary">暂无可指派的 Agent</span>}
+          <Button size="sm" className="ml-auto" variant="ghost" aria-expanded={creatingAgent} disabled={busy || submitting || configuringMembers}
+            onClick={() => setCreatingAgent(value => !value)}>新建空间 Agent</Button>
+        </div>
+        <DisclosureGrid open={creatingAgent} mode="flow">
+          <WorkflowAgentSetup snapshot={snapshot} task={task} onClose={closeAgent}
+            onCreated={id => { if (owns()) { setTarget(`agent:${id}`); closeAgent() } }} />
+        </DisclosureGrid>
       </div>}
       {action === 'arrange' && <>
-        <div className={codeAssignment ? 'space-y-2' : 'grid grid-cols-2 gap-3'}>
-          {!codeAssignment && <Field label="工作内容"><Select className="w-full" value={workKind} onChange={(val) => {
-            const kind = val === 'general' ? 'general' : 'code'
-            setWorkKind(kind)
-            suggestArrangementRecipient(nextStage, kind)
-          }} options={[{ value: 'code', label: '研发工作' }, { value: 'general', label: '日常工作' }]} /></Field>}
-          {workKind === 'code' && <Field label="下一步"><Select className="w-full" value={nextStage} onChange={(val) => {
-            const stage = val === 'dev_ready' ? 'dev_ready' : 'design_ready'
-            setNextStage(stage)
-            suggestArrangementRecipient(stage, workKind)
-          }} options={[{ value: 'design_ready', label: '先做设计' }, { value: 'dev_ready', label: '直接开发' }]} /></Field>}
-        </div>
-        {!task.iterationIds.length && <Field label="版本（选填）"><Select className="w-full" value={version} onChange={(val) => setVersion(val)} options={[{ value: '', label: '未排期' }, ...snapshot.iterations.filter((item) => item.spaceId === task.spaceId && item.status !== 'completed').map((item) => ({ value: item.id, label: item.name }))]} /></Field>}
-        <Field label="验收标准"><textarea className={textareaClass} value={criteria} onChange={(event) => setCriteria(event.target.value)} placeholder="每行一项" /></Field></>}
+        {fixedCriteria ? <WorkflowDetailsDisclosure label={`本轮验收项 · ${fixedCriteria.length} 项`} summaryClassName="text-my-sm text-my-secondary">
+          <ul className="mt-2 list-disc space-y-1 break-words pl-4 text-my-sm">{fixedCriteria.map(item => <li key={item}>{item}</li>)}</ul>
+        </WorkflowDetailsDisclosure> : <Field label="验收标准"><textarea ref={criteriaField} className={textareaClass} aria-label="验收标准"
+          aria-invalid={!!error && !criteria.trim()} value={criteria} onChange={event => setCriteria(event.target.value)} /></Field>}
+        {!task.iterationIds.length && <Field label="版本（选填）"><Select ariaLabel="版本" className="w-full" value={version} onChange={setVersion}
+          options={[{ value: '', label: '未排期' }, ...snapshot.iterations.filter(item => item.spaceId === task.spaceId && item.status !== 'completed').map(item => ({ value: item.id, label: item.name }))]} /></Field>}
+      </>}
       {action === 'pass_test' && (fixedDelivery
-        ? <p className="my-item-description">{latestTest ? `本轮测试记录 · ${latestTest.id}` : '当前交付尚无测试记录。'}</p>
+        ? <p className="my-item-description break-words">{latestTest ? `本轮测试 · ${latestTest.summary}` : '本轮待测'}</p>
         : <div className="flex flex-col gap-3">{(task.acceptanceCriteria ?? []).map((criterion) => <label key={criterion} className="flex items-start gap-2 text-my-sm"><Checkbox checked={checked.includes(criterion)} onChange={(next) => setChecked((previous) => next ? [...previous, criterion] : previous.filter((item) => item !== criterion))} /><span>{criterion}</span></label>)}</div>)}
       {testEditor && testDelivery && <WorkflowDetailsDisclosure label="记录本轮测试结果" defaultOpen={!latestTest} className="space-y-2" summaryClassName="my-item-title">
         <TaskTestRunFields delivery={testDelivery} value={testDraft} onChange={setTestDraft} />
       </WorkflowDetailsDisclosure>}
-      {webDelivery && <p className="my-item-description">本轮交付 · {webDelivery.outputCount} 项成果 · {webDelivery.reference.manifest.digest.slice(0, 12)}</p>}
+      {webDelivery && <p className="my-item-description">本轮交付 · {webDelivery.outputCount} 项成果</p>}
       {testedExecution && ['pass_test', 'return_development', 'accept_delivery', 'return_delivery'].includes(action) &&
-        <p className="my-item-description break-words">本轮交付 · {testedExecution.manifest.digest.slice(0, 12)}</p>}
+        <WorkflowDetailsDisclosure label="本轮交付版本" className="my-item-description"><p className="break-all">{testedExecution.manifest.digest}</p></WorkflowDetailsDisclosure>}
       {['submit_design', 'approve_design'].includes(action) && <DesignRevisionPicker task={task} purpose={action === 'approve_design' ? 'approve' : 'submit'} value={design} onChange={setDesign} disabled={submitting || busy} />}
       {planReference ? <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2"><span className="my-item-title min-w-0 flex-1 break-words">{planReference.title}</span>{onEditPlan && <Button size="sm" variant="ghost" onClick={() => { if (owns()) onEditPlan(planReference) }}><Pencil size={13} />修改材料</Button>}</div>
         <div aria-label="已采用的技术方案" className="my-scrollbar max-h-72 overflow-auto"><TeamMarkdown text={fixedPlanBody ?? ''} identity={`${planReference.documentId}:${planReference.versionId}:${planReference.bodyDigest}`} /></div>
-      </div> : BODY_LABELS[action] && <Field label={action === 'decline' && task.workflow && !task.triagePending ? '取消原因' : action === 'pass_test' && testedExecution ? '实际测试结果' : BODY_LABELS[action] ?? '交接说明'}><textarea autoFocus className={textareaClass} rows={action === 'submit_design' ? 8 : 4} placeholder={action === 'submit_design' ? '可直接编写设计方案、关键交互与评审重点，或关联上方共享设计版本。' : undefined} value={body} onChange={(event) => setBody(event.target.value)} onKeyDown={(event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) { event.preventDefault(); void save() } }} /></Field>}
+      </div> : BODY_LABELS[action] && <Field label={bodyLabel}>
+        <textarea ref={bodyField} aria-label={bodyLabel} aria-invalid={!!error && BODY_REQUIRED.has(action) && !body.trim()}
+          autoFocus={!HANDED.has(action) || Boolean(recipient)} className={textareaClass} rows={action === 'submit_design' ? 8 : 4}
+          value={body} onChange={event => setBody(event.target.value)} onKeyDown={event => {
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+              event.preventDefault()
+              void save()
+            }
+          }} />
+      </Field>}
       {action === 'submit_test' && nativeResults?.canFinish && !nativeResults.checkpoint && <div className="space-y-3">
         <Field label="交付代码"><Select className="w-full" value={codeKind} onChange={(val) => setCodeKind(val === 'git-commit' ? 'git-commit' : 'captured')} options={[{ value: 'captured', label: '本次捕获的工程文件' }, { value: 'git-commit', label: '已核实的 Git 提交' }]} /></Field>
         {codeKind === 'git-commit' && <><Field label="代码基线"><input className={inputClass} value={codeBase} onChange={event => setCodeBase(event.target.value)} placeholder="完整对象编号" /></Field><Field label="交付提交"><input className={inputClass} value={codeCommit} onChange={event => setCodeCommit(event.target.value)} placeholder="完整对象编号" /></Field></>}
@@ -793,18 +941,20 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
       {(deliveryError || deliveryChanged) && <p role="alert" className="collab-inline-error">{deliveryError || '交付版本已变化，请关闭后核对当前成果。'}</p>}
       {action === 'submit_test' && nativeResults?.executionId && !nativeResults.handoffPreflight.ready && <div role="status" className="space-y-1">{nativeResults.handoffPreflight.blockers.map(blocker => <p key={blocker} className="text-my-xs text-my-warning-text">{blocker}</p>)}</div>}
       {['supplement', 'approve_plan', 'submit_delivery'].includes(action) && !task.acceptanceCriteria?.length && <Field label={action === 'submit_delivery' ? '验收要确认的结果' : '测试要验证的结果'}><textarea className={textareaClass} value={criteria} onChange={(event) => setCriteria(event.target.value)} placeholder="每行一项" /></Field>}
-      {HANDED.has(action) && <Field label={action === 'arrange' ? workKind === 'general' ? '负责同事' : nextStage === 'design_ready' ? '设计负责人' : '开发负责人' : recipientLabel}>
-        <Select className="w-full" value={recipient} onChange={setRecipient} options={[
-          { value: '', label: '请选择空间成员' },
-          ...(recipient && !recipients.some((candidate) => candidate.member.id === recipient) ? [{ value: recipient, label: '原处理人已不可选，请重新选择', disabled: true }] : []),
-          ...recipients.map(({ member, reason }) => ({ value: member.id, label: `${member.name}${member.id === identity.actor ? '（自己）' : ''} · ${reason}` }))
-        ]} />
-        <p className="mt-1 text-my-xs text-my-tertiary">{!recipients.length ? noRecipient : recipient
-          ? recipients.find((candidate) => candidate.member.id === recipient)?.reason ?? '请重新核对接收人。'
-          : '负责同事接收任务并确认交接，Agent 按执行配置工作。'}</p>
-      </Field>}
-      {HANDED.has(action) && <div className="space-y-3">{requiredRole && !recipients.length ? <p role="status" className="text-my-xs text-my-warning-text">此任务尚无可接收交付的指定{requiredRole === 'testOwnerId' ? '测试' : '验收'}负责人，请先核对空间成员与任务职责。</p> : missingRole && <p role="status" className="text-my-xs text-my-warning-text">未找到{responsibility === 'design' ? '设计' : action === 'submit_test' ? '测试' : '开发'}职责匹配的空间成员。可添加同事，或明确指定本空间成员负责本次工作。</p>}<Button size="sm" variant="outline" onClick={() => setConfiguringMembers((value) => !value)}>{requiredRole ? '配置任务交付负责人' : workspaceContext.canManage ? '添加空间成员' : '查看空间成员'}</Button>{configuringMembers && <WorkflowSpaceMembers snapshot={snapshot} task={task} requiredRole={requiredRole} onClose={() => setConfiguringMembers(false)} />}</div>}
     </fieldset>{draft.stale && <div role="alert" className="collab-inline-error"><span>任务内容已更新，草稿已保留。</span><WorkflowDetailsDisclosure label="查看当前任务" className="w-full"><div className="mt-1 space-y-1"><p className="whitespace-pre-wrap break-words">{task.title}{task.description ? `\n${task.description}` : ''}</p><ul className="list-disc pl-4">{task.acceptanceCriteria?.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul></div></WorkflowDetailsDisclosure><Button size="sm" disabled={busy || submitting || stageChanged} onClick={() => { if (owns()) draft.review() }}>已核对，继续编辑</Button></div>}{stageChanged && <div role="alert" className="collab-inline-error">任务阶段已更新，请关闭后核对当前进度。</div>}{(error || inputBlocker) && <div role="alert" className="collab-inline-error">{error || inputBlocker}</div>}</div>
-    <footer className="collab-flow-dialog-footer">{draft.hasDraft && <Button variant="ghost" className="mr-auto" disabled={busy || submitting} onClick={() => { if (owns()) { draft.discard(); onClose() } }}>放弃草稿</Button>}<Button variant="outline" onClick={onClose}>{action === 'decline' && task.workflow && !task.triagePending ? '返回' : '取消'}</Button><Button variant="primary" disabled={busy || submitting || creatingAgent || configuringMembers || stageChanged || draft.stale || Boolean(inputBlocker || deliveryError || deliveryChanged || checkingDelivery)} onClick={() => void save()}>{submitting && <Loader2 size={14} className="animate-spin" />}{action === 'arrange' ? '确认安排' : action === 'reassign' ? '确认转交' : action === 'submit_test' ? '人工确认并交给测试' : workflowActionLabel(action, task)}</Button></footer>
+    <footer className="collab-flow-dialog-footer">
+      {draft.hasDraft && <Button variant="ghost" className="mr-auto" disabled={busy || submitting} onClick={() => {
+        if (!owns()) return
+        draft.discard()
+        onClose()
+      }}>放弃草稿</Button>}
+      <Button variant="outline" onClick={onClose}>{action === 'decline' && task.workflow && !task.triagePending ? '返回' : '取消'}</Button>
+      <Button variant={creatingAgent || configuringMembers ? 'outline' : 'primary'}
+        disabled={busy || submitting || creatingAgent || configuringMembers || stageChanged || draft.stale ||
+          Boolean(inputBlocker || deliveryError || deliveryChanged || checkingDelivery)} onClick={() => void save()}>
+        {submitting && <Loader2 size={14} className="animate-spin motion-reduce:animate-none" />}
+        {action === 'arrange' ? '确认安排' : action === 'reassign' ? '确认转交' : action === 'submit_test' ? '人工确认并交给测试' : workflowActionLabel(action, task)}
+      </Button>
+    </footer>
   </Modal>
 }

@@ -461,10 +461,15 @@ export function useConversationThread(
         : value)
     }
 
-    function canDisplayObserved(projection: ConversationThreadProjection): boolean {
+    function canDisplayObserved(projection: ConversationThreadProjection, allowActiveTransition = false): boolean {
       if (projection.relations.children.some(child => child.status === 'waiting')) return false
       const thread = projection.thread
       if (thread.archivedAt || projection.relations.parent) return true
+      // 活跃流式回合或刚从活跃回合结算时，thread.updatedAt 会先于异步 markVisited 前进；
+      // 必须立即展示推送增量，避免退化为数秒一次的低频轮询卡顿。
+      if (allowActiveTransition) return true
+      if (projection.activeRun && isActiveRun(projection.activeRun)) return true
+      if (projection.runtimeRequests.some(item => item.status === 'pending')) return true
       const timestamp = (value: ConversationThread['lastVisitedAt']): number =>
         (typeof value === 'string' ? Date.parse(value) : value?.epochMilliseconds) || 0
       return timestamp(thread.updatedAt) <= timestamp(thread.lastVisitedAt)
@@ -538,10 +543,14 @@ export function useConversationThread(
       try {
         const base = projectionCache.get(key)?.projection
         const previous = base?.cursor
+        const hadActiveRun = Boolean(
+          (base?.activeRun && isActiveRun(base.activeRun))
+          || base?.runtimeRequests.some(item => item.status === 'pending'),
+        )
         let merged: ConversationThreadProjection | undefined
         let hasMore = false
         if (previous && base) {
-          if (observed && !canDisplayObserved(base)) return
+          if (observed && !canDisplayObserved(base, hadActiveRun)) return
           const result = observed && observationId
             ? await api.conversationObservedDelta(observationId, previous)
             : await api.conversationEventDelta({
@@ -585,7 +594,7 @@ export function useConversationThread(
           if (!observed) request('poll')
           return
         }
-        if (observed && !canDisplayObserved(merged)) return
+        if (observed && !canDisplayObserved(merged, hadActiveRun)) return
         const now = Date.now()
         merged = expireRequests(merged, now)
         const latest = projectionCache.get(key)?.projection
@@ -595,7 +604,7 @@ export function useConversationThread(
           pendingApprovalCount(previousRequests) !== pendingApprovalCount(merged.runtimeRequests)) {
           approvalsChanged = true
         }
-        if (!observed && approvalsChanged) {
+        if (approvalsChanged) {
           approvalsChanged = false
           onApprovalsChanged?.()
         }

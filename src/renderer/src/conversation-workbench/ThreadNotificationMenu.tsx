@@ -1,4 +1,4 @@
-import { ArchiveRestore, Bell, Bot, MoreHorizontal, Search, Tag } from 'lucide-react'
+import { ArchiveRestore, Bell, Bot, HardDrive, MoreHorizontal, Search, Tag } from 'lucide-react'
 import type { JSX } from 'react'
 import { useMy } from '@/my/store'
 import { Dropdown, DropdownDivider, DropdownItem } from '@/my/ui'
@@ -8,15 +8,17 @@ export function ConversationOverflowMenu({
   onFind,
   onTags,
   onAdopt,
+  onManageWorktree,
   onInspectWorkflow,
 }: {
   readonly onFind?: () => void
   readonly onTags?: () => void
   readonly onAdopt?: () => void
+  readonly onManageWorktree?: () => void
   readonly onInspectWorkflow?: () => void
 }): JSX.Element {
   const hasPrimary = Boolean(onFind || onTags || onAdopt)
-  const hasSecondary = Boolean(onInspectWorkflow)
+  const hasSecondary = Boolean(onManageWorktree || onInspectWorkflow)
 
   return (
     <Dropdown
@@ -73,6 +75,17 @@ export function ConversationOverflowMenu({
             </DropdownItem>
           )}
           {hasPrimary && <DropdownDivider />}
+          {onManageWorktree && (
+            <DropdownItem
+              icon={<HardDrive size={14} aria-hidden="true" />}
+              onClick={() => {
+                close()
+                onManageWorktree()
+              }}
+            >
+              管理工作树…
+            </DropdownItem>
+          )}
           {onInspectWorkflow && (
             <DropdownItem
               icon={<ArchiveRestore size={14} aria-hidden="true" />}

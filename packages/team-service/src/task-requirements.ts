@@ -5,6 +5,7 @@ import { pushActivity } from '@shared/crux-domain/activity-inbox'
 import { executeCruxDomain } from '@shared/crux-domain/commands'
 import { CruxError } from '@shared/crux-domain/errors'
 import { cruxSnapshotSchema } from '@shared/crux-schema'
+import { jiraBusinessTaskMappingSchema } from '@shared/jira-business-hooks'
 import { taskInputCanonical } from '@shared/team-canonical'
 import { TEAM_MAX_RESPONSE_BYTES, teamIdSchema } from '@shared/team-platform'
 import {
@@ -39,6 +40,17 @@ export function taskBrief(host: GovernanceHost, ctx: Context): TaskBrief {
   return brief(ctx.task, currentPostInput(ctx.task, comments))
 }
 
+/** Intake defaults only. An external reference never grants Jira access or authorizes a business hook. */
+export function hasJiraIntakeSource(host: GovernanceHost, { projectId, task }: Context): boolean {
+  if (task.externalRef) return task.externalRef.providerId === 'jira'
+  const rows = host.all(`SELECT recordJson FROM jira_business_task_mappings WHERE projectId=?
+    AND json_extract(recordJson,'$.task.taskId')=? AND json_extract(recordJson,'$.task.spaceId')=?
+    AND json_extract(recordJson,'$.task.taskCreatedAt')=? LIMIT 2`, projectId, task.id, task.spaceId, task.createdAt)
+  if (rows.length !== 1) return false
+  const mapping = governanceStored(jiraBusinessTaskMappingSchema, rows[0].recordJson)
+  return mapping.projectId === projectId && mapping.task.projectId === projectId && mapping.task.instanceId === host.identity().instanceId
+}
+
 export function adoptionPreview(host: GovernanceHost, ctx: Context, canAdopt: boolean, manager: boolean): Preview {
   const { task, projectId, principal } = ctx
   const actor = principal.person.userId
@@ -49,8 +61,12 @@ export function adoptionPreview(host: GovernanceHost, ctx: Context, canAdopt: bo
     projectId, task.id, task.spaceId, task.createdAt)
   const source = taskBrief(host, ctx)
   const fixed = fixedPostInput(task)
+  const missingDescription = !source.description.trim()
+  const jira = (missingDescription || !source.acceptanceCriteria.length) && hasJiraIntakeSource(host, ctx)
   return {
     brief: source,
+    ...(jira && missingDescription ? { jiraTitleOnly: true } : {}),
+    ...(jira && !source.acceptanceCriteria.length && source.title.trim() ? { suggestedCriteria: [source.title.trim()] } : {}),
     ...(fixed && taskInputCanonical(fixed) !== taskInputCanonical(postFromBrief(source)) ? { fixedPostChanged: true } : {}),
     canAdopt,
     canRevise: canAdopt && (!delivery || (delivery.roles.productOwnerId
@@ -83,7 +99,7 @@ export function commitRequirement(host: GovernanceHost, ctx: Context, preview: P
   const actorId = principal.person.userId
   const criteria = adoption.criteria ?? preview.brief.acceptanceCriteria
   const prd = documents.find(item => item.kind === 'prd')
-  if (!prd && !preview.brief.description.trim()) governanceFail('TASK_INPUT_DESCRIPTION_REQUIRED', '请先补充任务描述，说明要解决的问题。')
+  if (!prd && !preview.brief.description.trim() && !preview.jiraTitleOnly) governanceFail('TASK_INPUT_DESCRIPTION_REQUIRED', '请先补充任务描述，说明要解决的问题。')
   if (!criteria.length || criteria.some(text => !text.trim())) governanceFail('TASK_INPUT_CRITERIA_REQUIRED', '请至少补充一条可核对的验收项。')
   if (new Set(criteria).size !== criteria.length) governanceFail('TASK_INPUT_CRITERIA_CONFLICT', '请合并重复的验收项。')
   const state = task.workflow?.deliveryState

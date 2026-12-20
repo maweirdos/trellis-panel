@@ -20,6 +20,8 @@ export interface DriverCapabilityContract {
   readonly steer: boolean
   readonly nativeThinkingStream: boolean
   readonly structuredFileDiff: boolean
+  /** 个人工作区（非只读/托管受限任务）下宿主驱动原生接入交互式工具权限审批桥接。 */
+  readonly personalToolApproval?: boolean
 }
 
 const CANONICAL_EFFORT_ALIASES: Readonly<Record<string, CanonicalReasoningEffort>> = {

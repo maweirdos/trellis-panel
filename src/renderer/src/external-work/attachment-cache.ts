@@ -31,11 +31,11 @@ const inflightImageLoads = new Map<string, Promise<ExternalAttachmentLoadResult>
 const inflightDetailLoads = new Map<string, Promise<ExternalWorkItemDetail | null>>()
 
 function imageKey(
-  scope: Pick<ExternalWorkScope, 'providerId' | 'connectionId' | 'instanceId'>,
+  scope: ExternalWorkScope,
   remoteId: string,
   attachmentId: string
 ): string {
-  return `${scope.providerId}:${scope.connectionId}:${scope.instanceId}:${remoteId}:${attachmentId}`
+  return JSON.stringify([scope.providerId, scope.connectionId, scope.connectionRevision, scope.instanceId, remoteId, attachmentId])
 }
 
 function storeInCache(key: string, entry: CachedExternalAttachment): void {
@@ -60,7 +60,7 @@ function storeInCache(key: string, entry: CachedExternalAttachment): void {
 
 /** 同步读取已缓存图片（刷新 LRU 顺序），供抽屉与灯箱首帧 0ms 瞬开。 */
 export function getCachedExternalAttachment(
-  scope: Pick<ExternalWorkScope, 'providerId' | 'connectionId' | 'instanceId'>,
+  scope: ExternalWorkScope,
   remoteId: string,
   attachmentId: string
 ): CachedExternalAttachment | null {
@@ -75,7 +75,7 @@ export function getCachedExternalAttachment(
 
 /** 清除单条已失效或解码异常的图片缓存，供重试重新拉取。 */
 export function invalidateCachedExternalAttachment(
-  scope: Pick<ExternalWorkScope, 'providerId' | 'connectionId' | 'instanceId'>,
+  scope: ExternalWorkScope,
   remoteId: string,
   attachmentId: string
 ): void {
@@ -159,12 +159,12 @@ export function prefetchExternalWorkItem(
     }
   }
 
-  if (liveEntry?.detail && Date.now() - liveEntry.lastCheckedAt < DETAIL_FRESH_TTL_MS) {
+  if (liveEntry?.detail?.item.ref.connectionRevision === scope.connectionRevision && Date.now() - liveEntry.lastCheckedAt < DETAIL_FRESH_TTL_MS) {
     warmImages(liveEntry.detail)
     return
   }
 
-  const detailKey = `${scope.providerId}:${scope.connectionId}:${scope.instanceId}:${item.ref.remoteId}`
+  const detailKey = JSON.stringify([liveKey, scope.connectionRevision])
   if (inflightDetailLoads.has(detailKey)) return
 
   const task = api.externalWork
@@ -174,7 +174,8 @@ export function prefetchExternalWorkItem(
       displayKey: item.ref.displayKey
     })
     .then((res) => {
-      if (!res.ok) return null
+      if (!res.ok || externalLiveKey(res.data.item.ref) !== liveKey ||
+        res.data.item.ref.connectionRevision !== scope.connectionRevision) return null
       useExternalWorkLiveCache.getState().recordSnapshot(
         externalLiveKey(res.data.item.ref),
         { item: res.data.item, detail: res.data }

@@ -4,7 +4,7 @@ import { collaborationApiCatalog } from '@/model-collaboration/api-models'
 import { normalizeFeedbackDiagnostic } from '@/my/FeedbackNotice'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
 import { useMy } from '@/my/store'
-import { Button, Dropdown, DropdownHeader, DropdownItem } from '@/my/ui'
+import { Button, Dropdown, DropdownHeader, DropdownItem, Tooltip } from '@/my/ui'
 import { useApp } from '@/store'
 import { scheduleIntentPrewarm } from '@/utils/intent-prewarm'
 import { formatArtifactCommentsTextForDisplay } from '@shared/conversation/artifactCommentMessage'
@@ -839,15 +839,17 @@ export function ConversationComposer({
         {leadingControls}
         {onRuntimeModeChange && <Dropdown disabled={!interactive || modesDisabled} placement="top" align="left" gap={8} width={276}
           positionAnchorRef={runtimeTriggerRef}
-          trigger={({ open, toggle }) => <button ref={runtimeTriggerRef} type="button"
-            className="my-composer-control acp-mode-trigger"
-            data-risk={runtimeMode === 'full-access' ? 'high' : undefined}
-            aria-label={`执行权限：${runtimeModeLabel}`} aria-haspopup="menu" aria-expanded={open}
-            disabled={!interactive || modesDisabled} onClick={toggle}>
-            {runtimeModeIcon}
-            <span>{runtimeModeLabel}</span>
-            <ChevronDown size={11} className="opacity-60" aria-hidden="true" />
-          </button>}>
+          trigger={({ open, toggle }) => <Tooltip label={`执行权限：${runtimeModeLabel}`}>
+            <button ref={runtimeTriggerRef} type="button"
+              className="my-composer-control acp-mode-trigger"
+              data-risk={runtimeMode === 'full-access' ? 'high' : undefined}
+              aria-label={`执行权限：${runtimeModeLabel}`} aria-haspopup="menu" aria-expanded={open}
+              disabled={!interactive || modesDisabled} onClick={toggle}>
+              {runtimeModeIcon}
+              <span>{runtimeModeLabel}</span>
+              <ChevronDown size={11} className="opacity-60" aria-hidden="true" />
+            </button>
+          </Tooltip>}>
           {close => <>
             <DropdownHeader>执行权限</DropdownHeader>
             <DropdownItem icon={<Shield size={14} aria-hidden="true" />}

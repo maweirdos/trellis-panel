@@ -5,6 +5,7 @@ import { canReadCruxSpace } from '@shared/crux-domain/commands'
 import { cruxSnapshotSchema } from '@shared/crux-schema'
 import { collaborationPolicyForStage, workflowRoleIssue } from '@shared/team-collaboration-policy'
 import {
+  BUILT_IN_AUTHOR_ID, BUILT_IN_ENGINEERING, BUILT_IN_ENGINEERING_TEXT, builtInEngineeringText, createEngineeringImplementationPreset, isBuiltInEngineering,
   governanceCommandSchema, governanceListQuerySchema, governancePackageSchema, governanceReceiptSchema, governanceVersionSchema,
   type GovernanceCommand, type GovernancePackage, type GovernanceReceipt, type GovernanceVersion, type GovernanceLessonOrigin
 } from '@shared/team-governance'
@@ -30,6 +31,14 @@ export function governanceCas(actual: number, expected: number): void {
 export function governanceNext(value: number): number {
   if (!Number.isSafeInteger(value) || value >= Number.MAX_SAFE_INTEGER) governanceFail('CAPACITY_EXCEEDED', 'Governance revision exhausted', 503)
   return value + 1
+}
+
+export function builtInEngineeringVersion(): GovernanceVersion {
+  return {
+    ...BUILT_IN_ENGINEERING, number: 1, title: '工程实施（内置）',
+    authorId: BUILT_IN_AUTHOR_ID, createdAt: 0, settings: createEngineeringImplementationPreset(),
+    bodyDigest: governanceHash(BUILT_IN_ENGINEERING_TEXT), byteLength: Buffer.byteLength(BUILT_IN_ENGINEERING_TEXT)
+  }
 }
 
 export class TeamGovernance {
@@ -83,7 +92,8 @@ export class TeamGovernance {
   }
 
   text(version: GovernanceVersion): string {
-    const bytes = this.host.body(version.bodyDigest)
+    const builtIn = builtInEngineeringText(version)
+    const bytes = builtIn === undefined ? this.host.body(version.bodyDigest) : Buffer.from(builtIn)
     if (bytes.length !== version.byteLength || governanceHash(bytes) !== version.bodyDigest) governanceFail('CORRUPT_STORE', 'Fixed governance body failed verification', 503)
     return bytes.toString('utf8')
   }
@@ -109,7 +119,19 @@ export class TeamGovernance {
       z.strictObject({ versionId: teamIdSchema, workcopy: z.literal('1') }),
     ]).parse(raw.query ?? {})
     const ctx = this.context(principal, teamIdSchema.parse(raw.projectId), teamTaskProgressResourceIdSchema.parse(raw.spaceId))
-    const pkg = this.package(ctx, teamIdSchema.parse(raw.packageId))
+    const packageId = teamIdSchema.parse(raw.packageId)
+    if (query.versionId && isBuiltInEngineering({ packageId, versionId: query.versionId })) {
+      const selected = builtInEngineeringVersion()
+      const pkg: GovernancePackage = {
+        projectId: ctx.projectId, spaceId: ctx.space.id, packageId: selected.packageId, kind: 'workflow-template',
+        ownerId: selected.authorId, maintainerIds: [], approverIds: [], revision: selected.number, draft: selected,
+        status: 'disabled', publicationActive: false, submittedVersionId: null, published: null,
+        publishedBy: null, publishedAt: null, withdrawnVersionIds: [], createdAt: 0, updatedAt: 0
+      }
+      return { ...this.host.identity(), package: pkg, selected, text: this.text(selected),
+        ...('workcopy' in query && { workcopyRestricted: workcopyRestricted(this.host, ctx.projectId, selected, governanceHash) }) }
+    }
+    const pkg = this.package(ctx, packageId)
     const selected = this.version(ctx, pkg.packageId, query.versionId ?? pkg.draft.versionId, 'workcopy' in query)
     const versions = 'history' in query && query.history && pkg.kind === 'workflow-template'
       ? this.host.all('SELECT versionId, number FROM governance_versions WHERE packageId=? ORDER BY number DESC LIMIT 1000', pkg.packageId)

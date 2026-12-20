@@ -511,6 +511,17 @@ export const ipcInvoke = {
   resource: {
     prewarmIntent: 'resource:prewarmIntent'
   },
+  resourceMonitor: {
+    getSettings: 'resourceMonitor:getSettings',
+    updateSettings: 'resourceMonitor:updateSettings',
+    resetSettings: 'resourceMonitor:resetSettings',
+    getSnapshot: 'resourceMonitor:getSnapshot',
+    subscribe: 'resourceMonitor:subscribe',
+    unsubscribe: 'resourceMonitor:unsubscribe',
+    setPaused: 'resourceMonitor:setPaused',
+    reclaimMemory: 'resourceMonitor:reclaimMemory',
+    terminateProcess: 'resourceMonitor:terminateProcess'
+  },
   doc: {
     open: 'doc:open',
     read: 'doc:read',
@@ -750,6 +761,8 @@ export const ipcEvent = {
   windowMaximized: 'window:maximized',
   /** GUI 潮汐资源治理器向所有渲染窗口推送的当前资源档位（取代旧版无订阅者的 memory-pressure） */
   resourceTier: 'resource:tier',
+  resourceMonitorSample: 'resourceMonitor:sample',
+  resourceMonitorSettingsChanged: 'resourceMonitor:settingsChanged',
   documentOriginReturn: 'doc:origin-return',
   /** 速记窗已显示（渲染层收到后重新聚焦编辑区） */
   quickTodoShown: 'quicktodo:shown',

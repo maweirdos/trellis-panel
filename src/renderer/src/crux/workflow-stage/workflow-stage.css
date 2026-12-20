@@ -11,24 +11,53 @@
   align-items: center;
   gap: var(--my-space-8);
   min-width: 0;
+  padding: var(--my-space-8) var(--my-space-12);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim);
 }
 .collab-task-workflow .workflow-handoff-record {
   min-width: 0;
   font-size: var(--my-text-xs);
   color: var(--my-txt-secondary);
 }
-.collab-task-workflow .workflow-handoff-record summary { cursor: pointer; }
-.collab-task-workflow .workflow-transition-result {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--my-space-8);
-  padding: var(--my-space-12);
-  border-radius: var(--my-radius-md);
-  background: var(--my-bg-layer-1);
-  color: var(--my-txt-primary);
-  font-size: var(--my-text-sm);
+.task-workflow-panel {
+  scroll-margin-block: var(--my-space-12);
 }
-.collab-task-workflow .workflow-transition-result svg { flex-shrink: 0; color: var(--my-txt-success-primary); }
+.task-workflow-panel:focus-visible,
+.workflow-workbench:focus-within .my-disclosure-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-4);
+  border-radius: var(--my-radius-base);
+}
+.workflow-current-stage {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
+  align-items: center;
+  gap: var(--my-space-8);
+  overflow-wrap: anywhere;
+}
+.workflow-arrangement-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--my-space-12);
+}
+.collab-flow-dialog-footer { flex-wrap: wrap; }
+.collab-task-breadcrumb[data-linked] .collab-task-source-chip {
+  min-width: 0;
+  color: var(--my-txt-secondary);
+  gap: var(--my-space-4);
+}
+@container embedded-task-post (max-width: 35rem) {
+  .collab-task-detail-header { flex-wrap: wrap; padding-inline: var(--my-space-12); }
+  .collab-task-breadcrumb[data-linked] { max-width: 100%; }
+  .collab-task-breadcrumb .collab-task-source-meta { display: none; }
+  .collab-task-detail-header > .ml-auto { flex-wrap: wrap; max-width: 100%; }
+  .collab-task-detail-scroll { padding-inline: var(--my-space-14); }
+}
 .collab-task-workflow .workflow-stage-materials { min-width: 0; }
 
 @container (max-width: 460px) {

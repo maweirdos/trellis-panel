@@ -29,6 +29,8 @@ import { developmentLifecycle, installGuiLifecycleEndpoint } from './services/gu
 import { reclaimIdleResources } from './services/idle-resources'
 import { APPLICATION_ICON } from './services/notifications'
 import { attachWindowToResourceGovernor, registerResourceParticipant, startGuiResourceGovernor, stopGuiResourceGovernor } from './services/resource-governor'
+import { startAgentProcessPriorityWatcher, stopAgentProcessPriorityWatcher } from './services/resource-monitor/process-priority'
+import { readResourceMonitorSettings } from './services/resource-monitor/settings-store'
 import { applyMainWindowAppearance, mainWindowAppearance } from './services/window-appearance'
 import { TASKBAR_APPLICATION_ID, applyWindowsTaskbarBranding, prepareWindowsTaskbarShortcut } from './services/window-branding'
 import { installWindowNavigation, openExternalHttpUrl } from './services/window-navigation'
@@ -288,6 +290,7 @@ function releaseIdleQuickTodo(): void {
 }
 
 function stopMemoryPressureMonitor(): void {
+  stopAgentProcessPriorityWatcher()
   stopGuiResourceGovernor()
   if (prewarmTimer) {
     clearTimeout(prewarmTimer)
@@ -297,6 +300,7 @@ function stopMemoryPressureMonitor(): void {
 
 function reclaimIdleMainMemory(): void {
   if (guiClosing || daemonTrayExitPending) return
+  if (!readResourceMonitorSettings().autoReclaimOnPressure) return
   reclaimIdleResources()
 }
 
@@ -307,6 +311,7 @@ function startMemoryPressureMonitor(): void {
     onReclaimPressure: reclaimIdleMainMemory,
     onPushDaemonTier: (tier, freeBytes) => { pushResourceTierToDaemon(tier, freeBytes) }
   })
+  startAgentProcessPriorityWatcher()
 }
 
 /**

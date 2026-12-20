@@ -3,11 +3,12 @@ import { useEffect, useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
 import { PersonalWorkflowRun } from '@/crux/execution/PersonalWorkflowRun'
 import { CollaborationPolicySummary } from '@/crux/governance/CollaborationPolicyEditor'
+import { WorkflowAction } from '@/crux/governance/WorkflowComposer'
 import { useTaskDraft, useTaskDraftField } from '@/crux/pages/task-detail/task-drafts'
 import { useTaskSource } from '@/crux/pages/task-detail/use-task-source'
 import { useCrux } from '@/crux/store'
 import { Drawer, Field, Select, formatCollaborationTime } from '@/crux/ui'
-import { Button, Checkbox, SummaryDisclosure } from '@/my/ui'
+import { Button, Checkbox, ContentClamp, DisclosureGrid, LazyStage, SummaryDisclosure, useRetainedValue } from '@/my/ui'
 import { useApp } from '@/store'
 import { stableCommandId } from '@/utils/stable-command-id'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
@@ -89,11 +90,12 @@ function PersonalTaskPanel({ task, disabled, governance, actorId, snapshot }: Pr
   const [catalog, setCatalog] = useState<Catalog>()
   const [choices, setChoices] = useState<Choices>(() => fixed(null))
   const [preview, setPreview] = useState<{ name: string; text: string }>()
+  const visiblePreview = useRetainedValue(preview)
   const [history, setHistory] = useState<TaskInputBundle>()
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
+  const editor = useRef<HTMLDivElement>(null)
   const running = useRef(false)
   const request = useRef(0)
   const read = catalog?.read
@@ -102,6 +104,18 @@ function PersonalTaskPanel({ task, disabled, governance, actorId, snapshot }: Pr
   const settings = current?.template?.settings
   const collaborationId = personalCollaborationId(task)
   const locked = disabled || busy
+  const focusPending = useRef(false)
+  useEffect(() => { focusPending.current = open }, [editing, open])
+  useEffect(() => {
+    if (!focusPending.current || busy) return
+    const panel = editor.current
+    const target = editing ? panel?.querySelector<HTMLElement>('[aria-label="描述流程"], input')
+      : panel?.querySelector<HTMLElement>('button:not(:disabled)')
+    if (target) {
+      target.focus()
+      focusPending.current = false
+    }
+  }, [editing, open, busy, catalog])
   const load = async (reset: boolean): Promise<void> => {
     const ticket = ++request.current
     const [inputs, available, first] = await Promise.all([
@@ -146,7 +160,6 @@ function PersonalTaskPanel({ task, disabled, governance, actorId, snapshot }: Pr
     if (running.current || !source.owns()) return
     running.current = true
     setBusy(true)
-    setNotice('')
     setError('')
     try { await work() }
     catch (cause) { if (source.owns()) setError(cause instanceof Error ? cause.message : '操作未完成，请重试。') }
@@ -171,7 +184,6 @@ function PersonalTaskPanel({ task, disabled, governance, actorId, snapshot }: Pr
     const replaced = new Set(rules.filter(rule => rule.packageId === packageId).map(rule => rule.versionId))
     setChoices(previous => kind === 'workflow-template' ? { ...previous, template: versionId }
       : { ...previous, rules: [...previous.rules.filter(id => !replaced.has(id)), versionId] })
-    setNotice('已在本机启用，可在当前空间的其他任务中复用。')
   }
   const save = async (publish: boolean): Promise<void> => {
     if (!draft || !draft.title.trim() || !draft.text.trim()) throw new Error('请填写名称和正文。')
@@ -186,7 +198,7 @@ function PersonalTaskPanel({ task, disabled, governance, actorId, snapshot }: Pr
     setDraft(null)
     setEditing(false)
     await load(false)
-    if (!publish || !result.versionId) { setNotice('草稿已保存到本机。'); return }
+    if (!publish || !result.versionId) return
     await enable(draft.epoch, result.packageId, result.versionId, result.revision, false, draft.settings.kind)
   }
   const edit = async (pkg: GovernancePackage): Promise<void> => {
@@ -222,15 +234,15 @@ function PersonalTaskPanel({ task, disabled, governance, actorId, snapshot }: Pr
     }
     const commandId = await stableCommandId(taskInputCanonical({ taskId: task.id, command }))
     if (!source.canWrite()) return
-    const result = value(await governance.adopt({ ...taskScope, command: { ...command, commandId } }))
+    value(await governance.adopt({ ...taskScope, command: { ...command, commandId } }))
     if (!source.owns()) return
     await useCrux.getState().run('读取本机采用结果', () => api.crux.snapshot())
     await load(true)
-    setNotice(`已采用本机输入 r${result.result.revision}。`)
     if (policy && source.owns()) setOpen(false)
   }
   const create = (kind: GovernancePackage['kind']): void => {
     if (!read) return
+    setError('')
     setDraft(newPersonalDraft(kind, read.epoch))
     setEditing(true)
   }
@@ -260,10 +272,14 @@ function PersonalTaskPanel({ task, disabled, governance, actorId, snapshot }: Pr
       <PersonalWorkflowRun key={JSON.stringify([read.instanceId, read.projectId, task.spaceId, task.id, task.createdAt])}
         task={task} inputs={read} disabled={locked || read.admission.status !== 'ready'} />}
     <Drawer open={open} width={660} title="本机规则与流程" onClose={() => setOpen(false)}>
-      <div className="min-w-0 space-y-4">
+      <div ref={editor} className="min-w-0 space-y-4">
+        <LazyStage layout="flow" loading={!catalog && !error && !editing} revealKey={editing ? 'editor' : 'catalog'}
+          label="读取本机规则与流程" contentClassName="min-w-0 space-y-4">
         {editing && draft ? <PersonalWorkflowEditor draft={draft} change={setDraft} save={publish => void run(() => save(publish))}
           spaceId={spaceId} busy={locked} back={() => {
-            if (!draft.base && !draft.title && !draft.text) setDraft(null)
+            if (!draft.base && !draft.title.trim() && !draft.text.trim() && !draft.description?.trim() &&
+              !(draft.settings.kind === 'workflow-template' && draft.settings.collaboration)) setDraft(null)
+            setError('')
             setEditing(false)
           }} /> : catalog && read && candidates && <>
           <div className="flex flex-wrap items-center gap-2">
@@ -304,14 +320,14 @@ function PersonalTaskPanel({ task, disabled, governance, actorId, snapshot }: Pr
           </div>)}
           {candidates.blockers.map(problem => <p key={problem} className="collab-inline-error">{problem}</p>)}
           {read.adoption?.canAdopt && changed && <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="primary" disabled={locked || !!candidates.blockers.length} onClick={() => void run(adopt)}>确认本轮采用</Button>
+            <WorkflowAction size="sm" variant="primary" disabled={locked} reason={candidates.blockers[0]} onClick={() => void run(adopt)}>确认本轮采用</WorkflowAction>
             {current && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setChoices(fixed(current))}>恢复当前选择</Button>}
           </div>}
           {catalog.packages.length > 0 && <SummaryDisclosure summary="管理本机规则与流程" defaultOpen={!current}>
             <div className="divide-y divide-my-line">{catalog.packages.map(pkg => <div key={pkg.packageId} className="flex flex-wrap items-center gap-2 py-2">
               <span className="my-item-title min-w-0 flex-1 break-words">{versionName(pkg.draft)}</span>
               <span className="my-item-description">{pkg.status === 'published' ? '已启用' : pkg.status === 'disabled' ? '已停用' : '草稿'}</span>
-              <Button size="sm" variant="ghost" disabled={locked || !!draft} onClick={() => void run(() => edit(pkg))}>编辑</Button>
+              <WorkflowAction size="sm" variant="ghost" disabled={locked} reason={draft ? '请先保存或放弃本次编辑' : ''} onClick={() => void run(() => edit(pkg))}>编辑</WorkflowAction>
               {['draft', 'review'].includes(pkg.status) && <Button size="sm" variant="outline" disabled={locked}
                 onClick={() => void run(() => enable(read.epoch, pkg.packageId, pkg.draft.versionId, pkg.revision, pkg.status === 'review', pkg.kind))}>启用</Button>}
             </div>)}</div>
@@ -328,14 +344,20 @@ function PersonalTaskPanel({ task, disabled, governance, actorId, snapshot }: Pr
                 <Button key={item.versionId} variant="ghost" size="sm" onClick={() => void run(() => show(item))}>{versionName(item)}</Button>)}
             </div>
           </SummaryDisclosure>}
-          {preview && <section className="space-y-2 rounded-my-base border border-my-line bg-my-panel p-3">
-            <h3 className="my-item-title">{preview.name}</h3>
-            <p className="whitespace-pre-wrap break-words text-my-sm text-my-secondary">{preview.text}</p>
-            <Button size="sm" variant="ghost" onClick={() => setPreview(undefined)}>收起正文</Button>
-          </section>}
+          <DisclosureGrid mode="flow" open={!!preview}>
+            <section className="space-y-2 rounded-my-base border border-my-line bg-my-panel p-3">
+              <h3 className="my-item-title">{visiblePreview?.name}</h3>
+              <ContentClamp>
+                <p className="whitespace-pre-wrap break-words text-my-sm text-my-secondary">{visiblePreview?.text}</p>
+              </ContentClamp>
+              <Button size="sm" variant="ghost" onClick={() => setPreview(undefined)}>收起正文</Button>
+            </section>
+          </DisclosureGrid>
         </>}
-        {error && <p role="alert" className="collab-inline-error">{error}</p>}
-        {notice && <p role="status" className="my-item-description">{notice}</p>}
+        </LazyStage>
+        {error && <div role="alert" className="collab-inline-error">{error}
+          {!catalog && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run(() => load(true))}>重试</Button>}
+        </div>}
       </div>
     </Drawer>
   </section>

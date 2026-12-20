@@ -18,6 +18,7 @@ import { withCruxDomainSnapshot } from '@shared/crux-domain/store'
 import { cruxRemoteCommandSchema, cruxRemoteSnapshotSchema, type CruxRemoteSnapshot } from '@shared/crux-remote'
 import { cruxSnapshotSchema } from '@shared/crux-schema'
 import type { FeishuMemberTaskCommand } from '@shared/feishu-member'
+import { jiraBusinessTaskMappingSchema, type JiraBusinessIssue } from '@shared/jira-business-hooks'
 import { teamIdSchema, teamRoleSchema, TEAM_MAX_RESPONSE_BYTES, type TeamCommandReply } from '@shared/team-platform'
 import type { TeamTaskRef } from '@shared/team-task-execution'
 import type { TeamTaskStatusView } from '@shared/team-task-inputs'
@@ -274,7 +275,20 @@ export class TeamCruxWorkspace {
     const present = (values: string[], allowed: Set<string>): string[] => values.filter((id) => allowed.has(id))
     const optional = (value: string | undefined, allowed: Set<string>): string | undefined => value && allowed.has(value) ? value : undefined
     const codeDelivery = codeDeliveryTaskIds(this.host, projectId, snapshot.tasks)
+    const jiraIssues = new Map<string, NonNullable<CruxTask['jiraIssues']>>()
+    const visibleTasks = new Map(snapshot.tasks.map(task => [task.id, task]))
+    const instance = this.host.identity().instanceId
+    for (const row of this.host.all('SELECT recordJson FROM jira_business_task_mappings WHERE projectId=?', projectId)) {
+      const mapping = jiraBusinessTaskMappingSchema.parse(JSON.parse(string(row, 'recordJson')))
+      const { task, issue } = mapping
+      const visible = visibleTasks.get(task.taskId)
+      if (mapping.projectId !== projectId || task.instanceId !== instance || task.projectId !== projectId ||
+        !visible || visible.spaceId !== task.spaceId || visible.createdAt !== task.taskCreatedAt) continue
+      jiraIssues.set(visible.id, [...(jiraIssues.get(visible.id) ?? []),
+        { instanceId: issue.instanceId, remoteId: issue.issueId, projectId: issue.remoteProjectId }])
+    }
     snapshot.tasks = snapshot.tasks.map((task): TeamTaskStatusView => ({ ...task, typeId: optional(task.typeId, typeIds), parentTaskId: optional(task.parentTaskId, taskIds),
+      jiraIssues: jiraIssues.get(task.id),
       requiresCodeDelivery: codeDelivery.has(task.id) || undefined,
       lightweightSource: task.workflow ? (hasOnlyIntakeHistory(task) && this.provenConversationTask(projectId, task) ? 'conversation' : undefined) : task.lightweightSource,
       conversations: task.conversations?.filter(link => link.actorId === userId),
@@ -468,7 +482,7 @@ export class TeamCruxWorkspace {
 
   createJiraIntakeTask(principal: StorePrincipal, input: {
     projectId: string; commandId: string; expectedEpoch: string; spaceId: string; title: string;
-    description: string | null; assigneeId?: string
+    description: string | null; assigneeId?: string; issue: JiraBusinessIssue
   }): TeamTaskRef {
     const { projectId, commandId, expectedEpoch, spaceId, title, description, assigneeId } = input
     this.authorize(principal, projectId, 'createTask')
@@ -476,6 +490,17 @@ export class TeamCruxWorkspace {
     const space = workspace.snapshot.spaces.find(entry => entry.id === spaceId)
     if (!space || space.archived || !space.memberIds.includes(principal.person.userId)) {
       throw new TeamServiceError('JIRA_TASK_FORBIDDEN', 'Jira intake requires membership in the active target space', 403)
+    }
+    const { instanceId, issueId, remoteProjectId } = input.issue
+    const linked = workspace.snapshot.tasks.filter(task => task.externalRef?.providerId === 'jira' &&
+      task.externalRef.instanceId === instanceId && task.externalRef.remoteId === issueId)
+    if (linked.length) {
+      const existing = linked[0]
+      if (linked.length !== 1 || existing.spaceId !== spaceId || existing.creatorId !== principal.person.userId ||
+        existing.externalRef?.projectId !== remoteProjectId) {
+        throw new TeamServiceError('JIRA_TASK_SCOPE_CONFLICT', '已有工单关联，请核对原任务及所属空间。', 409)
+      }
+      return { instanceId: this.host.identity().instanceId, projectId, spaceId, taskId: existing.id, taskCreatedAt: existing.createdAt }
     }
     const assigneeIds = assigneeId && space.memberIds.includes(assigneeId) ? [assigneeId] : []
     const result = this.applyBusinessCommand(principal, projectId, {
@@ -498,11 +523,39 @@ export class TeamCruxWorkspace {
     return space.id
   }
 
+  /** Only an existing business mapping may select an intake task without a desktop reference. */
+  private resolveJiraCreate(snapshot: CruxSnapshot, projectId: string, raw: unknown): CruxSnapshot {
+    const { externalRef: ref, spaceId, bindConversation, handoff } = cruxMutationInputSchemas.createTask.parse(raw)
+    if (ref?.providerId !== 'jira') return snapshot
+    const rows = this.host.all('SELECT recordJson FROM jira_business_task_mappings WHERE instanceId=? AND issueId=? LIMIT 2',
+      ref.instanceId, ref.remoteId)
+    const linked = snapshot.tasks.filter(task => task.externalRef?.providerId === 'jira' &&
+      task.externalRef.instanceId === ref.instanceId && task.externalRef.remoteId === ref.remoteId)
+    const conflict = (): never => {
+      throw new TeamServiceError('JIRA_TASK_SCOPE_CONFLICT', '工单归属已变化，请核对原任务及所属空间。', 409)
+    }
+    if (rows.length > 1 || linked.length > 1 || linked.some(task => task.spaceId !== spaceId ||
+      task.externalRef?.projectId && task.externalRef.projectId !== ref.projectId)) return conflict()
+    if (!rows.length) return snapshot
+    const mapping = jiraBusinessTaskMappingSchema.parse(JSON.parse(string(rows[0], 'recordJson')))
+    const { task, issue } = mapping
+    const original = snapshot.tasks.find(row => row.id === task.taskId && row.createdAt === task.taskCreatedAt && row.spaceId === spaceId)
+    if (mapping.projectId !== projectId || task.projectId !== projectId || task.instanceId !== this.host.identity().instanceId ||
+      task.spaceId !== spaceId || !original || issue.remoteProjectId !== ref.projectId ||
+      issue.instanceId !== ref.instanceId || issue.issueId !== ref.remoteId ||
+      (linked.length && linked[0] !== original) || (original.externalRef && !linked.length)) return conflict()
+    if (original.externalRef) return snapshot
+    if (bindConversation || handoff) return conflict()
+    // Project the mapping for domain authorization and deduplication only.
+    return { ...snapshot, tasks: snapshot.tasks.map(row => row === original ? { ...row, externalRef: ref } : row) }
+  }
+
   private applyBusinessCommand(principal: StorePrincipal, projectId: string, input: z.infer<typeof cruxRemoteCommandSchema>, feishuSpaceId?: string): CruxRemoteSnapshot {
     const workspace = this.load(projectId)
     if (workspace.revision !== input.expectedRevision) throw new TeamServiceError('REVISION_CONFLICT', 'Workspace revision changed; reload the authorized snapshot before creating a new command', 409)
     if (workspace.revision >= Number.MAX_SAFE_INTEGER) throw new TeamServiceError('CAPACITY_EXCEEDED', 'Workspace revision bound exceeded', 503)
-    const source = privateInbox.has(input.operation) ? this.personal(projectId, principal.person.userId, workspace.snapshot) : workspace.snapshot
+    const source = privateInbox.has(input.operation) ? this.personal(projectId, principal.person.userId, workspace.snapshot)
+      : input.operation === 'createTask' ? this.resolveJiraCreate(workspace.snapshot, projectId, input.input) : workspace.snapshot
     if (input.operation === 'saveAgent') {
       const agent = cruxMutationInputSchemas.saveAgent.parse(input.input)
       if ('repositories' in agent) {
@@ -537,6 +590,10 @@ export class TeamCruxWorkspace {
       if (error instanceof CruxSpaceAccessError) throw new TeamServiceError('SPACE_ACCESS_DENIED', error.message, 403)
       if (error instanceof CruxError) throw new TeamServiceError('INVALID_INPUT', error.message)
       throw error
+    }
+    if (input.operation === 'createTask' && source !== workspace.snapshot) {
+      // Reusing a mapped task must never persist the caller's personal Jira connection or URL.
+      executed.snapshot = workspace.snapshot
     }
     let committedTransition: { transition: CruxTransitionTaskInput; before: CruxTask; after: CruxTask } | undefined
     if (input.operation === 'updateTask') {

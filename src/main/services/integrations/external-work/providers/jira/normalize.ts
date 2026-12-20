@@ -79,9 +79,9 @@ export function classifyActionSemantic(
 ): ExternalWorkAction['semantic'] {
   const combined = `${actionName} ${targetStatusName}`.toLowerCase()
   if (/重新打开|打回|退回|reopen/.test(combined)) return 'reopen'
-  if (targetCategory === 'in_progress' || /开始|开工|开发中|处理中|start|begin/.test(combined)) return 'start'
   if (targetCategory === 'review' || /提测|待测试|送测|交付|完成开发|resolve|deliver|submit/.test(combined)) return 'deliver'
   if (targetCategory === 'done' || targetCategory === 'cancelled' || /关闭|完成|close|done/.test(combined)) return 'close'
+  if (targetCategory === 'in_progress' || /开始|开工|开发中|处理中|start|begin/.test(combined)) return 'start'
   return 'custom'
 }
 

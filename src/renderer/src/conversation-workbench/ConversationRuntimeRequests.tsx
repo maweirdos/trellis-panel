@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, ChevronLeft, CircleHelp, Copy, FilePenLine, Paperclip, PenLine, ShieldAlert, Terminal, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronLeft, CircleHelp, Copy, FilePenLine, Paperclip, PenLine, ShieldAlert, ShieldOff, Terminal, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
 import { Button, Tooltip } from '@/my/ui'
@@ -6,6 +6,7 @@ import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import type { StagedConversationAttachment } from '@shared/conversation/attachments'
 import type { ConversationRuntimeRequest } from '@shared/conversation/command-runtime'
 import { stripShellWrapper } from '@shared/conversation/command-summary'
+import type { RuntimeMode } from '@shared/conversation/providerPolicy'
 import type { ConversationTaskLocator } from '@shared/conversation/task-scope'
 import { assessApprovalRisk } from './approval-risk'
 import { selectPendingRuntimeRequests } from './threadControlState'
@@ -24,6 +25,8 @@ export interface ConversationRuntimeRequestsProps {
   readonly cwd: string
   readonly threadId: string
   readonly task?: ConversationTaskLocator
+  readonly runtimeMode?: RuntimeMode
+  readonly canUpgradeRuntimeMode?: boolean
   readonly onCommandResult?: (result: ConversationApplyResult) => void
 }
 
@@ -125,6 +128,8 @@ function ScopedRuntimeRequests({
   cwd,
   threadId,
   task,
+  runtimeMode,
+  canUpgradeRuntimeMode,
   onCommandResult,
 }: ConversationRuntimeRequestsProps): JSX.Element | null {
   const [responding, setResponding] = useState<ReadonlySet<string>>(new Set())
@@ -180,6 +185,12 @@ function ScopedRuntimeRequests({
     return execute(key, () => controller.respond(request, response))
   }
 
+  function upgradeToFullAccess(request: ConversationRuntimeRequest): Promise<void> {
+    const key = requestKey(request)
+    if (failures.get(key)?.uncertain) return Promise.resolve()
+    return execute(key, () => controller.setRuntimeMode('full-access'))
+  }
+
   const responseDisabled = disabled || (activeKey !== undefined &&
     (responding.has(activeKey) || failures.get(activeKey)?.uncertain === true))
   const isApproval = active?.payload.kind === 'approval'
@@ -206,7 +217,9 @@ function ScopedRuntimeRequests({
             request={active}
             pendingCount={pending.length}
             disabled={responseDisabled}
+            canUpgradeFullAccess={Boolean(canUpgradeRuntimeMode && runtimeMode && runtimeMode !== 'full-access')}
             onRespond={respond}
+            onUpgradeFullAccess={upgradeToFullAccess}
           />
         ) : (
           <UserInputRequest
@@ -252,16 +265,20 @@ function ApprovalRequest({
   request,
   pendingCount,
   disabled,
+  canUpgradeFullAccess,
   onRespond,
+  onUpgradeFullAccess,
 }: {
   readonly headingId: string
   readonly request: ConversationRuntimeRequest
   readonly pendingCount: number
   readonly disabled: boolean
+  readonly canUpgradeFullAccess?: boolean
   readonly onRespond: (
     request: ConversationRuntimeRequest,
     response: Parameters<ConversationThreadController['respond']>[1],
   ) => Promise<void>
+  readonly onUpgradeFullAccess?: (request: ConversationRuntimeRequest) => Promise<void>
 }): JSX.Element {
   const payload = request.payload
   const [confirmingOption, setConfirmingOption] = useState<ApprovalOption | null>(null)
@@ -434,6 +451,19 @@ function ApprovalRequest({
               ))}
             </div>
             <div className="conversation-request-actions-group">
+              {canUpgradeFullAccess && !isHighRisk && onUpgradeFullAccess && (
+                <Tooltip label="切换本会话为完全访问，立即批准当前并自动放行后续操作">
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    disabled={disabled}
+                    onClick={() => void onUpgradeFullAccess(request)}
+                  >
+                    <ShieldOff size={12} aria-hidden="true" />
+                    <span>允许并本会话自动执行</span>
+                  </Button>
+                </Tooltip>
+              )}
               {confirm.map((option) => (
                 <Button
                   key={JSON.stringify([option.decision, option.optionId])}

@@ -207,8 +207,9 @@ export class DriverDescriptorCache {
       }
       const descriptor = structuredClone(best.descriptor)
       const age = Date.now() - best.cachedAt
+      const sameScopeOrGlobal = (!input.ownerScope && input.driverKind !== 'acp') || best.cwdKey === project
       const fresh = best.configurationFingerprint === input.configurationFingerprint
-        && best.cwdKey === project && age >= 0 && age < CAPABILITY_TTL_MS
+        && sameScopeOrGlobal && age >= 0 && age < CAPABILITY_TTL_MS
       if (fresh) return descriptor
       if (input.ownerScope) return undefined
       return {

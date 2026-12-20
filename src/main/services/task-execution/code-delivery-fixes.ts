@@ -2,7 +2,7 @@ import { runGit } from '@main/services/git-workspace/lib/git'
 import type { CodeDeliveryRecord } from '@shared/task-code-delivery'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { withTreeChanges } from './adoption-guard'
-import { changedFiles, checkedPatch, mergedTree, snapshot, writePatch } from './adoption-snapshot'
+import { changedFiles, changedFilesIgnoreEol, checkedPatch, mergedTree, snapshot, writePatch } from './adoption-snapshot'
 import { deliveryRecords, integrationIdentity } from './code-delivery-copies'
 import { commitTree, contains, deliveryEffect } from './code-delivery-git'
 import type { DeliveryPlan } from './code-delivery-plan'
@@ -103,7 +103,17 @@ export async function applyFixes(sessionId: string, plan: DeliveryPlan, guard: (
     guard()
     await writePatch(root, patch)
     const result = await snapshot(root, [])
-    if (result.head !== state.head || result.tree !== tree || result.index !== state.index) {
+    let treeMatched = result.tree === tree
+    if (!treeMatched) {
+      const [eolDiff, expectedFiles, touchedFiles] = await Promise.all([
+        changedFilesIgnoreEol(root, tree, result.tree, plan.exclude),
+        changedFiles(root, state.head, tree, plan.exclude),
+        changedFiles(root, state.tree, result.tree, plan.exclude),
+      ])
+      const expectedSet = new Set(expectedFiles)
+      treeMatched = eolDiff.length === 0 && touchedFiles.every(file => expectedSet.has(file))
+    }
+    if (result.head !== state.head || !treeMatched || result.index !== state.index) {
       throw new Error('移植后的文件与预览有差异，请在集成目录核对。')
     }
     await check()

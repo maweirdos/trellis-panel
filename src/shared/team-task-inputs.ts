@@ -62,6 +62,7 @@ export const taskInputReadSchema = z.object({
   withdrawnVersions: z.array(teamIdSchema).max(4).optional(),
   adoption: z.object({
     fence: adoptionFence, brief: taskBrief, canAdopt: z.boolean(), canRevise: z.boolean(),
+    suggestedCriteria: criteria.optional(), jiraTitleOnly: z.literal(true).optional(),
     approvedPlan: z.boolean(), currentDelivery: z.boolean(), passedTest: z.boolean(),
     fixedPostChanged: z.boolean().optional()
   }).strict().optional(),

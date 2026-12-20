@@ -1,3 +1,4 @@
+import { fixedPostInput, type CruxTask } from '@shared/crux'
 import { nativeTaskOutputSelectionSchema, type NativeTaskStart } from '@shared/native-task-execution'
 import type { ProductTaskEngine, ProductTaskView } from '@shared/product-task-entry'
 import { taskInputCanonical } from '@shared/team-canonical'
@@ -6,6 +7,24 @@ import { workflowOutputNames as outputNames } from '@shared/workflow/portable-de
 export { outputNames }
 
 export const isFileOutput = (kind: string): boolean => kind === 'selected-file' || kind === 'source-patch'
+
+/** Paths in task text are suggestions. Sharing still requires a selection at launch. */
+export function taskFileChoices(task: CruxTask): string[] {
+  if (task.workflow?.stage !== 'developing') return []
+  const plan = task.workflow.history.slice().reverse().find(event => event.action === 'approve_plan')
+  const post = fixedPostInput(task)
+  const text = [plan?.body, post?.title, post?.description, ...(post?.acceptanceCriteria ?? [])].join('\n')
+  const files = new Set<string>()
+  for (const token of text.matchAll(/`([^`\r\n]+)`|[^\s`"'（）()【】，、。；：,;]+/gu)) {
+    const relativePath = (token[1] ?? token[0]).replaceAll('\\', '/')
+    if (!token[1] && !relativePath.includes('/')) continue
+    if (!/^[\p{L}\p{N}_@./-]+\.[a-zA-Z0-9]+$/u.test(relativePath)) continue
+    const file = nativeTaskOutputSelectionSchema.shape.source.safeParse({ kind: 'file', relativePath })
+    if (file.success) files.add(relativePath)
+    if (files.size === 16) break
+  }
+  return [...files]
+}
 
 export function selectOutputs(view: ProductTaskView, paths: Record<string, string>): {
   outputs: NativeTaskStart['outputs']

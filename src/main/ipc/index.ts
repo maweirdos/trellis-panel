@@ -678,6 +678,22 @@ export function registerIpc(deps: WindowDeps): void {
   )
 
   registerLazyIpc(
+    'resource-monitor',
+    collectChannels(ipcInvoke.resourceMonitor),
+    async () => {
+      const pending = Promise.all([
+        import('./resource-monitor'),
+        import('@main/services/resource-monitor/collector')
+      ])
+      trackLazyCleanupLoad('resource-monitor', pending)
+      const [ipcMod, collectorMod] = await pending
+      registerLazySyncCleanup('resource-monitor', collectorMod.stopResourceMonitorCollector)
+      return ipcMod
+    },
+    (mod) => mod.registerResourceMonitorIpc(deps)
+  )
+
+  registerLazyIpc(
     'acp',
     excludeChannels(collectChannels(ipcInvoke.acp), [
       ipcInvoke.acp.piWebPreviewOpen,

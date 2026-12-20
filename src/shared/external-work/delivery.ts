@@ -22,6 +22,7 @@ export function deliveryExpectation(item: ExternalWorkItem): DeliveryExpectation
 export const deliveryHistorySchema = z.strictObject({
   transitions: z.array(z.strictObject({
     id: z.string().min(1), from: z.string(), to: z.string(), at: z.number(),
+    returned: z.literal(true).optional(),
   })).max(100),
   comments: z.array(z.strictObject({
     id: z.string().min(1), digest: z.string().length(64), at: z.number(),

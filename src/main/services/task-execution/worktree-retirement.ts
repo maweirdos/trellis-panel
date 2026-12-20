@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, readdirSync, realpathSync, renameSync, rmdirSync,
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { readBounded, writeExclusive } from '@main/platform/files'
 import { profileDirectory } from '@main/platform/storage-paths'
+import { unlinkManagedDependencyLinks } from './worktree-dependency-links'
 
 function directoryKey(path: string): string {
   const stat = lstatSync(path, { bigint: true })
@@ -22,6 +23,7 @@ function release(root: string, id: string, active: ReadonlySet<string>): void {
   const owner = JSON.parse(readBounded(marker, 2048))
   if (owner.version !== 1 || owner.id !== id || owner.directory !== directoryKey(directory) ||
       typeof owner.source !== 'string' || active.has(owner.source) || owner.tree !== directoryKey(tree)) return
+  unlinkManagedDependencyLinks(tree)
   rmSync(tree, { recursive: true, maxRetries: 3, retryDelay: 100 })
   unlinkSync(marker)
   rmdirSync(directory)

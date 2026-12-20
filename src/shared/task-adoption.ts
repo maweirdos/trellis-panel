@@ -48,7 +48,8 @@ export const taskAdoptionRecordSchema = z.strictObject({
   sourceTree: objectId,
   sourceDigest: digest,
   targetHead: objectId,
-  targetIndex: digest,
+  /** 64-char SHA-256 index digest; also accepts 40-char tree OID from previously persisted records. */
+  targetIndex: z.union([digest, objectId]),
   beforeTree: objectId,
   afterTree: objectId,
   files: z.array(z.string().min(1)),

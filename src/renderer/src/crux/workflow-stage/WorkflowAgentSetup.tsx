@@ -44,12 +44,11 @@ export function WorkflowAgentSetup({ snapshot, task, onCreated, onClose }: {
       else setError('创建已有回执，请在执行 Agent 列表中核对新配置。')
     } finally { flight.current = false }
   }
-  return <section className="workflow-agent-setup space-y-3 rounded-my-base border border-my-line bg-my-layer-1 p-3" aria-label="在当前空间创建 Agent">
+  return <section className="workflow-agent-setup space-y-3 rounded-my-base border border-my-line bg-my-panel p-3" aria-label="在当前空间创建 Agent">
     <h4 className="text-my-sm font-medium">新建空间 Agent · {snapshot.spaces.find((space) => space.id === task.spaceId)?.name}</h4>
     <Field label="Agent 名称"><input className={inputClass} value={name} maxLength={200} disabled={busy} onChange={(event) => setName(event.target.value)} /></Field>
-    <Field label="工作指令"><textarea className={textareaClass} rows={4} value={instructions} disabled={busy} placeholder="职责、动手前检查、验证方式与汇报要求" onChange={(event) => setInstructions(event.target.value)} /></Field>
+    <Field label="工作指令"><textarea className={textareaClass} rows={4} value={instructions} disabled={busy} onChange={(event) => setInstructions(event.target.value)} /></Field>
     <Field label="执行配置引用"><Select value={runtimeKind} disabled={busy} onChange={(val) => setRuntimeKind(val as CruxRuntimeKind)} options={[{ value: 'codex', label: 'Codex' }, { value: 'claude-code', label: 'Claude Code' }, { value: 'custom', label: '自定义' }]} /></Field>
-    <p className="text-my-xs text-my-tertiary">创建后返回当前交接草稿。配置 Agent 不会启动执行。</p>
     {error && <p role="alert" className="collab-inline-error">{error}</p>}
     <div className="flex flex-wrap justify-end gap-2"><Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>返回交接</Button><Button size="sm" variant="primary" disabled={busy || !source.available || !name.trim() || !instructions.trim()} onClick={() => void create()}>{busy ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}创建并选用</Button></div>
   </section>

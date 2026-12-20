@@ -11,7 +11,7 @@ import {
   codeDeliveryChoiceSchema,
 } from '@shared/task-code-delivery'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
-import { changedFiles, mergedTree, selectedTree } from './adoption-snapshot'
+import { changedFiles, changedFilesIgnoreEol, mergedTree, selectedTree } from './adoption-snapshot'
 import { activeIntegrations, deliveryChoices, deliveryRecords, integrationIdentity } from './code-delivery-copies'
 import { planFixes, reviewExternalMerge } from './code-delivery-fixes'
 import {
@@ -134,20 +134,24 @@ async function chooseSource(
   const touched = changed.filter(path => originalPaths.has(path))
   let sameFiles = false
   if (changed.length && onTarget) {
-    const differences = new Set(await changedFiles(task.root, task.state.tree, original.state.tree, repo.exclude))
+    const differences = new Set(await changedFilesIgnoreEol(task.root, task.state.tree, original.state.tree, repo.exclude))
     // An added file already present on both sides can make `git apply --3way` report a conflict.
     sameFiles = changed.every(path => !differences.has(path))
     if (!sameFiles && applied) {
       sameFiles = await mergedTree(task.root, repo.base!, task.state.tree, original.state.tree, repo.exclude)
-        .then(tree => tree === original.state.tree, () => false)
+        .then(async tree => tree === original.state.tree ||
+          (await changedFilesIgnoreEol(task.root, tree, original.state.tree, repo.exclude)).length === 0, () => false)
     }
   }
   const integrated = onTarget && !task.state.localFiles.length && task.state.head !== repo.base &&
     await contains(task.root, original.state.head, task.state.head)
-  const taskChanged = applied && applied.sourceTree !== task.state.tree
+  const taskChanged = applied && applied.sourceTree !== task.state.tree &&
+    (await changedFilesIgnoreEol(task.root, applied.sourceTree, task.state.tree, repo.exclude)).length > 0
   const fromOriginal = sameFiles || integrated || (onTarget && applied && !taskChanged)
+  const originalChangedSinceApplied = applied && original.state.tree !== applied.afterTree &&
+    (await changedFilesIgnoreEol(task.root, applied.afterTree, original.state.tree, repo.exclude)).length > 0
   const diverged = applied && onTarget
-    ? taskChanged && original.state.tree !== applied.afterTree
+    ? taskChanged && originalChangedSinceApplied
     : touched.length > 0
   member.needsSource = !choice.location && !sameFiles && !integrated && Boolean(diverged)
   member.location = choice.location ?? (choice.mode !== 'review' && fromOriginal ? 'original' : 'task')

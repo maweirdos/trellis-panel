@@ -1,4 +1,4 @@
-import { BarChart3, Bot, CircleUser, Cpu, Database, Globe, Info, Mic, Palette, Plug, Server, Settings2, Smartphone, type LucideIcon } from 'lucide-react'
+import { BarChart3, Bot, CircleUser, Cpu, Database, Gauge, Globe, Info, Mic, Palette, Plug, Server, Settings2, Smartphone, type LucideIcon } from 'lucide-react'
 import type { Page } from '@/store'
 import type { SettingsView } from './navigation'
 
@@ -105,6 +105,16 @@ export const SETTINGS_DESTINATIONS: readonly SettingsDestination[] = [
     view: 'daemon',
     group: '应用管理',
     keywords: ['后台', '守护进程', '常驻', '退出', '重启', '续接', '会话恢复', 'daemon', 'background']
+  },
+  {
+    id: 'resources',
+    title: '资源监控',
+    description: '',
+    icon: Gauge,
+    page: 'settings',
+    view: 'resources',
+    group: '应用管理',
+    keywords: ['资源', '监控', '性能', 'CPU', '内存', 'GPU', '网络', '磁盘', '进程', '优先级', '并发', '限核', 'resource', 'monitor', 'performance', 'memory', 'process', 'priority']
   },
   {
     id: 'network',

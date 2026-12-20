@@ -1,19 +1,19 @@
-import { RotateCcw } from 'lucide-react'
+import { CircleCheck, CircleDashed, CircleX, RotateCcw } from 'lucide-react'
 import { useState, type JSX } from 'react'
 import { TaskLaunchModal } from '@/crux/execution/TaskLaunchModal'
 import { taskExecutionApi } from '@/crux/execution/api'
-import { openExecutionSessionConversation } from '@/crux/execution/navigation'
 import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import { useCrux } from '@/crux/store'
 import { Button, DisclosureGrid } from '@/my/ui'
 import { useApp } from '@/store'
 import type { CruxTask } from '@shared/crux'
 import type { ExternalWorkItemDetail, ExternalWorkScope } from '@shared/external-work'
-import type { TaskExecutionSession } from '@shared/task-execution-session'
+import { isActiveTaskExecutionStatus, isExternalPanelTask, type TaskExecutionSession } from '@shared/task-execution-session'
 import { cruxTaskToLaunchSubject, externalWorkToLaunchSubject } from '@workspace/collaboration/execution/subjects'
-import { deliveryCommits, describeCommits, type DeliveryReceipt } from './delivery-receipts'
+import { deliveryCommits, describeCommits, externalVerification, type DeliveryReceipt } from './delivery-receipts'
 import { detectExternalBounce } from './jira-space-routing'
 import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
+import { openExternalWorkItemInMyTasks } from './store'
 
 export function openDeliveryTask(task: CruxTask): void {
   const state = useCrux.getState()
@@ -30,10 +30,12 @@ interface RepairProps {
   previous?: DeliveryReceipt
   session?: TaskExecutionSession
   chooseSession: boolean
+  after: number
+  onOpenSession?: (session: TaskExecutionSession) => void
   onNavigate?: () => void
 }
 
-export function ExternalRepairAction({ detail, scope, task, session, previous, chooseSession, onNavigate }: RepairProps): JSX.Element | null {
+export function ExternalRepairAction({ detail, scope, task, session, previous, chooseSession, after, onOpenSession, onNavigate }: RepairProps): JSX.Element | null {
   const { item } = detail
   const bounce = useExternalWorkLiveCache(state => state.entries[externalLiveKey(item.ref)]?.bounce)
   const snapshot = useCrux(state => state.snapshot)
@@ -46,7 +48,14 @@ export function ExternalRepairAction({ detail, scope, task, session, previous, c
   const lastEvent = workflow?.history.slice().reverse().find(row => ['return_development', 'return_delivery', 'submit_test', 'submit_delivery'].includes(row.action))
   const returned = lastEvent?.action === 'return_development' || lastEvent?.action === 'return_delivery' ? lastEvent : undefined
   const backToWork = previous && item.statusName !== previous.target && ['in_progress', 'todo'].includes(item.statusCategory)
-  if (!returned && !backToWork && bounce?.toStatus !== item.statusName && !detectExternalBounce(undefined, item).bounced) return null
+  const repair = returned || backToWork || bounce?.toStatus === item.statusName || detectExternalBounce(undefined, item).bounced
+  const active = session && isActiveTaskExecutionStatus(session.status)
+  const verification = session && !active ? externalVerification(session, after) : undefined
+  const canResume = session?.threadId && !session.worktreeReclamation && session.workspace.isolation !== 'readonly' &&
+    (session.workspace.isolation === 'worktree' ? session.workspace.worktreePath : session.workspace.repoRoot) &&
+    (workspace === 'local' || isExternalPanelTask(session))
+  const showRepair = !active && (repair || verification === 'failed' || session && !canResume)
+  if (!showRepair && !session) return null
 
   const fixed = workflow?.deliveryState
   const lastId = returned?.deliveryLinks?.deliveryId ?? previous?.formal?.deliveryId
@@ -57,7 +66,8 @@ export function ExternalRepairAction({ detail, scope, task, session, previous, c
   const commits = previous?.commits ?? deliveryCommits(session)
   const targets = commits.map(row => `${row.key} → ${row.target} · ${row.head}`).join('\n')
   const latest = detail.comments.filter(row => !detail.codeActivities.some(act => act.id === `code-${row.id}`)).at(-1)
-  const subject = task && snapshot ? cruxTaskToLaunchSubject(task, snapshot, workspace) : externalWorkToLaunchSubject(item, detail, scope)
+  const subject = showRepair && !workflow && (task && snapshot
+    ? cruxTaskToLaunchSubject(task, snapshot, workspace) : externalWorkToLaunchSubject(item, detail, scope))
 
   async function checkCopy(): Promise<void> {
     setChecking(true)
@@ -72,18 +82,32 @@ export function ExternalRepairAction({ detail, scope, task, session, previous, c
   }
 
   function openSession(target: TaskExecutionSession): void {
+    if (target.workspaceKey !== useCrux.getState().workspaceContext.key) return
     onNavigate?.()
-    openExecutionSessionConversation(target)
+    if (onOpenSession) return onOpenSession(target)
+    // Open the original execution stage, where the test and verification controls live.
+    const title = `${target.taskId} · ${target.brief.taskTitle}`
+    useTaskExecutions.getState().setPendingOpenSession({ sessionId: target.id, taskId: target.taskId, title })
+    if (target.taskCreatedAt && task) openDeliveryTask(task)
+    else openExternalWorkItemInMyTasks(item.ref)
   }
 
-  const resume = session && inspection && !inspection.unavailable
-  return <div className="space-y-2 break-words rounded-my-base bg-my-layer-1 p-3">
-    <Button variant="surface" size="sm" disabled={checking || chooseSession || !ready} aria-expanded={!!inspection}
-      onClick={() => inspection ? setInspection(undefined) : void checkCopy()}>
-      <RotateCcw size={13} />{checking ? '核对副本…' : '继续修复'}
-    </Button>
-    {chooseSession && <span>请先选择开发会话</span>}
-    <DisclosureGrid open={!!inspection}>
+  const resume = canResume && inspection && !inspection.unavailable
+  return <div className="min-w-0 break-words">
+    <div className="flex flex-wrap items-center gap-2">
+      {verification && <span role="status" className="inline-flex items-center gap-1.5">
+        {verification === 'passed' ? <><CircleCheck size={14} className="text-my-success-text" />自测通过</> :
+          verification === 'failed' ? <><CircleX size={14} className="text-my-danger-text" />验证未通过</> :
+            <><CircleDashed size={14} className="text-my-warning-text" />待验证</>}
+      </span>}
+      {session && canResume && <Button size="sm" variant={verification === 'pending' ? 'soft' : 'ghost'}
+        onClick={() => openSession(session)}>{active ? '查看进度' : verification === 'pending' ? '继续验证' : '打开原会话'}</Button>}
+      {showRepair && <Button variant="surface" size="sm" disabled={checking || chooseSession || !ready} aria-expanded={!!inspection}
+        onClick={() => inspection ? setInspection(undefined) : void checkCopy()}>
+        <RotateCcw size={13} />{checking ? '核对副本…' : '继续修复'}
+      </Button>}
+    </div>
+    <DisclosureGrid mode="flow" open={!!inspection}>
       <div className="space-y-2">
         {delivery && <p>第 {delivery.number} 轮 · {delivery.testPackage?.scope ?? '正式交付'}</p>}
         {returned?.body && <p>退回意见 · {returned.body}</p>}
@@ -92,16 +116,11 @@ export function ExternalRepairAction({ detail, scope, task, session, previous, c
         {latest && <p className="line-clamp-3">最新评论 · {latest.body}</p>}
         {!!commits.length && <p className="whitespace-pre-wrap">{previous ? '上轮记录' : '会话记录'} · {describeCommits(commits)}</p>}
         {!!commits.length && <p>登记目标 · {commits.map(row => `${row.key} → ${row.target}`).join('、')}</p>}
-        <p>{resume ? `原副本 · ${inspection?.count} 个未提交文件` : '原副本待核对，请先检查未交付修改。'}</p>
-        <p>修复前请核对并同步目标分支。</p>
-        {workflow && task ? <Button size="sm" variant="surface" onClick={() => { onNavigate?.(); openDeliveryTask(task) }}>进入任务流程</Button>
-          : <div className="flex flex-wrap gap-2">
-            {session && <Button size="sm" variant="surface" onClick={() => openSession(session)}>打开原会话</Button>}
-            {!resume && <Button size="sm" variant="surface" onClick={() => setLaunch(true)}>准备新副本</Button>}
-          </div>}
+        {session && <p>{resume ? `原副本 · ${inspection?.count} 个未提交文件` : '原副本无法核对，请检查未交付修改。'}</p>}
+        {!workflow && !resume && <Button size="sm" variant="surface" onClick={() => setLaunch(true)}>准备新副本</Button>}
       </div>
     </DisclosureGrid>
-    {launch && <TaskLaunchModal open onClose={() => setLaunch(false)} onOpenSession={openSession}
+    {subject && <TaskLaunchModal open={launch} onClose={() => setLaunch(false)} onOpenSession={openSession}
       subject={{ ...subject, defaultIntent: 'implement', confirmedNotes: [ ...subject.confirmedNotes,
         ...(targets ? [`上轮登记目标与提交（同步前请核对）\n${targets}`] : []),
         ...(task && latest ? [`工单最新评论：${latest.body}`] : []),

@@ -8,11 +8,11 @@ export type TeamView = 'overview' | 'members' | 'activity' | 'reports'
 export type ToolView = 'git' | 'run'
 export type AgentView = 'conversation' | 'roles' | 'native'
 export type KnowledgeView = 'team' | 'personal' | 'company' | 'project'
-export const SETTINGS_VIEWS = ['preferences', 'profile', 'appearance', 'voice', 'usage', 'providers', 'daemon', 'network', 'mobile', 'storage', 'about'] as const
+export const SETTINGS_VIEWS = ['preferences', 'profile', 'appearance', 'voice', 'usage', 'providers', 'daemon', 'resources', 'network', 'mobile', 'storage', 'about'] as const
 export type SettingsView = typeof SETTINGS_VIEWS[number]
 export const SETTINGS_VIEW_TITLES: Record<SettingsView, string> = {
   preferences: '通用', profile: '个人资料', appearance: '外观', voice: '语音', usage: '用量统计', providers: 'Provider', daemon: '后台服务',
-  network: '网络服务', mobile: '移动操控', storage: '存储空间', about: '关于'
+  network: '网络服务', resources: '资源监控', mobile: '移动操控', storage: '存储空间', about: '关于'
 }
 
 interface PageNavigation {

@@ -4,9 +4,9 @@ import { useTaskDraft, useTaskDraftField } from '@/crux/pages/task-detail/task-d
 import { useCrux } from '@/crux/store'
 import type { TaskMaterialReviewState } from '@/crux/task-materials/TaskMaterials'
 import { Field, textareaClass } from '@/crux/ui'
-import { Button, DisclosureGrid } from '@/my/ui'
+import { Button, ContentClamp, DisclosureGrid } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
-import { currentTaskTestPass } from '@shared/crux-domain/workflow'
+import { currentTaskTestPass, getCruxTaskStageMetadata } from '@shared/crux-domain/workflow'
 import type { TeamTaskMaterialKind } from '@shared/team-task-materials'
 import { initialTaskMaterial } from '@workspace/collaboration/task-materials/material-presentation'
 import { designHandoffText, taskDesignReference } from '@workspace/collaboration/workflow-stage/design-reference'
@@ -33,16 +33,25 @@ export function WorkflowWorkbench({ snapshot, task, cancelled, canHandle, action
   const passed = currentTaskTestPass(task)
   const testRun = task.workflow?.deliveryState?.testRuns.find(run => run.id === passed?.deliveryLinks?.testRunId)
   const reference = taskDesignReference(task)
-  const defaultHandoffOpen = event?.action === 'request_info' || event?.action === 'return_development' || event?.action === 'return_delivery' ||
+  const returned = event && ['return_design', 'return_development', 'return_delivery'].includes(event.action)
+  const stageLabel = cancelled ? '已取消' : task.triagePending ? '待分拣' : !task.workflow ? '待安排'
+    : stage === 'developing' && task.workKind === 'code' ? '开发中' : getCruxTaskStageMetadata(stage).label
+  const defaultHandoffOpen = event?.action === 'request_info' || returned ||
     event?.assigneeId === actorId && (stage === 'testing' && event?.action === 'submit_test' || stage === 'acceptance' && event?.action === 'pass_test')
   const [handoffOpen, setHandoffOpen] = useState(defaultHandoffOpen)
-  const handoffKey = `${task.id}:${event?.action ?? ''}:${event?.body ?? ''}`
+  const handoffKey = event?.id
   useEffect(() => {
     setHandoffOpen(defaultHandoffOpen)
   }, [handoffKey, defaultHandoffOpen])
   return <div className="workflow-workbench">
     {shared && <WorkflowReviewBanner state={reviewState} snapshot={snapshot} task={task} actorId={actorId} writable={writable} showEmpty={false} onOpen={() => onMaterialWork('prd', 'review')} onInputs={onOpenInputs} />}
-    <div className="workflow-workbench-actions">{actions}
+    <div className="workflow-workbench-actions">
+      <div className="workflow-current-stage" role="status">
+        <span className="my-item-title my-phase-swap" key={stageLabel}>{stageLabel}</span>
+        {handler && <span className="text-my-xs text-my-secondary">{handler.name}</span>}
+        {task.executor && <span className="text-my-xs text-my-tertiary">{task.executor.name}</span>}
+      </div>
+      {actions}
       {canHandle && stage === 'designing' && <Button size="sm" variant="outline" onClick={() => onMaterialWork('design')}><Palette size={14} />继续编写设计</Button>}
     </div>
     {passed && passed !== event && (testRun?.summary || passed.body) && <div className="space-y-1">
@@ -50,16 +59,18 @@ export function WorkflowWorkbench({ snapshot, task, cancelled, canHandle, action
       <p className="whitespace-pre-wrap break-words text-my-sm text-my-secondary">{testRun?.summary ?? passed.body}</p>
     </div>}
     {event?.body && <div className="workflow-handoff-record">
-      <button type="button" className="flex w-full cursor-pointer items-center gap-1.5 text-left text-my-xs font-medium text-my-primary transition-colors hover:text-my-primary" aria-expanded={handoffOpen} onClick={() => setHandoffOpen((v) => !v)}>
+      <button type="button" className="my-disclosure-trigger flex w-full items-center gap-1.5 text-left text-my-xs text-my-secondary" aria-expanded={handoffOpen} onClick={() => setHandoffOpen((v) => !v)}>
         <ChevronRight size={12} className="my-disclosure-chevron shrink-0 text-my-tertiary" data-open={handoffOpen || undefined} />
-        <span>最近交接 · {snapshot.members.find((member) => member.id === event.actorId)?.name ?? '原处理人'} → {snapshot.members.find((member) => member.id === event.assigneeId)?.name ?? '原处理人'}</span>
+        <span className={returned ? 'text-my-warning-text' : undefined}>
+          {returned ? '退回原因' : event.action === 'request_info' ? '待补充问题' : '最近交接'}
+          {' · '}{snapshot.members.find(member => member.id === event.actorId)?.name ?? '原处理人'}
+        </span>
       </button>
-      <DisclosureGrid open={handoffOpen}>
-        <p className="mt-2 whitespace-pre-wrap break-words text-my-sm text-my-secondary">{designHandoffText(event.body)}</p>
+      <DisclosureGrid open={handoffOpen} mode="flow">
+        <ContentClamp collapsedHeight={132}><p className="mt-2 whitespace-pre-wrap break-words text-my-sm text-my-secondary">{designHandoffText(event.body)}</p></ContentClamp>
       </DisclosureGrid>
     </div>}
     {reference && <DesignRevisionPicker task={task} purpose="read" value={reference} />}
-    {!canHandle && !cancelled && stage !== 'done' && <p className="text-my-xs text-my-tertiary">{handler ? `当前由 ${handler.name} 处理，可阅读材料和交接记录。` : '请由空间管理员明确安排负责同事。'}</p>}
   </div>
 }
 
@@ -75,5 +86,5 @@ export function ManualDesignDraft({ snapshot, task, disabled, openRequest, onSub
   const [body, setBody] = useTaskDraftField(draft, 'body', () => initialTaskMaterial('design', task.title).text)
   const editor = useRef<HTMLTextAreaElement>(null)
   useEffect(() => { if (openRequest && !disabled) editor.current?.focus({ preventScroll: true }) }, [openRequest, disabled])
-  return <section className="workflow-manual-design space-y-3 rounded-my-base border border-my-line p-3" aria-label="人工设计草稿"><h3 className="flex items-center gap-2 text-my-sm font-medium"><FileText size={15} />人工设计草稿</h3><p className="text-my-xs text-my-tertiary">草稿暂存在本次应用会话。提交后正文进入任务交接记录。</p><Field label="设计正文"><textarea ref={editor} className={textareaClass} rows={12} value={body} disabled={disabled} onChange={(event) => setBody(event.target.value)} /></Field><div className="flex justify-end"><Button size="sm" variant="primary" disabled={disabled || !body.trim()} onClick={() => onSubmit(body)}>选择评审人并提交</Button></div></section>
+  return <section className="workflow-manual-design space-y-3 rounded-my-base border border-my-line p-3" aria-label="人工设计草稿"><h3 className="flex items-center gap-2 text-my-sm font-medium"><FileText size={15} />人工设计草稿</h3><Field label="设计正文"><textarea ref={editor} className={textareaClass} rows={12} value={body} disabled={disabled} onChange={(event) => setBody(event.target.value)} /></Field><div className="flex justify-end"><Button size="sm" variant="primary" disabled={disabled || !body.trim()} onClick={() => onSubmit(body)}>选择评审人并提交</Button></div></section>
 }

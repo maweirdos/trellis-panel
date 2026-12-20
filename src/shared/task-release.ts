@@ -131,29 +131,41 @@ export function releaseStatus(push: CodeDeliveryRecord, record?: TaskReleaseReco
   return { message: `${deployment.environment} 可访问`, ready: true }
 }
 
-export function deliveryRequirements(session?: TaskExecutionSession) {
-  if (!session?.deliveryRules?.length) return []
+export function deliveryTargets(session: TaskExecutionSession) {
   const ref = session.externalRef
-  const targets = [
+  return [
     { versionId: ref?.selectedFixVersionId, branches: session.workspace.targetBranches },
     ...ref?.additionalFixTargets?.map(item => ({ versionId: item.versionId, branches: item.targetBranches })) ?? [],
   ]
+}
+
+export function requiredDeliveries(session: TaskExecutionSession) {
+  const rules = session.deliveryRules ?? []
+  return deliveryTargets(session).flatMap(({ versionId, branches }, index) => rules.flatMap(rule => {
+    const key = rule.memberKey
+    if (index && key === '.' && branches && !Object.hasOwn(branches, key)) return []
+    const target = branches && Object.hasOwn(branches, key) ? branches[key] : undefined
+    return [{ key, versionId, target, rule }]
+  }))
+}
+
+export function deliveryRequirements(session?: TaskExecutionSession) {
+  if (!session?.deliveryRules?.length) return []
+  const ref = session.externalRef
   const records = session.codeDelivery?.records.slice().reverse() ?? []
   const history = session.releaseHistory?.slice().reverse() ?? []
   const unresolved = new Set(unresolvedReleases(session).map(row => row.id))
-  return targets.flatMap(({ versionId, branches }, index) => session.deliveryRules!.flatMap(rule => {
-    const key = rule.memberKey
-    if (index && key === '.' && branches && !Object.hasOwn(branches, key)) return []
+  return requiredDeliveries(session).map(({ key, versionId, target: branch, rule }) => {
     const push = records.find(item => item.action === 'push' && item.key === key &&
       (item.versionId ?? ref?.selectedFixVersionId) === versionId && item.turnId === session.turnDelivery?.commandId &&
       item.status === 'succeeded')
-    const target = branches && Object.hasOwn(branches, key) ? branches[key] : push?.target
+    const target = branch ?? push?.target
     const label = [key === '.' ? session.workspace.repoName : key, target ?? ref?.fixVersionDetails?.find(item => item.id === versionId)?.name]
       .filter(Boolean).join(' · ')
     if (!push || !target || currentPush(session, key, target, versionId)?.id !== push.id || push.mode !== rule.mode) {
-      return [{ label, ready: false, message: rule.mode === 'review' ? '待推送审核分支' : '待推送目标分支' }]
+      return { label, ready: false, message: rule.mode === 'review' ? '待推送审核分支' : '待推送目标分支' }
     }
-    if (unresolved.has(push.id)) return [{ label, ready: false, message: '平台操作待核对' }]
-    return [{ label, ...releaseStatus(push, history.find(row => row.pushId === push.id), rule.environment) }]
-  }))
+    if (unresolved.has(push.id)) return { label, ready: false, message: '平台操作待核对' }
+    return { label, ...releaseStatus(push, history.find(row => row.pushId === push.id), rule.environment) }
+  })
 }

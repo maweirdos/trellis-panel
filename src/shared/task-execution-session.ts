@@ -317,6 +317,7 @@ export const taskExecutionWorkspaceSchema = z.object({
   dirtyAtStart: z.boolean().optional(),
   childWorktrees: z.array(taskExecutionChildWorktreeSchema).optional(),
   materializedIncludes: z.array(z.string()).optional(),
+  hydratedDependencies: z.array(z.string()).optional(),
 })
 export type TaskExecutionWorkspace = z.infer<typeof taskExecutionWorkspaceSchema>
 
@@ -511,6 +512,7 @@ export const taskExecutionLaunchRequestSchema = z.strictObject({
   model: modelSelectionIdSchema.refine(value => value === value.trim() && !/\p{Cc}/u.test(value)),
   modelOptions: conversationModelOptionsSchema.optional(),
   runtimeMode: taskExecutionRuntimeModeSchema,
+  skipInitialTurn: z.boolean().optional(),
   maxConcurrency: z.number().int().min(1).max(8).optional(),
   userNote: z.string().optional(),
   reviewContext: taskExecutionReviewContextSchema.optional(),
@@ -626,6 +628,7 @@ export const taskExecutionSteerInputSchema = z.object({
   sessionId: z.string().min(1),
   text: z.string().trim().min(1),
   targetRunId: z.string().min(1).optional(),
+  runtimeMode: taskExecutionRuntimeModeSchema.optional(),
   acceptanceCriteria: z.array(z.string()).optional(),
   confirmedNotes: z.array(z.string()).optional(),
 })

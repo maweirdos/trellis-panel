@@ -15,6 +15,7 @@ import { taskInputCanonical } from '@shared/team-canonical'
 import { collaborationPolicyForStage, matchesCollaborationApproval } from '@shared/team-collaboration-policy'
 import type { executionCreationRefSchema, ExecutionTestDelivery } from '@shared/team-execution-artifacts'
 import { executionInputSchema } from '@shared/team-execution-input'
+import { isBuiltInEngineering } from '@shared/team-governance'
 import { cancelledClaimSchema, teamExecutionCommandSchema, teamExecutionRecordSchema, teamExecutionReceiptSchema, teamExecutionViewSchema,
   teamTaskIdentity, teamTaskRefSchema, type TeamTaskRef, type TeamExecutionCommand, type TeamExecutionRecord,
   type TeamExecutionReceipt, type TeamExecutionView, type teamExecutionDependencySchema } from '@shared/team-task-execution'
@@ -55,6 +56,29 @@ function needsCodeCapture(record: TeamExecutionRecord, bundle: TaskInputRead['cu
   return Boolean(bundle?.requirement && !record.collaboration && template?.kind === 'workflow-template'
     && template.execution && requiresWorkflowCodeDelivery(bundle))
 }
+
+function approvedPlan(task: CruxTask) {
+  const approval = task.workflow?.history.findLast(event => event.action === 'approve_plan')
+  const delivery = task.workflow?.deliveryState
+  if (!approval?.body?.trim() || delivery && (delivery.approvedBaselineId !== delivery.currentBaselineId ||
+    approval.deliveryLinks?.baselineId !== delivery.currentBaselineId)) return undefined
+  return approval
+}
+
+function validateBuiltInClaim(task: CruxTask, bundle: TaskInputRead['current'], command: Extract<TeamExecutionCommand, { kind: 'claim' }>): void {
+  if (!isBuiltInEngineering(bundle?.template)) return
+  if (!bundle?.requirement || task.workKind !== 'code' || task.executor?.kind !== 'agent' ||
+    task.workflow?.stage !== 'developing' || !approvedPlan(task)) {
+    fail('EXECUTION_INPUT_CONFLICT', '请在原任务中确认本轮实施方案和执行岗位。')
+  }
+  const settings = bundle.template?.settings
+  const definition = settings?.kind === 'workflow-template' && settings.execution
+  if (!definition || command.nodeId !== definition.nodes[0].id || command.workflow.definitionId !== definition.definitionId ||
+    command.workflow.revision !== definition.revision || command.workflow.digest !== hash(taskInputCanonical(definition))) {
+    fail('EXECUTION_DEFINITION_CONFLICT', '请核对本轮采用的工程实施流程。')
+  }
+}
+
 function executionBasis(task: CruxTask) {
   const delivery = task.workflow?.deliveryState
   return [task.assigneeGeneration ?? 1, delivery?.currentBaselineId ?? null, delivery?.approvedBaselineId ?? null,
@@ -298,15 +322,12 @@ export class TeamTaskExecutions {
   }
   private collaborationCurrent(ctx: Context, inputs: TaskInputRead, source: NonNullable<TeamExecutionRecord['collaboration']>): boolean {
     const { task, principal } = ctx
-    const workflow = task.workflow, delivery = workflow?.deliveryState
-    const approved = workflow?.history.findLast(event => event.action === 'approve_plan')
+    const workflow = task.workflow, approved = approvedPlan(task)
     const plans = inputs.current?.documents.filter(item => item.kind === 'implement') ?? []
     if (principal.actor.kind !== 'device' || !principal.deviceId || workflow?.stage !== 'developing'
       || (task.assigneeGeneration ?? 1) !== source.assignmentGeneration
       || this.host.identity().authorizationRevision < source.authorizationRevision
-      || task.workKind !== 'general' && (!approved?.body?.trim() || plans.length > 1
-        || delivery && (delivery.approvedBaselineId !== delivery.currentBaselineId
-        || approved.deliveryLinks?.baselineId !== delivery.currentBaselineId))) return false
+      || task.workKind !== 'general' && (!approved || plans.length > 1)) return false
     const fixed = plans[0]
     if (task.workKind === 'code' && fixed && fixed.bodyDigest !== hash(approved?.body ?? '')) {
       const { documentId, versionId, bodyDigest } = fixed
@@ -442,6 +463,7 @@ export class TeamTaskExecutions {
           if (progress?.bindingJson && progress.epoch === command.expectedEpoch && progress.fence === taskProgressFence(this.host, ctx.ref.projectId, ctx.task).fence) fail('EXECUTION_WRITER_CONFLICT', 'A v1 reporting binding already owns this task')
           this.host.assertCutoverClaim(principal, command)
           const inputs = this.checkInputs(ctx, command.inputBundle)
+          validateBuiltInClaim(ctx.task, inputs.current, command)
           const template = inputs.current?.template?.settings
           if (template?.kind === 'workflow-template' && template.collaboration?.steps.some(step => step.flow)
             && collaborationPolicyForStage(template.collaboration, ctx.task.workflow?.stage)?.steps.some(step => step.flow)

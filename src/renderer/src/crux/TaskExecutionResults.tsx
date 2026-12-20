@@ -28,10 +28,10 @@ function ResultsDisclosure({ label, className = '', children }: { label: string;
   const [open, setOpen] = useState(false)
   return <div className={className}>
     <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={open} />
       <span>{label}</span>
     </button>
-    <DisclosureGrid open={open}>{children}</DisclosureGrid>
+    <DisclosureGrid open={open} mode="flow">{children}</DisclosureGrid>
   </div>
 }
 
@@ -126,14 +126,16 @@ export function TaskExecutionResults({ task, inputs, refreshRevision = 0, onRead
   }
   if (!client && !browser || context.state !== 'connected') return null
   const delivery = submitted ? { ...submitted.reference, codeSource: submitted.source, artifacts: submitted.artifacts } : value
+  if (!error && !submission && !delivery?.executionId && !delivery?.artifacts.length && !value?.previous && !value?.sync &&
+    !value?.correctionLesson && !value?.correctionLessons?.length && !selected && !value?.device) return null
   const files = delivery?.codeSource?.kind === 'selected-files' ? delivery.codeSource : undefined
   return <section aria-label="执行成果" className="mt-3 min-w-0 space-y-2 border-t border-my-line pt-3">
     <header className="flex flex-wrap items-center gap-2"><h3 className="flex-1 text-my-sm font-medium text-my-primary">执行成果</h3>
       <span role="status" className="text-my-xs text-my-secondary">{error ? '成果待核对' : historical ? '历史成果' : submitted ? '与提测版本一致' : value?.finalized ? '执行交付已确认' : value?.sync ? syncLabels[value.sync.state] : loading && !value ? '正在读取…' : value?.artifacts.length ? '共享成果已确认' : '暂无已确认成果'}</span>
-      <Button size="sm" variant="ghost" aria-label="刷新执行成果" disabled={loading || !source.available} onClick={() => setRefresh(current => current + 1)}><RefreshCw size={13} className={loading ? 'animate-spin' : undefined} /></Button>
+      <Button size="sm" variant="ghost" aria-label="刷新执行成果" disabled={loading || !source.available} onClick={() => setRefresh(current => current + 1)}><RefreshCw size={13} className={loading ? 'animate-spin motion-reduce:animate-none' : undefined} /></Button>
     </header>
     {historical && <p className="my-item-description">{historical}</p>}
-    {delivery?.manifest && <ResultsDisclosure label={`${historical ? '原执行清单' : '本轮交付'} · ${delivery.manifest.digest.slice(0, 12)}`} className="text-my-xs text-my-secondary">
+    {delivery?.manifest && <ResultsDisclosure label={`${historical ? '原执行清单' : '本轮交付'} · ${delivery.artifacts.length} 项成果`} className="text-my-xs text-my-secondary">
       <div className="mt-2 space-y-1 break-all">
         <p>原执行　{delivery.executionId}</p>
         <p>交付清单　{delivery.manifest.versionId} · {delivery.manifest.digest}</p>
@@ -148,7 +150,7 @@ export function TaskExecutionResults({ task, inputs, refreshRevision = 0, onRead
       canWrite={source.canWrite} refresh={() => setRefresh(current => current + 1)} />}
     {delivery?.artifacts.map(item => <div key={item.ref.versionId} className="flex min-w-0 items-center gap-2">
       <FileText size={14} className="shrink-0 text-my-icon-secondary" />
-      <span className="min-w-0 flex-1"><span className="my-item-title break-words">{files?.targetPaths?.[item.ref.versionId] ?? kindNames[item.kind] ?? item.title}</span>{' '}<span className="my-item-description whitespace-nowrap">{item.byteLength.toLocaleString()} B</span></span>
+      <span className="min-w-0 flex-1"><span className="my-item-title break-all">{files?.targetPaths?.[item.ref.versionId] ?? kindNames[item.kind] ?? item.title}</span>{' '}<span className="my-item-description whitespace-nowrap">{item.byteLength.toLocaleString()} B</span></span>
       <Button size="sm" variant="ghost" disabled={!source.available} onClick={() => void read(item.ref, files?.targetPaths?.[item.ref.versionId] ?? kindNames[item.kind] ?? item.title, item.kind)}>阅读固定版本</Button>
     </div>)}
     {value?.previous && <ResultsDisclosure label="上次固定交付" className="text-my-xs text-my-secondary"><div className="mt-2 space-y-1">

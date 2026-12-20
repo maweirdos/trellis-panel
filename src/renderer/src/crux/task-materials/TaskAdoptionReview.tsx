@@ -1,4 +1,5 @@
-import { useContext, type JSX } from 'react'
+import { Plus, X } from 'lucide-react'
+import { useContext, useRef, type JSX } from 'react'
 import { textareaClass } from '@/crux/ui'
 import { Button, SummaryDisclosure } from '@/my/ui'
 import type { GovernanceVersion } from '@shared/team-governance'
@@ -7,32 +8,41 @@ import { TASK_MATERIAL_LABELS } from '@workspace/collaboration/task-materials/ma
 import { TaskDocumentScope } from './task-document-scope'
 import { taskBriefChanged } from './task-document-suggestions'
 
-export function TaskCriteriaEditor({ criteria, disabled, structured, onChange }: {
-  criteria: string[]; disabled: boolean; structured: boolean; onChange(values: string[]): void
+export function TaskCriteriaEditor({ criteria, disabled, limit, suggested, onChange }: {
+  criteria: string[]; disabled: boolean; limit: number; suggested: boolean; onChange(values: string[]): void
 }): JSX.Element {
   const items = criteria.length ? criteria : ['']
   const documents = useContext(TaskDocumentScope)
   const suggestions = [...new Set(documents?.confirmed.map(note => note.body.trim()))]
     .filter(text => !items.some(item => item.trim() === text))
   const available = items.findIndex(item => !item.trim())
-  const limit = structured ? 4000 : 10000
-  return <fieldset className="min-w-0 space-y-2" disabled={disabled}>
-    <legend className="text-my-sm font-medium text-my-primary">本轮验收项</legend>
+  const group = useRef<HTMLFieldSetElement>(null)
+  const update = (values: string[], index: number): void => {
+    onChange(values)
+    requestAnimationFrame(() => group.current?.querySelectorAll('textarea')[index]?.focus())
+  }
+  return <fieldset ref={group} className="min-w-0 space-y-2" disabled={disabled}>
+    <legend className="text-my-sm font-medium text-my-primary">验收项
+      {suggested && <span className="ml-2 text-my-xs font-normal text-my-secondary">建议 · 待确认</span>}
+    </legend>
     {items.map((item, index) => <div key={index} className="flex min-w-0 items-start gap-2">
-      <textarea rows={2} className={textareaClass} aria-label={`验收项 ${index + 1}`} value={item}
-        placeholder="写明要检查的行为和预期结果" maxLength={limit}
+      <textarea rows={2} className={`${textareaClass} flex-1`} aria-label={`验收项 ${index + 1}`} value={item}
+        required aria-invalid={!item.trim() || item.length > limit || items.some((value, i) => i < index && value.trim() === item.trim())}
+        placeholder="预期结果" maxLength={limit}
         onChange={event => onChange(items.map((value, i) => i === index ? event.target.value : value))} />
-      {(items.length > 1 || item) && <Button size="sm" variant="ghost" aria-label={`移除验收项 ${index + 1}`}
-        onClick={() => onChange(items.filter((_, i) => i !== index))}>移除</Button>}
+      {items.length > 1 && <Button size="sm" variant="ghost" aria-label={`移除验收项 ${index + 1}`}
+        onClick={() => update(items.filter((_, i) => i !== index), Math.min(index, items.length - 2))}><X size={14} /></Button>}
     </div>)}
-    <Button size="sm" variant="ghost" disabled={items.length >= 100} onClick={() => onChange([...items, ''])}>添加验收项</Button>
+    <Button size="sm" variant="ghost" disabled={items.length >= 100} onClick={() => update([...items, ''], items.length)}>
+      <Plus size={14} />添加验收项
+    </Button>
     {suggestions.length > 0 && <div className="space-y-2">
       <p className="my-item-description">已确认补充</p>
       {suggestions.map(text => <div key={text} className="flex flex-wrap items-start gap-2">
         <p className="min-w-0 flex-1 whitespace-pre-wrap break-words text-my-sm text-my-secondary">{text}</p>
         {text.length > limit ? <span className="my-item-description">超过 {limit} 字，请拆成多项。</span> :
           <Button size="sm" variant="outline" disabled={available < 0 && items.length >= 100}
-            onClick={() => onChange(available < 0 ? [...items, text] : items.map((value, i) => i === available ? text : value))}>
+            onClick={() => update(available < 0 ? [...items, text] : items.map((value, i) => i === available ? text : value), available < 0 ? items.length : available)}>
             加入验收项
           </Button>}
       </div>)}
@@ -84,8 +94,8 @@ export function TaskAdoptionReview({ inputs, criteria, documents, rules, templat
       {current?.template && !template && <li>移除流程 · {current.template.title} · v{current.template.number}</li>}
     </ul>
     {(adoption?.fence.stage === null || adoption?.fence.stage === 'accepted') && requiresWorkflowCodeDelivery({ template: template ?? null }) &&
-      <p>采用后，请在工作记录中安排研发工作。交付代码、通过测试并验收后，任务才会完成。</p>}
-    {impact?.baseline && <p>本轮将使用新的需求基线，修改过的验收项需要重新检查。</p>}
+      <p>完成条件 · 代码交付、测试通过、验收通过</p>}
+    {impact?.baseline && (current || adoption?.fence.baselineId) && <p>变更的验收项需要重新检查。</p>}
     {resetPlan && adoption?.approvedPlan && <p className="text-my-warning-text">
       {reviewPlan ? '新流程调整了材料或审批要求，任务将回到技术规划，请重新确认实施方案。' : '实施方案需要重新确认。'}
     </p>}

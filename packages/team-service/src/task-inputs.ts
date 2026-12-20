@@ -11,12 +11,13 @@ import {
   type TaskDeliveryDependencies,
 } from '@shared/crux'
 import { cruxMutationInputSchemas, type CruxMutationName } from '@shared/crux-domain/commands'
+import { canStartAssignedTaskPlan } from '@shared/crux-domain/workflow'
 import { cruxSnapshotSchema, cruxTransitionTaskInputSchema } from '@shared/crux-schema'
 import { readDatabaseDeliveryDescriptor } from '@shared/database-delivery'
 import type { TaskMaterialInputReference } from '@shared/task-material-inputs'
 import { taskInputCanonical } from '@shared/team-canonical'
 import type { TeamTaskCodeResourceDto } from '@shared/team-code-resources'
-import type { GovernanceVersion } from '@shared/team-governance'
+import { isBuiltInEngineering, type GovernanceVersion } from '@shared/team-governance'
 import { TEAM_MAX_RESPONSE_BYTES, teamCommandIdSchema, teamIdSchema, teamPersonSchema, type TeamCommandReply } from '@shared/team-platform'
 import {
   codeDeliveryRequiredMessage, generalWorkIsFixed, requiresPlanReviewOnSwitch, requiresWorkflowCodeDelivery, taskInputBundleDigestText, taskInputBundleSchema, taskInputCandidatesSchema, taskInputCommandSchema, taskInputReadSchema, taskInputReceiptSchema, taskInputDocumentViewSchema, taskInputTransitionFence,
@@ -26,10 +27,10 @@ import { teamTaskMaterialMetadataSchema, teamTaskMaterialScopeSchema, teamTaskMa
 import { teamTaskProgressResourceIdSchema } from '@shared/team-task-progress'
 import type { TaskDatabaseDeliveryValidator } from './database-delivery'
 import { TeamServiceError } from './errors'
-import { TeamGovernance, governanceCas, governanceFail, governanceHash, governanceNext, governanceStored, type GovernanceContext, type GovernanceHost } from './governance'
+import { TeamGovernance, builtInEngineeringVersion, governanceCas, governanceFail, governanceHash, governanceNext, governanceStored, type GovernanceContext, type GovernanceHost } from './governance'
 import type { StoreActor, StorePrincipal } from './store-types'
 import { availableMaterialApproval, TeamTaskMaterials } from './task-materials'
-import { adoptionPreview, commitRequirement } from './task-requirements'
+import { adoptionPreview, commitRequirement, hasJiraIntakeSource } from './task-requirements'
 
 type Context = GovernanceContext & { task: CruxTask }
 
@@ -317,14 +318,32 @@ export class TeamTaskInputs {
     }
     return { ...decision(true, ...reasons), ...(matchedAction ? { matchedAction } : {}) }
   }
-  private publishedCandidates(ctx: Context, includeTemplates = true): { rules: GovernanceVersion[]; templates: GovernanceVersion[] } {
+  private canOfferEngineering(ctx: Context): boolean {
+    const { task, space } = ctx
+    if (space.archived || task.completedAt || task.workKind === 'general' || task.executor?.kind === 'crew' ||
+      ['testing', 'acceptance', 'needs_info', 'done'].includes(task.workflow?.stage ?? '')) return false
+    if (task.workKind !== 'code' && !canStartAssignedTaskPlan(task, ctx.principal.person.userId) && !hasJiraIntakeSource(this.host, ctx)) return false
+    if (!task.executor) return true
+    const row = this.host.get(`SELECT a.value AS body FROM crux_workspaces w,json_each(w.snapshotJson,'$.agents') a
+      WHERE w.projectId=? AND json_extract(a.value,'$.id')=?`, ctx.projectId, task.executor.id)
+    if (!row) return false
+    const agent = governanceStored(cruxSnapshotSchema.shape.agents.element, row.body)
+    return agent.spaceId === space.id && agent.enabled && !agent.archived && !agent.exclusiveCrewId
+  }
+
+  private governanceCandidates(ctx: Context, includeTemplates = true): { rules: GovernanceVersion[]; templates: GovernanceVersion[] } {
     const rules: GovernanceVersion[] = [], templates: GovernanceVersion[] = []
-    for (const pkg of this.governance.packages(ctx)) {
+    const packages = this.governance.packages(ctx)
+    for (const pkg of packages) {
       if (!pkg.publicationActive || !pkg.published || this.governance.withdrawn(pkg.packageId, pkg.published.versionId) || !includeTemplates && pkg.kind !== 'rule') continue
       const version = this.governance.version(ctx, pkg.packageId, pkg.published.versionId, true)
       if (!this.applicable(version, ctx.task)) continue
       if (version.settings.kind === 'rule') rules.push(version)
       else templates.push(version)
+    }
+    // An empty filtered result can also mean a disabled, withdrawn or inapplicable team policy.
+    if (includeTemplates && !packages.some(pkg => pkg.kind === 'workflow-template') && this.canOfferEngineering(ctx)) {
+      templates.push(builtInEngineeringVersion())
     }
     if (rules.length > 64 || templates.length > 64) governanceFail('CAPACITY_EXCEEDED', 'Task input candidates exceed the fixed catalog budget', 413)
     return { rules, templates }
@@ -342,7 +361,7 @@ export class TeamTaskInputs {
 
   /** Draft generation reads published rules independently of document approval/adoption gates. */
   contentRules(principal: StorePrincipal, raw: Record<string, unknown>): TaskContentRule[] {
-    const ctx = this.context(principal, raw, this.query(raw)), { rules } = this.publishedCandidates(ctx, false)
+    const ctx = this.context(principal, raw, this.query(raw)), { rules } = this.governanceCandidates(ctx, false)
     if (rules.some(rule => rules.some(other => conflicts(rule, other)))) governanceFail('TASK_INPUT_RULE_CONFLICT', 'Applicable required rules conflict at the same priority')
     if (rules.reduce((size, rule) => size + rule.byteLength, 0) > 128 * 1024) governanceFail('CONTENT_INPUT_TOO_LARGE', 'Published rules exceed the combined UTF-8 input budget', 413)
     return rules.map(rule => this.contentRule(ctx, rule.packageId, rule.versionId))
@@ -370,7 +389,7 @@ export class TeamTaskInputs {
         if (doc.kind === 'prd') blockers.push('任务有当前无权读取的必需资料，请由负责人核对访问范围。')
       }
     }
-    const { rules, templates } = this.publishedCandidates(ctx)
+    const { rules, templates } = this.governanceCandidates(ctx)
     const taskText = [ctx.task.title, effectiveTaskDescription(ctx.task), ...(ctx.task.acceptanceCriteria ?? [])].join('\n')
     const actionText = taskText.normalize('NFKC').toLowerCase(), knownPaths = taskPaths(taskText)
     const resourceId = codeResource?.availability === 'available' ? codeResource.resource?.resourceId ?? null : null
@@ -403,11 +422,17 @@ export class TeamTaskInputs {
     return bundle
   }
 
+  /** Previously adopted versions remain readable even after the first team template is created. */
+  private fixedGovernance(ctx: Context, ref: Pick<GovernanceVersion, 'packageId' | 'versionId'>) {
+    const version = isBuiltInEngineering(ref) ? builtInEngineeringVersion() : this.governance.version(ctx, ref.packageId, ref.versionId, true)
+    return { version, text: this.governance.text(version) }
+  }
+
   fixedExecutionResource(principal: StorePrincipal, task: import('@shared/team-task-execution').TeamTaskRef,
     source: Extract<import('@shared/team-execution-input').ExecutionInputResource['selection']['source'], { kind: 'governance' | 'confirmed-document' }>): { title: string; bodyDigest: string; byteLength: number; text: string; withdrawn: boolean } {
     const ctx = this.context(principal, task, task)
     if (source.kind === 'governance') {
-      const version = this.governance.version(ctx, source.packageId, source.versionId, true), text = this.governance.text(version)
+      const { version, text } = this.fixedGovernance(ctx, source)
       if (Buffer.byteLength(text, 'utf8') !== version.byteLength || governanceHash(text) !== version.bodyDigest) governanceFail('CORRUPT_STORE', 'Fixed rule is not original UTF-8 text', 503)
       return { title: version.title, bodyDigest: version.bodyDigest, byteLength: version.byteLength, text, withdrawn: this.governance.withdrawn(source.packageId, source.versionId) }
     }
@@ -422,9 +447,8 @@ export class TeamTaskInputs {
       if (taskInputCanonical(this.document(ctx, ref.documentId, ref.versionId)) !== taskInputCanonical(ref)) governanceFail('CORRUPT_STORE', 'Fixed document reference changed', 503)
     }
     for (const ref of [...bundle.rules, ...(bundle.template ? [bundle.template] : [])]) {
-      const version = this.governance.version(ctx, ref.packageId, ref.versionId, true)
+      const { version } = this.fixedGovernance(ctx, ref)
       if (taskInputCanonical(version) !== taskInputCanonical(ref)) governanceFail('CORRUPT_STORE', 'Fixed governance reference changed', 503)
-      this.governance.text(version)
     }
     return bundle
   }
@@ -696,7 +720,15 @@ export class TeamTaskInputs {
       }
       // Required obligations use a package identity, allowing an explicitly selected older published version.
       for (const required of candidates.rules) if (required.settings.kind === 'rule' && required.settings.obligation === 'required' && !rules.some(rule => rule.packageId === required.packageId && rule.settings.kind === 'rule' && rule.settings.obligation === 'required')) governanceFail('TASK_INPUT_RULE_REQUIRED', 'All applicable required rules must be explicitly selected')
-      const template = command.template ? this.governance.version(ctx, command.template.packageId, command.template.versionId, true) : null
+      const builtIn = isBuiltInEngineering(command.template)
+      let template: GovernanceVersion | null = null
+      if (builtIn) {
+        const candidate = candidates.templates.find(isBuiltInEngineering)
+        if (!candidate || !command.adoption) governanceFail('TASK_INPUT_TEMPLATE_CONFLICT', '请刷新并重新确认当前任务可用的流程。')
+        template = candidate
+      } else if (command.template) {
+        template = this.governance.version(ctx, command.template.packageId, command.template.versionId, true)
+      }
       if (template && template.settings.kind !== 'workflow-template') governanceFail('TASK_INPUT_TEMPLATE_CONFLICT', 'Workflow input must refer to a published workflow template')
       if (template) this.governance.checkWorkflow(ctx, template)
       if (template && !this.applicable(template, ctx.task)) governanceFail('TASK_INPUT_STAGE_CONFLICT', generalWorkflowConflict)
@@ -708,7 +740,7 @@ export class TeamTaskInputs {
       }
       const reviewPlan = stage === 'developing' && ctx.task.workKind !== 'general' && requiresPlanReviewOnSwitch(current?.template, template)
       if (reviewPlan && !command.adoption) governanceFail('TASK_INPUT_REVISION_CONFLICT', '新流程需要重新确认方案，请更新客户端后核对本轮依据。')
-      for (const ref of [...rules, ...(template ? [template] : [])]) {
+      for (const ref of [...rules, ...(template && !builtIn ? [template] : [])]) {
         const pkg = this.governance.package(ctx, ref.packageId)
         if (!pkg.publicationActive || this.governance.withdrawn(ref.packageId, ref.versionId)) governanceFail('TASK_INPUT_WITHDRAWN', 'Disabled or withdrawn packages cannot be newly adopted')
         this.governance.text(ref)

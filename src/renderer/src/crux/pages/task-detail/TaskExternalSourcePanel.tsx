@@ -12,7 +12,7 @@ import {
   RotateCcw,
   Send
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
 import { statusOf, useCrux } from '@/crux/store'
 import { openExternalWorkItemInMyTasks } from '@/external-work'
@@ -55,7 +55,7 @@ export function TaskExternalSourcePanel({
   const ref = task.externalRef
   const { sources } = useExternalWorkSources()
   const liveKey = ref ? externalLiveKey(ref) : ''
-  const liveEntry = useExternalWorkLiveCache((s) => (liveKey ? s.entries[liveKey] : undefined))
+  const cached = useExternalWorkLiveCache((s) => (liveKey ? s.entries[liveKey] : undefined))
   const checking = useExternalWorkLiveCache((s) => (liveKey ? Boolean(s.checkingKeys[liveKey]) : false))
   const dismissBounce = useExternalWorkLiveCache((s) => s.dismissBounce)
   const clearBounce = useExternalWorkLiveCache((s) => s.clearBounce)
@@ -71,6 +71,8 @@ export function TaskExternalSourcePanel({
     () => (ref ? resolveSourceForExternalRef(sources, ref) : null),
     [ref, sources]
   )
+  const liveEntry = scope && cached?.item.ref.connectionRevision === scope.connectionRevision ? cached : undefined
+  const requested = useRef<string>()
   const plugin = useMemo(
     () => (ref ? getExternalWorkPlugin(ref.providerId) : null),
     [ref]
@@ -84,8 +86,11 @@ export function TaskExternalSourcePanel({
   // 打开带 externalRef 的空间任务时，如本地尚未拉取详情则轻刷一次
   useEffect(() => {
     if (!ref || !scope || liveEntry?.detail || checking) return
+    const ticket = JSON.stringify([liveKey, scope.connectionRevision])
+    if (requested.current === ticket) return
+    requested.current = ticket
     void refreshSingleLinkedTask(task, sources, { notifyOnBounce: false })
-  }, [checking, liveEntry?.detail, ref, scope, sources, task])
+  }, [checking, liveEntry?.detail, liveKey, ref, scope, sources, task])
 
   const detail = liveEntry?.detail
   const imageAttachments = useMemo(
@@ -170,7 +175,7 @@ export function TaskExternalSourcePanel({
             )}
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            {!task.workflow && curStatus?.category !== 'in_progress' && !disabled && (
+            {!task.workflow && !task.jiraIssues?.length && curStatus?.category !== 'in_progress' && !disabled && (
               <Button size="sm" variant="surface" disabled={syncingStatus} onClick={() => void handleReopenToInProgress()}>
                 <RotateCcw size={12} />
                 <span>切回进行中</span>

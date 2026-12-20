@@ -300,6 +300,7 @@ const codex: ConversationDriverRegistration = {
     steer: true,
     nativeThinkingStream: true,
     structuredFileDiff: true,
+    personalToolApproval: true,
   },
   ordinaryTaskAccess: 'native-read-only',
   planningAccess: 'native-read-only',
@@ -329,6 +330,7 @@ const claude: ConversationDriverRegistration = {
     steer: false,
     nativeThinkingStream: true,
     structuredFileDiff: true,
+    personalToolApproval: true,
   },
   promptAttachments: RASTER_ATTACHMENTS,
   open: input => Effect.tryPromise({
@@ -351,6 +353,7 @@ const opencode: ConversationDriverRegistration = {
     steer: false,
     nativeThinkingStream: true,
     structuredFileDiff: true,
+    personalToolApproval: true,
   },
   ordinaryTaskAccess: 'tools-disabled',
   promptAttachments: RASTER_ATTACHMENTS,

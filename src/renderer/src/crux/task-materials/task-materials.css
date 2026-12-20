@@ -10,3 +10,21 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
   gap: 0.75rem;
 }
+
+.task-input-panel {
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+
+.task-input-workflow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0.5rem;
+}
+
+@container (max-width: 20rem) {
+  .task-input-workflow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

@@ -163,6 +163,7 @@ const PersonalPreferencesPanel = lazy(() => import('./PersonalPreferencesPanel')
 const CollaborationWorkbench = lazy(() => import('@/model-collaboration/Workbench').then(module => ({ default: module.CollaborationWorkbench })))
 const loadTaskCodeDeliveryDialog = () => import('@/crux/execution/TaskCodeDeliveryDialog')
 const TaskCodeDeliveryDialog = lazy(() => loadTaskCodeDeliveryDialog().then((m) => ({ default: m.TaskCodeDeliveryDialog })))
+const TaskWorktreeResources = lazy(() => import('@/crux/execution/TaskWorktreeResources').then((m) => ({ default: m.TaskWorktreeResources })))
 const EMPTY_RECENT_PROJECTS: string[] = []
 
 function summarizeRollbackArtifactImpact(
@@ -365,6 +366,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const changingThread = useRef(false)
   const pendingOpenChangesRef = useRef<string | null>(null)
   const [workflowRecoveryOpen, setWorkflowRecoveryOpen] = useState(false)
+  const [worktreeResourcesOpen, setWorktreeResourcesOpen] = useState(false)
   const [deliveryDialog, setDeliveryDialog] = useState<{
     readonly mode?: DeliveryTabMode
     readonly repoKey?: string
@@ -2140,6 +2142,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     return hit ? { thread: hit, cwd: root } : null
   }, [aggregatedMode, projection?.thread.id, root, sidebarAggregatedItems, threads])
   const retainedDeliverySession = useRetainedValue(deliveryDialog ? linkedSession : null)
+  const retainedWorktreeSession = useRetainedValue(worktreeResourcesOpen ? linkedSession : null)
   const threadOrigin = useMemo(
     () => resolveThreadOriginMeta(selectedThread, linkedSession),
     [linkedSession, selectedThread],
@@ -2148,6 +2151,20 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     !compact && !taskScope && linkedSession
     && linkedSession.intent === 'implement'
     && linkedSession.workspace.isolation !== 'readonly',
+  )
+  const canManageLinkedWorktree = Boolean(
+    !compact && !taskScope && linkedSession
+    && linkedSession.workspace.isolation === 'worktree'
+    && (linkedSession.workspace.worktreePath || linkedSession.worktreeReclamation)
+    && typeof taskExecutionApi()?.worktreeResources === 'function',
+  )
+  const canInspectWorkflowForRoot = Boolean(
+    interactive
+    && code
+    && canInspectManagedWorkflow()
+    && !linkedSession
+    && appRoot
+    && projectRootKey(appRoot) === projectRootKey(root),
   )
   const triggerDeliveryPrewarm = useCallback((minAgeMs: number) => {
     if (!canDeliverLinkedSession || !linkedSession) return
@@ -2799,6 +2816,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         cwd={root}
         threadId={projection.thread.id}
         task={task}
+        runtimeMode={supportsPersonalModes ? effectiveRuntimeMode : undefined}
+        canUpgradeRuntimeMode={supportsPersonalModes && !acpSelection}
       />
     </>
   ) : undefined
@@ -3335,13 +3354,23 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         </form>
       })()}
     </Modal>
-    {interactive && code && !compact && (
+    {canInspectWorkflowForRoot && !compact && (
       <ManagedWorkflowRecovery
         key={rootKey}
         root={root}
         open={workflowRecoveryOpen}
         onClose={() => setWorkflowRecoveryOpen(false)}
       />
+    )}
+    {retainedWorktreeSession && (
+      <Suspense fallback={null}>
+        <TaskWorktreeResources
+          session={retainedWorktreeSession}
+          open={Boolean(worktreeResourcesOpen && linkedSession)}
+          onOpenChange={setWorktreeResourcesOpen}
+          hideTrigger
+        />
+      </Suspense>
     )}
     {retainedDeliverySession && (
       <Suspense fallback={null}>
@@ -3589,7 +3618,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         identity={<div className="flex min-w-0 flex-1 items-center gap-1.5">
           {agentPickerControl ?? (() => {
             const agentBadge = (
-              <span className="inline-flex max-w-[44%] shrink-0 items-center gap-1.5">
+              <span className={lockedThread?.compactHeader ? 'te-header-agent inline-flex min-w-0 shrink-0 items-center gap-1.5' : 'inline-flex max-w-[44%] shrink-0 items-center gap-1.5'}>
                 {selectedThreadAgent ? <AgentAvatar avatarId={selectedThreadAgent.avatarId} size={18} /> : activeAgentContext ? <AgentAvatar avatarId={activeAgentAvatarId} size={18} /> : null}
                 <strong className="truncate">{selectedThreadAgent?.name ?? activeAgentContext?.name ?? 'CruxBot'}</strong>
               </span>
@@ -3637,7 +3666,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               />
             )}
             {lockedThread.headerTrailingActions}
-            {lockedThread.headerTrailingActions && (projection || panelButton) && (
+            {lockedThread.headerTrailingActions && (projection || (!lockedThread.hidePanelButton && panelButton)) && (
               <span className="my-toolbar-divider" aria-hidden="true" />
             )}
             {projection && (
@@ -3653,7 +3682,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                 </button>
               </Tooltip>
             )}
-            {panelButton}
+            {!lockedThread.hidePanelButton && panelButton}
             {(Boolean(lockedThread.overflowActions)
               || Boolean(activeAgentContext && embeddedCrux.onOpenSettings)
               || Boolean(isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute)) && (
@@ -4080,7 +4109,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               ? () => setTagsSnoozeOpen(true) : undefined}
             onAdopt={isPersonalAssistantHost && projection && writable && !archivedThread && !isDelegatedThread && !currentAdoptedRoute
               ? () => setAdoptModalOpen(true) : undefined}
-            onInspectWorkflow={interactive && code && canInspectManagedWorkflow()
+            onManageWorktree={canManageLinkedWorktree
+              ? () => setWorktreeResourcesOpen(true) : undefined}
+            onInspectWorkflow={canInspectWorkflowForRoot
               ? () => setWorkflowRecoveryOpen(true) : undefined} />}
           {isPersonalBriefHost && (
             <>
@@ -4260,7 +4291,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               onResponded={reload}
             />
             <ConversationRuntimeRequests controller={controller} requests={projection.runtimeRequests} disabled={!writable}
-              cwd={root} threadId={projection.thread.id} task={task} />
+              cwd={root} threadId={projection.thread.id} task={task}
+              runtimeMode={supportsPersonalModes ? effectiveRuntimeMode : undefined}
+              canUpgradeRuntimeMode={supportsPersonalModes && !acpSelection} />
           </>}
           {taskScope?.canSend === false && !hasIpc && <ConversationIssue title="请在 crux 桌面端使用原生对话" />}
           {taskScope?.canSend === false && read?.error && !shouldSuppressDaemonCascadeError(daemonHealth, read.error) && <ConversationIssue title="无法读取会话" reason={read.error}

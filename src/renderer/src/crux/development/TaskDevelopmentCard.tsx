@@ -50,6 +50,7 @@ export function TaskDevelopmentCard(props: {
   onOpenAssignment?(): void
   onOpenResources?(): void
   onExecutionChanged?(): void
+  autoStart?: boolean
   onEnter(local: CruxWorkLocal): Promise<void>
 }): JSX.Element | null {
   const context = useCrux((state) => state.workspaceContext), surface = useTaskSurfaceGeneration()
