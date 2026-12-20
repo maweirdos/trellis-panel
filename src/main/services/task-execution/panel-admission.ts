@@ -11,7 +11,6 @@ import {
   type TaskExecutionSession,
   type TaskExecutionWorkspace,
 } from '@shared/task-execution-session'
-import type { TeamTaskStatusView } from '@shared/team-task-inputs'
 
 type Source = TaskExecutionLaunchRequest | TaskExecutionSession
 
@@ -101,26 +100,40 @@ export async function capturePanelSource(
     (context.state !== 'local' && !(context.state === 'connected' && isExternalPanelTask(source)))) {
     throw new Error('工作区或账号已切换，请返回原工作区。')
   }
-  // A prepared workspace without a thread still needs first-turn admission.
-  // Existing threads retain their original digest for history and follow-ups.
+  // Older external sessions pinned the workspace, actor, epoch, issue and executor.
+  // Revalidate their live authority and retain the original digest for queued messages.
+  const legacyDigest = (): string => hash(JSON.stringify([
+    context.key, context.actorId, context.epoch, source.externalRef, source.executor,
+  ]))
+  const legacy = context.state === 'connected' && 'workspace' in source && source.sourceDigest === legacyDigest()
   const firstTurn = !('workspace' in source) || (!source.threadId && source.manualStartReady)
-  if (context.state === 'connected' && firstTurn && source.externalRef?.providerId === 'jira') {
-    const { snapshot, context: fresh } = await cruxWorkspaceSnapshot()
+  if (context.state === 'connected' && (legacy || firstTurn && source.externalRef?.providerId === 'jira')) {
+    const { context: fresh } = await cruxWorkspaceSnapshot()
     if (!current() || generation !== cruxStableWorkspaceGeneration() || fresh.state !== 'connected' ||
-      !fresh.actorId || !fresh.connectionId || !fresh.instanceId || !fresh.projectId || !fresh.epoch ||
+      !fresh.actorId || !fresh.connectionId || !fresh.origin || !fresh.instanceId || !fresh.projectId || !fresh.epoch ||
+      fresh.authorizationRevision === undefined ||
       fresh.key !== context.key || fresh.connectionId !== context.connectionId || fresh.actorId !== context.actorId ||
-      fresh.origin !== context.origin || fresh.instanceId !== context.instanceId || fresh.projectId !== context.projectId || fresh.epoch !== context.epoch ||
-      fresh.authorizationRevision !== context.authorizationRevision) {
+      fresh.origin !== context.origin || fresh.instanceId !== context.instanceId || fresh.projectId !== context.projectId ||
+      fresh.epoch !== context.epoch || fresh.authorizationRevision !== context.authorizationRevision) {
       throw new Error('团队连接或权限已变化，请重新打开工单。')
     }
-    const managed = snapshot.tasks.find((task: TeamTaskStatusView) =>
-      task.jiraIssues?.some(issue => issue.instanceId === source.externalRef?.instanceId && issue.remoteId === source.externalRef.remoteId) ||
-      (task.workflow || task.requiresCodeDelivery) && sameTaskExternalRef(task.externalRef, source.externalRef))
-    if (managed) throw new Error(`工单已关联团队任务 ${managed.id}，请从该任务的工作记录继续。`)
   }
   const readSource = (): PanelSource => context.state === 'local'
     ? localSource(source)
-    : { digest: hash(JSON.stringify([context.key, context.actorId, context.epoch, source.externalRef, source.executor])) }
+    : {
+        digest: legacy ? legacyDigest() : hash(JSON.stringify([
+          context.key,
+          context.actorId,
+          context.connectionId,
+          context.origin,
+          context.instanceId,
+          context.projectId,
+          context.epoch,
+          context.authorizationRevision,
+          source.externalRef,
+          source.executor,
+        ])),
+      }
   const captured = readSource()
   const sameAuthority = 'continuationDigest' in source && source.continuationDigest &&
     source.continuationDigest === captured.continuationDigest
