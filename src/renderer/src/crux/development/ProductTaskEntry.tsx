@@ -1,5 +1,5 @@
 import { Code2, Play, RefreshCw, Square, TriangleAlert } from 'lucide-react'
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
 import { openLocalProviders } from '@/acp/runtime-settings'
 import { TaskRemoteRuntime } from '@/applications/TaskRemoteRuntime'
@@ -14,7 +14,6 @@ import { ProductTaskEnginePicker, useProductTaskEngine } from './ProductTaskEngi
 import { ProductTaskEvidence, TaskPermission } from './ProductTaskEvidence'
 import { executionLabel, isFileOutput, matchesPreparedLaunch, outputNames, selectOutputs, taskFileChoices } from './product-task-launch'
 import { useProductTask } from './useProductTask'
-import { TaskActivityContext, type TaskActivity } from './task-activity'
 
 interface EntryProps {
   snapshot: CruxSnapshot
@@ -32,8 +31,6 @@ interface EntryProps {
   onOpenAssignment?(): void
   onOpenResources?(): void
   onExecutionChanged?(): void
-  autoStart?: { id: string; inputsReady: boolean }
-  onAutoStartHandled?(): void
 }
 
 const corrections = {
@@ -42,8 +39,7 @@ const corrections = {
 }
 
 export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disabled, usesCollaboration, openRequest, resourceRefresh = 0,
-  planningOwnerRevision = 0, onOpenWorkflow, onOpenInputs, onOpenAssignment, onOpenResources, onExecutionChanged, autoStart,
-  onAutoStartHandled }: EntryProps): JSX.Element | null {
+  planningOwnerRevision = 0, onOpenWorkflow, onOpenInputs, onOpenAssignment, onOpenResources, onExecutionChanged }: EntryProps): JSX.Element | null {
   const context = useCrux(state => state.workspaceContext)
   const entry = useProductTask(client, task, resourceRefresh, planningOwnerRevision, onExecutionChanged)
   const { view, query, operation, stopping, loading, error, readError, act, canWrite } = entry
@@ -86,10 +82,9 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
     (operation === 'start' || !['preparing', 'prepared'].includes(view?.state ?? '')))
   const inProgress = operation === 'prepare' ? '正在准备工程' : operation === 'start' ? '正在启动'
     : operation === 'share' ? '正在同步成果' : operation === 'retry' ? '正在重新准备' : operation === 'reconcile' ? '正在核对原操作' : ''
-  const reportActivity = useContext(TaskActivityContext)
   const label = readError || changed ? '状态待核对' : stopping ? '正在停止' : view?.permissions.length ? '等待操作确认'
     : inProgress || (error ? '操作未完成' : view ? executionLabel(view) : loading ? '正在核对开发条件' : '暂时无法读取')
-  const activity: TaskActivity['kind'] | undefined =
+  const activity =
     readError || changed || error || view?.permissions.length ? 'attention'
     : stopping || inProgress ? 'working'
     : !view || view.readOnly || view.successor ? undefined
@@ -97,11 +92,6 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
     : view.outputSharePending || view.state === 'unknown' || view.state === 'failed' || view.outcome === 'failed' ? 'attention'
     : view.preparationPending || ['starting', 'running', 'stop-requested'].includes(view.state) ? 'working'
     : view.state === 'idle' || view.state === 'stopped' ? 'finished' : undefined
-  useLayoutEffect(() => {
-    if (!reportActivity || compact || collaboration || view?.owner === 'legacy' || view?.historical || !activity) return
-    reportActivity({ label, kind: activity })
-    return () => reportActivity()
-  }, [reportActivity, compact, collaboration, view?.owner, view?.historical, activity, label])
 
   useEffect(() => {
     if (openRequest) { root.current?.focus({ preventScroll: true }); root.current?.scrollIntoView({ block: 'nearest' }) }
@@ -113,9 +103,9 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
     }
   }, [view, correctionIntent, correction, setCorrection])
 
-  const launch = async (automatic: boolean): Promise<void> => {
+  const launch = async (): Promise<void> => {
     if (!view || !canLaunch) return
-    const acknowledge = automatic ? undefined : draft.acknowledge(['instruction', 'paths', 'engine'])
+    const acknowledge = draft.acknowledge(['instruction', 'paths', 'engine'])
     await act(prepare ? 'prepare' : 'start', async (accept, starting) => {
       let ready = view
       if (prepare) {
@@ -140,34 +130,18 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
       if (!ready.entryId || !canWrite()) return
       starting(ready.entryId)
       const waiting = ready.outputReviewMode && selected.outputs.length > 0
-      const reply = await client.start({ entryId: ready.entryId, instruction: automatic || ready.retryOf ? '' : instruction,
+      const reply = await client.start({ entryId: ready.entryId, instruction: ready.retryOf ? '' : instruction,
         outputs: selected.outputs, ...(waiting && { waitForOutputReview: true }),
         ...(confirmed && { acknowledgeReducedInput: reviewDigest }) })
       if (reply.ok && reply.value.entryId === ready.entryId && reply.value.evidence) acknowledge?.()
       return reply
     })
   }
-  const handledStart = useRef<string>()
-  useEffect(() => {
-    if (!autoStart || handledStart.current === autoStart.id) return
-    // A refresh retains the old view for display only. A confirmed blocker consumes
-    // the click even if the independent task-input read is still in flight.
-    if (!busy && loading) return
-    const blocked = busy || readError || changed || collaboration || view?.blockers.length || selected.issue ||
-      instruction.trim() || draft.snapshot()?.has('engine') || selected.outputs.some(item => item.source.kind === 'file')
-    const resolvingModel = prepare && writable && !target && !engine.issue &&
-      (engine.catalog.status === 'idle' || engine.catalog.status === 'loading' || engine.model)
-    if (!blocked && (!autoStart.inputsReady || resolvingModel)) return
-    handledStart.current = autoStart.id
-    onAutoStartHandled?.()
-    if (!blocked && canLaunch) void launch(true)
-  }, [autoStart, loading, busy, prepare, writable, readError, changed, selected, target, engine.issue,
-    engine.catalog.status, engine.model, view, canLaunch, collaboration, instruction, draft, onAutoStartHandled])
   if (collaboration) return compact
     ? <Button size="sm" variant="soft" disabled={disabled} onClick={onOpenWorkflow}>查看协作分工</Button>
     : null
   if (view?.owner === 'legacy') return <>{legacy}</>
-  const launchButton = <Button size="sm" variant="primary" disabled={!canLaunch} onClick={() => launch(false)} data-task-start>
+  const launchButton = <Button size="sm" variant="primary" disabled={!canLaunch} onClick={launch} data-task-start>
     <Play size={13} />
     {inProgress || (view?.successor ? '开始返工' : prepare && view?.continuation ? view.continuation.label : '开始开发')}
   </Button>

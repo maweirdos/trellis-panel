@@ -1,5 +1,5 @@
 import { ArrowUpRight, Bell, Check, ChevronRight, Code2, GitBranch, MessageSquare, MoreHorizontal, Star, Trash2, X } from 'lucide-react'
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { api, hasIpc } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
 import { openTaskWorkThread } from '@/conversation-workbench/task-work-navigation'
@@ -196,9 +196,6 @@ export function TaskDetailDrawer(): JSX.Element | null {
 export interface TaskFocusTarget {
   key: string
   tab?: 'activity' | 'workflow' | 'runs'
-  issuePost?: Pick<CruxTask, 'title' | 'description'>
-  takeStartIntent?: () => boolean
-  recommendation?: { agentId: string; resolved: boolean }
   commentId?: string
   focusComposer?: boolean
 }
@@ -378,7 +375,6 @@ function TaskDetails({
   const [materialRefresh, setMaterialRefresh] = useState(0)
   const [workflowInputs, setWorkflowInputs] = useState<TaskInputRead | null>(null)
   const [inputPreparation, setInputPreparation] = useState<TaskInputPreparation>('loading')
-  const [startRequest, setStartRequest] = useState<{ id: string; task: CruxTask; authorizationRevision?: number }>()
   const [resourcesOpen, setResourcesOpen] = useState(false)
   const resourcesToggle = useRef<HTMLButtonElement>(null)
   const draft = useTaskDraft(snapshot, context, { kind: 'details', spaceId: task.spaceId, task })
@@ -404,46 +400,7 @@ function TaskDetails({
   const status = snapshot.taskStatuses.find((item) => item.id === task.statusId)
   const closed = status?.category === 'done' || status?.category === 'cancelled'
   const intake = jiraTask && (!task.workflow || task.workflow.stage === 'accepted')
-  const jiraHandoff = embedded && jiraTask && focusTarget?.tab === 'workflow' && Boolean(focusTarget.issuePost)
-  const issuePost = jiraHandoff ? focusTarget.issuePost : undefined
-  const samePost = issuePost && task.title === issuePost.title && (task.description ?? '') === issuePost.description
-  const [postExpanded, setPostExpanded] = useState<boolean>()
-  const postOpen = postExpanded ?? (!samePost || draft.hasDraft)
-  const postButton = useRef<HTMLButtonElement>(null)
-  const focusAfterOpen = useRef(false)
-  const focusPost = (): void => {
-    postButton.current?.closest('section')?.querySelector<HTMLElement>('.task-post-body :is(textarea,[role="textbox"])')?.focus()
-  }
-  useLayoutEffect(() => {
-    if (postOpen && focusAfterOpen.current) focusPost()
-    focusAfterOpen.current = false
-  }, [postOpen])
-  const requestStart = (target: CruxTask): void => {
-    if (!jiraTask || !source.canWrite() || context.state !== 'connected' || closed || target.completedAt) return
-    setStartRequest({ id: crypto.randomUUID(), task: target, authorizationRevision: context.authorizationRevision })
-  }
-  useEffect(() => {
-    if (!jiraHandoff || !focusTarget.takeStartIntent) return
-    if (focusTarget.takeStartIntent() && !disabled && !startRequest) requestStart(task)
-  }, [jiraHandoff, focusTarget?.takeStartIntent])
-  const currentStart = startRequest && jiraTask && !closed && !task.completedAt && context.state === 'connected' &&
-    startRequest.authorizationRevision === context.authorizationRevision && source.available && !space?.archived && sharedInputs &&
-    startRequest.task.id === task.id && startRequest.task.createdAt === task.createdAt && startRequest.task.spaceId === task.spaceId &&
-    startRequest.task.workflow?.handlerId === task.workflow?.handlerId &&
-    startRequest.task.workflow?.stage === task.workflow?.stage && startRequest.task.assigneeGeneration === task.assigneeGeneration &&
-    startRequest.task.workflow?.history.at(-1)?.id === task.workflow?.history.at(-1)?.id
-  // Automatic adoption may update the task while the original click is waiting for its receipt.
-  const adoptedVersion = workflowInputs?.adoption?.fence.taskUpdatedAt === task.updatedAt &&
-    startRequest?.task.updatedAt === workflowInputs?.current?.requirement?.sourceUpdatedAt
-  const startId = currentStart && (startRequest.task.updatedAt === task.updatedAt || intake && adoptedVersion)
-    ? startRequest.id : undefined
-  useEffect(() => {
-    if (!startRequest || startId) return
-    if (currentStart && intake && inputPreparation === 'loading') return
-    setStartRequest(undefined)
-  }, [startRequest, startId, currentStart, intake, inputPreparation])
   const toggleResources = (open: boolean): void => {
-    if (open) setStartRequest(undefined)
     setResourcesOpen(open)
   }
   const focusWorkflow = (): void => {
@@ -468,7 +425,6 @@ function TaskDetails({
       : focusTarget.tab
     const workflowTarget = nextTab === 'workflow' || teamTask && nextTab === 'runs'
     if (nextTab) setSection(workflowTarget ? 'workflow' : nextTab)
-    if (!workflowTarget) setStartRequest(undefined)
     let rafA = 0
     let rafB = 0
     let highlightTimer: number | undefined
@@ -572,7 +528,6 @@ function TaskDetails({
     (flow.canEditStatus || flow.canRestore) && (!closed || reopenStatus))
 
   const switchSection = (next: PostTab, focus = false): void => {
-    if (next !== 'workflow') setStartRequest(undefined)
     setSection(next)
     if (focus) requestAnimationFrame(() => tabBar.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus())
   }
@@ -620,7 +575,7 @@ function TaskDetails({
     }
   }
 
-  const showInlineMetaRow = !propertiesOpen && !jiraHandoff
+  const showInlineMetaRow = !propertiesOpen
   const showLaunch = !teamTask || Boolean(task.workflow && task.workflow.stage !== 'accepted')
   const postBody = <TaskPostBody task={task} draft={draft} disabled={disabled || !actorId} mutate={mutate}
     onQuote={effectiveQuote} onPolish={effectivePolish} editorDecoration={editorDecoration} />
@@ -631,14 +586,6 @@ function TaskDetails({
   )
 
   const inputPanelContent = sharedInputs && <TaskInputPanel
-        issuePost={issuePost && {
-          description: issuePost.description ?? '',
-          edit: () => {
-            if (postOpen) return focusPost()
-            focusAfterOpen.current = true
-            setPostExpanded(true)
-          }
-        }}
         key={`${taskSourceKey(snapshot, context)}:${space.id}:${task.id}:${task.createdAt}`}
         api={governanceApi}
         workspaceKey={context.key}
@@ -665,14 +612,12 @@ function TaskDetails({
           switchSection('workflow')
           requestAnimationFrame(focusWorkflow)
         }}
-        autoAdopt={section === 'workflow' && startId && !documents.inputsOpen && source.canWrite() ? startId : undefined}
         onPreparationChange={jiraTask ? setInputPreparation : undefined}
       />
   const inputsPanel = sharedInputs && (
     <DetailDisclosure title={jiraTask && inputPreparation === 'manual' ? '补齐任务依据' : '任务材料'}
       keepMounted open={documents.inputsOpen} buttonRef={documents.inputsButton}
       onToggle={open => {
-        if (open) setStartRequest(undefined)
         documents.setInputsOpen(open)
       }}>
       {inputPanelContent}
@@ -689,10 +634,6 @@ function TaskDetails({
           collaborationDisabled={disabled}
           canAdoptInputs={canAdoptInputs && !closed}
           linkedJira={jiraTask}
-          startId={startId}
-          recommendation={jiraHandoff ? focusTarget.recommendation : undefined}
-          onStart={jiraTask ? requestStart : undefined}
-          onStartHandled={() => setStartRequest(undefined)}
           inputPreparation={sharedInputs ? inputPreparation : undefined}
           resourceRefresh={resourceRefresh}
           onOpenResources={() => {
@@ -703,7 +644,6 @@ function TaskDetails({
           workflowInputs={context.state === 'local' ? undefined : workflowInputs}
           onMaterialCommitted={() => { if (source.owns()) { setMaterialRefresh((value) => value + 1); setResourceRefresh((value) => value + 1) } }}
           onOpenInputs={sharedInputs ? () => {
-            setStartRequest(undefined)
             documents.showInputs()
             documents.inputsButton.current?.scrollIntoView({ block: 'start' })
           } : undefined}
@@ -716,7 +656,7 @@ function TaskDetails({
           </DetailDisclosure>}
       </TaskDocumentScope.Provider>
       {!intake && <DetailDisclosure title="代码资源与进度" open={resourcesOpen} onToggle={toggleResources} buttonRef={resourcesToggle}>
-        <TaskCodeResources task={task} onSelected={() => { setStartRequest(undefined); setResourceRefresh(value => value + 1) }} />
+        <TaskCodeResources task={task} onSelected={() => setResourceRefresh(value => value + 1)} />
         <TaskProgressPanel snapshot={snapshot} task={task} />
       </DetailDisclosure>}
     </div>
@@ -742,7 +682,7 @@ function TaskDetails({
               <span className="collab-task-breadcrumb-sep" aria-hidden="true">·</span>
               <span>{context.state === 'local' ? '本机任务' : '团队任务'}</span>
             </span>
-            {task.externalRef && !jiraHandoff && (
+            {task.externalRef && (
               <button
                 type="button"
                 className="collab-task-source-chip my-control ml-1 cursor-pointer hover:text-my-primary"
@@ -859,7 +799,7 @@ function TaskDetails({
               {error && <p role="alert" className="collab-inline-error mx-4 mt-3">{error}</p>}
               <div className="collab-task-detail-scroll my-scrollbar min-h-0 flex-1 overflow-y-auto">
                 <article className="collab-task-story flex min-w-0 flex-col gap-5" aria-label="任务详情">
-                  {!issuePost && <div className="flex min-w-0 flex-col gap-2.5">
+                  <div className="flex min-w-0 flex-col gap-2.5">
                     <TaskPostTitle task={task} draft={draft} disabled={disabled || !actorId} mutate={mutate} />
 
                     {/* 仅在属性栏收起（如进入右侧伴随双栏态）时呈现紧凑内联元数据胶囊条，与右侧属性栏不重复 */}
@@ -890,17 +830,11 @@ function TaskDetails({
                         {project && <span className="my-chip">专项 · {project.name}</span>}
                       </div>
                     )}
-                  </div>}
+                  </div>
 
-                  {issuePost ? (
-                    <DetailDisclosure title={draft.hasDraft ? '任务正文 · 草稿' : '任务正文'} open={postOpen}
-                      onToggle={setPostExpanded} buttonRef={postButton} keepMounted>
-                      <TaskPostTitle task={task} draft={draft} disabled={disabled || !actorId} mutate={mutate} />
-                      {postBody}
-                    </DetailDisclosure>
-                  ) : postBody}
+                  {postBody}
 
-                  {task.externalRef && !jiraHandoff && (
+                  {task.externalRef && (
                     <TaskExternalSourcePanel
                       task={task}
                       snapshot={snapshot}

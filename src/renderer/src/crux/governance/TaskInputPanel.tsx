@@ -27,8 +27,6 @@ export type TaskInputPanelProps = {
   onCommitted?(): void | Promise<void>
   refreshRevision?: number
   workspaceRevision?: number
-  issuePost?: { description: string; edit(): void }
-  autoAdopt?: string
   onPreparationChange?(state: TaskInputPreparation): void
 }
 type Selection = { documents: { documentId: string; versionId: string }[]; rules: { packageId: string; versionId: string }[]; template: { packageId: string; versionId: string } | null }
@@ -62,7 +60,7 @@ const recommendationReasonLabel: Record<string, string> = { repository: '仓库�
 const same = (a: Selection, b: Selection): boolean => JSON.stringify({ documents: [...a.documents].sort((x, y) => x.documentId.localeCompare(y.documentId)), rules: [...a.rules].sort((x, y) => x.packageId.localeCompare(y.packageId)), template: a.template }) === JSON.stringify({ documents: [...b.documents].sort((x, y) => x.documentId.localeCompare(y.documentId)), rules: [...b.rules].sort((x, y) => x.packageId.localeCompare(y.packageId)), template: b.template })
 
 export function TaskInputPanel(props: TaskInputPanelProps): JSX.Element { return <TaskInputs key={`${props.workspaceKey}:${props.spaceId}:${props.taskId}:${props.taskCreatedAt}`} {...props} /> }
-function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdopt, actorId, materialsApi, onAdopted, onCommitted, onRead, refreshRevision = 0, workspaceRevision = 0, issuePost, autoAdopt, onPreparationChange }: TaskInputPanelProps): JSX.Element {
+function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdopt, actorId, materialsApi, onAdopted, onCommitted, onRead, refreshRevision = 0, workspaceRevision = 0, onPreparationChange }: TaskInputPanelProps): JSX.Element {
   const documents = useContext(TaskDocumentScope)
   const request = documents?.request
   const [criteriaDraft, setCriteriaDraft] = useState<string[] | null>(null)
@@ -73,7 +71,7 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
   const [ruleQuery, setRuleQuery] = useState(''), [collapsedRepos, setCollapsedRepos] = useState<Record<string, boolean>>({})
   const [templateChosen, setTemplateChosen] = useState(false)
   useEffect(() => { onRead?.(loading || error ? null : inputs) }, [inputs, loading, error, onRead])
-  const alive = useRef(0), loadId = useRef(0), previewId = useRef(0), initialized = useRef(false), edited = useRef(false), autoAdopted = useRef<string>()
+  const alive = useRef(0), loadId = useRef(0), previewId = useRef(0), initialized = useRef(false), edited = useRef(false)
   const seenRefresh = useRef([refreshRevision, workspaceRevision])
   const scope = { workspaceKey, spaceId, taskId, taskCreatedAt }
   const load = async (resetSelection = false): Promise<void> => {
@@ -279,8 +277,8 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
     if (a.status !== 'fulfilled' || !a.value.ok || b.status === 'rejected' || b.value && !b.value.ok) { setError(a.status === 'fulfilled' && !a.value.ok ? a.value.error : '固定正文无法读取，请核对访问权限。'); return }
     setPreview({ title: ref.title, selected: { title: `选择版本 v${ref.number}`, text: a.value.value.text }, previous: b.value?.ok ? { title: `当前采用 v${previous?.number}`, text: b.value.value.text } : null, withdrawal: null })
   }
-  const adopt = async (automatic = false): Promise<void> => {
-    if (!inputs || blocked || !automatic && !review && !quick) return
+  const adopt = async (): Promise<void> => {
+    if (!inputs || blocked || (!review && !quick)) return
     const generation = alive.current
     const receipt = await commands.submit({
       commandId: crypto.randomUUID(), expectedEpoch: inputs.epoch, expectedRevision: inputs.revision, action: 'adopt', spaceId, taskCreatedAt, ...selection,
@@ -301,19 +299,8 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
     !adoption.fixedPostChanged && !adoption.currentDelivery && !adoption.passedTest && !adoption.fence.baselineId &&
     selectedTemplate && !request && !edited.current && !review && !previewing && !blocked && !commands.error)
   const ready = Boolean(inputs && current && inputs.admission.status === 'ready' && !taskBriefChanged(inputs))
-  const preparation: TaskInputPreparation = loading || commands.busy ? 'loading'
-    : ready || canPrepare && (!autoAdopt || autoAdopted.current !== autoAdopt) ? 'ready' : 'manual'
+  const preparation: TaskInputPreparation = loading || commands.busy ? 'loading' : ready || canPrepare ? 'ready' : 'manual'
   useEffect(() => { onPreparationChange?.(preparation) }, [preparation, onPreparationChange])
-  useEffect(() => {
-    if (!autoAdopt || !canPrepare || !inputs || !candidates || autoAdopted.current === autoAdopt) return
-    const suggested = suggestedTemplate(inputs, candidates, workspaceKey)
-    if (!suggested || suggested.packageId !== selection.template?.packageId || suggested.versionId !== selection.template.versionId) {
-      setError('任务或流程已变化，请重新核对。')
-      return
-    }
-    autoAdopted.current = autoAdopt
-    void adopt(true)
-  }, [autoAdopt, canPrepare, inputs, candidates, selection, workspaceKey])
   const renderRuleRow = (entry: typeof ruleEntries[number]): JSX.Element => {
     const { packageId, versions, chosen, latest, selected, ruleRecommendation } = entry
     const reasons = ruleRecommendation?.reasons.map(reason => {
@@ -336,17 +323,16 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
   const setupLabel = [templates.length && `流程 · ${templateName}`, rules.length && `规则 ${selectedRules.length}/${ruleEntries.length}`,
     docs.length && `文档 ${selectedDocs.length}`].filter(Boolean).join(' · ')
   const showSetup = needsTemplateChoice || Boolean(roleIssue || adoptionMissing || request || candidates?.blockers.length)
-  const showDescription = adoption?.brief.description && adoption.brief.description !== issuePost?.description
+  const showDescription = Boolean(adoption?.brief.description)
   return <section aria-label="本轮采用" className="task-input-panel min-w-0">
     {error && <p role="alert" className="text-my-xs text-my-danger-text">{error}<Button size="sm" variant="ghost" onClick={() => void load()}>重新核对</Button></p>}
     <LazyStage layout="flow" loading={loading && !inputs} label="核对需求">
     {inputs && <div className="space-y-3">
       <header className="flex min-w-0 flex-wrap items-center gap-2">
-        <h3 className="my-item-title min-w-0 flex-1">{issuePost ? '本轮依据' : adoption?.brief.title ?? '本轮依据'}</h3>
+        <h3 className="my-item-title min-w-0 flex-1">{adoption?.brief.title ?? '本轮依据'}</h3>
         {current && <span className="my-item-description tabular-nums">第 {current.revision} 版</span>}
         {documents && adoption && mayAdopt && adoption.canRevise &&
           <Button size="sm" variant="ghost" disabled={locked} onClick={() => {
-            if (issuePost) return issuePost.edit()
             const story = documents.inputsButton.current?.closest('article')
             story?.querySelector<HTMLElement>('.task-post-body :is(textarea,[role="textbox"])')?.focus()
           }}>{adoption.brief.description.trim() ? '编辑正文' : '补充正文'}</Button>}
