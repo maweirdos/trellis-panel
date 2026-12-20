@@ -404,7 +404,7 @@ function TaskDetails({
   const status = snapshot.taskStatuses.find((item) => item.id === task.statusId)
   const closed = status?.category === 'done' || status?.category === 'cancelled'
   const intake = jiraTask && (!task.workflow || task.workflow.stage === 'accepted')
-  const jiraHandoff = embedded && jiraTask && focusTarget?.tab === 'workflow'
+  const jiraHandoff = embedded && jiraTask && focusTarget?.tab === 'workflow' && Boolean(focusTarget.issuePost)
   const issuePost = jiraHandoff ? focusTarget.issuePost : undefined
   const samePost = issuePost && task.title === issuePost.title && (task.description ?? '') === issuePost.description
   const [postExpanded, setPostExpanded] = useState<boolean>()
@@ -418,9 +418,6 @@ function TaskDetails({
     if (postOpen && focusAfterOpen.current) focusPost()
     focusAfterOpen.current = false
   }, [postOpen])
-  useLayoutEffect(() => {
-    if (jiraTask) documents.setInputsOpen(false)
-  }, [jiraTask, documents.setInputsOpen])
   const requestStart = (target: CruxTask): void => {
     if (!jiraTask || !source.canWrite() || context.state !== 'connected' || closed || target.completedAt) return
     setStartRequest({ id: crypto.randomUUID(), task: target, authorizationRevision: context.authorizationRevision })
@@ -470,7 +467,8 @@ function TaskDetails({
       ? 'activity'
       : focusTarget.tab
     const workflowTarget = nextTab === 'workflow' || teamTask && nextTab === 'runs'
-    if (nextTab && !(workflowTarget && jiraTask)) setSection(nextTab)
+    if (nextTab) setSection(workflowTarget ? 'workflow' : nextTab)
+    if (!workflowTarget) setStartRequest(undefined)
     let rafA = 0
     let rafB = 0
     let highlightTimer: number | undefined
@@ -555,11 +553,11 @@ function TaskDetails({
   const desktop = hasIpc && Object.hasOwn(api, 'conversationRead') && typeof api.conversationRead === 'function'
   const template = workflowInputs?.current?.template?.settings
   const usesCollaboration = template?.kind === 'workflow-template' && Boolean(template.collaboration)
-  const workflowAvailable = jiraTask || !simple || teamTask && Boolean(task.workflow || task.triagePending ||
+  const workflowAvailable = Boolean(sharedInputs) || jiraTask || !simple || teamTask && Boolean(task.workflow || task.triagePending ||
     template?.kind === 'workflow-template' || selectedSection === 'workflow' && !workflowInputs)
   const availableTabs: PostTab[] = teamTask ? ['activity'] : ['activity', 'runs']
   if (desktop && workSources.length) availableTabs.push('conversations')
-  if (workflowAvailable && !jiraTask) availableTabs.push('workflow')
+  if (workflowAvailable) availableTabs.push('workflow')
   const requestedSection = teamTask && selectedSection === 'runs' ? 'workflow' : selectedSection
   const section = availableTabs.includes(requestedSection) ? requestedSection : 'activity'
   const canPlanInProject = !jiraTask && context.state === 'connected' && !closed && canStartAssignedTaskPlan(task, actorId)
@@ -574,12 +572,13 @@ function TaskDetails({
     (flow.canEditStatus || flow.canRestore) && (!closed || reopenStatus))
 
   const switchSection = (next: PostTab, focus = false): void => {
+    if (next !== 'workflow') setStartRequest(undefined)
     setSection(next)
     if (focus) requestAnimationFrame(() => tabBar.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus())
   }
   const openWorkflow = !workflowAvailable ? undefined : (): void => {
     if (!source.owns()) return
-    if (!jiraTask) switchSection('workflow')
+    switchSection('workflow')
     requestAnimationFrame(focusWorkflow)
   }
   const showComment = (id: string): void => {
@@ -621,11 +620,10 @@ function TaskDetails({
     }
   }
 
-  const showInlineMetaRow = !propertiesOpen && !jiraTask
+  const showInlineMetaRow = !propertiesOpen && !jiraHandoff
+  const showLaunch = !teamTask || Boolean(task.workflow && task.workflow.stage !== 'accepted')
   const postBody = <TaskPostBody task={task} draft={draft} disabled={disabled || !actorId} mutate={mutate}
     onQuote={effectiveQuote} onPolish={effectivePolish} editorDecoration={editorDecoration} />
-  const showRequirement = !intake || Boolean(workflowInputs?.current || documents.review.document ||
-    task.descriptionHistory?.length || task.acceptanceCriteria?.length)
   const hasSecondaryActionRow = Boolean(
     (!companion && desktop && (onContinue || workSources.length > 0))
     || canOpenTaskChat || canPlanInProject
@@ -664,14 +662,14 @@ function TaskDetails({
           const plan = task.workflow?.stage === 'planning' && bundle.documents.some(document => document.kind === 'implement')
           if (!jiraTask && !plan && (task.workflow || !bundle.template)) return
           documents.setInputsOpen(false)
-          if (!jiraTask) switchSection('workflow')
+          switchSection('workflow')
           requestAnimationFrame(focusWorkflow)
         }}
-        autoAdopt={startId && !documents.inputsOpen && source.canWrite() ? startId : undefined}
+        autoAdopt={section === 'workflow' && startId && !documents.inputsOpen && source.canWrite() ? startId : undefined}
         onPreparationChange={jiraTask ? setInputPreparation : undefined}
       />
   const inputsPanel = sharedInputs && (
-    <DetailDisclosure title={jiraTask && inputPreparation === 'manual' ? '补齐任务依据' : '本轮采用与规则'}
+    <DetailDisclosure title={jiraTask && inputPreparation === 'manual' ? '补齐任务依据' : '任务材料'}
       keepMounted open={documents.inputsOpen} buttonRef={documents.inputsButton}
       onToggle={open => {
         if (open) setStartRequest(undefined)
@@ -867,7 +865,7 @@ function TaskDetails({
                     {/* 仅在属性栏收起（如进入右侧伴随双栏态）时呈现紧凑内联元数据胶囊条，与右侧属性栏不重复 */}
                     {showInlineMetaRow && (
                       <div className="collab-inline-meta-bar">
-                        <TaskLaunchAction
+                        {showLaunch && <TaskLaunchAction
                           snapshot={snapshot}
                           task={task}
                           disabled={disabled}
@@ -878,8 +876,8 @@ function TaskDetails({
                           usesCollaboration={usesCollaboration}
                           resourceRefresh={resourceRefresh}
                           onOpenSession={!companion ? () => switchSection('runs', true) : undefined}
-                        />
-                        <span className="collab-inline-meta-divider" aria-hidden="true" />
+                        />}
+                        {showLaunch && <span className="collab-inline-meta-divider" aria-hidden="true" />}
                         <TaskPostControls
                           task={task}
                           snapshot={snapshot}
@@ -894,9 +892,6 @@ function TaskDetails({
                     )}
                   </div>}
 
-                  {jiraTask && workflowPanel}
-                  {jiraTask && <TaskDocumentScope.Provider value={documents}>{inputsPanel}</TaskDocumentScope.Provider>}
-
                   {issuePost ? (
                     <DetailDisclosure title={draft.hasDraft ? '任务正文 · 草稿' : '任务正文'} open={postOpen}
                       onToggle={setPostExpanded} buttonRef={postButton} keepMounted>
@@ -904,28 +899,6 @@ function TaskDetails({
                       {postBody}
                     </DetailDisclosure>
                   ) : postBody}
-
-                  {sharedInputs && (
-                    <TaskDocumentScope.Provider value={documents}>
-                      {showRequirement && <TaskRequirementSummary task={task} api={governanceApi} workspaceKey={context.key} showComment={showComment}
-                        canAdopt={canAdoptInputs && !disabled && !closed && !intake}
-                        renderCriteria={(criteria, requirement) => <TaskAcceptanceChecklist
-                          key={JSON.stringify([task.id, task.createdAt, requirement?.baselineId, requirement?.criterionIds, criteria])}
-                          task={task} criteria={criteria} simple={simple && !requirement} onOpenWorkflow={openWorkflow} />} />}
-                      <DetailDisclosure title="需求与文档" keepMounted open={documents.open} onToggle={documents.setOpen} buttonRef={documents.editorButton}>
-                        <TaskDocumentEditor
-                          task={task}
-                          snapshot={snapshot}
-                          entryRequest={documents.entry}
-                          onReviewState={documents.setReview}
-                          onPlanHandled={id => documents.setEntry(entry => entry?.requestId === id ? { ...entry, planText: undefined } : entry)}
-                          onCommitted={() => { if (source.owns()) { setMaterialRefresh(value => value + 1); setResourceRefresh(value => value + 1) } }}
-                          onOpenInputs={documents.showInputs}
-                        />
-                      </DetailDisclosure>
-                      {!jiraTask && inputsPanel}
-                    </TaskDocumentScope.Provider>
-                  )}
 
                   {task.externalRef && !jiraHandoff && (
                     <TaskExternalSourcePanel
@@ -1002,7 +975,7 @@ function TaskDetails({
                     </div>
                   )}
 
-                  {(!sharedInputs || !workflowInputs) && <TaskAcceptanceChecklist
+                  {!teamTask && <TaskAcceptanceChecklist
                     key={JSON.stringify([task.id, task.createdAt, task.acceptanceCriteria])}
                     task={task} criteria={task.acceptanceCriteria} simple={simple} onOpenWorkflow={teamTask ? openWorkflow : undefined} />}
 
@@ -1117,7 +1090,33 @@ function TaskDetails({
                         </div>
                       )}
                     </div>
-                    <div key={section} id={`${sectionId}-panel`} role="tabpanel" aria-labelledby={`${sectionId}-${section}`} className="task-post-tab-content my-subview-stage">
+                    <div hidden={section !== 'workflow'} role="tabpanel" aria-label="工作记录" className="task-post-tab-content">
+                      <div className="my-subview-stage flex min-w-0 flex-col gap-4">
+                        {section === 'workflow' && workflowPanel}
+                        {sharedInputs && (
+                          <TaskDocumentScope.Provider value={documents}>
+                            {section === 'workflow' && !intake && <TaskRequirementSummary task={task} api={governanceApi} workspaceKey={context.key} showComment={showComment}
+                              canAdopt={canAdoptInputs && !disabled && !closed}
+                              renderCriteria={(criteria, requirement) => <TaskAcceptanceChecklist
+                                key={JSON.stringify([task.id, task.createdAt, requirement?.baselineId, requirement?.criterionIds, criteria])}
+                                task={task} criteria={criteria} simple={simple && !requirement} onOpenWorkflow={openWorkflow} />} />}
+                            <DetailDisclosure title="需求与文档" keepMounted open={documents.open} onToggle={documents.setOpen} buttonRef={documents.editorButton}>
+                              <TaskDocumentEditor
+                                task={task}
+                                snapshot={snapshot}
+                                entryRequest={documents.entry}
+                                onReviewState={documents.setReview}
+                                onPlanHandled={id => documents.setEntry(entry => entry?.requestId === id ? { ...entry, planText: undefined } : entry)}
+                                onCommitted={() => { if (source.owns()) { setMaterialRefresh(value => value + 1); setResourceRefresh(value => value + 1) } }}
+                                onOpenInputs={documents.showInputs}
+                              />
+                            </DetailDisclosure>
+                            {inputsPanel}
+                          </TaskDocumentScope.Provider>
+                        )}
+                      </div>
+                    </div>
+                    {section !== 'workflow' && <div key={section} id={`${sectionId}-panel`} role="tabpanel" aria-labelledby={`${sectionId}-${section}`} className="task-post-tab-content my-subview-stage">
                       {section === 'activity' && (
                         <TaskDiscussion taskDraft={draft} snapshot={snapshot} task={task} actorId={actorId} disabled={disabled} mutate={mutate} source={source} feedFilter={discussionFilter} />
                       )}
@@ -1141,8 +1140,7 @@ function TaskDetails({
                           ))}
                         </div>
                       )}
-                      {section === 'workflow' && workflowPanel}
-                    </div>
+                    </div>}
                   </section>
                 </article>
               </div>
@@ -1150,7 +1148,7 @@ function TaskDetails({
 
             {propertiesOpen && (
               <aside className="collab-task-detail-properties my-scrollbar" aria-label="任务属性区域">
-                {!jiraTask && <div className="mb-3">
+                {showLaunch && section !== 'workflow' && <div className="mb-3">
                   <TaskLaunchAction
                     snapshot={snapshot}
                     task={task}
@@ -1158,13 +1156,12 @@ function TaskDetails({
                     variant="rail"
                     companion={companion}
                     onOpenWorkflow={openWorkflow}
-                    workflowVisible={section === 'workflow'}
                     usesCollaboration={usesCollaboration}
                     resourceRefresh={resourceRefresh}
                     onOpenSession={!companion ? () => switchSection('runs', true) : undefined}
                   />
                 </div>}
-                <div className={`mb-2 flex items-center justify-between gap-2 ${jiraTask ? '' : 'border-t border-my-line pt-3'}`}>
+                <div className="mb-2 flex items-center justify-between gap-2">
                   <h3 className="text-my-xs font-medium text-my-tertiary">属性</h3>
                   <Tooltip label="收起属性栏">
                     <Button size="sm" variant="ghost" aria-label="收起任务属性" onClick={() => setPropertiesOpen(false)}>

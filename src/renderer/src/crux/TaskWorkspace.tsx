@@ -1055,7 +1055,9 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     if (!task) return
     const insight = insightMap.get(id)
     const activeSession = sessions.find((session) => session.taskId === id && isActiveTaskExecutionStatus(session.status))
-    if (insight?.group === 'confirm' || (insight?.action && insight.canAct)) {
+    if (scope === 'space') {
+      setOpenTaskFocus({ key: `${id}:activity:${Date.now()}`, tab: 'activity' })
+    } else if (insight?.group === 'confirm' || (insight?.action && insight.canAct)) {
       setOpenTaskFocus({ key: `${id}:workflow:${Date.now()}`, tab: 'workflow' })
     } else if (activeSession || task.dispatch?.status === 'waiting_runtime') {
       setOpenTaskFocus({ key: `${id}:runs:${Date.now()}`, tab: 'runs' })
