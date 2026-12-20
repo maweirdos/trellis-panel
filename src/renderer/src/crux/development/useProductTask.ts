@@ -8,7 +8,7 @@ import type { ProductTaskApi, ProductTaskReply, ProductTaskView } from '@shared/
 type Permission = ProductTaskView['permissions'][number]
 type Operation = 'prepare' | 'start' | 'reconcile' | 'retry' | 'correct' | 'share'
 type Accept = (reply: ProductTaskReply) => ProductTaskView | undefined
-type Work = (accept: Accept, starting: () => void) => Promise<ProductTaskReply | undefined>
+type Work = (accept: Accept, starting: (entryId: string) => void) => Promise<ProductTaskReply | undefined>
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : '原操作尚未确认，请核对原任务。'
@@ -32,7 +32,7 @@ export function useProductTask(client: ProductTaskApi, task: CruxTask, resourceR
   const [operation, setOperation] = useState<Operation>()
   const [stopping, setStopping] = useState(false)
   const [readError, setReadError] = useState('')
-  const [error, setError] = useState('')
+  const [failure, setFailure] = useState<{ message: string; startEntryId?: string }>()
   const [refresh, setRefresh] = useState(0)
   const readVersion = useMemo(() => ({ query, state: context.state, updatedAt: task.updatedAt, resourceRefresh,
     planningOwnerRevision, deliverySignal, refresh }),
@@ -77,7 +77,12 @@ export function useProductTask(client: ProductTaskApi, task: CruxTask, resourceR
     if (same && previous?.evidence && ['preparing', 'prepared'].includes(next.state) && !next.blockers.length) return
     const accepted = { ...next, permissions: next.permissions.filter(item => !answered.current.has(`${next.entryId}:${item.requestId}`)) }
     setReadError('')
-    if (action || same && previous?.state === 'preparing' && (next.preparationPending || next.state === 'prepared')) setError('')
+    if (action || same && previous?.state === 'preparing' && (next.preparationPending || next.state === 'prepared')) {
+      setFailure(undefined)
+    } else if (next.entryId && !next.historical && next.promptWritten && ['running', 'idle', 'stopped'].includes(next.state)) {
+      // A lost Start response can be resolved by the same entry. Other operation failures still need attention.
+      setFailure(current => current?.startEntryId === next.entryId ? undefined : current)
+    }
     observed.current = accepted
     setView(accepted)
     if (action || previous && resultKey(previous) !== resultKey(accepted)) current.current.onExecutionChanged?.()
@@ -129,12 +134,16 @@ export function useProductTask(client: ProductTaskApi, task: CruxTask, resourceR
     }
     ticket.current++
     setOperation(kind)
-    setError('')
+    setFailure(undefined)
+    let startEntryId: string | undefined
     try {
-      const reply = await work(apply, () => { if (active()) setOperation('start') })
+      const reply = await work(apply, id => {
+        startEntryId = id
+        if (active()) setOperation('start')
+      })
       if (reply) apply(reply)
     } catch (cause) {
-      if (active()) { setError(message(cause)); setRefresh(value => value + 1) }
+      if (active()) { setFailure({ message: message(cause), startEntryId }); setRefresh(value => value + 1) }
     } finally {
       if (flight.current === token) { flight.current = undefined; setOperation(undefined) }
     }
@@ -152,7 +161,7 @@ export function useProductTask(client: ProductTaskApi, task: CruxTask, resourceR
       ticket.current++
       if (owns() && observed.current?.entryId === entryId) accept(reply, true)
     } catch (cause) {
-      if (owns()) { setError(message(cause)); setRefresh(value => value + 1) }
+      if (owns()) { setFailure({ message: message(cause) }); setRefresh(value => value + 1) }
     } finally {
       stoppingNow.current = false
       if (owns()) setStopping(false)
@@ -174,6 +183,6 @@ export function useProductTask(client: ProductTaskApi, task: CruxTask, resourceR
     ticket.current++
     accept(reply, true)
   }
-  return { query, view, operation, loading, stopping, error, readError, canWrite, act, stop, respond,
+  return { query, view, operation, loading, stopping, error: failure?.message ?? '', readError, canWrite, act, stop, respond,
     refresh: () => { if (operation || stopping) void read(entryId ?? undefined); else setRefresh(value => value + 1) } }
 }

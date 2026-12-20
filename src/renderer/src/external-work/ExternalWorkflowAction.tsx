@@ -1,11 +1,12 @@
-import { ArrowRight, ArrowUpRight, CheckCircle2, ChevronDown, CircleDashed, GitBranch, Layers, Loader2, RotateCcw } from 'lucide-react'
-import { lazy, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { ArrowRight, ArrowUpRight, CheckCircle2, ChevronDown, CircleDashed, GitBranch, Layers, RotateCcw } from 'lucide-react'
+import { lazy, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { TaskLaunchAction, cruxTaskToLaunchSubject, externalWorkToLaunchSubject, useTaskExecutions } from '@/crux/execution'
 import { recommendLaunchAgent } from '@/crux/execution/launch-helpers'
 import { AgentAvatar } from '@/crux/AgentAvatar'
+import { TaskActivityContext, type ReportTaskActivity, type TaskActivity } from '@/crux/development/task-activity'
 import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
 import { availableExecutionTargets, useCrux } from '@/crux/store'
-import { Button, DisclosureGrid, Dropdown, DropdownItem, LazyStage, Modal } from '@/my/ui'
+import { Button, DisclosureGrid, Dropdown, DropdownItem, LazyStage, Modal, ShimmerText } from '@/my/ui'
 import { useInteractionGuard } from '@/utils/interaction-scope'
 import type { CruxSpace, CruxTask } from '@shared/crux'
 import type { ExternalWorkItemDetail, ExternalWorkScope } from '@shared/external-work'
@@ -18,6 +19,7 @@ import { automaticJiraSpace, matchSpacesForExternalItem, promoteExternalItemToSp
 import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
 
 const EmbeddedTaskPost = lazy(() => import('@/crux/pages/TaskDetailDrawer').then(module => ({ default: module.EmbeddedTaskPost })))
+const activityActions = { working: '查看进度', attention: '查看问题', review: '查看成果', finished: '查看记录' }
 
 interface WorkflowProps {
   detail: ExternalWorkItemDetail
@@ -40,12 +42,19 @@ function TaskPanel({ task, origin, companion, detail, onClose, takeStartIntent, 
   const context = useCrux(state => state.workspaceContext)
   const selected = useCrux(state => state.openTaskId)
   const current = snapshot?.tasks.find(row => row.id === task.id && row.spaceId === task.spaceId && row.createdAt === task.createdAt)
-  if (!snapshot || taskSourceKey(snapshot, context) !== origin || !current || !linkedIssue(current, detail.item.ref) || !canReadTaskSpace(snapshot, context, task.spaceId)) {
+  const unavailable = !snapshot || taskSourceKey(snapshot, context) !== origin || !current ||
+    !linkedIssue(current, detail.item.ref) || !canReadTaskSpace(snapshot, context, task.spaceId)
+  const conflict = Boolean(selected && selected !== task.id)
+  useLayoutEffect(() => {
+    // Resolving a navigation conflict later must never replay a launch.
+    if (unavailable || conflict) takeStartIntent?.()
+  }, [unavailable, conflict, takeStartIntent])
+  if (unavailable) {
     return <div className="flex items-center gap-2 p-4 text-my-sm text-my-secondary" role="alert">
       任务关联已变化<Button size="sm" onClick={onClose}>返回工单</Button>
     </div>
   }
-  if (selected && selected !== task.id) {
+  if (conflict) {
     return <div className="p-4"><Button size="sm" onClick={() => useCrux.getState().openTask(task.id)}>切换到 {task.id}</Button></div>
   }
   return <LazyStage><EmbeddedTaskPost taskId={task.id} companion={companion} hideCloseButton onClose={onClose}
@@ -69,6 +78,7 @@ export function ExternalWorkflowAction({ detail, scope, task, companion, openDel
   const [busy, setBusy] = useState(false)
   const [chooseLocalSpace, setChooseLocalSpace] = useState(false)
   const [error, setError] = useState('')
+  const [activity, setActivity] = useState<{ key: string; value: TaskActivity }>()
   const locked = useRef(false)
   const mounted = useRef(false)
   const canInteract = useInteractionGuard()
@@ -94,6 +104,10 @@ export function ExternalWorkflowAction({ detail, scope, task, companion, openDel
   const canChooseAgent = managedTeamJira && !task?.executor && (!task?.workflow || task.workflow.stage === 'accepted') &&
     (!step || step.start) && !task?.triagePending
   const choiceKey = JSON.stringify([origin, context.authorizationRevision, spaceId, externalLiveKey(item.ref), task?.createdAt])
+  const activityKey = (linked: CruxTask): string => JSON.stringify([origin, context.connectionId, context.authorizationRevision,
+    externalLiveKey(item.ref), linked.spaceId, linked.id, linked.createdAt])
+  const current = managedTeamJira && context.state === 'connected' && task?.workflow?.stage === 'developing' &&
+    step?.start && activity?.key === activityKey(task) ? activity.value : undefined
   const [picked, setPicked] = useState<{ key: string; agentId: string }>()
   const agents = useMemo(() => canChooseAgent && snapshot && spaceId
     ? availableExecutionTargets(snapshot, spaceId).agents : [], [canChooseAgent, snapshot, spaceId])
@@ -123,7 +137,8 @@ export function ExternalWorkflowAction({ detail, scope, task, companion, openDel
     const recommendation = agent && !linked.executor && linked.spaceId === spaceId
       ? { agentId: agent.id, resolved: true } : undefined
     // A retained artifact can remount its post. Only the original click authorizes a start.
-    let pendingStart = managedTeamJira && startRequested
+    const selected = useCrux.getState().openTaskId
+    let pendingStart = managedTeamJira && startRequested && (!selected || selected === linked.id)
     const takeStartIntent = (): boolean => {
       if (!pendingStart) return false
       pendingStart = false
@@ -132,11 +147,17 @@ export function ExternalWorkflowAction({ detail, scope, task, companion, openDel
         state.workspaceContext.authorizationRevision === workspaceContext.authorizationRevision &&
         Boolean(state.snapshot?.tasks.some(row => row.id === linked.id && row.createdAt === linked.createdAt && row.updatedAt === linked.updatedAt))
     }
+    const key = activityKey(linked)
+    const report: ReportTaskActivity = value => {
+      setActivity(previous => value ? { key, value } : previous?.key === key ? undefined : previous)
+    }
     companion.openArtifact({
       kind: 'custom', icon: 'doc', title: linked.executor?.name ?? agent?.name ?? linked.id, allowPairWithAgent: false,
       key: JSON.stringify(['jira-task', origin, linked.spaceId, linked.id, linked.createdAt]),
-      render: ({ onClose }) => <TaskPanel task={linked} detail={detail} origin={origin} companion={{ ...companion, isSplit: true }}
-        takeStartIntent={startRequested ? takeStartIntent : undefined} onClose={onClose} recommendation={recommendation} />
+      render: ({ onClose }) => <TaskActivityContext.Provider value={report}>
+        <TaskPanel task={linked} detail={detail} origin={origin} companion={{ ...companion, isSplit: true }}
+          takeStartIntent={startRequested ? takeStartIntent : undefined} onClose={onClose} recommendation={recommendation} />
+      </TaskActivityContext.Provider>
     })
   }
 
@@ -215,7 +236,7 @@ export function ExternalWorkflowAction({ detail, scope, task, companion, openDel
     else if (step?.target === 'session' && step.session) companion.openTaskExecution({ sessionId: step.session.id,
       taskId: step.session.taskId, showVerification: step.showVerification, title: `${item.ref.displayKey} · ${item.title}` })
     else if (step?.target === 'delivery') openDelivery(undefined, step.session)
-    else if (task) openTask(task, step?.start)
+    else if (task) openTask(task, !current && step?.start)
     else if (automaticOrOnlySpace) void start(automaticOrOnlySpace)
   }
   return <div>
@@ -243,7 +264,9 @@ export function ExternalWorkflowAction({ detail, scope, task, companion, openDel
           </div>}
         </Dropdown>}
         {!chosen && suggestion?.reason && <span className="text-my-xs text-my-tertiary">{suggestion.reason}</span>}
-        {step && <span className="my-phase-swap" key={step.status}>{step.status}</span>}
+        {step && <span className="my-phase-swap" key={current?.label ?? step.status}>
+          <ShimmerText active={current?.kind === 'working'}>{current?.label ?? step.status}</ShimmerText>
+        </span>}
       </div>
       {choose && !offline ? <Dropdown align="right" width={244} trigger={({ toggle, open }) => (
         <Button size="sm" variant="soft" aria-expanded={open} disabled={busy} onClick={toggle}>
@@ -253,9 +276,10 @@ export function ExternalWorkflowAction({ detail, scope, task, companion, openDel
         {spaces.map(space => <DropdownItem key={space.id} trailing={space.key} onClick={() => { close(); void start(space) }}>
           {space.name}
         </DropdownItem>)}
-      </div>}</Dropdown> : <Button size="sm" variant="soft" className="shrink-0" disabled={busy} onClick={proceed}>
-        {offline ? '重新连接' : step?.label ?? '开始处理'}
-        {busy ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" /> : <ArrowRight size={13} />}
+      </div>}</Dropdown> : <Button key={offline ? 'connect' : current ? 'inspect' : step?.label ?? 'start'}
+        variant="soft" className="shrink-0" disabled={busy} onClick={proceed}>
+        {offline ? '重新连接' : busy ? '正在关联' : current ? activityActions[current.kind] : step?.label ?? '开始处理'}
+        <ArrowRight size={13} />
       </Button>}
     </div>
     {feedback}

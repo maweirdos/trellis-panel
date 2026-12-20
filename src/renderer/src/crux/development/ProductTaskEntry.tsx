@@ -1,5 +1,6 @@
-import { Code2, Loader2, Play, RefreshCw, Square } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { Code2, Play, RefreshCw, Square, TriangleAlert } from 'lucide-react'
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { AgentActivityMark } from '@/acp/AgentActivityMark'
 import { openLocalProviders } from '@/acp/runtime-settings'
 import { TaskRemoteRuntime } from '@/applications/TaskRemoteRuntime'
 import { TaskContinuation } from '@/crux/execution/TaskContinuation'
@@ -13,6 +14,7 @@ import { ProductTaskEnginePicker, useProductTaskEngine } from './ProductTaskEngi
 import { ProductTaskEvidence, TaskPermission } from './ProductTaskEvidence'
 import { executionLabel, isFileOutput, matchesPreparedLaunch, outputNames, selectOutputs, taskFileChoices } from './product-task-launch'
 import { useProductTask } from './useProductTask'
+import { TaskActivityContext, type TaskActivity } from './task-activity'
 
 interface EntryProps {
   snapshot: CruxSnapshot
@@ -84,8 +86,22 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
     (operation === 'start' || !['preparing', 'prepared'].includes(view?.state ?? '')))
   const inProgress = operation === 'prepare' ? '正在准备工程' : operation === 'start' ? '正在启动'
     : operation === 'share' ? '正在同步成果' : operation === 'retry' ? '正在重新准备' : operation === 'reconcile' ? '正在核对原操作' : ''
-  const label = stopping ? '正在停止' : view?.permissions.length ? '等待操作确认' : inProgress ||
-    (view ? executionLabel(view) : loading ? '正在核对开发条件' : '暂时无法读取')
+  const reportActivity = useContext(TaskActivityContext)
+  const label = readError || changed ? '状态待核对' : stopping ? '正在停止' : view?.permissions.length ? '等待操作确认'
+    : inProgress || (error ? '操作未完成' : view ? executionLabel(view) : loading ? '正在核对开发条件' : '暂时无法读取')
+  const activity: TaskActivity['kind'] | undefined =
+    readError || changed || error || view?.permissions.length ? 'attention'
+    : stopping || inProgress ? 'working'
+    : !view || view.readOnly || view.successor ? undefined
+    : view.awaitingOutputReview ? 'review'
+    : view.outputSharePending || view.state === 'unknown' || view.state === 'failed' || view.outcome === 'failed' ? 'attention'
+    : view.preparationPending || ['starting', 'running', 'stop-requested'].includes(view.state) ? 'working'
+    : view.state === 'idle' || view.state === 'stopped' ? 'finished' : undefined
+  useLayoutEffect(() => {
+    if (!reportActivity || compact || collaboration || view?.owner === 'legacy' || view?.historical || !activity) return
+    reportActivity({ label, kind: activity })
+    return () => reportActivity()
+  }, [reportActivity, compact, collaboration, view?.owner, view?.historical, activity, label])
 
   useEffect(() => {
     if (openRequest) { root.current?.focus({ preventScroll: true }); root.current?.scrollIntoView({ block: 'nearest' }) }
@@ -122,7 +138,7 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
         ready = next
       }
       if (!ready.entryId || !canWrite()) return
-      starting()
+      starting(ready.entryId)
       const waiting = ready.outputReviewMode && selected.outputs.length > 0
       const reply = await client.start({ entryId: ready.entryId, instruction: automatic || ready.retryOf ? '' : instruction,
         outputs: selected.outputs, ...(waiting && { waitForOutputReview: true }),
@@ -152,7 +168,7 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
     : null
   if (view?.owner === 'legacy') return <>{legacy}</>
   const launchButton = <Button size="sm" variant="primary" disabled={!canLaunch} onClick={() => launch(false)} data-task-start>
-    {operation === 'prepare' || operation === 'start' ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" /> : <Play size={13} />}
+    <Play size={13} />
     {inProgress || (view?.successor ? '开始返工' : prepare && view?.continuation ? view.continuation.label : '开始开发')}
   </Button>
   const stopButton = canStop && <Button size="sm" variant="ghost" disabled={stopping} onClick={() => void entry.stop()}>
@@ -163,8 +179,8 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
     {context.projectName && <span>团队项目 {context.projectName}</span>}
     {view?.resourceName && <span>仓库 {view.resourceName}</span>}
     {view?.directoryName && <span>工程目录 {view.directoryName}</span>}
-    {agentName && <span>Agent {agentName}</span>}
-    {target && modelName && (compact || !prepare) && <span>{isAcp ? 'Codex ACP' : target.conversation?.instanceId} · {modelName}</span>}
+    {agentName && (compact || view?.historical && !view.successor) && <span>Agent {agentName}</span>}
+    {target && modelName && (compact || !prepare) && <span>{isAcp ? 'Codex' : target.conversation?.instanceId} · {modelName}</span>}
   </div>
   const fileOutputs = view?.outputs.filter(item => isFileOutput(item.kind)) ?? []
   const fields = fileOutputs.map(item => <div key={item.id} className="min-w-0 space-y-1">
@@ -220,14 +236,24 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
   const canRetry = !view?.historical && view?.cleanupConfirmed && view.state === 'stopped' && (view.canRetry || view.canRestart)
   const requiredOutputFields = fileOutputs.some(item => item.required)
   const showOutputFields = requiredOutputFields || Boolean(selected.issue)
+  const reconcile = entryId && !view?.readOnly && !view?.successor && <Button size="sm" variant="ghost" disabled={busy || loading}
+    onClick={() => void act('reconcile', () => client.reconcile({ entryId }))}>核对原操作</Button>
   return <section ref={root} tabIndex={-1} className="min-w-0 space-y-3" aria-label="团队任务开发">
     <header className="flex flex-wrap items-center gap-2">
-      <Code2 size={15} className="text-my-icon-secondary" />
-      <h3 className="my-item-title mr-auto">{view?.historical && !view.successor ? '开发记录' : '任务开发'}</h3>
-      <span role="status" className="text-my-xs text-my-secondary">{label}</span>
+      <h3 className="my-item-title min-w-0 truncate">{view?.historical && !view.successor ? '开发记录' : agentName || '任务开发'}</h3>
+      {activity === 'working' || view?.permissions.length
+        ? <span className={activity === 'working' ? 'my-page-loading-indicator inline-flex' : 'inline-flex'}>
+            <AgentActivityMark phase={view?.permissions.length ? 'waiting' : view?.promptWritten ? 'thinking' : undefined}
+              active={activity === 'working'} className="shrink-0 text-my-primary" />
+          </span>
+        : activity === 'attention' ? <TriangleAlert size={16} className="text-my-warning-text" />
+        : !agent && <Code2 size={16} className="text-my-icon-secondary" />}
+      <span role="status" className="mr-auto text-my-xs text-my-secondary">
+        <span key={label} className="my-phase-swap">{label}</span>
+      </span>
       {stopButton}
-      <Button size="sm" variant="ghost" aria-label="刷新开发状态" onClick={entry.refresh}>
-        <RefreshCw size={13} className={loading ? 'animate-spin motion-reduce:animate-none' : undefined} />
+      <Button size="sm" variant="ghost" aria-label="刷新开发状态" aria-busy={loading} onClick={entry.refresh}>
+        <RefreshCw size={13} />
       </Button>
     </header>
     <TaskRemoteRuntime query={{ workspaceKey: context.key, taskId: task.id }}
@@ -249,8 +275,9 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
       {view.contextPreflightError && !view.successor && <p role="alert" className="text-my-xs text-my-warning-text">{view.contextPreflightError}</p>}
       {!stopping && view.permissions.map(request => <TaskPermission key={`${entryId}:${request.requestId}:${request.requestDigest}`}
         request={request} disabled={respondDisabled} respond={entry.respond} />)}
-      {!view.successor && <ProductTaskEvidence view={view} actor={handler?.name ?? view.actorId ?? '待核对'} />}
-      {showLaunch && <>
+      {!view.successor && <ProductTaskEvidence view={view} actor={handler?.name ?? view.actorId ?? '待核对'}
+        reconcile={activity === 'working' ? reconcile : null} />}
+      {showLaunch && !inProgress && <>
         {prepare && !target && <ProductTaskEnginePicker selection={engine} disabled={busy || loading} />}
         {showOutputFields && fileFields}
         {prepared && view.contextPreflight?.needsConfirmation && entryId && reviewDigest && <label className="flex items-center gap-2 text-my-xs">
@@ -307,8 +334,7 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
           onClick={() => void act('retry', () => client.retryPrepare({ entryId, ...(view.canRestart && { afterCompleted: true }) }))}>
           {view.canRestart ? '准备再次执行' : '重新准备'}
         </Button>}
-        {!view.successor && <Button size="sm" variant="ghost" disabled={busy || loading}
-          onClick={() => void act('reconcile', () => client.reconcile({ entryId }))}>核对原操作</Button>}
+        {activity !== 'working' && reconcile}
       </div>}
     </>}
     {(error || readError) && <p role="alert" className="break-words text-my-xs text-my-danger-text">{error || readError}</p>}

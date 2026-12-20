@@ -1,6 +1,6 @@
-import { useRef, useState, type JSX } from 'react'
+import { useRef, useState, type JSX, type ReactNode } from 'react'
 import { Check, FileText, ScrollText } from 'lucide-react'
-import { Button, LabeledDisclosure } from '@/my/ui'
+import { Button, LabeledDisclosure, NumberTicker } from '@/my/ui'
 import { isAcpPermissionReviewable } from '@shared/acp-permission-review'
 import type { ProductTaskView } from '@shared/product-task-entry'
 
@@ -51,29 +51,38 @@ export function TaskPermission({ request, disabled, respond }: {
 const inputLabels = { full: '全文', partial: '部分正文', 'index-only': '仅索引', omitted: '未带入', unavailable: '不可用' }
 const deliveryLabels = { prepared: '已准备', admitted: '已受理', 'not-sent': '未发送', unknown: '发送结果待核对', written: '材料回执待核对' }
 
-export function ProductTaskEvidence({ view, actor }: { view: ProductTaskView; actor: string }): JSX.Element {
+export function ProductTaskEvidence({ view, actor, reconcile }: { view: ProductTaskView; actor: string; reconcile?: ReactNode }): JSX.Element {
   const preflight = view.contextPreflight
   const evidence = view.evidence
   const session = evidence?.session
-  const written = view.promptWritten && evidence?.delivery === 'written' && session?.turnId &&
+  const written = view.promptWritten && session?.promptWritten && evidence?.delivery === 'written' && session.turnId &&
     session.connectionGeneration && evidence.packetDigest && evidence.packetDigest === preflight?.packetDigest
-  const reduced = view.state === 'prepared' && preflight?.needsConfirmation
+  const reduced = !view.historical && view.state === 'prepared' && preflight?.needsConfirmation
   const preview = preflight?.entries.filter(item => item.status === 'full' || item.status === 'partial') ?? []
   const titles = preflight ? preview : view.materials
-  const summary = reduced ? '部分材料需要确认' : written ? '本轮已发送' : preflight ? '本轮材料' : '已采用'
+  const deliveredLabel = view.historical ? '原执行已送达' : '已送达本轮'
+  const summary = reduced ? '部分材料需要确认' : written ? deliveredLabel
+    : view.historical ? '原执行材料' : preflight ? '本轮材料' : '已采用'
+  const hasMaterials = Boolean(preflight ? preflight.entries.length || reduced : !view.historical && view.materials.length)
+  const delivery = written ? deliveredLabel : evidence?.delivery ? deliveryLabels[evidence.delivery]
+    : view.promptWritten ? '已发送请求' : '等待发送回执'
   return <div className="min-w-0 space-y-2">
-    {evidence && <div role="status" className="flex flex-wrap items-center gap-1.5 text-my-xs text-my-secondary">
-      {written && <Check size={13} className="my-check-draw text-my-success-text" aria-hidden="true" />}
-      <span key={written ? 'written' : evidence.delivery} className="my-phase-swap">
-        {written ? '已送达本轮' : evidence.delivery ? deliveryLabels[evidence.delivery] : view.promptWritten ? '已发送请求' : '等待发送回执'}
-      </span>
-      {view.promptWritten && session?.modelId && <span className="break-all">· {session.modelId}</span>}
+    {evidence && !(written && hasMaterials) && <div role="status" className="text-my-xs text-my-secondary">
+      <span key={delivery} className="my-phase-swap">{delivery}</span>
     </div>}
-    {(preflight || view.materials.length > 0) && <LabeledDisclosure key={preflight?.reviewDigest} defaultOpen={reduced}
+    {hasMaterials && <LabeledDisclosure key={preflight?.reviewDigest} defaultOpen={reduced}
       label={<span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 break-all">
-        <span className={reduced ? 'text-my-warning-text' : undefined}>{summary}</span>
-        {titles.slice(0, 2).map((item, index) => <span key={index} className="max-w-48 truncate text-my-primary" title={item.title}>{item.title}</span>)}
-        {titles.length > 2 && <span className="tabular-nums">+{titles.length - 2}</span>}
+        <span role="status" className="inline-flex items-center gap-1">
+          {written && !view.historical && <Check size={13} className="my-check-draw text-my-success-text" aria-hidden="true" />}
+          <span key={summary} className={reduced ? 'my-phase-swap text-my-warning-text' : 'my-phase-swap'}>{summary}</span>
+        </span>
+        {titles.slice(0, 2).map((item, index) => <span key={index} className="inline-flex min-w-0 items-center gap-1 text-my-primary">
+          {'selection' in item && item.selection.source.kind === 'governance'
+            ? <ScrollText size={13} className="shrink-0" /> : <FileText size={13} className="shrink-0" />}
+          <span className="max-w-48 truncate" title={item.title}>{item.title}</span>
+          {'status' in item && item.status === 'partial' && <span className="shrink-0 text-my-warning-text">部分正文</span>}
+        </span>)}
+        {titles.length > 2 && <NumberTicker value={`+${titles.length - 2}`} />}
       </span>}>
       <ul className="mt-2 min-w-0 space-y-2 text-my-xs text-my-secondary">
         {preflight ? preflight.entries.map(item => <li className="min-w-0" key={item.selection.id}>
@@ -85,7 +94,7 @@ export function ProductTaskEvidence({ view, actor }: { view: ProductTaskView; ac
         </li>) : view.materials.map((item, index) => <li key={index} className="break-all">{item.title} · {item.version}</li>)}
       </ul>
     </LabeledDisclosure>}
-    {(view.executionId || preflight) && <LabeledDisclosure label="执行依据">
+    {(view.executionId || preflight || reconcile) && <LabeledDisclosure label="执行依据">
       <dl className="mt-2 space-y-1 break-all text-my-xs text-my-secondary">
         <div>处理人　{actor}</div>
         {view.executionId && <div>执行　{view.executionId} · 第 {view.generation} 代{view.attempt && ` · 第 ${view.attempt} 次`}</div>}
@@ -96,6 +105,7 @@ export function ProductTaskEvidence({ view, actor }: { view: ProductTaskView; ac
         {evidence && session && <>
           <div>派发　{evidence.dispatchId}</div>
           <div>引擎　{session.agentId} · {view.engine?.conversation ? '原生会话' : 'ACP'} {session.adapterVersion}</div>
+          {session.modelId && <div>模型　{session.modelId}</div>}
           <div>会话　{session.sessionId}</div>
           {evidence.conversation && <div>会话记录　{evidence.conversation.threadId} · {evidence.conversation.runId}</div>}
           {session.backendSessionId && <div>原生会话　{session.backendSessionId}</div>}
@@ -108,6 +118,7 @@ export function ProductTaskEvidence({ view, actor }: { view: ProductTaskView; ac
           {evidence.outputs.map(output => <div key={output.outputId}>{output.outputId} · {output.byteLength} B · {output.bodyDigest}</div>)}
         </>}
       </dl>
+      {reconcile}
     </LabeledDisclosure>}
   </div>
 }
