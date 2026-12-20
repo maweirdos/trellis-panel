@@ -188,6 +188,7 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
   const hasBegunDevelopment = Boolean(task.workflow && (['planning', 'developing', 'testing', 'acceptance', 'done'].includes(task.workflow.stage) || task.workflow.history.some((event) => event.action === 'begin_development')))
   const showDevelopment = task.workKind === 'code' && (canHandle || workspaceContext.state !== 'local') && !task.triagePending && (task.workflow?.stage === 'dev_ready' || hasBegunDevelopment)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
+  useEffect(() => { setAutoStartDevelopment(false) }, [task.id, task.createdAt])
   useEffect(() => { setNativeResults(null) }, [task.id, task.createdAt, task.updatedAt])
   function completed(action: CruxTaskAction, updated: CruxSnapshot): void {
     if (!source.owns()) return
