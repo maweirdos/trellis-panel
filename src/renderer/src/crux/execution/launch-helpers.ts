@@ -1,6 +1,8 @@
+import { getRuntimeInventorySnapshot } from '@/acp/useRuntimeInventoryRefresh'
 import { useCollaborationPlatform, type RuntimeLaunchConfig } from '@/crux/collaboration-platform-store'
-import { useLocalExecutionSlot, type LocalExecutionSlot } from '@/crux/local-execution-slot'
+import { matchDetectedRuntime, useLocalExecutionSlot, type LocalExecutionSlot } from '@/crux/local-execution-slot'
 import { useCrux } from '@/crux/store'
+import { projectRootKey } from '@/my/navigation'
 import type { CruxAgent, CruxCrew, CruxSnapshot, CruxTask } from '@shared/crux'
 import {
   type TaskExecutionEngineChoice,
@@ -246,6 +248,124 @@ export function listLaunchExecutors(
   return { spaceAgents, otherAgents, allAgents, definedCrews }
 }
 
+interface LaunchAgentOptions {
+  subject: TaskLaunchSubject
+  snapshot: CruxSnapshot
+  sessions?: readonly TaskExecutionSession[]
+  agents?: readonly CruxAgent[]
+  repoRoot?: string
+  /** 团队指派必须限定在目标空间。外部工单的 spaceId 可能仅标识来源。 */
+  spaceId?: string
+}
+
+export function recommendLaunchAgent({
+  subject, snapshot, sessions = useTaskExecutions.getState().sessions, agents = snapshot.agents,
+  repoRoot, spaceId,
+}: LaunchAgentOptions): { agent: CruxAgent; reason?: string } | undefined {
+  const targetSpace = spaceId ?? subject.spaceId
+  const restricted = spaceId !== undefined || usesTeamTaskEntry(subject)
+  const candidates = agents.filter(agent => agent.enabled && !agent.archived && !agent.exclusiveCrewId &&
+    (!restricted || agent.spaceId === targetSpace))
+  if (!candidates.length) return undefined
+  const task = subject.taskCreatedAt ? snapshot.tasks.find(item => item.spaceId === targetSpace &&
+    item.id === subject.taskId && item.createdAt === subject.taskCreatedAt) : undefined
+  const executor = subject.executorRef ?? task?.executor
+  if (executor?.kind === 'crew' && snapshot.crews.some(crew => crew.id === executor.id && !crew.archived)) return undefined
+  const assigned = executor?.kind === 'agent' && candidates.find(agent => agent.id === executor.id)
+  if (assigned) return { agent: assigned, reason: '任务已指派' }
+  if (candidates.length === 1) return { agent: candidates[0] }
+
+  const projectTasks = new Map<string, string>()
+  if (task?.projectId) {
+    for (const item of snapshot.tasks) {
+      if (item.spaceId === targetSpace && item.projectId === task.projectId) projectTasks.set(item.id, item.createdAt)
+    }
+  }
+  // 只有任务自身或项目记忆能确定目标仓库。不能用某个候选自己的目录证明它匹配任务。
+  const taskRepo = repoRoot || resolveExistingSessionRepo(sessions, subject)
+  const rememberedRepo = useCollaborationPlatform.getState().getProjectRepo(projectRepoMemoryKey(subject))
+  const repoKey = projectRootKey(taskRepo || rememberedRepo)
+  const source = subject.externalRef
+  const history = new Map<string, { project: boolean; repo: boolean; completed: number; used: number }>()
+  for (const session of sessions) {
+    if (session.workspaceKey !== subject.workspaceKey || session.executor.kind !== 'defined_agent') continue
+    const ref = session.externalRef
+    if (source && (ref?.providerId !== source.providerId || ref.instanceId !== source.instanceId ||
+      ref.connectionId !== source.connectionId || ref.connectionRevision !== source.connectionRevision)) continue
+    if (session.spaceId !== targetSpace && (!source || !isExternalPanelTask(session))) continue
+    if (task && session.spaceId === task.spaceId && session.taskId === task.id && session.taskCreatedAt !== task.createdAt) continue
+    const id = session.executor.agentId
+    const record = history.get(id) ?? { project: false, repo: false, completed: 0, used: 0 }
+    const sameExternalProject = source?.projectId && ref?.projectId
+      ? source.projectId === ref.projectId
+      : Boolean(source?.projectKey && source.projectKey === ref?.projectKey)
+    record.project ||= sameExternalProject ||
+      Boolean(session.spaceId === targetSpace && session.taskCreatedAt && projectTasks.get(session.taskId) === session.taskCreatedAt)
+    record.repo ||= Boolean(repoKey && session.workspace.repoRoot !== 'pending' && projectRootKey(session.workspace.repoRoot) === repoKey)
+    const updated = Date.parse(session.updatedAt) || Date.parse(session.createdAt) || 0
+    if (session.status === 'completed') record.completed = Math.max(record.completed, Date.parse(session.finishedAt ?? '') || updated)
+    record.used = Math.max(record.used, updated)
+    history.set(id, record)
+  }
+
+  const inventory = getRuntimeInventorySnapshot()
+  const slots = useLocalExecutionSlot.getState()
+  let ranked = candidates.map(agent => {
+    const past = history.get(agent.id)
+    const { slot } = slots.resolveAgentSlot(agent.id, agent)
+    const directory = taskRepo || resolveAgentBoundRepo(agent, slot) || rememberedRepo
+    const sameRepo = past?.repo && projectRootKey(directory) === repoKey
+    const runtime = slot.runtimeId ? matchDetectedRuntime(inventory, slot.runtimeKind, slot.runtimeId) : undefined
+    const available = runtime && runtime.enabled && runtime.available && !runtime.setupRequired &&
+      (!runtime.health || runtime.health === 'ready' || runtime.health === 'not_checked')
+    return {
+      agent,
+      related: Number(Boolean(past?.project || sameRepo)),
+      completed: past?.completed ?? 0,
+      used: past?.used ?? 0,
+      space: Number(agent.spaceId === targetSpace),
+      runtime: available ? 2 : slot.runtimeId && !runtime ? 1 : 0,
+      directory: Number(Boolean(directory)),
+    }
+  })
+
+  // 只展示实际打破平局的依据。所有信号相同则沿用候选顺序。
+  for (const field of ['related', 'completed', 'used', 'space', 'runtime', 'directory'] as const) {
+    const best = ranked.reduce((max, item) => Math.max(max, item[field]), 0)
+    ranked = ranked.filter(item => item[field] === best)
+    if (ranked.length === 1) {
+      const { agent } = ranked[0]
+      const reasons = {
+        related: history.get(agent.id)?.project ? '同项目会话' : '同仓库会话',
+        completed: '最近完成',
+        used: '最近使用',
+        space: '同空间',
+        runtime: best === 2 ? '引擎可用' : '已配置引擎',
+        directory: '已设目录',
+      }
+      return { agent, reason: reasons[field] }
+    }
+  }
+  return { agent: ranked[0].agent }
+}
+
+export function recommendLaunchChoice(
+  subject: TaskLaunchSubject,
+  snapshot: CruxSnapshot | null | undefined,
+  agents: readonly CruxAgent[],
+  crews: readonly CruxCrew[],
+  sessions?: readonly TaskExecutionSession[],
+): { key: string; reason?: string } {
+  const executor = subject.executorRef
+  if (executor?.kind === 'crew' && crews.some(crew => crew.id === executor.id)) {
+    return { key: `crew:${executor.id}`, reason: '任务已指派' }
+  }
+  const recommendation = snapshot && recommendLaunchAgent({ subject, snapshot, agents, sessions })
+  if (recommendation) return { key: `agent:${recommendation.agent.id}`, reason: recommendation.reason }
+  const crew = crews.find(item => resolvePolicyAgent({ kind: 'crew', key: `crew:${item.id}`, crew: item }, snapshot))
+  return { key: crew ? `crew:${crew.id}` : '' }
+}
+
 export function resolveInitialChoiceKey(
   allAgents: readonly CruxAgent[],
   spaceAgents: readonly CruxAgent[],
@@ -253,12 +373,10 @@ export function resolveInitialChoiceKey(
   preferredAgentId: string | null | undefined,
   subject: TaskLaunchSubject,
 ): string {
-  if (preferredAgentId) return `agent:${preferredAgentId}`
-  if (subject.executorRef) return `${subject.executorRef.kind}:${subject.executorRef.id}`
-  if (spaceAgents.length > 0) return `agent:${spaceAgents[0].id}`
-  if (allAgents.length > 0) return `agent:${allAgents[0].id}`
-  if (definedCrews.length > 0) return `crew:${definedCrews[0].id}`
-  return ''
+  if (preferredAgentId && allAgents.some(agent => agent.id === preferredAgentId)) return `agent:${preferredAgentId}`
+  const { snapshot, workspaceContext } = useCrux.getState()
+  const agents = usesTeamTaskEntry(subject) ? spaceAgents : allAgents
+  return recommendLaunchChoice(subject, workspaceContext.key === subject.workspaceKey ? snapshot : null, agents, definedCrews).key
 }
 
 export function resolvePolicyAgent(

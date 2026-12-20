@@ -12,6 +12,7 @@ import { externalLiveKey } from './live-cache'
 
 export interface ExternalStep {
   target: 'task' | 'session' | 'delivery'
+  start?: true
   status: string
   label: string
   session?: TaskExecutionSession
@@ -44,8 +45,15 @@ export function issueSessions(item: ExternalWorkItem, task: CruxTask | undefined
     (isExternalPanelTask(row) || task && row.taskId === task.id && row.spaceId === task.spaceId && row.taskCreatedAt === task.createdAt))
 }
 
-export function externalStep(item: ExternalWorkItem, task: TeamTaskStatusView | undefined, sessions: readonly TaskExecutionSession[], returnedAt = 0): ExternalStep | undefined {
+export function externalStep(item: ExternalWorkItem, task: TeamTaskStatusView | undefined, sessions: readonly TaskExecutionSession[], returnedAt = 0, managedTeamJira = false): ExternalStep | undefined {
   const workflow = task?.workflow
+  if (managedTeamJira && task && !task.completedAt && task.workKind !== 'general' &&
+    (!workflow || ['accepted', 'dev_ready', 'developing'].includes(workflow.stage))) {
+    const last = workflow?.history.at(-1)?.action
+    const repair = last === 'return_development' || last === 'return_delivery'
+    return { target: 'task', start: true, status: workflow ? getCruxTaskStageMetadata(workflow.stage).label : '待处理',
+      label: repair ? '继续修复' : '继续处理' }
+  }
   if (workflow) {
     const last = workflow.history.at(-1)?.action
     const repair = last === 'return_development' || last === 'return_delivery'

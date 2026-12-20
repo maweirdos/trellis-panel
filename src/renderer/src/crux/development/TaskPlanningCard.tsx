@@ -6,9 +6,13 @@ import { Select } from '@/components/Select'
 import { ConversationModelPicker } from '@/conversation-workbench/ConversationModelPicker'
 import type { ComposerModel } from '@/conversation-workbench/useComposerSend'
 import type { ConversationInstanceCatalog, ConversationModelCatalog } from '@/conversation-workbench/useConversationModelCatalog'
+import { matchCatalogModelForRuntime } from '@/crux/agent-chat-bridge'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { useLocalExecutionSlot } from '@/crux/local-execution-slot'
 import { useTaskSource } from '@/crux/pages/task-detail/use-task-source'
 import { useCrux } from '@/crux/store'
 import { Button, DisclosureGrid } from '@/my/ui'
+import { useApp } from '@/store'
 import { TeamMarkdown } from '@/team/TeamMarkdown'
 import type { TaskPlanningRuntimeCatalog } from '@shared/conversation/task-planning-runtime'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
@@ -23,18 +27,25 @@ const modelCaption = (name: string): string => cleanModelDisplayName(name, 'acp'
 
 type TaskPlanningCardProps = {
   snapshot: CruxSnapshot; task: CruxTask; onOpenMaterial(receipt: TeamTaskMaterialReceipt): void; onOwnerChange?(occupied: boolean): void
+  onReviewPlan?(markdown: string): void
 }
 /** A task action and a private candidate, alongside the original material editor. */
 export function TaskPlanningCard(props: TaskPlanningCardProps): JSX.Element {
   const context = useCrux(state => state.workspaceContext)
   return <PlanningCard key={JSON.stringify([context.key, context.actorId, props.task.spaceId, props.task.id, props.task.createdAt])} {...props} />
 }
-function PlanningCard({ snapshot, task, onOpenMaterial, onOwnerChange }: TaskPlanningCardProps): JSX.Element | null {
+function PlanningCard({ snapshot, task, onOpenMaterial, onOwnerChange, onReviewPlan }: TaskPlanningCardProps): JSX.Element | null {
   const context = useCrux(state => state.workspaceContext), source = useTaskSource({ spaceId: task.spaceId, taskId: task.id }), client = planningApi()
   const [view, setView] = useState<TaskPlanningView | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false), [loading, setLoading] = useState(true)
   const [readGeneration, setReadGeneration] = useState<number | undefined>()
   const [drivers, setDrivers] = useState<TaskPlanningRuntimeCatalog['drivers']>()
-  const [model, setModel] = useState<ComposerModel | null>(null)
+  const [selectedModel, setModel] = useState<ComposerModel | null>(null)
+  const agent = snapshot.agents.find(item => task.executor?.kind === 'agent' && item.id === task.executor.id &&
+    item.spaceId === task.spaceId && item.enabled && !item.archived)
+  const resolveSlot = useLocalExecutionSlot(state => state.resolveAgentSlot)
+  const slot = agent && resolveSlot(agent.id, agent).slot
+  const configs = useCollaborationPlatform(state => state.runtimeLaunchConfigs)
+  const defaults = useApp(state => state.settings?.acp?.runtimeDefaults)
   const [descriptions, setDescriptions] = useState<Record<string, ConversationInstanceCatalog['read']>>({})
   const modelAnchor = useRef<HTMLDivElement>(null), modelRequests = useRef(new Set<string>())
   const [documents, setDocuments] = useState<TeamTaskMaterialMetadata[]>([]), [targetId, setTargetId] = useState(''), [approverId, setApproverId] = useState('')
@@ -127,6 +138,12 @@ function PlanningCard({ snapshot, task, onOpenMaterial, onOwnerChange }: TaskPla
       return read?.status === 'ready' ? read.descriptor.models.map(item => ({ ...driver, ...item })) : []
     }),
   }
+  const instanceId = slot?.runtimeId ?? (drivers?.length === 1 ? drivers[0].instanceId : undefined)
+  useEffect(() => {
+    if (instanceId && !selectedModel && !descriptions[instanceId]) void ensure(instanceId)
+  }, [instanceId, selectedModel, descriptions, ensure])
+  const model = selectedModel ?? matchCatalogModelForRuntime(catalog, instanceId,
+    slot?.model ?? 'follow-runtime', configs, instanceId ? defaults?.[instanceId]?.modelId : undefined)
   useEffect(() => {
     if (!client || !api.cruxMaterials || !canPlan) return
     let valid = true
@@ -212,6 +229,23 @@ function PlanningCard({ snapshot, task, onOpenMaterial, onOwnerChange }: TaskPla
   const members = snapshot.members.filter(member => snapshot.spaces.find(space => space.id === task.spaceId)?.memberIds.includes(member.id))
   const mayDisplayPlan = Boolean(actor && actor === handler && readGeneration === task.assigneeGeneration)
   const save = mayDisplayPlan ? view?.save : undefined
+  const preparePlan = (generate: boolean): void => {
+    if (!model || !canPrepare || pending.current) return
+    prepareId.current ??= crypto.randomUUID()
+    const commandId = prepareId.current
+    const ticket = source.ticket()
+    void act(async () => {
+      const prepared = await client.prepare({ ...query, commandId, expectedUpdatedAt: task.updatedAt,
+        instanceId: model.instanceId, modelId: model.id, ...(model.options && { options: [...model.options] }),
+        ...(planningId ? { reusePlanningId: planningId } : {}) })
+      if (!generate || !prepared.ok || !live.current || !currentSource.current.canWrite(ticket)) return prepared
+      const next = prepared.value
+      if (!next.current || next.state !== 'prepared' || next.planningId !== commandId || !next.sourceDigest) return prepared
+      accept(prepared)
+      onOwnerChange?.(true)
+      return client.generate({ planningId: next.planningId, sourceDigest: next.sourceDigest })
+    })
+  }
   return <section aria-label="任务技术方案" className="my-card min-w-0 space-y-3 p-3">
     <header className="flex flex-wrap items-center gap-2"><FileText size={15} className="text-my-icon-secondary" /><h3 className="flex-1 text-my-sm font-medium text-my-primary">技术方案</h3>
       <span role="status" className="text-my-xs text-my-secondary">{stopping ? '正在停止原进程…' : loading && !view ? '正在核对…' : view
@@ -220,13 +254,12 @@ function PlanningCard({ snapshot, task, onOpenMaterial, onOwnerChange }: TaskPla
     </header>
     {canPlan && (!planningId || view?.cleanupConfirmed) && <div ref={modelAnchor} className="flex flex-wrap items-center gap-2">
       <ConversationModelPicker catalog={catalog} value={model} onChange={value => { setModel(value); prepareId.current = null }} anchor={modelAnchor} disabled={busy} />
-      <Button size="sm" variant="ghost" disabled={!canPrepare} onClick={() => {
-        if (!model) return
-        prepareId.current ??= crypto.randomUUID()
-        void act(() => client.prepare({ ...query, commandId: prepareId.current ?? '', expectedUpdatedAt: task.updatedAt,
-          instanceId: model.instanceId, modelId: model.id, ...(model.options && { options: [...model.options] }),
-          ...(planningId ? { reusePlanningId: planningId } : {}) }))
-      }}><FolderOpen size={13} />{planningId ? '重新准备' : '选择工程'}</Button>
+      {!planningId && <Button size="sm" variant="soft" disabled={!canPrepare} onClick={() => preparePlan(true)}>
+        <FolderOpen size={13} />选择工程并生成方案
+      </Button>}
+      <Button size="sm" variant="ghost" disabled={!canPrepare} onClick={() => preparePlan(false)}>
+        {planningId ? '重新准备' : '自选规划资料'}
+      </Button>
     </div>}
     {mayDisplayPlan && view?.directoryName && <div className="flex flex-wrap items-center gap-2"><span className="my-item-title">{view.directoryName}</span><span className="my-item-description">{modelCaption(view.modelId ?? '')}</span></div>}
     {mayDisplayPlan && view && view.sources.length > 0 && <div className="text-my-xs text-my-secondary">
@@ -244,6 +277,9 @@ function PlanningCard({ snapshot, task, onOpenMaterial, onOwnerChange }: TaskPla
     </div>}
     {mayDisplayPlan && view?.candidate && <article aria-label="生成的技术方案" className="space-y-3">
       <div className="my-scrollbar max-h-96 overflow-auto border-y border-my-line py-3"><TeamMarkdown text={view.candidate.value.markdown} identity={`${planningId}:${view.candidate.revision}`} /></div>
+      {canPlan && onReviewPlan && view.current && view.cleanupConfirmed && !save && (
+        <Button size="sm" disabled={busy} onClick={() => onReviewPlan(view.candidate!.value.markdown)}>审阅并用于开发</Button>
+      )}
       {canPlan && !save && <div className="flex flex-wrap items-center gap-2">
         <Select size="sm" value={targetId} onChange={setTargetId} options={[...(canCreateDocument ? [{ value: '', label: '新建技术方案草稿' }] : []), ...documents.map(document => ({ value: document.documentId, label: document.draft.title }))]} ariaLabel="方案保存目标" disabled={busy} />
         {!targetId && canCreateDocument && <Select size="sm" value={approverId} onChange={setApproverId} options={members.map(member => ({ value: member.id, label: member.name }))} ariaLabel="方案审批人" placeholder="选择审批人" disabled={busy} />}

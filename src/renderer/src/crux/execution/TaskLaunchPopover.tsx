@@ -1,8 +1,8 @@
 import './task-execution.css'
 import { clsx } from 'clsx'
-import { FolderGit2, Loader2, MoreHorizontal, Plus, Settings2, SlidersHorizontal, Users } from 'lucide-react'
-import { useMemo, useState, type JSX, type MouseEvent, type ReactNode } from 'react'
-import { getRuntimeInventorySnapshot } from '@/acp/useRuntimeInventoryRefresh'
+import { ChevronDown, FolderGit2, Loader2, Plus, Settings2, SlidersHorizontal, Users } from 'lucide-react'
+import { useEffect, useMemo, useState, useSyncExternalStore, type JSX, type MouseEvent, type ReactNode } from 'react'
+import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '@/acp/useRuntimeInventoryRefresh'
 import { AgentAvatar } from '@/crux/AgentAvatar'
 import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
 import { resolveRuntimeDisplayName, useLocalExecutionSlot } from '@/crux/local-execution-slot'
@@ -35,8 +35,8 @@ import {
   panelPermissionLabel,
   panelRuntimeMode,
   panelScopeError,
+  recommendLaunchChoice,
   resolveCandidateRepo,
-  resolveInitialChoiceKey,
   resolveLaunchSubject,
   resolvePolicyAgent,
   type ExecutorChoice,
@@ -154,7 +154,11 @@ function ExecutorPopover({
   const setModule = useCrux((state) => state.setModule)
 
   const sessions = useTaskExecutions((state) => state.sessions)
-
+  const inventory = useSyncExternalStore(subscribeRuntimeInventory, getRuntimeInventorySnapshot)
+  const defaults = useLocalExecutionSlot(state => state.defaultSlot)
+  const overrides = useLocalExecutionSlot(state => state.agentOverrides)
+  const agentMeta = useCollaborationPlatform(state => state.agentMeta)
+  const repoMemory = useCollaborationPlatform(state => state.projectRepoMemory)
   const resolveAgentSlot = useLocalExecutionSlot((state) => state.resolveAgentSlot)
   const getAgentMeta = useCollaborationPlatform((state) => state.getAgentMeta)
   const getProjectRepo = useCollaborationPlatform((state) => state.getProjectRepo)
@@ -176,7 +180,7 @@ function ExecutorPopover({
     [resolvedSnapshot, subjectProp, taskProp],
   )
 
-  const { spaceAgents, allAgents, definedCrews } = useMemo(
+  const { allAgents, definedCrews } = useMemo(
     () => listLaunchExecutors(resolvedSnapshot, subject),
     [resolvedSnapshot, subject],
   )
@@ -195,14 +199,17 @@ function ExecutorPopover({
     return [...agentChoices, ...crewChoices]
   }, [allAgents, definedCrews])
 
-  const preferredChoiceKey = useMemo(
-    () => resolveInitialChoiceKey(allAgents, spaceAgents, definedCrews, null, subject),
-    [allAgents, definedCrews, spaceAgents, subject],
+  useEffect(() => {
+    if (hasExecutors && !scopeError) void ensureRuntimeInventoryLoaded()
+  }, [hasExecutors, scopeError])
+
+  const recommendation = useMemo(
+    () => recommendLaunchChoice(subject, resolvedSnapshot, allAgents, definedCrews, sessions),
+    [subject, resolvedSnapshot, allAgents, definedCrews, sessions, inventory, defaults, overrides, agentMeta, repoMemory],
   )
-  const preferredChoice = useMemo(
-    () => allChoices.find(choice => choice.key === preferredChoiceKey),
-    [allChoices, preferredChoiceKey],
-  )
+  const preferredChoice = allChoices.find(choice => choice.key === recommendation.key)
+  const quickChoice = smartStart && !scopeError ? preferredChoice : undefined
+  const recommendationLabel = recommendation.reason ? `推荐 · ${recommendation.reason}` : '推荐'
 
   const [search, setSearch] = useState('')
   const [launchingKey, setLaunchingKey] = useState<string | null>(null)
@@ -249,7 +256,7 @@ function ExecutorPopover({
     const candidateRepo = resolveCandidateRepo(sessions, subject, policyAgent, slot, getProjectRepo)
     const active = countActiveForChoice(sessions, choice)
 
-    const engineName = slot?.runtimeId ? resolveRuntimeDisplayName(slot, getRuntimeInventorySnapshot()) : '待选引擎'
+    const engineName = slot?.runtimeId ? resolveRuntimeDisplayName(slot, inventory) : '待选引擎'
     const customModel = slot?.runtimeId && slot.model && slot.model !== 'follow-runtime' ? slot.model : null
     const engineBadge = customModel ? `${engineName} · ${customModel}` : engineName
 
@@ -301,7 +308,7 @@ function ExecutorPopover({
   ): void => {
     setModalState({
       open: true,
-      choiceKey,
+      choiceKey: choiceKey ?? preferredChoice?.key,
       error: options?.error ?? null,
       autoPickRepo: Boolean(options?.autoPickRepo),
     })
@@ -401,7 +408,7 @@ function ExecutorPopover({
                     className="te-quick-row-main"
                     disabled={Boolean(launchingKey)}
                     aria-busy={isLaunching}
-                    title={meta.fullTooltip}
+                    title={`${choiceDisplayName(choice)} · ${meta.fullTooltip}`}
                     onClick={() => {
                       void handleQuickLaunch(choice, close)
                     }}
@@ -418,7 +425,11 @@ function ExecutorPopover({
                     <span className="te-quick-row-text">
                       <span className="te-quick-row-head">
                         <span className="te-quick-row-name">{choiceDisplayName(choice)}</span>
-                        <span className="te-quick-engine-tag">{meta.engineBadge}</span>
+                        {choice === preferredChoice ? (
+                          <span className="shrink-0 whitespace-nowrap text-my-2xs text-my-secondary">{recommendationLabel}</span>
+                        ) : (
+                          <span className="te-quick-engine-tag">{meta.engineBadge}</span>
+                        )}
                         {meta.activeText && (
                           <span className="te-quick-active-tag">工作中 {meta.activeText}</span>
                         )}
@@ -503,20 +514,21 @@ function ExecutorPopover({
       width={288}
       layoutKey={filteredChoices.length}
       disabled={disabled}
-      className={smartStart ? undefined : className}
+      className={quickChoice ? undefined : className}
       onOpenChange={(open) => {
         if (!open) setSearch('')
       }}
-      trigger={({ open, toggle }) => smartStart ? (
+      trigger={({ open, toggle }) => quickChoice ? (
         <button
           type="button"
-          className="my-icon-control te-smart-launch-more"
-          aria-label="更多启动方式"
+          className="my-icon-control te-launch-trigger te-smart-launch-more"
+          aria-label="选择 Agent 或小队"
+          disabled={disabled}
           aria-expanded={open}
           aria-haspopup="menu"
           onClick={toggle}
         >
-          <MoreHorizontal size={15} aria-hidden="true" />
+          <ChevronDown size={15} className={clsx('te-trigger-chevron', open && 'is-open')} aria-hidden="true" />
         </button>
       ) : trigger({ open, toggle, hasExecutors })}
     >
@@ -526,25 +538,25 @@ function ExecutorPopover({
 
   return (
     <>
-      {smartStart && preferredChoice && !scopeError ? (
-        <div className="te-smart-launch">
+      {quickChoice ? (
+        <div className="te-smart-launch min-w-0">
           <Button
             size="sm"
             variant="soft"
             className={className}
             disabled={disabled || Boolean(launchingKey)}
-            aria-label={`开始处理，使用 ${choiceDisplayName(preferredChoice)}`}
-            onClick={() => void handleQuickLaunch(preferredChoice, () => undefined)}
+            aria-label={`开始处理，${choiceDisplayName(quickChoice)}，${recommendationLabel}`}
+            onClick={() => void handleQuickLaunch(quickChoice, () => undefined)}
           >
-            {launchingKey === preferredChoice.key ? (
+            {launchingKey === quickChoice.key ? (
               <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />
-            ) : preferredChoice.kind === 'defined_agent' ? (
-              <AgentAvatar avatarId={preferredChoice.agent.avatarId} size={16} />
+            ) : quickChoice.kind === 'defined_agent' ? (
+              <AgentAvatar avatarId={quickChoice.agent.avatarId} size={16} />
             ) : (
               <span className="te-smart-launch-dot" aria-hidden="true" />
             )}
             <span>开始处理</span>
-            <span className="te-smart-launch-agent">{choiceDisplayName(preferredChoice)}</span>
+            <span className="te-smart-launch-agent">推荐 · {choiceDisplayName(quickChoice)}</span>
           </Button>
           {menu}
         </div>

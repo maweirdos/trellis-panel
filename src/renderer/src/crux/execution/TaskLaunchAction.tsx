@@ -13,6 +13,8 @@ import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import {
   TASK_EXECUTION_INTENT_META,
   TASK_EXECUTION_STATUS_META,
+  isExternalPanelTask,
+  sameTaskExternalRef,
   type TaskExecutionSession,
 } from '@shared/task-execution-session'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
@@ -90,7 +92,7 @@ export function TaskLaunchAction(props: TaskLaunchActionProps): JSX.Element | nu
 }
 
 function PanelLaunchAction({
-  subject,
+  subject: subjectProp,
   snapshot,
   task,
   disabled = false,
@@ -107,6 +109,20 @@ function PanelLaunchAction({
   const resolvedSnapshot = snapshot ?? storeSnapshot ?? undefined
 
   useEffect(() => ensureSubscribed(), [ensureSubscribed])
+
+  // 个人工单仍使用原外部身份启动，只从唯一关联的任务沿用执行者。
+  const subject = useMemo(() => {
+    const ref = subjectProp?.externalRef
+    if (!subjectProp || !ref || subjectProp.executorRef || !isExternalPanelTask(subjectProp) ||
+      workspaceKey !== 'local' || (subjectProp.workspaceKey ?? workspaceKey) !== workspaceKey) return subjectProp
+    const linked = resolvedSnapshot?.tasks.filter(item => {
+      const source = item.externalRef
+      return source && sameTaskExternalRef(source, ref) && source.connectionId === ref.connectionId &&
+        (source.connectionRevision ?? 1) === ref.connectionRevision && source.projectId === ref.projectId
+    })
+    const executorRef = linked?.length === 1 && linked[0].executor
+    return executorRef ? { ...subjectProp, executorRef } : subjectProp
+  }, [subjectProp, resolvedSnapshot, workspaceKey])
 
   const taskId = subject?.taskId ?? task?.id ?? ''
   const taskTitle = subject?.taskTitle ?? task?.title ?? ''

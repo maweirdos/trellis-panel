@@ -1002,9 +1002,10 @@ export function ExternalWorkWorkspace({
       const task = linkedTaskByRef.get(item.ref.remoteId)?.task
       const rows = issueSessions(item, task, sessionsByIssue.get(item.ref.remoteId))
       const bounce = liveEntries[externalLiveKey(item.ref)]?.bounce
-      return [item.ref.remoteId, externalStep(item, task, rows, bounce?.toStatus === item.statusName ? bounce.detectedAt : 0)]
+      return [item.ref.remoteId, externalStep(item, task, rows, bounce?.toStatus === item.statusName ? bounce.detectedAt : 0,
+        context.state !== 'local' && item.ref.providerId === 'jira')]
     }))
-  }, [items, liveEntries, linkedTaskByRef, sessionsByIssue])
+  }, [items, liveEntries, linkedTaskByRef, sessionsByIssue, context.state])
 
   const isLocallyFiltered = visibleItems.length !== items.length || activeFacetCount > 0
 

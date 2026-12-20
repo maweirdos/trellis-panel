@@ -4,7 +4,7 @@ import { Select } from '@/components/Select'
 import { useCrux } from '@/crux/store'
 import { TaskAdoptionReview, TaskCriteriaEditor } from '@/crux/task-materials/TaskAdoptionReview'
 import { TaskDocumentScope } from '@/crux/task-materials/task-document-scope'
-import { criteriaFromDescription } from '@/crux/task-materials/task-document-suggestions'
+import { criteriaFromDescription, taskBriefChanged } from '@/crux/task-materials/task-document-suggestions'
 import { textareaClass } from '@/crux/ui'
 import { Button, Checkbox, ContentClamp, DisclosureGrid, LazyStage, SearchInput, SummaryDisclosure, useRetainedValue } from '@/my/ui'
 import { TeamMarkdown } from '@/team/TeamMarkdown'
@@ -19,6 +19,7 @@ import { CollaborationPolicySummary } from './CollaborationPolicyEditor'
 import { ExecutionDefinitionPreview } from './WorkflowComposer'
 import { GovernanceRecovery, useGovernanceCommands } from './governance-state'
 
+export type TaskInputPreparation = 'loading' | 'ready' | 'manual'
 export type TaskInputPanelProps = {
   api: TeamGovernanceApi; workspaceKey: string; spaceId: string; taskId: string; taskCreatedAt: string; canAdopt: boolean;
   actorId?: string; materialsApi?: CruxTaskMaterialsApi; onAdopted?(bundle: TaskInputBundle): void | Promise<void>
@@ -27,8 +28,8 @@ export type TaskInputPanelProps = {
   refreshRevision?: number
   workspaceRevision?: number
   issuePost?: { description: string; edit(): void }
-  autoAdopt?: boolean
-  headless?: boolean
+  autoAdopt?: string
+  onPreparationChange?(state: TaskInputPreparation): void
 }
 type Selection = { documents: { documentId: string; versionId: string }[]; rules: { packageId: string; versionId: string }[]; template: { packageId: string; versionId: string } | null }
 
@@ -61,7 +62,7 @@ const recommendationReasonLabel: Record<string, string> = { repository: '仓库�
 const same = (a: Selection, b: Selection): boolean => JSON.stringify({ documents: [...a.documents].sort((x, y) => x.documentId.localeCompare(y.documentId)), rules: [...a.rules].sort((x, y) => x.packageId.localeCompare(y.packageId)), template: a.template }) === JSON.stringify({ documents: [...b.documents].sort((x, y) => x.documentId.localeCompare(y.documentId)), rules: [...b.rules].sort((x, y) => x.packageId.localeCompare(y.packageId)), template: b.template })
 
 export function TaskInputPanel(props: TaskInputPanelProps): JSX.Element { return <TaskInputs key={`${props.workspaceKey}:${props.spaceId}:${props.taskId}:${props.taskCreatedAt}`} {...props} /> }
-function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdopt, actorId, materialsApi, onAdopted, onCommitted, onRead, refreshRevision = 0, workspaceRevision = 0, issuePost, autoAdopt = false, headless = false }: TaskInputPanelProps): JSX.Element {
+function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdopt, actorId, materialsApi, onAdopted, onCommitted, onRead, refreshRevision = 0, workspaceRevision = 0, issuePost, autoAdopt, onPreparationChange }: TaskInputPanelProps): JSX.Element {
   const documents = useContext(TaskDocumentScope)
   const request = documents?.request
   const [criteriaDraft, setCriteriaDraft] = useState<string[] | null>(null)
@@ -278,8 +279,8 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
     if (a.status !== 'fulfilled' || !a.value.ok || b.status === 'rejected' || b.value && !b.value.ok) { setError(a.status === 'fulfilled' && !a.value.ok ? a.value.error : '固定正文无法读取，请核对访问权限。'); return }
     setPreview({ title: ref.title, selected: { title: `选择版本 v${ref.number}`, text: a.value.value.text }, previous: b.value?.ok ? { title: `当前采用 v${previous?.number}`, text: b.value.value.text } : null, withdrawal: null })
   }
-  const adopt = async (): Promise<void> => {
-    if (!inputs || blocked || !autoAdopt && !review && !quick) return
+  const adopt = async (automatic = false): Promise<void> => {
+    if (!inputs || blocked || !automatic && !review && !quick) return
     const generation = alive.current
     const receipt = await commands.submit({
       commandId: crypto.randomUUID(), expectedEpoch: inputs.epoch, expectedRevision: inputs.revision, action: 'adopt', spaceId, taskCreatedAt, ...selection,
@@ -296,13 +297,23 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
       if (generation === alive.current) setError('采用结果未能同步，请重新核对。')
     }
   }
+  const canPrepare = Boolean(inputs && !current && adoption?.canAdopt && !adoption.fence.activeExecutionId &&
+    !adoption.fixedPostChanged && !adoption.currentDelivery && !adoption.passedTest && !adoption.fence.baselineId &&
+    selectedTemplate && !request && !edited.current && !review && !previewing && !blocked && !commands.error)
+  const ready = Boolean(inputs && current && inputs.admission.status === 'ready' && !taskBriefChanged(inputs))
+  const preparation: TaskInputPreparation = loading || commands.busy ? 'loading'
+    : ready || canPrepare && (!autoAdopt || autoAdopted.current !== autoAdopt) ? 'ready' : 'manual'
+  useEffect(() => { onPreparationChange?.(preparation) }, [preparation, onPreparationChange])
   useEffect(() => {
-    if (!autoAdopt || !inputs || current || loading || error || request || edited.current || review || previewing || blocked || !dirty) return
-    const key = `${inputs.revision}:${adoption?.fence.taskUpdatedAt ?? ''}:${taskInputCanonical(selection)}`
-    if (autoAdopted.current === key) return
-    autoAdopted.current = key
-    void adopt()
-  }, [autoAdopt, inputs, current, loading, error, request, review, previewing, blocked, dirty, selection, adoption?.fence.taskUpdatedAt])
+    if (!autoAdopt || !canPrepare || !inputs || !candidates || autoAdopted.current === autoAdopt) return
+    const suggested = suggestedTemplate(inputs, candidates, workspaceKey)
+    if (!suggested || suggested.packageId !== selection.template?.packageId || suggested.versionId !== selection.template.versionId) {
+      setError('任务或流程已变化，请重新核对。')
+      return
+    }
+    autoAdopted.current = autoAdopt
+    void adopt(true)
+  }, [autoAdopt, canPrepare, inputs, candidates, selection, workspaceKey])
   const renderRuleRow = (entry: typeof ruleEntries[number]): JSX.Element => {
     const { packageId, versions, chosen, latest, selected, ruleRecommendation } = entry
     const reasons = ruleRecommendation?.reasons.map(reason => {
@@ -326,7 +337,6 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
     docs.length && `文档 ${selectedDocs.length}`].filter(Boolean).join(' · ')
   const showSetup = needsTemplateChoice || Boolean(roleIssue || adoptionMissing || request || candidates?.blockers.length)
   const showDescription = adoption?.brief.description && adoption.brief.description !== issuePost?.description
-  if (headless) return <span aria-live="polite" className="sr-only">{commands.busy ? '正在准备任务上下文' : current ? '任务上下文已准备' : ''}</span>
   return <section aria-label="本轮采用" className="task-input-panel min-w-0">
     {error && <p role="alert" className="text-my-xs text-my-danger-text">{error}<Button size="sm" variant="ghost" onClick={() => void load()}>重新核对</Button></p>}
     <LazyStage layout="flow" loading={loading && !inputs} label="核对需求">

@@ -10,7 +10,7 @@ import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
 import { TaskExecutionHistoryTab, TaskLaunchAction, useTaskExecutions } from '@/crux/execution'
 import { matchesPanelTask } from '@/crux/execution/launch-helpers'
 import { resolveTaskGitChoices, useSpaceGitRepos } from '@/crux/git/space-git-repos'
-import { TaskInputPanel } from '@/crux/governance/TaskInputPanel'
+import { TaskInputPanel, type TaskInputPreparation } from '@/crux/governance/TaskInputPanel'
 import { memberOf, useCrux } from '@/crux/store'
 import { openOrdinaryTaskConversation } from '@/crux/task-conversation'
 import { TaskConversationSupplement } from '@/crux/task-materials/TaskConversationSupplement'
@@ -197,6 +197,9 @@ export interface TaskFocusTarget {
   key: string
   tab?: 'activity' | 'workflow' | 'runs'
   issuePost?: Pick<CruxTask, 'title' | 'description'>
+  takeStartIntent?: () => boolean
+  onStartSettled?(): void
+  recommendation?: { agentId: string; resolved: boolean }
   commentId?: string
   focusComposer?: boolean
 }
@@ -375,6 +378,8 @@ function TaskDetails({
   const [resourceRefresh, setResourceRefresh] = useState(0)
   const [materialRefresh, setMaterialRefresh] = useState(0)
   const [workflowInputs, setWorkflowInputs] = useState<TaskInputRead | null>(null)
+  const [inputPreparation, setInputPreparation] = useState<TaskInputPreparation>('loading')
+  const [startRequest, setStartRequest] = useState<{ id: string; task: CruxTask; authorizationRevision?: number }>()
   const [resourcesOpen, setResourcesOpen] = useState(false)
   const resourcesToggle = useRef<HTMLButtonElement>(null)
   const draft = useTaskDraft(snapshot, context, { kind: 'details', spaceId: task.spaceId, task })
@@ -414,8 +419,23 @@ function TaskDetails({
     if (postOpen && focusAfterOpen.current) focusPost()
     focusAfterOpen.current = false
   }, [postOpen])
-  const focusIntake = jiraHandoff && intake && !focusTarget.commentId && !focusTarget.focusComposer
-  const focusedEntry = useRef<string>()
+  useLayoutEffect(() => {
+    if (jiraTask) documents.setInputsOpen(false)
+  }, [jiraTask, documents.setInputsOpen])
+  const requestStart = (target: CruxTask): void => {
+    if (!jiraTask || !source.canWrite() || context.state !== 'connected' || closed || target.completedAt) return
+    setStartRequest({ id: crypto.randomUUID(), task: target, authorizationRevision: context.authorizationRevision })
+  }
+  useEffect(() => {
+    if (!jiraHandoff || !focusTarget.takeStartIntent) return
+    if (focusTarget.takeStartIntent()) requestStart(task)
+  }, [jiraHandoff, focusTarget?.takeStartIntent])
+  const startId = startRequest && jiraTask && !closed && !task.completedAt && context.state === 'connected' &&
+    startRequest.authorizationRevision === context.authorizationRevision && source.available &&
+    startRequest.task.workflow?.stage === task.workflow?.stage && startRequest.task.assigneeGeneration === task.assigneeGeneration &&
+    startRequest.task.workflow?.history.at(-1)?.id === task.workflow?.history.at(-1)?.id &&
+    (startRequest.task.updatedAt === task.updatedAt || startRequest.task.updatedAt === workflowInputs?.current?.requirement?.sourceUpdatedAt)
+    ? startRequest.id : undefined
   const focusWorkflow = (): void => {
     if (!source.owns()) return
     const target = workflowRef.current
@@ -423,20 +443,6 @@ function TaskDetails({
     const stage = target?.querySelector<HTMLElement>('.workflow-workbench-actions') ?? target
     stage?.scrollIntoView({ block: 'nearest' })
   }
-
-  // Resolve an explicit Jira handoff once. Background input rereads must not steal focus or reopen a closed form.
-  useEffect(() => {
-    if (!focusIntake || !focusTarget || focusedEntry.current === focusTarget.key || !source.owns()) return
-    if (sharedInputs && canAdoptInputs && !closed && !workflowInputs) return
-    focusedEntry.current = focusTarget.key
-    const preview = workflowInputs?.adoption
-    if (!closed && !task.completedAt && canAdoptInputs && workflowInputs && !workflowInputs.current && preview?.canAdopt &&
-        preview.fence.taskUpdatedAt === task.updatedAt && workflowInputs.authorizationRevision === context.authorizationRevision &&
-        workflowInputs.instanceId === context.instanceId && workflowInputs.projectId === context.projectId && workflowInputs.epoch === context.epoch) {
-      documents.showInputs()
-      documents.inputsButton.current?.scrollIntoView({ block: 'nearest' })
-    } else focusWorkflow()
-  }, [focusIntake, focusTarget?.key, sharedInputs, canAdoptInputs, closed, workflowInputs, task.updatedAt, context.authorizationRevision])
 
   useEffect(() => {
     if (!commentTarget || selectedSection !== 'activity' || !source.owns()) return
@@ -446,7 +452,7 @@ function TaskDetails({
   }, [commentTarget])
 
   useEffect(() => {
-    if (!focusTarget || !source.available || !space || focusIntake) return
+    if (!focusTarget || !source.available || !space) return
     const nextTab: PostTab | undefined = (focusTarget.commentId || focusTarget.focusComposer)
       ? 'activity'
       : focusTarget.tab
@@ -648,18 +654,19 @@ function TaskDetails({
           if (!jiraTask) switchSection('workflow')
           requestAnimationFrame(focusWorkflow)
         }}
-        autoAdopt={jiraTask}
-        headless={jiraTask}
+        autoAdopt={startId && !documents.inputsOpen && source.canWrite() ? startId : undefined}
+        onPreparationChange={jiraTask ? setInputPreparation : undefined}
       />
-  const inputsPanel = sharedInputs && (jiraTask ? inputPanelContent : (
-    <DetailDisclosure title="本轮采用与规则" keepMounted open={documents.inputsOpen} buttonRef={documents.inputsButton}
+  const inputsPanel = sharedInputs && (
+    <DetailDisclosure title={jiraTask && inputPreparation === 'manual' ? '补齐任务依据' : '本轮采用与规则'}
+      keepMounted open={documents.inputsOpen} buttonRef={documents.inputsButton}
       onToggle={open => {
-        if (focusIntake) focusedEntry.current = focusTarget.key
+        if (open) setStartRequest(undefined)
         documents.setInputsOpen(open)
       }}>
       {inputPanelContent}
     </DetailDisclosure>
-  ))
+  )
 
   const workflowPanel = (
     <div className="task-workflow-panel flex min-w-0 flex-col gap-3" ref={workflowRef} aria-label="工作记录" role="region" tabIndex={-1}>
@@ -671,6 +678,12 @@ function TaskDetails({
           collaborationDisabled={disabled}
           canAdoptInputs={canAdoptInputs && !closed}
           linkedJira={jiraTask}
+          startId={startId}
+          recommendation={jiraHandoff ? focusTarget.recommendation : undefined}
+          onStart={jiraTask ? requestStart : undefined}
+          onStartHandled={() => setStartRequest(undefined)}
+          onStartSettled={jiraHandoff ? focusTarget.onStartSettled : undefined}
+          inputPreparation={sharedInputs ? inputPreparation : undefined}
           resourceRefresh={resourceRefresh}
           onOpenResources={() => {
             if (!source.owns()) return
@@ -680,6 +693,7 @@ function TaskDetails({
           workflowInputs={context.state === 'local' ? undefined : workflowInputs}
           onMaterialCommitted={() => { if (source.owns()) { setMaterialRefresh((value) => value + 1); setResourceRefresh((value) => value + 1) } }}
           onOpenInputs={sharedInputs ? () => {
+            setStartRequest(undefined)
             documents.showInputs()
             documents.inputsButton.current?.scrollIntoView({ block: 'start' })
           } : undefined}
