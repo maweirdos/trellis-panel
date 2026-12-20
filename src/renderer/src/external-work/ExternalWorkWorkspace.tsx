@@ -82,7 +82,7 @@ import type { CruxTask } from '@shared/crux'
 import { deliveryExpectation } from '@shared/external-work/delivery'
 import { issueProjectChanged, linkedIssue } from './delivery-task'
 import { canReadTaskSpace, taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
-import { externalStep, indexExternalSessions, issueSessions } from './external-step'
+import { externalWorkStatus, indexExternalSessions, issueSessions } from './external-step'
 import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
 import { ExternalWorkDrawer } from './ExternalWorkDrawer'
 import { prefetchExternalWorkItem } from './attachment-cache'
@@ -1002,8 +1002,7 @@ export function ExternalWorkWorkspace({
       const task = linkedTaskByRef.get(item.ref.remoteId)?.task
       const rows = issueSessions(item, task, sessionsByIssue.get(item.ref.remoteId))
       const bounce = liveEntries[externalLiveKey(item.ref)]?.bounce
-      return [item.ref.remoteId, externalStep(item, task, rows, bounce?.toStatus === item.statusName ? bounce.detectedAt : 0,
-        context.state !== 'local' && item.ref.providerId === 'jira')]
+      return [item.ref.remoteId, externalWorkStatus(item, task, rows, bounce?.toStatus === item.statusName ? bounce.detectedAt : 0)]
     }))
   }, [items, liveEntries, linkedTaskByRef, sessionsByIssue, context.state])
 
@@ -2002,7 +2001,7 @@ export function ExternalWorkWorkspace({
                                     </div>
 
                                     <div className="flex shrink-0 items-center gap-1.5">
-                                      {step && <span className="text-my-2xs text-my-secondary">{step.status}</span>}
+                                      {step && <span className="text-my-2xs text-my-secondary">{step}</span>}
                                       <time className="text-my-2xs tabular-nums text-my-tertiary">
                                         {formatRelativeTime(item.updatedAt)}
                                       </time>
@@ -2087,7 +2086,7 @@ export function ExternalWorkWorkspace({
                                         </span>
                                       )}
                                     </span>
-                                    {step && <span className="shrink-0 text-my-secondary">{step.status}</span>}
+                                      {step && <span className="shrink-0 text-my-secondary">{step}</span>}
                                     <time className="shrink-0 tabular-nums">{formatRelativeTime(item.updatedAt)}</time>
                                   </div>
                                 </button>
@@ -2249,7 +2248,7 @@ export function ExternalWorkWorkspace({
                                   </div>
 
                                   <div className="shrink-0">
-                                    {step && <span className="text-my-2xs text-my-secondary">{step.status}</span>}
+                                    {step && <span className="text-my-2xs text-my-secondary">{step}</span>}
                                   </div>
 
                                   <span className="ew-list-status hidden shrink-0 md:inline-flex">

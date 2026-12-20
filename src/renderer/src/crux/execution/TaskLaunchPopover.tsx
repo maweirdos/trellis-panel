@@ -1,7 +1,7 @@
 import './task-execution.css'
 import { clsx } from 'clsx'
 import { ChevronDown, FolderGit2, Loader2, Plus, Settings2, SlidersHorizontal, Users } from 'lucide-react'
-import { useEffect, useMemo, useState, useSyncExternalStore, type JSX, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type MouseEvent, type ReactNode } from 'react'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '@/acp/useRuntimeInventoryRefresh'
 import { AgentAvatar } from '@/crux/AgentAvatar'
 import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
@@ -25,6 +25,7 @@ import type { CompanionHostBridge } from '@workspace/collaboration/companion/typ
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { useTaskCollaboration } from './TaskCollaboration'
 import { TaskLaunchModal } from './TaskLaunchModal'
+import { useInteractionGuard } from '@/utils/interaction-scope'
 import {
   compactBasename,
   countActiveForChoice,
@@ -213,7 +214,9 @@ function ExecutorPopover({
 
   const [search, setSearch] = useState('')
   const [launchingKey, setLaunchingKey] = useState<string | null>(null)
+  const launchingRef = useRef<string | null>(null)
   const collaboration = useTaskCollaboration(taskProp, undefined, disabled || Boolean(launchingKey))
+  const canInteract = useInteractionGuard()
   const [modalState, setModalState] = useState<ModalLaunchState>({ open: false })
 
   const { openCreateAgent, createModalNode } = useInlineAgentCreator((agentId) => {
@@ -315,10 +318,11 @@ function ExecutorPopover({
   }
 
   const handleQuickLaunch = async (choice: ExecutorChoice, closeMenu: () => void): Promise<void> => {
-    if (launchingKey) return
+    if (launchingRef.current) return
+    launchingRef.current = choice.key
     setLaunchingKey(choice.key)
     try {
-      const result = await launchQuickPanel(subject, resolvedSnapshot, choice)
+      const result = await launchQuickPanel(subject, resolvedSnapshot, choice, canInteract)
       closeMenu()
       if (!result.ok) {
         openConfigModal(choice.key, { error: result.error, autoPickRepo: result.code === 'REPO_REQUIRED' })
@@ -332,6 +336,7 @@ function ExecutorPopover({
       onSessionLaunched?.(result.data)
       onOpenSession?.(result.data)
     } finally {
+      launchingRef.current = null
       setLaunchingKey(null)
     }
   }
@@ -545,7 +550,7 @@ function ExecutorPopover({
             variant="soft"
             className={className}
             disabled={disabled || Boolean(launchingKey)}
-            aria-label={`开始处理，${choiceDisplayName(quickChoice)}，${recommendationLabel}`}
+            aria-label={`启动工作区，${choiceDisplayName(quickChoice)}，${recommendationLabel}`}
             onClick={() => void handleQuickLaunch(quickChoice, () => undefined)}
           >
             {launchingKey === quickChoice.key ? (
@@ -555,8 +560,7 @@ function ExecutorPopover({
             ) : (
               <span className="te-smart-launch-dot" aria-hidden="true" />
             )}
-            <span>开始处理</span>
-            <span className="te-smart-launch-agent">推荐 · {choiceDisplayName(quickChoice)}</span>
+            <span>启动工作区</span>
           </Button>
           {menu}
         </div>

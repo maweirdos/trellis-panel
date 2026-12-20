@@ -40,15 +40,6 @@
   background: var(--my-txt-success-primary);
 }
 
-.te-smart-launch-agent {
-  max-width: 132px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-2xs);
-}
-
 .te-smart-launch-more {
   flex-shrink: 0;
 }

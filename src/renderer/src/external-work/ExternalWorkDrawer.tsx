@@ -23,6 +23,8 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
 import { MarkdownView } from '@/components/MarkdownView'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { TaskLaunchAction, externalWorkToLaunchSubject, useTaskExecutions } from '@/crux/execution'
 import { useCrux } from '@/crux/store'
 import { PriorityIcon } from '@/my/icons'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
@@ -40,8 +42,9 @@ import {
   type ExternalWorkPriority,
   type ExternalWorkStatusCategory
 } from '@shared/external-work'
-import { PANEL_READONLY_UNAVAILABLE, type TaskExecutionSession } from '@shared/task-execution-session'
+import { PANEL_READONLY_UNAVAILABLE, sameTaskExternalRef, type TaskExecutionSession } from '@shared/task-execution-session'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
+import { canReadTaskSpace } from '@workspace/collaboration/task-detail/task-access'
 import {
   ExternalDeliveryPanel,
   ExternalDocPreview,
@@ -56,8 +59,13 @@ import {
 } from './attachment-cache'
 import { formatAttachmentSize, formatDateTime } from './format'
 import { issueProjectChanged, linkedIssue } from './delivery-task'
-import { isStartAction } from './jira-space-routing'
-import { ExternalWorkflowAction } from './ExternalWorkflowAction'
+import {
+  isStartAction,
+  matchSpacesForExternalItem,
+  promoteExternalItemToSpace,
+  resolveEffectiveAutoPromote,
+  resolveEffectiveJiraMilestones,
+} from './jira-space-routing'
 import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
 import type { ExternalWorkFrontendPlugin, ExternalWorkSourceDescriptor } from './types'
 
@@ -471,6 +479,11 @@ export function ExternalWorkDrawer({
   const activeItem = detail?.item ?? summaryItem
   const showRail = !companion.isSplit && !narrow && propertiesOpen && !propertiesModal
   const cruxSnapshot = useCrux((state) => state.snapshot)
+  const context = useCrux((state) => state.workspaceContext)
+  const pendingOpenSession = useTaskExecutions((state) => state.pendingOpenSession)
+  const executionSessions = useTaskExecutions((state) => state.sessions)
+  const consumePendingOpenSession = useTaskExecutions((state) => state.consumePendingOpenSession)
+  const setLastJiraTargetSpaceId = useCollaborationPlatform((state) => state.setLastJiraTargetSpaceId)
   const linkedTasks = useMemo(
     () => cruxSnapshot?.tasks.filter(task => linkedIssue(task, activeItem.ref)) ?? [],
     [activeItem.ref, cruxSnapshot?.tasks]
@@ -478,6 +491,73 @@ export function ExternalWorkDrawer({
 
   const linkedSpaceTask = linkedTasks[0]
   const conflictingSource = linkedTasks.length > 1 || Boolean(linkedSpaceTask && issueProjectChanged(linkedSpaceTask, activeItem.ref))
+  const availableSpaces = useMemo(
+    () => cruxSnapshot && context.state !== 'access-revoked'
+      ? cruxSnapshot.spaces.filter(space => !space.archived && canReadTaskSpace(cruxSnapshot, context, space.id))
+      : [],
+    [context, cruxSnapshot],
+  )
+  const launchSubject = useMemo(() => {
+    const base = externalWorkToLaunchSubject(activeItem, detail, source.scope)
+    return linkedSpaceTask?.executor ? { ...base, executorRef: linkedSpaceTask.executor } : base
+  }, [activeItem, detail, linkedSpaceTask?.executor, source.scope])
+
+  const launchRefMatches = (session: TaskExecutionSession): boolean => {
+    const ref = session.externalRef
+    return Boolean(ref && ref.providerId === activeItem.ref.providerId &&
+      ref.connectionId === activeItem.ref.connectionId &&
+      ref.connectionRevision === source.scope.connectionRevision &&
+      ref.instanceId === activeItem.ref.instanceId &&
+      ref.remoteId === activeItem.ref.remoteId &&
+      sameTaskExternalRef(ref, activeItem.ref))
+  }
+
+  const handleOpenLinkedSpaceTask = useCallback((taskId: string, spaceId?: string): void => {
+    const crux = useCrux.getState()
+    if (spaceId) crux.setCurrentSpace(spaceId)
+    crux.setModule('tasks')
+    useApp.getState().setPage('crux')
+    crux.openTask(taskId)
+  }, [])
+
+  const handleSessionLaunched = useCallback((session: TaskExecutionSession): void => {
+    if (session.intent !== 'implement' || linkedSpaceTask || !detail || availableSpaces.length === 0) return
+    const platform = useCollaborationPlatform.getState()
+    const routing = matchSpacesForExternalItem(
+      activeItem,
+      availableSpaces,
+      platform.spaceSettings,
+      platform.lastJiraTargetSpaceId,
+      detail,
+    )
+    if (routing.kind !== 'unique' && availableSpaces.length !== 1) return
+    const target = routing.recommendedSpace ?? availableSpaces[0]
+    if (!target) return
+    const mapping = platform.getSpaceJiraMapping(target.id)
+    if (!resolveEffectiveAutoPromote(platform.jiraGlobalDefaults, mapping)) return
+    const milestones = resolveEffectiveJiraMilestones(platform.jiraGlobalDefaults, mapping)
+    void promoteExternalItemToSpace({
+      item: activeItem,
+      detail,
+      spaceId: target.id,
+      spaceName: target.name,
+      desiredCategory: 'in_progress',
+      milestones,
+    }).then(result => {
+      if (result.ok) setLastJiraTargetSpaceId(target.id)
+    })
+  }, [activeItem, availableSpaces, detail, linkedSpaceTask, setLastJiraTargetSpaceId])
+
+  useEffect(() => {
+    const pending = executionSessions.find(session => session.id === pendingOpenSession?.sessionId)
+    if (!pendingOpenSession || pendingOpenSession.taskId !== launchSubject.taskId || !pending || !launchRefMatches(pending)) return
+    companion.openTaskExecution({
+      sessionId: pendingOpenSession.sessionId,
+      taskId: pendingOpenSession.taskId,
+      title: pendingOpenSession.title,
+    })
+    consumePendingOpenSession(pendingOpenSession.nonce)
+  }, [activeItem.ref, companion, consumePendingOpenSession, executionSessions, launchSubject.taskId, pendingOpenSession, source.scope.connectionRevision])
 
   const openDocTab = useCallback((doc: ExternalDocReference, initialPreview?: ExternalLinkPreview | null): void => {
     const key = `ew-doc:${activeItem.ref.remoteId}:${doc.id}`
@@ -668,6 +748,28 @@ export function ExternalWorkDrawer({
 
   const properties = (
     <aside className="ew-drawer-rail my-scrollbar" aria-label="工单属性与操作">
+      <div className="ew-rail-primary-stack">
+        <TaskLaunchAction
+          subject={launchSubject}
+          snapshot={cruxSnapshot ?? undefined}
+          companion={companion}
+          variant="rail"
+          disabled={!detail || Boolean(error) || conflictingSource}
+          onSessionLaunched={handleSessionLaunched}
+        />
+
+        {linkedSpaceTask && (
+          <button
+            type="button"
+            className="ew-rail-linked-row"
+            onClick={() => handleOpenLinkedSpaceTask(linkedSpaceTask.id, linkedSpaceTask.spaceId)}
+          >
+            <span className="truncate">已关联空间任务 · <span className="font-mono">{linkedSpaceTask.id}</span></span>
+            <ArrowUpRight size={12} className="shrink-0" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
       <section className="ew-rail-group" aria-label="属性">
         <div className="flex items-center justify-between">
           <h3 className="ew-rail-heading">属性</h3>
@@ -824,10 +926,17 @@ export function ExternalWorkDrawer({
                 <h2 className="break-words text-my-title font-semibold leading-snug text-my-primary">{activeItem.title}</h2>
 
                 {conflictingSource && <div role="alert" className="text-my-xs text-my-warning-text">工单归属冲突，请核对原任务</div>}
-                {detail && !error && !conflictingSource && <ExternalWorkflowAction detail={detail} scope={source.scope} companion={companion}
-                  task={linkedSpaceTask} openDelivery={openDeliveryTab} />}
-                {!showRail && (
+                {!showRail && !propertiesModal && (
                   <div className="collab-inline-meta-bar flex flex-wrap items-center gap-2">
+                    <TaskLaunchAction
+                      subject={launchSubject}
+                      snapshot={cruxSnapshot ?? undefined}
+                      companion={companion}
+                      variant="inline"
+                      disabled={!detail || Boolean(error) || conflictingSource}
+                      onSessionLaunched={handleSessionLaunched}
+                    />
+                    <span className="collab-inline-meta-divider" aria-hidden="true" />
                     <StatusActionDropdown
                       item={activeItem}
                       actions={detail?.actions ?? []}

@@ -412,7 +412,8 @@ export function resolveExistingSessionRepo(
   return (
     sessions.find(
       (s) =>
-        matchesPanelTask(s, subject) && s.taskCreatedAt === subject.taskCreatedAt
+        matchesPanelTask(s, subject) &&
+        (isExternalPanelTask(subject) || s.taskCreatedAt === subject.taskCreatedAt)
         && s.workspace.repoRoot !== 'pending'
         && Boolean(s.workspace.repoRoot),
     )?.workspace.repoRoot ?? ''
@@ -423,13 +424,14 @@ export function matchesPanelTask(
   session: TaskExecutionSession,
   subject: Pick<TaskLaunchSubject, 'workspaceKey' | 'spaceId' | 'taskId' | 'taskCreatedAt' | 'externalRef'>,
 ): boolean {
-  if (session.workspaceKey !== subject.workspaceKey || session.spaceId !== subject.spaceId) return false
-  if (isExternalPanelTask(subject)) return isExternalPanelTask(session) &&
+  if (session.workspaceKey !== subject.workspaceKey) return false
+  if (isExternalPanelTask(subject)) return Boolean(session.externalRef) &&
     session.externalRef?.connectionId === subject.externalRef?.connectionId &&
     session.externalRef?.connectionRevision === subject.externalRef?.connectionRevision &&
-    (!session.externalRef?.projectId || !subject.externalRef?.projectId ||
+    Boolean(session.externalRef?.projectId && subject.externalRef?.projectId &&
       session.externalRef.projectId === subject.externalRef.projectId) &&
     sameTaskExternalRef(session.externalRef, subject.externalRef)
+  if (session.spaceId !== subject.spaceId) return false
   return !isExternalPanelTask(session) && session.taskId === subject.taskId &&
     (session.taskCreatedAt === subject.taskCreatedAt || !session.taskCreatedAt && subject.workspaceKey === 'local')
 }
@@ -621,12 +623,14 @@ export async function launchQuickPanel(
   subject: TaskLaunchSubject,
   snapshot: CruxSnapshot | null | undefined,
   choice: ExecutorChoice,
+  current: () => boolean = () => true,
 ): Promise<TaskExecutionResult<TaskExecutionSession>> {
   const error = panelScopeError(subject)
   if (error) return { ok: false, error }
   if (subject.defaultIntent !== 'implement') return { ok: false, error: PANEL_READONLY_UNAVAILABLE }
   const agent = resolvePolicyAgent(choice, snapshot)
   if (!agent) return { ok: false, error: '请选择有可用 Agent 队长的小队。' }
+  if (!current()) return { ok: false, error: '工单或工作区已变化，请重新打开。' }
   const slots = useLocalExecutionSlot.getState()
   const platform = useCollaborationPlatform.getState()
   const store = useTaskExecutions.getState()
@@ -639,6 +643,7 @@ export async function launchQuickPanel(
   if (!candidate) return { ok: false, code: 'REPO_REQUIRED', error: '请先选择工作目录。' }
   const inspected = await store.inspectRepo(candidate)
   if (!inspected.ok) return inspected
+  if (!current()) return { ok: false, error: '工单或工作区已变化，请重新打开。' }
   const repo = inspected.data
   const normalize = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '')
   if (normalize(repo.repoRoot) !== normalize(candidate)) {
@@ -648,6 +653,7 @@ export async function launchQuickPanel(
   if (branches.needsReview) return { ok: false, error: branches.blocker ?? '请核对 Jira 修复版本和目标分支。' }
   const catalog = await store.listEngines({ repoRoot: repo.repoRoot, instanceId: slot.runtimeId })
   if (!catalog.ok) return catalog
+  if (!current()) return { ok: false, error: '工单或工作区已变化，请重新打开。' }
   const picked = pickPreferredEngineAndModel(catalog.data, slot.runtimeId, slot, platform.runtimeLaunchConfigs)
   const engine = catalog.data.find(item => item.instanceId === slot.runtimeId)
   if (!engine) return { ok: false, error: '未找到原引擎实例，请重新选择。' }
@@ -664,6 +670,7 @@ export async function launchQuickPanel(
     latest.runtimeLaunchConfigs[slot.runtimeId] !== platform.runtimeLaunchConfigs[slot.runtimeId]) {
     return { ok: false, error: '工作区或 Agent 配置已变化，请重新确认。' }
   }
+  if (!current()) return { ok: false, error: '工单或 Agent 配置已变化，请重新打开。' }
   const result = await store.launch(request.data)
   if (result.ok) platform.rememberProjectRepo(projectRepoMemoryKey(subject), repo.repoRoot)
   return result

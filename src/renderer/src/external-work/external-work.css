@@ -2170,19 +2170,32 @@
   gap: var(--my-space-14);
 }
 
-.ew-workflow-line {
+.ew-rail-primary-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-6);
+}
+
+.ew-rail-linked-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex-wrap: wrap;
-  gap: var(--my-space-8);
-  padding: var(--my-space-8) var(--my-space-10);
-  border: 1px solid var(--my-border-subtle);
+  gap: var(--my-space-6);
+  min-width: 0;
+  height: var(--my-space-26);
+  padding-inline: var(--my-space-8);
+  border: 0;
   border-radius: var(--my-radius-base);
-  background: var(--my-bg-panel);
-  box-shadow: var(--my-shadow-raised-100);
+  background: transparent;
   color: var(--my-txt-secondary);
-  font-size: var(--my-text-xs);
+  font-size: var(--my-text-2xs);
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.ew-rail-linked-row:is(:hover, :focus-visible) {
+  background: var(--my-bg-panel-header);
+  color: var(--my-txt-primary);
 }
 
 .ew-rail-group:first-child {
@@ -2678,6 +2691,7 @@
   .ew-diff-file-head,
   .ew-commit-item,
   .ew-status-trigger,
+  .ew-rail-linked-row,
   .ew-rail-action,
   .ew-lightbox-nav,
   .ew-action-option {

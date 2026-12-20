@@ -204,12 +204,14 @@ function TaskLaunchModalBody({
   const [launching, setLaunching] = useState(false)
   const [errorText, setErrorText] = useState<string | null>(initialError ?? null)
   const autoPickedRef = useRef(false)
+  const autoSubmittedRef = useRef(false)
   const repoRequest = useRef(0)
   const noteInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
     if (!open) {
       autoPickedRef.current = false
+      autoSubmittedRef.current = false
       return
     }
     setChoiceKey(initialChoiceKey || defaultChoiceKey)
@@ -220,6 +222,7 @@ function TaskLaunchModalBody({
     setRuntimeModeOverride(null)
     setSkipInitialTurn(getPreferredSkipInitialTurn())
     setErrorText(initialError ?? null)
+    autoSubmittedRef.current = false
     setUserNote('')
     setDelegateToBot(false)
     setAdvancedOpen(false)
@@ -577,6 +580,7 @@ function TaskLaunchModalBody({
     const result = await launch(request.data)
     setLaunching(false)
     if (!result.ok) {
+      if (autoPickRepoOnMissing) autoSubmittedRef.current = false
       setErrorText(result.error)
       return
     }
@@ -598,6 +602,12 @@ function TaskLaunchModalBody({
     onSessionLaunched?.(result.data)
     onOpenSession?.(result.data)
   }
+
+  useEffect(() => {
+    if (!open || !autoPickRepoOnMissing || !repoInfo || pending || blocker || !selectedChoice || !selectedEngine || autoSubmittedRef.current) return
+    autoSubmittedRef.current = true
+    void handleSubmit()
+  }, [autoPickRepoOnMissing, blocker, open, pending, repoInfo, selectedChoice, selectedEngine])
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
@@ -641,9 +651,9 @@ function TaskLaunchModalBody({
           <span className="min-w-0 flex-1 truncate text-my-primary">{subject.taskTitle}</span>
         </div>
 
-        {/* 1. 执行者 */}
+        {/* 1. Agent */}
         <div className="te-popover-field">
-          <span className="te-field-label">执行者</span>
+          <span className="te-field-label">Agent</span>
           <Dropdown
             align="left"
             width={412}
@@ -668,7 +678,7 @@ function TaskLaunchModalBody({
                       ? selectedChoice.agent.name
                       : selectedChoice?.kind === 'crew'
                         ? selectedChoice.crew.name
-                        : '选择执行者'}
+                        : '选择 Agent'}
                   </span>
                 </span>
                 {selectedChoice && (
