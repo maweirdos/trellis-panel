@@ -31,10 +31,14 @@ export function useProductTask(client: ProductTaskApi, task: CruxTask, resourceR
   const [view, setView] = useState<ProductTaskView>()
   const [operation, setOperation] = useState<Operation>()
   const [stopping, setStopping] = useState(false)
-  const [loading, setLoading] = useState(true)
   const [readError, setReadError] = useState('')
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
+  const readVersion = useMemo(() => ({ query, state: context.state, updatedAt: task.updatedAt, resourceRefresh,
+    planningOwnerRevision, deliverySignal, refresh }),
+  [query, context.state, task.updatedAt, resourceRefresh, planningOwnerRevision, deliverySignal, refresh])
+  const [loadedVersion, setLoadedVersion] = useState<typeof readVersion>()
+  const loading = loadedVersion !== readVersion
   const observed = useRef<ProductTaskView>()
   const ticket = useRef(0)
   const flight = useRef<symbol>()
@@ -92,10 +96,9 @@ export function useProductTask(client: ProductTaskApi, task: CruxTask, resourceR
   }, [client, query, accept, owns])
   useEffect(() => {
     let active = true
-    setLoading(true)
-    void read().finally(() => { if (active && owns()) setLoading(false) })
+    void read().finally(() => { if (active && owns()) setLoadedVersion(readVersion) })
     return () => { active = false; ticket.current++ }
-  }, [read, owns, context.state, task.updatedAt, resourceRefresh, planningOwnerRevision, deliverySignal, refresh])
+  }, [read, owns, readVersion])
 
   const entryId = view?.entryId
   const poll = Boolean(entryId && !view?.readOnly && !view?.cleanupConfirmed &&

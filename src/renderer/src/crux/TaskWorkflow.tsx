@@ -119,13 +119,12 @@ interface TaskWorkflowProps {
   recommendation?: { agentId: string; resolved: boolean }
   onStart?(task: CruxTask): void
   onStartHandled?(): void
-  onStartSettled?(): void
   inputPreparation?: TaskInputPreparation
 }
 
 export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, workflowInputs, onOpenInputs, onOpenResources,
   onMaterialCommitted, collaborationDisabled, linkedJira, canAdoptInputs, startId, recommendation, onStart,
-  onStartHandled, onStartSettled, inputPreparation }: TaskWorkflowProps): JSX.Element {
+  onStartHandled, inputPreparation }: TaskWorkflowProps): JSX.Element {
   const { workspaceContext, busy, run, developmentRevision } = useCrux(useShallow((s) => ({ workspaceContext: s.workspaceContext, busy: s.busy, run: s.run, developmentRevision: s.developmentRevision })))
   const actor = actorId(snapshot)
   const [executionResultsRevision, setExecutionResultsRevision] = useState(0)
@@ -417,8 +416,9 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
     (!workflowInputs.adoption || workflowInputs.adoption.fence.taskUpdatedAt === task.updatedAt) &&
     workflowInputs.authorizationRevision === workspaceContext.authorizationRevision && workflowInputs.epoch === workspaceContext.epoch &&
     workflowInputs.instanceId === workspaceContext.instanceId && workflowInputs.projectId === workspaceContext.projectId
-  const autoStartDevelopment = managed && startId && readyInputs && inputPreparation === 'ready' && !disabled &&
-    task.workflow?.stage === 'developing' && canHandle && !usesCollaboration && primaryCandidate !== 'approve_plan' ? startId : undefined
+  const autoStartDevelopment = managed && startId && task.workflow?.stage === 'developing' && canHandle &&
+    !usesCollaboration && primaryCandidate !== 'approve_plan'
+    ? { id: startId, inputsReady: Boolean(readyInputs && inputPreparation === 'ready' && !disabled) } : undefined
   const agents = managed && intake ? availableExecutionTargets(snapshot, task.spaceId).agents : []
   const selectedAgent = task.executor ? agents.find(agent => task.executor?.kind === 'agent' && agent.id === task.executor.id)
     : agents.length === 1 ? agents[0] : agents.find(agent => recommendation?.resolved && agent.id === recommendation.agentId)
@@ -461,10 +461,13 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
     if (!startId || handledStart.current === startId || disabled || checkingInputs || !owns()) return
     if (!managed || needsInputs || !inputPreparation || usesCollaboration || primary === 'approve_plan') {
       onStartHandled?.()
-      onStartSettled?.()
       return
     }
-    if (!workflowInputs || !readyInputs || task.workflow?.stage === 'developing') return
+    if (task.workflow?.stage === 'developing') {
+      if (!autoStartDevelopment?.inputsReady) onStartHandled?.()
+      return
+    }
+    if (!workflowInputs || !readyInputs) return
     handledStart.current = startId
     onStartHandled?.()
     if (selfAssignment) {
@@ -480,7 +483,7 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
     planningOwnerRevision={planningOwnerRevision} openRequest={openDevelopment} onOpenInputs={onOpenInputs}
     onOpenAssignment={canHandle && actions.includes('reassign') ? () => void invoke('reassign') : undefined}
     onOpenResources={onOpenResources} onExecutionChanged={() => setExecutionResultsRevision(revision => revision + 1)}
-    autoStart={autoStartDevelopment} onAutoStartHandled={onStartHandled} onAutoStartSettled={onStartSettled} onEnter={enterPlanning} />
+    autoStart={autoStartDevelopment} onAutoStartHandled={onStartHandled} onEnter={enterPlanning} />
   const showReview = !documents || reviewState.state === 'ready' && Boolean(reviewState.document)
   const offerStart = managed && onStart && !documents?.inputsOpen && (canHandle || intake && canAct('arrange')) &&
     (inputPreparation === 'ready' && !workflowInputs?.current || readyInputs && Boolean(selfAssignment))

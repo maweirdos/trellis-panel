@@ -198,7 +198,6 @@ export interface TaskFocusTarget {
   tab?: 'activity' | 'workflow' | 'runs'
   issuePost?: Pick<CruxTask, 'title' | 'description'>
   takeStartIntent?: () => boolean
-  onStartSettled?(): void
   recommendation?: { agentId: string; resolved: boolean }
   commentId?: string
   focusComposer?: boolean
@@ -428,14 +427,28 @@ function TaskDetails({
   }
   useEffect(() => {
     if (!jiraHandoff || !focusTarget.takeStartIntent) return
-    if (focusTarget.takeStartIntent()) requestStart(task)
+    if (focusTarget.takeStartIntent() && !disabled && !startRequest) requestStart(task)
   }, [jiraHandoff, focusTarget?.takeStartIntent])
-  const startId = startRequest && jiraTask && !closed && !task.completedAt && context.state === 'connected' &&
-    startRequest.authorizationRevision === context.authorizationRevision && source.available &&
+  const currentStart = startRequest && jiraTask && !closed && !task.completedAt && context.state === 'connected' &&
+    startRequest.authorizationRevision === context.authorizationRevision && source.available && !space?.archived && sharedInputs &&
+    startRequest.task.id === task.id && startRequest.task.createdAt === task.createdAt && startRequest.task.spaceId === task.spaceId &&
+    startRequest.task.workflow?.handlerId === task.workflow?.handlerId &&
     startRequest.task.workflow?.stage === task.workflow?.stage && startRequest.task.assigneeGeneration === task.assigneeGeneration &&
-    startRequest.task.workflow?.history.at(-1)?.id === task.workflow?.history.at(-1)?.id &&
-    (startRequest.task.updatedAt === task.updatedAt || startRequest.task.updatedAt === workflowInputs?.current?.requirement?.sourceUpdatedAt)
+    startRequest.task.workflow?.history.at(-1)?.id === task.workflow?.history.at(-1)?.id
+  // Automatic adoption may update the task while the original click is waiting for its receipt.
+  const adoptedVersion = workflowInputs?.adoption?.fence.taskUpdatedAt === task.updatedAt &&
+    startRequest?.task.updatedAt === workflowInputs?.current?.requirement?.sourceUpdatedAt
+  const startId = currentStart && (startRequest.task.updatedAt === task.updatedAt || intake && adoptedVersion)
     ? startRequest.id : undefined
+  useEffect(() => {
+    if (!startRequest || startId) return
+    if (currentStart && intake && inputPreparation === 'loading') return
+    setStartRequest(undefined)
+  }, [startRequest, startId, currentStart, intake, inputPreparation])
+  const toggleResources = (open: boolean): void => {
+    if (open) setStartRequest(undefined)
+    setResourcesOpen(open)
+  }
   const focusWorkflow = (): void => {
     if (!source.owns()) return
     const target = workflowRef.current
@@ -682,12 +695,11 @@ function TaskDetails({
           recommendation={jiraHandoff ? focusTarget.recommendation : undefined}
           onStart={jiraTask ? requestStart : undefined}
           onStartHandled={() => setStartRequest(undefined)}
-          onStartSettled={jiraHandoff ? focusTarget.onStartSettled : undefined}
           inputPreparation={sharedInputs ? inputPreparation : undefined}
           resourceRefresh={resourceRefresh}
           onOpenResources={() => {
             if (!source.owns()) return
-            setResourcesOpen(true)
+            toggleResources(true)
             requestAnimationFrame(() => resourcesToggle.current?.focus())
           }}
           workflowInputs={context.state === 'local' ? undefined : workflowInputs}
@@ -705,8 +717,8 @@ function TaskDetails({
               governance={governanceApi} revision={workflowInputs?.revision} />
           </DetailDisclosure>}
       </TaskDocumentScope.Provider>
-      {!intake && <DetailDisclosure title="代码资源与进度" open={resourcesOpen} onToggle={setResourcesOpen} buttonRef={resourcesToggle}>
-        <TaskCodeResources task={task} onSelected={() => setResourceRefresh((value) => value + 1)} />
+      {!intake && <DetailDisclosure title="代码资源与进度" open={resourcesOpen} onToggle={toggleResources} buttonRef={resourcesToggle}>
+        <TaskCodeResources task={task} onSelected={() => { setStartRequest(undefined); setResourceRefresh(value => value + 1) }} />
         <TaskProgressPanel snapshot={snapshot} task={task} />
       </DetailDisclosure>}
     </div>

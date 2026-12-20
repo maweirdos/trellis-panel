@@ -27,12 +27,11 @@ interface WorkflowProps {
   openDelivery: (actionId?: string, session?: TaskExecutionSession) => void
 }
 
-function TaskPanel({ task, origin, companion, detail, onClose, takeStartIntent, onStartSettled, recommendation }: {
+function TaskPanel({ task, origin, companion, detail, onClose, takeStartIntent, recommendation }: {
   detail: ExternalWorkItemDetail
   task: CruxTask
   origin: string
   takeStartIntent?: () => boolean
-  onStartSettled?: () => void
   recommendation?: { agentId: string; resolved: boolean }
   companion: CompanionHostBridge
   onClose: () => void
@@ -50,7 +49,7 @@ function TaskPanel({ task, origin, companion, detail, onClose, takeStartIntent, 
     return <div className="p-4"><Button size="sm" onClick={() => useCrux.getState().openTask(task.id)}>切换到 {task.id}</Button></div>
   }
   return <LazyStage><EmbeddedTaskPost taskId={task.id} companion={companion} hideCloseButton onClose={onClose}
-    focusTarget={{ key: `${task.id}:${task.createdAt}`, tab: 'workflow', takeStartIntent, onStartSettled, recommendation,
+    focusTarget={{ key: `${task.id}:${task.createdAt}`, tab: 'workflow', takeStartIntent, recommendation,
       issuePost: { title: detail.item.title.trim(), description: detail.descriptionText?.trim() ?? '' } }} /></LazyStage>
 }
 
@@ -71,7 +70,6 @@ export function ExternalWorkflowAction({ detail, scope, task, companion, openDel
   const [chooseLocalSpace, setChooseLocalSpace] = useState(false)
   const [error, setError] = useState('')
   const locked = useRef(false)
-  const startIntent = useRef(false)
   const mounted = useRef(false)
   const canInteract = useInteractionGuard()
   const origin = snapshot ? taskSourceKey(snapshot, context) : ''
@@ -122,8 +120,6 @@ export function ExternalWorkflowAction({ detail, scope, task, companion, openDel
   function openTask(linked: CruxTask, startRequested = false): void {
     const { snapshot: current, workspaceContext } = useCrux.getState()
     if (!current || taskSourceKey(current, workspaceContext) !== origin) return
-    if (startRequested && startIntent.current) return
-    if (startRequested) startIntent.current = true
     const recommendation = agent && !linked.executor && linked.spaceId === spaceId
       ? { agentId: agent.id, resolved: true } : undefined
     // A retained artifact can remount its post. Only the original click authorizes a start.
@@ -140,8 +136,7 @@ export function ExternalWorkflowAction({ detail, scope, task, companion, openDel
       kind: 'custom', icon: 'doc', title: linked.executor?.name ?? agent?.name ?? linked.id, allowPairWithAgent: false,
       key: JSON.stringify(['jira-task', origin, linked.spaceId, linked.id, linked.createdAt]),
       render: ({ onClose }) => <TaskPanel task={linked} detail={detail} origin={origin} companion={{ ...companion, isSplit: true }}
-        takeStartIntent={startRequested ? takeStartIntent : undefined} onClose={onClose}
-        recommendation={recommendation} onStartSettled={() => { startIntent.current = false }} />
+        takeStartIntent={startRequested ? takeStartIntent : undefined} onClose={onClose} recommendation={recommendation} />
     })
   }
 

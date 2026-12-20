@@ -30,9 +30,8 @@ interface EntryProps {
   onOpenAssignment?(): void
   onOpenResources?(): void
   onExecutionChanged?(): void
-  autoStart?: string
+  autoStart?: { id: string; inputsReady: boolean }
   onAutoStartHandled?(): void
-  onAutoStartSettled?(): void
 }
 
 const corrections = {
@@ -41,8 +40,8 @@ const corrections = {
 }
 
 export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disabled, usesCollaboration, openRequest, resourceRefresh = 0,
-  planningOwnerRevision = 0, onOpenWorkflow, onOpenInputs, onOpenAssignment, onOpenResources, onExecutionChanged, autoStart, onAutoStartHandled,
-  onAutoStartSettled }: EntryProps): JSX.Element | null {
+  planningOwnerRevision = 0, onOpenWorkflow, onOpenInputs, onOpenAssignment, onOpenResources, onExecutionChanged, autoStart,
+  onAutoStartHandled }: EntryProps): JSX.Element | null {
   const context = useCrux(state => state.workspaceContext)
   const entry = useProductTask(client, task, resourceRefresh, planningOwnerRevision, onExecutionChanged)
   const { view, query, operation, stopping, loading, error, readError, act, canWrite } = entry
@@ -56,10 +55,6 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
   const [acknowledged, setAcknowledged] = useState<{ entryId: string; digest: string }>()
   const [correction, setCorrection] = useTaskDraftField(draft, `correction:${view?.entryId}`, '')
   const [correctionIntent, setCorrectionIntent] = useState<Parameters<ProductTaskApi['correct']>[0]>()
-  // One Jira click owns one automatic launch attempt. A retained task drawer can
-  // receive another start intent while the first prepare/start request is still
-  // settling. Keep that intent from becoming a second runtime request.
-  const automaticLaunch = useRef<{ requestId: string; taskVersion: string }>()
   const entryId = view?.entryId
   const collaboration = view?.collaboration || usesCollaboration && (!entryId || view?.successor)
   const prepare = Boolean(view?.owner === 'native' && !collaboration && (!entryId || view.successor) && !view.readOnly)
@@ -101,19 +96,9 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
       if (correction.trim() === correctionIntent.text) setCorrection('')
     }
   }, [view, correctionIntent, correction, setCorrection])
-  useEffect(() => {
-    if ((error || readError) && automaticLaunch.current) automaticLaunch.current = undefined
-  }, [error, readError])
-  useEffect(() => {
-    if (!automaticLaunch.current) return
-    const taskVersion = `${task.id}:${task.createdAt}:${task.updatedAt}`
-    if (automaticLaunch.current.taskVersion !== taskVersion) automaticLaunch.current = undefined
-  }, [task.id, task.createdAt, task.updatedAt])
 
   const launch = async (automatic: boolean): Promise<void> => {
     if (!view || !canLaunch) return
-    // A Jira start does not confirm a local draft or a file inherited from a previous turn.
-    if (automatic && (instruction.trim() || draft.snapshot()?.has('engine') || selected.outputs.some(item => item.source.kind === 'file'))) return
     const acknowledge = automatic ? undefined : draft.acknowledge(['instruction', 'paths', 'engine'])
     await act(prepare ? 'prepare' : 'start', async (accept, starting) => {
       let ready = view
@@ -146,23 +131,22 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
       return reply
     })
   }
-  const autoStarted = useRef<string>()
+  const handledStart = useRef<string>()
   useEffect(() => {
-    if (!autoStart || autoStarted.current === autoStart || loading || busy) return
-    if (automaticLaunch.current) {
-      if (automaticLaunch.current.requestId !== autoStart) onAutoStartHandled?.()
-      return
-    }
-    // Wait for the model catalog, but never launch on a later edit of a path or permission.
-    if (prepare && writable && !readError && !changed && !selected.issue && !target && !engine.issue &&
-      !view?.blockers.length && (engine.catalog.status !== 'ready' || engine.model)) return
-    if (!canLaunch || collaboration || view?.blockers.length) return
-    automaticLaunch.current = { requestId: autoStart, taskVersion: `${task.id}:${task.createdAt}:${task.updatedAt}` }
-    autoStarted.current = autoStart
+    if (!autoStart || handledStart.current === autoStart.id) return
+    // A refresh retains the old view for display only. A confirmed blocker consumes
+    // the click even if the independent task-input read is still in flight.
+    if (!busy && loading) return
+    const blocked = busy || readError || changed || collaboration || view?.blockers.length || selected.issue ||
+      instruction.trim() || draft.snapshot()?.has('engine') || selected.outputs.some(item => item.source.kind === 'file')
+    const resolvingModel = prepare && writable && !target && !engine.issue &&
+      (engine.catalog.status === 'idle' || engine.catalog.status === 'loading' || engine.model)
+    if (!blocked && (!autoStart.inputsReady || resolvingModel)) return
+    handledStart.current = autoStart.id
     onAutoStartHandled?.()
-    void launch(true).finally(() => onAutoStartSettled?.())
-  }, [autoStart, loading, busy, prepare, writable, readError, changed, selected.issue, target, engine.issue,
-    engine.catalog.status, engine.model, view, canLaunch, collaboration, onAutoStartHandled, task.id, task.createdAt, task.updatedAt])
+    if (!blocked && canLaunch) void launch(true)
+  }, [autoStart, loading, busy, prepare, writable, readError, changed, selected, target, engine.issue,
+    engine.catalog.status, engine.model, view, canLaunch, collaboration, instruction, draft, onAutoStartHandled])
   if (collaboration) return compact
     ? <Button size="sm" variant="soft" disabled={disabled} onClick={onOpenWorkflow}>查看协作分工</Button>
     : null
