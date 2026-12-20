@@ -7,7 +7,7 @@ import { CollaborationWorkbench, useWorkflowStartGuard, workflowStartIntent, typ
 import { createCollaborationPlan } from '@/model-collaboration/presets'
 import { useWorkbenchScope } from '@/model-collaboration/workbench-scope'
 import { projectChoices, projectRootKey } from '@/my/navigation'
-import { Button, DropdownItem, LabeledDisclosure, Modal, Tooltip } from '@/my/ui'
+import { Button, DropdownItem, LabeledDisclosure, Modal, ModalPresence, Tooltip } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
@@ -90,12 +90,12 @@ async function preparedRoot(team: CollaborationTeamRef, task: CruxTask): Promise
 
 function materialVersions(read: TaskInputRead): string[] {
   const bundle = read.current
-  if (!bundle) return read.legacySummary ? [`任务摘要 · ${read.legacySummary.title} · ${read.legacySummary.bodyDigest.slice(0, 10)}`] : []
+  if (!bundle) return read.legacySummary ? [`任务摘要 · ${read.legacySummary.title}`] : []
   const names = { prd: 'PRD', design: '设计', implement: '实施计划', 'delivery-note': '交付说明' }
   return [
     ...(bundle.template ? [`流程 · ${bundle.template.title} · v${bundle.template.number}`] : []),
-    ...bundle.documents.map(document => `${names[document.kind]} · ${document.title} · ${document.bodyDigest.slice(0, 10)}`),
-    ...bundle.rules.map(rule => `规则 · ${rule.title} · v${rule.number} · ${rule.bodyDigest.slice(0, 10)}`),
+    ...bundle.documents.map(document => `${names[document.kind]} · ${document.title}`),
+    ...bundle.rules.map(rule => `规则 · ${rule.title} · v${rule.number}`),
   ]
 }
 
@@ -323,7 +323,12 @@ export function useTaskCollaboration(task?: CruxTask, session?: TaskExecutionSes
     return startBlocked
   }
   const valid = Boolean(request && active && request.owner === owner && !blocked)
-  useEffect(() => { if (request && !valid) setRequest(undefined) }, [request, valid])
+  useEffect(() => {
+    if (request && !valid) {
+      request.startIntent?.consume()
+      setRequest(undefined)
+    }
+  }, [request, valid])
   const open = (purpose: Purpose, selected?: TaskExecutionMessage, digest?: string): void => {
     if (!visible || !current() || request || disabled || reason(purpose)) return
     if (!selected && (purpose === 'implement' || purpose === 'review' && session?.intent === 'plan')) return
@@ -348,10 +353,13 @@ export function useTaskCollaboration(task?: CruxTask, session?: TaskExecutionSes
     </Button>
     return problem ? <Tooltip label={problem}><span className="inline-flex">{control}</span></Tooltip> : control
   }
-  const dialog = valid && request && task && snapshot
-    ? <TaskCollaborationDialog task={task} context={context} snapshot={snapshot} request={request} onClose={() => setRequest(undefined)}
-      onSelectPlan={onSelectPlan} onOpenResources={onOpenResources} />
-    : null
+  const dialog = task && snapshot && !blocked && <ModalPresence key={owner} value={valid && request ? request : null}>
+    {activeRequest => <TaskCollaborationDialog task={task} context={context} snapshot={snapshot} request={activeRequest}
+      onClose={() => {
+        activeRequest.startIntent?.consume()
+        setRequest(undefined)
+      }} onSelectPlan={onSelectPlan} onOpenResources={onOpenResources} />}
+  </ModalPresence>
   return { visible, menuItems, button, dialog }
 }
 
@@ -381,7 +389,7 @@ export function TaskWorkflowCollaboration({ task, inputs, disabled, onSelectPlan
   const collaboration = useTaskCollaboration(task, undefined, disabled, onSelectPlan, onOpenResources)
   if (!collaboration.visible) return null
   const planning = task.workflow?.stage === 'planning'
-  const developing = task.workflow?.stage === 'developing' && task.workKind === 'code'
+  const developing = task.workflow?.stage === 'developing'
   const template = inputs?.current?.template
   const settings = template?.settings.kind === 'workflow-template' ? template.settings : undefined
   const policy = settings?.collaboration
@@ -389,30 +397,21 @@ export function TaskWorkflowCollaboration({ task, inputs, disabled, onSelectPlan
   const implementationOnly = policy && !policy.steps.some(step => step.kind === 'plan') &&
     policy.steps.some(step => step.kind === 'implement' || step.kind === 'check')
   const singleExecution = settings?.execution && !policy
-  const canStart = desktop && inputs !== null && (planning && !implementationOnly ||
-    task.workflow?.stage === 'developing' && !singleExecution)
-  const needsPlan = settings?.nodes.some(node =>
-    node.stage === 'planning' && node.outputs.includes('implement') || node.stage === 'developing' && node.inputs.includes('implement'))
-  if (!desktop && !template) return null
+  const canStart = desktop && inputs !== null && (planning && !implementationOnly || developing && !singleExecution)
+  const hasHistory = task.workflow?.history.some(event => event.toStage === 'developing' || event.action === 'begin_development')
+  if (!planning && (!desktop || !developing && !hasHistory)) return null
   const fixed = inputs?.current?.documents.find(document => document.kind === 'implement')
   const reviewOnly = developing && policy && !policy.steps.some(step => step.kind === 'implement')
   const heading = planning ? '协作规划' : reviewOnly ? '按流程检查' : developing ? '按批准方案协作开发' : '多模型协作'
   return <section className="min-w-0 space-y-2" aria-label="团队任务协作">
-    {template && <p className="my-item-title break-words">{template.title} · v{template.number}
-      {policy && (policy.mode === 'locked' ? ' · 锁定分工' : ' · 允许本次调整')}</p>}
-    {inputs?.current && <LabeledDisclosure label={`本轮依据 · 第 ${inputs.current.revision} 版`}>
+    {policy && template && <p className="my-item-title break-words">{template.title} · v{template.number}
+      {policy.mode === 'locked' ? ' · 锁定分工' : ' · 可调整'}</p>}
+    {inputs?.current && onOpenInputs && <LabeledDisclosure label={`本轮依据 · 第 ${inputs.current.revision} 版`}>
       <div className="my-item-description mt-1 space-y-1 break-words">
         {materialVersions(inputs).map((label, index) => <p key={index}>{label}</p>)}
-        <p className="break-all">输入修订 {inputs.revision} · {inputs.current.digest}</p>
       </div>
     </LabeledDisclosure>}
-    {inputs?.legacySummary && !inputs.current && <p className="my-item-description">沿用原任务摘要</p>}
-    {planning && <p className="my-item-description break-words">{fixed
-      ? `已采用《${fixed.title}》 · ${fixed.bodyDigest.slice(0, 10)}。确认技术方案后可进入开发。`
-      : needsPlan ? '请先提交实施计划评审，采用批准版本后确认技术方案。'
-        : '可直接填写并确认技术方案，也可以采用已批准的实施计划。'}</p>}
-    {reviewOnly ? <p className="my-item-description">当前流程只做检查。需要交付代码时，请选择包含编码实现岗位的流程。</p>
-      : developing && approvedPlan(task) && <p className="my-item-description break-words">开发前会核对当前批准的方案{fixed ? `与《${fixed.title}》 · ${fixed.bodyDigest.slice(0, 10)}` : ''}。</p>}
+    {planning && fixed && <p className="my-item-description break-words">已采用 · {fixed.title}</p>}
     <div className="flex flex-wrap items-center gap-2">
       {canStart && (policy && inputs?.current
         ? <>
@@ -423,7 +422,7 @@ export function TaskWorkflowCollaboration({ task, inputs, disabled, onSelectPlan
         : collaboration.button('configure', undefined, heading))}
       {desktop && planning && collaboration.button('select')}
       {planning && <Button size="sm" variant="outline" disabled={disabled} onClick={onOpenMaterial}>技术方案与评审</Button>}
-      {onOpenInputs && <Button size="sm" variant="outline" onClick={onOpenInputs}>选择流程与材料</Button>}
+      {onOpenInputs && (planning || developing) && <Button size="sm" variant="ghost" onClick={onOpenInputs}>本轮采用与规则</Button>}
       {desktop && collaboration.button('runs')}
     </div>
     {collaboration.dialog}
@@ -453,8 +452,8 @@ export function LocalSessionReview({ session, selected, disabled }: {
       <Button size="sm" variant="outline" disabled={disabled || session.intent === 'plan' && !selected} onClick={launch}>
         <Network size={13} />协作审查
       </Button>
-      {request && <CollaborationWorkbench open onClose={() => setRequest(undefined)} cwd={request.cwd} goal={request.goal}
-        initialPlan={createCollaborationPlan('compare')} />}
+      <ModalPresence value={request ?? null}>{active => <CollaborationWorkbench open onClose={() => setRequest(undefined)}
+        cwd={active.cwd} goal={active.goal} initialPlan={createCollaborationPlan('compare')} />}</ModalPresence>
     </>
   )
 }

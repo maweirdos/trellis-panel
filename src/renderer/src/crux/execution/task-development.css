@@ -4,6 +4,22 @@
   width: 100%;
 }
 
+.te-dev-tools--inline {
+  container: none;
+  width: auto;
+  display: inline-flex;
+  align-items: center;
+}
+
+.te-dev-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  flex-shrink: 0;
+  font-size: var(--my-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
 .te-dev-bar,
 .te-dev-checks,
 .te-dev-footer,

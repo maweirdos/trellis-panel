@@ -162,14 +162,14 @@ export function WorkspaceCompanionShell({
     }
   }, [])
 
-  const openTaskExecution = useCallback(
-    (options: { sessionId: string; taskId: string; title: string }): void => {
+  const openTaskExecution = useCallback<CompanionHostBridge['openTaskExecution']>(
+    (options): void => {
       const tabId = `execution:${options.sessionId}`
       setTabs((prev) => {
         if (prev.some((tab) => tab.id === tabId)) {
           return prev.map((tab) =>
             tab.id === tabId && tab.kind === 'execution'
-              ? { ...tab, title: options.title }
+              ? { ...tab, title: options.title, verificationRequest: options.showVerification ? (tab.verificationRequest ?? 0) + 1 : undefined }
               : tab,
           )
         }
@@ -181,6 +181,7 @@ export function WorkspaceCompanionShell({
             title: options.title,
             sessionId: options.sessionId,
             taskId: options.taskId,
+            verificationRequest: options.showVerification ? 1 : undefined,
           },
         ]
       })
@@ -613,6 +614,7 @@ export function WorkspaceCompanionShell({
                 <TaskExecutionStage
                   key={activeTab.sessionId}
                   sessionId={activeTab.sessionId}
+                  verificationRequest={activeTab.verificationRequest}
                   hideCloseButton
                   onClose={() => closeTab(activeTab.id)}
                   onOpenSession={(nextId) =>

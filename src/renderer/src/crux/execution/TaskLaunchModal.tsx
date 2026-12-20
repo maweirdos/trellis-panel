@@ -48,6 +48,7 @@ import {
   type TaskExecutionIntent,
   type TaskExecutionIsolation,
   type TaskExecutionRepoInspection,
+  type TaskExecutionRuntimeMode,
   type TaskExecutionSession,
   panelSelectionError,
   PANEL_READONLY_UNAVAILABLE,
@@ -59,13 +60,15 @@ import { TaskLaunchBranches } from './TaskLaunchBranches'
 import { planLaunchBranches, rememberBranches, type BranchDraft } from './launch-branches'
 import {
   INTENT_OPTIONS,
+  RUNTIME_MODE_OPTIONS,
   buildPanelLaunch,
   countActiveForChoice,
+  getPreferredSkipInitialTurn,
   listLaunchExecutors,
   localizeEffortLabel,
-  panelPermissionLabel,
   panelRuntimeMode,
   panelScopeError,
+  persistAgentRuntimeMode,
   pickPreferredEngineAndModel,
   resolveCandidateRepo,
   resolveInitialChoiceKey,
@@ -73,6 +76,7 @@ import {
   resolvePolicyAgent,
   resolvePresetReasoningEffort,
   resolveReasoningOptionForModel,
+  setPreferredSkipInitialTurn,
   type ExecutorChoice,
 } from './launch-helpers'
 import { useTaskExecutions } from './useTaskExecutions'
@@ -192,6 +196,8 @@ function TaskLaunchModalBody({
   const [selectedInstanceId, setSelectedInstanceId] = useState('')
   const [selectedModel, setSelectedModel] = useState('')
   const [selectedEffort, setSelectedEffort] = useState('')
+  const [runtimeModeOverride, setRuntimeModeOverride] = useState<TaskExecutionRuntimeMode | null>(null)
+  const [skipInitialTurn, setSkipInitialTurn] = useState<boolean>(() => getPreferredSkipInitialTurn())
   const [delegateToBot, setDelegateToBot] = useState(false)
   const [userNote, setUserNote] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(false)
@@ -211,6 +217,8 @@ function TaskLaunchModalBody({
     setSelectedInstanceId('')
     setSelectedModel('')
     setSelectedEffort('')
+    setRuntimeModeOverride(null)
+    setSkipInitialTurn(getPreferredSkipInitialTurn())
     setErrorText(initialError ?? null)
     setUserNote('')
     setDelegateToBot(false)
@@ -285,9 +293,14 @@ function TaskLaunchModalBody({
     void listEngines(catalogOwner).then(result => {
       if (cancelled) return
       if (result.ok) {
-        engineCatalogCache.set(key, result.data)
+        const target = catalogOwner.instanceId
+          ? result.data.find(item => item.instanceId === catalogOwner.instanceId)
+          : undefined
+        if (!target || !target.unavailableReason) engineCatalogCache.set(key, result.data)
+        else engineCatalogCache.delete(key)
         setCatalog({ owner: catalogOwner, engines: result.data })
       } else {
+        engineCatalogCache.delete(key)
         setCatalog({ owner: catalogOwner, engines: [], error: result.error })
       }
     })
@@ -511,9 +524,9 @@ function TaskLaunchModalBody({
       ? 'worktree'
       : 'direct'
 
-  const resolvedRuntimeMode = requestedId && requestedId === agentSlot?.runtimeId
-    ? panelRuntimeMode(policyAgent?.id, agentSlot)
-    : 'approval-required'
+  const presetRuntimeMode = panelRuntimeMode(policyAgent?.id, agentSlot)
+  const resolvedRuntimeMode: TaskExecutionRuntimeMode = runtimeModeOverride ?? presetRuntimeMode
+  const runtimeModeMatchesPreset = resolvedRuntimeMode === presetRuntimeMode
   const activeEffortOption = reasoningOption && effort ? [{ id: reasoningOption.id, value: effort }] : undefined
   const pending = repoLoading || enginesLoading
   const blocker = ((): string | undefined => {
@@ -549,7 +562,8 @@ function TaskLaunchModalBody({
     if (!open || launching || pending || blocker || !selectedChoice || !repoInfo || !selectedEngine) return
     const request = buildPanelLaunch({
       subject, snapshot: resolvedSnapshot, choice: selectedChoice, repo: repoInfo, engine: selectedEngine,
-      model, modelOptions: activeEffortOption, runtimeMode: resolvedRuntimeMode, maxConcurrency,
+      model, modelOptions: activeEffortOption, runtimeMode: resolvedRuntimeMode,
+      skipInitialTurn, maxConcurrency,
       intent, isolation: effectiveIsolation, branches: plan, userNote,
       ...(delegateToBot ? { delegatedByBot: { botId: 'cruxbot', botName: 'CruxBot' } } : {}),
     })
@@ -600,7 +614,7 @@ function TaskLaunchModalBody({
       : '直接修改原目录'
   const advancedSummary = [
     isolationSummary,
-    !isReadonlyIntent && panelPermissionLabel(resolvedRuntimeMode),
+    skipInitialTurn ? '仅准备工作区' : null,
     delegateToBot ? 'CruxBot 关注' : null,
     trimmedCountNote(userNote, subject.pinnedMaterials.length),
   ].filter(Boolean).join(' · ')
@@ -684,6 +698,7 @@ function TaskLaunchModalBody({
                           setSelectedInstanceId('')
                           setSelectedModel('')
                           setSelectedEffort('')
+                          setRuntimeModeOverride(null)
                           setChoiceKey(`agent:${agent.id}`)
                           closeMenu()
                         }}
@@ -707,6 +722,7 @@ function TaskLaunchModalBody({
                           setSelectedInstanceId('')
                           setSelectedModel('')
                           setSelectedEffort('')
+                          setRuntimeModeOverride(null)
                           setChoiceKey(`agent:${agent.id}`)
                           closeMenu()
                         }}
@@ -730,6 +746,7 @@ function TaskLaunchModalBody({
                           setSelectedInstanceId('')
                           setSelectedModel('')
                           setSelectedEffort('')
+                          setRuntimeModeOverride(null)
                           setChoiceKey(`crew:${crew.id}`)
                           closeMenu()
                         }}
@@ -1006,7 +1023,50 @@ function TaskLaunchModalBody({
           ) : null}
         </div>
 
-        {/* 4. 执行模式（纯 3 选 1，去掉长说明） */}
+        {/* 4. 执行权限与执行模式 */}
+        {!isReadonlyIntent && (
+          <div className="te-popover-field">
+            <span className="te-field-label">
+              <span>执行权限</span>
+              {policyAgent && agentSlot && !runtimeModeMatchesPreset && (
+                <button
+                  type="button"
+                  className="te-inline-action"
+                  onClick={() => {
+                    const targetRuntimeKind =
+                      selectedEngine?.driverKind === 'claudeCode'
+                        ? 'claude-code'
+                        : selectedEngine?.driverKind === 'codex'
+                          ? 'codex'
+                          : agentSlot.runtimeKind
+                    persistAgentRuntimeMode(policyAgent.id, targetRuntimeKind, resolvedRuntimeMode)
+                    setRuntimeModeOverride(null)
+                  }}
+                >
+                  设为默认
+                </button>
+              )}
+            </span>
+            <Segmented value={resolvedRuntimeMode} size="sm" ariaLabel="执行权限" className="w-full">
+              {RUNTIME_MODE_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  title={option.title}
+                  className="my-segment my-segment-label flex-1"
+                  aria-pressed={resolvedRuntimeMode === option.value}
+                  onClick={() => {
+                    setRuntimeModeOverride(option.value)
+                    setErrorText(null)
+                  }}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </Segmented>
+          </div>
+        )}
+
         <div className="te-popover-field">
           <span className="te-field-label">执行模式</span>
           <Segmented value={intent} size="sm" ariaLabel="执行模式" className="w-full">
@@ -1058,16 +1118,29 @@ function TaskLaunchModalBody({
           <DisclosureGrid open={advancedOpen}>
             <div className="te-modal-advanced-panel">
               {!isReadonlyIntent && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-my-xs text-my-secondary">使用独立工作树</span>
-                  <Switch
-                    checked={useWorktree}
-                    label="使用独立工作树"
-                    onChange={value => { setUseWorktree(value); updateBranches({
-                      versionId: branchDraft.versionId, additionalFixTargets: branchDraft.additionalFixTargets,
-                    }) }}
-                  />
-                </div>
+                <>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-my-xs text-my-secondary">使用独立工作树</span>
+                    <Switch
+                      checked={useWorktree}
+                      label="使用独立工作树"
+                      onChange={value => { setUseWorktree(value); updateBranches({
+                        versionId: branchDraft.versionId, additionalFixTargets: branchDraft.additionalFixTargets,
+                      }) }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-my-xs text-my-secondary">仅准备工作区（先不自动发送）</span>
+                    <Switch
+                      checked={skipInitialTurn}
+                      label="仅准备工作区（先不自动发送）"
+                      onChange={(value) => {
+                        setSkipInitialTurn(value)
+                        setPreferredSkipInitialTurn(value)
+                      }}
+                    />
+                  </div>
+                </>
               )}
 
               {repoInfo && policyAgent && (!boundRepoPath || repoManuallyPicked) && (
@@ -1138,7 +1211,9 @@ function TaskLaunchModalBody({
               : plan?.sync ? '同步并开始'
               : activeCount >= maxConcurrency
                 ? '加入排队'
-                : '本地开始'}
+                : skipInitialTurn
+                  ? '准备工作区'
+                  : '本地开始'}
           </Button>
         </div>
       </footer>

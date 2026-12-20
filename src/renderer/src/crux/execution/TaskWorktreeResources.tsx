@@ -1,5 +1,5 @@
 import { Check, ChevronRight, CircleAlert, HardDrive, RefreshCw, ShieldCheck } from 'lucide-react'
-import { useRef, useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import { Select } from '@/components/Select'
 import { useCrux } from '@/crux/store'
 import { Button, DisclosureGrid, Modal, Switch, Tooltip } from '@/my/ui'
@@ -15,21 +15,35 @@ function diskSize(bytes: number | undefined): string {
   return `${(bytes / 1024 ** unit).toFixed(1)} ${['B', 'KB', 'MB', 'GB'][unit]}`
 }
 
-export function TaskWorktreeResources({ session, compact = false }: {
+export function TaskWorktreeResources({
+  session,
+  compact = false,
+  open: controlledOpen,
+  onOpenChange,
+  hideTrigger = false,
+}: {
   session: TaskExecutionSession
   compact?: boolean
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  hideTrigger?: boolean
 }): JSX.Element | null {
-  const [open, setOpen] = useState(false)
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const open = controlledOpen ?? uncontrolledOpen
+  const setOpen = (next: boolean): void => {
+    if (controlledOpen === undefined) setUncontrolledOpen(next)
+    onOpenChange?.(next)
+  }
   const [settings, setSettings] = useState(false)
   const [view, setView] = useState<WorktreeResourceView>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const request = useRef(0)
+  const openedSession = useRef<string | null>(null)
   const client = taskExecutionApi()
-  if (!client?.worktreeResources || session.workspace.isolation !== 'worktree' ||
-    (!session.workspace.worktreePath && !session.worktreeReclamation)) return null
   const sessionId = session.id
   const refresh = async (input: WorktreeResourceRequest = { action: 'inspect', sessionId }): Promise<void> => {
+    if (!client?.worktreeResources) return
     const attempt = ++request.current
     setBusy(true)
     setError('')
@@ -47,22 +61,33 @@ export function TaskWorktreeResources({ session, compact = false }: {
       if (attempt === request.current) setBusy(false)
     }
   }
+  useEffect(() => {
+    if (!open) {
+      openedSession.current = null
+      return
+    }
+    if (openedSession.current !== sessionId) {
+      openedSession.current = sessionId
+      setSettings(false)
+      setView(undefined)
+      void refresh()
+    }
+  }, [open, sessionId])
+  if (!client?.worktreeResources || session.workspace.isolation !== 'worktree' ||
+    (!session.workspace.worktreePath && !session.worktreeReclamation)) return null
   const show = (): void => {
     setOpen(true)
-    setSettings(false)
-    setView(undefined)
-    void refresh()
   }
   const blocked = !view || view.problem || view.members.some(item => item.problem || item.users.length)
   const total = view?.members.every(item => item.bytes !== undefined)
     ? view.members.reduce((sum, item) => sum + (item.bytes ?? 0), 0) : undefined
   const reclaimed = view?.state === 'reclaimed'
   return <>
-    {compact ? <Tooltip label="管理工作树">
+    {!hideTrigger && (compact ? <Tooltip label="管理工作树">
       <button type="button" className="collab-history-icon-btn" onClick={show} aria-label="管理工作树">
         {session.worktreeProtected ? <ShieldCheck size={13} /> : <HardDrive size={13} />}
       </button>
-    </Tooltip> : <Button size="sm" variant="ghost" onClick={show}><HardDrive size={14} />管理工作树</Button>}
+    </Tooltip> : <Button size="sm" variant="ghost" onClick={show}><HardDrive size={14} />管理工作树</Button>)}
     <Modal open={open} onClose={() => { if (!busy) setOpen(false) }} width={480} ariaLabel="管理工作树">
       <div className="flex max-h-[80vh] min-w-0 flex-col gap-3.5 p-6" aria-busy={busy}>
         <div className="flex min-w-0 items-center gap-2">

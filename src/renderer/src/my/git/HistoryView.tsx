@@ -948,7 +948,7 @@ export function HistoryView({
           </div>
         )}
 
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        <div className="ml-auto flex min-w-0 shrink items-center gap-1.5">
           {history && !modalShowingDetail && (
             <div className="my-git-search-box" role="search">
               <Search size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />

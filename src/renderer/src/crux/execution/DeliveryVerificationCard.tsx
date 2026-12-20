@@ -35,6 +35,7 @@ export interface DeliveryVerificationCardProps {
   onRunChecks: (input: { sessionId: string; commands?: string[] }) => Promise<TaskExecutionResult<TaskExecutionSession>>
   onRevertTurn: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
   onSyncOutputs: (input: TaskExecutionSyncOutputsInput) => Promise<TaskExecutionResult<TaskExecutionSession>>
+  onContinueFix?: () => Promise<TaskExecutionResult<TaskExecutionSession>>
   onLaunchImplementFromPlan?: (selected: TaskExecutionMessage) => Promise<void>
   onOpenSession?: (sessionId: string) => void
 }
@@ -129,6 +130,7 @@ export function DeliveryVerificationCard({
   onRunChecks,
   onRevertTurn,
   onSyncOutputs,
+  onContinueFix,
   onLaunchImplementFromPlan,
   onOpenSession,
 }: DeliveryVerificationCardProps): JSX.Element | null {
@@ -148,6 +150,12 @@ export function DeliveryVerificationCard({
 
   const files = delivery?.files ?? []
   const checks = delivery?.checks ?? []
+  const latestVerification = session.verifications?.at(-1)
+  const verificationReturned = Boolean(
+    session.intent === 'implement'
+      && latestVerification?.result === 'failed'
+      && (!session.finishedAt || Date.parse(latestVerification.recordedAt) >= Date.parse(session.finishedAt)),
+  )
   const verifiedArtifacts = (delivery?.artifacts ?? []).filter((item) => item.verifiedExists)
   const reviewSessionId = delivery?.reviewSessionId
   const syncTargetLabel = session.externalRef?.displayKey ?? '任务'
@@ -214,6 +222,34 @@ export function DeliveryVerificationCard({
       </div>
     </div>
   )
+
+  const verificationEvidence = latestVerification && (
+    <div className="te-delivery-section" role="status">
+      <div className="te-section-head">
+        <span>人工验证</span>
+        <span className="te-tone-pill" data-tone={latestVerification.result === 'passed' ? 'success' : 'danger'}>
+          {latestVerification.result === 'passed' ? <Check size={11} aria-hidden="true" /> : <XCircle size={11} aria-hidden="true" />}
+          {latestVerification.result === 'passed' ? '通过' : '退回'}
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-my-xs text-my-secondary">
+        <span>{formatClockTime(latestVerification.recordedAt)}</span>
+        <span>{latestVerification.members.length} 个目录</span>
+        <span>{latestVerification.members.reduce((sum, member) => sum + member.services.length, 0)} 个服务</span>
+      </div>
+      {latestVerification.note.trim() && <p className="break-words text-my-xs text-my-primary">{latestVerification.note}</p>}
+      {verificationReturned && onContinueFix && (
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={busyAction !== null}
+          onClick={() => void runAction('fix', onContinueFix)}
+        >
+          {busyAction === 'fix' ? '正在继续修复…' : '继续修复'}
+        </Button>
+      )}
+    </div>
+  )
   const reviews = (
     <>
       {session.intent === 'implement' && session.externalRef && (
@@ -244,6 +280,32 @@ export function DeliveryVerificationCard({
     </>
   )
 
+  const canCheck = session.intent === 'implement' && !session.worktreeReclamation && session.workspace.isolation !== 'readonly'
+  const projectChecks = (canCheck || checks.length > 0) && (
+    <div className="te-delivery-section">
+      <div className="te-section-head">
+        <span>项目检查{checks.length > 0 ? ` · ${checks.length} 项` : ''}</span>
+        {canCheck && <Button
+          size="sm"
+          variant="soft"
+          disabled={busyAction !== null}
+          onClick={() => void runAction('checks', () => onRunChecks({ sessionId: session.id }))}
+        >
+          <Play size={12} aria-hidden="true" />
+          <span>{busyAction === 'checks' ? '检查运行中…' : '运行项目检查'}</span>
+        </Button>}
+      </div>
+
+      {checks.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          {checks.map((check, idx) => (
+            <CheckResultRow key={`${check.command}-${check.ranAt}-${idx}`} check={check} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+
   if (files.length === 0) {
     const headingText =
       session.status === 'failed'
@@ -254,7 +316,7 @@ export function DeliveryVerificationCard({
             ? '方案规划已完成'
             : session.intent === 'review'
               ? '独立审查已完成'
-              : '本轮已完成'
+              : '本轮结束'
 
     return (
       <section className="te-outcome-bar" aria-label="本轮结果">
@@ -268,14 +330,9 @@ export function DeliveryVerificationCard({
           </div>
         </div>
 
+        {projectChecks}
+        {verificationEvidence}
         {session.intent === 'implement' && changes}
-        {checks.length > 0 && (
-          <div className="flex flex-col gap-1.5">
-            {checks.map((check, idx) => (
-              <CheckResultRow key={`${check.command}-${check.ranAt}-${idx}`} check={check} />
-            ))}
-          </div>
-        )}
 
         {verifiedArtifacts.length > 0 && (
           <div className="te-delivery-section">
@@ -357,31 +414,9 @@ export function DeliveryVerificationCard({
       </div>
       {planPicker}
 
+      {projectChecks}
+      {verificationEvidence}
       {changes}
-
-      {/* 宿主环境自检 */}
-      <div className="te-delivery-section">
-        <div className="te-section-head">
-          <span>项目检查{checks.length > 0 ? ` · ${checks.length} 项` : ''}</span>
-          <Button
-            size="sm"
-            variant="soft"
-            disabled={busyAction !== null}
-            onClick={() => void runAction('checks', () => onRunChecks({ sessionId: session.id }))}
-          >
-            <Play size={12} aria-hidden="true" />
-            <span>{busyAction === 'checks' ? '检查运行中…' : '运行项目检查'}</span>
-          </Button>
-        </div>
-
-        {checks.length > 0 && (
-          <div className="flex flex-col gap-1.5">
-            {checks.map((check, idx) => (
-              <CheckResultRow key={`${check.command}-${check.ranAt}-${idx}`} check={check} />
-            ))}
-          </div>
-        )}
-      </div>
 
       {/* 已核实产物（严格仅展示 verifiedExists === true） */}
       {verifiedArtifacts.length > 0 && (

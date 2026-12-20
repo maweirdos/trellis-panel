@@ -36,6 +36,20 @@ export function CommitHistoryModal({
   onClose
 }: CommitHistoryModalProps): JSX.Element {
   const [selectedOverride, setSelectedOverride] = useState<string | null>(null)
+  const [prevOpen, setPrevOpen] = useState(false)
+  const [openVersion, setOpenVersion] = useState(0)
+  const [lockedInitialTab, setLockedInitialTab] = useState<GitWorkbenchTab>(initialTab)
+
+  // 仅在弹窗从关闭变为打开的瞬间锁定 initialTab；
+  // 打开期间后台 diff 数量变化不得触发 GitWorkbench 卸载重挂或自动跳转视图。
+  if (open !== prevOpen) {
+    setPrevOpen(open)
+    if (open) {
+      setLockedInitialTab(initialTab)
+      setOpenVersion((value) => value + 1)
+    }
+  }
+
   const effectiveRoot = selectedOverride ?? root
 
   return (
@@ -53,11 +67,11 @@ export function CommitHistoryModal({
         <div className="my-git-history-modal-shell">
           <Suspense fallback={<div role="status" className="my-item-description">正在加载 Git 工作区…</div>}>
             <GitWorkbench
-              key={`${effectiveRoot ?? 'empty'}:${initialTab}`}
+              key={`${effectiveRoot ?? 'empty'}:${openVersion}`}
               root={effectiveRoot}
               mode="modal"
               frameless
-              initialTab={initialTab}
+              initialTab={lockedInitialTab}
               repoChoices={repoChoices}
               pickingRepo={pickingRepo}
               pickError={pickError}

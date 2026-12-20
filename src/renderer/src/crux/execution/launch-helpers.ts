@@ -52,6 +52,36 @@ export const INTENT_OPTIONS: ReadonlyArray<{
   },
 ]
 
+export const RUNTIME_MODE_OPTIONS: ReadonlyArray<{
+  readonly value: TaskExecutionRuntimeMode
+  readonly label: string
+  readonly title: string
+}> = [
+  { value: 'approval-required', label: '审批执行', title: '修改文件与执行命令前先确认' },
+  { value: 'auto-accept-edits', label: '自动修改', title: '自动修改文件，执行命令仍需确认' },
+  { value: 'full-access', label: '完全访问', title: '跳过确认直接执行，仅限可信目录' },
+]
+
+const SKIP_INITIAL_TURN_STORAGE_KEY = 'crux.task-launch.skip-initial-turn.v1'
+
+export function getPreferredSkipInitialTurn(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(SKIP_INITIAL_TURN_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function setPreferredSkipInitialTurn(skip: boolean): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(SKIP_INITIAL_TURN_STORAGE_KEY, skip ? '1' : '0')
+    }
+  } catch {
+    // 忽略本地存储不可用场景
+  }
+}
+
 export function compactBasename(pathStr: string): string {
   const cleaned = pathStr.trim().replace(/[\\/]+$/, '')
   return cleaned.split(/[\\/]/).filter(Boolean).at(-1) ?? cleaned
@@ -278,6 +308,7 @@ export function matchesPanelTask(
   if (session.workspaceKey !== subject.workspaceKey || session.spaceId !== subject.spaceId) return false
   if (isExternalPanelTask(subject)) return isExternalPanelTask(session) &&
     session.externalRef?.connectionId === subject.externalRef?.connectionId &&
+    session.externalRef?.connectionRevision === subject.externalRef?.connectionRevision &&
     (!session.externalRef?.projectId || !subject.externalRef?.projectId ||
       session.externalRef.projectId === subject.externalRef.projectId) &&
     sameTaskExternalRef(session.externalRef, subject.externalRef)
@@ -370,11 +401,35 @@ export function panelScopeError(subject: TaskLaunchSubject): string | undefined 
 
 export function panelRuntimeMode(agentId: string | undefined, slot: LocalExecutionSlot | undefined): TaskExecutionRuntimeMode {
   if (!agentId || !slot) return 'approval-required'
-  const meta = useCollaborationPlatform.getState().agentMeta[agentId]
-  if (meta?.approvalMode === 'ask' || slot.approvalPolicy === 'on-request') return 'approval-required'
+  // 必须通过 getAgentMeta 读取带默认值的完整配置（默认 approvalMode='auto'），避免未手动打开过设置页的 Agent 被误判为审批执行
+  const meta = useCollaborationPlatform.getState().getAgentMeta(agentId)
+  if (meta.approvalMode === 'ask' || slot.approvalPolicy === 'on-request') return 'approval-required'
   if (slot.approvalPolicy === 'unless-trusted' || slot.approvalPolicy === 'auto-edit') return 'auto-accept-edits'
   return slot.approvalPolicy === 'never' || slot.approvalPolicy === 'bypass' ||
-    (slot.approvalPolicy === 'follow-runtime' && meta?.approvalMode === 'auto') ? 'full-access' : 'approval-required'
+    (slot.approvalPolicy === 'follow-runtime' && meta.approvalMode === 'auto') ? 'full-access' : 'approval-required'
+}
+
+export function persistAgentRuntimeMode(
+  agentId: string,
+  runtimeKind: LocalExecutionSlot['runtimeKind'],
+  mode: TaskExecutionRuntimeMode,
+): void {
+  const { updateAgentMeta } = useCollaborationPlatform.getState()
+  const { setAgentOverride } = useLocalExecutionSlot.getState()
+  if (mode === 'approval-required') {
+    updateAgentMeta(agentId, { approvalMode: 'ask' })
+    setAgentOverride(agentId, { approvalPolicy: 'on-request' })
+    return
+  }
+  if (mode === 'auto-accept-edits' || mode === 'auto') {
+    updateAgentMeta(agentId, { approvalMode: 'auto' })
+    setAgentOverride(agentId, {
+      approvalPolicy: runtimeKind === 'claude-code' ? 'auto-edit' : 'unless-trusted',
+    })
+    return
+  }
+  updateAgentMeta(agentId, { approvalMode: 'auto' })
+  setAgentOverride(agentId, { approvalPolicy: 'follow-runtime' })
 }
 
 type PanelLaunchInput = {
@@ -388,6 +443,7 @@ type PanelLaunchInput = {
   intent: TaskExecutionIntent
   isolation: TaskExecutionIsolation
   runtimeMode: TaskExecutionRuntimeMode
+  skipInitialTurn?: boolean
   baseBranch?: string
   branches?: BranchPlan
   maxConcurrency?: number
@@ -421,7 +477,9 @@ export function buildPanelLaunch(input: PanelLaunchInput): TaskExecutionResult<T
     pinnedMaterials: subject.pinnedMaterials, externalRef: branches.externalRef, members: branches.members,
     ...executor, intent, isolation, repoRoot: repo.repoRoot, repoIdentity: repo.repoIdentity, baseBranch,
     instanceId: engine.instanceId, driverKind: engine.driverKind, configurationKey: engine.configurationKey,
-    model, modelOptions, runtimeMode: input.runtimeMode, maxConcurrency: input.maxConcurrency,
+    model, modelOptions, runtimeMode: input.runtimeMode,
+    ...(input.skipInitialTurn ? { skipInitialTurn: true } : {}),
+    maxConcurrency: input.maxConcurrency,
     userNote: input.userNote?.trim() || undefined, delegatedByBot: input.delegatedByBot,
   } }
 }
@@ -477,7 +535,8 @@ export async function launchQuickPanel(
   if (!engine) return { ok: false, error: '未找到原引擎实例，请重新选择。' }
   const request = buildPanelLaunch({
     subject, snapshot, choice, repo, engine, model: picked.model, modelOptions: picked.modelOptions,
-    intent: subject.defaultIntent, isolation, runtimeMode, maxConcurrency: meta.concurrency, branches,
+    intent: subject.defaultIntent, isolation, runtimeMode, skipInitialTurn: getPreferredSkipInitialTurn(),
+    maxConcurrency: meta.concurrency, branches,
   })
   if (!request.ok) return request
   const latest = useCollaborationPlatform.getState()

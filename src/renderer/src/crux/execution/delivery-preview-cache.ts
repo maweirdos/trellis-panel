@@ -48,7 +48,7 @@ export function deliverySessionSignature(session: TaskExecutionSession): string 
     session.delivery?.adoptedAt ?? null,
     session.turnDelivery?.commandId ?? null,
     session.codeDelivery?.records.length ?? 0,
-    session.adoptionRecords?.length ?? 0,
+    session.adoptionRecords?.map(record => `${record.key}:${record.state}:${record.afterTree}`).join(',') ?? '',
   ])
 }
 

@@ -2,7 +2,7 @@ import './task-execution.css'
 import './task-development.css'
 import './TaskCodeDelivery.css'
 import {
-  ArrowRight, Check, CircleAlert, CircleCheck, ClipboardCheck, Cloud, ExternalLink, FolderGit2,
+  ArrowRight, Check, CircleAlert, CircleCheck, ClipboardCheck, Cloud, ExternalLink, FileDiff, FolderGit2,
   GitCommitHorizontal, GitFork, GitMerge, Link2, Loader2, Play, RefreshCw, Upload, X,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
@@ -11,6 +11,7 @@ import { TaskMemberApplications } from '@/applications/TaskMemberApplications'
 import { Select } from '@/components/Select'
 import { Button, Checkbox, DisclosureGrid, LazyStage, Modal, Segmented, SummaryDisclosure } from '@/my/ui'
 import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
+import type { TaskAdoptionMember, TaskAdoptionPreview } from '@shared/task-adoption'
 import type {
   CodeDeliveryAction, CodeDeliveryChoice, CodeDeliveryMember, CodeDeliveryPreview, CodeDeliveryRequest,
 } from '@shared/task-code-delivery'
@@ -58,6 +59,84 @@ const unavailable = '请重启 Crux 桌面端后重新核对。'
 type Verification = NonNullable<CodeDeliveryRequest['verification']>
 type Extra = Pick<CodeDeliveryRequest, 'message' | 'reviewUrl' | 'verification'>
 type Drafts = Partial<Record<'commit' | 'integrate' | 'review', string>>
+type BatchableAction = 'commit' | 'integrate' | 'push' | 'sync'
+type BatchDrafts = Partial<Record<'commit' | 'integrate', string>>
+
+interface BatchProgress {
+  readonly current: number
+  readonly total: number
+  readonly repoName: string
+}
+
+const BATCH_ACTION_PRIORITY: readonly BatchableAction[] = ['commit', 'integrate', 'push', 'sync']
+
+function isAdoptionSelectable(adoptMember?: TaskAdoptionMember): boolean {
+  return Boolean(
+    adoptMember
+    && !adoptMember.applied
+    && !adoptMember.problem
+    && adoptMember.target
+    && adoptMember.branch === adoptMember.target
+    && adoptMember.files.length > 0,
+  )
+}
+
+function batchActionForMember(item: CodeDeliveryMember): BatchableAction | null {
+  if (
+    item.problem
+    || item.needsSource
+    || item.actions.includes('reconcile')
+    || item.actions.includes('prepare')
+    || item.actions.includes('verify')
+  ) {
+    return null
+  }
+  if (item.actions.includes('commit') && item.selectedPaths.length > 0) return 'commit'
+  if (item.actions.includes('integrate') && item.integration !== 'pick') return 'integrate'
+  if (item.actions.includes('push')) return 'push'
+  if (item.actions.includes('sync')) return 'sync'
+  return null
+}
+
+function hasIndividualAction(item: CodeDeliveryMember): boolean {
+  if (
+    item.problem
+    || item.needsSource
+    || item.verified
+    || item.actions.includes('reconcile')
+    || item.actions.includes('prepare')
+    || item.actions.includes('verify')
+    || item.actions.includes('review')
+  ) {
+    return true
+  }
+  if (item.actions.includes('integrate') && item.integration === 'pick') return true
+  if (item.choice.mode === 'review' && (item.reviewUrl || item.reviewPage)) return true
+  return false
+}
+
+function batchActionVerb(
+  action: BatchableAction,
+  targets: readonly CodeDeliveryMember[],
+  mode: DeliveryTabMode,
+): string {
+  if (action === 'commit') return '提交'
+  if (action === 'integrate') {
+    return targets.length > 0 && targets.every(item => item.integration === 'update') ? '更新' : '合入'
+  }
+  if (action === 'push') return mode === 'review' ? '推送源分支' : '推送'
+  return '同步远端'
+}
+
+function batchActionHoverPhase(
+  action: BatchableAction,
+  mode: CodeDeliveryChoice['mode'],
+): GitDeliveryGraphPhase | null {
+  if (action === 'push') return mode === 'review' ? 'hover-pr' : 'hover-push'
+  if (action === 'integrate') return mode === 'direct' ? 'hover-push' : 'hover-commit-local'
+  if (action === 'commit') return mode === 'review' ? 'hover-pr' : mode === 'direct' ? 'hover-push' : 'hover-commit-local'
+  return null
+}
 
 function draftKey(member: CodeDeliveryMember): string {
   return JSON.stringify([member.key, member.target, member.location, member.integrationCopy?.id])
@@ -105,8 +184,9 @@ function resolveGraphPhase(params: {
   readonly adopting: boolean
   readonly adoptedInLocal: boolean
   readonly adoptMismatch: boolean
+  readonly adoptProblem?: string
 }): GitDeliveryGraphPhase {
-  const { session, member, activeTab, hoverPhase, pending, adopting, adoptedInLocal, adoptMismatch } = params
+  const { session, member, activeTab, hoverPhase, pending, adopting, adoptedInLocal, adoptMismatch, adoptProblem } = params
   const worktree = session.workspace.isolation === 'worktree'
   if (adopting) return 'running-local'
   if (pending === 'commit') {
@@ -116,7 +196,7 @@ function resolveGraphPhase(params: {
   if (pending === 'push') return member.choice.mode === 'review' ? 'running-pr' : 'running-push'
   if (hoverPhase) return hoverPhase
   if (activeTab === 'adopt') {
-    if (adoptMismatch) return 'conflict'
+    if (adoptMismatch || adoptProblem) return 'conflict'
     if (adoptedInLocal) return 'in-local'
     return 'hover-local'
   }
@@ -132,6 +212,8 @@ function DeliveryRoute({
   session,
   member,
   isAdoptTab,
+  adoptProblem,
+  adoptFileCount,
   disabled,
   graphPhase,
   loopPreview,
@@ -141,6 +223,8 @@ function DeliveryRoute({
   session: TaskExecutionSession
   member: CodeDeliveryMember
   isAdoptTab: boolean
+  adoptProblem?: string
+  adoptFileCount?: number
   disabled: boolean
   graphPhase: GitDeliveryGraphPhase
   loopPreview: boolean
@@ -154,11 +238,14 @@ function DeliveryRoute({
   const worktree = session.workspace.isolation === 'worktree'
   const local = choice.mode === 'local' || isAdoptTab
   const fileCount = isAdoptTab
-    ? (member.files.length || member.availablePaths.length)
+    ? (adoptFileCount ?? (member.files.length || member.availablePaths.length))
     : (member.selectedPaths.length || member.files.length)
   const sourceBranch = location === 'integration' ? integration?.branch : taskBranch
   const targetBranch = target || originalBranch || taskBranch
   const remoteName = choice.remote || remotes[0] || 'origin'
+  const activeWarning = isAdoptTab
+    ? adoptProblem
+    : (member.problem || (needsSource ? '两处都有修改，请选择代码来源。' : undefined))
 
   return <>
     <GitDeliveryGraph
@@ -170,12 +257,12 @@ function DeliveryRoute({
       fileCount={fileCount}
       phase={graphPhase}
       loopPreview={loopPreview}
-      statusText={member.problem ? '待核对' : undefined}
+      statusText={isAdoptTab ? (adoptProblem ? '待核对' : undefined) : (member.problem ? '待核对' : undefined)}
     />
 
     {(needsSource && !isAdoptTab || (!local && remotes.length > 1)) && (
       <div className="te-code-inline-controls">
-        {needsSource && worktree && !additional && (
+        {needsSource && !isAdoptTab && worktree && !additional && (
           <div className="min-w-0 flex-1">
             <Select<'task' | 'original' | ''>
               className="w-full"
@@ -250,9 +337,9 @@ function DeliveryRoute({
       </div>
     </SummaryDisclosure>}
 
-    {(needsSource || member.problem) && <div className="my-decision-enter flex items-start gap-1.5 break-all text-my-warning-text" role="status">
+    {activeWarning && <div className="my-decision-enter flex items-start gap-1.5 break-all text-my-warning-text" role="status">
       <CircleAlert size={14} className="shrink-0" />
-      <span>{member.problem || '两处都有修改，请选择代码来源。'}</span>
+      <span>{activeWarning}</span>
     </div>}
   </>
 }
@@ -416,6 +503,177 @@ function DeliveryActions({
   </div>
 }
 
+function BatchDeliveryActions({
+  action,
+  mode,
+  targets,
+  defaultMessage,
+  disabled,
+  pending,
+  progress,
+  drafts,
+  updateDraft,
+  executeBatch,
+  onHoverPhase,
+}: {
+  action: BatchableAction
+  mode: CodeDeliveryChoice['mode']
+  targets: readonly CodeDeliveryMember[]
+  defaultMessage: string
+  disabled: boolean
+  pending?: CodeDeliveryAction
+  progress: BatchProgress | null
+  drafts: BatchDrafts
+  updateDraft: (patch: BatchDrafts) => void
+  executeBatch: (action: BatchableAction, extra?: Pick<CodeDeliveryRequest, 'message'>) => void
+  onHoverPhase: (phase: GitDeliveryGraphPhase | null) => void
+}): JSX.Element {
+  const message = drafts.commit !== undefined ? drafts.commit : defaultMessage
+  const mergeMessage = drafts.integrate ?? ''
+  const verb = batchActionVerb(action, targets, mode)
+  const totalFiles = targets.reduce((sum, item) => sum + item.selectedPaths.length, 0)
+  const blocked = targets.length === 0 || (action === 'commit' && (!message.trim() || totalFiles === 0))
+  const hoverTarget = batchActionHoverPhase(action, mode)
+  const icon = action === 'commit'
+    ? <GitCommitHorizontal size={14} />
+    : action === 'integrate'
+      ? <GitMerge size={14} />
+      : action === 'push'
+        ? <Upload size={14} />
+        : <Cloud size={14} />
+  const extra = action === 'commit'
+    ? { message: message.trim() }
+    : action === 'integrate' && mergeMessage.trim()
+      ? { message: mergeMessage.trim() }
+      : undefined
+  const buttonLabel = targets.length > 0 ? `${verb} ${targets.length} 个仓库` : verb
+
+  return <div className="te-code-actions">
+    {action === 'commit' && (
+      <textarea
+        className="my-input my-scrollbar w-full resize-none"
+        aria-label="提交说明"
+        rows={2}
+        value={message}
+        disabled={!!pending}
+        maxLength={65536}
+        placeholder="提交说明"
+        onChange={event => updateDraft({ commit: event.target.value })}
+      />
+    )}
+    {action === 'integrate' && (
+      <input
+        className="my-input w-full"
+        aria-label="合并说明"
+        placeholder="合并说明（选填）"
+        value={mergeMessage}
+        maxLength={65536}
+        disabled={!!pending}
+        onChange={event => updateDraft({ integrate: event.target.value })}
+      />
+    )}
+    <div className="flex flex-wrap items-center justify-end gap-1.5">
+      <span className="mr-auto inline-flex min-w-0 items-center gap-1.5 tabular-nums" role="status">
+        {progress ? (
+          <span className="truncate">正在{verb} {progress.current}/{progress.total} · {progress.repoName}</span>
+        ) : targets.length === 0 ? (
+          <span className="text-my-tertiary">未选择仓库</span>
+        ) : action === 'commit' ? (
+          <span className="truncate">已选 {targets.length} 个仓库 · {totalFiles} 个文件</span>
+        ) : (
+          <span className="truncate">已选 {targets.length} 个仓库</span>
+        )}
+      </span>
+      <Button
+        size="sm"
+        variant="primary"
+        disabled={disabled || blocked}
+        aria-busy={pending === action}
+        onMouseEnter={() => onHoverPhase(hoverTarget)}
+        onFocus={() => onHoverPhase(hoverTarget)}
+        onMouseLeave={() => onHoverPhase(null)}
+        onBlur={() => onHoverPhase(null)}
+        onClick={() => executeBatch(action, extra)}
+      >
+        {pending === action ? <Loader2 size={14} className="motion-safe:animate-spin" /> : icon}
+        {buttonLabel}
+      </Button>
+    </div>
+  </div>
+}
+
+interface RepoRowMeta {
+  readonly lead: 'checkbox' | 'success' | 'warning' | 'idle'
+  readonly label: string
+  readonly tone: 'default' | 'success' | 'warning' | 'muted'
+  readonly fileCount: number
+}
+
+function resolveRepoRowMeta(params: {
+  readonly item: CodeDeliveryMember
+  readonly activeTab: DeliveryTabMode
+  readonly adoptMember?: TaskAdoptionMember
+  readonly adoptionLoading: boolean
+  readonly adoptedKeys: ReadonlySet<string>
+  readonly eligibleSet: ReadonlySet<string>
+}): RepoRowMeta {
+  const { item, activeTab, adoptMember, adoptionLoading, adoptedKeys, eligibleSet } = params
+  if (activeTab === 'adopt') {
+    const fileCount = adoptMember ? adoptMember.files.length : (item.files.length || item.availablePaths.length)
+    const adopted = Boolean(adoptMember?.applied || adoptedKeys.has(item.key) || (!adoptMember && item.location === 'original' && !item.needsSource))
+    const mismatch = Boolean(adoptMember
+      ? (adoptMember.branch && adoptMember.target && adoptMember.branch !== adoptMember.target)
+      : (item.originalBranch && item.target && item.originalBranch !== item.target))
+    if (adopted) return { lead: 'success', label: '已合回', tone: 'success', fileCount }
+    if (mismatch) return { lead: 'warning', label: '分支不符', tone: 'warning', fileCount }
+    if (adoptMember?.problem) return { lead: 'warning', label: '待核对', tone: 'warning', fileCount }
+    if (eligibleSet.has(item.key)) return { lead: 'checkbox', label: '待合回', tone: 'default', fileCount }
+    if (adoptionLoading && !adoptMember) return { lead: 'idle', label: '', tone: 'muted', fileCount }
+    return { lead: 'idle', label: fileCount > 0 ? '待核对' : '无改动', tone: fileCount > 0 ? 'warning' : 'muted', fileCount }
+  }
+
+  const fileCount = item.selectedPaths.length || item.files.length
+  if (item.problem || item.needsSource || item.actions.includes('reconcile')) {
+    return { lead: 'warning', label: item.needsSource ? '选来源' : '待核对', tone: 'warning', fileCount }
+  }
+  if (item.published && activeTab === item.choice.mode) {
+    return { lead: 'success', label: publicationLabel(item), tone: 'success', fileCount }
+  }
+  if (
+    activeTab === 'local'
+    && !item.actions.includes('commit')
+    && !item.actions.includes('integrate')
+    && (item.outgoing > 0 || item.records.some(rec => rec.action === 'commit' && rec.status === 'succeeded'))
+  ) {
+    return { lead: 'success', label: '已提交', tone: 'success', fileCount }
+  }
+  const ownBatch = batchActionForMember(item)
+  if (eligibleSet.has(item.key) && ownBatch) {
+    const label = ownBatch === 'commit'
+      ? '待提交'
+      : ownBatch === 'integrate'
+        ? (item.integration === 'merge' ? '待合入' : '待更新')
+        : ownBatch === 'push'
+          ? '可推送'
+          : '待同步'
+    return { lead: 'checkbox', label, tone: 'default', fileCount }
+  }
+  if (item.actions.includes('verify')) return { lead: 'warning', label: '待验证', tone: 'warning', fileCount }
+  if (item.actions.includes('prepare')) return { lead: 'idle', label: '需准备', tone: 'default', fileCount }
+  if (item.actions.includes('review')) return { lead: 'idle', label: '待登记', tone: 'default', fileCount }
+  if (ownBatch) {
+    const label = ownBatch === 'commit'
+      ? '待提交'
+      : ownBatch === 'integrate'
+        ? (item.integration === 'merge' ? '待合入' : '待更新')
+        : ownBatch === 'push'
+          ? '可推送'
+          : '待同步'
+    return { lead: 'idle', label, tone: 'default', fileCount }
+  }
+  return { lead: 'idle', label: '无改动', tone: 'muted', fileCount }
+}
+
 export function TaskCodeDeliveryDialog({
   session,
   open,
@@ -435,6 +693,8 @@ export function TaskCodeDeliveryDialog({
   const adoptChanges = useTaskExecutions(state => state.adoptChanges)
   const writing = useRef(false)
   const [drafts, setDrafts] = useState<Record<string, Drafts>>({})
+  const [batchDrafts, setBatchDrafts] = useState<BatchDrafts>({})
+  const [batchProgress, setBatchProgress] = useState<BatchProgress | null>(null)
   const primaryVersion = session.externalRef?.selectedFixVersionId
   const versions = [primaryVersion, ...session.externalRef?.additionalFixTargets?.map(target => target.versionId) ?? []]
     .filter((version): version is string => !!version)
@@ -443,19 +703,31 @@ export function TaskCodeDeliveryDialog({
   const byVersion = useRef(new Map<string, Record<string, CodeDeliveryChoice>>())
   const changedMember = useRef<string | undefined>(undefined)
   const skipInitialFetchRef = useRef(false)
+  const initializedScopeRef = useRef<string | null>(null)
   const [selected, setSelected] = useState<string>()
   const [selectedTab, setSelectedTab] = useState<DeliveryTabMode | null>(null)
   const [preview, setPreview] = useState<CodeDeliveryPreview>()
+  const [adoptionPreview, setAdoptionPreview] = useState<TaskAdoptionPreview>()
+  const [adoptionLoading, setAdoptionLoading] = useState(false)
+  const [adoptionError, setAdoptionError] = useState('')
   const [refresh, setRefresh] = useState(0)
   const [loading, setLoading] = useState(true)
   const [pending, setPending] = useState<CodeDeliveryAction>()
   const [adopting, setAdopting] = useState(false)
-  const [adoptedKey, setAdoptedKey] = useState<string | null>(null)
+  const [adoptedKeys, setAdoptedKeys] = useState<Set<string>>(() => new Set())
+  const [excludedKeys, setExcludedKeys] = useState<Set<string>>(() => new Set())
   const [hoverPhase, setHoverPhase] = useState<GitDeliveryGraphPhase | null>(null)
   const [error, setError] = useState('')
   const [feedback, setFeedback] = useState('')
+  const isWorktree = session.workspace.isolation === 'worktree'
   const members = preview?.members ?? []
+  const multiRepo = members.length > 1
   const member = members.find(item => item.key === selected) ?? members[0]
+  const adoptByKey = useMemo(
+    () => new Map((adoptionPreview?.members ?? []).map(item => [item.key, item])),
+    [adoptionPreview],
+  )
+  const focusedAdopt = member ? adoptByKey.get(member.key) : undefined
   const receipt = member?.published && member.target ? currentPush(session, member.key, member.target, versionId) : undefined
   const push = receipt?.mode === member?.choice.mode && receipt?.remote === member?.choice.remote ? receipt : undefined
   const platform = push && session.releaseHistory?.slice().reverse().find(record => record.pushId === push.id && record.source === 'gitlab')
@@ -486,21 +758,31 @@ export function TaskCodeDeliveryDialog({
 
   useLayoutEffect(() => {
     if (!open) {
+      initializedScopeRef.current = null
       skipInitialFetchRef.current = false
       changedMember.current = undefined
       byVersion.current.clear()
       setHoverPhase(null)
-      setAdoptedKey(null)
+      setAdoptedKeys(new Set())
+      setExcludedKeys(new Set())
+      setBatchProgress(null)
+      setAdoptionPreview(undefined)
+      setAdoptionError('')
       setSelectedTab(null)
       return
     }
     if (!active) return
+    const scopeKey = `${session.id}|${versionId ?? ''}|${initialRepoKey ?? ''}|${initialMode ?? ''}`
+    if (initializedScopeRef.current === scopeKey) return
+    initializedScopeRef.current = scopeKey
     const cachedHit = readCachedDeliveryPreview(session.id, versionId)
     const cached = cachedHit?.preview
     const needsCustomModeChoice = Boolean(initialRepoKey && initialMode && initialMode !== 'adopt')
     setPreview(cached)
     setFeedback('')
-    setAdoptedKey(null)
+    setAdoptedKeys(new Set())
+    setExcludedKeys(new Set())
+    setBatchProgress(null)
     setHoverPhase(null)
     setSelectedTab(initialMode ?? null)
     if (initialRepoKey) {
@@ -578,6 +860,29 @@ export function TaskCodeDeliveryDialog({
     return () => { current = false }
   }, [open, active, session.id, deliverySignature, refresh, pending, adopting, signal, versionId, initialRepoKey])
 
+  useEffect(() => {
+    if (!open || !active || !isWorktree || pending || adopting) return
+    const client = taskExecutionApi()
+    if (!client?.previewAdoption) return
+    let current = true
+    setAdoptionLoading(true)
+    setAdoptionError('')
+    void client.previewAdoption({ sessionId: session.id }).then(result => {
+      if (!current || signal?.aborted) return
+      if (!result.ok) {
+        setAdoptionPreview(undefined)
+        setAdoptionError(result.error)
+        return
+      }
+      setAdoptionPreview(result.data)
+    }).catch(() => {
+      if (current) setAdoptionError('无法核对原项目状态，请刷新重试。')
+    }).finally(() => {
+      if (current) setAdoptionLoading(false)
+    })
+    return () => { current = false }
+  }, [open, active, isWorktree, session.id, deliverySignature, refresh, pending, adopting, signal])
+
   const choose = useCallback((choice: CodeDeliveryChoice) => {
     if (!member || writing.current) return
     skipInitialFetchRef.current = false
@@ -593,6 +898,10 @@ export function TaskCodeDeliveryDialog({
   function updateDraft(draft: Drafts): void {
     const key = draftKey(member)
     setDrafts(previous => ({ ...previous, [key]: { ...previous[key], ...draft } }))
+  }
+
+  function updateBatchDraft(patch: BatchDrafts): void {
+    setBatchDrafts(previous => ({ ...previous, ...patch }))
   }
 
   async function execute(action: CodeDeliveryAction, extra?: Extra): Promise<void> {
@@ -621,55 +930,59 @@ export function TaskCodeDeliveryDialog({
     }
   }
 
-  async function adoptLocal(): Promise<void> {
-    if (!open || !canInteract() || writing.current || disabled || !member) return
+  async function executeBatch(action: BatchableAction, extra?: Pick<CodeDeliveryRequest, 'message'>): Promise<void> {
+    if (!open || !canInteract() || writing.current || disabled || !selectedBatchMembers.length) return
     const client = taskExecutionApi()
-    if (!client?.previewAdoption) {
+    if (!client?.executeCodeDelivery) {
       setFeedback(unavailable)
       return
     }
+    const targets = selectedBatchMembers
     writing.current = true
-    setAdopting(true)
+    setPending(action)
     setFeedback('')
     setHoverPhase(null)
+    let succeededCount = 0
     try {
-      const previewRes = await client.previewAdoption({ sessionId: session.id })
-      if (!canInteract() || signal?.aborted) return
-      if (!previewRes.ok) {
-        setFeedback(previewRes.error)
-        return
+      for (let i = 0; i < targets.length; i += 1) {
+        if (!canInteract() || signal?.aborted) return
+        const target = targets[i]
+        setBatchProgress({ current: i + 1, total: targets.length, repoName: target.name })
+        const result = await client.executeCodeDelivery({
+          sessionId: session.id,
+          key: target.key,
+          versionId,
+          revision: target.revision,
+          choice: target.choice,
+          action,
+          ...extra,
+        })
+        if (!canInteract() || signal?.aborted) return
+        if (!result?.ok) {
+          const prefix = succeededCount > 0 ? `已完成 ${succeededCount}/${targets.length} 个仓库；` : ''
+          setSelected(target.key)
+          setFeedback(`${prefix}仓库「${target.name}」${result?.error ?? unavailable}`)
+          return
+        }
+        succeededCount += 1
+        if (action !== 'sync') {
+          const choices = byVersion.current.get(versionId ?? '')
+          if (choices) delete choices[target.key]
+        }
       }
-      const targetMember = previewRes.data.members.find(item => item.key === member.key)
-      if (!targetMember) {
-        setFeedback('未找到对应 Worktree 仓库，请刷新核对。')
-        return
+      if (action === 'commit' || action === 'integrate') {
+        updateBatchDraft({ [action]: undefined })
       }
-      if (targetMember.applied) {
-        setAdoptedKey(member.key)
-        return
-      }
-      if (targetMember.problem || !targetMember.target || targetMember.branch !== targetMember.target) {
-        setFeedback(targetMember.problem || `原项目当前分支为 ${targetMember.branch ?? '未知'}，请先切回 ${targetMember.target ?? '目标分支'}。`)
-        return
-      }
-      if (targetMember.files.length === 0) {
-        setAdoptedKey(member.key)
-        return
-      }
-      const response = await adoptChanges({
-        sessionId: session.id,
-        revision: previewRes.data.revision,
-        selected: [member.key],
-      })
-      if (!canInteract() || signal?.aborted) return
-      if (response.ok) setAdoptedKey(member.key)
-      else setFeedback(response.error)
     } catch {
-      if (canInteract() && !signal?.aborted) setFeedback('合回结果待核对，请检查原项目。')
+      if (canInteract() && !signal?.aborted) {
+        const prefix = succeededCount > 0 ? `已完成 ${succeededCount}/${targets.length} 个仓库；` : ''
+        setFeedback(`${prefix}上次操作结果待核对。`)
+      }
     } finally {
       writing.current = false
-      setAdopting(false)
+      setBatchProgress(null)
       reload()
+      setPending(undefined)
     }
   }
 
@@ -680,7 +993,6 @@ export function TaskCodeDeliveryDialog({
     return 'hover-commit-local'
   }
 
-  const isWorktree = session.workspace.isolation === 'worktree'
   const isAdditionalVersion = Boolean(member?.versionId && member.versionId !== session.externalRef?.selectedFixVersionId)
   const canUseAdoptTab = Boolean(
     member
@@ -689,13 +1001,19 @@ export function TaskCodeDeliveryDialog({
     && !isAdditionalVersion
     && !recovery,
   )
+  const hasPendingAdoption = Boolean(
+    adoptionPreview?.members.some(item => !item.applied && (item.files.length > 0 || Boolean(item.problem))),
+  )
   const defaultAdoptTab = Boolean(
     canUseAdoptTab
     && member
-    && member.choice.mode === 'local'
-    && member.location === 'task'
-    && !member.published
-    && !member.records.some(rec => rec.status === 'succeeded' && (rec.action === 'commit' || rec.action === 'integrate' || rec.action === 'push')),
+    && (hasPendingAdoption || (
+      !adoptionPreview
+      && member.choice.mode === 'local'
+      && member.location === 'task'
+      && !member.published
+      && !member.records.some(rec => rec.status === 'succeeded' && (rec.action === 'commit' || rec.action === 'integrate' || rec.action === 'push'))
+    )),
   )
   const activeTab: DeliveryTabMode = !member
     ? 'local'
@@ -713,26 +1031,183 @@ export function TaskCodeDeliveryDialog({
     if (!member || writing.current) return
     setFeedback('')
     setHoverPhase(null)
+    setExcludedKeys(new Set())
     setSelectedTab(nextTab)
     if (nextTab === 'adopt') return
-    if (member.choice.mode !== nextTab) {
-      choose({ ...member.choice, mode: nextTab })
+    const version = versionId ?? ''
+    const existing = { ...(byVersion.current.get(version) ?? {}) }
+    let changed = 0
+    for (const item of members) {
+      if (item.actions.includes('reconcile')) continue
+      if (item.choice.mode !== nextTab) {
+        existing[item.key] = { ...item.choice, mode: nextTab }
+        changed += 1
+      }
     }
+    if (changed > 0) {
+      skipInitialFetchRef.current = false
+      setLoading(true)
+      changedMember.current = members.length === 1 ? member.key : undefined
+      byVersion.current.set(version, existing)
+      setRefresh(value => value + 1)
+    }
+  }
+
+  const adoptEligibleKeys = useMemo(
+    () => members.filter(item => isAdoptionSelectable(adoptByKey.get(item.key))).map(item => item.key),
+    [adoptByKey, members],
+  )
+  const adoptAffectedMembers = useMemo(
+    () => members.filter(item => {
+      const adopt = adoptByKey.get(item.key)
+      return adopt ? (adopt.files.length > 0 || adopt.applied || Boolean(adopt.problem)) : hasDeliveryMember(item)
+    }),
+    [adoptByKey, members],
+  )
+  const adoptedAffectedCount = useMemo(
+    () => adoptAffectedMembers.filter(item => {
+      const adopt = adoptByKey.get(item.key)
+      return Boolean(adopt?.applied || adoptedKeys.has(item.key) || (!adopt && item.location === 'original' && !item.needsSource))
+    }).length,
+    [adoptAffectedMembers, adoptByKey, adoptedKeys],
+  )
+  const allAffectedAdopted = Boolean(
+    adoptAffectedMembers.length > 0 && adoptedAffectedCount === adoptAffectedMembers.length,
+  )
+
+  const activeBatchAction: BatchableAction | null = useMemo(() => {
+    if (!multiRepo || activeTab === 'adopt' || !member) return null
+    const focusedAction = batchActionForMember(member)
+    if (focusedAction) return focusedAction
+    if (hasIndividualAction(member)) return null
+    for (const candidate of BATCH_ACTION_PRIORITY) {
+      if (members.some(item => batchActionForMember(item) === candidate)) return candidate
+    }
+    return null
+  }, [activeTab, member, members, multiRepo])
+
+  const batchEligibleKeys = useMemo(
+    () => (activeBatchAction
+      ? members.filter(item => batchActionForMember(item) === activeBatchAction).map(item => item.key)
+      : []),
+    [activeBatchAction, members],
+  )
+
+  const eligibleKeys = activeTab === 'adopt' ? adoptEligibleKeys : batchEligibleKeys
+  const eligibleSet = useMemo(() => new Set(eligibleKeys), [eligibleKeys])
+  const selectedEligibleKeys = useMemo(
+    () => eligibleKeys.filter(key => !excludedKeys.has(key)),
+    [eligibleKeys, excludedKeys],
+  )
+  const selectedBatchMembers = useMemo(
+    () => members.filter(item => selectedEligibleKeys.includes(item.key)),
+    [members, selectedEligibleKeys],
+  )
+  const selectedAdoptFileCount = useMemo(
+    () => selectedEligibleKeys.reduce((sum, key) => sum + (adoptByKey.get(key)?.files.length ?? 0), 0),
+    [adoptByKey, selectedEligibleKeys],
+  )
+  const useBatchFooter = Boolean(
+    multiRepo
+    && activeTab !== 'adopt'
+    && activeBatchAction
+    && (batchEligibleKeys.length > 1 || (batchEligibleKeys.length === 1 && member && !hasIndividualAction(member))),
+  )
+
+  const allEligibleChecked = eligibleKeys.length > 0 && selectedEligibleKeys.length === eligibleKeys.length
+
+  const toggleRepoChecked = (repoKey: string, checked: boolean): void => {
+    setExcludedKeys(previous => {
+      const next = new Set(previous)
+      if (checked) next.delete(repoKey)
+      else next.add(repoKey)
+      return next
+    })
+  }
+
+  const toggleAllEligible = (): void => {
+    setExcludedKeys(allEligibleChecked ? new Set(eligibleKeys) : new Set())
   }
 
   const adoptBranchMismatch = Boolean(
     member
     && isWorktree
-    && member.originalBranch
-    && member.target
-    && member.originalBranch !== member.target,
+    && (focusedAdopt
+      ? (focusedAdopt.branch && focusedAdopt.target && focusedAdopt.branch !== focusedAdopt.target)
+      : (member.originalBranch && member.target && member.originalBranch !== member.target)),
   )
+  const adoptProblem = focusedAdopt?.problem
   const adoptedInLocal = Boolean(
     member
     && isWorktree
-    && (adoptedKey === member.key || (member.location === 'original' && !member.needsSource)),
+    && (focusedAdopt?.applied || adoptedKeys.has(member.key) || (!focusedAdopt && member.location === 'original' && !member.needsSource)),
   )
-  const adoptFileCount = member ? (member.files.length || member.availablePaths.length) : 0
+  const adoptFileCount = focusedAdopt
+    ? focusedAdopt.files.length
+    : (member ? (member.files.length || member.availablePaths.length) : 0)
+
+  async function adoptLocal(): Promise<void> {
+    if (!open || !canInteract() || writing.current || disabled || !member) return
+    const client = taskExecutionApi()
+    if (!client?.previewAdoption) {
+      setFeedback(unavailable)
+      return
+    }
+    const targetKeys = multiRepo
+      ? selectedEligibleKeys
+      : (isAdoptionSelectable(focusedAdopt) ? [member.key] : [])
+    if (!targetKeys.length) return
+
+    writing.current = true
+    setAdopting(true)
+    setFeedback('')
+    setHoverPhase(null)
+    try {
+      let revision = adoptionPreview?.revision
+      let selectedToApply = targetKeys
+      if (!revision) {
+        const previewRes = await client.previewAdoption({ sessionId: session.id })
+        if (!canInteract() || signal?.aborted) return
+        if (!previewRes.ok) {
+          setFeedback(previewRes.error)
+          return
+        }
+        setAdoptionPreview(previewRes.data)
+        revision = previewRes.data.revision
+        const freshMap = new Map(previewRes.data.members.map(item => [item.key, item]))
+        selectedToApply = targetKeys.filter(key => isAdoptionSelectable(freshMap.get(key)))
+        if (!selectedToApply.length) {
+          const blocking = targetKeys.map(key => freshMap.get(key)).find(item => item?.problem || (item?.branch && item.target && item.branch !== item.target))
+          if (blocking) {
+            setFeedback(blocking.problem || `原项目当前分支为 ${blocking.branch ?? '未知'}，请先切回 ${blocking.target ?? '目标分支'}。`)
+          }
+          return
+        }
+      }
+      const response = await adoptChanges({
+        sessionId: session.id,
+        revision,
+        selected: selectedToApply,
+      })
+      if (!canInteract() || signal?.aborted) return
+      if (response.ok) {
+        setAdoptedKeys(previous => {
+          const next = new Set(previous)
+          for (const key of selectedToApply) next.add(key)
+          return next
+        })
+        setSelectedTab('adopt')
+      } else {
+        setFeedback(response.error)
+      }
+    } catch {
+      if (canInteract() && !signal?.aborted) setFeedback('合回结果待核对，请检查原项目。')
+    } finally {
+      writing.current = false
+      setAdopting(false)
+      reload()
+    }
+  }
 
   const graphPhase = member
     ? resolveGraphPhase({
@@ -744,8 +1219,12 @@ export function TaskCodeDeliveryDialog({
         adopting,
         adoptedInLocal,
         adoptMismatch: adoptBranchMismatch,
+        adoptProblem,
       })
     : 'idle'
+
+  const visibleError = error || (activeTab === 'adopt' ? adoptionError : '')
+  const visibleFeedback = feedback && feedback !== (activeTab === 'adopt' ? adoptProblem : member?.problem) ? feedback : ''
 
   return <Modal open={open} width={720} placement="top" ariaLabel="交付代码" onClose={() => { if (!writing.current) close() }}>
     <div className="te-launch-modal te-code-dialog">
@@ -760,27 +1239,49 @@ export function TaskCodeDeliveryDialog({
             if (value === versionId) return
             changedMember.current = undefined
             setPreview(undefined)
+            setAdoptionPreview(undefined)
+            setAdoptionError('')
             setFeedback('')
+            setExcludedKeys(new Set())
+            setAdoptedKeys(new Set())
             setSelectedTab(null)
             setLoading(true)
             setSelectedVersion(value)
           }} />}
         <div className="flex items-center gap-1">
           <Button size="sm" variant="ghost" title="刷新本地状态" aria-label="刷新本地状态" disabled={loading || !!pending || adopting}
-            onClick={reload}><RefreshCw size={14} className={loading ? 'motion-safe:animate-spin' : undefined} /></Button>
+            onClick={reload}><RefreshCw size={14} className={loading || adoptionLoading ? 'motion-safe:animate-spin' : undefined} /></Button>
           <Button size="sm" variant="ghost" aria-label="关闭" disabled={!!pending || adopting} onClick={close}><X size={16} /></Button>
         </div>
       </header>
       <div className="te-dev-content my-scrollbar" aria-busy={loading || !!pending || adopting}>
-        <LazyStage layout="flow" loading={!preview && loading} label="正在读取仓库" revealKey={member?.key}>
+        <LazyStage layout="flow" loading={!preview && loading} label="正在读取仓库" revealKey={preview ? (versionId ?? 'default') : undefined}>
           {preview && !member && <p role="status" className="my-item-description py-4">无可交付仓库</p>}
           {member && <>
             <div className="te-code-toolbar">
-              {members.length > 1 ? <Select className="min-w-0 flex-1" size="sm" ariaLabel="选择交付仓库" value={member.key}
-                options={members.map(item => ({ value: item.key, label: item.name, icon: memberIcon(item) }))}
-                disabled={!!pending || adopting} onChange={key => { setSelected(key); setSelectedTab(null); setFeedback(''); setHoverPhase(null) }} /> :
+              {multiRepo ? (
+                <div className="te-code-toolbar-summary">
+                  <FolderGit2 size={14} className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">
+                    {eligibleKeys.length > 1
+                      ? `已选 ${selectedEligibleKeys.length}/${eligibleKeys.length} 个仓库`
+                      : `${members.length} 个仓库`}
+                  </span>
+                  {eligibleKeys.length > 1 && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={browsingDisabled}
+                      onClick={toggleAllEligible}
+                    >
+                      {allEligibleChecked ? '取消全选' : '全选'}
+                    </Button>
+                  )}
+                </div>
+              ) : (
                 <span className="my-item-title inline-flex min-w-0 flex-1 items-center gap-1.5">{memberIcon(member)}
-                  <span className="truncate" title={member.name}>{member.name}</span></span>}
+                  <span className="truncate" title={member.name}>{member.name}</span></span>
+              )}
               <Segmented size="sm" value={activeTab} ariaLabel="交付方式">
                 {visibleTabs.map(tab => (
                   <button
@@ -800,11 +1301,88 @@ export function TaskCodeDeliveryDialog({
                 ))}
               </Segmented>
             </div>
+            {multiRepo && (
+              <div className="te-code-repos my-scrollbar mb-3" role="list" aria-label="交付仓库列表">
+                {members.map(item => {
+                  const rowAdopt = adoptByKey.get(item.key)
+                  const meta = resolveRepoRowMeta({
+                    item,
+                    activeTab,
+                    adoptMember: rowAdopt,
+                    adoptionLoading,
+                    adoptedKeys,
+                    eligibleSet,
+                  })
+                  const isActive = item.key === member.key
+                  const branchText = (activeTab === 'adopt' ? (rowAdopt?.target ?? rowAdopt?.branch) : undefined)
+                    ?? item.target
+                    ?? item.originalBranch
+                  return (
+                    <div
+                      key={item.key}
+                      role="listitem"
+                      className="te-code-repo-row"
+                      data-active={isActive || undefined}
+                    >
+                      <div className="te-code-repo-lead">
+                        {meta.lead === 'checkbox' ? (
+                          <Checkbox
+                            checked={!excludedKeys.has(item.key)}
+                            disabled={browsingDisabled}
+                            ariaLabel={`选择 ${item.name}`}
+                            onChange={checked => toggleRepoChecked(item.key, checked)}
+                          />
+                        ) : meta.lead === 'success' ? (
+                          <CircleCheck size={14} className="text-my-success-text" aria-label={meta.label} />
+                        ) : meta.lead === 'warning' ? (
+                          <CircleAlert size={14} className="text-my-warning-text" aria-label={meta.label} />
+                        ) : (
+                          <FolderGit2 size={14} className="text-my-icon-tertiary" aria-hidden="true" />
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="te-code-repo-trigger"
+                        aria-current={isActive ? 'true' : undefined}
+                        disabled={browsingDisabled}
+                        onClick={() => {
+                          setSelected(item.key)
+                          setFeedback('')
+                          setHoverPhase(null)
+                        }}
+                      >
+                        <span className="my-item-title truncate" title={item.name}>{item.name}</span>
+                        {branchText && <span className="te-code-repo-branch" title={branchText}>{branchText}</span>}
+                        <span className="te-code-repo-meta">
+                          {meta.fileCount > 0 && (
+                            <span className="te-code-repo-files" aria-label={`${meta.fileCount} 个文件`}>
+                              <FileDiff size={12} aria-hidden="true" />
+                              {meta.fileCount}
+                            </span>
+                          )}
+                          {meta.label && (
+                            <span
+                              className="te-code-repo-state"
+                              data-tone={meta.tone}
+                              title={(activeTab === 'adopt' ? rowAdopt?.problem : item.problem) || undefined}
+                            >
+                              {meta.label}
+                            </span>
+                          )}
+                        </span>
+                      </button>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
             <div key={JSON.stringify([versionId, member.key])} className="grid min-w-0 gap-3 pb-3">
               <DeliveryRoute
                 session={session}
                 member={member}
                 isAdoptTab={activeTab === 'adopt'}
+                adoptProblem={adoptProblem}
+                adoptFileCount={adoptFileCount}
                 disabled={disabled || !!recovery}
                 graphPhase={graphPhase}
                 loopPreview={Boolean(hoverPhase)}
@@ -813,7 +1391,7 @@ export function TaskCodeDeliveryDialog({
               />
               <TaskCodeDeliveryReview
                 member={member}
-                disabled={disabled || !!recovery || member.needsSource}
+                disabled={disabled || !!recovery || (activeTab !== 'adopt' && member.needsSource)}
                 selectable={activeTab !== 'adopt'}
                 headerExtra={(
                   <TaskEditorActions
@@ -841,51 +1419,92 @@ export function TaskCodeDeliveryDialog({
           </>}
         </LazyStage>
       </div>
-      {(error || (feedback && feedback !== member?.problem)) && <div className="te-code-error my-decision-enter my-scrollbar" role="alert">
-        {feedback && <p>{feedback}</p>}
-        {error && <div className="flex items-center justify-between gap-2"><p>{error}</p>
+      {(visibleError || visibleFeedback) && <div className="te-code-error my-decision-enter my-scrollbar" role="alert">
+        {visibleFeedback && <p>{visibleFeedback}</p>}
+        {visibleError && <div className="flex items-center justify-between gap-2"><p>{visibleError}</p>
           <Button size="sm" variant="outline" onClick={reload}>重试</Button></div>}
       </div>}
       {member && (activeTab === 'adopt' ? (
         <div className="te-code-actions">
           <div className="flex flex-wrap items-center justify-end gap-1.5">
-            <span className="mr-auto inline-flex min-w-0 items-center gap-1.5" role="status">
-              {adoptedInLocal ? (
+            <span className="mr-auto inline-flex min-w-0 items-center gap-1.5 tabular-nums" role="status">
+              {(multiRepo ? allAffectedAdopted : adoptedInLocal) ? (
                 <>
                   <CircleCheck size={14} className="shrink-0 text-my-success-text" />
-                  <span className="truncate">已合回至 {member.target ?? member.originalBranch}</span>
+                  <span className="truncate">
+                    {multiRepo
+                      ? `已合回 ${adoptedAffectedCount} 个仓库`
+                      : `已合回至 ${focusedAdopt?.target ?? member.target ?? member.originalBranch}`}
+                  </span>
                 </>
+              ) : multiRepo ? (
+                selectedEligibleKeys.length > 0 ? (
+                  <span className="truncate">已选 {selectedEligibleKeys.length} 个仓库 · {selectedAdoptFileCount} 个文件</span>
+                ) : adoptEligibleKeys.length > 0 ? (
+                  <span className="text-my-tertiary">未选择仓库</span>
+                ) : adoptBranchMismatch ? (
+                  <>
+                    <CircleAlert size={14} className="shrink-0 text-my-warning-text" />
+                    <span className="truncate text-my-warning-text">
+                      原项目在 {focusedAdopt?.branch ?? member.originalBranch}，请切到 {focusedAdopt?.target ?? member.target}
+                    </span>
+                  </>
+                ) : adoptionLoading ? (
+                  <span className="text-my-tertiary">核对原项目中…</span>
+                ) : (
+                  <span className="truncate text-my-tertiary">无可合回改动</span>
+                )
               ) : adoptBranchMismatch ? (
                 <>
                   <CircleAlert size={14} className="shrink-0 text-my-warning-text" />
                   <span className="truncate text-my-warning-text">
-                    原项目在 {member.originalBranch}，请切到 {member.target}
+                    原项目在 {focusedAdopt?.branch ?? member.originalBranch}，请切到 {focusedAdopt?.target ?? member.target}
                   </span>
                 </>
               ) : (
-                <span className="truncate" title={member.target ?? undefined}>
-                  目标 {member.target ?? member.originalBranch ?? '当前分支'}
+                <span className="truncate" title={focusedAdopt?.target ?? member.target ?? undefined}>
+                  目标 {focusedAdopt?.target ?? member.target ?? member.originalBranch ?? '当前分支'}
                 </span>
               )}
             </span>
-            {adoptedInLocal ? (
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={disabled}
-                onMouseEnter={() => setHoverPhase('hover-push-local')}
-                onFocus={() => setHoverPhase('hover-push-local')}
-                onMouseLeave={() => setHoverPhase(null)}
-                onBlur={() => setHoverPhase(null)}
-                onClick={() => selectTab('direct')}
-              >
-                <Upload size={14} />继续推送
-              </Button>
+            {(multiRepo ? allAffectedAdopted : adoptedInLocal) ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={disabled}
+                  onMouseEnter={() => setHoverPhase('hover-commit-local')}
+                  onFocus={() => setHoverPhase('hover-commit-local')}
+                  onMouseLeave={() => setHoverPhase(null)}
+                  onBlur={() => setHoverPhase(null)}
+                  onClick={() => selectTab('local')}
+                >
+                  <GitCommitHorizontal size={14} />本地提交
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={disabled}
+                  onMouseEnter={() => setHoverPhase('hover-push-local')}
+                  onFocus={() => setHoverPhase('hover-push-local')}
+                  onMouseLeave={() => setHoverPhase(null)}
+                  onBlur={() => setHoverPhase(null)}
+                  onClick={() => selectTab('direct')}
+                >
+                  <Upload size={14} />继续推送
+                </Button>
+              </>
             ) : (
               <Button
                 size="sm"
                 variant="primary"
-                disabled={disabled || adopting || !member.target || adoptBranchMismatch || adoptFileCount === 0}
+                disabled={
+                  disabled
+                  || adopting
+                  || adoptionLoading
+                  || !adoptionPreview
+                  || (multiRepo ? selectedEligibleKeys.length === 0 : !isAdoptionSelectable(focusedAdopt))
+                }
                 aria-busy={adopting}
                 onMouseEnter={() => setHoverPhase('hover-local')}
                 onFocus={() => setHoverPhase('hover-local')}
@@ -894,11 +1513,27 @@ export function TaskCodeDeliveryDialog({
                 onClick={() => void adoptLocal()}
               >
                 {adopting ? <Loader2 size={14} className="motion-safe:animate-spin" /> : <GitMerge size={14} />}
-                合回当前分支
+                {multiRepo && selectedEligibleKeys.length > 1
+                  ? `合回 ${selectedEligibleKeys.length} 个仓库`
+                  : '合回当前分支'}
               </Button>
             )}
           </div>
         </div>
+      ) : useBatchFooter && activeBatchAction ? (
+        <BatchDeliveryActions
+          action={activeBatchAction}
+          mode={activeTab}
+          targets={selectedBatchMembers}
+          defaultMessage={defaultMessage}
+          disabled={disabled}
+          pending={pending}
+          progress={batchProgress}
+          drafts={batchDrafts}
+          updateDraft={updateBatchDraft}
+          executeBatch={(action, extra) => void executeBatch(action, extra)}
+          onHoverPhase={setHoverPhase}
+        />
       ) : (
         <DeliveryActions
           key={JSON.stringify([versionId, member.key, member.location, member.reviewUrl])}
