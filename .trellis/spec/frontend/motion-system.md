@@ -43,6 +43,8 @@
 
 ## 4. 自动化守卫与验收要求
 
+- 阶段切换与持续扫光同时出现时，外层 `<span key={label} className="my-phase-swap">` 负责阶段切换，内层 `<ShimmerText active={working}>` 负责持续扫光。两个类都设置 CSS `animation`，放在同一节点会相互覆盖。验收时在切换结束后通过 `getAnimations()` 确认运行态仍有 `my-shimmer-text-sweep`，待回答和减弱动态模式下应为静态可读文本。
+
 - `npm run check:ui`（`scripts/check-design-system.mjs`）静态强制检查：
   - `MOTION.md` frontmatter 令牌与 `my-tokens.css`、`presence.ts` 三端 1:1 对账；
   - `--my-motion-*` / `--my-ease-*` 仅在 `my-tokens.css` 声明；
