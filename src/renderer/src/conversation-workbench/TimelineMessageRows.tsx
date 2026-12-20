@@ -2,6 +2,7 @@ import {
   ArrowUp,
   ArrowUpRight,
   CheckSquare,
+  ChevronRight,
   Clock,
   FolderGit2,
   GitBranch,
@@ -13,11 +14,12 @@ import {
   Reply,
   RotateCcw,
   RotateCw,
+  ScrollText,
   Ticket,
 } from 'lucide-react'
 import { type ReactNode, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
-import { Checkbox, CopyMorphIcon, ShimmerText } from '@/my/ui'
+import { Checkbox, CopyMorphIcon, DisclosureGrid, ShimmerText } from '@/my/ui'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import { collectAssistantCitations } from '@shared/conversation/assistantCitationText'
 import type { AssistantCitation } from '@shared/conversation/assistantCitations'
@@ -58,7 +60,8 @@ export interface TaskLaunchCardMeta {
   readonly isolationLabel?: string
   readonly branchLabel?: string
   readonly repoName?: string
-  readonly materialCount?: number
+  readonly materials?: readonly { id: string; title: string; version: string }[]
+  readonly rules?: readonly string[]
   readonly onOpenOrigin?: () => void
 }
 
@@ -322,7 +325,10 @@ function TaskLaunchReferenceCard({
   readonly card: TaskLaunchCardMeta
   readonly note?: string
 }): JSX.Element {
-  const hasMeta = Boolean(card.repoName || card.branchLabel || card.isolationLabel || (card.materialCount ?? 0) > 0)
+  const [expanded, setExpanded] = useState(false)
+  const { materials = [], rules = [] } = card
+  const hasSources = materials.length + rules.length > 0
+  const hasMeta = Boolean(card.repoName || card.branchLabel || card.isolationLabel || hasSources)
   return (
     <div className="conversation-task-ref-card" data-clickable={card.onOpenOrigin ? 'true' : undefined}>
       <div className="conversation-task-ref-top">
@@ -374,14 +380,24 @@ function TaskLaunchReferenceCard({
               <span className="truncate">{card.branchLabel ?? card.isolationLabel}</span>
             </span>
           )}
-          {(card.materialCount ?? 0) > 0 && (
-            <span className="conversation-task-ref-pill tabular-nums">
-              <Paperclip size={11} aria-hidden="true" />
-              <span>材料 ×{card.materialCount}</span>
-            </span>
-          )}
+          {hasSources && <button type="button" className="conversation-task-ref-pill my-control tabular-nums"
+            data-transcript-disclosure aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
+            {rules.length > 0 && <><ScrollText size={12} aria-hidden="true" />匹配规则 {rules.length}</>}
+            {materials.length > 0 && <><Paperclip size={12} aria-hidden="true" />材料 {materials.length}</>}
+            <ChevronRight size={12} className="my-disclosure-chevron" data-open={expanded} aria-hidden="true" />
+          </button>}
         </div>
       )}
+      {hasSources && <DisclosureGrid mode="reveal" open={expanded}>
+        <ul className="my-scrollbar max-h-48 space-y-1 overflow-y-auto text-my-xs text-my-secondary">
+          {rules.map((title, index) => <li key={index} className="flex items-center gap-2">
+            <ScrollText size={12} className="shrink-0" /><span className="break-all">{title}</span>
+          </li>)}
+          {materials.map(item => <li key={item.id} className="flex items-center gap-2">
+            <Paperclip size={12} className="shrink-0" /><span className="break-all">{item.title} · {item.version}</span>
+          </li>)}
+        </ul>
+      </DisclosureGrid>}
       {note && (
         <div className="conversation-task-ref-note">
           {note}

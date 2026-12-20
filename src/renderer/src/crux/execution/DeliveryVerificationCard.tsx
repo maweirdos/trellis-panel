@@ -9,9 +9,10 @@ import {
   Share2,
   XCircle,
 } from 'lucide-react'
-import { lazy, Suspense, useEffect, useState, type JSX } from 'react'
+import { lazy, useEffect, useRef, useState, type JSX } from 'react'
 import { Select } from '@/components/Select'
-import { Button, DisclosureGrid } from '@/my/ui'
+import { externalVerification, manualVerificationRevision } from '@/external-work/delivery-receipts'
+import { Button, ContentClamp, DisclosureGrid, LazyStage, ModalPresence } from '@/my/ui'
 import { fmtBytes } from '@/utils/format'
 import { useInteractionActive } from '@/utils/interaction-scope'
 import type { CruxTask } from '@shared/crux'
@@ -22,9 +23,12 @@ import type {
   TaskExecutionSession,
   TaskExecutionSyncOutputsInput,
 } from '@shared/task-execution-session'
-import { formatClockTime, formatDurationCompact, isSessionActive } from '@workspace/collaboration/execution/helpers'
+import { deliveryRequirements } from '@shared/task-release'
+import { formatClockTime, formatDurationCompact } from '@workspace/collaboration/execution/helpers'
 import { TaskChangeList } from './TaskChangeList'
+import { TaskCheckEvidence } from './TaskCheckEvidence'
 import { LocalSessionReview, useTaskCollaboration } from './TaskCollaboration'
+import { TaskDevelopmentActions } from './TaskDevelopmentActions'
 import { taskExecutionApi } from './api'
 
 const TaskExternalDeliveryAction = lazy(() => import('@/external-work/TaskExternalDeliveryAction'))
@@ -32,6 +36,9 @@ const TaskExternalDeliveryAction = lazy(() => import('@/external-work/TaskExtern
 export interface DeliveryVerificationCardProps {
   task?: CruxTask
   session: TaskExecutionSession
+  verificationRequest?: number
+  onOpenGit?: () => void
+  onContinueLatest?: () => Promise<TaskExecutionResult<TaskExecutionSession>>
   onRunChecks: (input: { sessionId: string; commands?: string[] }) => Promise<TaskExecutionResult<TaskExecutionSession>>
   onRevertTurn: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
   onSyncOutputs: (input: TaskExecutionSyncOutputsInput) => Promise<TaskExecutionResult<TaskExecutionSession>>
@@ -58,18 +65,24 @@ function ArtifactPreview({ sessionId, runId, path }: { sessionId: string; runId:
     })
     return () => { current = false }
   }, [sessionId, runId, path, active])
-  if (!result) return <p className="my-item-description" role="status">正在核对文件…</p>
-  if (!result.ok) return <p className="te-alert-inline" role="alert">{result.error}</p>
-  return <pre className="te-pre-block my-scrollbar" tabIndex={0} aria-label={path}>{result.data || '文件为空'}</pre>
+  return <LazyStage layout="flow" loading={!result} label="核对文件">
+    {result && (result.ok
+      ? <pre className="te-pre-block my-scrollbar" tabIndex={0} aria-label={path}>{result.data || '文件为空'}</pre>
+      : <p className="te-alert-inline" role="alert">{result.error}</p>)}
+  </LazyStage>
 }
 
-function comparisonSummary(session: TaskExecutionSession): string {
+function resultSummary(session: TaskExecutionSession): string {
+  if (session.status === 'failed') return '本轮未完成'
+  if (session.status === 'stopped') return '本轮已停止'
+  if (session.intent === 'plan') return '规划结果'
+  if (session.intent === 'review') return '审查结果'
   const delivery = session.delivery
-  if (delivery?.comparison === 'unavailable') return '暂时无法核对 Git 文件变更。'
-  if (delivery?.comparison === 'no-baseline' || session.workspace.isolation === 'direct' && !delivery?.baseSha) {
-    return '缺少 Git 基线，无法比较执行前后的文件。'
-  }
-  return delivery?.comparison === 'compared' ? '与 Git 基线相比没有文件变更。' : '暂无文件对比结果。'
+  if (delivery?.files.length) return `累计改动 ${delivery.files.length} 个文件`
+  if (delivery?.comparison === 'compared') return '无文件改动'
+  if (delivery?.comparison === 'no-baseline') return '无 Git 基线'
+  if (delivery?.comparison === 'unavailable') return '文件对比不可用'
+  return '本轮结果'
 }
 
 function CheckResultRow({ check }: { check: TaskExecutionCheckResult }): JSX.Element {
@@ -80,10 +93,10 @@ function CheckResultRow({ check }: { check: TaskExecutionCheckResult }): JSX.Ele
     <div className="te-check-row">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          {check.passed ? (
+          {check.passed && check.exitCode === 0 ? (
             <span className="te-tone-pill" data-tone="success">
               <Check size={11} aria-hidden="true" />
-              <span>退出码 {check.exitCode ?? 0}</span>
+              <span>退出码 {check.exitCode}</span>
             </span>
           ) : (
             <span className="te-tone-pill" data-tone="danger">
@@ -117,7 +130,7 @@ function CheckResultRow({ check }: { check: TaskExecutionCheckResult }): JSX.Ele
         </div>
       </div>
 
-      {hasOutput && <DisclosureGrid open={showOutput}>
+      {hasOutput && <DisclosureGrid mode="flow" open={showOutput}>
         <pre className="te-pre-block my-scrollbar">{check.output}</pre>
       </DisclosureGrid>}
     </div>
@@ -127,13 +140,18 @@ function CheckResultRow({ check }: { check: TaskExecutionCheckResult }): JSX.Ele
 export function DeliveryVerificationCard({
   task,
   session,
+  verificationRequest,
+  onOpenGit,
+  onContinueLatest,
   onRunChecks,
   onRevertTurn,
   onSyncOutputs,
   onContinueFix,
   onLaunchImplementFromPlan,
   onOpenSession,
-}: DeliveryVerificationCardProps): JSX.Element | null {
+}: DeliveryVerificationCardProps): JSX.Element {
+  const card = useRef<HTMLElement>(null)
+  const [expanded, setExpanded] = useState(Boolean(verificationRequest))
   const [expandedFile, setExpandedFile] = useState<string | null>(null)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [errorText, setErrorText] = useState<string | null>(null)
@@ -141,21 +159,21 @@ export function DeliveryVerificationCard({
   const [deliverySession, setDeliverySession] = useState<string>()
   const collaboration = useTaskCollaboration(task, session, busyAction !== null)
 
-  const active = isSessionActive(session)
+  useEffect(() => {
+    if (!verificationRequest) return
+    setExpanded(true)
+    const frame = requestAnimationFrame(() => card.current?.scrollIntoView({ block: 'nearest' }))
+    return () => cancelAnimationFrame(frame)
+  }, [verificationRequest])
+
   const delivery = session.delivery
-
-  if (active) {
-    return null
-  }
-
   const files = delivery?.files ?? []
   const checks = delivery?.checks ?? []
+  const passed = checks.filter(check => check.passed && check.exitCode === 0).length
   const latestVerification = session.verifications?.at(-1)
-  const verificationReturned = Boolean(
-    session.intent === 'implement'
-      && latestVerification?.result === 'failed'
-      && (!session.finishedAt || Date.parse(latestVerification.recordedAt) >= Date.parse(session.finishedAt)),
-  )
+  const currentVerification = latestVerification && manualVerificationRevision(session, 0) === latestVerification.revision
+    ? latestVerification : undefined
+  const verificationReturned = currentVerification?.result === 'failed'
   const verifiedArtifacts = (delivery?.artifacts ?? []).filter((item) => item.verifiedExists)
   const reviewSessionId = delivery?.reviewSessionId
   const syncTargetLabel = session.externalRef?.displayKey ?? '任务'
@@ -185,9 +203,6 @@ export function DeliveryVerificationCard({
     }
   }
 
-  const changes = <TaskChangeList key={delivery?.turnChanges?.after ? 'turn' : 'current'} session={session} busy={busyAction !== null}
-    onRevert={() => void runAction('revert', () => onRevertTurn(session.id))} />
-
   const handleImplementFromPlan = async (): Promise<void> => {
     if (!onLaunchImplementFromPlan || !selected || busyAction) return
     setErrorText(null)
@@ -209,8 +224,10 @@ export function DeliveryVerificationCard({
         }))}
         onChange={id => setSelection(replies.find(reply => reply.id === id))} />
       {selection && !selected && <p role="alert" className="text-my-xs text-my-warning-text">已选回复发生变化，请重新选择方案。</p>}
-      {selected && <div className="my-scrollbar max-h-40 overflow-auto whitespace-pre-wrap break-words text-my-xs text-my-secondary">{selected.text}</div>}
-      {selected && collaboration.visible && <p className="my-item-description">团队执行使用已采用或已批准的同版方案，私人回复不随任务共享。</p>}
+      {selected && <ContentClamp surface="canvas" key={selected.id}>
+        <p className="whitespace-pre-wrap break-words text-my-xs text-my-secondary">{selected.text}</p>
+      </ContentClamp>}
+      {selected && collaboration.visible && <p className="text-my-xs text-my-warning-text">协作开发将使用团队已批准的方案。</p>}
       <div className="flex flex-wrap items-center gap-2">
         {onLaunchImplementFromPlan && (
           <Button size="sm" variant="primary" disabled={!selected || busyAction !== null} onClick={() => void handleImplementFromPlan()}>
@@ -223,120 +240,138 @@ export function DeliveryVerificationCard({
     </div>
   )
 
-  const verificationEvidence = latestVerification && (
-    <div className="te-delivery-section" role="status">
-      <div className="te-section-head">
-        <span>人工验证</span>
-        <span className="te-tone-pill" data-tone={latestVerification.result === 'passed' ? 'success' : 'danger'}>
-          {latestVerification.result === 'passed' ? <Check size={11} aria-hidden="true" /> : <XCircle size={11} aria-hidden="true" />}
-          {latestVerification.result === 'passed' ? '通过' : '退回'}
-        </span>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-my-xs text-my-secondary">
-        <span>{formatClockTime(latestVerification.recordedAt)}</span>
-        <span>{latestVerification.members.length} 个目录</span>
-        <span>{latestVerification.members.reduce((sum, member) => sum + member.services.length, 0)} 个服务</span>
-      </div>
-      {latestVerification.note.trim() && <p className="break-words text-my-xs text-my-primary">{latestVerification.note}</p>}
-      {verificationReturned && onContinueFix && (
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={busyAction !== null}
-          onClick={() => void runAction('fix', onContinueFix)}
-        >
-          {busyAction === 'fix' ? '正在继续修复…' : '继续修复'}
-        </Button>
-      )}
-    </div>
-  )
-  const reviews = (
-    <>
-      {session.intent === 'implement' && session.externalRef && (
-        <>
-          <Button size="sm" variant="ghost" disabled={busyAction !== null} onClick={() => setDeliverySession(session.id)}>
-            <Send size={13} aria-hidden="true" />提测
-          </Button>
-          {deliverySession === session.id && (
-            <Suspense fallback={<span role="status" className="my-item-description">读取工单…</span>}>
-              <TaskExternalDeliveryAction session={session} onClose={() => setDeliverySession(undefined)} />
-            </Suspense>
-          )}
-        </>
-      )}
-      {reviewSessionId && (
-        <button type="button" className="te-chip-btn" onClick={() => onOpenSession?.(reviewSessionId)}>
-          <Eye size={12} aria-hidden="true" />
-          <span>打开独立复核</span>
-        </button>
-      )}
-      {(isPlan || session.intent === 'implement' && (files.length > 0 || hasAssistantOutput)) && (
-        session.workspaceKey === 'local'
-          ? <LocalSessionReview session={session} selected={selected} disabled={busyAction !== null} />
-          : collaboration.button('review', selected)
-      )}
-      {collaboration.button('runs')}
-      {collaboration.dialog}
-    </>
-  )
-
   const canCheck = session.intent === 'implement' && !session.worktreeReclamation && session.workspace.isolation !== 'readonly'
-  const projectChecks = (canCheck || checks.length > 0) && (
-    <div className="te-delivery-section">
-      <div className="te-section-head">
-        <span>项目检查{checks.length > 0 ? ` · ${checks.length} 项` : ''}</span>
-        {canCheck && <Button
-          size="sm"
-          variant="soft"
-          disabled={busyAction !== null}
-          onClick={() => void runAction('checks', () => onRunChecks({ sessionId: session.id }))}
-        >
-          <Play size={12} aria-hidden="true" />
-          <span>{busyAction === 'checks' ? '检查运行中…' : '运行项目检查'}</span>
-        </Button>}
-      </div>
+  const canSubmit = session.intent === 'implement' && Boolean(session.externalRef)
+  const canSync = !delivery?.syncedToTaskAt && (files.length > 0 || hasAssistantOutput || verifiedArtifacts.length > 0)
+  const finished = session.status === 'completed' || session.status === 'awaiting_review'
+  const verification = canSubmit ? externalVerification(session) : undefined
+  const readyToSubmit = verification === 'passed' && deliveryRequirements(session).every(item => item.ready)
+  const uncheckedChanges = !checks.length && files.length > 0 && !currentVerification && verification !== 'passed'
 
-      {checks.length > 0 && (
-        <div className="flex flex-col gap-1.5">
-          {checks.map((check, idx) => (
-            <CheckResultRow key={`${check.command}-${check.ranAt}-${idx}`} check={check} />
-          ))}
-        </div>
-      )}
-    </div>
+  function nextAction() {
+    if (verificationReturned && onContinueFix) return 'fix'
+    if (onContinueLatest) return 'latest'
+    if (!finished || isPlan) return
+    if (canCheck && (passed < checks.length || uncheckedChanges)) return 'checks'
+    if (canSubmit) return 'submit'
+    if (canSync) return 'sync'
+  }
+
+  const primary = nextAction()
+  const busy = busyAction !== null
+  const checkAction = canCheck && (
+    <Button size="sm" variant={primary === 'checks' ? 'primary' : 'soft'} disabled={busy}
+      onClick={() => void runAction('checks', () => onRunChecks({ sessionId: session.id }))}>
+      <Play size={12} aria-hidden="true" />
+      {busyAction === 'checks' ? '检查运行中…' : checks.length ? '重新检查' : '运行项目检查'}
+    </Button>
+  )
+  const submitAction = canSubmit && (
+    <Button size="sm" variant={primary === 'submit' ? 'primary' : 'ghost'} disabled={busy}
+      onClick={() => setDeliverySession(session.id)}>
+      <Send size={13} aria-hidden="true" />
+      {primary === 'submit' && !readyToSubmit ? '核对交付' : '提测'}
+    </Button>
+  )
+  const syncAction = canSync && (
+    <Button size="sm" variant={primary === 'sync' ? 'primary' : 'ghost'} disabled={busy}
+      onClick={() => void runAction('sync', () => onSyncOutputs({ sessionId: session.id }))}>
+      <Share2 size={12} aria-hidden="true" />
+      <span className="truncate">{busyAction === 'sync' ? '同步中…' : `同步${files.length || verifiedArtifacts.length ? '成果' : '结论'}到 ${syncTargetLabel}`}</span>
+    </Button>
   )
 
-  if (files.length === 0) {
-    const headingText =
-      session.status === 'failed'
-        ? '本轮未完成'
-        : session.status === 'stopped'
-          ? '本轮已停止'
-          : session.intent === 'plan'
-            ? '方案规划已完成'
-            : session.intent === 'review'
-              ? '独立审查已完成'
-              : '本轮结束'
-
-    return (
-      <section className="te-outcome-bar" aria-label="本轮结果">
-        <div className="flex items-start justify-between gap-2 flex-wrap">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <FileCheck2 size={14} className="text-my-secondary" aria-hidden="true" />
-              <span className="text-my-sm font-medium text-my-primary">{headingText}</span>
-            </div>
-            {!isPlan && session.intent !== 'implement' && <p className="mt-1 my-item-description">{comparisonSummary(session)}</p>}
-          </div>
+  return (
+    <section ref={card} className="te-delivery-card my-2 min-w-0" aria-label="本轮结果">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-my-xs text-my-secondary tabular-nums">
+          <span className="my-item-title inline-flex items-center gap-1.5">
+            <FileCheck2 size={14} className="text-my-icon-secondary" aria-hidden="true" />
+            {resultSummary(session)}
+          </span>
+          {files.length > 0 && <span className="te-diff-stats">
+            <span className="te-stat-add">+{files.reduce((sum, file) => sum + file.additions, 0)}</span>
+            <span className="te-stat-del">-{files.reduce((sum, file) => sum + file.deletions, 0)}</span>
+          </span>}
+          {checks.length > 0 && <span className={passed === checks.length ? 'text-my-success-text' : 'text-my-danger-text'}>
+            {passed === checks.length ? `检查通过 ${passed}/${checks.length}` : `检查失败 ${checks.length - passed}/${checks.length}`}
+          </span>}
+          {verifiedArtifacts.length > 0 && <span>已核实产物 {verifiedArtifacts.length}</span>}
+          {currentVerification && <span className={verificationReturned ? 'text-my-danger-text' : 'text-my-success-text'}>
+            {verificationReturned ? '人工验证退回' : '人工验证通过'}
+          </span>}
+          {delivery?.syncedToTaskAt && <span className="break-all" title={formatClockTime(delivery.syncedToTaskAt)}>已同步到 {syncTargetLabel}</span>}
         </div>
+        <div className="flex min-w-0 flex-wrap items-center gap-1">
+          {primary === 'fix' && onContinueFix && (
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void runAction('fix', onContinueFix)}>
+              {busyAction === 'fix' ? '正在继续修复…' : '继续修复'}
+            </Button>
+          )}
+          {primary === 'latest' && onContinueLatest && (
+            <Button size="sm" variant="primary" disabled={busy} onClick={() => void runAction('latest', onContinueLatest)}>
+              按新要求继续
+            </Button>
+          )}
+          {primary === 'checks' && checkAction}
+          {primary === 'submit' && submitAction}
+          {primary === 'sync' && syncAction}
+          {onOpenGit ? (
+            <TaskDevelopmentActions session={session} inline expanded={expanded}
+              toggle={() => setExpanded(open => !open)} onOpenGit={onOpenGit} />
+          ) : (
+            <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={() => setExpanded(open => !open)}>
+              详情<ChevronRight size={12} className="my-disclosure-chevron" data-open={expanded} aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+      </div>
 
-        {projectChecks}
-        {verificationEvidence}
-        {session.intent === 'implement' && changes}
+      {verificationReturned && <div className="space-y-1 text-my-xs" role="status">
+        {currentVerification.note && <ContentClamp surface="canvas">
+          <p className="whitespace-pre-wrap break-words text-my-primary">{currentVerification.note}</p>
+        </ContentClamp>}
+        <p className="break-words text-my-secondary">{currentVerification.members.map(member =>
+          [member.key === '.' ? session.workspace.repoName : member.key, ...member.services.map(service => service.appId)].join(' · ')
+        ).join('、')}</p>
+      </div>}
+      {errorText && <div className="te-alert-inline" role="alert">{errorText}</div>}
+      <TaskCheckEvidence
+        session={session}
+        retrying={busyAction === 'retry-checks'}
+        onRetryChecks={commands => void runAction('retry-checks', () => onRunChecks({
+          sessionId: session.id,
+          commands,
+        }))}
+      />
+      {planPicker}
 
-        {verifiedArtifacts.length > 0 && (
-          <div className="te-delivery-section">
-            <div className="te-section-head">已核实产物 · {verifiedArtifacts.length} 项</div>
+      <DisclosureGrid mode="flow" open={expanded} animated={files.length + checks.length + verifiedArtifacts.length <= 40}>
+        <div className="flex min-w-0 flex-col gap-3">
+          {latestVerification && <div className="te-delivery-section text-my-xs text-my-secondary">
+            <div className="flex flex-wrap items-center gap-2 tabular-nums">
+              <span>{currentVerification ? '人工验证' : '上次验证'} · {latestVerification.result === 'passed' ? '通过' : '退回'}</span>
+              <span>{formatClockTime(latestVerification.recordedAt)}</span>
+              <span>{latestVerification.members.length} 个目录</span>
+              <span>{latestVerification.members.reduce((sum, member) => sum + member.services.length, 0)} 个服务</span>
+            </div>
+            {!verificationReturned && latestVerification.note && <p className="break-words">{latestVerification.note}</p>}
+          </div>}
+          {(checks.length > 0 || canCheck && primary !== 'checks') && (
+            <div className="te-delivery-section">
+              <div className="te-section-head">
+                <span>项目检查</span>
+                {primary !== 'checks' && checkAction}
+              </div>
+              {checks.map((check, index) => <CheckResultRow key={`${check.command}-${check.ranAt}-${index}`} check={check} />)}
+            </div>
+          )}
+          {(session.intent === 'implement' || files.length > 0) && (
+            <TaskChangeList key={delivery?.turnChanges?.after ? 'turn' : 'current'} session={session} busy={busy}
+              onRevert={() => void runAction('revert', () => onRevertTurn(session.id))} />
+          )}
+          {verifiedArtifacts.length > 0 && <div className="te-delivery-section">
+            <div className="te-section-head">已核实产物</div>
             {verifiedArtifacts.map(({ path, sourceRunId, bytes }) => {
               const open = expandedFile === path
               const label = <span className="min-w-0 break-all font-mono text-my-xs">{path}</span>
@@ -354,122 +389,37 @@ export function DeliveryVerificationCard({
                     </span>
                     {size}
                   </button>
-                  <DisclosureGrid open={open} innerClassName="px-2.5 pb-2.5">
-                    {open && <ArtifactPreview sessionId={session.id} runId={sourceRunId} path={path} />}
+                  <DisclosureGrid mode="flow" open={open} innerClassName="px-2.5 pb-2.5">
+                    <ArtifactPreview sessionId={session.id} runId={sourceRunId} path={path} />
                   </DisclosureGrid>
                 </div>
               )
             })}
-          </div>
-        )}
+          </div>}
 
-        {errorText && (
-          <div className="te-alert-inline" role="alert">
-            {errorText}
-          </div>
-        )}
-
-        {planPicker}
-        <div className="flex items-center gap-2 flex-wrap">
-          {delivery?.syncedToTaskAt ? (
-            <span
-              className="te-tone-pill"
-              data-tone="success"
-              title={`同步时间：${formatClockTime(delivery.syncedToTaskAt)}`}
-            >
-              <Check size={11} aria-hidden="true" />
-              <span>已同步到 {syncTargetLabel}</span>
-            </span>
-          ) : (
-            (hasAssistantOutput || verifiedArtifacts.length > 0) && (
-              <Button
-                size="sm"
-                variant="soft"
-                disabled={busyAction !== null}
-                onClick={() => void runAction('sync', () => onSyncOutputs({ sessionId: session.id }))}
-              >
-                <Share2 size={12} aria-hidden="true" />
-                <span>{busyAction === 'sync' ? '同步中…' : `同步${verifiedArtifacts.length ? '成果' : '结论'}到 ${syncTargetLabel}`}</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {primary !== 'submit' && submitAction}
+            {primary !== 'sync' && syncAction}
+            {reviewSessionId && onOpenSession && (
+              <Button size="sm" variant="ghost" onClick={() => onOpenSession(reviewSessionId)}>
+                <Eye size={12} aria-hidden="true" />打开独立复核
               </Button>
-            )
-          )}
-
-          {reviews}
-        </div>
-      </section>
-    )
-  }
-
-  return (
-    <section className="te-delivery-card" aria-label="改动与检查">
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2">
-          <FileCheck2 size={14} className="text-my-secondary" aria-hidden="true" />
-          <span className="text-my-sm font-medium text-my-primary">改动与检查</span>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          {reviews}
-        </div>
-      </div>
-      {planPicker}
-
-      {projectChecks}
-      {verificationEvidence}
-      {changes}
-
-      {/* 已核实产物（严格仅展示 verifiedExists === true） */}
-      {verifiedArtifacts.length > 0 && (
-        <div className="te-delivery-section">
-          <div className="te-section-head">
-            <span>已核实产物 · {verifiedArtifacts.length} 项</span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {verifiedArtifacts.map((artifact) => (
-              <span
-                key={artifact.path}
-                className="te-tone-pill"
-                data-tone="success"
-                title={artifact.path}
-              >
-                <Check size={11} aria-hidden="true" />
-                <span>{artifact.label}</span>
-              </span>
-            ))}
+            )}
+            {(isPlan || session.intent === 'implement' && (files.length > 0 || hasAssistantOutput)) && (
+              session.workspaceKey === 'local'
+                ? <LocalSessionReview session={session} selected={selected} disabled={busy} />
+                : collaboration.button('review', selected)
+            )}
+            {collaboration.button('runs')}
           </div>
         </div>
-      )}
-
-      {errorText && (
-        <div className="te-alert-inline" role="alert">
-          {errorText}
-        </div>
-      )}
-
-      <div className="te-delivery-footer">
-        <div className="flex items-center gap-2 flex-wrap">
-          {delivery?.syncedToTaskAt ? (
-            <span
-              className="te-tone-pill"
-              data-tone="success"
-              title={`同步时间：${formatClockTime(delivery.syncedToTaskAt)}`}
-            >
-              <Check size={11} aria-hidden="true" />
-              <span>已同步到 {syncTargetLabel}</span>
-            </span>
-          ) : (
-            <Button
-              size="sm"
-              variant="soft"
-              disabled={busyAction !== null}
-              onClick={() => void runAction('sync', () => onSyncOutputs({ sessionId: session.id }))}
-            >
-              <Share2 size={12} aria-hidden="true" />
-              <span>{busyAction === 'sync' ? '更新中…' : '更新任务成果'}</span>
-            </Button>
-          )}
-        </div>
-      </div>
+      </DisclosureGrid>
+      {collaboration.dialog}
+      <ModalPresence value={deliverySession === session.id}>
+        {() => <LazyStage layout="flow" label="读取工单">
+          <TaskExternalDeliveryAction session={session} onClose={() => setDeliverySession(undefined)} />
+        </LazyStage>}
+      </ModalPresence>
     </section>
   )
 }

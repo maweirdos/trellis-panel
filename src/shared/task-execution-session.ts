@@ -236,13 +236,17 @@ export const taskExecutionDiffFileSchema = z.object({
 })
 export type TaskExecutionDiffFile = z.infer<typeof taskExecutionDiffFileSchema>
 
-export const taskExecutionCheckResultSchema = z.object({
+export const taskExecutionCheckSummarySchema = z.object({
   command: z.string().min(1),
   exitCode: z.number().int().nullable(),
-  output: z.string(),
   passed: z.boolean(),
   ranAt: z.string().min(1),
   durationMs: z.number().nonnegative(),
+})
+export type TaskExecutionCheckSummary = z.infer<typeof taskExecutionCheckSummarySchema>
+
+export const taskExecutionCheckResultSchema = taskExecutionCheckSummarySchema.extend({
+  output: z.string(),
 })
 export type TaskExecutionCheckResult = z.infer<typeof taskExecutionCheckResultSchema>
 
@@ -265,6 +269,8 @@ export const taskExecutionDeliverySchema = z.object({
   childTurnCheckpointShas: z.record(z.string().min(1), z.string().min(1)).optional(),
   files: z.array(taskExecutionDiffFileSchema),
   checks: z.array(taskExecutionCheckResultSchema),
+  /** 每条命令最近一次被替换或清空的结果，仅用于对照。 */
+  previousChecks: z.array(taskExecutionCheckSummarySchema).optional(),
   artifacts: z.array(taskExecutionArtifactSchema),
   adoptedAt: z.string().min(1).optional(),
   adoptTargetBranch: z.string().min(1).optional(),

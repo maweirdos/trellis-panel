@@ -1,4 +1,5 @@
 import { useRef, useState, type JSX } from 'react'
+import { Check, FileText, ScrollText } from 'lucide-react'
 import { Button, LabeledDisclosure } from '@/my/ui'
 import { isAcpPermissionReviewable } from '@shared/acp-permission-review'
 import type { ProductTaskView } from '@shared/product-task-entry'
@@ -48,7 +49,7 @@ export function TaskPermission({ request, disabled, respond }: {
 }
 
 const inputLabels = { full: '全文', partial: '部分正文', 'index-only': '仅索引', omitted: '未带入', unavailable: '不可用' }
-const deliveryLabels = { prepared: '已组装', admitted: '已受理', 'not-sent': '已确认未发送', unknown: '发送结果待核对', written: '已写入原生回合' }
+const deliveryLabels = { prepared: '已准备', admitted: '已受理', 'not-sent': '未发送', unknown: '发送结果待核对', written: '材料回执待核对' }
 
 export function ProductTaskEvidence({ view, actor }: { view: ProductTaskView; actor: string }): JSX.Element {
   const preflight = view.contextPreflight
@@ -57,28 +58,39 @@ export function ProductTaskEvidence({ view, actor }: { view: ProductTaskView; ac
   const written = view.promptWritten && evidence?.delivery === 'written' && session?.turnId &&
     session.connectionGeneration && evidence.packetDigest && evidence.packetDigest === preflight?.packetDigest
   const reduced = view.state === 'prepared' && preflight?.needsConfirmation
+  const preview = preflight?.entries.filter(item => item.status === 'full' || item.status === 'partial') ?? []
+  const titles = preflight ? preview : view.materials
+  const summary = reduced ? '部分材料需要确认' : written ? '本轮已发送' : preflight ? '本轮材料' : '已采用'
   return <div className="min-w-0 space-y-2">
-    {evidence && <p className="my-item-description break-words">
-      {written ? '已向本轮发送固定输入' : evidence.delivery ? deliveryLabels[evidence.delivery] : view.promptWritten ? '已发送本轮请求' : '尚未取得发送回执'}
-      {view.promptWritten && (session?.modelId ? ` · 本轮模型 ${session.modelId}` : ' · 模型回执待核对')}
-    </p>}
+    {evidence && <div role="status" className="flex flex-wrap items-center gap-1.5 text-my-xs text-my-secondary">
+      {written && <Check size={13} className="my-check-draw text-my-success-text" aria-hidden="true" />}
+      <span key={written ? 'written' : evidence.delivery} className="my-phase-swap">
+        {written ? '已送达本轮' : evidence.delivery ? deliveryLabels[evidence.delivery] : view.promptWritten ? '已发送请求' : '等待发送回执'}
+      </span>
+      {view.promptWritten && session?.modelId && <span className="break-all">· {session.modelId}</span>}
+    </div>}
     {(preflight || view.materials.length > 0) && <LabeledDisclosure key={preflight?.reviewDigest} defaultOpen={reduced}
-      label={reduced ? '部分建议材料无法全文带入' : written ? '本轮发送的材料与规则' : '已采用的材料与规则'}>
+      label={<span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 break-all">
+        <span className={reduced ? 'text-my-warning-text' : undefined}>{summary}</span>
+        {titles.slice(0, 2).map((item, index) => <span key={index} className="max-w-48 truncate text-my-primary" title={item.title}>{item.title}</span>)}
+        {titles.length > 2 && <span className="tabular-nums">+{titles.length - 2}</span>}
+      </span>}>
       <ul className="mt-2 min-w-0 space-y-2 text-my-xs text-my-secondary">
         {preflight ? preflight.entries.map(item => <li className="min-w-0" key={item.selection.id}>
-          <div className="flex flex-wrap justify-between gap-x-2">
-            <span className="my-item-title break-all">{item.title}</span>
-            <span className="my-item-description">{item.selection.required ? '必需 · ' : ''}{inputLabels[item.status]} · {item.deliveredBytes} / {item.sourceBytes} B</span>
+          <div className="flex flex-wrap items-center gap-x-2">
+            {item.selection.source.kind === 'governance' ? <ScrollText size={13} /> : <FileText size={13} />}
+            <span className="min-w-0 flex-1 break-all text-my-primary">{item.title}</span>
+            <span className={item.status !== 'full' ? 'text-my-warning-text' : undefined}>{item.selection.required ? '必需 · ' : ''}{inputLabels[item.status]}</span>
           </div>
-          <div className="my-item-description break-all">{item.selection.source.kind === 'governance' || item.selection.source.kind === 'confirmed-document'
-            ? `版本 ${item.selection.source.versionId} · ` : ''}正文摘要 {item.sourceDigest}</div>
         </li>) : view.materials.map((item, index) => <li key={index} className="break-all">{item.title} · {item.version}</li>)}
       </ul>
     </LabeledDisclosure>}
-    {view.executionId && <LabeledDisclosure label="执行依据">
+    {(view.executionId || preflight) && <LabeledDisclosure label="执行依据">
       <dl className="mt-2 space-y-1 break-all text-my-xs text-my-secondary">
         <div>处理人　{actor}</div>
-        <div>执行　{view.executionId} · 第 {view.generation} 代{view.attempt && ` · 第 ${view.attempt} 次`}</div>
+        {view.executionId && <div>执行　{view.executionId} · 第 {view.generation} 代{view.attempt && ` · 第 ${view.attempt} 次`}</div>}
+        {preflight?.entries.map(item => <div key={item.selection.id}>{item.title} · {item.deliveredBytes} / {item.sourceBytes} B · {item.selection.source.kind === 'governance' || item.selection.source.kind === 'confirmed-document'
+          ? `版本 ${item.selection.source.versionId} · ` : ''}正文摘要 {item.sourceDigest}</div>)}
         {view.preparationId && <div>准备　{view.preparationId}</div>}
         {preflight && <div>输入摘要　{preflight.inputDigest}</div>}
         {evidence && session && <>

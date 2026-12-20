@@ -53,6 +53,7 @@ import type { TaskChanges, TaskChangesRequest } from '@shared/task-changes'
 import type { CodeDeliveryPreview, CodeDeliveryPreviewRequest, CodeDeliveryRequest } from '@shared/task-code-delivery'
 import {
   type TaskExecutionBotDelegation,
+  type TaskExecutionCheckResult,
   type TaskExecutionDeletePreflight,
   type TaskExecutionDeletePreflightInput,
   type TaskExecutionDelivery,
@@ -78,6 +79,7 @@ import {
   panelSelectionError,
   sameTaskExternalRef,
   PANEL_READONLY_UNAVAILABLE,
+  taskExecutionCheckSummarySchema,
   taskExecutionLaunchRequestSchema,
 } from '@shared/task-execution-session'
 import type { TaskReleaseRequest, TaskReleaseResult } from '@shared/task-release'
@@ -154,6 +156,29 @@ interface SessionPoller {
 
 function isNonGitParent(workspace: TaskExecutionWorkspace): boolean {
   return workspace.baseBranch === 'multi-repo' && !existsSync(join(workspace.repoRoot, '.git'))
+}
+
+function updateProjectChecks(
+  delivery: TaskExecutionDelivery | undefined,
+  results: readonly TaskExecutionCheckResult[] | 'clear',
+): Pick<TaskExecutionDelivery, 'checks' | 'previousChecks'> {
+  // Child commands include the repository prefix. Keep it as part of the exact key.
+  const checks = new Map(delivery?.checks.map(check => [check.command, check]))
+  const previous = new Map(delivery?.previousChecks?.map(check => [check.command, check]))
+  const remember = (check: TaskExecutionCheckResult) => {
+    previous.set(check.command, taskExecutionCheckSummarySchema.parse(check))
+  }
+  if (results === 'clear') {
+    for (const check of checks.values()) remember(check)
+    checks.clear()
+  } else {
+    for (const result of results) {
+      const replaced = checks.get(result.command)
+      if (replaced) remember(replaced)
+      checks.set(result.command, result)
+    }
+  }
+  return { checks: [...checks.values()], previousChecks: previous.size ? [...previous.values()] : undefined }
 }
 
 async function refreshDelivery(session: TaskExecutionSession, writes?: ReturnType<typeof directFileWrites>): Promise<TaskExecutionDelivery> {
@@ -1115,7 +1140,12 @@ export class TaskExecutionOrchestrator {
           this.saveAndEmit({
             ...latest,
             status: resolvedStatus,
-            delivery: nextDelivery,
+            // A check may have finished while the background diff was being collected.
+            delivery: {
+              ...nextDelivery,
+              checks: latest.delivery?.checks ?? [],
+              previousChecks: latest.delivery?.previousChecks,
+            },
             updatedAt: new Date().toISOString(),
           })
         })
@@ -2114,7 +2144,7 @@ export class TaskExecutionOrchestrator {
           ...session.delivery,
           files: session.delivery?.files ?? [],
           artifacts: session.delivery?.artifacts ?? [],
-          checks: [],
+          ...updateProjectChecks(session.delivery, 'clear'),
           turnChanges: undefined,
           lastTurnCheckpointSha: undefined,
           childTurnCheckpointShas: undefined,
@@ -2214,7 +2244,13 @@ export class TaskExecutionOrchestrator {
           const before = await captureTurnPoints(session.workspace).catch(() => [])
           if (!isCurrent()) throw new Error('执行目录已变化，请重新核对。')
           const starting = this.saveAndEmit({ ...session, engine: effectiveEngine, status: 'preparing', manualStartReady: undefined, updatedAt: now,
-            delivery: { files: [], checks: [], artifacts: [], ...session.delivery, turnChanges: { before } },
+            delivery: {
+              files: [],
+              artifacts: [],
+              ...session.delivery,
+              ...updateProjectChecks(session.delivery, 'clear'),
+              turnChanges: { before },
+            },
             turnDelivery: { commandId, messageId, kind: 'initial', state: 'pending', digest: session.brief.contextDigest, sourceDigest: session.sourceDigest },
             messages: [...session.messages, { id: messageId, role: 'user', text: input.text, createdAt: now, turnIndex: 0 }],
           })
@@ -2241,7 +2277,7 @@ export class TaskExecutionOrchestrator {
             this.saveAndEmit({
               ...starting,
               status: notAdmitted ? 'stopped' : 'reconciling',
-              ...(notAdmitted && { turnDelivery: undefined, messages: session.messages }),
+              ...(notAdmitted && { turnDelivery: undefined, messages: session.messages, delivery: session.delivery }),
               ...(notAdmitted && { manualStartReady: true as const }),
               error: formatUserFacingExecutionError(threadRes, '启动执行线程失败'),
               updatedAt: new Date().toISOString(),
@@ -2604,20 +2640,10 @@ export class TaskExecutionOrchestrator {
           return fail('任务或工作目录已变化，请返回原会话重新检查。')
         }
 
-        const mergedChecks = [...(session.delivery?.checks ?? [])]
-        for (const result of checkResults) {
-          const existingIdx = mergedChecks.findIndex((c) => c.command === result.command)
-          if (existingIdx >= 0) {
-            mergedChecks[existingIdx] = result
-          } else {
-            mergedChecks.push(result)
-          }
-        }
-
         const now = new Date().toISOString()
         const updated = this.saveAndEmit({
           ...session,
-          delivery: { ...collected, checks: mergedChecks },
+          delivery: { ...collected, ...updateProjectChecks(session.delivery, checkResults) },
           updatedAt: now,
         })
         return succeed(updated)
@@ -2751,7 +2777,7 @@ export class TaskExecutionOrchestrator {
           delivery: {
             ...collected,
             turnChanges: undefined,
-            checks: [],
+            ...updateProjectChecks(session.delivery, 'clear'),
             syncedToTaskAt: undefined,
             adoptedAt: undefined,
             adoptTargetBranch: undefined,

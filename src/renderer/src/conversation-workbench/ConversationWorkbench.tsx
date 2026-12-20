@@ -3075,7 +3075,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       ? (linkedSession.workspace.isolation === 'worktree' ? 'Worktree' : linkedSession.workspace.isolation === 'readonly' ? '只读' : '当前目录')
       : undefined
     const branchLabel = linkedSession?.workspace.worktreeBranch ?? linkedSession?.workspace.baseBranch
-    const materialCount = linkedSession?.brief.pinnedMaterials.length ?? 0
+    const materials = linkedSession?.brief.pinnedMaterials
+    const rules = linkedSession?.brief.matchedRuleTitles
     return {
       id: origin.id,
       providerLabel,
@@ -3085,11 +3086,17 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       ...(isolationLabel ? { isolationLabel } : {}),
       ...(branchLabel ? { branchLabel } : {}),
       ...(linkedSession?.workspace.repoName ? { repoName: linkedSession.workspace.repoName } : {}),
-      ...(materialCount > 0 ? { materialCount } : {}),
+      materials,
+      rules,
       onOpenOrigin: () => openWorkOrigin(origin, linkedSession),
     }
   }, [linkedSession, selectedThread])
 
+  // A stale projection may briefly coexist with a new task or a pending follow-up.
+  const resultRunId = linkedSession?.turnDelivery?.runId
+  const taskResult = lockedThread && projection?.thread.id === lockedThread.threadId &&
+    !pendingRun && !isTimelineWorking && !read?.error && (!resultRunId || projection.runs.at(-1)?.id === resultRunId)
+    ? lockedThread.taskResult : undefined
   const canOpenChanges = Boolean(
     panelKey && projection && !taskScope && !compact && (projectAvailable || projection.checkpoints.length > 0),
   )
@@ -4251,7 +4258,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           onEdit={writable && projection ? stableEditMessage : undefined}
           emptyTitle={target ? '暂无消息' : activeAgentContext ? `与 ${activeAgentContext.name} 开始对话` : undefined}
           hideEmptyState={Boolean(read?.error) || Boolean(isPersonalBriefHost && !activeAgentContext && draftIsEmpty)}
-          footer={draftIsEmpty && activeAgentContext ? (
+          footer={taskResult ?? (draftIsEmpty && activeAgentContext ? (
             <div className="mx-auto mb-2 flex flex-wrap items-center justify-center gap-2 text-my-xs text-my-tertiary">
               <span className="inline-flex items-center gap-1.5 rounded-my-base border border-my-line bg-my-panel px-2.5 py-1 text-my-secondary">
                 <AgentAvatar avatarId={activeAgentAvatarId} size={15} />
@@ -4273,7 +4280,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               runningCount={assistantRunningCount}
               onOpenActivity={() => toggleAssistantDrawer('activity')}
             />
-          ) : undefined)} />
+          ) : undefined))} />
         <div className="my-conversation-column conversation-controls">
           {projection && <>
             <ConversationSubagentBar

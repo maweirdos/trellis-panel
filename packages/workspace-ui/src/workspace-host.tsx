@@ -28,6 +28,7 @@ export interface EmbeddedCruxChatConfig {
     readonly headerTrailingActions?: ReactNode
     readonly overflowActions?: (close: () => void) => ReactNode
     readonly headerExtra?: ReactNode
+    readonly taskResult?: ReactNode
     readonly headerActions?: ReactNode
   }
 }
