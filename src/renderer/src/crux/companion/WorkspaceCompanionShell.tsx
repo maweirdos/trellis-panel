@@ -56,6 +56,8 @@ export function WorkspaceCompanionShell({
 
   const [tabs, setTabs] = useState<CompanionTab[]>([])
   const [activeTabId, setActiveTabId] = useState<string | null>(null)
+  const [readingTask, setReadingTask] = useState(false)
+  const [singlePane, setSinglePane] = useState(false)
   const [mode, setMode] = useState<CompanionStageMode>('drawer')
   const [swappedArtifactKey, setSwappedArtifactKey] = useState<string | null>(null)
   const [drawerWidthPx, setDrawerWidthPx] = useState<number | null>(null)
@@ -83,6 +85,17 @@ export function WorkspaceCompanionShell({
 
   // 窄窗口进入双栏/沉浸态时柔和借用左侧导航宽度，退出自动恢复；抽屉态永不干涉侧栏
   const needsWideStage = open && mode !== 'drawer'
+  useEffect(() => {
+    const drawer = drawerRef.current
+    if (!drawer || !needsWideStage) return
+    const observer = new ResizeObserver(([entry]) => {
+      const narrow = entry.contentRect.width < 900
+      setSinglePane(narrow)
+      if (!narrow) setReadingTask(false)
+    })
+    observer.observe(drawer)
+    return () => observer.disconnect()
+  }, [needsWideStage])
   useEffect(() => {
     const isNarrow = typeof window !== 'undefined' && window.innerWidth < NARROW_SPLIT_BREAKPOINT
     if (needsWideStage && isNarrow) {
@@ -118,6 +131,7 @@ export function WorkspaceCompanionShell({
   }, [tabs, swappedArtifactKey])
 
   const openArtifact = useCallback((artifact: CompanionArtifact): void => {
+    setReadingTask(false)
     setTabs((prev) => {
       const exists = prev.some((tab) => tab.id === artifact.key)
       if (exists) {
@@ -131,6 +145,7 @@ export function WorkspaceCompanionShell({
   }, [])
 
   const openAgentChat = useCallback((options: CompanionAgentLaunchOptions): void => {
+    setReadingTask(false)
     useAgentChatBridge.getState().selectAgentForCompanion(
       options.agentId,
       options.runtimeKind || options.workingDirectory
@@ -165,6 +180,7 @@ export function WorkspaceCompanionShell({
   const openTaskExecution = useCallback<CompanionHostBridge['openTaskExecution']>(
     (options): void => {
       const tabId = `execution:${options.sessionId}`
+      setReadingTask(false)
       setTabs((prev) => {
         if (prev.some((tab) => tab.id === tabId)) {
           return prev.map((tab) =>
@@ -193,6 +209,7 @@ export function WorkspaceCompanionShell({
   )
 
   const closeCompanionStage = useCallback((): void => {
+    setReadingTask(false)
     setSwappedArtifactKey(null)
     setMode('drawer')
   }, [])
@@ -334,7 +351,9 @@ export function WorkspaceCompanionShell({
   } as CSSProperties
 
   const activeArtifactInRight = activeTab?.kind === 'artifact' ? activeTab.artifact : null
-  const showCompanionStage = mode !== 'drawer' && tabs.length > 0
+  const showCompanionStage = mode !== 'drawer' && tabs.length > 0 && ownerKey === lastOwnerRef.current
+  const stacked = showCompanionStage && singlePane && mode === 'split' && !swappedArtifact
+  const showTask = stacked && readingTask
 
   return (
     <>
@@ -353,6 +372,7 @@ export function WorkspaceCompanionShell({
         className="companion-drawer"
         data-state={presence.state}
         data-mode={mode}
+        data-stack={stacked ? showTask ? 'task' : 'work' : undefined}
         data-variant={isEmbedded ? 'embedded' : undefined}
         style={isEmbedded ? { '--companion-split-left': `${splitLeftPct ?? defaultSplitPct}%` } as CSSProperties : drawerStyle}
         aria-label="任务与产物协同工作台"
@@ -407,7 +427,7 @@ export function WorkspaceCompanionShell({
         </div>
 
         {/* 双栏拖拽中缝 */}
-        {showCompanionStage && mode === 'split' && (
+        {showCompanionStage && mode === 'split' && !stacked && (
           <div
             role="separator"
             aria-orientation="vertical"
@@ -423,9 +443,14 @@ export function WorkspaceCompanionShell({
         {showCompanionStage && (
           <aside className="companion-stage-pane" aria-label="右侧伴随舞台">
             <header className="companion-stage-header">
+              {stacked && <Button size="sm" variant={showTask ? 'soft' : 'ghost'}
+                aria-pressed={showTask}
+                onClick={() => setReadingTask(value => !value)}>
+                <FileText size={13} aria-hidden="true" />任务详情
+              </Button>}
               <div className="companion-tab-strip" role="tablist" aria-label="伴随工作标签">
                 {tabs.map((tab) => {
-                  const isActive = activeTab?.id === tab.id
+                  const isActive = !showTask && activeTab?.id === tab.id
                   const isSwappedLeft = tab.kind === 'artifact' && swappedArtifact?.key === tab.artifact.key
                   return (
                     <div
@@ -439,6 +464,7 @@ export function WorkspaceCompanionShell({
                         if (tab.kind === 'artifact' && swappedArtifact?.key === tab.artifact.key) {
                           setSwappedArtifactKey(null)
                         }
+                        setReadingTask(false)
                         setActiveTabId(tab.id)
                       }}
                       onKeyDown={(event) => {
@@ -447,6 +473,7 @@ export function WorkspaceCompanionShell({
                           if (tab.kind === 'artifact' && swappedArtifact?.key === tab.artifact.key) {
                             setSwappedArtifactKey(null)
                           }
+                          setReadingTask(false)
                           setActiveTabId(tab.id)
                         }
                       }}
@@ -472,6 +499,7 @@ export function WorkspaceCompanionShell({
                       <button
                         type="button"
                         className="companion-tab-close"
+                        onKeyDown={event => event.stopPropagation()}
                         aria-label={`关闭标签 ${tab.title}`}
                         onClick={(event) => {
                           event.stopPropagation()
@@ -516,7 +544,7 @@ export function WorkspaceCompanionShell({
                 {(activeArtifactInRight || (activeTab?.kind === 'agent' && firstArtifactTab)) && (
                   <span className="companion-header-divider" aria-hidden="true" />
                 )}
-                {(activeArtifactInRight || activeTab?.kind === 'execution') && mode !== 'immersive' && (
+                {!stacked && (activeArtifactInRight || activeTab?.kind === 'execution') && mode !== 'immersive' && (
                   <Tooltip label="放大预览">
                     <Button
                       size="sm"

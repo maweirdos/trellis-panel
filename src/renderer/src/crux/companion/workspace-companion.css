@@ -150,6 +150,25 @@
   display: none;
 }
 
+/* Preserve both scroll containers and the composer when the drawer fits only one pane. */
+.companion-drawer[data-stack] > .companion-primary-pane {
+  position: absolute;
+  inset: var(--my-workspace-header-height) 0 0;
+  z-index: 1;
+}
+
+.companion-drawer[data-stack] > .companion-primary-pane,
+.companion-drawer[data-stack] > .companion-stage-pane > .companion-stage-body {
+  transition: opacity var(--my-motion-fast) var(--my-ease-out), visibility var(--my-motion-fast);
+}
+
+.companion-drawer[data-stack='work'] > .companion-primary-pane,
+.companion-drawer[data-stack='task'] > .companion-stage-pane > .companion-stage-body {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* 中央可拖拽分栏线 */
 .companion-center-splitter {
   position: relative;
@@ -573,6 +592,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .companion-drawer[data-stack] > .companion-primary-pane,
+  .companion-drawer[data-stack] > .companion-stage-pane > .companion-stage-body,
   .companion-drawer,
   .companion-stage-pane,
   .companion-backdrop,
