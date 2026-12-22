@@ -1677,6 +1677,7 @@ export function DisclosureGrid({
 }): JSX.Element | null {
   const isReveal = mode === 'reveal'
   const shouldAnimateFlow = !isReveal && animated && !prefersReducedMotion()
+  const shouldAnimateReveal = isReveal && animated && !prefersReducedMotion()
   const presence = usePresence(open, shouldAnimateFlow ? durationMs : 0)
   const [expanded, setExpanded] = useState(open)
   const [settled, setSettled] = useState(open)
@@ -1738,10 +1739,19 @@ export function DisclosureGrid({
 
   if (!presence.mounted) return null
   if (isReveal) {
-    const animateReveal = animated && !prefersReducedMotion()
     return (
-      <div className={clsx('my-disclosure-reveal', className)} data-animated={animateReveal ? 'true' : undefined}>
-        <div className={clsx('my-disclosure-reveal-inner', innerClassName)}>{children}</div>
+      <div
+        className={clsx('my-disclosure-reveal', className)}
+        data-animated={shouldAnimateReveal ? 'true' : undefined}
+        data-state={presence.state}
+      >
+        <div
+          ref={innerRef}
+          className={clsx('my-disclosure-reveal-inner', innerClassName)}
+          aria-hidden={!open || undefined}
+        >
+          {children}
+        </div>
       </div>
     )
   }

@@ -94,6 +94,7 @@ export type ConversationTimelineWorkEntry = {
 export type ConversationTimelineReasoningEntry = {
   readonly kind: 'reasoning'
   readonly id: string
+  readonly runId?: string
   readonly text: string
   readonly streaming: boolean
   readonly at?: string
@@ -129,6 +130,7 @@ export type ConversationTimelineRow =
   | {
       readonly kind: 'work-group'
       readonly id: string
+      readonly runId?: string
       readonly active?: boolean
       readonly durationMs?: number
       readonly entries: readonly ConversationTimelineProcessEntry[]
@@ -136,7 +138,9 @@ export type ConversationTimelineRow =
   | {
       readonly kind: 'work-fold'
       readonly id: string
+      readonly runId?: string
       readonly section?: 'summary'
+      readonly settledTurn?: boolean
       readonly durationMs: number
       readonly entries: readonly ProcessEntry[]
     }
@@ -442,11 +446,11 @@ function isNonEmptyBoundary(entry: ConversationTimelineEntry): boolean {
 }
 
 /**
- * 统一的回合阶段切分器：
- * - 所有非空模型旁白/回答、代码变更卡、计划、子代理与系统通知作为一等阅读骨架保留在顶层；
- * - 两段骨架之间的所有微思考与工具调用合并为单一过程阶段；
- * - 活跃尾段输出为 work-group（运行中 3 步滚动窗口 + 底行实时思考链），
- *   前序已完成段以及已结束/中止/失败回合的所有阶段一律收口为 work-fold（单行复合动词胶囊）。
+ * 统一的回合阶段切分器（Codex 式两阶段节奏）：
+ * - Settled 前（运行中、未结束、中止或失败）：所有非空模型旁白、活跃工具段、计划、子代理与系统通知作为一等阅读骨架保留在顶层；
+ *   两段旁白之间的微思考与工具调用归入阶段组（活跃尾段为 work-group，前序已完成段为 work-fold）。
+ * - Settled 后（正常完成且存在非流式最终回答）：最终回答之前的中间旁白、微思考与工具调用整体收口为单行 settledTurn 摘要（work-fold），
+ *   展开后与正文齐左回看并按原分段保留可展开的工具子组；计划/子代理/系统通知等交互边界仍保留在顶层。
  */
 function segmentTurnTimeline(
   run: ConversationRun,
@@ -490,6 +494,7 @@ function segmentTurnTimeline(
       rows.push({
         kind: 'work-group',
         id: phaseId,
+        runId: run.id,
         active: true,
         ...(durationMs > 0 ? { durationMs } : {}),
         entries: current,
@@ -500,9 +505,92 @@ function segmentTurnTimeline(
     rows.push({
       kind: 'work-fold',
       id: phaseId,
+      runId: run.id,
       durationMs,
       entries: current,
     })
+  }
+
+  const finalEntry = finalIndex >= 0 ? entries[finalIndex] : undefined
+  const isSettledTurn =
+    run.status === 'completed'
+    && !run.outcomeUnknown
+    && !run.lifecycle?.backgroundRunning
+    && finalEntry?.kind === 'message'
+    && !finalEntry.message.streaming
+
+  if (isSettledTurn && finalEntry) {
+    const start = timelineTime(run.startedAt ?? run.requestedAt)
+    const end = timelineTime(run.completedAt)
+    const runDurationMs = start !== undefined && end !== undefined && end >= start ? end - start : 0
+    const precedingEntries = entries.slice(0, finalIndex)
+    const hasTopBoundaryBeforeFinal = precedingEntries.some(
+      entry => !isProcessEntry(entry) && entry.kind !== 'message',
+    )
+
+    let settledBucket: ProcessEntry[] = []
+    const flushSettledBucket = (): void => {
+      if (!settledBucket.length) return
+      const current = settledBucket
+      settledBucket = []
+
+      // 仅含单条纯思考（无工具、无中间旁白）时直接呈现单行「思考 持续了 X 秒」
+      if (current.length === 1 && current[0].kind === 'reasoning') {
+        rows.push(current[0])
+        return
+      }
+
+      const entriesDurationMs = computeEntriesDurationMs(current)
+      const durationMs = !hasTopBoundaryBeforeFinal && runDurationMs > 0
+        ? Math.max(runDurationMs, entriesDurationMs)
+        : entriesDurationMs > 0
+          ? entriesDurationMs
+          : runDurationMs
+
+      rows.push({
+        kind: 'work-fold',
+        id: `turn-summary:${run.id}:${current[0].id}`,
+        runId: run.id,
+        section: 'summary',
+        settledTurn: true,
+        durationMs,
+        entries: current,
+      })
+    }
+
+    for (const entry of precedingEntries) {
+      if (entry.kind === 'message') {
+        if (entry.message.text.trim()) settledBucket.push(entry)
+        continue
+      }
+      if (isProcessEntry(entry)) {
+        settledBucket.push(entry)
+        continue
+      }
+      flushSettledBucket()
+      rows.push(entry)
+    }
+    flushSettledBucket()
+
+    // 紧邻单行 Settled 摘要之后直接衔接正文（不加常驻横线，仅在展开回看时以底部发丝线分隔）
+    const previousRow = rows.at(-1)
+    const precededBySettledFold = Boolean(previousRow?.kind === 'work-fold' && previousRow.settledTurn)
+    rows.push(!precededBySettledFold && rows.length > 1 ? { ...finalEntry, section: 'answer' } : finalEntry)
+
+    for (let index = finalIndex + 1; index < entries.length; index += 1) {
+      const entry = entries[index]
+      if (isProcessEntry(entry)) {
+        bucket.push(entry)
+        continue
+      }
+      if (entry.kind === 'message' && !entry.message.text.trim()) {
+        continue
+      }
+      flushBucket(false)
+      rows.push(entry)
+    }
+    flushBucket(!hasSubstantiveEntryAfter(entries.length))
+    return rows
   }
 
   for (let index = 0; index < entries.length; index += 1) {
@@ -519,32 +607,6 @@ function segmentTurnTimeline(
     rows.push(entry)
   }
   flushBucket(!hasSubstantiveEntryAfter(entries.length))
-
-  // 正常完成且存在最终回答时，为单前置胶囊回填整轮兜底耗时，并为多阶段长回合的最终回答加浅色分隔线
-  if (run.status === 'completed' && !run.outcomeUnknown && !run.lifecycle?.backgroundRunning && finalIndex >= 0) {
-    const finalEntry = entries[finalIndex]
-    if (finalEntry?.kind === 'message' && !finalEntry.message.streaming) {
-      const finalRowIndex = rows.findIndex(row => row.kind === 'message' && row.id === finalEntry.id)
-      if (finalRowIndex === 1) {
-        const leading = rows[0]
-        if (leading.kind === 'work-fold') {
-          const start = timelineTime(run.startedAt ?? run.requestedAt)
-          const end = timelineTime(run.completedAt)
-          const runDurationMs = start !== undefined && end !== undefined && end >= start ? end - start : 0
-          rows[0] = {
-            ...leading,
-            section: 'summary',
-            durationMs: leading.durationMs > 0 ? leading.durationMs : runDurationMs,
-          }
-        }
-      } else if (finalRowIndex > 1) {
-        const finalRow = rows[finalRowIndex]
-        if (finalRow.kind === 'message') {
-          rows[finalRowIndex] = { ...finalRow, section: 'answer' }
-        }
-      }
-    }
-  }
 
   return rows
 }
@@ -753,6 +815,7 @@ export function deriveTimelineRows(
           append({
             kind: 'reasoning',
             id: item.id,
+            runId: run.id,
             text: item.text.trim(),
             streaming,
             ...itemTiming(item.startedAt, settledNormally ? item.completedAt : undefined),

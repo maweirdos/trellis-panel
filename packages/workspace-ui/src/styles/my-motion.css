@@ -433,13 +433,26 @@
   overflow: visible;
 }
 
+@keyframes my-disclosure-reveal-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, calc(-1 * var(--my-motion-shift-sm)), 0);
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    clip-path: inset(0 0 0% 0);
+  }
+}
+
 .my-root .my-disclosure-reveal {
   min-width: 0;
 }
 
 .my-root .my-disclosure-reveal[data-animated='true'] > .my-disclosure-reveal-inner {
   min-width: 0;
-  animation: my-reveal-in var(--my-motion-reveal) var(--my-ease-standard);
+  animation: my-disclosure-reveal-in var(--my-motion-disclosure) var(--my-ease-standard) backwards;
 }
 
 .my-root .my-disclosure-reveal-inner {

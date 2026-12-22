@@ -5,7 +5,7 @@ import { ArrowDown, Info, RotateCw } from 'lucide-react'
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
-import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
+import { MOTION_EXIT_MS, prefersReducedMotion, usePresence } from '@/my/motion'
 import { Button, Tooltip } from '@/my/ui'
 import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
 import { LOCAL_ASSISTANT_CITATION_ENVIRONMENT } from '@shared/conversation/assistantCitationText'
@@ -22,6 +22,7 @@ import { TimelineMinimap } from './TimelineMinimap'
 import { ReasoningDisclosureRow, WorkLogDisclosure, WorkLogGroup, WorkLogRow, WorkTaskList, WorkSearchQuery, type WorkLogView } from './WorkLog'
 import { resolveListMarkerSansEm } from './listMarker'
 import { applyThreadFindHighlights, clearThreadFindHighlights, unfoldRowDetails, type ThreadFindMatch } from './threadFindHighlights'
+import { useTimelineDisclosureFlip } from './timelineDisclosureFlip'
 import {
   deriveTimelineMinimapItems,
   isTimelineMinimapTurnVisible,
@@ -33,7 +34,7 @@ import {
 } from './timelineMinimapLogic'
 import { forwardWheelToTimeline } from './timelineMinimapWheel'
 import { createChangedFilesSelector, type TurnChangedFileEntry } from './turnChangedFiles'
-import type { ConversationTimelineRow } from './useConversationThread'
+import { isActiveRun, type ConversationTimelineRow } from './useConversationThread'
 
 
 const FOLLOW_THRESHOLD_PX = 40
@@ -296,21 +297,77 @@ export const ConversationTimeline = memo(function ConversationTimeline({
     setScrollElement(view instanceof HTMLElement ? view : view?.getScrollableNode() ?? null)
   }, [])
   const [workLogViews, setWorkLogViews] = useState<ReadonlyMap<string, WorkLogView>>(() => new Map())
+  const observedActiveRunIdsRef = useRef<Set<string>>(new Set())
+  const settleTimersRef = useRef<Map<string, number>>(new Map())
+  const [recentlySettledRunIds, setRecentlySettledRunIds] = useState<ReadonlySet<string>>(() => new Set())
   const [dismissedFind, setDismissedFind] = useState<ConversationTimelineProps['scrollToRowRequest']>()
   const revealRowId = scrollToRowRequest !== dismissedFind ? scrollToRowRequest?.rowId : undefined
   const workSearch = useMemo(() => findQuery?.trim()
     ? { query: findQuery.trim().toLowerCase(), entryId: scrollToRowRequest?.entryId } : undefined,
   [findQuery, scrollToRowRequest?.entryId])
+  const disclosureFlip = useTimelineDisclosureFlip(scrollElement, threadId, Boolean(workSearch))
   const selectChangedFiles = useMemo(() => createChangedFilesSelector(), [threadId])
   const changedFilesByRun = useMemo(
     () => selectChangedFiles(turnItems, runs),
     [selectChangedFiles, turnItems, runs],
   )
+  useLayoutEffect(() => {
+    observedActiveRunIdsRef.current.clear()
+    for (const timer of settleTimersRef.current.values()) window.clearTimeout(timer)
+    settleTimersRef.current.clear()
+    setRecentlySettledRunIds(current => (current.size === 0 ? current : new Set()))
+  }, [threadId])
+  useEffect(() => () => {
+    for (const timer of settleTimersRef.current.values()) window.clearTimeout(timer)
+    settleTimersRef.current.clear()
+  }, [])
+  useLayoutEffect(() => {
+    const activeSet = observedActiveRunIdsRef.current
+    if (runs) {
+      for (const run of runs) {
+        if (isActiveRun(run)) activeSet.add(run.id)
+      }
+    }
+    for (const row of rows) {
+      if (row.kind === 'work-group' && row.runId) activeSet.add(row.runId)
+      else if (row.kind === 'reasoning' && row.streaming && row.runId) activeSet.add(row.runId)
+      else if (row.kind === 'message' && row.message.streaming && row.message.runId) activeSet.add(row.message.runId)
+    }
+
+    const newlySettled: string[] = []
+    for (const row of rows) {
+      if (row.kind === 'work-fold' && row.settledTurn && row.runId && activeSet.has(row.runId)) {
+        activeSet.delete(row.runId)
+        newlySettled.push(row.runId)
+      }
+    }
+    if (!newlySettled.length || prefersReducedMotion()) return
+
+    setRecentlySettledRunIds(current => {
+      const next = new Set(current)
+      for (const runId of newlySettled) next.add(runId)
+      return next
+    })
+    for (const runId of newlySettled) {
+      const existingTimer = settleTimersRef.current.get(runId)
+      if (existingTimer !== undefined) window.clearTimeout(existingTimer)
+      const timer = window.setTimeout(() => {
+        settleTimersRef.current.delete(runId)
+        setRecentlySettledRunIds(current => {
+          if (!current.has(runId)) return current
+          const next = new Set(current)
+          next.delete(runId)
+          return next
+        })
+      }, 760)
+      settleTimersRef.current.set(runId, timer)
+    }
+  }, [rows, runs])
   const rowRenderState = useMemo(() => ({
-    workLogViews, revealRowId, workingAnchor, workingRow, assistantIdentity, highlightedRowId, matchedRowIds, workSearch, implementingPlan, changedFilesByRun,
+    workLogViews, recentlySettledRunIds, revealRowId, workingAnchor, workingRow, assistantIdentity, highlightedRowId, matchedRowIds, workSearch, implementingPlan, changedFilesByRun,
     inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage, taskLaunchCard, firstUserMessageId, hasOlderHistory, onQuotePlanStep, onCollaboratePlan,
   }), [
-    workLogViews, revealRowId, workingAnchor, workingRow, assistantIdentity, highlightedRowId, matchedRowIds, workSearch, implementingPlan, changedFilesByRun,
+    workLogViews, recentlySettledRunIds, revealRowId, workingAnchor, workingRow, assistantIdentity, highlightedRowId, matchedRowIds, workSearch, implementingPlan, changedFilesByRun,
     inlineEdit, failedMessageId, retryingFailedRun, onRetryFailedMessage, taskLaunchCard, firstUserMessageId, hasOlderHistory, onQuotePlanStep, onCollaboratePlan,
   ])
   const interactionActive = useInteractionActive()
@@ -509,7 +566,12 @@ export const ConversationTimeline = memo(function ConversationTimeline({
     pendingCitationSeek.current = null
   }, [threadId, sourceThreadId])
 
-  const setWorkLogView = (id: string, view?: WorkLogView): void => {
+  const setWorkLogView = (id: string, view?: WorkLogView, animate = true): void => {
+    const wasOpen = revealRowId === id || workLogViews.has(id)
+    const willOpen = Boolean(view)
+    if (animate && wasOpen !== willOpen) {
+      disclosureFlip.arm(id, willOpen ? 'open' : 'close')
+    }
     if (revealRowId === id) setDismissedFind(scrollToRowRequest)
     setWorkLogViews(current => {
       if (current.get(id) === view) return current
@@ -540,7 +602,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
     }
     const target = rows[index]
     if (target.kind === 'work-fold' && workLogViews.get(target.id) !== 'all') {
-      flushSync(() => setWorkLogView(target.id, 'all'))
+      flushSync(() => setWorkLogView(target.id, 'all', false))
     }
     try {
       await listRef.current?.scrollToIndex({ index, viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET, animated: false })
@@ -715,7 +777,19 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         data-following-end={follow ? 'true' : 'false'}
         data-inline-editing={inlineEdit ? 'true' : undefined}
         onClickCapture={event => {
-          if (!follow || !(event.target instanceof Element)) return
+          if (!(event.target instanceof Element)) return
+          const anyDisclosure = event.target.closest<HTMLButtonElement>('button[data-transcript-disclosure][aria-expanded]')
+          if (anyDisclosure && !anyDisclosure.closest('.conversation-work-trace, .conversation-reasoning-panel')) {
+            const rowEl = anyDisclosure.closest<HTMLElement>('[data-conversation-row-id]')
+            const rowKind = rowEl?.dataset.timelineRowKind
+            if (rowEl?.dataset.conversationRowId && rowKind !== 'work-fold' && rowKind !== 'work-group') {
+              disclosureFlip.arm(
+                rowEl.dataset.conversationRowId,
+                anyDisclosure.getAttribute('aria-expanded') === 'true' ? 'close' : 'open',
+              )
+            }
+          }
+          if (!follow) return
           const disclosure = event.target.closest<HTMLButtonElement>('button[data-transcript-disclosure][aria-expanded="false"]')
           if (!disclosure) return
           const bounds = disclosure.getBoundingClientRect()
@@ -756,10 +830,13 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         renderItem={({ item, index }) => {
           const replyIdentity = assistantIdentity && startsReply(rows, index, workingAnchor) ? assistantIdentity : undefined
           const inlineIdentityRow = item.kind === 'work-fold' || item.kind === 'work-group' || item.kind === 'reasoning'
+          const justSettledFold = item.kind === 'work-fold' && Boolean(item.settledTurn && item.runId && recentlySettledRunIds.has(item.runId))
+          const justSettledAnswer = item.kind === 'message' && Boolean(item.completedReply && item.forkRunId && recentlySettledRunIds.has(item.forkRunId))
           return <div
             data-conversation-row-id={item.id}
             data-timeline-row-kind={item.kind}
             data-timeline-section={'section' in item ? item.section : undefined}
+            data-just-settled={justSettledAnswer ? 'true' : undefined}
             data-find-match={matchedRowIds?.has(item.id) ? 'true' : undefined}
             data-find-current={highlightedRowId === item.id ? 'true' : undefined}
           >
@@ -769,7 +846,8 @@ export const ConversationTimeline = memo(function ConversationTimeline({
               {item.kind === 'work-fold' ? <WorkLogDisclosure
                 row={item}
                 sourceThreadId={sourceThreadId}
-                leadingIdentity={replyIdentity}
+                leadingIdentity={item.settledTurn ? undefined : replyIdentity}
+                justSettled={justSettledFold}
                 view={revealRowId === item.id ? 'all' : workLogViews.get(item.id)}
                 onViewChange={view => setWorkLogView(item.id, view)}
               /> : item.kind === 'work-group' ? <WorkLogGroup

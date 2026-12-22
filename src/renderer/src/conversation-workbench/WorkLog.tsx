@@ -21,7 +21,7 @@ import {
   Wrench,
   WrapText,
 } from 'lucide-react'
-import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type JSX, type ReactNode, type RefObject } from 'react'
+import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type JSX, type ReactNode, type RefObject } from 'react'
 import { ChatCodeText } from '@/components/ChatCodeBlock'
 import { Button, ContentClamp, DisclosureGrid, Tooltip, useRetainedValue } from '@/my/ui'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
@@ -641,6 +641,7 @@ function WorkCommandTaskRow({
   externalOpen,
   onExternalOpenChange,
   standalone = false,
+  disclosureMode,
   leadingIdentity,
 }: {
   readonly entry: ConversationTimelineWorkEntry
@@ -650,6 +651,7 @@ function WorkCommandTaskRow({
   readonly externalOpen?: boolean
   readonly onExternalOpenChange?: (open: boolean) => void
   readonly standalone?: boolean
+  readonly disclosureMode?: 'flow' | 'reveal'
   readonly leadingIdentity?: ReactNode
 }): JSX.Element {
   const search = useContext(WorkSearchQuery)
@@ -829,7 +831,7 @@ function WorkCommandTaskRow({
           </div>
         )}
       </div>
-      {canExpand && <DisclosureGrid mode={standalone ? 'reveal' : 'flow'} open={open} animated={!search && trimmedOutput.length < 32000}>
+      {canExpand && <DisclosureGrid mode={disclosureMode ?? (standalone ? 'reveal' : 'flow')} open={open} animated={!search && trimmedOutput.length < 32000}>
         <section id={outputId} className="conversation-work-terminal" data-prose={renderAsProse ? 'true' : undefined}>
           {command && !inlineCommand && !commandName && <div className="conversation-work-terminal-bar">
             <pre className="conversation-work-terminal-cmd my-scrollbar" tabIndex={0}>{command}</pre>
@@ -905,16 +907,19 @@ function WorkTaskItems({
   entries,
   revealOutput = false,
   inRail = false,
+  stagger = false,
 }: {
   readonly entries: readonly ConversationTimelineWorkEntry[]
   readonly revealOutput?: boolean
   readonly inRail?: boolean
+  readonly stagger?: boolean
 }): JSX.Element {
   const search = useContext(WorkSearchQuery)
   const compacted = compactWorkEntries(entries, search?.entryId)
+  const canStagger = stagger && !search && compacted.length <= 40
   return (
     <>
-      {compacted.map(({ id, entry, count }) => {
+      {compacted.map(({ id, entry, count }, index) => {
         const presented = presentWorkEntry(entry)
         const chipText = presented.chip ?? (count > 1 ? `${count} 次` : undefined)
         const durationText = entry.durationMs ? formatCompactDuration(entry.durationMs) : undefined
@@ -950,12 +955,15 @@ function WorkTaskItems({
         )
 
         if (!inRail) return <div key={id} className="conversation-work-task-item">{content}</div>
+        const staggerStep = canStagger && index < 6
         return (
           <div
             key={id}
             className="conversation-work-step"
             data-state={presented.effectiveState}
             data-empty={presented.isSearchNoMatch ? 'true' : undefined}
+            data-stagger={staggerStep ? 'true' : undefined}
+            style={staggerStep ? ({ '--my-stagger-delay': `${index * 32}ms` } as CSSProperties) : undefined}
           >
             {content}
           </div>
@@ -1215,7 +1223,9 @@ export function WorkLogGroup({
 }): JSX.Element {
   const panelId = useId()
   const triggerRef = useRef<HTMLButtonElement>(null)
-  const { containerRef, headerRef, sentinelRef, stuck } = useStickyHeaderState(open)
+  const search = useContext(WorkSearchQuery)
+  const isNested = variant === 'nested'
+  const { containerRef, headerRef, sentinelRef, stuck } = useStickyHeaderState(open && !isNested)
 
   const { workEntries, reasoningEntries } = useMemo(() => {
     const work: ConversationTimelineWorkEntry[] = []
@@ -1282,6 +1292,7 @@ export function WorkLogGroup({
             externalOpen={open}
             onExternalOpenChange={onOpenChange}
             standalone
+            disclosureMode={isNested ? 'flow' : 'reveal'}
             leadingIdentity={leadingIdentity}
           />
         ) : (
@@ -1368,17 +1379,22 @@ export function WorkLogGroup({
           onClick={() => { if (canToggleAll) onOpenChange(!open) }}
         >
           <WorkIconCluster glyphs={[primaryGlyph]} running={Boolean(runningWorkEntry)} />
-          <span className={clsx(
-            isRunning ? 'conversation-live-label' : 'conversation-work-summary-text',
-            isThinkingHeading && 'my-shimmer-text',
-          )}>
-            {heading}
-          </span>
+          {isRunning ? (
+            <span key={heading} className="conversation-live-label my-phase-swap">
+              <span className={isThinkingHeading ? 'my-shimmer-text' : undefined}>
+                {heading}
+              </span>
+            </span>
+          ) : (
+            <span className="conversation-work-summary-text">
+              {heading}
+            </span>
+          )}
           {showStepCount && (
             <>
               <span className="conversation-work-dot" aria-hidden="true">·</span>
               <span className="conversation-work-trigger-meta tabular-nums">
-                {hasHiddenSteps && !open ? `共 ${workEntries.length} 步` : `${workEntries.length} 步`}
+                {showLiveRollingWindow && hasHiddenSteps && !open ? `共 ${workEntries.length} 步` : `${workEntries.length} 步`}
               </span>
             </>
           )}
@@ -1412,22 +1428,29 @@ export function WorkLogGroup({
           </div>
         </div>
       ) : (
-        <DisclosureGrid className="conversation-turn-details" mode="reveal" open={open}>
+        <DisclosureGrid
+          className="conversation-turn-details"
+          mode={isNested ? 'flow' : 'reveal'}
+          open={open}
+          animated={!search && entries.length <= 40}
+        >
           <div id={panelId} className="conversation-work-trace">
-            <WorkFoldEntries entries={entries} />
-            <div className="conversation-work-footer">
-              <button
-                type="button"
-                className="conversation-work-collapse-btn"
-                onClick={() => {
-                  onOpenChange(false)
-                  triggerRef.current?.focus({ preventScroll: true })
-                }}
-              >
-                <ChevronUp size={12} aria-hidden="true" />
-                <span>{showLiveRollingWindow ? '回到最近步骤' : '收起'}</span>
-              </button>
-            </div>
+            <WorkFoldEntries entries={entries} stagger={!search && entries.length <= 40} />
+            {(!isNested || entries.length > 5) && (
+              <div className="conversation-work-footer">
+                <button
+                  type="button"
+                  className="conversation-work-collapse-btn"
+                  onClick={() => {
+                    onOpenChange(false)
+                    triggerRef.current?.focus({ preventScroll: true })
+                  }}
+                >
+                  <ChevronUp size={12} aria-hidden="true" />
+                  <span>{showLiveRollingWindow ? '回到最近步骤' : '收起'}</span>
+                </button>
+              </div>
+            )}
           </div>
         </DisclosureGrid>
       )}
@@ -1440,13 +1463,38 @@ const outcomeStates = ['failed', 'unknown', 'cancelled'] as const
 type WorkOutcome = typeof outcomeStates[number]
 export type WorkLogView = 'all' | WorkOutcome
 
-function WorkFoldEntries({ entries, sourceThreadId }: { entries: WorkFold['entries']; sourceThreadId?: string }): JSX.Element {
+function computeSegmentDurationMs(entries: readonly ConversationTimelineProcessEntry[]): number {
+  let earliest = Number.POSITIVE_INFINITY
+  let latest = Number.NEGATIVE_INFINITY
+  let sum = 0
+  for (const entry of entries) {
+    if (entry.kind === 'work' && entry.state !== 'done' && entry.state !== 'failed') continue
+    if (entry.kind === 'reasoning' && entry.streaming) continue
+    if (entry.startedAtMs !== undefined && entry.startedAtMs < earliest) earliest = entry.startedAtMs
+    if (entry.completedAtMs !== undefined && entry.completedAtMs > latest) latest = entry.completedAtMs
+    if (entry.durationMs !== undefined && entry.durationMs > 0) sum += entry.durationMs
+  }
+  if (Number.isFinite(earliest) && Number.isFinite(latest) && latest > earliest) {
+    return latest - earliest
+  }
+  return sum
+}
+
+function WorkFoldEntries({
+  entries,
+  sourceThreadId,
+  stagger = false,
+}: {
+  entries: WorkFold['entries']
+  sourceThreadId?: string
+  stagger?: boolean
+}): JSX.Element {
   const search = useContext(WorkSearchQuery)
   const blocks: JSX.Element[] = []
   let commands: ConversationTimelineWorkEntry[] = []
   const flush = (): void => {
     if (!commands.length) return
-    blocks.push(<WorkTaskItems key={commands[0].id} entries={commands} inRail />)
+    blocks.push(<WorkTaskItems key={commands[0].id} entries={commands} inRail stagger={stagger && blocks.length === 0} />)
     commands = []
   }
   for (const entry of entries) {
@@ -1470,21 +1518,125 @@ function WorkFoldEntries({ entries, sourceThreadId }: { entries: WorkFold['entri
   return <div className="conversation-work-steps">{blocks}</div>
 }
 
+type SettledFlowBlock =
+  | { readonly kind: 'message'; readonly id: string; readonly entry: Extract<WorkFold['entries'][number], { kind: 'message' }> }
+  | { readonly kind: 'reasoning'; readonly id: string; readonly entry: ConversationTimelineReasoningEntry }
+  | { readonly kind: 'phase'; readonly id: string; readonly entries: readonly ConversationTimelineProcessEntry[] }
+
+function partitionSettledFlowBlocks(entries: WorkFold['entries']): readonly SettledFlowBlock[] {
+  const blocks: SettledFlowBlock[] = []
+  let processBucket: ConversationTimelineProcessEntry[] = []
+  const flushProcess = (): void => {
+    if (!processBucket.length) return
+    const current = processBucket
+    processBucket = []
+    if (current.length === 1 && current[0].kind === 'reasoning') {
+      blocks.push({ kind: 'reasoning', id: current[0].id, entry: current[0] })
+      return
+    }
+    blocks.push({ kind: 'phase', id: `settled-phase:${current[0].id}`, entries: current })
+  }
+  for (const entry of entries) {
+    if (entry.kind === 'message') {
+      flushProcess()
+      blocks.push({ kind: 'message', id: entry.id, entry })
+      continue
+    }
+    processBucket.push(entry)
+  }
+  flushProcess()
+  return blocks
+}
+
+function SettledNestedWorkPhase({ entries }: { readonly entries: readonly ConversationTimelineProcessEntry[] }): JSX.Element {
+  const search = useContext(WorkSearchQuery)
+  const hasSearchHit = Boolean(search?.entryId && entries.some(entry => entry.id === search.entryId))
+  const [manual, setManual] = useState<{ query?: string; entryId?: string; open: boolean }>()
+  const open = manual && manual.query === search?.query && manual.entryId === search?.entryId ? manual.open : hasSearchHit
+  const durationMs = useMemo(() => computeSegmentDurationMs(entries), [entries])
+  return (
+    <WorkLogGroup
+      variant="nested"
+      entries={entries}
+      durationMs={durationMs > 0 ? durationMs : undefined}
+      open={open}
+      onOpenChange={next => setManual({ query: search?.query, entryId: search?.entryId, open: next })}
+    />
+  )
+}
+
+function SettledFoldFlow({
+  entries,
+  sourceThreadId,
+  animateItems = true,
+}: {
+  readonly entries: WorkFold['entries']
+  readonly sourceThreadId?: string
+  readonly animateItems?: boolean
+}): JSX.Element {
+  const search = useContext(WorkSearchQuery)
+  const blocks = useMemo(() => partitionSettledFlowBlocks(entries), [entries])
+  const shouldStagger = animateItems && !search && blocks.length <= 40
+
+  return (
+    <div className="conversation-settled-flow">
+      {blocks.map((block, index) => {
+        const staggerItem = shouldStagger && index < 6
+        return (
+          <div
+            key={block.id}
+            className="conversation-settled-flow-item"
+            data-flow-kind={block.kind}
+            data-stagger={staggerItem ? 'true' : undefined}
+            style={staggerItem ? ({ '--my-stagger-delay': `${index * 42}ms` } as CSSProperties) : undefined}
+          >
+            {block.kind === 'message' ? (
+              <div
+                className="conversation-settled-narration"
+                data-find-entry={search?.entryId === block.entry.id || undefined}
+              >
+                <AssistantTimelineRow row={block.entry} sourceThreadId={sourceThreadId} />
+              </div>
+            ) : block.kind === 'reasoning' ? (
+              <div className="conversation-settled-subphase">
+                <ReasoningDisclosureRow
+                  entryId={block.entry.id}
+                  text={block.entry.text}
+                  streaming={block.entry.streaming}
+                  durationMs={block.entry.durationMs}
+                  nested
+                />
+              </div>
+            ) : (
+              <div className="conversation-settled-subphase">
+                <SettledNestedWorkPhase entries={block.entries} />
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export function WorkLogDisclosure({
   row,
   sourceThreadId,
   view,
   onViewChange,
   leadingIdentity,
+  justSettled = false,
 }: {
   readonly row: WorkFold
   readonly sourceThreadId?: string
   readonly view?: WorkLogView
   readonly onViewChange: (view?: WorkLogView) => void
   readonly leadingIdentity?: ReactNode
+  readonly justSettled?: boolean
 }) {
   const entriesId = useId()
   const query = useContext(WorkSearchQuery)
+  const isSettledTurn = Boolean(row.settledTurn)
   const { outcomes, workEntries, reasoningEntries, messageEntries } = useMemo(() => {
     const groups: Record<WorkOutcome, ConversationTimelineWorkEntry[]> = { failed: [], unknown: [], cancelled: [] }
     const work: ConversationTimelineWorkEntry[] = []
@@ -1519,33 +1671,43 @@ export function WorkLogDisclosure({
   const singleReasoning = workEntries.length === 0 && messageEntries.length === 0 && reasoningEntries.length === 1
     ? reasoningEntries[0]
     : undefined
+  const hasSettledFlow = isSettledTurn && messageEntries.length > 0
 
   const glyphs = useMemo<readonly ActionGlyphKind[]>(() => {
+    if (isSettledTurn) return []
     if (workSummary) return [workSummary.category]
     if (reasoningEntries.length > 0) return ['thinking']
     return []
-  }, [workSummary, reasoningEntries.length])
+  }, [isSettledTurn, workSummary, reasoningEntries.length])
 
-  const primaryLabel = singleReasoning
-    ? '思考'
-    : workSummary
-      ? workSummary.summary
-      : reasoningEntries.length > 0
-        ? `思考了 ${reasoningEntries.length} 次`
-        : row.durationMs > 0 ? `用时 ${formatDuration(row.durationMs)}` : '处理过程'
+  const settledDurationLabel = isSettledTurn && row.durationMs > 0
+    ? `用时 ${formatDuration(Math.max(1_000, row.durationMs))}`
+    : undefined
 
-  const summaryHint = singleReasoning
+  const primaryLabel = isSettledTurn
+    ? (settledDurationLabel ?? workSummary?.summary ?? (reasoningEntries.length > 0 ? `思考了 ${reasoningEntries.length} 次` : '处理过程'))
+    : singleReasoning
+      ? '思考'
+      : workSummary
+        ? workSummary.summary
+        : reasoningEntries.length > 0
+          ? `思考了 ${reasoningEntries.length} 次`
+          : row.durationMs > 0 ? `用时 ${formatDuration(row.durationMs)}` : '处理过程'
+
+  const summaryHint = isSettledTurn || singleReasoning
     ? undefined
     : workSummary && workEntries.length === 1 && workSummary.singleHint
       ? workSummary.singleHint
       : undefined
-  const compoundStepLabel = !singleReasoning && workSummary?.isCompound ? `${workSummary.stepCount} 步` : undefined
+  const compoundStepLabel = !isSettledTurn && !singleReasoning && workSummary?.isCompound ? `${workSummary.stepCount} 步` : undefined
 
-  const durationText = singleReasoning
-    ? formatReasoningDurationLabel(row.durationMs)
-    : row.durationMs > 0
-      ? formatCompactDuration(row.durationMs)
-      : ''
+  const durationText = isSettledTurn
+    ? ''
+    : singleReasoning
+      ? formatReasoningDurationLabel(row.durationMs)
+      : row.durationMs > 0
+        ? formatCompactDuration(row.durationMs)
+        : ''
   const collapseAll = (): void => {
     onViewChange(undefined)
     headerRef.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true })
@@ -1556,6 +1718,8 @@ export function WorkLogDisclosure({
       ref={containerRef}
       className="conversation-work-fold"
       data-open={isOpen ? 'true' : undefined}
+      data-settled-turn={isSettledTurn ? 'true' : undefined}
+      data-just-settled={justSettled ? 'true' : undefined}
       onKeyDown={event => {
         if (event.key !== 'Escape' || !isOpen || event.defaultPrevented || event.nativeEvent.isComposing) return
         event.preventDefault()
@@ -1566,7 +1730,7 @@ export function WorkLogDisclosure({
     >
       <div ref={sentinelRef} className="conversation-work-sticky-sentinel" aria-hidden="true" />
       <div className="conversation-work-heading" ref={headerRef} data-stuck={stuck ? 'true' : undefined}>
-        {leadingIdentity && (
+        {!isSettledTurn && leadingIdentity && (
           <span className="conversation-work-leading-identity">{leadingIdentity}</span>
         )}
         <button
@@ -1601,7 +1765,11 @@ export function WorkLogDisclosure({
               <span className="conversation-work-duration tabular-nums">{durationText}</span>
             </>
           )}
-          <ChevronRight className="conversation-work-chevron conversation-work-chevron-end" size={12} aria-hidden="true" />
+          <ChevronRight
+            className="conversation-work-chevron conversation-work-chevron-end"
+            size={isSettledTurn ? 13 : 12}
+            aria-hidden="true"
+          />
         </button>
         {outcomeStates.map(state => {
           if (state === 'unknown' || state === 'failed') return null
@@ -1632,9 +1800,17 @@ export function WorkLogDisclosure({
         })}
       </div>
       <DisclosureGrid className="conversation-turn-details" mode="reveal" open={isOpen} animated={!query}>
-        <div id={entriesId} className="conversation-work-trace" data-single-prose={singleReasoning && !selected ? 'true' : undefined}>
+        <div
+          id={entriesId}
+          className="conversation-work-trace"
+          data-single-prose={singleReasoning && !selected ? 'true' : undefined}
+          data-settled-turn={isSettledTurn ? 'true' : undefined}
+          data-settled-flow={hasSettledFlow && !selected ? 'true' : undefined}
+        >
           {selected ? (
             <WorkTaskList key={displayed} entries={selected} revealOutput={selected.length === 1} inRail />
+          ) : hasSettledFlow ? (
+            <SettledFoldFlow entries={row.entries} sourceThreadId={sourceThreadId} animateItems={!query} />
           ) : singleReasoning ? (
             <div className="conversation-reasoning-direct" data-find-entry={query?.entryId === singleReasoning.id || undefined}>
               <ContentClamp forceExpanded={Boolean(query)} surface="canvas">
@@ -1646,9 +1822,9 @@ export function WorkLogDisclosure({
           ) : workEntries.length === 1 && reasoningEntries.length === 0 && messageEntries.length === 0 ? (
             <WorkTaskList entries={workEntries} revealOutput inRail />
           ) : (
-            <WorkFoldEntries entries={row.entries} sourceThreadId={sourceThreadId} />
+            <WorkFoldEntries entries={row.entries} sourceThreadId={sourceThreadId} stagger={!query && row.entries.length <= 40} />
           )}
-          {(selected ? selected.length > 1 : row.entries.length > 1 || (Boolean(singleReasoning) && singleReasoning!.text.length > 1_600)) && (
+          {!isSettledTurn && (selected ? selected.length > 1 : row.entries.length > 1 || (Boolean(singleReasoning) && singleReasoning!.text.length > 1_600)) && (
             <div className="conversation-work-footer">
               <button type="button" className="conversation-work-collapse-btn" onClick={collapseAll}>
                 <ChevronUp size={12} aria-hidden="true" />
