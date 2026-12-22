@@ -709,7 +709,24 @@
 }
 
 .conversation-composer .acp-source-chip[data-kind='citation'] {
-  --conversation-chip-accent: var(--my-txt-accent-primary);
+  --conversation-chip-accent: var(--my-txt-secondary);
+  background: var(--my-bg-layer-3);
+  box-shadow: inset 0 0 0 1px var(--my-border-subtle);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  padding: var(--my-space-2) var(--my-space-6) var(--my-space-2) var(--my-space-8);
+}
+
+.conversation-composer-quotes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-6);
+  padding: var(--my-space-12) var(--my-space-18) 0;
+}
+
+.conversation-composer:has(.conversation-composer-quotes) .composer-tiptap,
+.conversation-composer:has(.conversation-composer-quotes) .conversation-composer-placeholder {
+  padding-top: var(--my-space-10);
 }
 
 .conversation-composer .acp-source-chip > span {

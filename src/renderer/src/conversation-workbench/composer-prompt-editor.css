@@ -227,6 +227,46 @@
   outline: none;
 }
 
+.composer-tiptap > .node-composer-citation {
+  display: block;
+  width: 100%;
+  margin-block: var(--my-space-2) var(--my-space-10);
+  user-select: none;
+}
+
+.composer-tiptap > .node-composer-citation:first-child {
+  margin-block-start: 0;
+}
+
+.composer-tiptap > .node-composer-citation + .node-composer-citation {
+  margin-block-start: calc(-1 * var(--my-space-4));
+}
+
+.composer-tiptap > p + .node-composer-citation {
+  margin-block-start: var(--my-space-8);
+}
+
+.composer-tiptap > .node-composer-citation:last-child {
+  margin-block-end: 0;
+}
+
+.composer-tiptap > .node-composer-citation.ProseMirror-selectednode,
+.composer-tiptap .conversation-citation-node[data-selected='true'] {
+  background: transparent;
+  outline: none;
+}
+
+.composer-tiptap > .node-composer-citation.ProseMirror-selectednode .conversation-citation-chip,
+.composer-tiptap .conversation-citation-node[data-selected='true'] .conversation-citation-chip {
+  background: var(--quote-hover-bg);
+  color: var(--my-txt-primary);
+}
+
+.composer-tiptap > .node-composer-citation.ProseMirror-selectednode .conversation-citation-chip::before,
+.composer-tiptap .conversation-citation-node[data-selected='true'] .conversation-citation-chip::before {
+  background: var(--my-txt-primary);
+}
+
 .conversation-composer-file-chip {
   display: inline-flex;
   align-items: center;

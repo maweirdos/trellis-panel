@@ -1,3 +1,4 @@
+import { formatAssistantCitationsForPreview } from '@shared/conversation/assistantCitationText'
 import { userMessageText } from './threadProjectionModel'
 import type { ConversationTimelineRow } from './useConversationThread'
 
@@ -27,7 +28,7 @@ export function deriveTimelineMinimapItems(rows: readonly ConversationTimelineRo
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]
     if (row?.kind !== 'message' || row.message.role !== 'user') continue
-    const visible = userMessageText(row.message.text)
+    const visible = formatAssistantCitationsForPreview(userMessageText(row.message.text))
     items.push({
       id: row.id,
       rowIndex: index,

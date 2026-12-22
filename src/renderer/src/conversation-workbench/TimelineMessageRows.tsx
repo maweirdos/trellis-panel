@@ -158,18 +158,21 @@ function MessageActions({ children }: { children: ReactNode }) {
 function UserMessageBodyContent({ text, onOpenCitation }: { readonly text: string; readonly onOpenCitation?: OpenAssistantCitation }) {
   const matches = collectAssistantCitations(text)
   if (!matches.length) return <ChatMarkdown text={text} user />
+  const segments: ReactNode[] = []
   let offset = 0
-  return <div className="conversation-cited-message">
-    {matches.map(match => {
-      const previous = text.slice(offset, match.start)
-      offset = match.end
-      return <div key={match.start}>
-        {previous.trim() && <ChatMarkdown text={previous} user />}
-        <AssistantCitationChip citation={match.citation} sent onOpenSource={onOpenCitation} />
-      </div>
-    })}
-    {text.slice(offset).trim() && <ChatMarkdown text={text.slice(offset)} user />}
-  </div>
+  for (const match of matches) {
+    const previous = text.slice(offset, match.start)
+    if (previous.trim()) {
+      segments.push(<ChatMarkdown key={`text-${offset}`} text={previous} user />)
+    }
+    segments.push(<AssistantCitationChip key={`cite-${match.start}`} citation={match.citation} sent onOpenSource={onOpenCitation} />)
+    offset = match.end
+  }
+  const tail = text.slice(offset)
+  if (tail.trim()) {
+    segments.push(<ChatMarkdown key={`text-${offset}`} text={tail} user />)
+  }
+  return <div className="conversation-cited-message">{segments}</div>
 }
 
 function isInlineSlashBody(body: string): boolean {

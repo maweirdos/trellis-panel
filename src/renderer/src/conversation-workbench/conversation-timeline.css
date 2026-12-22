@@ -925,6 +925,40 @@
   color: inherit;
 }
 
+/* User message blockquotes match the unified editorial citation rhythm. */
+.conversation-message-user .conversation-message-body .chat-markdown blockquote {
+  position: relative;
+  margin: 0 0 var(--my-space-8);
+  padding: var(--my-space-2) 0 var(--my-space-2) var(--my-space-12);
+  border-inline-start: 0;
+  color: color-mix(in oklab, var(--my-txt-secondary) 42%, var(--my-txt-tertiary));
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-normal);
+  line-height: 1.55;
+}
+
+.conversation-message-user .conversation-message-body .chat-markdown blockquote::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: var(--my-space-4);
+  width: var(--my-space-2);
+  border-radius: var(--my-radius-full);
+  background: color-mix(in oklab, var(--my-txt-primary) 24%, transparent);
+}
+
+.conversation-message-user .conversation-message-body .chat-markdown blockquote:last-child {
+  margin-block-end: 0;
+}
+
+.conversation-message-user .conversation-message-body .chat-markdown blockquote > p {
+  margin: 0;
+}
+
+.conversation-message-user .conversation-message-body .chat-markdown blockquote > p + p {
+  margin-block-start: var(--my-space-4);
+}
+
 .conversation-message-body .chat-markdown strong {
   font-weight: 700;
   color: inherit;

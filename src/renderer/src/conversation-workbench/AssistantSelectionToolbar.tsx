@@ -3,6 +3,8 @@ import './conversation-enhancements.css'
 import { Check, Copy, MessageSquarePlus, Quote } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
+import { useRetainedValue } from '@/my/ui'
 import { useInteractionActive } from '@/utils/interaction-scope'
 import type { AssistantCitation } from '@shared/conversation/assistantCitations'
 import { captureAssistantTextSelection } from './AssistantCitationSource'
@@ -31,14 +33,17 @@ export function AssistantSelectionToolbar({ viewport, threadId, onCite, onSideCh
   const modal = modalLayer(viewport)
   const portalRoot = modal?.root ?? viewport?.closest('.my-root')
   const layerIds = modal?.layer
+  const visible = Boolean(viewport && portalRoot && selection && active && selection.citation.threadId === threadId)
+  const presence = usePresence(visible, MOTION_EXIT_MS)
+  const retained = useRetainedValue(visible ? selection : null)
 
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current
-    if (!toolbar || !selection) return
+    if (!toolbar || !retained) return
     const rect = toolbar.getBoundingClientRect()
-    toolbar.style.left = `${Math.max(8, Math.min(selection.x - rect.width, window.innerWidth - rect.width - 8))}px`
-    toolbar.style.top = `${Math.max(8, Math.min(selection.y, window.innerHeight - rect.height - 8))}px`
-  }, [selection])
+    toolbar.style.left = `${Math.max(8, Math.min(retained.x - rect.width, window.innerWidth - rect.width - 8))}px`
+    toolbar.style.top = `${Math.max(8, Math.min(retained.y, window.innerHeight - rect.height - 8))}px`
+  }, [retained, presence.mounted])
 
   useEffect(() => {
     if (!viewport || !active) return
@@ -97,7 +102,7 @@ export function AssistantSelectionToolbar({ viewport, threadId, onCite, onSideCh
     }
   }, [viewport, threadId, active])
 
-  if (!viewport || !portalRoot || !selection || !active || selection.citation.threadId !== threadId) return null
+  if (!viewport || !portalRoot || !presence.mounted || !retained) return null
 
   const captureCurrent = () => captureAssistantTextSelection(viewport, threadId, window.getSelection())
 
@@ -107,6 +112,7 @@ export function AssistantSelectionToolbar({ viewport, threadId, onCite, onSideCh
       role="toolbar"
       aria-label="所选回复快捷操作"
       data-my-layer={layerIds}
+      data-state={presence.state}
       className="conversation-selection-toolbar"
       onMouseDown={(event) => event.preventDefault()}
     >
@@ -148,7 +154,7 @@ export function AssistantSelectionToolbar({ viewport, threadId, onCite, onSideCh
         className="conversation-selection-toolbar-btn"
         aria-label="复制所选内容"
         onClick={() => {
-          const text = captureCurrent()?.citation.text ?? selection.citation.text
+          const text = captureCurrent()?.citation.text ?? retained.citation.text
           if (text && navigator.clipboard?.writeText) {
             void navigator.clipboard.writeText(text).then(() => {
               setCopied(true)

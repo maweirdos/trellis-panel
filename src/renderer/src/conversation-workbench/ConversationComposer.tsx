@@ -32,7 +32,7 @@ import { VoiceInputSetupModal } from './speech/VoiceInputSetupModal'
 import { useComposerSpeech } from './speech/useComposerSpeech'
 import { useDictationShortcut } from './speech/useDictationShortcut'
 import { shouldAttachPastedText } from './useComposerAttachments'
-import { CONVERSATION_TEXT_LIMIT, updateComposerDraft } from './useComposerDraft'
+import { CONVERSATION_TEXT_LIMIT, isQuoteReference, updateComposerDraft } from './useComposerDraft'
 import { detectComposerTrigger, useComposerMenuItems, type ComposerMentionableThread, type ComposerMenuItem } from './useComposerMenuItems'
 import { useComposerProjectPaths, type ComposerProjectPathTarget } from './useComposerProjectPaths'
 import type { ComposerModel, useComposerSend } from './useComposerSend'
@@ -597,6 +597,10 @@ export function ConversationComposer({
     })
     if (item.type === 'model') modelTrigger.current?.click()
   }
+  const quoteReferences = send.references.filter(isQuoteReference)
+  const contextReferences = send.references.filter(reference => !isQuoteReference(reference))
+  const hasChipTray = send.attachments.length > 0 || contextReferences.length > 0
+  const hasQuoteTray = quoteReferences.length > 0
   return <ComposerSurface.Shell collapsed={collapsed}>
     {artifactBanner}
     <VoiceInputSetupModal setup={speech.setup} />
@@ -643,9 +647,9 @@ export function ConversationComposer({
         if (attachmentAvailable && !attachmentPending) void intake.addFiles(Array.from(event.dataTransfer.files))
       }}>
       {draftReferences}
-      <div className="my-attach-tray" data-open={(send.references.length > 0 || send.attachments.length > 0) ? 'true' : undefined}>
+      <div className="my-attach-tray" data-open={hasChipTray ? 'true' : undefined}>
         <div className="my-attach-tray-inner">
-          {(send.references.length > 0 || send.attachments.length > 0) && <div className="acp-source-references">
+          {hasChipTray && <div className="acp-source-references">
             {send.attachments.map(attachment => <div className="acp-source-chip conversation-context-chip my-attach-chip" data-kind="file" key={attachment.id}>
               {attachment.type === 'image' ? <Image size={14} aria-hidden="true" /> : <FileIcon size={14} aria-hidden="true" />}
               <span title={attachment.name}>{attachment.name}</span>
@@ -653,7 +657,7 @@ export function ConversationComposer({
                 disabled={!attachmentAvailable || attachmentPending}
                 onClick={() => void intake.remove(attachment.id)}><X size={13} aria-hidden="true" /></button>
             </div>)}
-            {send.references.map(reference => {
+            {contextReferences.map(reference => {
               const isArtifactComments = reference.id.startsWith('artifact-annotations:')
               const previewTitle = reference.text ? formatArtifactCommentsTextForDisplay(reference.text) : reference.label
               const removeLabel = isArtifactComments
@@ -661,7 +665,7 @@ export function ConversationComposer({
                 : `移除${reference.label}`
               return (
                 <div className="acp-source-chip conversation-context-chip my-attach-chip" data-kind="citation" key={reference.id}>
-                  <Quote size={14} aria-hidden="true" />
+                  <Quote size={13} aria-hidden="true" />
                   <span title={previewTitle}>{reference.label}</span>
                   <button
                     type="button"
@@ -676,6 +680,33 @@ export function ConversationComposer({
                 </div>
               )
             })}
+          </div>}
+        </div>
+      </div>
+      <div className="my-attach-tray" data-open={hasQuoteTray ? 'true' : undefined}>
+        <div className="my-attach-tray-inner">
+          {hasQuoteTray && <div className="conversation-composer-quotes" role="list" aria-label="引用内容">
+            {quoteReferences.map(reference => (
+              <div className="conversation-quote-block is-composer" role="listitem" key={reference.id}>
+                <div className="conversation-quote-static">
+                  <span className="conversation-quote-content">
+                    <span className="conversation-quote-text" dir="auto">{reference.text}</span>
+                  </span>
+                </div>
+                <span className="conversation-quote-actions">
+                  <button
+                    type="button"
+                    className="conversation-quote-action-btn"
+                    title="移除引用"
+                    aria-label={`移除引用：${reference.label}`}
+                    disabled={!interactive}
+                    onClick={() => send.removeReference(reference.id)}
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
+                </span>
+              </div>
+            ))}
           </div>}
         </div>
       </div>

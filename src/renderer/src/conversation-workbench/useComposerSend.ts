@@ -19,7 +19,7 @@ import { conversationError } from './conversation-error'
 import type { OptimisticUserMessage } from './optimisticUserMessages'
 import { useComposerAttachments } from './useComposerAttachments'
 import {
-  CONVERSATION_TEXT_LIMIT, composerDraftKey, emptyDraftContent, hasComposerDraftContent,
+  CONVERSATION_TEXT_LIMIT, composerDraftKey, emptyDraftContent, hasComposerDraftContent, isQuoteReference,
   readComposerDraft, recoverPrivateDraft, updateComposerDraft, useComposerDraft, type ComposerDraftContent, type ComposerReference,
 } from './useComposerDraft'
 import type { SideChatInput } from './useSideChat'
@@ -167,8 +167,11 @@ function submittedContent(submission: Submission): ComposerDraftContent {
 
 export function buildComposerOutgoingText(content: ComposerDraftContent): string {
   return [
-    ...content.references.flatMap(reference => reference.text
-      ? [`${reference.label}\n${reference.text.split(/\r?\n/u).map(line => `> ${line}`).join('\n')}`] : []),
+    ...content.references.flatMap(reference => {
+      if (!reference.text) return []
+      const quoted = reference.text.split(/\r?\n/u).map(line => `> ${line}`).join('\n')
+      return isQuoteReference(reference) ? [quoted] : [`${reference.label}\n${quoted}`]
+    }),
     content.text.trim(),
   ].filter(Boolean).join('\n\n')
 }

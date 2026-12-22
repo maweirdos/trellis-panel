@@ -75,6 +75,21 @@ export function assistantCitationLabel(citation: AssistantCitation): string {
   return `${preview.slice(0, end)}…`
 }
 
+export function formatAssistantCitationsForPreview(text: string): string {
+  const matches = collectAssistantCitations(text)
+  if (matches.length === 0) return text
+  let cursor = 0
+  const bodyParts: string[] = []
+  for (const match of matches) {
+    bodyParts.push(text.slice(cursor, match.start))
+    cursor = match.end
+  }
+  bodyParts.push(text.slice(cursor))
+  const reply = bodyParts.join(' ').replace(/\s+/gu, ' ').trim()
+  if (reply) return reply
+  return assistantCitationLabel(matches[0].citation)
+}
+
 export function collectAssistantCitations(text: string) {
   const citations: { citation: AssistantCitation; source: string; start: number; end: number }[] = []
   for (const match of text.matchAll(CITATION_LINK)) {

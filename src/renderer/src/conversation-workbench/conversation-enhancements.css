@@ -1432,6 +1432,8 @@
 }
 
 .my-root .conversation-selection-toolbar {
+  --my-pop-offset-x: 0px;
+  --my-pop-offset-y: calc(-1 * var(--my-motion-shift-xs));
   position: fixed;
   z-index: var(--my-z-menu);
   display: inline-flex;
@@ -1442,8 +1444,18 @@
   border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-elevated);
-  box-shadow: var(--my-shadow-overlay-200);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-overlay-200);
+  transform-origin: top right;
   -webkit-app-region: no-drag;
+}
+
+.my-root .conversation-selection-toolbar[data-state='open'] {
+  animation: my-pop-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+.my-root .conversation-selection-toolbar[data-state='closing'] {
+  pointer-events: none;
+  animation: my-pop-out var(--my-motion-exit) var(--my-ease-exit) both;
 }
 
 .conversation-selection-toolbar-btn {
@@ -1452,14 +1464,52 @@
   gap: var(--my-space-4);
   height: 26px;
   padding-inline: var(--my-space-8);
+  border: 0;
   border-radius: var(--my-radius-base);
+  background: transparent;
   color: var(--my-txt-primary);
   font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
   white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-selection-toolbar-btn > svg {
+  color: var(--my-txt-icon-secondary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .conversation-selection-toolbar-btn:hover {
   background: var(--my-bg-layer-transparent-hover);
+}
+
+.conversation-selection-toolbar-btn:hover > svg {
+  color: var(--my-txt-icon-primary);
+}
+
+.conversation-selection-toolbar-btn:active {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.conversation-selection-toolbar-btn:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: -1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .conversation-selection-toolbar[data-state='open'],
+  .my-root .conversation-selection-toolbar[data-state='closing'] {
+    animation: none;
+  }
+
+  .conversation-selection-toolbar-btn,
+  .conversation-selection-toolbar-btn > svg {
+    transition: none;
+  }
 }
 
 .conversation-fanout-check {

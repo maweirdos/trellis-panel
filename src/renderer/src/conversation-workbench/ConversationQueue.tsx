@@ -2,6 +2,7 @@ import { ArrowUpToLine, Check, ChevronDown, ChevronUp, Clock3, GripVertical, Loa
 import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type MouseEventHandler } from 'react'
 import { Button, Tooltip } from '@/my/ui'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
+import { formatAssistantCitationsForPreview } from '@shared/conversation/assistantCitationText'
 import { parseLeadingSlashCommand } from '@shared/conversation/slashCommands'
 import { SlashCommandChip } from './SlashCommandChip'
 import { userMessageText } from './threadProjectionModel'
@@ -28,14 +29,15 @@ type QueueDrag = { order: string[]; from: number; over?: number }
 const queueDragType = 'application/x-crux-queue'
 
 function compactQueuePreviewText(text: string): string {
-  const { bodyText, snippets } = extractUserMessageSnippets(text)
+  const readable = formatAssistantCitationsForPreview(text)
+  const { bodyText, snippets } = extractUserMessageSnippets(readable)
   const parts: string[] = []
   const cleanedBody = bodyText.replace(/\s+/g, ' ').trim()
   if (cleanedBody) parts.push(cleanedBody)
   for (const snippet of snippets) {
     parts.push(`[${snippet.title} · ${snippet.lineCount} 行]`)
   }
-  return parts.join(' ').trim() || text.replace(/\s+/g, ' ').trim()
+  return parts.join(' ').trim() || readable.replace(/\s+/g, ' ').trim()
 }
 
 function QueuePreview({ text, onEdit, locked }: {

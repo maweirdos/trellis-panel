@@ -2,7 +2,7 @@ import './composer-prompt-editor.css'
 import { Extension, Node, type Editor, type JSONContent } from '@tiptap/core'
 import { closeHistory, isHistoryTransaction } from '@tiptap/pm/history'
 import { Fragment, Slice, type Node as ProseMirrorNode } from '@tiptap/pm/model'
-import { Plugin, PluginKey, TextSelection, type Transaction } from '@tiptap/pm/state'
+import { NodeSelection, Plugin, PluginKey, Selection, TextSelection, type Transaction } from '@tiptap/pm/state'
 import { ReplaceStep } from '@tiptap/pm/transform'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps } from '@tiptap/react'
@@ -125,31 +125,68 @@ const ComposerSkillExtension = Node.create({
 
 const CitationSourceContext = createContext<OpenAssistantCitation | undefined>(undefined)
 
-function ComposerCitationNodeView({ node, updateAttributes }: NodeViewProps) {
+function selectionAfterCitationRemoved(doc: ProseMirrorNode, preferredPos: number): Selection {
+  const clamped = Math.max(0, Math.min(preferredPos, doc.content.size))
+  const direct = Selection.near(doc.resolve(clamped), 1)
+  if (direct instanceof TextSelection) return direct
+  let targetPos: number | null = null
+  doc.forEach((node, offset) => {
+    if (targetPos !== null || !node.isTextblock) return
+    if (offset >= clamped) targetPos = offset + 1
+  })
+  if (targetPos !== null) return TextSelection.create(doc, targetPos)
+  return Selection.near(doc.resolve(clamped), -1)
+}
+
+function removeCitationNode(editor: Editor, pos: number, nodeSize: number): void {
+  const { state, view } = editor
+  const { doc, schema } = state
+  if (pos < 0 || pos + nodeSize > doc.content.size) return
+  const tr = state.tr
+  if (doc.childCount === 1) {
+    tr.replaceWith(0, doc.content.size, schema.nodes.paragraph.create())
+    tr.setSelection(TextSelection.create(tr.doc, 1))
+  } else {
+    tr.delete(pos, pos + nodeSize)
+    tr.setSelection(selectionAfterCitationRemoved(tr.doc, pos))
+  }
+  view.dispatch(tr.scrollIntoView())
+  view.dom.focus({ preventScroll: true })
+}
+
+function ComposerCitationNodeView({ node, updateAttributes, editor, getPos, selected }: NodeViewProps) {
   const onOpenSource = useContext(CitationSourceContext)
   const citation = node.attrs.citation as AssistantCitation
   return (
-    <NodeViewWrapper as="span" className="conversation-citation-node" contentEditable={false}
-      data-slot="context-chip" data-kind="citation">
-      <AssistantCitationChip citation={citation} onOpenSource={onOpenSource} onSave={comment => {
-        const updated = withAssistantCitationComment(citation, comment)
-        updateAttributes({ citation: updated, source: serializeAssistantCitation(updated) })
-      }} />
+    <NodeViewWrapper as="div" className="conversation-citation-node" contentEditable={false}
+      data-slot="context-chip" data-kind="citation" data-selected={selected ? 'true' : undefined}>
+      <AssistantCitationChip
+        citation={citation}
+        onOpenSource={onOpenSource}
+        onRemove={() => {
+          const pos = getPos()
+          if (typeof pos === 'number') removeCitationNode(editor, pos, node.nodeSize)
+        }}
+        onSave={comment => {
+          const updated = withAssistantCitationComment(citation, comment)
+          updateAttributes({ citation: updated, source: serializeAssistantCitation(updated) })
+        }}
+      />
     </NodeViewWrapper>
   )
 }
 
 const ComposerCitationExtension = Node.create({
   name: 'composer-citation',
-  group: 'inline',
-  inline: true,
+  group: 'block',
   atom: true,
   selectable: true,
+  draggable: false,
   addAttributes() {
     return { source: { default: '' }, citation: { default: null } }
   },
   renderHTML({ node }) {
-    return ['span', { contenteditable: 'false' }, node.attrs.source]
+    return ['div', { contenteditable: 'false', 'data-kind': 'citation' }, node.attrs.source]
   },
   renderText({ node }) {
     return node.attrs.source
@@ -198,7 +235,12 @@ function buildComposerCommandDecorations(
   const decorations: Decoration[] = []
   let foundFirstContentLine = false
 
-  doc.forEach((paragraph, blockOffset) => {
+  doc.forEach((block, blockOffset) => {
+    if (block.type.name !== 'paragraph') {
+      foundFirstContentLine = true
+      return
+    }
+    const paragraph = block
     if (!foundFirstContentLine) {
       let hasNonTextChild = false
       let leadingText = ''
@@ -300,43 +342,54 @@ const PLAIN_TEXT_EXTENSIONS = [
 
 function buildDocJson(value: string, skills: readonly ConversationDriverSkill[]): JSONContent {
   const labels = new Map(skills.map(skill => [skill.name, formatProviderSkillDisplayName(skill)]))
-  return { type: 'doc', content: value.split('\n').map(line => {
+  const blocks: JSONContent[] = []
+  const buildInlineContent = (text: string): JSONContent[] => {
     const content: JSONContent[] = []
-    const pushText = (text: string) => { if (text) content.push({ type: 'text', text }) }
-    const pushTextAndFiles = (text: string): void => {
+    const pushText = (chunk: string) => { if (chunk) content.push({ type: 'text', text: chunk }) }
+    const pushTextAndFiles = (chunk: string): void => {
       let offset = 0
-      for (const match of text.matchAll(/\[((?:\\.|[^\]\\]){1,512})\]\((\.\/[^)\s]+)\)/gu)) {
+      for (const match of chunk.matchAll(/\[((?:\\.|[^\]\\]){1,512})\]\((\.\/[^)\s]+)\)/gu)) {
         try {
           const label = match[1].replace(/\\(.)/gu, '$1')
           const href = match[2]
           if (decodeURIComponent(href).split('/').at(-1) !== label) continue
-          pushText(text.slice(offset, match.index))
+          pushText(chunk.slice(offset, match.index))
           content.push({ type: 'composer-file', attrs: { source: match[0], href, label } })
           offset = match.index + match[0].length
         } catch { continue }
       }
-      pushText(text.slice(offset))
-    }
-    const pushTextAndSkills = (text: string): void => {
-      let offset = 0
-      for (const match of text.matchAll(/(?<!\S)\$([a-zA-Z0-9][a-zA-Z0-9:_-]{0,127})(?=\s|$)/gu)) {
-        const label = labels.get(match[1])
-        if (!label) continue
-        pushTextAndFiles(text.slice(offset, match.index))
-        content.push({ type: 'composer-skill', attrs: { source: match[0], label } })
-        offset = match.index + match[0].length
-      }
-      pushTextAndFiles(text.slice(offset))
+      pushText(chunk.slice(offset))
     }
     let offset = 0
-    for (const match of collectAssistantCitations(line)) {
-      pushTextAndSkills(line.slice(offset, match.start))
-      content.push({ type: 'composer-citation', attrs: { source: match.source, citation: match.citation } })
+    for (const match of text.matchAll(/(?<!\S)\$([a-zA-Z0-9][a-zA-Z0-9:_-]{0,127})(?=\s|$)/gu)) {
+      const label = labels.get(match[1])
+      if (!label) continue
+      pushTextAndFiles(text.slice(offset, match.index))
+      content.push({ type: 'composer-skill', attrs: { source: match[0], label } })
+      offset = match.index + match[0].length
+    }
+    pushTextAndFiles(text.slice(offset))
+    return content
+  }
+
+  for (const line of value.split('\n')) {
+    const citations = collectAssistantCitations(line)
+    if (citations.length === 0) {
+      blocks.push({ type: 'paragraph', content: buildInlineContent(line) })
+      continue
+    }
+    let offset = 0
+    for (const match of citations) {
+      const before = line.slice(offset, match.start)
+      if (before.trim()) blocks.push({ type: 'paragraph', content: buildInlineContent(before) })
+      blocks.push({ type: 'composer-citation', attrs: { source: match.source, citation: match.citation } })
       offset = match.end
     }
-    pushTextAndSkills(line.slice(offset))
-    return { type: 'paragraph', content }
-  }) }
+    const after = line.slice(offset)
+    if (after.trim()) blocks.push({ type: 'paragraph', content: buildInlineContent(after) })
+  }
+
+  return { type: 'doc', content: blocks.length > 0 ? blocks : [{ type: 'paragraph', content: [] }] }
 }
 
 interface ComposerDocRun {
@@ -347,15 +400,42 @@ interface ComposerDocRun {
 
 function serializeEditorDoc(doc: ProseMirrorNode) {
   const runs: ComposerDocRun[] = []
-  doc.forEach((paragraph, blockOffset, index) => {
-    if (index !== 0) runs.push({ pmStart: blockOffset - 1, pmEnd: blockOffset + 1, source: '\n' })
-    paragraph.forEach((node, childOffset) => {
-      const pmStart = blockOffset + 1 + childOffset
-      const source = node.isText ? node.text ?? '' : node.type.name === 'hardBreak' ? '\n' : node.attrs.source
-      if (typeof source === 'string' && source) runs.push({ pmStart, pmEnd: pmStart + node.nodeSize, source })
-    })
+  let prevBlock: ProseMirrorNode | null = null
+  doc.forEach((block, blockOffset, index) => {
+    if (index !== 0 && prevBlock) {
+      const pmStart = prevBlock.isTextblock ? blockOffset - 1 : blockOffset
+      const pmEnd = block.isTextblock ? blockOffset + 1 : blockOffset
+      runs.push({ pmStart, pmEnd, source: '\n' })
+    }
+    if (block.type.name === 'composer-citation') {
+      const source = block.attrs.source
+      if (typeof source === 'string' && source) {
+        runs.push({ pmStart: blockOffset, pmEnd: blockOffset + block.nodeSize, source })
+      }
+    } else {
+      block.forEach((node, childOffset) => {
+        const pmStart = blockOffset + 1 + childOffset
+        const source = node.isText ? node.text ?? '' : node.type.name === 'hardBreak' ? '\n' : node.attrs.source
+        if (typeof source === 'string' && source) runs.push({ pmStart, pmEnd: pmStart + node.nodeSize, source })
+      })
+    }
+    prevBlock = block
   })
   return { value: runs.map(run => run.source).join(''), runs }
+}
+
+function createSafeSelection(doc: ProseMirrorNode, from: number, to: number): Selection {
+  const maxPos = doc.content.size
+  const clampedFrom = Math.max(0, Math.min(from, maxPos))
+  const clampedTo = Math.max(0, Math.min(to, maxPos))
+  if (clampedFrom === clampedTo) {
+    return Selection.near(doc.resolve(clampedFrom), 1)
+  }
+  try {
+    return TextSelection.create(doc, clampedFrom, clampedTo)
+  } catch {
+    return Selection.near(doc.resolve(clampedFrom), 1)
+  }
 }
 
 function pmToSource(runs: readonly ComposerDocRun[], position: number): number {
@@ -419,11 +499,82 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
           return true
         }
         latest.current.onCommandKeyDown(event)
-        if (event.defaultPrevented || view.composing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
+        if (event.defaultPrevented || view.composing || event.altKey || event.ctrlKey || event.metaKey) {
           return event.defaultPrevented
         }
+        const { selection, doc, schema } = view.state
+        if (selection instanceof NodeSelection && selection.node.type.name === 'composer-citation') {
+          if (event.key === 'Backspace' || event.key === 'Delete') {
+            event.preventDefault()
+            const tr = view.state.tr
+            if (doc.childCount === 1) {
+              tr.replaceWith(0, doc.content.size, schema.nodes.paragraph.create())
+              tr.setSelection(TextSelection.create(tr.doc, 1))
+            } else {
+              tr.delete(selection.from, selection.to)
+              tr.setSelection(selectionAfterCitationRemoved(tr.doc, selection.from))
+            }
+            view.dispatch(tr.scrollIntoView())
+            return true
+          }
+          if (event.key === 'ArrowDown' || event.key === 'ArrowRight' || (event.key === 'Enter' && event.shiftKey)) {
+            event.preventDefault()
+            const after = doc.resolve(selection.to).nodeAfter
+            if (after) {
+              const nextSel = after.type.name === 'composer-citation'
+                ? NodeSelection.create(doc, selection.to)
+                : Selection.near(doc.resolve(selection.to), 1)
+              view.dispatch(view.state.tr.setSelection(nextSel).scrollIntoView())
+            } else {
+              const tr = view.state.tr.insert(selection.to, schema.nodes.paragraph.create())
+              tr.setSelection(TextSelection.create(tr.doc, selection.to + 1))
+              view.dispatch(tr.scrollIntoView())
+            }
+            return true
+          }
+          if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+            event.preventDefault()
+            if (selection.from > 0) {
+              const before = doc.resolve(selection.from).nodeBefore
+              if (before) {
+                const prevSel = before.type.name === 'composer-citation'
+                  ? NodeSelection.create(doc, selection.from - before.nodeSize)
+                  : Selection.near(doc.resolve(selection.from), -1)
+                view.dispatch(view.state.tr.setSelection(prevSel).scrollIntoView())
+              }
+            }
+            return true
+          }
+          return false
+        }
+        if (event.shiftKey) return false
+        if (selection instanceof TextSelection && selection.empty) {
+          if ((event.key === 'Backspace' || event.key === 'ArrowLeft') && selection.$from.parentOffset === 0) {
+            const blockIndex = selection.$from.index(0)
+            if (blockIndex > 0) {
+              const prevBlock = doc.child(blockIndex - 1)
+              if (prevBlock.type.name === 'composer-citation') {
+                event.preventDefault()
+                const prevPos = selection.$from.before(1) - prevBlock.nodeSize
+                view.dispatch(view.state.tr.setSelection(NodeSelection.create(doc, prevPos)).scrollIntoView())
+                return true
+              }
+            }
+          }
+          if (event.key === 'ArrowRight' && selection.$from.parentOffset === selection.$from.parent.content.size) {
+            const blockIndex = selection.$from.index(0)
+            if (blockIndex + 1 < doc.childCount) {
+              const nextBlock = doc.child(blockIndex + 1)
+              if (nextBlock.type.name === 'composer-citation') {
+                event.preventDefault()
+                const nextPos = selection.$from.after(1)
+                view.dispatch(view.state.tr.setSelection(NodeSelection.create(doc, nextPos)).scrollIntoView())
+                return true
+              }
+            }
+          }
+        }
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return false
-        const { selection } = view.state
         const direction = event.key === 'ArrowLeft' ? -1 : 1
         const adjacent = direction === -1 ? selection.$from.nodeBefore : selection.$from.nodeAfter
         if (!selection.empty || !adjacent?.type.name.startsWith('composer-')) return false
@@ -437,13 +588,21 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
         event.preventDefault()
         if (content) {
           const { schema } = view.state
-          const paragraphs = buildDocJson(content.replace(/\r\n?/gu, '\n'), latest.current.skills).content ?? []
-          const slice = new Slice(Fragment.fromArray(paragraphs.map(paragraph => schema.nodeFromJSON(paragraph))), 1, 1)
-          view.dispatch(view.state.tr.replaceSelection(slice).setMeta(CLIPBOARD_EDIT_META, 'paste').scrollIntoView())
+          const nodes = (buildDocJson(content.replace(/\r\n?/gu, '\n'), latest.current.skills).content ?? [])
+            .map(node => schema.nodeFromJSON(node))
+          if (nodes.length > 0) {
+            const openStart = nodes[0].isTextblock ? 1 : 0
+            const openEnd = nodes[nodes.length - 1].isTextblock ? 1 : 0
+            const slice = new Slice(Fragment.fromArray(nodes), openStart, openEnd)
+            view.dispatch(view.state.tr.replaceSelection(slice).setMeta(CLIPBOARD_EDIT_META, 'paste').scrollIntoView())
+          }
         }
         return true
       },
       clipboardTextSerializer(_slice, view) {
+        if (view.state.selection instanceof NodeSelection && view.state.selection.node.type.name === 'composer-citation') {
+          return String(view.state.selection.node.attrs.source ?? '')
+        }
         const { value, runs } = serializeEditorDoc(view.state.doc)
         return value.slice(pmToSource(runs, view.state.selection.from), pmToSource(runs, view.state.selection.to))
       },
@@ -521,7 +680,7 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
         }
         const runs = serializeEditorDoc(transaction.doc).runs
         const target = ownerChanged ? props.value.length : Math.min(snapshot.selection.start, props.value.length)
-        transaction.setSelection(TextSelection.create(
+        transaction.setSelection(createSafeSelection(
           transaction.doc, sourceToPm(runs, preferred?.start ?? target), sourceToPm(runs, preferred?.end ?? target),
         ))
         const history = transaction.docChanged && !ownerChanged && Boolean(props.value)
@@ -544,14 +703,29 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
         pendingSelection.current = { owner: latest.current.draftKey, value: latest.current.value, start, end }
         return
       }
-      const selection = TextSelection.create(state.doc, sourceToPm(runs, start), sourceToPm(runs, end))
+      const selection = createSafeSelection(state.doc, sourceToPm(runs, start), sourceToPm(runs, end))
       if (!selection.eq(state.selection)) view.dispatch(state.tr.setSelection(selection))
     },
   } : null, [editor])
 
   return (
     <CitationSourceContext.Provider value={props.onOpenCitation}>
-      <div ref={props.anchorRef} className="conversation-composer-prompt">
+      <div
+        ref={props.anchorRef}
+        className="conversation-composer-prompt"
+        onMouseDown={event => {
+          if (!editor || editor.isDestroyed || props.disabled) return
+          if (event.target !== event.currentTarget && event.target !== editor.view.dom) return
+          const { doc, schema } = editor.state
+          if (doc.lastChild?.type.name !== 'composer-citation') return
+          event.preventDefault()
+          const endPos = doc.content.size
+          const tr = editor.state.tr.insert(endPos, schema.nodes.paragraph.create())
+          tr.setSelection(TextSelection.create(tr.doc, endPos + 1))
+          editor.view.dispatch(tr.scrollIntoView())
+          editor.view.dom.focus({ preventScroll: true })
+        }}
+      >
         <EditorContent editor={editor} className="conversation-composer-editor" onPasteCapture={props.onPaste} />
         {!props.value && (
           <div className="conversation-composer-placeholder" aria-hidden="true">

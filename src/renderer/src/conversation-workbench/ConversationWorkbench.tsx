@@ -3097,7 +3097,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     const current = timelineHandlersRef.current
     const label = `步骤 · ${text}`
     if (!current.composer.references.some(reference => reference.label === label && reference.text === text)) {
-      current.composer.addReference({ id: crypto.randomUUID(), label, text })
+      current.composer.addReference({ id: crypto.randomUUID(), label, text, kind: 'quote' })
     }
     current.focusComposer()
   }, [canInteract, visibleThreadId, writable])
@@ -3107,13 +3107,14 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       id: crypto.randomUUID(),
       label: message.role === 'user' ? '引用你的消息' : '引用会话回复',
       text,
+      kind: 'quote',
     })
     cur.focusComposer()
   }, [])
   const stableEditMessage = useCallback((message: { readonly id: string; readonly text: string }) => {
     const cur = timelineHandlersRef.current
     if (cur.composer.hasContent) {
-      cur.composer.addReference({ id: `edit:${message.id}`, label: '引用原消息', text: message.text })
+      cur.composer.addReference({ id: `edit:${message.id}`, label: '引用原消息', text: message.text, kind: 'quote' })
     } else cur.composer.setDraft(message.text)
     cur.focusComposer()
   }, [])

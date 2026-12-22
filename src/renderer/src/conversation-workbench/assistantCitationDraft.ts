@@ -21,10 +21,10 @@ export function insertAssistantCitationIntoDraft(
   const serialized = serializeAssistantCitation(citation)
   const before = current.slice(0, start)
   const after = current.slice(end)
-  const leading = before && !/\s$/u.test(before) ? ' ' : ''
-  const trailing = !after || !/^\s/u.test(after) ? ' ' : ''
+  const leading = before.length > 0 && !before.endsWith('\n') ? '\n' : ''
+  const trailing = after.length === 0 || !after.startsWith('\n') ? '\n' : ''
   const value = `${before}${leading}${serialized}${trailing}${after}`
-  const position = before.length + leading.length + serialized.length + trailing.length
+  const position = before.length + leading.length + serialized.length + 1
   draft.setDraft(text => text === current ? value : text)
   requestAnimationFrame(() => {
     if (isCurrent() && editor && editorRef.current === editor && editor.readSnapshot().value === value) {
