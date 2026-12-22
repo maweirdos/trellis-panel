@@ -50,7 +50,7 @@ import { ModuleLinks } from '@/my/layout/ModuleLinks'
 import { useSidebarWidthStyle } from '@/my/layout/SidebarResizeHandle'
 import { projectChoices, projectNameFromPath, projectRootKey } from '@/my/navigation'
 import { useMy, type ChatWorkdirMode } from '@/my/store'
-import { Button, Checkbox, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Segmented, Tooltip, useRetainedValue } from '@/my/ui'
+import { Button, Checkbox, DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Segmented, Tooltip, useRetainedValue } from '@/my/ui'
 import type { OpenArtifactAskSelection, OpenArtifactFrameHandle, OpenArtifactViewportInsets } from '@/open-artifact/frame-types'
 import { useApp } from '@/store'
 import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
@@ -75,6 +75,7 @@ import type { ConversationProjectRole } from '@shared/conversation/project-role'
 import type { ProviderInteractionMode, RuntimeMode } from '@shared/conversation/providerPolicy'
 import type { ConversationTaskScope } from '@shared/conversation/task-scope'
 import { isDaemonUnavailableError } from '@shared/daemon/health-errors'
+import type { ProviderId } from '@shared/integrations'
 import type { CollaborationSource, CollaborationTarget } from '@shared/model-collaboration'
 import { isActiveTaskExecutionStatus, TASK_EXECUTION_INTENT_META } from '@shared/task-execution-session'
 import type { EmbeddedCruxChatConfig } from '@workspace/workspace-host'
@@ -406,6 +407,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const panelReturnFocus = useRef<HTMLElement | null>(null)
   const assistantDrawerTriggerRef = useRef<HTMLButtonElement>(null)
   const [assistantDrawerOpen, setAssistantDrawerOpen] = useState(false)
+  const assistantDrawerMountedRef = useRef(false)
+  if (assistantDrawerOpen) assistantDrawerMountedRef.current = true
+  const workbenchRootRef = useRef<HTMLDivElement>(null)
+  const [containerNarrow, setContainerNarrow] = useState(() => Boolean(embeddedCrux))
+  const lastHandledChangesNonceRef = useRef<number | undefined>(undefined)
   const [assistantDrawerTab, setAssistantDrawerTab] = useState<AssistantDrawerTab>('activity')
   const [hoveredSuggestionPrompt, setHoveredSuggestionPrompt] = useState<string | null>(null)
   const [adoptModalOpen, setAdoptModalOpen] = useState(false)
@@ -502,9 +508,25 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
     return set
   }, [read?.error, projection?.thread.id, projection?.relations.children, hostThreadId])
-  const panel = useConversationRightPanel(panelKey, hostThreadId ?? null, relatedThreads)
+  const panel = useConversationRightPanel(panelKey, hostThreadId ?? null, relatedThreads, {
+    restoreOpen: !embeddedCrux,
+  })
   const narrowWindow = useNarrowConversationPanel()
-  const narrowPanel = compact || narrowWindow
+  useLayoutEffect(() => {
+    const node = workbenchRootRef.current
+    if (!node) return
+    const measure = (): void => {
+      const width = node.clientWidth
+      if (width <= 0) return
+      setContainerNarrow(width < 920)
+    }
+    measure()
+    if (typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [])
+  const narrowPanel = compact || narrowWindow || containerNarrow
   const expandedActive = panelExpanded && Boolean(panel.active) && !narrowPanel
   const activeSurfaceId = panel.active?.id
   useEffect(() => {
@@ -906,6 +928,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     setWorkflowRecoveryOpen(false)
     setDeliveryDialog(null)
   }, [rootKey, target?.threadId])
+
+  useEffect(() => {
+    const req = lockedThread?.openChangesRequest
+    if (!req || req.nonce === lastHandledChangesNonceRef.current) return
+    if (!panelKey || !projection || projection.thread.id !== lockedThread.threadId) return
+    lastHandledChangesNonceRef.current = req.nonce
+    setAssistantDrawerOpen(false)
+    panel.open(conversationChangesSurface({ scope: req.scope ?? 'workspace' }))
+  }, [lockedThread?.openChangesRequest, lockedThread?.threadId, panel, panelKey, projection])
 
   useEffect(() => {
     if (!lockedThread?.threadId) return
@@ -2858,6 +2889,30 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       threadId, messageId, text, runId, kind, managed: current.source === 'work' ? true : undefined
     })
   }, [])
+  // A stale projection may briefly coexist with a new task or a pending follow-up.
+  const resultRunId = linkedSession?.turnDelivery?.runId
+  const lockedSessionSettled = Boolean(
+    lockedThread
+    && projection?.thread.id === lockedThread.threadId
+    && !pendingRun
+    && !isTimelineWorking
+    && !read?.error
+    && (!resultRunId || projection.runs.at(-1)?.id === resultRunId),
+  )
+  const taskResult = lockedSessionSettled ? lockedThread?.taskResult : undefined
+  const composerDock = lockedSessionSettled ? lockedThread?.composerDock : undefined
+  const showComposerDock = Boolean(!showFloatingComposer && composerDock)
+  const composerDockEntry = useMemo(
+    () => (showComposerDock && lockedThread && composerDock
+      ? { threadId: lockedThread.threadId, node: composerDock }
+      : undefined),
+    [composerDock, lockedThread, showComposerDock],
+  )
+  const retainedComposerDockEntry = useRetainedValue(composerDockEntry)
+  const scopedComposerDock = retainedComposerDockEntry && retainedComposerDockEntry.threadId === lockedThread?.threadId
+    ? retainedComposerDockEntry.node
+    : undefined
+
   const composerNode = taskScope?.canSend === false ? <div className="my-conversation-column acp-composer-region">
     {queueTray}
     <p className="my-item-description">{taskScope.reason ?? '当前任务会话仅供阅读。'}</p>
@@ -2867,6 +2922,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     root={root}
     placeholder={isPersonalBriefHost && !activeAgentContext && draftIsEmpty ? (hoveredSuggestionPrompt ?? undefined) : undefined}
     dockedNotice={composerDockedNotice}
+    topDock={scopedComposerDock}
+    topDockVisible={Boolean(lockedThread && showComposerDock)}
+    topDockKey={lockedThread?.threadId}
     queueTray={queueTray}
     footerTray={
       <ComposerTelemetryBar
@@ -3070,33 +3128,51 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     const providerLabel = isExternal
       ? (origin.providerId === 'jira' ? 'Jira' : origin.providerId.toUpperCase())
       : '空间任务'
-    const intentLabel = linkedSession ? TASK_EXECUTION_INTENT_META[linkedSession.intent].label : undefined
-    const isolationLabel = linkedSession
-      ? (linkedSession.workspace.isolation === 'worktree' ? 'Worktree' : linkedSession.workspace.isolation === 'readonly' ? '只读' : '当前目录')
+    const knownExternalProviders: readonly ProviderId[] = ['jira', 'github', 'gitlab', 'gitee', 'dingtalk', 'feishu', 'weknora']
+    const providerId = isExternal && knownExternalProviders.includes(origin.providerId as ProviderId)
+      ? (origin.providerId as ProviderId)
       : undefined
-    const branchLabel = linkedSession?.workspace.worktreeBranch ?? linkedSession?.workspace.baseBranch
-    const materials = linkedSession?.brief.pinnedMaterials
-    const rules = linkedSession?.brief.matchedRuleTitles
+    const intentLabel = linkedSession ? TASK_EXECUTION_INTENT_META[linkedSession.intent].shortLabel : undefined
+    const rawItemKind = linkedSession?.externalRef?.itemKind?.trim() || undefined
+    const externalItemKindLabels: Record<string, string> = {
+      story: '需求',
+      'user story': '需求',
+      feature: '需求',
+      requirement: '需求',
+      bug: '缺陷',
+      defect: '缺陷',
+      task: '任务',
+      subtask: '子任务',
+      'sub-task': '子任务',
+      epic: '史诗',
+      improvement: '优化',
+      enhancement: '优化',
+    }
+    const itemKind = rawItemKind
+      ? (externalItemKindLabels[rawItemKind.toLowerCase()] ?? rawItemKind)
+      : undefined
+    const fixVersionDetails = linkedSession?.externalRef?.fixVersionDetails
+    const selectedFixVersionId = linkedSession?.externalRef?.selectedFixVersionId
+    const fixVersion = selectedFixVersionId
+      ? (fixVersionDetails?.find(item => item.id === selectedFixVersionId)?.name ?? selectedFixVersionId)
+      : (fixVersionDetails?.length === 1 ? fixVersionDetails[0]?.name : undefined)
+    const acceptanceCriteria = linkedSession?.brief.acceptanceCriteria
+      ?.map(item => item.trim())
+      .filter(Boolean)
     return {
       id: origin.id,
+      providerId,
       providerLabel,
       isExternal,
       title: linkedSession?.brief.taskTitle || origin.title || origin.id,
-      ...(intentLabel ? { intentLabel } : {}),
-      ...(isolationLabel ? { isolationLabel } : {}),
-      ...(branchLabel ? { branchLabel } : {}),
-      ...(linkedSession?.workspace.repoName ? { repoName: linkedSession.workspace.repoName } : {}),
-      materials,
-      rules,
+      intentLabel,
+      itemKind,
+      fixVersion,
+      acceptanceCriteria: acceptanceCriteria && acceptanceCriteria.length > 0 ? acceptanceCriteria : undefined,
       onOpenOrigin: () => openWorkOrigin(origin, linkedSession),
     }
   }, [linkedSession, selectedThread])
 
-  // A stale projection may briefly coexist with a new task or a pending follow-up.
-  const resultRunId = linkedSession?.turnDelivery?.runId
-  const taskResult = lockedThread && projection?.thread.id === lockedThread.threadId &&
-    !pendingRun && !isTimelineWorking && !read?.error && (!resultRunId || projection.runs.at(-1)?.id === resultRunId)
-    ? lockedThread.taskResult : undefined
   const canOpenChanges = Boolean(
     panelKey && projection && !taskScope && !compact && (projectAvailable || projection.checkpoints.length > 0),
   )
@@ -3142,7 +3218,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     </Tooltip>
   )
 
-  return <ChatProjectFileLinks.Provider value={chatLinks}><div className="acp-workspace conversation-workbench" style={sidebarWidth}>
+  return <ChatProjectFileLinks.Provider value={chatLinks}><div ref={workbenchRootRef} className="acp-workspace conversation-workbench" style={sidebarWidth}>
     {workTask.dialog}
     {code && codeTask.dialog}
     {isPersonalAssistantHost && projection && (
@@ -3616,16 +3692,16 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       <div className="conversation-workbench-panes">
     <ChatView label={workspaceLabel} draftHero={draftIsEmpty}
       header={showFullscreenChrome ? null : embeddedCrux ? <ConversationWorkspaceHeader
-        leading={embeddedCrux.hideCloseButton ? undefined : <>
+        leading={lockedThread?.headerLeading ?? (embeddedCrux.hideCloseButton ? undefined : <>
           <button type="button" className="my-icon-control" title="关闭对话" aria-label="关闭对话" onClick={embeddedCrux.onClose}>
             <X size={15} aria-hidden="true" />
           </button>
           <span className="mx-0.5 h-3.5 w-px bg-my-line" aria-hidden="true" />
-        </>}
-        identity={<div className="flex min-w-0 flex-1 items-center gap-1.5">
+        </>)}
+        identity={<div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
           {agentPickerControl ?? (() => {
             const agentBadge = (
-              <span className={lockedThread?.compactHeader ? 'te-header-agent inline-flex min-w-0 shrink-0 items-center gap-1.5' : 'inline-flex max-w-[44%] shrink-0 items-center gap-1.5'}>
+              <span className={lockedThread?.compactHeader ? 'te-header-agent inline-flex min-w-0 shrink items-center gap-1.5' : 'inline-flex max-w-[44%] shrink-0 items-center gap-1.5'}>
                 {selectedThreadAgent ? <AgentAvatar avatarId={selectedThreadAgent.avatarId} size={18} /> : activeAgentContext ? <AgentAvatar avatarId={activeAgentAvatarId} size={18} /> : null}
                 <strong className="truncate">{selectedThreadAgent?.name ?? activeAgentContext?.name ?? 'CruxBot'}</strong>
               </span>
@@ -3739,6 +3815,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                   </>
                 )}
               </Dropdown>
+            )}
+            {lockedThread.headerStageControls && (
+              <>
+                <span className="my-toolbar-divider" aria-hidden="true" />
+                {lockedThread.headerStageControls}
+              </>
             )}
           </>
         ) : <>
@@ -4258,6 +4340,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           onEdit={writable && projection ? stableEditMessage : undefined}
           emptyTitle={target ? '暂无消息' : activeAgentContext ? `与 ${activeAgentContext.name} 开始对话` : undefined}
           hideEmptyState={Boolean(read?.error) || Boolean(isPersonalBriefHost && !activeAgentContext && draftIsEmpty)}
+          header={lockedThread?.transcriptHeader}
           footer={taskResult ?? (draftIsEmpty && activeAgentContext ? (
             <div className="mx-auto mb-2 flex flex-wrap items-center justify-center gap-2 text-my-xs text-my-tertiary">
               <span className="inline-flex items-center gap-1.5 rounded-my-base border border-my-line bg-my-panel px-2.5 py-1 text-my-secondary">
@@ -4374,6 +4457,18 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             )}
           </>
         )}
+        {!showFloatingComposer && lockedThread && taskScope?.canSend === false && (
+          <DisclosureGrid
+            key={lockedThread.threadId}
+            mode="flow"
+            open={showComposerDock}
+            className="my-conversation-column conversation-composer-dock-shell"
+          >
+            {scopedComposerDock && (
+              <div className="conversation-composer-dock">{scopedComposerDock}</div>
+            )}
+          </DisclosureGrid>
+        )}
         {!showFloatingComposer && composerNode}
         {!showFloatingComposer && isPersonalBriefHost && !activeAgentContext && draftIsEmpty && writable && !read?.error && (
           <AssistantSuggestionRows
@@ -4412,7 +4507,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             projectAvailable={projectAvailable}
             canRollback={supportsPersonalModes && !activeRun && writable && !read?.error}
             linkedSession={linkedSession}
-            canDeliverSession={canDeliverLinkedSession}
+            canDeliverSession={canDeliverLinkedSession && !lockedThread}
             onUpdateSurface={panel.open}
             onOpenFile={projectAvailable ? path => openProjectFile({ path }) : undefined}
             onOpenArtifact={(artifactId, title) => {
@@ -4475,7 +4570,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             target={{ cwd: root, threadId: hostThreadId, ...(task && { task }) }} surface={surface} />
             : null}
       </ConversationRightPanel>}
-    {isPersonalBriefHost && assistantDrawerOpen && (
+    {isPersonalBriefHost && assistantDrawerMountedRef.current && (
       <Suspense fallback={null}><AssistantCompanionDrawer
         open={assistantDrawerOpen}
         activeTab={assistantDrawerTab}

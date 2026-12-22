@@ -18,7 +18,7 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState, type Componen
 import { api, hasIpc } from '@/api'
 import { MarkdownView } from '@/components/MarkdownView'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
-import { Button } from '@/my/ui'
+import { Button, PageLoading } from '@/my/ui'
 import { useApp } from '@/store'
 import {
   hasExternalWorkLinkResolver,
@@ -487,7 +487,7 @@ export function ExternalGitLabDiffPanel({
 const DeliveryPanel = lazy(async () => ({ default: (await import('./ExternalDeliveryPanel')).ExternalDeliveryPanel }))
 
 export function ExternalDeliveryPanel(props: ComponentProps<typeof DeliveryPanel>): JSX.Element {
-  return <Suspense fallback={<p role="status" className="my-item-description">读取工单…</p>}>
+  return <Suspense fallback={<PageLoading label="读取工单" />}>
     <DeliveryPanel {...props} />
   </Suspense>
 }

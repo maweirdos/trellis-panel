@@ -24,12 +24,18 @@ export interface EmbeddedCruxChatConfig {
     readonly compactHeader?: boolean
     readonly hideDuplicateTitle?: boolean
     readonly hidePanelButton?: boolean
+    readonly headerLeading?: ReactNode
     readonly headerInlineMeta?: ReactNode
     readonly headerTrailingActions?: ReactNode
+    readonly headerStageControls?: ReactNode
     readonly overflowActions?: (close: () => void) => ReactNode
     readonly headerExtra?: ReactNode
+    readonly transcriptHeader?: ReactNode
+    readonly composerDock?: ReactNode
     readonly taskResult?: ReactNode
     readonly headerActions?: ReactNode
+    /** 外部按需请求打开统一代码变更面板（nonce 递增时触发） */
+    readonly openChangesRequest?: { readonly nonce: number; readonly scope?: 'turn' | 'workspace' | 'branch' }
   }
 }
 

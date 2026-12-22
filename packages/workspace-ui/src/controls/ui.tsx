@@ -1365,7 +1365,9 @@ export function EmptyState({
 
 export function formatDate(iso: string | null): string {
   if (!iso) return ''
-  const d = new Date(`${iso}T12:00:00`)
+  const trimmed = iso.trim()
+  if (!trimmed) return ''
+  const d = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? new Date(`${trimmed}T12:00:00`) : new Date(trimmed)
   if (Number.isNaN(d.getTime())) return iso
   return `${d.getMonth() + 1}月${d.getDate()}日`
 }
@@ -1784,6 +1786,9 @@ export interface ContentClampProps {
   /** 底部柔光渐隐底色表面，默认 `panel`。 */
   readonly surface?: 'panel' | 'canvas' | 'layer-1'
   readonly expandLabel?: string
+  /** 展开后是否保留收起入口（用于用户超长消息等可往返折叠的场景）。 */
+  readonly collapsible?: boolean
+  readonly collapseLabel?: string
   readonly className?: string
   readonly barClassName?: string
 }
@@ -1795,6 +1800,8 @@ export function ContentClamp({
   forceExpanded = false,
   surface = 'panel',
   expandLabel = '显示全部',
+  collapsible = false,
+  collapseLabel = '收起',
   className,
   barClassName,
 }: ContentClampProps): JSX.Element {
@@ -1803,10 +1810,26 @@ export function ContentClamp({
   const [overflows, setOverflows] = useState(false)
   const [expandedAll, setExpandedAll] = useState(false)
   const [animatingHeight, setAnimatingHeight] = useState<number | null>(null)
+  const animTargetRef = useRef<number | null>(null)
+  const animFramesRef = useRef<{ raf1: number | null; raf2: number | null }>({ raf1: null, raf2: null })
+
+  const cancelAnimFrames = (): void => {
+    if (animFramesRef.current.raf1 !== null) {
+      cancelAnimationFrame(animFramesRef.current.raf1)
+      animFramesRef.current.raf1 = null
+    }
+    if (animFramesRef.current.raf2 !== null) {
+      cancelAnimationFrame(animFramesRef.current.raf2)
+      animFramesRef.current.raf2 = null
+    }
+  }
+
+  useEffect(() => () => cancelAnimFrames(), [])
 
   useLayoutEffect(() => {
     const el = contentRef.current
-    if (!el || expandedAll || forceExpanded) return
+    if (!el || forceExpanded) return
+    if (expandedAll && !collapsible) return
     const measure = (): void => {
       const height = Math.max(el.offsetHeight, el.scrollHeight)
       setOverflows(height > collapsedHeight + overflowTolerance)
@@ -1816,35 +1839,83 @@ export function ContentClamp({
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [expandedAll, forceExpanded, collapsedHeight, overflowTolerance, children])
+  }, [expandedAll, collapsible, forceExpanded, collapsedHeight, overflowTolerance, children])
 
   const handleShowAll = (): void => {
+    cancelAnimFrames()
     const content = contentRef.current
     if (!content || prefersReducedMotion()) {
+      animTargetRef.current = null
+      setAnimatingHeight(null)
       setExpandedAll(true)
       return
     }
     const targetHeight = Math.max(content.offsetHeight, content.scrollHeight)
-    if (targetHeight <= collapsedHeight) {
+    const fromHeight = innerRef.current ? Math.round(innerRef.current.getBoundingClientRect().height) : collapsedHeight
+    if (targetHeight <= fromHeight) {
+      animTargetRef.current = null
+      setAnimatingHeight(null)
       setExpandedAll(true)
       return
     }
-    setAnimatingHeight(collapsedHeight)
+    animTargetRef.current = targetHeight
+    setAnimatingHeight(fromHeight)
     setExpandedAll(true)
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        setAnimatingHeight(targetHeight)
+    animFramesRef.current.raf1 = requestAnimationFrame(() => {
+      animFramesRef.current.raf1 = null
+      animFramesRef.current.raf2 = requestAnimationFrame(() => {
+        animFramesRef.current.raf2 = null
+        if (animTargetRef.current === targetHeight) {
+          setAnimatingHeight(targetHeight)
+        }
+      })
+    })
+  }
+
+  const handleCollapse = (): void => {
+    cancelAnimFrames()
+    const content = contentRef.current
+    if (!content || prefersReducedMotion()) {
+      animTargetRef.current = null
+      setAnimatingHeight(null)
+      setExpandedAll(false)
+      return
+    }
+    const fromHeight = innerRef.current
+      ? Math.round(innerRef.current.getBoundingClientRect().height)
+      : Math.max(content.offsetHeight, content.scrollHeight)
+    if (fromHeight <= collapsedHeight) {
+      animTargetRef.current = null
+      setAnimatingHeight(null)
+      setExpandedAll(false)
+      return
+    }
+    animTargetRef.current = collapsedHeight
+    setAnimatingHeight(fromHeight)
+    setExpandedAll(false)
+    animFramesRef.current.raf1 = requestAnimationFrame(() => {
+      animFramesRef.current.raf1 = null
+      animFramesRef.current.raf2 = requestAnimationFrame(() => {
+        animFramesRef.current.raf2 = null
+        if (animTargetRef.current === collapsedHeight) {
+          setAnimatingHeight(collapsedHeight)
+        }
       })
     })
   }
 
   useEffect(() => {
-    if (animatingHeight === null || animatingHeight === collapsedHeight) return
-    const timer = window.setTimeout(() => setAnimatingHeight(null), MOTION_CLAMP_MS + 30)
+    if (animatingHeight === null || animTargetRef.current === null || animatingHeight !== animTargetRef.current) return
+    const timer = window.setTimeout(() => {
+      animTargetRef.current = null
+      setAnimatingHeight(null)
+    }, MOTION_CLAMP_MS + 30)
     return () => window.clearTimeout(timer)
-  }, [animatingHeight, collapsedHeight])
+  }, [animatingHeight])
 
   const clamped = overflows && !expandedAll && !forceExpanded
+  const showCollapseBar = collapsible && overflows && expandedAll && !forceExpanded
+  const barVisible = clamped || showCollapseBar
   const rootStyle = collapsedHeight !== 216
     ? ({ '--my-clamp-height': `${collapsedHeight}px` } as CSSProperties)
     : undefined
@@ -1865,7 +1936,9 @@ export function ContentClamp({
         className="my-clamp-inner"
         style={innerStyle}
         onTransitionEnd={(event) => {
-          if (event.target === innerRef.current && event.propertyName === 'max-height' && animatingHeight !== collapsedHeight) {
+          if (event.target !== innerRef.current || event.propertyName !== 'max-height') return
+          if (animTargetRef.current !== null && animatingHeight === animTargetRef.current) {
+            animTargetRef.current = null
             setAnimatingHeight(null)
           }
         }}
@@ -1875,15 +1948,17 @@ export function ContentClamp({
         </div>
         <div className="my-clamp-fade" data-visible={clamped ? 'true' : undefined} aria-hidden="true" />
       </div>
-      <div className="my-clamp-bar-wrap" data-visible={clamped ? 'true' : undefined} aria-hidden={!clamped || undefined}>
+      <div className="my-clamp-bar-wrap" data-visible={barVisible ? 'true' : undefined} aria-hidden={!barVisible || undefined}>
         <div className={clsx('my-clamp-bar', barClassName)}>
           <button
             type="button"
             className="my-clamp-show-all"
-            tabIndex={clamped ? undefined : -1}
-            onClick={handleShowAll}
+            data-transcript-disclosure={clamped ? '' : undefined}
+            aria-expanded={collapsible ? !clamped : undefined}
+            tabIndex={barVisible ? undefined : -1}
+            onClick={clamped ? handleShowAll : handleCollapse}
           >
-            {expandLabel}
+            {clamped ? expandLabel : collapseLabel}
           </button>
         </div>
       </div>

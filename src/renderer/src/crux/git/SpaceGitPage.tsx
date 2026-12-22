@@ -40,8 +40,7 @@ export function SpaceGitPage({ host = 'desktop' }: { host?: 'desktop' | 'web' })
       <div className="flex h-full flex-1 items-center justify-center p-6">
         <EmptyState
           icon={<FolderGit2 size={22} />}
-          title="请在桌面端查看本机 Git 仓库"
-          description="Web 端无法直接访问本机代码仓库，打开 crux 桌面端即可在此空间内查看提交历史与工作区更改。"
+          title="仅桌面端支持本机 Git 仓库"
         />
       </div>
     )
@@ -58,7 +57,6 @@ export function SpaceGitPage({ host = 'desktop' }: { host?: 'desktop' | 'web' })
         pickError={repos.pickError}
         knownTaskIds={knownTaskIds}
         emptyTitle={space ? `「${space.name}」尚未关联本地仓库` : '尚未关联本地 Git 仓库'}
-        emptyDescription="关联一次本地代码目录后，本空间内随时可查看提交图谱、代码差异并直接暂存与提交，无需先打开全局项目。"
         onSelectRepo={repos.selectPath}
         onPickRepo={() => void repos.pickAndAddRepo()}
         onRemovePinnedRepo={repos.removePinnedRepo}

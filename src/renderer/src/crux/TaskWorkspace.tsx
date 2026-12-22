@@ -1,7 +1,8 @@
 import { clsx } from 'clsx'
-import { AlertTriangle, ArrowRight, Bot, Building2, Calendar, CheckCircle2, ChevronDown, CircleDot, Folder, Inbox, Layers, Plus, RotateCcw, Tag } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Bot, Building2, Calendar, CheckCircle2, ChevronDown, CircleDot, Folder, Inbox, Layers, Play, Plus, RotateCcw, Tag } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { AgentActivityMark } from '@/acp/AgentActivityMark'
 import { api, hasIpc } from '@/api'
 import { useExternalWorkNav, useExternalWorkSources } from '@/external-work'
 import { StateGroupIcon } from '@/my/icons'
@@ -9,18 +10,19 @@ import { WorkItemsPage } from '@/my/pages/WorkItemsPage'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
 import type { WorkItemActiveFilterChip, WorkItemFilterFacet, WorkItemsSource, WorkItemsStore } from '@/my/pages/work-items/work-items-context'
 import type { GroupBy, Issue, IssueFilterKey, IssueFilters, OrderBy, StateGroup, WorkItemLayout } from '@/my/types'
-import { Button, Dropdown, DropdownItem, EmptyState, LabelPill, NumberTicker, Segmented, Tabs, useNow } from '@/my/ui'
+import { Button, Dropdown, DropdownItem, EmptyState, LabelPill, NumberTicker, Segmented, ShimmerText, Tabs, useNow } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionGuard } from '@/utils/interaction-scope'
-import type { CruxSnapshot, CruxTask, CruxTaskPatchInput, CruxViewFilter } from '@shared/crux'
+import type { CruxSnapshot, CruxTask, CruxTaskAction, CruxTaskPatchInput, CruxViewFilter } from '@shared/crux'
 import { getCruxLightweightTaskCapabilities } from '@shared/crux-domain/lightweight'
-import { getCruxTaskStageMetadata } from '@shared/crux-domain/workflow'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
-import { isActiveTaskExecutionStatus } from '@shared/task-execution-session'
+import {
+  matchesExternalPanelIdentity,
+  type TaskExecutionSession
+} from '@shared/task-execution-session'
 import { canSetTaskStatusDirectly, codeDeliveryRequiredMessage } from '@shared/team-task-inputs'
+import { isSessionActive, statusToneLabel } from '@workspace/collaboration/execution/helpers'
 import { computeCrossSpaceInboxSummary } from '@workspace/collaboration/inbox-model'
-import { workflowActionLabel } from '@workspace/collaboration/workflow-stage/action-labels'
-import { TaskCardProgress } from './TaskCardProgress'
 import {
   isExternalTriageTask,
   isPendingMyConfirmation,
@@ -32,7 +34,6 @@ import {
 import { resolveAllowedTargetStatusIds, useCollaborationPlatform } from './collaboration-platform-store'
 import { captureScrollPositions, restoreScrollPositions } from './development/context'
 import type { TaskListLocation } from './development/types'
-import { TaskExecutionStatusPill } from './execution/TaskExecutionStatusPill'
 import { useTaskExecutions } from './execution/useTaskExecutions'
 import { hasLocalWorkBridge } from './local-work'
 import type { TaskFocusTarget } from './pages/TaskDetailDrawer'
@@ -43,8 +44,19 @@ import { deriveTaskWorkspaceDataset, CRUX_STATE_GROUPS, cruxStatusColor } from '
 import { LabelChip } from './ui'
 
 const ExternalWorkWorkspace = lazy(() => import('@/external-work/ExternalWorkWorkspace').then(m => ({ default: m.ExternalWorkWorkspace })))
-const WorkspaceCompanionShell = lazy(() => import('./companion/WorkspaceCompanionShell').then(m => ({ default: m.WorkspaceCompanionShell })))
-const EmbeddedTaskPost = lazy(() => import('./pages/TaskDetailDrawer').then(m => ({ default: m.EmbeddedTaskPost })))
+const loadWorkspaceCompanionShell = () => import('./companion/WorkspaceCompanionShell')
+const loadTaskDetailDrawer = () => import('./pages/TaskDetailDrawer')
+const WorkspaceCompanionShell = lazy(() => loadWorkspaceCompanionShell().then(m => ({ default: m.WorkspaceCompanionShell })))
+const EmbeddedTaskPost = lazy(() => loadTaskDetailDrawer().then(m => ({ default: m.EmbeddedTaskPost })))
+
+let taskDetailShellPrewarmed = false
+function prewarmTaskDetailShell(): void {
+  if (taskDetailShellPrewarmed) return
+  taskDetailShellPrewarmed = true
+  void Promise.all([loadWorkspaceCompanionShell(), loadTaskDetailDrawer()]).catch(() => {
+    taskDetailShellPrewarmed = false
+  })
+}
 
 export interface TaskWorkspaceProps {
   scope: 'space' | 'mine' | 'triage'
@@ -258,29 +270,29 @@ function matchesPersonalStatusScope(snapshot: CruxSnapshot, task: CruxTask, stat
   return category !== 'done' && category !== 'cancelled' && !taskIsDone(snapshot, task)
 }
 
+const CONFIRM_GATE_LABELS: Partial<Record<CruxTaskAction, string>> = {
+  accept: '待分拣',
+  approve_design: '待审设计',
+  approve_plan: '待审方案',
+  pass_test: '待测试',
+  accept_delivery: '待验收'
+}
+
 function deriveInsightHint(insight: TaskInsight): {
   tone: 'warning' | 'danger' | 'neutral'
   badge: string
-  detail: string | null
   tooltip: string
 } | null {
   const desktopRequired = insight.action === 'begin_development' && !hasLocalWorkBridge()
-  const actionLabel = insight.action && insight.canAct && !desktopRequired
-    ? workflowActionLabel(insight.action, insight.task)
-    : null
-  const notes = [
-    insight.waiting,
-    ...insight.missing,
-    desktopRequired ? '技术规划需在桌面端准备本机任务' : null
-  ].filter(Boolean) as string[]
+  const notes = [insight.waiting, ...insight.missing].filter(Boolean) as string[]
 
-  if (insight.group === 'confirm') {
-    const detail = notes[0] ?? actionLabel
+  if (insight.group === 'confirm' && insight.action) {
+    const badge = CONFIRM_GATE_LABELS[insight.action]
+    if (!badge) return null
     return {
       tone: 'warning',
-      badge: '待确认',
-      detail,
-      tooltip: [detail, actionLabel && actionLabel !== detail ? `打开任务以${actionLabel}` : null].filter(Boolean).join(' · ') || '等待你确认推进'
+      badge,
+      tooltip: notes[0] ?? badge
     }
   }
   if (insight.group === 'blocked') {
@@ -288,27 +300,49 @@ function deriveInsightHint(insight: TaskInsight): {
     return {
       tone: 'danger',
       badge: '受阻',
-      detail,
-      tooltip: notes.join(' · ') || '任务处于受阻状态'
+      tooltip: detail
     }
   }
   if (desktopRequired) {
     return {
       tone: 'neutral',
       badge: '需桌面端',
-      detail: '技术规划需在桌面端准备本机任务',
-      tooltip: '技术规划需在桌面端准备本机任务'
+      tooltip: '需在桌面端准备本机工程'
     }
   }
   if (insight.task.dispatch?.status === 'waiting_runtime') {
     return {
       tone: 'neutral',
       badge: '等运行环境',
-      detail: null,
-      tooltip: '等待运行环境接入 · 尚未报告执行'
+      tooltip: '等待运行环境接入'
     }
   }
   return null
+}
+
+function pickTaskSession(
+  sessions: readonly TaskExecutionSession[],
+  workspaceKey: string,
+  task: CruxTask
+): { session: TaskExecutionSession; resumable: boolean } | undefined {
+  let best: { session: TaskExecutionSession; resumable: boolean; rank: number } | undefined
+  for (const session of sessions) {
+    const match = matchesExternalPanelIdentity(session, {
+      workspaceKey,
+      spaceId: task.spaceId,
+      taskId: task.id,
+      taskCreatedAt: task.createdAt,
+      externalRef: task.externalRef
+    })
+    if (!match.matched) continue
+    const awaiting = session.status === 'awaiting_approval' || session.status === 'reconciling'
+    const active = isSessionActive(session)
+    const rank = awaiting ? 4 : active ? 3 : session.status === 'completed' || session.status === 'awaiting_review' ? 2 : session.status === 'failed' ? 1 : 0
+    if (!best || rank > best.rank || (rank === best.rank && session.updatedAt.localeCompare(best.session.updatedAt) > 0)) {
+      best = { session, resumable: match.resumable, rank }
+    }
+  }
+  return best ? { session: best.session, resumable: best.resumable } : undefined
 }
 
 /** All five layouts, filters, display controls and bulk selection come from WorkItemsPage. */
@@ -681,19 +715,149 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     filters.assigneeIds.length > 0 ||
     filters.labelIds.length > 0
 
-  const renderProgress = (task: CruxTask | undefined, board = false): ReactNode => {
-    if (task?.triagePending && !separateTriage) return <span className="text-my-2xs text-my-secondary">待分拣</span>
-    if (!task || !['connected', 'offline'].includes(workspaceContext.state) || task.triagePending || taskIsDone(snapshot, task)) return null
-    const handlerId = task.workflow?.handlerId ?? task.assigneeIds[0]
-    if (!handlerId) return null
-    const handler = snapshot.members.find(member => member.id === handlerId)?.name
-    const stage = task.workflow ? getCruxTaskStageMetadata(task.workflow.stage).label
-      : statusDisplayName(snapshot.taskStatuses.find(status => status.id === task.statusId))
-    return <TaskCardProgress key={`${sourceIdentity}:${workspaceContext.authorizationRevision}:${task.id}:${task.createdAt}:${handlerId}`}
-      task={task} stage={stage} handler={handler ? `处理人 ${handler}` : '处理人待核对'} board={board} />
+  const matchedSessionByTask = useMemo(() => {
+    const map = new Map<string, { session: TaskExecutionSession; resumable: boolean }>()
+    for (const task of tasks) {
+      const picked = pickTaskSession(sessions, workspaceContext.key, task)
+      if (picked) map.set(task.id, picked)
+    }
+    return map
+  }, [sessions, tasks, workspaceContext.key])
+
+  const supportsDirectWorkspaceLaunch = (task: CruxTask): boolean => {
+    if (workspaceContext.state === 'local') return true
+    const stage = task.workflow?.stage
+    const isLightweight = !task.workflow || stage === 'accepted'
+    return Boolean(isLightweight && task.externalRef?.providerId === 'jira')
   }
 
-  const renderInsightBadge = (issueId: string, compact: boolean): ReactNode => {
+  const openTaskSessionDirectly = (task: CruxTask, session: TaskExecutionSession): void => {
+    if (!ownsSource()) return
+    useTaskExecutions.getState().setPendingOpenSession({
+      sessionId: session.id,
+      taskId: task.id,
+      title: `${task.id} · ${task.title}`
+    })
+    setOpenTaskFocus({ key: `${task.id}:activity:${Date.now()}`, tab: 'activity' })
+    state.openTask(task.id)
+  }
+
+  const renderLiveExecutionPill = (task: CruxTask | undefined): ReactNode => {
+    if (!task) return null
+    const matched = matchedSessionByTask.get(task.id)
+    if (!matched) return null
+    const { session } = matched
+    const closed = taskIsDone(snapshot, task) || taskCategory(snapshot, task) === 'cancelled'
+    const active = isSessionActive(session)
+    const waiting = session.status === 'awaiting_approval' || session.status === 'reconciling'
+    const tone = statusToneLabel(session)
+
+    if (active && !waiting) {
+      const markPhase = session.status === 'preparing' || session.status === 'queued' ? 'submitting' : 'thinking'
+      return (
+        <button
+          type="button"
+          className="task-row-live-pill"
+          data-tone={tone.tone}
+          data-active="true"
+          title={tone.label}
+          onClick={(e) => {
+            e.stopPropagation()
+            openTaskSessionDirectly(task, session)
+          }}
+        >
+          <AgentActivityMark size={13} phase={markPhase} />
+          <span key={tone.label} className="my-phase-swap">
+            <ShimmerText active>{tone.label}</ShimmerText>
+          </span>
+        </button>
+      )
+    }
+
+    if (waiting) {
+      // 等待人工授权/核对态静止呈现，关闭扫光以免分散决策注意力
+      return (
+        <button
+          type="button"
+          className="task-row-live-pill"
+          data-tone="warning"
+          title={tone.label}
+          onClick={(e) => {
+            e.stopPropagation()
+            openTaskSessionDirectly(task, session)
+          }}
+        >
+          <span className="task-row-live-dot" aria-hidden="true" />
+          <span>{tone.label}</span>
+        </button>
+      )
+    }
+
+    if (!closed && (session.status === 'failed' || tone.tone === 'danger')) {
+      return (
+        <button
+          type="button"
+          className="task-row-live-pill"
+          data-tone="danger"
+          title={session.error?.trim() || tone.label}
+          onClick={(e) => {
+            e.stopPropagation()
+            openTaskSessionDirectly(task, session)
+          }}
+        >
+          <AlertTriangle size={11} aria-hidden="true" />
+          <span>{tone.label}</span>
+        </button>
+      )
+    }
+
+    if (!closed && (session.status === 'completed' || session.status === 'awaiting_review')) {
+      if (tone.tone === 'warning') {
+        return (
+          <button
+            type="button"
+            className="task-row-live-pill"
+            data-tone="warning"
+            title={tone.label}
+            onClick={(e) => {
+              e.stopPropagation()
+              openTaskSessionDirectly(task, session)
+            }}
+          >
+            <span className="task-row-live-dot" aria-hidden="true" />
+            <span>{tone.label}</span>
+          </button>
+        )
+      }
+      return (
+        <button
+          type="button"
+          className="task-row-live-pill"
+          data-tone="success"
+          title={tone.label}
+          onClick={(e) => {
+            e.stopPropagation()
+            openTaskSessionDirectly(task, session)
+          }}
+        >
+          <CheckCircle2 size={11} aria-hidden="true" />
+          <span>{tone.label}</span>
+        </button>
+      )
+    }
+
+    return null
+  }
+
+  const renderInsightBadge = (issueId: string): ReactNode => {
+    const task = taskById.get(issueId)
+    if (task?.triagePending && !separateTriage) {
+      return (
+        <span className="shrink-0 rounded-my-base bg-my-warning-subtle px-1.5 py-0.5 text-my-2xs font-normal leading-none text-my-warning-text">
+          待分拣
+        </span>
+      )
+    }
     const insight = insightMap.get(issueId)
     if (!insight) return null
     const hint = deriveInsightHint(insight)
@@ -705,15 +869,11 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
           ? 'bg-my-danger-subtle text-my-danger-text'
           : 'bg-my-layer-2 text-my-secondary'
     return (
-      <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5" title={hint.tooltip}>
-        <span className={clsx('shrink-0 rounded-my-base px-1.5 py-0.5 text-my-2xs font-normal leading-none', badgeClass)}>
-          {hint.badge}
-        </span>
-        {!compact && hint.detail && (
-          <span className="hidden xl:inline-block max-w-[200px] truncate text-my-2xs text-my-tertiary">
-            {hint.detail}
-          </span>
-        )}
+      <span
+        className={clsx('shrink-0 rounded-my-base px-1.5 py-0.5 text-my-2xs font-normal leading-none', badgeClass)}
+        title={hint.tooltip}
+      >
+        {hint.badge}
       </span>
     )
   }
@@ -798,9 +958,10 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
                   )}
                 >
                   <span>{item.label}</span>
-                  <span className={clsx('text-my-2xs tabular-nums', active ? 'text-my-secondary' : 'text-my-tertiary')}>
-                    {relationCounts[item.id]}
-                  </span>
+                  <NumberTicker
+                    value={relationCounts[item.id]}
+                    className={clsx('text-my-2xs', active ? 'text-my-secondary' : 'text-my-tertiary')}
+                  />
                 </button>
               )
             })}
@@ -903,14 +1064,18 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
               if (ownsSource()) setAttentionFilter((prev) => (prev === 'confirm' ? 'all' : 'confirm'))
             }}
             className={clsx(
-              'inline-flex h-6 items-center gap-1 rounded-my-base border px-2 text-my-xs font-normal transition-colors',
+              'my-control my-control-sm shrink-0 rounded-my-base px-2 text-my-xs',
               attentionFilter === 'confirm'
-                ? 'border-my-line-strong bg-my-warning-subtle text-my-warning-text'
-                : 'border-transparent bg-my-warning-subtle text-my-warning-text hover:border-my-line-strong'
+                ? 'border border-my-line-strong bg-my-warning-subtle text-my-warning-text'
+                : 'my-button-ghost text-my-secondary'
             )}
           >
-            <span>待确认</span>
-            <span className="tabular-nums">{confirmCount}</span>
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--my-txt-warning-primary)]" aria-hidden="true" />
+            <span>待审核</span>
+            <NumberTicker
+              value={confirmCount}
+              className={clsx('text-my-2xs', attentionFilter === 'confirm' ? 'text-my-warning-text' : 'text-my-tertiary')}
+            />
           </button>
         )}
 
@@ -922,15 +1087,18 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
               if (ownsSource()) setAttentionFilter((prev) => (prev === 'blocked' ? 'all' : 'blocked'))
             }}
             className={clsx(
-              'inline-flex h-6 items-center gap-1 rounded-my-base border px-2 text-my-xs font-normal transition-colors',
+              'my-control my-control-sm shrink-0 rounded-my-base px-2 text-my-xs',
               attentionFilter === 'blocked'
-                ? 'border-my-line-strong bg-my-danger-subtle text-my-danger-text'
-                : 'border-transparent bg-my-danger-subtle text-my-danger-text hover:border-my-line-strong'
+                ? 'border border-my-line-strong bg-my-danger-subtle text-my-danger-text'
+                : 'my-button-ghost text-my-secondary'
             )}
           >
-            <AlertTriangle size={11} className="shrink-0" />
+            <AlertTriangle size={11} className="shrink-0 text-my-danger-text" aria-hidden="true" />
             <span>受阻</span>
-            <span className="tabular-nums">{blockedCount}</span>
+            <NumberTicker
+              value={blockedCount}
+              className={clsx('text-my-2xs', attentionFilter === 'blocked' ? 'text-my-danger-text' : 'text-my-tertiary')}
+            />
           </button>
         )}
 
@@ -979,8 +1147,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     if (hasAnyActiveFilter) {
       return (
         <EmptyState
-          title="当前筛选条件下没有匹配任务"
-          description="可以清空筛选与聚焦条件，恢复查看当前关系下的全部任务。"
+          title="暂无匹配任务"
           action={
             <Button size="sm" variant="outline" onClick={clearFilters}>
               <RotateCcw size={13} />
@@ -992,41 +1159,35 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     }
     const statusText = personalStatusScope === 'open' ? '未完成的' : personalStatusScope === 'completed' ? '已完成的' : ''
     const title = relation === 'assigned' && personalStatusScope === 'open'
-      ? '手头没有未完成的负责任务'
+      ? '暂无未完成任务'
       : `暂无${statusText}${relationLabel}任务`
-    const description = relation === 'assigned' && personalStatusScope === 'open'
-      ? (completedInCurrentRelationCount > 0
-          ? `当前负责和待确认的任务已全部推进完成，另有 ${completedInCurrentRelationCount} 项已完成记录。`
-          : '分配给你或等待你评审、验收的跨空间任务会自动汇集到这里。')
-      : '你可以在所属空间认领工作、查看其他关系分组，或直接新建一项任务。'
 
     return (
       <EmptyState
         icon={<CheckCircle2 size={24} />}
         title={title}
-        description={description}
         action={
           <div className="flex flex-wrap items-center justify-center gap-2">
             {completedInCurrentRelationCount > 0 && (
               <Button size="sm" variant="outline" onClick={() => { if (ownsSource()) setPersonalStatusScope('completed') }}>
-                查看已完成（{completedInCurrentRelationCount}）
+                已完成（{completedInCurrentRelationCount}）
               </Button>
             )}
             {inboxSummary && inboxSummary.totalUnread > 0 && (
               <Button size="sm" variant="outline" onClick={() => navigateToCruxModule('inbox', personalSpaceId ?? undefined)}>
                 <Inbox size={13} />
-                <span>查看收件箱（{inboxSummary.totalUnread}）</span>
+                <span>收件箱（{inboxSummary.totalUnread}）</span>
               </Button>
             )}
             {spaceTriageCount > 0 && activeTriageSpaceId && (
               <Button size="sm" variant="outline" onClick={() => navigateToCruxModule('triage', activeTriageSpaceId)}>
-                <span>前往分拣台（{spaceTriageCount}）</span>
+                <span>分拣台（{spaceTriageCount}）</span>
                 <ArrowRight size={13} />
               </Button>
             )}
             {visibleSpaces.length > 0 && (
               <Button size="sm" variant="ghost" onClick={() => navigateToCruxModule('tasks', personalSpaceId ?? currentSpaceId ?? visibleSpaces[0].id)}>
-                <span>查看空间任务</span>
+                <span>空间任务</span>
                 <ArrowRight size={13} />
               </Button>
             )}
@@ -1050,20 +1211,11 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     )
   })() : undefined
 
-  const openTaskWithSmartFocus = (id: string): void => {
+  // 普通点行始终落到原任务正文与动态，绝不劫持到旧工作流表单；仅显式点击执行胶囊/快捷入口才直达工作区。
+  const openTaskClean = (id: string): void => {
     const task = currentTask(id)
     if (!task) return
-    const insight = insightMap.get(id)
-    const activeSession = sessions.find((session) => session.taskId === id && isActiveTaskExecutionStatus(session.status))
-    if (scope === 'space') {
-      setOpenTaskFocus({ key: `${id}:activity:${Date.now()}`, tab: 'activity' })
-    } else if (insight?.group === 'confirm' || (insight?.action && insight.canAct)) {
-      setOpenTaskFocus({ key: `${id}:workflow:${Date.now()}`, tab: 'workflow' })
-    } else if (activeSession || task.dispatch?.status === 'waiting_runtime') {
-      setOpenTaskFocus({ key: `${id}:runs:${Date.now()}`, tab: 'runs' })
-    } else {
-      setOpenTaskFocus(undefined)
-    }
+    setOpenTaskFocus({ key: `${id}:activity:${Date.now()}`, tab: 'activity' })
     state.openTask(id)
   }
 
@@ -1097,37 +1249,63 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
       emptyState: mineEmptyState,
       identifier: (issue) => issue.id,
       renderRowMeta: (issue) => {
-        const insightBadge = renderInsightBadge(issue.id, detailOpen)
-        const hasSession = sessions.some((session) => session.taskId === issue.id)
-        const progress = renderProgress(taskById.get(issue.id))
-        if (!insightBadge && !hasSession) return progress
+        const task = taskById.get(issue.id)
+        const livePill = renderLiveExecutionPill(task)
+        const insightBadge = !livePill ? renderInsightBadge(issue.id) : null
+        if (!livePill && !insightBadge) return null
         return (
-          <>{progress}<span className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
+          <span className="inline-flex min-w-0 shrink-0 items-center gap-1.5">
+            {livePill}
             {insightBadge}
-            {hasSession && <TaskExecutionStatusPill taskId={issue.id} compact />}
-          </span></>
+          </span>
+        )
+      },
+      renderRowQuickAction: (issue) => {
+        if (!hasIpc) return null
+        const task = taskById.get(issue.id)
+        if (!task) return null
+        const closed = taskIsDone(snapshot, task) || taskCategory(snapshot, task) === 'cancelled'
+        const matched = matchedSessionByTask.get(task.id)
+        if (matched) {
+          return (
+            <button
+              type="button"
+              className="task-row-quick-btn"
+              onClick={() => openTaskSessionDirectly(task, matched.session)}
+            >
+              <Bot size={12} aria-hidden="true" />
+              <span>打开工作区</span>
+            </button>
+          )
+        }
+        if (closed || !supportsDirectWorkspaceLaunch(task)) return null
+        return (
+          <button
+            type="button"
+            className="task-row-quick-btn"
+            onClick={() => {
+              if (!ownsSource()) return
+              setOpenTaskFocus({ key: `${task.id}:launch:${Date.now()}`, tab: 'activity', focusLaunch: true })
+              state.openTask(task.id)
+            }}
+          >
+            <Play size={11} aria-hidden="true" />
+            <span>启动工作区</span>
+          </button>
         )
       },
       renderBoardReview: (issue) => {
         const task = taskById.get(issue.id)
         if (!task) return null
-        const insightBadge = renderInsightBadge(issue.id, true)
-        const hasSession = sessions.some((session) => session.taskId === task.id)
-        const showExecutorChip = Boolean(!hasSession && task.executor)
-        const progress = renderProgress(task, true)
-        if (!insightBadge && !task.outputReview && !hasSession && !showExecutorChip) return progress
+        const livePill = renderLiveExecutionPill(task)
+        const insightBadge = !livePill ? renderInsightBadge(issue.id) : null
+        if (!livePill && !insightBadge && !task.outputReview) return null
         return (
-          <>{progress}<div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            {livePill}
             {insightBadge}
             {task.outputReview && <TaskOutputReviewBoardBadge task={task} />}
-            {hasSession ? (
-              <TaskExecutionStatusPill taskId={task.id} compact />
-            ) : task.executor ? (
-              <span className="inline-flex items-center gap-1 rounded-my-base bg-my-layer-2 px-1.5 py-0.5 text-my-2xs text-my-tertiary">
-                <Bot size={11} />{task.executor.name}
-              </span>
-            ) : null}
-          </div></>
+          </div>
         )
       },
       stateIds: id => {
@@ -1150,7 +1328,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
       },
       startDateLabel: '版本开始', dueDateLabel: '版本截止',
       ...(scope === 'triage' ? {
-        tabs: [{ id: 'all' as const, label: '待分拣' }, { id: 'active' as const, label: '已接受 · 未排版本' }],
+        tabs: [{ id: 'all' as const, label: '待分拣' }, { id: 'active' as const, label: '待排期' }],
         matchesTab: (issue: Issue, selected: WorkItemsStore['workItemsTab']) => {
           const task = taskById.get(issue.id)
           return Boolean(task && (selected === 'all' ? task.triagePending === true : isUnversioned(task)))
@@ -1259,7 +1437,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
           chips.push({
             key: `attention:${attentionFilter}`,
             category: '聚焦',
-            label: attentionFilter === 'confirm' ? '待确认' : '受阻',
+            label: attentionFilter === 'confirm' ? '待审核' : '受阻',
             onRemove: () => setAttentionFilter('all')
           })
         }
@@ -1342,18 +1520,36 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
           ...(next.length === 0 && filter.excluded?.statusIds ? { excluded: { ...filter.excluded, statusIds: false } } : {})
         })
       },
-      onStartAgent: (issueId) => {
+      canStartAgent: (issue) => {
+        if (!hasIpc) return false
+        const task = taskById.get(issue.id)
+        if (!task) return false
+        if (matchedSessionByTask.has(task.id)) return true
+        const closed = taskIsDone(snapshot, task) || taskCategory(snapshot, task) === 'cancelled'
+        return !closed && supportsDirectWorkspaceLaunch(task)
+      },
+      onStartAgent: hasIpc ? (issueId) => {
         const task = currentTask(issueId)
         if (!task) return
-        setOpenTaskFocus({ key: `${issueId}:runs:${Date.now()}`, tab: 'runs' })
-        state.openTask(issueId)
-      }
+        const matched = matchedSessionByTask.get(task.id)
+        if (matched) {
+          openTaskSessionDirectly(task, matched.session)
+          return
+        }
+        const closed = taskIsDone(snapshot, task) || taskCategory(snapshot, task) === 'cancelled'
+        if (!closed && supportsDirectWorkspaceLaunch(task)) {
+          setOpenTaskFocus({ key: `${issueId}:launch:${Date.now()}`, tab: 'activity', focusLaunch: true })
+          state.openTask(issueId)
+          return
+        }
+        openTaskClean(issueId)
+      } : undefined
     },
     store: {
       data, layout, groupBy, orderBy, filters, display, workItemsView: 'items', workItemsTab: tab,
       setLayout, setGroupBy, setOrderBy, setWorkItemsTab: setTab, toggleFilter, toggleFilterExclude, clearFilters,
       setDisplay: (patch) => setDisplay((previous) => ({ ...previous, ...patch })),
-      openIssue: openTaskWithSmartFocus,
+      openIssue: openTaskClean,
       updateIssue: async (id, patch) => {
         if (Object.keys(patch).some((field) => field !== 'priority' && field !== 'assigneeId' && field !== 'stateId')) {
           useApp.getState().pushToast({ kind: 'info', title: '请在任务详情中操作' })
@@ -1378,6 +1574,18 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   const openTask = openTaskId ? snapshot.tasks.find(task => task.id === openTaskId && (scope === 'mine' || task.spaceId === spaceId)) : undefined
   if (openTask) lastOpenTaskId.current = openTask.id
   const renderedTaskId = openTask?.id ?? lastOpenTaskId.current
+
+  // 列表首屏稳定后在浏览器空闲期轻量预热任务详情壳与编辑器分包（已剥离重型执行舞台与画布引擎），消除首次点击卡顿
+  useEffect(() => {
+    if (taskDetailShellPrewarmed) return
+    if (typeof window === 'undefined') return
+    if (typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(() => prewarmTaskDetailShell(), { timeout: 900 })
+      return () => window.cancelIdleCallback(idleId)
+    }
+    const timer = globalThis.setTimeout(() => prewarmTaskDetailShell(), 320)
+    return () => globalThis.clearTimeout(timer)
+  }, [])
   if (scope === 'mine' && activeExternalSource) {
     return (
       <ExternalWorkWorkspace

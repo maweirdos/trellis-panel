@@ -12,6 +12,7 @@ import { canStartAssignedTaskPlan, currentTaskTestSubmission, getCruxTaskActions
 import type { CruxTestDelivery } from '@shared/crux-task-progress'
 import type { CruxWorkLocal } from '@shared/crux-work'
 import type { ProductTaskApi, ProductTaskResults } from '@shared/product-task-entry'
+import { matchesExternalPanelIdentity } from '@shared/task-execution-session'
 import type { TaskMaterialInputReference } from '@shared/task-material-inputs'
 import { taskInputCanonical } from '@shared/team-canonical'
 import { generalWorkIsFixed, requiresWorkflowCodeDelivery, taskInputTransitionFence, type TaskInputRead } from '@shared/team-task-inputs'
@@ -27,14 +28,15 @@ import { nativeDevelopmentApi } from './development/bridge'
 import { productTaskApi, testHandoffBlocker } from './development/product-task-api'
 import { outputNames } from './development/product-task-launch'
 import { TaskWorkflowCollaboration } from './execution/TaskCollaboration'
+import { useTaskExecutions } from './execution/useTaskExecutions'
 import type { TaskInputPreparation } from './governance/TaskInputPanel'
 import { openLocalWork } from './local-work'
 import { useTaskDraft, useTaskDraftField } from './pages/task-detail/task-drafts'
 import type { TaskSourceOwner } from './pages/task-detail/use-task-source'
 import { availableExecutionTargets, useCrux } from './store'
 import { TaskMaterials, type TaskMaterialEntryRequest, type TaskMaterialReviewState } from './task-materials/TaskMaterials'
-import { taskBriefChanged } from './task-materials/task-document-suggestions'
 import { TaskDocumentScope } from './task-materials/task-document-scope'
+import { taskBriefChanged } from './task-materials/task-document-suggestions'
 import { Field, inputClass, textareaClass } from './ui'
 import { AssignedTaskNextStep } from './workflow-stage/AssignedTaskNextStep'
 import { DesignRevisionPicker } from './workflow-stage/DesignRevisionPicker'
@@ -116,11 +118,14 @@ interface TaskWorkflowProps {
   canAdoptInputs?: boolean
   linkedJira?: boolean
   inputPreparation?: TaskInputPreparation
+  hasExecutionSession?: boolean
+  allowFormalArrange?: boolean
 }
 
 export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, workflowInputs, onOpenInputs, onOpenResources,
-  onMaterialCommitted, collaborationDisabled, linkedJira, canAdoptInputs, inputPreparation }: TaskWorkflowProps): JSX.Element {
+  onMaterialCommitted, collaborationDisabled, linkedJira, canAdoptInputs, inputPreparation, hasExecutionSession, allowFormalArrange }: TaskWorkflowProps): JSX.Element {
   const { workspaceContext, busy, run, developmentRevision } = useCrux(useShallow((s) => ({ workspaceContext: s.workspaceContext, busy: s.busy, run: s.run, developmentRevision: s.developmentRevision })))
+  const executionSessions = useTaskExecutions((state) => state.sessions)
   const actor = actorId(snapshot)
   const [executionResultsRevision, setExecutionResultsRevision] = useState(0)
   const [nativeResults, setNativeResults] = useState<ProductTaskResults | null>(null)
@@ -371,9 +376,47 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
     }
     setDialog({ action, stage: task.workflow?.stage, inputs: action === 'arrange' ? workflowInputs ?? undefined : undefined })
   }
-  const cancelled = snapshot.taskStatuses.find((status) => status.id === task.statusId)?.category === 'cancelled'
-  const closed = cancelled || snapshot.taskStatuses.find((status) => status.id === task.statusId)?.category === 'done'
-  const actions = !closed ? getCruxTaskActions(task) : []
+  const currentTaskStatus = snapshot.taskStatuses.find((status) => status.id === task.statusId)
+  const cancelled = currentTaskStatus?.category === 'cancelled'
+  const closed = cancelled || currentTaskStatus?.category === 'done'
+  const hasRealExecution = hasExecutionSession ?? executionSessions.some((session) =>
+    matchesExternalPanelIdentity(session, {
+      workspaceKey: scopeKey,
+      taskId: task.id,
+      taskCreatedAt: task.createdAt,
+      spaceId: task.spaceId,
+      externalRef: task.externalRef
+    }).matched
+  )
+  const inProgressWithoutFormalStage =
+    (currentTaskStatus?.category === 'in_progress' || currentTaskStatus?.category === 'in_review') &&
+    (!task.workflow || task.workflow.stage === 'accepted') &&
+    !task.triagePending
+  const requiresCode = requiresWorkflowCodeDelivery(workflowInputs?.current)
+  const isExternalLinked = Boolean(linkedJira || task.externalRef || task.jiraIssues?.length)
+  const isIntakeJiraWithExecution = Boolean(
+    isExternalLinked
+    && (!task.workflow || task.workflow.stage === 'accepted')
+    && hasRealExecution
+  )
+  const hasFormalGovernance = Boolean(
+    !isIntakeJiraWithExecution && (
+      allowFormalArrange
+      || (!isExternalLinked && (settings?.kind === 'workflow-template' || requiresCode))
+      || Boolean(workflowInputs?.current?.documents.length)
+    )
+  )
+  // Jira 关联任务或已进入执行态且尚未走多角色正式流转时，彻底屏蔽旧「指定执行者 / 指派处理人」入口
+  const suppressLegacyArrange =
+    isIntakeJiraWithExecution
+    || (
+      !hasFormalGovernance
+      && (!task.workflow || task.workflow.stage === 'accepted')
+      && !task.triagePending
+      && (hasRealExecution || inProgressWithoutFormalStage)
+    )
+  const rawActions = !closed ? getCruxTaskActions(task) : []
+  const actions = suppressLegacyArrange ? rawActions.filter((action) => action !== 'arrange') : rawActions
   const reviewingPrd = reviewState.state === 'ready' && reviewState.document?.latestSubmission?.status === 'pending'
   const intake = !task.workflow || task.workflow.stage === 'accepted'
   const primaryCandidate = task.triagePending && actions.includes('arrange') && canAct('arrange') ? 'arrange' : actions.find((action) => canAct(action) && !['request_info', 'decline', 'return_design', 'return_development', 'return_delivery', 'reassign'].includes(action))
@@ -383,7 +426,6 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
     nativeResults.executionId !== previousTest?.executionDelivery?.executionId &&
     (nativeResults.finalized || nativeResults.nativeCleanupConfirmed === true
     && nativeResults.artifacts.length && ['confirmed', 'needs-code'].includes(nativeResults.sync?.state ?? '')))
-  const requiresCode = requiresWorkflowCodeDelivery(workflowInputs?.current)
   const needsDesktop = workspaceContext.state !== 'local' && !productTaskApi() && !nativeDevelopmentApi()
   const checkingInputs = linkedJira && inputPreparation === 'loading'
   const deferDelivery = primaryCandidate === 'submit_test' && workspaceContext.state !== 'local' &&
@@ -443,7 +485,8 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
     onOpenAssignment={canHandle && actions.includes('reassign') ? () => void invoke('reassign') : undefined}
     onOpenResources={onOpenResources} onExecutionChanged={() => setExecutionResultsRevision(revision => revision + 1)} onEnter={enterPlanning} />
   const showReview = !documents || reviewState.state === 'ready' && Boolean(reviewState.document)
-  function actionButton(action: CruxTaskAction, primaryAction = false): JSX.Element {
+  function actionButton(action: CruxTaskAction, primaryAction = false): JSX.Element | null {
+    if (action === 'arrange' && suppressLegacyArrange) return null
     if (requiresCode && generalWorkIsFixed(task) && (action === 'arrange' || action === 'submit_delivery') && onOpenInputs) {
       return <Button key={action} size="sm" variant="outline" disabled={Boolean(pending || busy)} onClick={onOpenInputs}>核对日常工作流程</Button>
     }
@@ -472,7 +515,7 @@ export function TaskWorkflow({ snapshot, task, source, resourceRefresh = 0, work
         recipients.some(candidate => candidate.member.id === actor)
       return <Dropdown width={220} align="right" disabled={disabled} trigger={({ toggle, open }) =>
         <Button size="sm" variant="soft" aria-expanded={open} onClick={toggle} disabled={disabled}>
-          <Users size={14} />{canTake && agents.length ? '选择处理人或 Agent' : '选择处理人'}
+          <Users size={14} />{canTake && agents.length ? '指定执行者' : '指定负责人'}
         </Button>}>
         {close => <>
           {canTake && agents.map(agent => <DropdownItem key={agent.id} onClick={() => {
@@ -913,7 +956,7 @@ function WorkflowActionDialog({ snapshot, task, source, workflowInputs, action, 
         <Field label={recipientLabel}>
           <Select ariaLabel={recipientLabel} className="w-full" value={recipient} onChange={setRecipient} options={[
             { value: '', label: '选择空间成员' },
-            ...(recipient && !recipients.some(candidate => candidate.member.id === recipient) ? [{ value: recipient, label: '原处理人已不可选，请重新选择', disabled: true }] : []),
+            ...(recipient && !recipients.some(candidate => candidate.member.id === recipient) ? [{ value: recipient, label: '原负责人已不可选，请重新选择', disabled: true }] : []),
             ...recipients.map(({ member }) => ({ value: member.id, label: member.name }))
           ]} />
         </Field>

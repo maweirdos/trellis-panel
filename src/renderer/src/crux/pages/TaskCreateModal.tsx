@@ -16,7 +16,6 @@ import { useApp } from '@/store'
 import { InteractionScope } from '@/utils/interaction-scope'
 import type { CruxID, CruxPriority, CruxSnapshot, CruxTaskInput, CruxTaskWorkKind } from '@shared/crux'
 import { cruxTaskWorkKindSchema } from '@shared/crux-schema'
-import { PANEL_READONLY_UNAVAILABLE, PANEL_TEAM_UNAVAILABLE } from '@shared/task-execution-session'
 import type { TaskSourceFile } from '@shared/task-source-files'
 import { taskInputCanonical } from '@shared/team-canonical'
 import { bodyDigest, discussionInput } from '@workspace/collaboration/intake/requirements'
@@ -30,7 +29,7 @@ function TaskCreateDisclosure({ label, className = '', children }: { label: stri
   const [open, setOpen] = useState(false)
   return <div className={className}>
     <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={open || undefined} />
       <span>{label}</span>
     </button>
     <DisclosureGrid open={open}>{children}</DisclosureGrid>
@@ -55,6 +54,10 @@ type UnsentHandoffFields = TaskHandoffFields
 
 export function NewTaskModal(props: NewTaskModalProps): JSX.Element | null {
   const presence = usePresence(props.open, MOTION_EXIT_MS + 16)
+  const prevOpenRef = useRef(props.open)
+  const openNonceRef = useRef(0)
+  if (props.open && !prevOpenRef.current) openNonceRef.current += 1
+  prevOpenRef.current = props.open
   const lastOpenPropsRef = useRef(props)
   if (props.open) lastOpenPropsRef.current = props
   const activeProps = props.open ? props : { ...lastOpenPropsRef.current, open: false }
@@ -90,6 +93,10 @@ export function NewTaskModal(props: NewTaskModalProps): JSX.Element | null {
   const generation = props.open ? liveGeneration : lastOpenGenerationRef.current
   const [, reloadRecovery] = useState(0)
   const [recoveryError, setRecoveryError] = useState('')
+  useEffect(() => {
+    setRecoveryError('')
+    if (!props.open) setConnectionOpen(false)
+  }, [props.open, props.handoff?.id])
   const authority = snapshot ? taskSourceKey(snapshot, context) : ''
   const actorId = context.actorId ?? ''
   let recovery: TaskHandoffRecovery | null = null
@@ -148,7 +155,7 @@ export function NewTaskModal(props: NewTaskModalProps): JSX.Element | null {
     </>
   }
   if (!snapshot || !spaceId || !canReadTaskSpace(snapshot, context, spaceId)) return <Modal open={props.open} placement="center" onClose={activeProps.onClose} ariaLabel="无法创建任务"><div className="flex flex-col gap-3 p-5"><h2 className="text-my-md font-medium text-my-primary">当前空间不可用</h2><p role="alert" className="text-my-sm text-my-secondary">请重新选择有访问权限的空间。</p><div className="flex justify-end"><Button onClick={activeProps.onClose}>关闭</Button></div></div></Modal>
-  const key = JSON.stringify([authority, spaceId, activeProps.projectId, activeProps.iterationId, activeProps.parentTaskId, activeProps.triagePending, generation, handoff?.id])
+  const key = JSON.stringify([authority, spaceId, activeProps.projectId, activeProps.iterationId, activeProps.parentTaskId, activeProps.triagePending, generation, handoff?.id, openNonceRef.current])
   return <InteractionScope key={key} active={props.open}><TaskCreateForm {...activeProps} open={props.open} handoff={handoff} retained={retained} unsent={recovery?.fields[spaceId]} onUnsentChange={fields => {
     if (!handoff) return
     const latest = useCrux.getState()
@@ -193,7 +200,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
   const [creationMode, setCreationMode] = useTaskDraftField<'ai' | 'manual'>(draft, 'creationMode', 'manual')
   const [creationIntent, setCreationIntent] = useTaskDraftField<TaskCreationIntent>(draft, 'creationIntent', unsent?.creationIntent ?? ((retained ? retained.input.triagePending : explicitTriage) ? 'triage' : 'schedule'))
   const [autoEnqueueRun, setAutoEnqueueRun] = useState(true)
-  const launchIssue = context.key !== 'local' ? PANEL_TEAM_UNAVAILABLE : staged && workKind === 'general' ? PANEL_READONLY_UNAVAILABLE : undefined
+  const canAutoLaunch = context.key === 'local' && !(staged && workKind === 'general')
   const typeWorkflows = useCollaborationPlatform((state) => state.typeWorkflows)
   const [intakeOriginal] = useTaskDraftField(draft, 'intakeOriginal', '')
   const [intakeFiles] = useTaskDraftField<IntakeFile[]>(draft, 'intakeFiles', [])
@@ -238,7 +245,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
     : !hasIpc ? '当前环境不支持创建任务'
     : reconciliationRequired ? '原交接状态待确认，请核对创建结果'
     : !locked && !title.trim() ? '请先输入任务标题'
-    : !locked && needsFallback ? '请为 Agent 或小队选择一名兜底处理人'
+    : !locked && needsFallback ? '请为 Agent 或小队选择一名负责人'
     : !locked && requiresAssignee ? '请先选择负责人'
     : null
   const nudgeTitle = (): void => {
@@ -433,7 +440,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
     const acknowledge = draft.acknowledge()
     const result = await mutate('新建任务', async () => { const result = await api.crux.createTask(input); if (result.ok) acknowledge(); return result })
     if (result) {
-      if (autoEnqueueRun && !launchIssue && allocation.executor && !triagePending && taskExecutionApi()) {
+      if (autoEnqueueRun && canAutoLaunch && allocation.executor && !triagePending && taskExecutionApi()) {
         const selectedExecutor = allocation.executor
         void (async () => {
           try {
@@ -568,12 +575,10 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
           {selectedMaterial && <div className="rounded-my-base border border-my-line bg-my-layer-1 p-3"><p className="text-my-sm text-my-primary">首次正文 · {selectedMaterial.versionLabel}</p><TaskCreateDisclosure label="查看共享正文" className="mt-2 text-my-sm text-my-secondary"><p className="mt-2 whitespace-pre-wrap break-words">{selectedMaterial.body}</p></TaskCreateDisclosure></div>}
           {handoff && !triagePending && <Field label="负责人"><TaskAllocationPicker snapshot={snapshot} spaceId={spaceId} value={allocation} onChange={setAllocation} fallbackActorId={actorId} disabled={disabled || locked} /></Field>}
           {!handoff && (
-            <Field label="负责人与 AI 委派执行者">
+            <Field label="负责人 / 执行者">
               <div className="flex min-w-0 flex-col gap-2">
                 <TaskAllocationPicker snapshot={snapshot} spaceId={spaceId} value={allocation} onChange={setAllocation} fallbackActorId={actorId} disabled={disabled} />
-                {allocation.executor && !triagePending && taskExecutionApi() && (launchIssue ? (
-                  <span className="my-item-description">{launchIssue}</span>
-                ) : (
+                {allocation.executor && !triagePending && canAutoLaunch && taskExecutionApi() && (
                   <div className="flex items-center gap-2 pl-0.5 text-my-xs text-my-secondary">
                     <Checkbox
                       checked={autoEnqueueRun}
@@ -588,7 +593,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
                       创建后立即由「{allocation.executor.name}」开始执行
                     </span>
                   </div>
-                ))}
+                )}
               </div>
             </Field>
           )}
@@ -617,7 +622,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
             />
           </Field>}
             {staged && <>
-              <Field label="验收标准"><textarea className={textareaClass} rows={3} value={criteria} onChange={(event) => setCriteria(event.target.value)} placeholder="每行一条，创建后也可以补充" /></Field>
+              <Field label="验收标准"><textarea className={textareaClass} rows={3} value={criteria} onChange={(event) => setCriteria(event.target.value)} placeholder="每行一条验收标准" /></Field>
               <Field label="工作内容">
                 <Select
                   className="w-full"
@@ -677,7 +682,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
           </div>
         </fieldset>
         {originalTask && handoffError && <p role="status" className="mt-3 text-my-sm text-my-secondary">{originalTask.id} 已创建，需求材料待补挂。</p>}
-        {needsFallback && <p role="alert" className="mt-3 text-my-xs text-my-secondary">请为 Agent 或小队选择一名兜底处理人。</p>}
+        {needsFallback && <p role="alert" className="mt-3 text-my-xs text-my-secondary">请为 Agent 或小队选择一名负责人。</p>}
       </div>
       <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-my-line px-6 py-3.5">
         {(draft.hasDraft || handoff) && !locked && (
@@ -691,7 +696,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
         <Button size="sm" variant="ghost" onClick={close}>取消</Button>
         <Tooltip label={submitTooltip} wrap>
           <Button size="sm" variant="primary" aria-busy={submitting || undefined} disabled={submitDisabled} onClick={() => void submit()}>
-            {submitting && <Loader2 size={13} className="animate-spin" aria-hidden="true" />}
+            {submitting && <Loader2 size={13} className="motion-safe:animate-spin" aria-hidden="true" />}
             {pending ? '创建中…' : savingMaterial ? '保存材料中…' : reconciliationRequired ? '需核对创建结果' : originalTask ? '核对任务和材料' : locked ? '核对并重试' : handoff ? '创建团队任务' : '创建任务'}
           </Button>
         </Tooltip>

@@ -62,6 +62,7 @@ export interface ConversationTimelineProps extends TimelineMessageActions {
   readonly onOpenRelatedThread?: (tab: ConversationThreadTab) => void
   readonly onStopSubagent?: (childThreadId: string, force?: boolean) => void
   readonly stoppingChildThreadId?: string | null
+  readonly header?: ReactNode
   readonly footer?: ReactNode
   readonly emptyTitle?: string
   readonly hideEmptyState?: boolean
@@ -261,6 +262,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   onOpenChangedFile,
   onSideChatQuote,
   taskLaunchCard,
+  header,
   footer,
   emptyTitle,
   hideEmptyState = false,
@@ -690,6 +692,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
       {rows.length === 0 ? (
         <div ref={setScrollElement} className="acp-transcript my-scrollbar conversation-timeline" aria-label="消息记录" tabIndex={0}>
           <div className={contentClass}>
+            {header}
             {historyHeader}
             {!working && !hideEmptyState && <div className="acp-conversation-start">
               <h1>{emptyTitle ?? '开始一段对话'}</h1>
@@ -705,7 +708,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         data-scroll-edges="vertical"
         contentContainerClassName={`${contentClass} conversation-timeline-list`}
         showsHorizontalScrollIndicator={false}
-        ListHeaderComponent={<div className="conversation-timeline-list-start">{historyHeader}</div>}
+        ListHeaderComponent={<div className="conversation-timeline-list-start">{header}{historyHeader}</div>}
         ListFooterComponent={<div className="conversation-timeline-list-end">{timelineFooter}</div>}
         aria-label="消息记录"
         tabIndex={0}
@@ -935,7 +938,8 @@ function ConversationRow({
     return <UserMessageRow row={row} onQuote={onQuote} onEdit={onEdit} onEditAndRerun={onEditAndRerun}
       inlineEdit={inlineEdit} failedMessageId={failedMessageId}
       retryingFailedRun={retryingFailedRun} onRetryFailedMessage={onRetryFailedMessage}
-      onRollbackRun={onRollbackRun} onOpenCitation={onOpenCitation} taskLaunchCard={taskLaunchCard} />
+      onRollbackRun={onRollbackRun} onOpenCitation={onOpenCitation} taskLaunchCard={taskLaunchCard}
+      forceExpand={forceExpandPlan} />
   }
   const runFiles = row.showAssistantMeta && row.forkRunId ? changedFilesByRun?.get(row.forkRunId) : undefined
   const filesCard = runFiles && runFiles.length > 0 && row.forkRunId ? (

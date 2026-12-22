@@ -261,6 +261,16 @@ export const taskExecutionArtifactSchema = z.object({
 })
 export type TaskExecutionArtifact = z.infer<typeof taskExecutionArtifactSchema>
 
+export const taskExecutionMergeReadinessSchema = z.strictObject({
+  state: z.enum(['clean', 'ready_to_adopt', 'ready_to_deliver', 'branch_drifted', 'conflict', 'unknown']),
+  targetBranch: z.string().min(1).optional(),
+  driftCount: z.number().int().nonnegative().optional(),
+  conflictFiles: z.array(z.string().min(1)).optional(),
+  problem: z.string().min(1).optional(),
+  checkedAt: z.string().min(1),
+})
+export type TaskExecutionMergeReadiness = z.infer<typeof taskExecutionMergeReadinessSchema>
+
 export const taskExecutionDeliverySchema = z.object({
   baseSha: z.string().min(1).optional(),
   turnChanges: taskTurnChangesSchema.optional(),
@@ -272,6 +282,7 @@ export const taskExecutionDeliverySchema = z.object({
   /** 每条命令最近一次被替换或清空的结果，仅用于对照。 */
   previousChecks: z.array(taskExecutionCheckSummarySchema).optional(),
   artifacts: z.array(taskExecutionArtifactSchema),
+  mergeReadiness: taskExecutionMergeReadinessSchema.optional(),
   adoptedAt: z.string().min(1).optional(),
   adoptTargetBranch: z.string().min(1).optional(),
   syncedToTaskAt: z.string().min(1).optional(),
@@ -401,6 +412,109 @@ const taskTurnDeliverySchema = z.object({
 })
 export type TaskTurnDelivery = z.infer<typeof taskTurnDeliverySchema>
 
+export const taskExecutionContextReceiptStageSchema = z.enum([
+  'discovered',
+  'adopted',
+  'delivered',
+  'read',
+  'used',
+  'unverified',
+])
+export type TaskExecutionContextReceiptStage = z.infer<typeof taskExecutionContextReceiptStageSchema>
+
+export const taskExecutionContextReceiptBasisSchema = z.enum([
+  'snapshot',
+  'envelope_packed',
+  'daemon_admitted',
+  'engine_accepted',
+  'turn_output',
+  'tool_read',
+  'verified_changes',
+  'reconcile_needed',
+])
+export type TaskExecutionContextReceiptBasis = z.infer<typeof taskExecutionContextReceiptBasisSchema>
+
+export const taskExecutionContextReceiptCoverageSchema = z.enum([
+  'full',
+  'partial',
+  'index-only',
+  'omitted',
+  'unavailable',
+])
+export type TaskExecutionContextReceiptCoverage = z.infer<typeof taskExecutionContextReceiptCoverageSchema>
+
+export const taskExecutionContextReceiptFirstTurnStateSchema = z.enum([
+  'queued',
+  'preparing',
+  'ready_manual',
+  'sending',
+  'admitted',
+  'delivered',
+  'active',
+  'settled',
+  'failed',
+  'stopped',
+  'unverified',
+])
+export type TaskExecutionContextReceiptFirstTurnState = z.infer<
+  typeof taskExecutionContextReceiptFirstTurnStateSchema
+>
+
+export const taskExecutionContextReceiptItemSchema = z.strictObject({
+  id: z.string().min(1),
+  kind: z.enum(['source', 'repo', 'rule', 'skill', 'material', 'criteria']),
+  title: z.string().min(1),
+  version: z.string().min(1).optional(),
+  source: z.enum(['jira', 'task', 'governance', 'agent', 'repo_file', 'workspace']).optional(),
+  stage: taskExecutionContextReceiptStageSchema,
+  basis: taskExecutionContextReceiptBasisSchema,
+  coverage: taskExecutionContextReceiptCoverageSchema.optional(),
+  bytes: z.number().int().nonnegative().optional(),
+  deliveredBytes: z.number().int().nonnegative().optional(),
+  detail: z.string().optional(),
+})
+export type TaskExecutionContextReceiptItem = z.infer<typeof taskExecutionContextReceiptItemSchema>
+
+export const taskExecutionContextReceiptSchema = z.strictObject({
+  overallStage: taskExecutionContextReceiptStageSchema,
+  firstTurnState: taskExecutionContextReceiptFirstTurnStateSchema,
+  deliveryChannel: z.enum(['developer_instructions', 'user_prompt_fallback']).optional(),
+  envelopeDigest: z.string().min(1).optional(),
+  commandId: z.string().min(1).optional(),
+  threadId: z.string().min(1).optional(),
+  runId: z.string().min(1).optional(),
+  turnId: z.string().min(1).optional(),
+  nativeThreadId: z.string().min(1).optional(),
+  connectionGeneration: z.number().int().nonnegative().optional(),
+  engineAcceptedAt: z.string().min(1).optional(),
+  firstOutputAt: z.string().min(1).optional(),
+  updatedAt: z.string().min(1),
+  items: z.array(taskExecutionContextReceiptItemSchema),
+})
+export type TaskExecutionContextReceipt = z.infer<typeof taskExecutionContextReceiptSchema>
+
+export const taskExecutionLinkedTaskSchema = z.strictObject({
+  workspaceKey: z.string().min(1),
+  spaceId: z.string().min(1),
+  taskId: z.string().min(1),
+  taskCreatedAt: z.string().min(1),
+  title: z.string().min(1).optional(),
+})
+export type TaskExecutionLinkedTask = z.infer<typeof taskExecutionLinkedTaskSchema>
+
+export const taskExecutionLaunchBindingSchema = z.strictObject({
+  actorId: z.string().min(1).optional(),
+  connectionId: z.string().min(1).optional(),
+  projectId: z.string().min(1).optional(),
+  instanceId: z.string().min(1).optional(),
+  epoch: z.string().min(1).optional(),
+  authorizationRevision: z.number().int().nonnegative().optional(),
+  linkedTaskId: z.string().min(1).optional(),
+  linkedSpaceId: z.string().min(1).optional(),
+  linkedTaskCreatedAt: z.string().min(1).optional(),
+})
+export type TaskExecutionLaunchBinding = z.infer<typeof taskExecutionLaunchBindingSchema>
+
 export const taskExecutionSessionSchema = z.object({
   worktreeProtected: z.boolean().optional(),
   worktreeReclamation: worktreeReclamationSchema.optional(),
@@ -414,6 +528,8 @@ export const taskExecutionSessionSchema = z.object({
   spaceId: z.string().min(1),
   taskId: z.string().min(1),
   taskCreatedAt: z.string().min(1).optional(),
+  linkedTask: taskExecutionLinkedTaskSchema.optional(),
+  contextReceipt: taskExecutionContextReceiptSchema.optional(),
   executor: taskExecutionExecutorSchema,
   intent: taskExecutionIntentSchema,
   status: taskExecutionStatusSchema,
@@ -523,6 +639,7 @@ export const taskExecutionLaunchRequestSchema = z.strictObject({
   userNote: z.string().optional(),
   reviewContext: taskExecutionReviewContextSchema.optional(),
   externalRef: taskExecutionExternalRefSchema.optional(),
+  launchBinding: taskExecutionLaunchBindingSchema.optional(),
   delegatedByBot: z
     .object({
       botId: z.string().min(1),
@@ -541,6 +658,229 @@ export function isExternalPanelTask(
   return Boolean(subject.externalRef && !subject.taskCreatedAt &&
     subject.spaceId === `external:${subject.externalRef.providerId}` &&
     subject.taskId === subject.externalRef.displayKey)
+}
+
+export interface PanelSessionAuthority {
+  readonly resumable: boolean
+  readonly viewOnlyReason?: string
+}
+
+/** 唯一真源：判定任务执行会话在当前工作区下是可继续执行还是只读查看。 */
+export function panelSessionAuthority(
+  session: Pick<
+    TaskExecutionSession,
+    'workspaceKey' | 'spaceId' | 'taskId' | 'taskCreatedAt' | 'intent' | 'workspace' | 'externalRef' | 'worktreeReclamation'
+  >,
+  currentWorkspaceKey?: string,
+): PanelSessionAuthority {
+  if (session.workspaceKey !== 'local' && !isExternalPanelTask(session)) {
+    return { resumable: false, viewOnlyReason: PANEL_TEAM_UNAVAILABLE }
+  }
+  if (currentWorkspaceKey && session.workspaceKey !== currentWorkspaceKey) {
+    return { resumable: false, viewOnlyReason: '请返回原工作区查看会话。' }
+  }
+  if (session.worktreeReclamation) {
+    return {
+      resumable: false,
+      viewOnlyReason: session.worktreeReclamation.completedAt ? '工作树已回收' : '工作树回收待续',
+    }
+  }
+  if (session.intent !== 'implement' || session.workspace.isolation === 'readonly') {
+    return { resumable: false, viewOnlyReason: PANEL_READONLY_UNAVAILABLE }
+  }
+  if (
+    isExternalPanelTask(session) &&
+    (!session.externalRef?.connectionId || !session.externalRef.instanceId || !session.externalRef.remoteId)
+  ) {
+    return { resumable: false, viewOnlyReason: '外部工单身份不完整，仅供查看。' }
+  }
+  return { resumable: true }
+}
+
+export interface PanelExternalRefIdentity {
+  readonly providerId: string
+  readonly connectionId?: string
+  readonly connectionRevision?: number
+  readonly instanceId: string
+  readonly remoteId: string
+  readonly displayKey?: string
+  readonly projectId?: string
+  readonly projectKey?: string
+}
+
+export interface PanelIdentityTarget {
+  readonly workspaceKey?: string
+  readonly spaceId: string
+  readonly taskId: string
+  readonly taskCreatedAt?: string
+  readonly externalRef?: PanelExternalRefIdentity
+}
+
+export interface LinkedSpaceTaskIdentity {
+  readonly id: string
+  readonly spaceId: string
+  readonly createdAt: string
+  readonly externalRef?: PanelExternalRefIdentity
+}
+
+export interface PanelIdentityMatch {
+  readonly matched: boolean
+  readonly resumable: boolean
+  readonly relation: 'direct' | 'external_panel' | 'linked_task' | 'none'
+  readonly legacyExternal?: boolean
+  readonly viewOnlyReason?: string
+}
+
+const NO_PANEL_MATCH: PanelIdentityMatch = { matched: false, resumable: false, relation: 'none' }
+
+function sameExternalIssueCore(
+  a?: PanelExternalRefIdentity | null,
+  b?: PanelExternalRefIdentity | null,
+): boolean {
+  return Boolean(
+    a &&
+      b &&
+      a.providerId === b.providerId &&
+      a.instanceId === b.instanceId &&
+      a.remoteId === b.remoteId &&
+      sameTaskExternalRef(a, b),
+  )
+}
+
+/**
+ * 统一匹配外部工单（Jira）与空间任务对应的执行会话，严格区分：
+ * - 可继续执行的原生面板会话（`resumable: true`）
+ * - 仅供只读回看的历史/团队会话（`resumable: false` + `viewOnlyReason`）
+ */
+export function matchesExternalPanelIdentity(
+  session: TaskExecutionSession,
+  target: PanelIdentityTarget,
+  linkedTask?: LinkedSpaceTaskIdentity | null,
+): PanelIdentityMatch {
+  const expectedWorkspace = target.workspaceKey
+  if (!expectedWorkspace || session.workspaceKey !== expectedWorkspace) {
+    return NO_PANEL_MATCH
+  }
+  const authority = panelSessionAuthority(session, expectedWorkspace)
+
+  // 入口 1：外部工单抽屉（Jira 等）
+  if (
+    target.externalRef &&
+    !target.taskCreatedAt &&
+    target.spaceId === `external:${target.externalRef.providerId}` &&
+    target.taskId === target.externalRef.displayKey
+  ) {
+    const sRef = session.externalRef
+    const tRef = target.externalRef
+    if (!sRef || !sameExternalIssueCore(sRef, tRef)) return NO_PANEL_MATCH
+    if (tRef.connectionId && sRef.connectionId !== tRef.connectionId) return NO_PANEL_MATCH
+    const targetRev = tRef.connectionRevision ?? 1
+    const sessionRev = sRef.connectionRevision ?? 1
+    if (sessionRev !== targetRev) return NO_PANEL_MATCH
+    if (sRef.projectId && tRef.projectId && sRef.projectId !== tRef.projectId) return NO_PANEL_MATCH
+    const legacyProjectMissing = Boolean(!sRef.projectId && tRef.projectId)
+    if (legacyProjectMissing && sRef.projectKey && tRef.projectKey && sRef.projectKey !== tRef.projectKey) {
+      return NO_PANEL_MATCH
+    }
+
+    if (isExternalPanelTask(session)) {
+      const projectVerified = !legacyProjectMissing || Boolean(sRef.projectKey && sRef.projectKey === tRef.projectKey)
+      const resumable = authority.resumable && projectVerified
+      return {
+        matched: true,
+        resumable,
+        relation: 'external_panel',
+        ...(legacyProjectMissing ? { legacyExternal: true } : {}),
+        ...(!resumable
+          ? { viewOnlyReason: authority.viewOnlyReason ?? '历史会话缺少远端项目标识，仅供查看。' }
+          : {}),
+      }
+    }
+
+    if (
+      !linkedTask ||
+      session.taskId !== linkedTask.id ||
+      session.spaceId !== linkedTask.spaceId ||
+      (session.taskCreatedAt !== linkedTask.createdAt &&
+        !(session.workspaceKey === 'local' && !session.taskCreatedAt))
+    ) {
+      return NO_PANEL_MATCH
+    }
+    return {
+      matched: true,
+      resumable: authority.resumable,
+      relation: 'linked_task',
+      ...(legacyProjectMissing ? { legacyExternal: true } : {}),
+      ...(!authority.resumable ? { viewOnlyReason: authority.viewOnlyReason } : {}),
+    }
+  }
+
+  // 入口 2：空间任务列表 / 任务详情
+  if (!isExternalPanelTask(session)) {
+    if (session.spaceId !== target.spaceId || session.taskId !== target.taskId) return NO_PANEL_MATCH
+    const createdMatches =
+      session.taskCreatedAt === target.taskCreatedAt ||
+      (!session.taskCreatedAt && session.workspaceKey === 'local')
+    if (!createdMatches) return NO_PANEL_MATCH
+    if (
+      session.externalRef?.projectId &&
+      target.externalRef?.projectId &&
+      session.externalRef.projectId !== target.externalRef.projectId
+    ) {
+      return NO_PANEL_MATCH
+    }
+    return {
+      matched: true,
+      resumable: authority.resumable,
+      relation: 'direct',
+      ...(!authority.resumable ? { viewOnlyReason: authority.viewOnlyReason } : {}),
+    }
+  }
+
+  // 空间任务关联回 Jira 启动的外部面板会话（同一任务连续现场）
+  const sRef = session.externalRef
+  const tRef = target.externalRef
+  const connectionMismatch = Boolean(
+    tRef?.connectionId && sRef?.connectionId && sRef.connectionId !== tRef.connectionId,
+  )
+  const linked = session.linkedTask
+  if (
+    !connectionMismatch &&
+    linked &&
+    linked.workspaceKey === expectedWorkspace &&
+    linked.spaceId === target.spaceId &&
+    linked.taskId === target.taskId &&
+    (!target.taskCreatedAt || linked.taskCreatedAt === target.taskCreatedAt)
+  ) {
+    return {
+      matched: true,
+      resumable: authority.resumable,
+      relation: 'external_panel',
+      ...(!authority.resumable ? { viewOnlyReason: authority.viewOnlyReason } : {}),
+    }
+  }
+
+  if (!sRef || !tRef || !sameExternalIssueCore(sRef, tRef)) return NO_PANEL_MATCH
+  if (connectionMismatch) return NO_PANEL_MATCH
+  if (sRef.projectId && tRef.projectId && sRef.projectId !== tRef.projectId) return NO_PANEL_MATCH
+  if (tRef.connectionId && sRef.connectionId === tRef.connectionId) {
+    const targetRev = tRef.connectionRevision ?? 1
+    const sessionRev = sRef.connectionRevision ?? 1
+    if (sessionRev !== targetRev) return NO_PANEL_MATCH
+  }
+  const legacyProjectMissing = Boolean(!sRef.projectId && tRef.projectId)
+  if (legacyProjectMissing && sRef.projectKey && tRef.projectKey && sRef.projectKey !== tRef.projectKey) {
+    return NO_PANEL_MATCH
+  }
+  return {
+    matched: true,
+    resumable: authority.resumable && !legacyProjectMissing,
+    relation: 'external_panel',
+    ...(legacyProjectMissing ? { legacyExternal: true } : {}),
+    ...(!(authority.resumable && !legacyProjectMissing)
+      ? { viewOnlyReason: authority.viewOnlyReason ?? '历史会话缺少远端项目标识，仅供查看。' }
+      : {}),
+  }
 }
 
 export function panelSelectionError(
@@ -633,6 +973,7 @@ export type TaskExecutionListEnginesInput = z.infer<typeof taskExecutionListEngi
 export const taskExecutionSteerInputSchema = z.object({
   sessionId: z.string().min(1),
   text: z.string().trim().min(1),
+  hiddenContext: z.string().max(60_000).optional(),
   targetRunId: z.string().min(1).optional(),
   runtimeMode: taskExecutionRuntimeModeSchema.optional(),
   acceptanceCriteria: z.array(z.string()).optional(),

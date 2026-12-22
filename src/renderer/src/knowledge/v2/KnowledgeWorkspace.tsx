@@ -32,6 +32,7 @@ import { useCrux } from '@/crux/store'
 import { SpaceKnowledgeHub } from '@/knowledge/SpaceKnowledgeHub'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
 import { preloadPage } from '@/my/layout/page-registry'
+import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
 import { useMy } from '@/my/store'
 import {
   Button,
@@ -42,7 +43,8 @@ import {
   SearchInput,
   Segmented,
   Tabs,
-  Tooltip
+  Tooltip,
+  useRetainedValue
 } from '@/my/ui'
 import { useApp } from '@/store'
 import { useEscLayer } from '@/utils/use-esc-layer'
@@ -132,6 +134,9 @@ export function KnowledgeWorkspace({
   const retrievalMode = useKbV2Ui((s) => s.retrievalMode)
   const filters = useKbV2Ui((s) => s.filters)
   const selectedDocId = useKbV2Ui((s) => s.selectedDocId)
+  const inspectorPresence = usePresence(Boolean(selectedDocId), MOTION_EXIT_MS)
+  const retainedSelectedDocId = useRetainedValue(selectedDocId)
+  const renderedDocId = selectedDocId ?? retainedSelectedDocId
   const activeChunkSeq = useKbV2Ui((s) => s.activeChunkSeq)
   const checkedDocIds = useKbV2Ui((s) => s.checkedDocIds)
 
@@ -1524,10 +1529,11 @@ export function KnowledgeWorkspace({
                 )}
               </div>
 
-              {selectedDocId && (
+              {inspectorPresence.mounted && renderedDocId && (
                 <KbInspectorDrawer
-                  key={selectedDocId}
-                  documentId={selectedDocId}
+                  key={renderedDocId}
+                  documentId={renderedDocId}
+                  presenceState={inspectorPresence.state}
                   activeChunkSeq={activeChunkSeq}
                   width={inspectorWidth}
                   onWidthChange={setInspectorWidth}

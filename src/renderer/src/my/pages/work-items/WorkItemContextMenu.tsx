@@ -10,12 +10,12 @@ import {
   Star,
   User
 } from 'lucide-react'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type MutableRefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { PriorityIcon, StateGroupIcon } from '@/my/icons'
 import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
 import type { Issue, Member, Priority, WorkItemState } from '@/my/types'
-import { Avatar, DropdownDivider, DropdownHeader, DropdownItem } from '@/my/ui'
+import { Avatar, DropdownDivider, DropdownHeader, DropdownItem, useGlideHighlight } from '@/my/ui'
 import { useApp } from '@/store'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import {
@@ -88,9 +88,22 @@ export function WorkItemContextMenu({
 
   const mainRef = useRef<HTMLDivElement | null>(null)
   const subRef = useRef<HTMLDivElement | null>(null)
+  const subListRef = useRef<HTMLDivElement | null>(null)
+  const mainGlideItemRef = useRef<HTMLElement | null>(null)
+  const subGlideItemRef = useRef<HTMLElement | null>(null)
+  const [hoveredMainKey, setHoveredMainKey] = useState<string | null>(null)
+  const [hoveredSubKey, setHoveredSubKey] = useState<string | null>(null)
   const [subOpen, setSubOpen] = useState<{ kind: ContextSubKind; x: number; y: number } | null>(null)
   const [mainPos, setMainPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 })
   const [subPos, setSubPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 })
+  const mainGlide = useGlideHighlight(mainRef, mainGlideItemRef, hoveredMainKey, {
+    enabled: active && !rendered?.directSub,
+    insetX: 6
+  })
+  const subGlide = useGlideHighlight(subListRef, subGlideItemRef, hoveredSubKey, {
+    enabled: active && Boolean(subOpen),
+    insetX: 0
+  })
 
   useEscLayer(active, {
     kind: 'modal',
@@ -101,8 +114,12 @@ export function WorkItemContextMenu({
   useEffect(() => {
     if (!target) {
       setSubOpen(null)
+      setHoveredMainKey(null)
+      setHoveredSubKey(null)
       return
     }
+    setHoveredMainKey(null)
+    setHoveredSubKey(null)
     if (target.directSub) {
       setSubOpen({ kind: target.directSub, x: target.x, y: target.y })
     } else {
@@ -168,6 +185,7 @@ export function WorkItemContextMenu({
   const openSubFromRow = (kind: ContextSubKind, el: HTMLElement): void => {
     const rect = el.getBoundingClientRect()
     const preferRight = rect.right + 4 + 216 <= window.innerWidth
+    setHoveredSubKey(null)
     setSubOpen({
       kind,
       x: preferRight ? rect.right + 4 : rect.left - 216,
@@ -225,6 +243,30 @@ export function WorkItemContextMenu({
 
   const menuState = presence.state
 
+  const trackGlide = (
+    container: HTMLElement | null,
+    eventTarget: EventTarget | null,
+    itemRef: MutableRefObject<HTMLElement | null>,
+    setKey: (key: string | null) => void
+  ): void => {
+    const item = (eventTarget as HTMLElement | null)?.closest<HTMLElement>('.my-menu-item:not(:disabled)')
+    if (!item || !container || !container.contains(item)) return
+    itemRef.current = item
+    const explicitKey = item.dataset.glideKey
+    if (explicitKey) {
+      setKey(explicitKey)
+      return
+    }
+    const items = Array.from(container.querySelectorAll<HTMLElement>('.my-menu-item'))
+    const idx = items.indexOf(item)
+    setKey(idx >= 0 ? `item:${idx}` : null)
+  }
+
+  const showStartAgent = Boolean(
+    source.presentation?.onStartAgent &&
+    (source.presentation.canStartAgent ? source.presentation.canStartAgent(issue) : true)
+  )
+
   return createPortal(
     <>
       {!rendered.directSub && (
@@ -233,9 +275,23 @@ export function WorkItemContextMenu({
           role="menu"
           aria-label={`任务 ${identifier} 快捷操作`}
           data-state={menuState}
+          data-glide={mainGlide.visible ? 'true' : undefined}
+          onMouseOver={(e) => trackGlide(mainRef.current, e.target, mainGlideItemRef, setHoveredMainKey)}
+          onFocusCapture={(e) => trackGlide(mainRef.current, e.target, mainGlideItemRef, setHoveredMainKey)}
+          onMouseLeave={() => setHoveredMainKey(null)}
+          onBlur={(e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHoveredMainKey(null)
+          }}
           style={{ position: 'fixed', left: mainPos.left, top: mainPos.top, width: 228 }}
-          className="my-menu my-pop-panel"
+          className="my-menu my-pop-panel my-glide-list"
         >
+          <div
+            className="my-glide-pill"
+            data-visible={mainGlide.visible ? 'true' : undefined}
+            data-instant={mainGlide.instant ? 'true' : undefined}
+            style={mainGlide.style}
+            aria-hidden="true"
+          />
           <DropdownHeader>
             <span className="font-mono">{identifier}</span>
           </DropdownHeader>
@@ -293,7 +349,7 @@ export function WorkItemContextMenu({
             <span className="my-menu-icon" aria-hidden="true">
               <User size={13} />
             </span>
-            <span className="min-w-0 flex-1 truncate">指派处理人</span>
+            <span className="min-w-0 flex-1 truncate">负责人</span>
             <span className="inline-flex shrink-0 items-center gap-1 text-my-2xs text-my-tertiary">
               <kbd className="my-kbd">A</kbd>
               <ChevronRight size={12} />
@@ -302,7 +358,7 @@ export function WorkItemContextMenu({
 
           <DropdownDivider />
 
-          {source.presentation?.onStartAgent && (
+          {showStartAgent && (
             <DropdownItem
               icon={<Bot size={13} />}
               onClick={() => {
@@ -310,7 +366,7 @@ export function WorkItemContextMenu({
                 onClose()
               }}
             >
-              打开关联对话 / 发起 Agent
+              打开工作区
             </DropdownItem>
           )}
 
@@ -359,49 +415,56 @@ export function WorkItemContextMenu({
         <div
           ref={subRef}
           role="menu"
-          aria-label={subOpen.kind === 'status' ? '选择状态' : subOpen.kind === 'priority' ? '选择优先级' : '选择处理人'}
+          aria-label={subOpen.kind === 'status' ? '选择状态' : subOpen.kind === 'priority' ? '选择优先级' : '选择负责人'}
           data-state={menuState}
           style={{ position: 'fixed', left: subPos.left, top: subPos.top, width: 212 }}
           className="my-menu my-pop-panel"
         >
-          {subOpen.kind === 'status' && (
-            <>
-              <DropdownHeader>更改状态（S）</DropdownHeader>
-              <div className="my-scrollbar flex max-h-64 min-h-0 flex-col gap-0.5">
-                {states.map((st) => (
-                  <DropdownItem
-                    key={st.id}
-                    selected={st.id === issue.stateId}
-                    icon={<StateGroupIcon stateGroup={st.group} color={st.color} size={13} />}
-                    onClick={() => pickStatus(st)}
-                  >
-                    {st.name}
-                  </DropdownItem>
-                ))}
-              </div>
-            </>
-          )}
+          <DropdownHeader>
+            {subOpen.kind === 'status' ? '更改状态（S）' : subOpen.kind === 'priority' ? '设置优先级（P）' : '负责人（A）'}
+          </DropdownHeader>
+          <div
+            ref={subListRef}
+            data-glide={subGlide.visible ? 'true' : undefined}
+            onMouseOver={(e) => trackGlide(subListRef.current, e.target, subGlideItemRef, setHoveredSubKey)}
+            onFocusCapture={(e) => trackGlide(subListRef.current, e.target, subGlideItemRef, setHoveredSubKey)}
+            onMouseLeave={() => setHoveredSubKey(null)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHoveredSubKey(null)
+            }}
+            className="my-glide-list my-scrollbar flex max-h-64 min-h-0 flex-col gap-0.5"
+          >
+            <div
+              className="my-glide-pill"
+              data-visible={subGlide.visible ? 'true' : undefined}
+              data-instant={subGlide.instant ? 'true' : undefined}
+              style={subGlide.style}
+              aria-hidden="true"
+            />
+            {subOpen.kind === 'status' && states.map((st) => (
+              <DropdownItem
+                key={st.id}
+                selected={st.id === issue.stateId}
+                icon={<StateGroupIcon stateGroup={st.group} color={st.color} size={13} />}
+                onClick={() => pickStatus(st)}
+              >
+                {st.name}
+              </DropdownItem>
+            ))}
 
-          {subOpen.kind === 'priority' && (
-            <>
-              <DropdownHeader>设置优先级（P）</DropdownHeader>
-              {PRIORITIES.map((pr) => (
-                <DropdownItem
-                  key={pr}
-                  selected={pr === issue.priority}
-                  icon={<PriorityIcon priority={pr} size={13} />}
-                  onClick={() => pickPriority(pr)}
-                >
-                  {PRIORITY_LABELS[pr]}
-                </DropdownItem>
-              ))}
-            </>
-          )}
+            {subOpen.kind === 'priority' && PRIORITIES.map((pr) => (
+              <DropdownItem
+                key={pr}
+                selected={pr === issue.priority}
+                icon={<PriorityIcon priority={pr} size={13} />}
+                onClick={() => pickPriority(pr)}
+              >
+                {PRIORITY_LABELS[pr]}
+              </DropdownItem>
+            ))}
 
-          {subOpen.kind === 'assignee' && (
-            <>
-              <DropdownHeader>指派处理人（A）</DropdownHeader>
-              <div className="my-scrollbar flex max-h-64 min-h-0 flex-col gap-0.5">
+            {subOpen.kind === 'assignee' && (
+              <>
                 <DropdownItem
                   selected={currentAssigneeIds.length === 0}
                   icon={<User size={13} />}
@@ -419,9 +482,9 @@ export function WorkItemContextMenu({
                     {m.name}
                   </DropdownItem>
                 ))}
-              </div>
-            </>
-          )}
+              </>
+            )}
+          </div>
         </div>
       )}
     </>,

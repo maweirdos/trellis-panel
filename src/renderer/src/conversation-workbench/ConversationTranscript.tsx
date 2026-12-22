@@ -7,11 +7,12 @@ import type { ConversationTimelineProps } from './ConversationTimeline'
 const History = lazy(() => import('./ConversationTimeline').then(m => ({ default: m.ConversationTimeline })))
 
 export function ConversationTranscript(props: ConversationTimelineProps): JSX.Element {
-  const { rows, working, hasOlderHistory, sourceThreadId, emptyTitle, hideEmptyState, footer } = props
+  const { rows, working, hasOlderHistory, sourceThreadId, emptyTitle, hideEmptyState, header, footer } = props
   const newConversation = !sourceThreadId && !hasOlderHistory && !emptyTitle && Boolean(props.assistantIdentity)
   const empty = <div className="conversation-timeline-viewport">
     <div className="acp-transcript my-scrollbar conversation-timeline" aria-label="消息记录" tabIndex={0} data-following-end="true">
       <div className="my-conversation-column acp-transcript-content conversation-timeline-content" data-timeline-root>
+        {header}
         {!hideEmptyState && !working && rows.length === 0 && <div className="acp-conversation-start">
           {newConversation ? <h1 className="conversation-start-brand">
             <BrandMark size={56} />

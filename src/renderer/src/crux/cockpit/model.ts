@@ -8,7 +8,8 @@ export const NEXT_STEP_GROUPS: { id: NextStepGroup; label: string }[] = [
   { id: 'confirm', label: '需要我确认' }, { id: 'blocked', label: '我的阻塞' },
   { id: 'handle', label: '我负责的待处理' }, { id: 'continue', label: '继续最近工作' }
 ]
-const confirmations = new Set<CruxTaskAction>(['accept', 'arrange', 'approve_design', 'approve_plan', 'pass_test', 'accept_delivery'])
+// 仅真实人工审核/验收/分拣接纳闸门属于「待确认」；普通待安排或进行中任务绝不误标。
+const confirmations = new Set<CruxTaskAction>(['accept', 'approve_design', 'approve_plan', 'pass_test', 'accept_delivery'])
 const secondary = new Set<CruxTaskAction>(['request_info', 'decline', 'return_design', 'return_development', 'return_delivery', 'reassign'])
 const priorities = { urgent: 0, high: 1, medium: 2, low: 3, none: 4 }
 
@@ -65,11 +66,11 @@ export function taskIsDone(snapshot: CruxSnapshot, task: CruxTask): boolean {
 export function taskStage(snapshot: CruxSnapshot, task: CruxTask): string {
   if (taskCategory(snapshot, task) === 'cancelled') return '已取消'
   if (task.triagePending) return task.workflow?.stage === 'needs_info' ? '待补充 · 分拣' : '待分拣'
-  return task.workflow ? getCruxTaskStageMetadata(task.workflow.stage).label :
-    (() => {
-      const matched = snapshot.taskStatuses.find((status) => status.id === task.statusId && status.spaceId === task.spaceId)
-      return matched ? statusDisplayName(matched) : '阶段未报告'
-    })()
+  if (task.workflow && task.workflow.stage !== 'accepted') {
+    return getCruxTaskStageMetadata(task.workflow.stage).label
+  }
+  const matched = snapshot.taskStatuses.find((status) => status.id === task.statusId && status.spaceId === task.spaceId)
+  return matched ? statusDisplayName(matched) : '阶段未报告'
 }
 
 export interface TaskInsight {
@@ -139,9 +140,8 @@ function computeTaskInsights(snapshot: CruxSnapshot, context: CruxWorkspaceConte
     const action = allowed.find((candidate) => !secondary.has(candidate)) ?? null
     const blockers = closed ? [] : incoming.get(task.id) ?? []
     const missing: string[] = []
-    if (!closed && !handlerId) missing.push('尚未指定当前处理人')
     if (!category) missing.push('工作状态未报告')
-    if (!closed && (!task.acceptanceCriteria?.length) && (task.workKind === 'code' || ['begin_development', 'approve_plan', 'submit_delivery', 'accept_delivery'].includes(action ?? ''))) missing.push('缺少验收标准')
+    if (!closed && (!task.acceptanceCriteria?.length) && Boolean(task.workflow && task.workflow.stage !== 'accepted') && ['begin_development', 'approve_plan', 'submit_delivery', 'accept_delivery'].includes(action ?? '')) missing.push('缺少验收标准')
     if (action === 'approve_plan' && !task.workflow?.artifacts.some((artifact) => artifact.kind === 'plan')) missing.push('需填写并确认技术计划')
     if (action === 'submit_design') missing.push('需提供本次设计成果')
     if (action === 'submit_test' && !task.workflow?.history.some((event) => event.action === 'approve_plan')) missing.push('技术计划尚未批准')
@@ -156,10 +156,10 @@ function computeTaskInsights(snapshot: CruxSnapshot, context: CruxWorkspaceConte
     if (!closed && space?.archived) missing.push('空间已停用 · 历史只读')
     if (!closed && context.state === 'offline') missing.push('离线 · 操作前需恢复连接')
     const waiting = blockers.length ? `等待 ${blockers.map((entry) => entry.id).join('、')}` :
-      category === 'blocked' ? task.workflow?.stage === 'needs_info' ? '等待补充信息' : '任务标记受阻，原因待确认' :
-      task.dispatch?.status === 'waiting_runtime' ? '等待运行环境 · 尚未报告执行' :
-      !action && !closed ? handlerId ? `等待 ${snapshot.members.find((member) => member.id === handlerId)?.name ?? '原处理人（成员不可用）'}` : '等待明确责任人' : null
-    const related = Boolean(actor && (task.assigneeIds.includes(actor) || handlerId === actor || action))
+      category === 'blocked' ? task.workflow?.stage === 'needs_info' ? '等待补充信息' : '任务受阻' :
+      task.dispatch?.status === 'waiting_runtime' ? '等待运行环境' :
+      !action && !closed && handlerId && handlerId !== actor ? `等待 ${snapshot.members.find((member) => member.id === handlerId)?.name ?? '原处理人'}` : null
+    const related = Boolean(actor && (task.assigneeIds.includes(actor) || handlerId === actor || (action && action !== 'arrange')))
     const recent = Boolean(actor && (task.workflow?.history.some((event) => event.actorId === actor) || snapshot.comments.some((comment) => comment.taskId === task.id && comment.authorId === actor)))
     const group: NextStepGroup | null = closed || !actor ? null : related && (blockers.length > 0 || category === 'blocked') ? 'blocked' :
       action && confirmations.has(action) ? 'confirm' : related ? 'handle' : recent ? 'continue' : null

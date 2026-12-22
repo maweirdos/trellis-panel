@@ -171,6 +171,8 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   const [orgDialogOpen, setOrgDialogOpen] = useState(false)
   const [startupRevealExpired, setStartupRevealExpired] = useState(false)
   const hadLoadingBeforeSnapshotRef = useRef(!snapshot)
+  const createTaskMountedRef = useRef(false)
+  if (createTaskOpen) createTaskMountedRef.current = true
   const isVisible = host === 'web' || activeRoute === 'crux'
   const now = useCollaborationWorkspace(isVisible)
   useActiveExternalRefresh(host === 'desktop' && isVisible)
@@ -347,7 +349,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
             </Suspense>
           )}
         </div>
-        {createTaskOpen && (
+        {createTaskMountedRef.current && (
           <Suspense fallback={null}>
             <NewTaskModal {...createTaskContext} open={createTaskOpen} onClose={() => setCreateTaskOpen(false)} />
           </Suspense>

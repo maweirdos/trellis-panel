@@ -30,6 +30,7 @@ import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
 import { LayoutIcon, PriorityIcon, StateGroupIcon } from '@/my/icons'
 import { currentWeekKey, isoWeekRangeTitle, nextWeekKey } from '@/my/isoWeek'
 import { PAGE_LAYOUTS, PageHeader, PageLayout } from '@/my/layout/PageLayout'
+import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
 import { PRIORITY_ORDER, useMy } from '@/my/store'
 import type {
   GroupBy,
@@ -61,7 +62,9 @@ import {
   Tabs,
   Tooltip,
   formatDate,
-  useFlipList
+  useFlipList,
+  useGlideHighlight,
+  useRetainedValue
 } from '@/my/ui'
 import { useApp } from '@/store'
 import { WorkItemContextMenu, type WorkItemContextTarget } from './work-items/WorkItemContextMenu'
@@ -297,7 +300,7 @@ function buildGroups(
     }))
     cols.push({
       key: 'cycle:none',
-      title: versions ? '未排版本' : '无周期',
+      title: versions ? '未排期' : '无周期',
       meta: { kind: 'cycle', cycle: '' },
       issues: sorted.filter((i) => issueCycleIds(source, i).length === 0)
     })
@@ -352,8 +355,19 @@ function WorkItemLabel({ label }: { label: Label }): JSX.Element {
 function IssueVersions({ issue }: { issue: Issue }): JSX.Element | null {
   const source = useWorkItemsSource()
   if (source.presentation?.cycleMode !== 'version') return null
-  const names = issueCycleIds(source, issue).map((id) => source.store.data.cycles.find((cycle) => cycle.id === id)?.name ?? id)
-  return <span className="max-w-28 shrink-0 truncate text-my-xs text-my-tertiary" title={names.join('、') || '未排版本'}>{names.join('、') || '未排版本'}</span>
+  const names = issueCycleIds(source, issue)
+    .map((id) => source.store.data.cycles.find((cycle) => cycle.id === id)?.name ?? id)
+    .filter(Boolean)
+  if (names.length === 0) return null
+  const text = names.join('、')
+  return (
+    <span
+      className="inline-flex h-[20px] max-w-28 shrink-0 items-center truncate rounded-my-base bg-my-layer-2 px-1.5 text-my-2xs text-my-secondary"
+      title={text}
+    >
+      <span className="truncate">{text}</span>
+    </span>
+  )
 }
 
 /** 分组徽标：按组别渲染状态/优先级/负责人/标签图标 */
@@ -462,17 +476,26 @@ function EmptyAvatar({ size = 20 }: { size?: number }): JSX.Element {
   return <span className="inline-block shrink-0 rounded-full border border-dashed border-my-line-strong" style={{ width: size, height: size }} title="未分配" />
 }
 
-function IssueAssignees({ issue, size = 20 }: { issue: Issue; size?: number }): JSX.Element {
+function IssueAssignees({
+  issue,
+  size = 20,
+  showEmpty = false
+}: {
+  issue: Issue
+  size?: number
+  showEmpty?: boolean
+}): JSX.Element | null {
   const source = useWorkItemsSource()
   const members = issueAssigneeIds(source, issue).map((id) => source.store.data.members.find((member) => member.id === id) ??
     (source.kind === 'collaboration' ? { id, name: id, avatarColor: 'var(--my-avatar-bg)', role: 'Member' as const } : undefined))
     .filter((member): member is Member => Boolean(member))
-  return members.length ? (
+  if (members.length === 0) return showEmpty ? <EmptyAvatar size={size} /> : null
+  return (
     <span className="flex items-center gap-1" title={members.map((member) => member.name).join('、')}>
       {members.slice(0, 2).map((member) => <Avatar key={member.id} name={member.name} color={member.avatarColor} size={size} />)}
-      {members.length > 2 && <span className="text-my-xs text-my-tertiary">+{members.length - 2}</span>}
+      {members.length > 2 && <span className="text-my-xs tabular-nums text-my-tertiary">+{members.length - 2}</span>}
     </span>
-  ) : <EmptyAvatar size={size} />
+  )
 }
 
 interface SelectStyle {
@@ -484,7 +507,7 @@ const BARE_TRIGGER: SelectStyle = {
 }
 const BOX_TRIGGER: SelectStyle = {
   trigger:
-    'flex h-7 w-full min-w-0 items-center gap-1.5 rounded-my-base border border-my-line bg-my-layer-1 px-2 text-my-sm text-my-secondary transition-colors duration-100 hover:bg-my-layer-1-hover'
+    'flex h-7 w-full min-w-0 items-center gap-1.5 rounded-my-base border border-my-line bg-my-layer-1 px-2 text-my-sm text-my-secondary transition-colors duration-fast ease-out hover:bg-my-layer-1-hover'
 }
 
 /** 状态字段 → 项目工作流入口。生命周期状态由 task.py 管理，面板不直接写
@@ -620,10 +643,15 @@ function AssigneeSelect({
           }}
           className={clsx((variant === 'box' ? BOX_TRIGGER : BARE_TRIGGER).trigger, variant === 'bare' && 'h-6')}
         >
-          {issue ? <IssueAssignees issue={issue} size={variant === 'box' ? 18 : 20} /> : current ? (
+          {issue ? (
+            <IssueAssignees issue={issue} size={variant === 'box' ? 18 : 20} showEmpty={variant === 'box'} />
+          ) : current ? (
             <Avatar name={current.name} color={current.avatarColor} size={variant === 'box' ? 18 : 20} />
-          ) : (
-            <EmptyAvatar size={variant === 'box' ? 18 : 20} />
+          ) : variant === 'box' ? (
+            <EmptyAvatar size={18} />
+          ) : null}
+          {variant === 'bare' && ids.length === 0 && (
+            <span className="text-my-xs text-my-tertiary">—</span>
           )}
           {variant === 'box' && (
             <>
@@ -671,11 +699,73 @@ function AssigneeSelect({
 
 /* ---------------- List 布局 ---------------- */
 
+/** 列表行前置状态图标：轻量化可编辑任务可直接点选切换状态，零冗余文字噪音 */
+function RowStatusIcon({ issue, state }: { issue: Issue; state: WorkItemState | undefined }): JSX.Element {
+  const source = useWorkItemsSource()
+  const { data, updateIssue } = useWorkItems()
+  const allowedIds = source.presentation?.stateIds?.(issue.id)
+  const canQuickSwitch = source.kind === 'collaboration' && canEditWorkItem(source, 'stateId', issue.id) && Boolean(allowedIds?.length)
+  const states = canQuickSwitch
+    ? data.states.filter((st) => allowedIds!.includes(st.id)).sort((a, b) => a.sequence - b.sequence)
+    : []
+
+  if (!canQuickSwitch || states.length === 0) {
+    return (
+      <span
+        className="flex h-5 w-5 shrink-0 items-center justify-center"
+        title={state?.name}
+      >
+        <StateGroupIcon stateGroup={state?.group ?? 'backlog'} color={state?.color} size={14} />
+      </span>
+    )
+  }
+
+  return (
+    <span onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()} className="flex shrink-0 items-center">
+      <Dropdown
+        width={176}
+        trigger={({ toggle, open }) => (
+          <Tooltip label={state?.name ?? '更改状态'} side="bottom">
+            <button
+              type="button"
+              aria-label={`更改状态，当前${state?.name ?? '未知'}`}
+              aria-expanded={open}
+              onClick={toggle}
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-my-base transition-colors hover:bg-my-layer-transparent-hover"
+            >
+              <StateGroupIcon stateGroup={state?.group ?? 'backlog'} color={state?.color} size={14} />
+            </button>
+          </Tooltip>
+        )}
+      >
+        {(close) => (
+          <>
+            {states.map((st) => (
+              <DropdownItem
+                key={st.id}
+                selected={st.id === issue.stateId}
+                icon={<StateGroupIcon stateGroup={st.group} color={st.color} size={13} />}
+                onClick={() => {
+                  if (st.id !== issue.stateId) void updateIssue(issue.id, { stateId: st.id })
+                  close()
+                }}
+              >
+                {st.name}
+              </DropdownItem>
+            ))}
+          </>
+        )}
+      </Dropdown>
+    </span>
+  )
+}
+
 function ListRow({
   issue,
   ident,
   focused,
   rowIdx,
+  groupedByState,
   displayProps,
   onOpenContextMenu
 }: {
@@ -683,6 +773,7 @@ function ListRow({
   ident: string
   focused?: boolean
   rowIdx?: number
+  groupedByState: boolean
   displayProps: WorkItemDisplayProperties
   onOpenContextMenu: (target: WorkItemContextTarget) => void
 }): JSX.Element {
@@ -697,11 +788,14 @@ function ListRow({
   const done = state?.group === 'completed' || state?.group === 'cancelled'
   const sub = subProgress(issue, data.issues, data.states)
   const displayLabels = (labels.length > 0 ? labels : [pkgLabel(issue.pkg)].filter((l): l is Label => Boolean(l))).slice(0, 3)
+  const quickAction = source.presentation?.renderRowQuickAction?.(issue)
   return (
     <div
       role="button"
       tabIndex={-1}
+      data-flip-id={issue.id}
       data-row-idx={rowIdx}
+      data-focused={focused ? 'true' : undefined}
       onClick={() => openIssue(issue.id)}
       onContextMenu={(e) => {
         e.preventDefault()
@@ -715,20 +809,17 @@ function ListRow({
           openIssue(issue.id)
         }
       }}
-      className={clsx(
-        'my-row group flex h-[44px] cursor-pointer items-center gap-2 border-b border-my-line px-3 hover:bg-my-layer-1',
-        focused && 'bg-my-layer-1-selected'
-      )}
+      className="my-row group flex h-[44px] cursor-pointer items-center gap-2 border-b border-my-line px-3"
     >
-      <span className="my-row-handle select-none text-my-xs leading-none text-my-icon-tertiary">⠿</span>
+      <RowStatusIcon issue={issue} state={state} />
       {displayProps.id && (
-        <span className="w-20 shrink-0 select-none font-mono text-my-xs text-my-tertiary whitespace-nowrap">
+        <span className="w-20 shrink-0 select-none font-mono text-my-xs tabular-nums text-my-tertiary whitespace-nowrap">
           {issueIdentifier(source, issue, ident)}
         </span>
       )}
       {displayProps.priority && (
         <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-          <PriorityIcon priority={issue.priority} size={12} />
+          {issue.priority !== 'none' ? <PriorityIcon priority={issue.priority} size={12} /> : null}
         </span>
       )}
       <span className={clsx('my-item-title min-w-0 flex-1 truncate', done && 'opacity-60')}>{issue.name}</span>
@@ -748,46 +839,60 @@ function ListRow({
       <SubProgressBadge done={sub.done} total={sub.total} />
       {displayProps.cycle && <IssueVersions issue={issue} />}
       {displayProps.due && issue.dueDate && state && <DueChip due={issue.dueDate} stateGroup={state.group} done={done} />}
-      {/* 拦截键盘冒泡，避免下拉内按键触发行点击 */}
-      {displayProps.state && (
+      {/* 按状态分组时分组头已标明状态，不再每行重复状态文字；仅非状态分组才显示状态胶囊 */}
+      {displayProps.state && !groupedByState && (
         <span onKeyDown={(e) => e.stopPropagation()} className="flex shrink-0 items-center">
           <StateSelect value={issue.stateId} dirName={issue.id} />
         </span>
       )}
-      <button
-        type="button"
-        disabled={!source.capabilities.favorites}
-        title={isFav ? '取消收藏' : '收藏'}
-        onClick={(e) => {
-          e.stopPropagation()
-          if (!isFav) setStarPopTick((t) => t + 1)
-          toggleFavorite(issue.id)
-        }}
-        className={clsx(
-          'flex h-5 w-5 shrink-0 items-center justify-center rounded-my-base transition-colors',
-          isFav ? 'text-my-warning' : 'text-my-icon-tertiary opacity-0 group-hover:opacity-100 hover:text-my-warning'
-        )}
-      >
-        <Star key={starPopTick} size={12} className={clsx(isFav && 'fill-current', starPopTick > 0 && isFav && 'my-star-pop')} />
-      </button>
+      {isFav && (
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center text-my-warning" aria-hidden="true">
+          <Star key={starPopTick} size={12} className={clsx('fill-current', starPopTick > 0 && 'my-star-pop')} />
+        </span>
+      )}
       {displayProps.assignee && (
-        <span className="ml-1 flex shrink-0 items-center">
+        <span className="flex min-w-[20px] shrink-0 items-center justify-end">
           <IssueAssignees issue={issue} />
         </span>
       )}
-      <button
-        type="button"
-        aria-label="任务快捷菜单"
-        title="快捷操作（也可右键行）"
-        onClick={(e) => {
-          e.stopPropagation()
-          const rect = e.currentTarget.getBoundingClientRect()
-          onOpenContextMenu({ issueId: issue.id, x: rect.left - 196, y: rect.bottom + 4 })
-        }}
-        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-my-base text-my-icon-tertiary opacity-0 transition-opacity group-hover:opacity-100 focus:opacity-100 hover:bg-my-layer-transparent-hover hover:text-my-primary"
+      {/* 零位移悬停/聚焦快捷操作叠层：绝对定位 + 匹配行底渐变遮罩，不挤压标题省略号 */}
+      <div
+        className="my-row-actions-overlay"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.stopPropagation()}
       >
-        <MoreHorizontal size={13} />
-      </button>
+        {quickAction}
+        {source.capabilities.favorites && (
+          <Tooltip label={isFav ? '取消收藏' : '收藏'} side="bottom">
+            <button
+              type="button"
+              aria-label={isFav ? '取消收藏' : '收藏'}
+              data-star="true"
+              data-starred={isFav || undefined}
+              onClick={() => {
+                if (!isFav) setStarPopTick((t) => t + 1)
+                toggleFavorite(issue.id)
+              }}
+              className="my-icon-control"
+            >
+              <Star key={starPopTick} size={13} className={clsx(isFav && 'fill-current', starPopTick > 0 && isFav && 'my-star-pop')} />
+            </button>
+          </Tooltip>
+        )}
+        <Tooltip label="更多操作" side="bottom">
+          <button
+            type="button"
+            aria-label="任务快捷菜单"
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect()
+              onOpenContextMenu({ issueId: issue.id, x: rect.left - 196, y: rect.bottom + 4 })
+            }}
+            className="my-icon-control"
+          >
+            <MoreHorizontal size={14} />
+          </button>
+        </Tooltip>
+      </div>
     </div>
   )
 }
@@ -798,6 +903,7 @@ function ListLayout({
   onToggleGroup,
   onCreate,
   showEmpty,
+  groupedByState,
   ident,
   displayProps,
   hiddenByFiltersCount,
@@ -809,6 +915,7 @@ function ListLayout({
   onToggleGroup: (key: string) => void
   onCreate: () => void
   showEmpty: boolean
+  groupedByState: boolean
   ident: string
   displayProps: WorkItemDisplayProperties
   hiddenByFiltersCount: number
@@ -829,6 +936,10 @@ function ListLayout({
     if (!isCollapsed) acc += g.issues.length
   }
   const rows = shown.flatMap((g) => (g.meta.kind !== 'none' && collapsed.has(g.key) ? [] : g.issues))
+  const listOrderKey = shown
+    .map((g) => `${g.key}:${collapsed.has(g.key) ? 'c' : g.issues.map((i) => i.id).join(',')}`)
+    .join('|')
+  useFlipList(containerRef, listOrderKey, { enabled: rows.length <= 80 })
   useEffect(() => {
     if (focusIdx < 0) return
     containerRef.current?.querySelector(`[data-row-idx="${focusIdx}"]`)?.scrollIntoView({ block: 'nearest' })
@@ -873,12 +984,27 @@ function ListLayout({
     return (
       <div className="flex h-full flex-col">
         <div className="flex-1">
-          <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项，调整条件或新建一个。" />
+          <EmptyState
+            title="暂无工作项"
+            action={
+              hiddenByFiltersCount > 0 ? (
+                <Button size="sm" variant="outline" onClick={onClearFilters}>
+                  <RotateCcw size={13} />
+                  <span>重置筛选</span>
+                </Button>
+              ) : source.capabilities.create ? (
+                <Button size="sm" variant="soft" onClick={onCreate}>
+                  <Plus size={13} />
+                  <span>新建任务</span>
+                </Button>
+              ) : undefined
+            }
+          />
         </div>
         {hiddenByFiltersCount > 0 && (
           <div className="my-hidden-by-filters-footer">
             <span>
-              <strong className="font-medium tabular-nums text-my-primary">{hiddenByFiltersCount} 项任务</strong> 被当前筛选条件隐藏
+              <strong className="font-medium tabular-nums text-my-primary">{hiddenByFiltersCount} 项任务</strong> 已按筛选隐藏
             </span>
             <Button size="sm" variant="ghost" onClick={onClearFilters}>
               清除筛选 <X size={12} />
@@ -902,6 +1028,7 @@ function ListLayout({
                     ident={ident}
                     focused={li === focusIdx}
                     rowIdx={li}
+                    groupedByState={false}
                     displayProps={displayProps}
                     onOpenContextMenu={onOpenContextMenu}
                   />
@@ -925,19 +1052,19 @@ function ListLayout({
                     data-open={!isCollapsed || undefined}
                   />
                   <GroupBadge meta={g.meta} />
-                  <span className="truncate text-my-sm font-normal text-my-secondary">{g.title}</span>
-                  <span className="shrink-0 text-my-xs tabular-nums text-my-tertiary">{g.issues.length}</span>
+                  <span className="truncate text-my-sm font-medium text-my-secondary">{g.title}</span>
+                  <NumberTicker value={g.issues.length} className="shrink-0 text-my-xs text-my-tertiary" />
                 </button>
                 <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                  <Tooltip label="新建任务">
+                  <Tooltip wrap label="新建任务">
                     <button
                       type="button"
                       aria-label={`在${g.title}下新建任务`}
                       disabled={!source.capabilities.create}
                       onClick={onCreate}
-                      className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary transition-colors hover:bg-my-layer-1-hover hover:text-my-secondary"
+                      className="my-icon-control"
                     >
-                      <Plus size={13} />
+                      <Plus size={13} aria-hidden="true" />
                     </button>
                   </Tooltip>
                 </div>
@@ -952,6 +1079,7 @@ function ListLayout({
                       ident={ident}
                       focused={base + li === focusIdx}
                       rowIdx={base + li}
+                      groupedByState={groupedByState}
                       displayProps={displayProps}
                       onOpenContextMenu={onOpenContextMenu}
                     />
@@ -965,7 +1093,7 @@ function ListLayout({
       {hiddenByFiltersCount > 0 && (
         <div className="my-hidden-by-filters-footer">
           <span>
-            <strong className="font-medium tabular-nums text-my-primary">{hiddenByFiltersCount} 项任务</strong> 被当前筛选条件隐藏
+            <strong className="font-medium tabular-nums text-my-primary">{hiddenByFiltersCount} 项任务</strong> 已按筛选隐藏
           </span>
           <Button size="sm" variant="ghost" onClick={onClearFilters}>
             清除筛选 <X size={12} />
@@ -1030,7 +1158,7 @@ function BoardCard({
       className={clsx('my-card shrink-0 p-2.5', draggable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer')}
     >
       <div className="flex items-start gap-1.5">
-        {displayProps.priority && (
+        {displayProps.priority && issue.priority !== 'none' && (
           <span className="mt-[2px] flex h-3.5 w-3.5 shrink-0 items-center justify-center">
             <PriorityIcon priority={issue.priority} size={12} />
           </span>
@@ -1038,7 +1166,7 @@ function BoardCard({
         <span className="my-item-title line-clamp-2">{issue.name}</span>
       </div>
       {source.presentation?.renderBoardReview?.(issue)}
-      <div className="mt-2 flex min-h-[18px] items-center gap-1.5">
+      <div className="mt-2 flex min-h-[18px] min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1">
         {displayProps.id && (
           <span className="shrink-0 font-mono text-my-2xs text-my-disabled">{issueIdentifier(source, issue, ident)}</span>
         )}
@@ -1131,7 +1259,7 @@ function BoardLayout({
     return (
       <div className="flex h-full flex-col">
         <div className="flex-1">
-          <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项。" />
+          <EmptyState title="暂无工作项" />
         </div>
         {hiddenByFiltersCount > 0 && (
           <div className="my-hidden-by-filters-footer">
@@ -1209,7 +1337,7 @@ function BoardLayout({
             <div className="my-board-column-header">
               <div className="flex min-w-0 flex-1 items-center gap-1.5">
                 <GroupBadge meta={g.meta} size={13} />
-                <span className="truncate text-my-sm font-normal text-my-secondary">{g.title}</span>
+                <span className="truncate text-my-sm font-medium text-my-secondary">{g.title}</span>
                 <NumberTicker value={g.issues.length} className="shrink-0 text-my-xs text-my-tertiary" />
               </div>
               <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
@@ -1219,9 +1347,9 @@ function BoardLayout({
                       type="button"
                       aria-label={`收起空列 ${g.title}`}
                       onClick={() => unpinEmptyColumn(g.key)}
-                      className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary transition-colors hover:bg-my-layer-transparent-hover hover:text-my-primary"
+                      className="my-icon-control"
                     >
-                      <EyeOff size={12} />
+                      <EyeOff size={12} aria-hidden="true" />
                     </button>
                   </Tooltip>
                 )}
@@ -1231,9 +1359,9 @@ function BoardLayout({
                       type="button"
                       aria-label={`折叠列 ${g.title}`}
                       onClick={() => onToggleGroup(g.key)}
-                      className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary transition-colors hover:bg-my-layer-transparent-hover hover:text-my-primary"
+                      className="my-icon-control"
                     >
-                      <ChevronLeft size={13} />
+                      <ChevronLeft size={13} aria-hidden="true" />
                     </button>
                   </Tooltip>
                 )}
@@ -1243,9 +1371,9 @@ function BoardLayout({
                       type="button"
                       aria-label={`在${g.title}下新建任务`}
                       onClick={onCreate}
-                      className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary transition-colors hover:bg-my-layer-transparent-hover hover:text-my-primary"
+                      className="my-icon-control"
                     >
-                      <Plus size={13} />
+                      <Plus size={13} aria-hidden="true" />
                     </button>
                   </Tooltip>
                 )}
@@ -1302,7 +1430,7 @@ function BoardLayout({
               >
                 <Columns3 size={13} className="shrink-0" />
                 <span>已隐藏 {collapsedEmpty.length} 个空列</span>
-                <ChevronDown size={12} className={clsx('shrink-0 transition-transform', open && 'rotate-180')} />
+                <ChevronDown size={12} className={clsx('shrink-0 transition-transform duration-fast ease-out', open && 'rotate-180')} aria-hidden="true" />
               </button>
             )}
           >
@@ -1403,7 +1531,7 @@ function SpreadsheetRow({
         {issueIdentifier(source, issue, ident)}
       </span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
-        <span className="min-w-0 truncate text-my-md text-my-secondary">{issue.name}</span>
+        <span className="my-item-title min-w-0 truncate">{issue.name}</span>
         <IssueVersions issue={issue} />
         {subCount > 0 && (
           <span className="flex shrink-0 items-center gap-0.5 text-my-xs text-my-tertiary">
@@ -1471,6 +1599,8 @@ function SpreadsheetLayout({ issues, ident }: { issues: Issue[]; ident: string }
   const { updateIssue } = useWorkItems()
   const [checked, setChecked] = useState<Set<string>>(() => new Set<string>())
   const selected = [...checked].filter((id) => issues.some((issue) => issue.id === id))
+  const batchBarPresence = usePresence(selected.length > 0, MOTION_EXIT_MS)
+  const retainedSelectedCount = useRetainedValue(selected.length > 0 ? selected.length : null) ?? 0
   const applyBatch = async (patch: Partial<Issue>): Promise<void> => {
     for (const id of selected) {
       if (!Object.keys(patch).every((field) => canEditWorkItem(source, field as keyof Issue, id))) continue
@@ -1495,7 +1625,7 @@ function SpreadsheetLayout({ issues, ident }: { issues: Issue[]; ident: string }
   }
   if (issues.length === 0) {
     if (source.presentation?.emptyState) return <>{source.presentation.emptyState}</>
-    return <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项。" />
+    return <EmptyState title="暂无工作项" />
   }
   const headCell = 'flex items-center px-1'
   return (
@@ -1518,40 +1648,45 @@ function SpreadsheetLayout({ issues, ident }: { issues: Issue[]; ident: string }
           <SpreadsheetRow key={i.id} issue={i} ident={ident} checked={checked.has(i.id)} onCheck={onCheck} />
         ))}
       </div>
-      {selected.length > 0 && (
-        <div className="fixed bottom-8 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-my-base border border-my-line bg-my-layer-2 px-3 py-2 shadow-[var(--my-shadow-overlay-200)]">
-          <span className="text-my-sm text-my-secondary">已选 {selected.length} 项</span>
-          {/* 批量状态不提供：生命周期状态由 项目工作流逐任务管理（F01 同源），批量写入本就是缓议的受控命令 */}
-          <Dropdown
-            width={170}
-            align="right"
-            trigger={({ toggle }) => (
-              <Button variant="neutral" size="sm" onClick={toggle} disabled={!canEditWorkItem(source, 'priority') || selected.some((id) => !canEditWorkItem(source, 'priority', id))}>
-                设为优先级
-              </Button>
-            )}
+      {batchBarPresence.mounted && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-8 z-40 flex justify-center px-4">
+          <div
+            data-state={batchBarPresence.state}
+            className="my-jump-pill pointer-events-auto flex items-center gap-2 rounded-my-base border border-my-line-1 bg-[var(--my-bg-elevated)] px-3 py-2 shadow-[var(--my-surface-rim),var(--my-shadow-overlay-200)]"
           >
-            {(close) => (
-              <>
-                {PRIORITIES.map((pr) => (
-                  <DropdownItem
-                    key={pr}
-                    disabled={selected.some((id) => !canEditWorkItem(source, 'priority', id))}
-                    icon={<PriorityIcon priority={pr} size={13} />}
-                    onClick={() => {
-                      void applyBatch({ priority: pr })
-                      close()
-                    }}
-                  >
-                    {PRIORITY_LABELS[pr]}
-                  </DropdownItem>
-                ))}
-              </>
-            )}
-          </Dropdown>
-          <Button variant="ghost" size="sm" onClick={() => setChecked(new Set())}>
-            取消选择
-          </Button>
+            <span className="text-my-sm tabular-nums text-my-secondary">已选 {retainedSelectedCount} 项</span>
+            {/* 批量状态不提供：生命周期状态由 项目工作流逐任务管理（F01 同源），批量写入本就是缓议的受控命令 */}
+            <Dropdown
+              width={170}
+              align="right"
+              trigger={({ toggle }) => (
+                <Button variant="neutral" size="sm" onClick={toggle} disabled={!canEditWorkItem(source, 'priority') || selected.some((id) => !canEditWorkItem(source, 'priority', id))}>
+                  设为优先级
+                </Button>
+              )}
+            >
+              {(close) => (
+                <>
+                  {PRIORITIES.map((pr) => (
+                    <DropdownItem
+                      key={pr}
+                      disabled={selected.some((id) => !canEditWorkItem(source, 'priority', id))}
+                      icon={<PriorityIcon priority={pr} size={13} />}
+                      onClick={() => {
+                        void applyBatch({ priority: pr })
+                        close()
+                      }}
+                    >
+                      {PRIORITY_LABELS[pr]}
+                    </DropdownItem>
+                  ))}
+                </>
+              )}
+            </Dropdown>
+            <Button variant="ghost" size="sm" onClick={() => setChecked(new Set())}>
+              取消选择
+            </Button>
+          </div>
         </div>
       )}
     </div>
@@ -1576,7 +1711,7 @@ function GanttLayout({ issues }: { issues: Issue[] }): JSX.Element {
   const todayIdx = diffDays(today, monday)
   if (issues.length === 0) {
     if (source.presentation?.emptyState) return <>{source.presentation.emptyState}</>
-    return <EmptyState title="没有工作项" description="当前筛选与页签下没有匹配的工作项。" />
+    return <EmptyState title="暂无工作项" />
   }
   return (
     <div className="my-scrollbar h-full overflow-auto">
@@ -1584,7 +1719,7 @@ function GanttLayout({ issues }: { issues: Issue[] }): JSX.Element {
         {/* 时间线表头（sticky top；左侧首格同时 sticky left） */}
         <div className="sticky top-0 z-30 flex h-9 border-b border-my-line bg-my-layer-1">
           <div
-            className="sticky left-0 z-10 flex w-[300px] shrink-0 items-center border-r border-my-line px-3 text-my-xs font-medium text-my-tertiary"
+            className="sticky left-0 z-10 flex w-[300px] shrink-0 items-center border-r border-my-line bg-my-layer-1 px-3 text-my-xs font-medium text-my-tertiary"
             style={{ width: GANTT_LEFT }}
           >
             工作项{source.presentation?.cycleMode === 'version' ? ' · 版本排期' : ''}
@@ -1611,7 +1746,7 @@ function GanttLayout({ issues }: { issues: Issue[] }): JSX.Element {
         <div className="relative">
           {todayIdx >= 0 && todayIdx < GANTT_DAYS && (
             <div
-              className="absolute bottom-0 top-0 z-20 w-px bg-my-accent opacity-50"
+              className="pointer-events-none absolute bottom-0 top-0 z-10 w-px bg-my-accent opacity-50"
               style={{ left: GANTT_LEFT + todayIdx * GANTT_COL + GANTT_COL / 2 }}
             />
           )}
@@ -1640,11 +1775,11 @@ function GanttLayout({ issues }: { issues: Issue[] }): JSX.Element {
             return (
               <div key={issue.id} className="group/grow flex h-11 border-b border-my-line">
                 <div
-                  className="sticky left-0 z-10 flex shrink-0 items-center gap-1.5 border-r border-my-line bg-my-canvas px-3 group-hover/grow:bg-my-layer-1"
+                  className="sticky left-0 z-20 flex shrink-0 items-center gap-1.5 border-r border-my-line bg-my-canvas px-3 group-hover/grow:bg-my-layer-1"
                   style={{ width: GANTT_LEFT }}
                 >
                   {st && <StateGroupIcon stateGroup={st.group} color={st.color} size={12} />}
-                  <button type="button" onClick={() => openIssue(issue.id)} className="min-w-0 truncate text-left text-my-sm text-my-secondary">{issue.name}</button>
+                  <button type="button" onClick={() => openIssue(issue.id)} className="my-item-title min-w-0 truncate text-left">{issue.name}</button>
                 </div>
                 <div className="relative flex shrink-0" style={{ width: GANTT_WIDTH }}>
                   {days.map((d, i) => (
@@ -1703,23 +1838,29 @@ function CalendarLayout({ issues }: { issues: Issue[] }): JSX.Element {
   return (
     <div className="my-scrollbar flex h-full flex-col overflow-y-auto p-4">
       <div className="mb-3 flex shrink-0 items-center gap-1">
-        <span className="mr-2 text-my-md font-medium text-my-primary">
+        <span className="mr-2 text-my-md font-medium tabular-nums text-my-primary">
           {cursor.y}年{cursor.m + 1}月
         </span>
-        <button
-          type="button"
-          onClick={() => goMonth(-1)}
-          className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary hover:bg-my-layer-1-hover hover:text-my-secondary"
-        >
-          <ChevronLeft size={14} />
-        </button>
-        <button
-          type="button"
-          onClick={() => goMonth(1)}
-          className="flex h-6 w-6 items-center justify-center rounded-my-base text-my-icon-tertiary hover:bg-my-layer-1-hover hover:text-my-secondary"
-        >
-          <ChevronRight size={14} />
-        </button>
+        <Tooltip label="上个月">
+          <button
+            type="button"
+            aria-label="上个月"
+            onClick={() => goMonth(-1)}
+            className="my-icon-control"
+          >
+            <ChevronLeft size={14} aria-hidden="true" />
+          </button>
+        </Tooltip>
+        <Tooltip label="下个月">
+          <button
+            type="button"
+            aria-label="下个月"
+            onClick={() => goMonth(1)}
+            className="my-icon-control"
+          >
+            <ChevronRight size={14} aria-hidden="true" />
+          </button>
+        </Tooltip>
         <Button size="sm" variant="ghost" className="ml-1" onClick={goToday}>
           回到今天
         </Button>
@@ -1769,7 +1910,7 @@ function CalendarLayout({ issues }: { issues: Issue[] }): JSX.Element {
                     key={issue.id}
                     type="button"
                     onClick={() => openIssue(issue.id)}
-                    className="flex h-[20px] w-full items-center gap-1 rounded-my-base border border-my-line bg-my-layer-2 px-1 text-left hover:bg-my-layer-1-hover"
+                    className="flex h-[20px] w-full items-center gap-1 rounded-my-base border border-my-line bg-[var(--my-bg-panel)] px-1 text-left transition-colors hover:border-my-line-strong hover:bg-my-layer-2-hover"
                   >
                     {st && <StateGroupIcon stateGroup={st.group} color={st.color} size={10} />}
                     <span className="min-w-0 truncate text-my-xs text-my-secondary">{issue.name}</span>
@@ -1801,7 +1942,10 @@ function FacetFilterBody({
 }): JSX.Element {
   const initialFacetId = facets.find((f) => f.options.some((o) => o.selected))?.id ?? facets[0]?.id ?? ''
   const [activeId, setActiveId] = useState(initialFacetId)
+  const [hoveredFacetId, setHoveredFacetId] = useState<string | null>(null)
   const [optionQuery, setOptionQuery] = useState('')
+  const railRef = useRef<HTMLDivElement | null>(null)
+  const hoveredFacetRef = useRef<HTMLButtonElement | null>(null)
   const activeFacet = facets.find((f) => f.id === activeId) ?? facets[0]
   const normalizedQuery = optionQuery.trim().toLowerCase()
   const showOptionSearch = Boolean(activeFacet && activeFacet.options.length > 8)
@@ -1809,6 +1953,10 @@ function FacetFilterBody({
     ? activeFacet.options.filter((o) => !normalizedQuery || o.label.toLowerCase().includes(normalizedQuery))
     : []
   const activeSelectedCount = activeFacet ? activeFacet.options.filter((o) => o.selected).length : 0
+  const railGlide = useGlideHighlight(railRef, hoveredFacetRef, hoveredFacetId, {
+    enabled: facets.length > 0,
+    insetX: 0
+  })
 
   return (
     <div className="flex min-w-0 flex-col gap-1">
@@ -1827,7 +1975,25 @@ function FacetFilterBody({
       )}
       {facets.length > 0 && activeFacet && (
         <div className="my-filter-body">
-          <div className="my-filter-rail my-scrollbar" role="tablist" aria-label="筛选维度" aria-orientation="vertical">
+          <div
+            ref={railRef}
+            data-glide={railGlide.visible ? 'true' : undefined}
+            onMouseLeave={() => setHoveredFacetId(null)}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setHoveredFacetId(null)
+            }}
+            className="my-filter-rail my-scrollbar"
+            role="tablist"
+            aria-label="筛选维度"
+            aria-orientation="vertical"
+          >
+            <div
+              className="my-glide-pill"
+              data-visible={railGlide.visible ? 'true' : undefined}
+              data-instant={railGlide.instant ? 'true' : undefined}
+              style={railGlide.style}
+              aria-hidden="true"
+            />
             {facets.map((facet) => {
               const selectedCount = facet.options.filter((o) => o.selected).length
               const isActive = facet.id === activeFacet.id
@@ -1838,6 +2004,14 @@ function FacetFilterBody({
                   role="tab"
                   aria-selected={isActive}
                   data-selected={isActive || undefined}
+                  onMouseEnter={(e) => {
+                    hoveredFacetRef.current = e.currentTarget
+                    setHoveredFacetId(facet.id)
+                  }}
+                  onFocus={(e) => {
+                    hoveredFacetRef.current = e.currentTarget
+                    setHoveredFacetId(facet.id)
+                  }}
                   onClick={() => {
                     setActiveId(facet.id)
                     setOptionQuery('')
@@ -1846,7 +2020,7 @@ function FacetFilterBody({
                 >
                   {facet.icon && <span className="my-menu-icon" aria-hidden="true">{facet.icon}</span>}
                   <span className="min-w-0 flex-1 truncate">{facet.label}</span>
-                  {selectedCount > 0 && <span className="my-filter-count-pill">{selectedCount}</span>}
+                  {selectedCount > 0 && <NumberTicker value={selectedCount} className="my-filter-count-pill" />}
                 </button>
               )
             })}
@@ -1909,51 +2083,54 @@ function FacetFilterBody({
   )
 }
 
-/** 激活筛选条件胶囊条：仅在存在筛选条件时出现，支持点击运算符在「是 / 排除」间一键反转与单点移除 */
+/** 激活筛选条件胶囊条：经 DisclosureGrid + useRetainedValue 提供平滑展开/收拢，杜绝显隐硬切 */
 function ActiveFiltersBar({
   chips,
   onClearAll
 }: {
   chips: WorkItemActiveFilterChip[]
   onClearAll: () => void
-}): JSX.Element | null {
-  if (chips.length === 0) return null
+}): JSX.Element {
+  const open = chips.length > 0
+  const retained = useRetainedValue(open ? chips : null) ?? []
   return (
-    <div className="my-active-filters-bar" aria-label="当前生效的筛选条件">
-      {chips.map((chip) => {
-        const excluded = chip.operator === 'is_not'
-        return (
-          <span key={chip.key} className="my-filter-chip">
-            <span className="my-filter-chip-key">{chip.category}</span>
-            {chip.onToggleOperator && (
+    <DisclosureGrid open={open} mode="flow" className="shrink-0">
+      <div className="my-active-filters-bar" aria-label="当前生效的筛选条件">
+        {retained.map((chip) => {
+          const excluded = chip.operator === 'is_not'
+          return (
+            <span key={chip.key} className="my-filter-chip">
+              <span className="my-filter-chip-key">{chip.category}</span>
+              {chip.onToggleOperator && (
+                <button
+                  type="button"
+                  data-excluded={excluded || undefined}
+                  title={excluded ? '排除' : '匹配'}
+                  aria-label={`切换筛选关系：${chip.category}，当前为${excluded ? '排除' : '是'}`}
+                  onClick={chip.onToggleOperator}
+                  className="my-filter-chip-op"
+                >
+                  {excluded ? '排除' : '是'}
+                </button>
+              )}
+              {chip.icon && <span className="inline-flex shrink-0 items-center">{chip.icon}</span>}
+              <span className="min-w-0 truncate">{chip.label}</span>
               <button
                 type="button"
-                data-excluded={excluded || undefined}
-                title={excluded ? '当前为排除条件，点击切换为「是」' : '当前为匹配条件，点击切换为「排除」'}
-                aria-label={`切换筛选关系：${chip.category}，当前为${excluded ? '排除' : '是'}`}
-                onClick={chip.onToggleOperator}
-                className="my-filter-chip-op"
+                aria-label={`移除筛选：${chip.category} ${chip.label}`}
+                onClick={chip.onRemove}
+                className="my-filter-chip-remove"
               >
-                {excluded ? '排除' : '是'}
+                <X size={11} />
               </button>
-            )}
-            {chip.icon && <span className="inline-flex shrink-0 items-center">{chip.icon}</span>}
-            <span className="min-w-0 truncate">{chip.label}</span>
-            <button
-              type="button"
-              aria-label={`移除筛选：${chip.category} ${chip.label}`}
-              onClick={chip.onRemove}
-              className="my-filter-chip-remove"
-            >
-              <X size={11} />
-            </button>
-          </span>
-        )
-      })}
-      <Button size="sm" variant="ghost" className="ml-auto" onClick={onClearAll}>
-        清除筛选
-      </Button>
-    </div>
+            </span>
+          )
+        })}
+        <Button size="sm" variant="ghost" className="ml-auto" onClick={onClearAll}>
+          清除筛选
+        </Button>
+      </div>
+    </DisclosureGrid>
   )
 }
 
@@ -2125,7 +2302,6 @@ function SaveViewBody({ onSave, suggestedName }: { onSave: (name: string) => voi
   }
   return (
     <div className="flex flex-col gap-2 px-3 py-2">
-      <div className="text-my-xs text-my-tertiary">保存当前筛选与分组，稍后在项目侧边栏「视图」区一键应用。</div>
       {/* eslint-disable-next-line jsx-a11y/no-autofocus */}
       <input
         ref={inputRef}
@@ -2138,7 +2314,7 @@ function SaveViewBody({ onSave, suggestedName }: { onSave: (name: string) => voi
           e.stopPropagation()
           submit()
         }}
-        placeholder="视图名称，如：我的紧急项"
+        placeholder="视图名称"
         className="my-input h-8"
       />
       <Button variant="primary" size="sm" onClick={submit} disabled={!name.trim()}>
@@ -2282,9 +2458,6 @@ function WorkItemsPageInner(): JSX.Element {
               <Button variant="primary" size="sm" onClick={() => void planIntoWeek()}>
                 把 {unplanned.length} 个未完结项排入本周
               </Button>
-            )}
-            {unplanned.length === 0 && (
-              <span className="text-my-sm text-my-disabled">拖拽工作项到「本周」列即可排期</span>
             )}
           </>
         ) : (
@@ -2464,6 +2637,7 @@ function WorkItemsPageInner(): JSX.Element {
         onToggleGroup={toggleGroup}
         onCreate={() => store.setCreateIssueOpen(true)}
         showEmpty={display.showEmptyGroups}
+        groupedByState={groupBy === 'state'}
         ident={ident}
         displayProps={displayProps}
         hiddenByFiltersCount={hiddenByFiltersCount}
@@ -2564,9 +2738,10 @@ function WorkItemsPageInner(): JSX.Element {
                 <SlidersHorizontal size={13} />
                 筛选
                 {filterCount > 0 && (
-                  <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-my-base bg-my-layer-3 px-1 text-my-2xs font-normal tabular-nums text-my-primary">
-                    {filterCount}
-                  </span>
+                  <NumberTicker
+                    value={filterCount}
+                    className="inline-flex h-4 min-w-4 items-center justify-center rounded-my-base bg-my-layer-3 px-1 text-my-2xs font-normal text-my-primary"
+                  />
                 )}
               </Button>
             )}
@@ -2618,7 +2793,7 @@ function WorkItemsPageInner(): JSX.Element {
             </Dropdown>
           )}
           {/* 洞察侧栏开关：支持右侧图表/表行点击联动筛选，详情抽屉展开时自动让位 */}
-          <Tooltip label={insightsOpen ? '收起洞察面板' : '打开实时洞察面板（点击统计行即筛选）'} side="bottom">
+          <Tooltip label={insightsOpen ? '收起洞察' : '洞察'} side="bottom">
             <Button
               variant={insightsOpen && !source.presentation?.detailOpen ? 'surface' : 'ghost'}
               size="sm"

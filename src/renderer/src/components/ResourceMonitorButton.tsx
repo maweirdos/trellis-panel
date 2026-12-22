@@ -5,23 +5,22 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } f
 import { createPortal } from 'react-dom'
 import { api, hasIpc } from '@/api'
 import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
-import { BrandMotion } from '@/my/BrandMotion'
-import { LazyStage } from '@/my/ui'
-import { presetGovernanceValues, type ResourceMonitorPresetId } from '@shared/resource-monitor'
-import { ResourceTelemetry, type TelemetryMetric } from '@/my/resource-monitor/ResourceTelemetry'
 import { ReclaimActionContent } from '@/my/resource-monitor/ResourceGovernanceMotion'
 import {
   GovernancePolicyLine,
   GovernancePresetBar,
   ProcessUsagePanel
 } from '@/my/resource-monitor/ResourceMonitorVisuals'
+import { ResourceTelemetry, type TelemetryMetric } from '@/my/resource-monitor/ResourceTelemetry'
 import { automaticPriority, formatCpu, tierLabel } from '@/my/resource-monitor/format'
 import { useResourceMonitor, useResourceMonitorSubscription } from '@/my/resource-monitor/useResourceMonitor'
 import { useMy } from '@/my/store'
+import { LazyStage, Tooltip } from '@/my/ui'
 import { useApp } from '@/store'
 import { useEscLayer } from '@/utils/use-esc-layer'
+import { presetGovernanceValues, type ResourceMonitorPresetId } from '@shared/resource-monitor'
 
-const POPOVER_WIDTH = 392
+const POPOVER_WIDTH = 388
 const VIEWPORT_GUTTER = 8
 const POPOVER_GAP = 6
 
@@ -36,7 +35,7 @@ export function ResourceMonitorButton(): JSX.Element | null {
   const reclaimDone = useResourceMonitor((s) => s.cacheCleared)
 
   const [open, setOpen] = useState(false)
-  const [metric, setMetric] = useState<TelemetryMetric>('cpu')
+  const [metric, setMetric] = useState<TelemetryMetric>('all')
   const [sortBy, setSortBy] = useState<'cpu' | 'memory'>('cpu')
   const [preview, setPreview] = useState<Exclude<ResourceMonitorPresetId, 'custom'> | null>(null)
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number } | null>(null)
@@ -156,24 +155,34 @@ export function ResourceMonitorButton(): JSX.Element | null {
       ? '已暂停'
       : !snapshot.daemon.running
         ? 'Daemon 离线'
-        : `潮汐 ${tierLabel(snapshot.tier)}`
+        : `潮汐 · ${tierLabel(snapshot.tier)}`
 
-  const statusTone = snapshot?.tier === 'pressure'
+  const statusTone = isCritical
     ? 'critical'
-    : snapshot && !snapshot.daemon.running
+    : (snapshot && !snapshot.daemon.running) || isCaution
       ? 'caution'
       : undefined
+
+  const appliedGovernance = settingsState && snapshot && {
+    ...settingsState.settings,
+    processPriority: settingsState.settings.governanceMode === 'auto'
+      ? automaticPriority(snapshot.tier)
+      : settingsState.settings.processPriority
+  }
 
   const governance = settingsState && (preview
     ? presetGovernanceValues(preview, settingsState.cpuCores)
     : settingsState.settings)
+
   const projected = governance && snapshot && {
     ...governance,
     processPriority: governance.governanceMode === 'auto'
       ? automaticPriority(snapshot.tier)
       : governance.processPriority
   }
+
   const parallel = Math.min(32, projected?.maxConcurrentCommands || 32)
+  const pauseLabel = snapshot?.paused ? '恢复采样' : '暂停采样'
 
   const openSettingsPage = (tab: 'monitor' | 'preferences'): void => {
     useResourceMonitor.setState({ activeTab: tab })
@@ -238,39 +247,42 @@ export function ResourceMonitorButton(): JSX.Element | null {
         >
           <div className="my-rm-pop-head">
             <div className="my-rm-pop-title-group">
-              <BrandMotion state="c" size={18} active={false} />
               <span className="my-rm-status-dot" data-status={statusDot} aria-hidden="true" />
               <span className="my-rm-pop-title">资源监控</span>
-              <span className="my-rm-status-text" data-tone={statusTone}>{statusText}</span>
+              <span className="my-rm-status-badge" data-tone={statusTone}>{statusText}</span>
             </div>
             <div className="my-rm-head-actions">
-              <button
-                type="button"
-                className="my-icon-control"
-                aria-label={snapshot?.paused ? '恢复采样' : '暂停采样'}
-                title={snapshot?.paused ? '恢复采样' : '暂停采样'}
-                disabled={!snapshot}
-                onClick={() => void useResourceMonitor.getState().togglePaused()}
-              >
-                {snapshot?.paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
-              </button>
-              <button
-                type="button"
-                className="my-icon-control"
-                aria-label="打开资源监控配置"
-                title="打开资源监控配置"
-                onClick={() => openSettingsPage('monitor')}
-              >
-                <Settings2 size={14} aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                className="my-icon-control"
-                aria-label="关闭"
-                onClick={() => closePopover(true)}
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
+              <Tooltip label={pauseLabel} side="bottom">
+                <button
+                  type="button"
+                  className="my-icon-control"
+                  aria-label={pauseLabel}
+                  disabled={!snapshot}
+                  onClick={() => void useResourceMonitor.getState().togglePaused()}
+                >
+                  {snapshot?.paused ? <Play size={13} aria-hidden="true" /> : <Pause size={13} aria-hidden="true" />}
+                </button>
+              </Tooltip>
+              <Tooltip label="资源监控设置" side="bottom">
+                <button
+                  type="button"
+                  className="my-icon-control"
+                  aria-label="资源监控设置"
+                  onClick={() => openSettingsPage('monitor')}
+                >
+                  <Settings2 size={14} aria-hidden="true" />
+                </button>
+              </Tooltip>
+              <Tooltip label="关闭" side="bottom">
+                <button
+                  type="button"
+                  className="my-icon-control"
+                  aria-label="关闭"
+                  onClick={() => closePopover(true)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </Tooltip>
             </div>
           </div>
 
@@ -280,7 +292,12 @@ export function ResourceMonitorButton(): JSX.Element | null {
                 <div role="alert" className="my-rm-inline-error">{error}</div>
               </div>
             )}
-            <LazyStage layout="flow" loading={(!snapshot || !settingsState) && !error}>
+            <LazyStage
+              layout="flow"
+              variant="page"
+              animateOnlyAfterLoad
+              loading={(!snapshot || !settingsState) && !error}
+            >
               {snapshot && settingsState && (
                 <>
                   <div className="my-rm-pop-section is-first">
@@ -290,7 +307,8 @@ export function ResourceMonitorButton(): JSX.Element | null {
                       metric={metric}
                       onMetricChange={(key) => {
                         setMetric(key)
-                        setSortBy(key === 'memory' ? 'memory' : 'cpu')
+                        if (key === 'memory') setSortBy('memory')
+                        else if (key === 'cpu' || key === 'agent') setSortBy('cpu')
                       }}
                       snapshot={snapshot}
                       windowMinutes={effectiveWindow}
@@ -321,17 +339,24 @@ export function ResourceMonitorButton(): JSX.Element | null {
                   void useResourceMonitor.getState().applyPreset(preset)
                 }}
               />
-              <GovernancePolicyLine governance={projected} cores={settingsState.cpuCores} />
+              <GovernancePolicyLine
+                governance={projected}
+                baseline={preview ? appliedGovernance ?? undefined : undefined}
+                cores={settingsState.cpuCores}
+              />
               <div className="my-rm-pop-foot-meta">
                 <button
                   type="button"
                   className="my-rm-inline-btn"
+                  data-previewing={Boolean(preview) || undefined}
                   onClick={() => openSettingsPage('preferences')}
                 >
                   <span className="my-rm-batch-grid" aria-hidden="true">
                     {Array.from({ length: 32 }, (_, i) => <i key={i} data-active={i < parallel} />)}
                   </span>
-                  {preview ? '预览' : '模拟'} 32 条命令 · {Math.ceil(32 / parallel)} 批
+                  <span>
+                    {preview ? '预览' : '模拟'} 32 条命令 · {Math.ceil(32 / parallel)} 批
+                  </span>
                   <ChevronRight size={12} aria-hidden="true" />
                 </button>
                 <button
@@ -340,7 +365,7 @@ export function ResourceMonitorButton(): JSX.Element | null {
                   disabled={reclaiming}
                   onClick={() => void useResourceMonitor.getState().reclaimMemory()}
                 >
-                  <ReclaimActionContent reclaiming={reclaiming} done={reclaimDone} iconSize={11} />
+                  <ReclaimActionContent reclaiming={reclaiming} done={reclaimDone} iconSize={12} />
                 </button>
               </div>
             </div>

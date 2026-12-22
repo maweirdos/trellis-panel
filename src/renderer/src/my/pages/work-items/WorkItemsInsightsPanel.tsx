@@ -3,7 +3,7 @@ import { User, X } from 'lucide-react'
 import { useMemo, useState, type JSX, type ReactNode } from 'react'
 import { StateGroupIcon } from '@/my/icons'
 import type { Issue, Member, Priority, WorkItemState } from '@/my/types'
-import { Avatar, Segmented } from '@/my/ui'
+import { Avatar, NumberTicker, Segmented } from '@/my/ui'
 import { issueAssigneeIds, useWorkItems, useWorkItemsSource } from './work-items-context'
 
 type InsightSlice = 'status' | 'assignee'
@@ -148,9 +148,10 @@ export function WorkItemsInsightsPanel({
       <div className="my-insights-inner">
         <header className="my-insights-header">
           <div className="flex items-baseline gap-1.5">
-            <span className="text-my-display font-semibold tabular-nums text-my-primary leading-none">
-              {hasFilters ? `${matchedCount}/${baseIssues.length}` : baseIssues.length}
-            </span>
+            <NumberTicker
+              value={hasFilters ? `${matchedCount}/${baseIssues.length}` : baseIssues.length}
+              className="text-my-display font-semibold text-my-primary leading-none"
+            />
             <span className="text-my-xs text-my-tertiary">
               {hasFilters ? '条命中筛选' : '项任务'}
             </span>
@@ -184,7 +185,6 @@ export function WorkItemsInsightsPanel({
               按处理人
             </button>
           </Segmented>
-          <span className="text-my-2xs text-my-tertiary">点行即可筛选</span>
         </div>
 
         <div className="border-b border-my-line px-3 py-3">

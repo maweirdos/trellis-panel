@@ -356,7 +356,10 @@ export function useResourceMonitorSubscription(mode: 'light' | 'detailed', enabl
     if (!enabled || !monitorBridge()) return
     if (mode === 'detailed') detailedSubs += 1
     else lightSubs += 1
-    void useResourceMonitor.getState().hydrate()
+    const state = useResourceMonitor.getState()
+    if (!state.snapshot || !state.settingsState) {
+      void state.hydrate()
+    }
     syncSubscription()
     return () => {
       if (mode === 'detailed') detailedSubs = Math.max(0, detailedSubs - 1)

@@ -115,12 +115,12 @@ export function externalWorkToLaunchSubject(
     excerpt: act.message || act.summary,
   }))
 
-  let defaultIntent: TaskExecutionIntent = 'implement'
-  if (item.statusCategory === 'review' || item.statusCategory === 'done') {
-    defaultIntent = 'review'
-  } else if (item.statusCategory === 'backlog') {
-    defaultIntent = 'plan'
-  }
+  const fixVersionDetails = item.ref.fixVersionDetails
+    ?? (item.versions.length > 0
+      ? item.versions.map(name => ({ name }))
+      : detail
+        ? []
+        : undefined)
 
   return {
     taskId: item.ref.displayKey,
@@ -131,7 +131,7 @@ export function externalWorkToLaunchSubject(
     acceptanceCriteria,
     confirmedNotes,
     pinnedMaterials: [...docMaterials, ...attachmentMaterials, ...codeMaterials],
-    defaultIntent,
+    defaultIntent: 'implement',
     externalRef: {
       providerId: item.ref.providerId,
       connectionId: item.ref.connectionId,
@@ -139,11 +139,12 @@ export function externalWorkToLaunchSubject(
       projectId: item.ref.projectId ?? (item.projectId || undefined),
       projectKey: item.projectKey,
       projectName: item.projectName,
-      fixVersionDetails: item.ref.fixVersionDetails ?? (item.versions.length ? item.versions.map(name => ({ name })) : undefined),
-      versionsCheckedAt: item.ref.versionsCheckedAt,
+      fixVersionDetails,
+      versionsCheckedAt: item.ref.versionsCheckedAt ?? (detail ? Date.now() : undefined),
       instanceId: item.ref.instanceId,
       remoteId: item.ref.remoteId,
       displayKey: item.ref.displayKey,
+      ...(item.ref.itemKind ? { itemKind: item.ref.itemKind } : {}),
       ...(item.ref.url ? { url: item.ref.url } : {}),
     },
   }

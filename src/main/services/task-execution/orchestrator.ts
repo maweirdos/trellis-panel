@@ -47,7 +47,7 @@ import { ipcEvent } from '@shared/ipc-channels'
 import { IpcErrorCode } from '@shared/ipc-errors'
 import {
   taskAdoptionPreviewRequestSchema, taskAdoptionRequestSchema,
-  type TaskAdoptionPreview, type TaskAdoptionPreviewRequest, type TaskAdoptionRequest,
+  type TaskAdoptionMember, type TaskAdoptionPreview, type TaskAdoptionPreviewRequest, type TaskAdoptionRequest,
 } from '@shared/task-adoption'
 import type { TaskChanges, TaskChangesRequest } from '@shared/task-changes'
 import type { CodeDeliveryPreview, CodeDeliveryPreviewRequest, CodeDeliveryRequest } from '@shared/task-code-delivery'
@@ -64,6 +64,7 @@ import {
   type TaskExecutionLaunchRequest,
   type TaskExecutionListEnginesInput,
   type TaskExecutionListFilter,
+  type TaskExecutionMergeReadiness,
   type TaskExecutionMessage,
   type TaskExecutionRepoInspection,
   type TaskExecutionRespondApprovalInput,
@@ -74,6 +75,7 @@ import {
   type TaskExecutionSteerInput,
   type TaskExecutionSyncOutputsInput,
   type TaskExecutionWorkspace,
+  type TaskTurnDelivery,
   formatUserFacingExecutionError,
   isActiveTaskExecutionStatus,
   panelSelectionError,
@@ -91,6 +93,14 @@ import {
   buildInitialWirePayload,
   computeTaskBriefDigest,
 } from './context-envelope'
+import {
+  createInitialContextReceipt,
+  markContextReceiptActive,
+  markContextReceiptAdmitted,
+  markContextReceiptAdopted,
+  markContextReceiptSettled,
+  markContextReceiptUnverified,
+} from './context-receipt'
 import { recheckJiraTargets } from './jira-targets'
 import { checkLaunchMembers, fetchLaunchBranches, launchTargets } from './launch-members'
 import { OrphanReconciler } from './orphan-reconciler'
@@ -216,6 +226,123 @@ function needsLiveDescriptorRefresh(descriptor: ConversationDriverDescriptor): b
     || descriptor.actions.chat.state === 'unsupported'
     || descriptor.actions.toolApproval.state !== 'verified',
   )
+}
+
+function summarizeMergeReadiness(
+  members: readonly TaskAdoptionMember[],
+  session: TaskExecutionSession,
+  checkedAt: string,
+): TaskExecutionMergeReadiness {
+  const targetBranch = members.find((m) => m.target)?.target ?? session.workspace.baseBranch
+  const hasPendingRecord =
+    Boolean(session.adoptionRecords?.some((r) => r.state === 'pending'))
+    || Boolean(session.codeDelivery?.records.some((r) => r.status === 'pending' || r.status === 'unknown'))
+    || members.some((m) => m.state === 'unverified')
+  if (hasPendingRecord) {
+    const problem = members.find((m) => m.state === 'unverified')?.problem ?? '存在未确认的应用或交付记录，请先核对。'
+    return {
+      state: 'unknown',
+      ...(targetBranch ? { targetBranch } : {}),
+      problem,
+      checkedAt,
+    }
+  }
+  const conflictMembers = members.filter((m) => m.state === 'conflict')
+  if (conflictMembers.length > 0) {
+    const conflictFiles = Array.from(new Set(conflictMembers.flatMap((m) => m.conflictFiles ?? [])))
+    const maxDrift = Math.max(0, ...conflictMembers.map((m) => m.driftCount ?? 0))
+    const problem = conflictMembers.find((m) => m.problem)?.problem
+    return {
+      state: 'conflict',
+      ...(targetBranch ? { targetBranch } : {}),
+      ...(maxDrift > 0 ? { driftCount: maxDrift } : {}),
+      ...(conflictFiles.length > 0 ? { conflictFiles } : {}),
+      ...(problem ? { problem } : {}),
+      checkedAt,
+    }
+  }
+  const mismatchMember = members.find((m) => m.state === 'branch_mismatch')
+  if (mismatchMember) {
+    return {
+      state: 'branch_drifted',
+      ...(targetBranch ? { targetBranch } : {}),
+      ...(mismatchMember.problem ? { problem: mismatchMember.problem } : {}),
+      checkedAt,
+    }
+  }
+  const problemMember = members.find((m) => m.state === 'error' || Boolean(m.problem))
+  if (problemMember) {
+    return {
+      state: 'unknown',
+      ...(targetBranch ? { targetBranch } : {}),
+      ...(problemMember.problem ? { problem: problemMember.problem } : {}),
+      checkedAt,
+    }
+  }
+  const driftedMembers = members.filter((m) => !m.applied && m.files.length > 0 && (m.state === 'target_drifted' || m.targetDrifted))
+  if (driftedMembers.length > 0) {
+    const maxDrift = Math.max(0, ...driftedMembers.map((m) => m.driftCount ?? 0))
+    return {
+      state: 'branch_drifted',
+      ...(targetBranch ? { targetBranch } : {}),
+      ...(maxDrift > 0 ? { driftCount: maxDrift } : {}),
+      checkedAt,
+    }
+  }
+  if (members.some((m) => !m.applied && m.files.length > 0)) {
+    return {
+      state: 'ready_to_adopt',
+      ...(targetBranch ? { targetBranch } : {}),
+      checkedAt,
+    }
+  }
+  if (members.some((m) => m.applied)) {
+    return {
+      state: 'ready_to_deliver',
+      ...(targetBranch ? { targetBranch } : {}),
+      checkedAt,
+    }
+  }
+  return {
+    state: 'clean',
+    ...(targetBranch ? { targetBranch } : {}),
+    checkedAt,
+  }
+}
+
+function sameMergeReadiness(
+  a: TaskExecutionMergeReadiness | undefined,
+  b: TaskExecutionMergeReadiness | undefined,
+): boolean {
+  if (!a || !b) return a === b
+  return (
+    a.state === b.state
+    && a.targetBranch === b.targetBranch
+    && a.driftCount === b.driftCount
+    && a.problem === b.problem
+    && JSON.stringify(a.conflictFiles ?? []) === JSON.stringify(b.conflictFiles ?? [])
+  )
+}
+
+function summarizeDirectMergeReadiness(
+  session: TaskExecutionSession,
+  hasFiles: boolean,
+  checkedAt: string,
+): TaskExecutionMergeReadiness {
+  const targetBranch = session.workspace.baseBranch
+  if (session.codeDelivery?.records.some((r) => r.status === 'pending' || r.status === 'unknown')) {
+    return {
+      state: 'unknown',
+      ...(targetBranch ? { targetBranch } : {}),
+      problem: '存在未确认的交付记录，请先核对。',
+      checkedAt,
+    }
+  }
+  return {
+    state: hasFiles ? 'ready_to_deliver' : 'clean',
+    ...(targetBranch ? { targetBranch } : {}),
+    checkedAt,
+  }
 }
 
 function engineSummary(driver: ConversationDriverSummary): TaskExecutionEngineChoice {
@@ -762,7 +889,16 @@ export class TaskExecutionOrchestrator {
     if (latestRun) {
       const runStatus = latestRun.status
       if (latestRun.outcomeUnknown || next.turnDelivery?.state === 'unknown') {
-        next = { ...next, status: 'reconciling', error: '原发送或工具结果待核对，已保留现场。' }
+        const isInitialTurn = next.turnDelivery
+          ? next.turnDelivery.kind === 'initial'
+          : next.contextReceipt?.firstTurnState !== 'settled'
+        const unverifiedReceipt = markContextReceiptUnverified(next.contextReceipt, now, { initialTurn: isInitialTurn })
+        next = {
+          ...next,
+          status: 'reconciling',
+          ...(unverifiedReceipt ? { contextReceipt: unverifiedReceipt } : {}),
+          error: '原发送或工具结果待核对，已保留现场。',
+        }
       } else if (!settledTaskStatus(latestRun)) {
         next = {
           ...next,
@@ -865,11 +1001,26 @@ export class TaskExecutionOrchestrator {
       nextStatus = 'running'
     }
 
+    const nextMessages = messagesChanged ? Array.from(messagesById.values()) : next.messages
+    const nextSteps = stepsChanged ? Array.from(stepsById.values()) : next.steps
+    const hasObservedOutput =
+      Boolean(latestRun?.firstOutputAt)
+      || nextMessages.some((m) => m.role === 'assistant')
+      || nextSteps.some((s) => s.kind !== 'status')
+    const activeReceipt = hasObservedOutput && nextStatus !== 'reconciling'
+      ? markContextReceiptActive(
+          next.contextReceipt,
+          { firstOutputAt: latestRun?.firstOutputAt, steps: nextSteps },
+          now,
+        )
+      : next.contextReceipt
+
     return {
       ...next,
       status: nextStatus,
-      messages: messagesChanged ? Array.from(messagesById.values()) : next.messages,
-      steps: stepsChanged ? Array.from(stepsById.values()) : next.steps,
+      ...(activeReceipt && activeReceipt !== next.contextReceipt ? { contextReceipt: activeReceipt } : {}),
+      messages: nextMessages,
+      steps: nextSteps,
       approvals: approvalsChanged ? updatedApprovals : next.approvals,
       updatedAt: now,
     }
@@ -1095,9 +1246,18 @@ export class TaskExecutionOrchestrator {
         ? 'awaiting_review'
         : terminalStatus
 
+    const hasVerifiedImmediate =
+      hasImmediateFiles
+      || (current.delivery?.artifacts.some((a) => a.verifiedExists) ?? false)
+    const immediateReceipt = markContextReceiptSettled(
+      current.contextReceipt,
+      { status: terminalStatus, hasVerifiedChanges: hasVerifiedImmediate, steps: current.steps },
+      now,
+    )
     const finalized: TaskExecutionSession = {
       ...current,
       status: initialFinalStatus,
+      ...(immediateReceipt ? { contextReceipt: immediateReceipt } : {}),
       activeRunId: undefined,
       stopIntent: undefined,
       error: terminalStatus === 'failed' ? runError ?? current.error : current.error,
@@ -1129,6 +1289,20 @@ export class TaskExecutionOrchestrator {
         ])
         if (this.disposed) return
         nextDelivery.turnChanges = before && after ? { before, after } : undefined
+        const readinessCheckedAt = new Date().toISOString()
+        let computedReadiness: TaskExecutionMergeReadiness | undefined
+        if (
+          finalized.workspace.isolation === 'worktree'
+          && finalized.workspace.worktreePath
+          && finalized.workspace.repoIdentity
+          && finalized.workspace.worktreeIdentity
+        ) {
+          computedReadiness = await previewAdoption(finalized)
+            .then(({ members }) => summarizeMergeReadiness(members, finalized, readinessCheckedAt))
+            .catch(() => undefined)
+        } else if (finalized.workspace.isolation === 'direct') {
+          computedReadiness = summarizeDirectMergeReadiness(finalized, nextDelivery.files.length > 0, readinessCheckedAt)
+        }
         await this.withSessionLock(sessionId, async () => {
           const latest = this.sessions.get(sessionId)
           if (!latest || latest.finishedAt !== settleMarker || latest.activeRunId) return
@@ -1137,16 +1311,27 @@ export class TaskExecutionOrchestrator {
             const hasFiles = (nextDelivery.files.length ?? 0) > 0
             resolvedStatus = latest.intent === 'implement' && hasFiles ? 'awaiting_review' : 'completed'
           }
+          const settleNow = new Date().toISOString()
+          const hasVerifiedFinal =
+            nextDelivery.files.length > 0
+            || nextDelivery.artifacts.some((a) => a.verifiedExists)
+          const settledReceipt = markContextReceiptSettled(
+            latest.contextReceipt,
+            { status: terminalStatus, hasVerifiedChanges: hasVerifiedFinal, steps: latest.steps },
+            settleNow,
+          )
           this.saveAndEmit({
             ...latest,
             status: resolvedStatus,
+            ...(settledReceipt ? { contextReceipt: settledReceipt } : {}),
             // A check may have finished while the background diff was being collected.
             delivery: {
               ...nextDelivery,
+              ...(computedReadiness ? { mergeReadiness: computedReadiness } : {}),
               checks: latest.delivery?.checks ?? [],
               previousChecks: latest.delivery?.previousChecks,
             },
-            updatedAt: new Date().toISOString(),
+            updatedAt: settleNow,
           })
         })
       } catch {
@@ -1167,8 +1352,20 @@ export class TaskExecutionOrchestrator {
         const receipt = read.ok ? read.receipt : null
         if (!receipt || !current() || receipt.commandId !== original.commandId || receipt.messageId !== original.messageId ||
           !receipt.threadId || !receipt.runId) return
-        this.saveAndEmit({ ...session, threadId: receipt.threadId, activeRunId: receipt.runId,
-          turnDelivery: { ...original, runId: receipt.runId }, updatedAt: new Date().toISOString() })
+        const recoveredAt = new Date().toISOString()
+        const admittedReceipt = markContextReceiptAdmitted(
+          session.contextReceipt,
+          { commandId: original.commandId, threadId: receipt.threadId, runId: receipt.runId },
+          recoveredAt,
+        )
+        this.saveAndEmit({
+          ...session,
+          threadId: receipt.threadId,
+          activeRunId: receipt.runId,
+          turnDelivery: { ...original, runId: receipt.runId },
+          ...(admittedReceipt ? { contextReceipt: admittedReceipt } : {}),
+          updatedAt: recoveredAt,
+        })
       } else if (!session.threadId || !current()) return
       if (session.stopIntent && !session.stopIntent.runId) {
         void this.stop(session.id)
@@ -1219,9 +1416,16 @@ export class TaskExecutionOrchestrator {
       const latestSession = this.sessions.get(sessionId)
       if (latestSession) {
         const now = new Date().toISOString()
+        const isInitialTurn = latestSession.turnDelivery
+          ? latestSession.turnDelivery.kind === 'initial'
+          : latestSession.contextReceipt?.firstTurnState !== 'settled'
+        const unverifiedReceipt = markContextReceiptUnverified(latestSession.contextReceipt, now, {
+          initialTurn: isInitialTurn,
+        })
         this.saveAndEmit({
           ...latestSession,
           status: 'reconciling',
+          ...(unverifiedReceipt ? { contextReceipt: unverifiedReceipt } : {}),
           error: formatUserFacingExecutionError(
             err ?? (code ? { code } : undefined),
             '同步执行状态失败，后台连接已中断。',
@@ -1585,6 +1789,14 @@ export class TaskExecutionOrchestrator {
     const sessionId = randomUUID()
     const blocker = this.checkQueueBlocker(req)
     const createdAt = new Date().toISOString()
+    const initialWorkspace: TaskExecutionWorkspace = {
+      repoRoot: req.repoRoot,
+      repoIdentity: req.repoIdentity,
+      repoName: basename(req.repoRoot) || req.repoRoot,
+      ...(req.baseBranch ? { baseBranch: req.baseBranch } : {}),
+      ...(req.members ? { targetBranches: launchTargets(req.members) } : {}),
+      isolation: req.isolation,
+    }
     const preparingSession: TaskExecutionSession = {
       id: sessionId,
       deliveryRules,
@@ -1595,19 +1807,23 @@ export class TaskExecutionOrchestrator {
       spaceId: req.spaceId,
       taskId: req.taskId,
       taskCreatedAt: req.taskCreatedAt,
+      ...(source.linkedTask ? { linkedTask: source.linkedTask } : {}),
+      contextReceipt: createInitialContextReceipt(
+        req,
+        initialWorkspace,
+        createdAt,
+        Boolean(blocker),
+        (() => {
+          const gen = cruxStableWorkspaceGeneration()
+          return Number.isInteger(gen) && gen >= 0 ? gen : undefined
+        })(),
+      ),
       executor: req.executor,
       intent: req.intent,
       status: blocker ? 'queued' : 'preparing',
       queueReason: blocker,
       engine,
-      workspace: {
-        repoRoot: req.repoRoot,
-        repoIdentity: req.repoIdentity,
-        repoName: basename(req.repoRoot) || req.repoRoot,
-        ...(req.baseBranch ? { baseBranch: req.baseBranch } : {}),
-        ...(req.members ? { targetBranches: launchTargets(req.members) } : {}),
-        isolation: req.isolation,
-      },
+      workspace: initialWorkspace,
       brief: {
         taskId: req.taskId,
         spaceId: req.spaceId,
@@ -1657,6 +1873,7 @@ export class TaskExecutionOrchestrator {
     const original = this.sessions.get(sessionId)
     if (!original) return fail('已取消任务启动。')
     const { createdAt, sourceDigest, continuationDigest } = original
+    let linkedTask = original.linkedTask
 
     let prepared: TaskExecutionWorkspace | undefined
     let submitted = false
@@ -1700,7 +1917,8 @@ export class TaskExecutionOrchestrator {
       // A queued issue may have entered the team workflow while its worktree was being prepared.
       if (req.workspaceKey !== 'local' && req.externalRef?.providerId === 'jira' && !req.skipInitialTurn &&
         !this.stopRequestedDuringPreparation.has(sessionId)) {
-        await capturePanelSource(req, isCurrent)
+        const refreshedSource = await capturePanelSource(req, isCurrent)
+        linkedTask = refreshedSource.linkedTask ?? linkedTask
       }
       const wire = buildInitialWirePayload(req, workspace)
       const contextSnapshot = buildContextInspectionSnapshot(req, workspace, wire, engine.driverKind)
@@ -1717,6 +1935,16 @@ export class TaskExecutionOrchestrator {
           spaceId: req.spaceId,
           taskId: req.taskId,
           taskCreatedAt: req.taskCreatedAt,
+          ...(linkedTask ? { linkedTask } : {}),
+          contextReceipt: markContextReceiptAdopted(
+            original.contextReceipt,
+            req,
+            workspace,
+            wire,
+            engine.driverKind,
+            stoppedAt,
+            true,
+          ),
           executor: req.executor,
           intent: req.intent,
           status: 'stopped',
@@ -1788,6 +2016,15 @@ export class TaskExecutionOrchestrator {
       }
 
       const workspaceReadyAt = new Date().toISOString()
+      const adoptedReceipt = markContextReceiptAdopted(
+        original.contextReceipt,
+        req,
+        workspace,
+        wire,
+        engine.driverKind,
+        workspaceReadyAt,
+        false,
+      )
       const initialSession: TaskExecutionSession = {
         id: sessionId,
         deliveryRules: original.deliveryRules,
@@ -1796,6 +2033,8 @@ export class TaskExecutionOrchestrator {
         spaceId: req.spaceId,
         taskId: req.taskId,
         taskCreatedAt: req.taskCreatedAt,
+        ...(linkedTask ? { linkedTask } : {}),
+        contextReceipt: adoptedReceipt,
         executor: req.executor,
         intent: req.intent,
         status: 'preparing',
@@ -1898,9 +2137,27 @@ export class TaskExecutionOrchestrator {
         const stopped = this.stopRequestedDuringPreparation.delete(sessionId) && notAdmitted
         const failedAt = new Date().toISOString()
         const translatedError = formatUserFacingExecutionError(threadRes, '创建执行线程失败')
+        const failedReceipt = stopped
+          ? markContextReceiptAdopted(
+              initialSession.contextReceipt,
+              req,
+              workspace,
+              wire,
+              engine.driverKind,
+              failedAt,
+              true,
+            )
+          : notAdmitted
+            ? markContextReceiptSettled(
+                initialSession.contextReceipt,
+                { status: 'failed', hasVerifiedChanges: false },
+                failedAt,
+              )
+            : markContextReceiptUnverified(initialSession.contextReceipt, failedAt)
         this.saveAndEmit({
           ...initialSession,
           status: stopped ? 'stopped' : notAdmitted ? 'failed' : 'reconciling',
+          ...(failedReceipt ? { contextReceipt: failedReceipt } : {}),
           stopIntent: notAdmitted ? undefined : this.sessions.get(sessionId)?.stopIntent,
           turnDelivery: notAdmitted ? undefined : initialSession.turnDelivery,
           ...(stopped && { manualStartReady: true as const }),
@@ -1935,11 +2192,17 @@ export class TaskExecutionOrchestrator {
 
       const stopAfterCreation = this.stopRequestedDuringPreparation.delete(sessionId)
       const runningAt = new Date().toISOString()
+      const admittedReceipt = markContextReceiptAdmitted(
+        initialSession.contextReceipt,
+        { commandId, threadId: threadRes.threadId, ...(threadRes.runId ? { runId: threadRes.runId } : {}) },
+        runningAt,
+      )
       const runningSession = this.saveAndEmit({
         ...initialSession,
         status: 'running',
         threadId: threadRes.threadId,
         activeRunId: threadRes.runId ?? undefined,
+        ...(admittedReceipt ? { contextReceipt: admittedReceipt } : {}),
         stopIntent: this.sessions.get(sessionId)?.stopIntent,
         steps: initialSession.steps.map((step) =>
           step.status === 'running' ? { ...step, status: 'done', finishedAt: runningAt } : step,
@@ -1959,10 +2222,14 @@ export class TaskExecutionOrchestrator {
         (cleaned ? '' : ' 原工作树未能安全回收，请核对目录。')
       if (existing && (existing.status === 'preparing' || existing.status === 'queued' || existing.status === 'stopping')) {
         const failedAt = new Date().toISOString()
+        const catchReceipt = submitted
+          ? markContextReceiptUnverified(existing.contextReceipt, failedAt)
+          : markContextReceiptSettled(existing.contextReceipt, { status: 'failed', hasVerifiedChanges: false }, failedAt)
         this.saveAndEmit({
           ...existing,
           ...(prepared && { workspace: prepared }),
           status: submitted ? 'reconciling' : 'failed',
+          ...(catchReceipt ? { contextReceipt: catchReceipt } : {}),
           queueReason: undefined,
           error: translated,
           updatedAt: failedAt,
@@ -2086,26 +2353,6 @@ export class TaskExecutionOrchestrator {
         && receipt.messageId === command.messageId
       const unknown = !matched || receipt?.dispatch === 'pending-reconciliation'
       const isSteer = command.type === 'message.dispatch' && command.deliveryIntent === 'steer'
-      const nextBrief = postApply?.brief
-        ? {
-            ...session.brief,
-            acceptanceCriteria: postApply.brief.acceptanceCriteria,
-            confirmedNotes: postApply.brief.confirmedNotes,
-            ...(postApply.nextContextDigest ? { contextDigest: postApply.nextContextDigest } : {}),
-            ...(session.brief.contextSnapshot && postApply.nextContextDigest
-              ? {
-                  contextSnapshot: {
-                    ...session.brief.contextSnapshot,
-                    deliveredDeltaDigests: [
-                      ...(session.brief.contextSnapshot.deliveredDeltaDigests ?? []).slice(-31),
-                      postApply.nextContextDigest,
-                    ],
-                    ...(postApply.hasDelta ? { lastDeltaAt: now } : {}),
-                  },
-                }
-              : {}),
-          }
-        : session.brief
       const displayUserText = postApply?.userText ?? command.text
       const appendUserMsg = !command.manualContinuationOfRunId
         && displayUserText.trim().length > 0
@@ -2123,16 +2370,37 @@ export class TaskExecutionOrchestrator {
           ]
         : session.messages
 
+      const digest = postApply?.nextContextDigest ?? session.brief.contextDigest
+      const steerTargetRunId = command.type === 'message.dispatch'
+        ? (command.targetRunId ?? session.activeRunId)
+        : session.activeRunId
+      const nextTurnDelivery: TaskTurnDelivery = {
+        commandId: command.commandId,
+        messageId: command.messageId,
+        digest,
+        kind: isSteer ? 'steer' : 'next',
+        state: unknown ? 'unknown' : 'pending',
+        ...(matched && receipt?.runId ? { runId: receipt.runId } : {}),
+        ...(isSteer && steerTargetRunId ? { targetRunId: steerTargetRunId } : {}),
+        ...(postApply?.sourceDigest ? { sourceDigest: postApply.sourceDigest } : {}),
+        ...(postApply?.hasDelta ? { delta: true } : {}),
+        ...(postApply?.brief ? { pendingBrief: postApply.brief } : {}),
+      }
+      const nextContextReceipt = unknown
+        ? markContextReceiptUnverified(session.contextReceipt, now, { initialTurn: false })
+        : session.contextReceipt
+
       this.saveAndEmit({
         ...session,
         status: unknown ? 'reconciling' : 'running',
-        activeRunId: isSteer && session.activeRunId
-          ? session.activeRunId
+        activeRunId: isSteer && steerTargetRunId
+          ? steerTargetRunId
           : matched ? receipt.runId : session.activeRunId,
-        turnDelivery: undefined,
-        sourceDigest: postApply?.sourceDigest ?? session.sourceDigest,
+        turnDelivery: nextTurnDelivery,
+        ...(nextContextReceipt ? { contextReceipt: nextContextReceipt } : {}),
+        sourceDigest: session.sourceDigest,
         continuationDigest: postApply?.continuationDigest ?? session.continuationDigest,
-        brief: nextBrief,
+        brief: session.brief,
         engine: {
           ...session.engine,
           instanceId: command.instanceId,
@@ -2145,6 +2413,7 @@ export class TaskExecutionOrchestrator {
           files: session.delivery?.files ?? [],
           artifacts: session.delivery?.artifacts ?? [],
           ...updateProjectChecks(session.delivery, 'clear'),
+          mergeReadiness: undefined,
           turnChanges: undefined,
           lastTurnCheckpointSha: undefined,
           childTurnCheckpointShas: undefined,
@@ -2184,6 +2453,7 @@ export class TaskExecutionOrchestrator {
             commandId: randomUUID(),
             messageId: randomUUID(),
             text: input.text,
+            ...(input.hiddenContext?.trim() ? { hiddenContext: input.hiddenContext.trim() } : {}),
             instanceId: session.engine.instanceId,
             model: session.engine.model,
             ...(input.targetRunId
@@ -2243,24 +2513,32 @@ export class TaskExecutionOrchestrator {
           const commandId = randomUUID()
           const before = await captureTurnPoints(session.workspace).catch(() => [])
           if (!isCurrent()) throw new Error('执行目录已变化，请重新核对。')
+          const sendingReceipt = session.contextReceipt
+            ? { ...session.contextReceipt, firstTurnState: 'sending' as const, updatedAt: now }
+            : undefined
           const starting = this.saveAndEmit({ ...session, engine: effectiveEngine, status: 'preparing', manualStartReady: undefined, updatedAt: now,
+            ...(sendingReceipt ? { contextReceipt: sendingReceipt } : {}),
             delivery: {
               files: [],
               artifacts: [],
               ...session.delivery,
               ...updateProjectChecks(session.delivery, 'clear'),
+              mergeReadiness: undefined,
               turnChanges: { before },
             },
             turnDelivery: { commandId, messageId, kind: 'initial', state: 'pending', digest: session.brief.contextDigest, sourceDigest: session.sourceDigest },
             messages: [...session.messages, { id: messageId, role: 'user', text: input.text, createdAt: now, turnIndex: 0 }],
           })
+          const combinedHidden = [snapshot?.evidenceBlock?.trim(), input.hiddenContext?.trim()]
+            .filter((part): part is string => Boolean(part))
+            .join('\n\n')
           const threadRes = await createConversationThread(
             executionCwd,
             {
               title: `${session.taskId} · ${session.brief.taskTitle}`.slice(0, 80),
               text: input.text,
               ...(snapshot?.standingInstructions ? { standingInstructions: snapshot.standingInstructions } : {}),
-              ...(snapshot?.evidenceBlock ? { hiddenContext: snapshot.evidenceBlock } : {}),
+              ...(combinedHidden ? { hiddenContext: combinedHidden } : {}),
               model: effectiveEngine.model,
               ...(effectiveEngine.modelOptions?.length ? { options: effectiveEngine.modelOptions } : {}),
               instanceId: effectiveEngine.instanceId,
@@ -2274,21 +2552,33 @@ export class TaskExecutionOrchestrator {
           )
           if (!threadRes.ok) {
             const notAdmitted = 'outcome' in threadRes && threadRes.outcome === 'not-admitted'
+            const failedAt = new Date().toISOString()
+            const failedReceipt = notAdmitted
+              ? session.contextReceipt
+              : markContextReceiptUnverified(starting.contextReceipt, failedAt)
             this.saveAndEmit({
               ...starting,
               status: notAdmitted ? 'stopped' : 'reconciling',
+              ...(failedReceipt ? { contextReceipt: failedReceipt } : {}),
               ...(notAdmitted && { turnDelivery: undefined, messages: session.messages, delivery: session.delivery }),
               ...(notAdmitted && { manualStartReady: true as const }),
               error: formatUserFacingExecutionError(threadRes, '启动执行线程失败'),
-              updatedAt: new Date().toISOString(),
+              updatedAt: failedAt,
             })
             return fail(formatUserFacingExecutionError(threadRes, '启动执行线程失败'), threadRes.code)
           }
+          const admittedAt = new Date().toISOString()
+          const admittedReceipt = markContextReceiptAdmitted(
+            starting.contextReceipt,
+            { commandId, threadId: threadRes.threadId, ...(threadRes.runId ? { runId: threadRes.runId } : {}) },
+            admittedAt,
+          )
           const nextSession = this.saveAndEmit({
             ...starting,
             status: 'running',
             threadId: threadRes.threadId,
             activeRunId: threadRes.runId ?? undefined,
+            ...(admittedReceipt ? { contextReceipt: admittedReceipt } : {}),
             brief: snapshot
               ? {
                   ...session.brief,
@@ -2301,7 +2591,7 @@ export class TaskExecutionOrchestrator {
             ],
             error: undefined,
             finishedAt: undefined,
-            updatedAt: now,
+            updatedAt: admittedAt,
           })
           this.startPoller(session.id)
           return succeed(nextSession)
@@ -2698,7 +2988,29 @@ export class TaskExecutionOrchestrator {
       const { executeCodeDelivery } = await import('./code-delivery')
       await executeCodeDelivery(initial, input, window, guard, codeDelivery => {
         guard()
-        expected = this.saveAndEmit({ ...expected, codeDelivery, updatedAt: new Date().toISOString() })
+        const now = new Date().toISOString()
+        const hasPendingDelivery = codeDelivery.records.some(r => r.status === 'pending' || r.status === 'unknown')
+        const nextDelivery = expected.delivery
+          ? hasPendingDelivery
+            ? {
+                ...expected.delivery,
+                mergeReadiness: {
+                  state: 'unknown' as const,
+                  ...(expected.delivery.mergeReadiness?.targetBranch ? { targetBranch: expected.delivery.mergeReadiness.targetBranch } : {}),
+                  problem: '存在未确认的代码交付记录，请先核对。',
+                  checkedAt: now,
+                },
+              }
+            : expected.delivery.mergeReadiness?.state === 'unknown'
+              ? { ...expected.delivery, mergeReadiness: undefined }
+              : expected.delivery
+          : undefined
+        expected = this.saveAndEmit({
+          ...expected,
+          codeDelivery,
+          ...(nextDelivery ? { delivery: nextDelivery } : {}),
+          updatedAt: now,
+        })
       })
       guard()
       return succeed(expected)
@@ -2776,6 +3088,7 @@ export class TaskExecutionOrchestrator {
           ],
           delivery: {
             ...collected,
+            mergeReadiness: undefined,
             turnChanges: undefined,
             ...updateProjectChecks(session.delivery, 'clear'),
             syncedToTaskAt: undefined,
@@ -2849,6 +3162,20 @@ export class TaskExecutionOrchestrator {
         return targets
           ? { ...persisted, workspace: { ...persisted.workspace, targetBranches: targets } }
           : persisted
+      }, (members) => {
+        if (!persisted.delivery) return undefined
+        const now = new Date().toISOString()
+        const nextReadiness = summarizeMergeReadiness(members, persisted, now)
+        if (sameMergeReadiness(persisted.delivery.mergeReadiness, nextReadiness)) return undefined
+        persisted = {
+          ...persisted,
+          delivery: { ...persisted.delivery, mergeReadiness: nextReadiness },
+          updatedAt: now,
+        }
+        save(persisted)
+        return targets
+          ? { ...persisted, workspace: { ...persisted.workspace, targetBranches: targets } }
+          : persisted
       })
     })
   }
@@ -2878,11 +3205,13 @@ export class TaskExecutionOrchestrator {
       const received = members.filter(member => member.applied)
       const complete = received.length > 0 && members.every(member => !member.problem && (member.applied || !member.files.length))
       const now = new Date().toISOString()
+      const mergeReadiness = summarizeMergeReadiness(members, latest, now)
       const updated: TaskExecutionSession = {
         ...latest,
         ...(complete && latest.status === 'awaiting_review' && { status: 'completed', finishedAt: latest.finishedAt ?? now }),
         delivery: {
           ...collected,
+          mergeReadiness,
           adoptedAt: complete ? now : undefined,
           adoptTargetBranch: complete ? received.map(member => `${member.name} ${member.target}`).join('、') : undefined,
         },

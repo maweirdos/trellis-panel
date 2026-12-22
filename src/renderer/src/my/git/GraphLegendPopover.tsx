@@ -15,7 +15,7 @@ export function GraphLegendPopover(): JSX.Element {
         <Tooltip label="图谱符号说明">
           <button
             type="button"
-            className="my-icon-control"
+            className="my-icon-control my-git-header-icon-btn"
             aria-label="图谱符号说明"
             aria-expanded={open}
             aria-haspopup="dialog"
@@ -85,7 +85,7 @@ export function GraphLegendPopover(): JSX.Element {
                 <span>分支提交</span>
                 <span className="my-git-branch-pill" data-lane-color="2">feature-b</span>
               </li>
-              <li className="text-my-primary">已折叠提交（点击展开）</li>
+              <li className="text-my-primary">已折叠提交</li>
               <li className="text-my-tertiary">更早历史</li>
             </ul>
           </div>

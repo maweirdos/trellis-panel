@@ -1,7 +1,8 @@
-import { Check, Copy, GitBranch } from 'lucide-react'
+import { GitBranch } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
+import { CopyMorphIcon } from '@/my/ui'
 import type { GitCommitStats, GitHistoryCommit, GitHistoryRef, GitHistoryUncommitted } from '@shared/git-readonly'
 import { CommitAvatar, primaryAiCoAuthor } from './CommitAvatar'
 import { formatReadableRelativeTime } from './graph'
@@ -14,6 +15,7 @@ export type HoverCardTarget =
       branchLabel: string | null
       activeBranch: string | null
       anchorRect: DOMRect
+      anchorX?: number
       resolvedStats?: GitCommitStats | null
     }
   | {
@@ -21,10 +23,11 @@ export type HoverCardTarget =
       uncommitted: GitHistoryUncommitted
       branch: string | null
       anchorRect: DOMRect
+      anchorX?: number
     }
 
-const GAP = 8
-const VIEWPORT_MARGIN = 10
+const GAP = 10
+const VIEWPORT_MARGIN = 12
 
 export function CommitHoverCard({
   target,
@@ -78,7 +81,12 @@ export function CommitHoverCard({
     let top = side === 'top' ? anchor.top - cardRect.height - GAP : anchor.bottom + GAP
     top = Math.min(Math.max(top, VIEWPORT_MARGIN), Math.max(VIEWPORT_MARGIN, vh - cardRect.height - VIEWPORT_MARGIN))
 
-    let left = anchor.right - cardRect.width - 36
+    let left =
+      typeof target.anchorX === 'number'
+        ? target.anchorX - 32
+        : anchor.left + Math.min(240, anchor.width * 0.32)
+    const maxRowLeft = Math.max(anchor.left + 16, anchor.right - cardRect.width - 12)
+    left = Math.min(Math.max(left, anchor.left + 16), maxRowLeft)
     left = Math.min(Math.max(left, VIEWPORT_MARGIN), Math.max(VIEWPORT_MARGIN, vw - cardRect.width - VIEWPORT_MARGIN))
     setPos({ top: Math.round(top), left: Math.round(left), side })
   }, [active, presence.mounted, target])
@@ -110,9 +118,9 @@ export function CommitHoverCard({
             </span>
             <div className="min-w-0 flex-1">
               <div className="truncate text-my-sm font-medium text-my-primary">工作区未提交更改</div>
-              <div className="truncate text-my-xs text-my-tertiary">
-                {current.uncommitted.conflicts ? '存在冲突，请先处理' : '点击跳转到工作区查看与提交'}
-              </div>
+              {current.uncommitted.conflicts && (
+                <div className="truncate text-my-xs text-my-danger-text">存在合并冲突</div>
+              )}
             </div>
           </div>
           <div className="my-git-hover-divider" />
@@ -155,7 +163,7 @@ export function CommitHoverCard({
             ? `与 ${aiCoAuthor.aiLabel ?? aiCoAuthor.name} 协作提交`
             : humanCoAuthors.length > 0
               ? `与 ${humanCoAuthors.map((c) => c.name).join('、')} 协作`
-              : commit.authorEmail || '本地提交作者'
+              : commit.authorEmail || null
           const branchDisplay =
             branchLabel ??
             refs.find((r) => r.kind === 'branch')?.name ??
@@ -175,7 +183,7 @@ export function CommitHoverCard({
                 />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-my-sm font-medium text-my-primary">{commit.author}</div>
-                  <div className="truncate text-my-xs text-my-tertiary">{subtitle}</div>
+                  {subtitle && <div className="truncate text-my-xs text-my-tertiary">{subtitle}</div>}
                 </div>
               </div>
               <div className="my-git-hover-divider" />
@@ -193,26 +201,26 @@ export function CommitHoverCard({
                         copyHash(commit.hash)
                       }}
                     >
-                      {isCopied ? <Check size={11} className="text-my-success-text" /> : <Copy size={11} />}
+                      <CopyMorphIcon copied={isCopied} size={11} />
                     </button>
                   </dd>
                 </div>
-                <div className="my-git-hover-row">
-                  <dt>改动</dt>
-                  <dd className="tabular-nums">
-                    {stats ? (
-                      <>
-                        <span>{stats.files} 个文件</span>
-                        <span className="ml-1.5 text-my-success-text">+{stats.additions}</span>
-                        <span className="ml-1 text-my-danger-text">−{stats.deletions}</span>
-                      </>
-                    ) : (
-                      <span className="text-my-tertiary">
-                        {commit.parents.length > 1 ? '合并提交 · 点击查看差异' : '暂无统计'}
-                      </span>
-                    )}
-                  </dd>
-                </div>
+                {(stats || commit.parents.length > 1) && (
+                  <div className="my-git-hover-row">
+                    <dt>改动</dt>
+                    <dd className="tabular-nums">
+                      {stats ? (
+                        <>
+                          <span>{stats.files} 个文件</span>
+                          <span className="ml-1.5 text-my-success-text">+{stats.additions}</span>
+                          <span className="ml-1 text-my-danger-text">−{stats.deletions}</span>
+                        </>
+                      ) : (
+                        <span className="text-my-tertiary">合并提交</span>
+                      )}
+                    </dd>
+                  </div>
+                )}
                 <div className="my-git-hover-row">
                   <dt>提交于</dt>
                   <dd title={new Date(commit.timestamp).toLocaleString()}>

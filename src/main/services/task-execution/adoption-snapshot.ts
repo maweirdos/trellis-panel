@@ -3,7 +3,7 @@ import { lstat, open, readlink, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { ensureNoActiveWorktreeFilters } from '@main/services/git-filter-safety'
 import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from '@main/services/private-conversations/files'
-import { adoptionGit as git } from './worktree-manager'
+import { adoptionGit as git, isEphemeralWorktreeNoisePath } from './worktree-manager'
 
 const environment = { GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' }
 const diffOptions = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames']
@@ -498,7 +498,7 @@ function parsePorcelainV2Summary(output: Buffer): {
     if (prefix === '!') continue
     if (prefix === '?') {
       const path = entry.slice(2)
-      if (!path) continue
+      if (!path || isEphemeralWorktreeNoisePath(path)) continue
       hasEntries = true
       if (!seenDirty.has(path)) {
         seenDirty.add(path)
@@ -776,6 +776,70 @@ async function patch(root: string, from: string, to: string, exclude: string[]):
   return bytes
 }
 
+export class MergeConflictError extends Error {
+  readonly conflictFiles: string[]
+  constructor(conflictFiles: string[], options?: ErrorOptions) {
+    super('改动与原项目存在冲突，请在 IDE 中核对文件后重新预览。', options)
+    this.name = 'MergeConflictError'
+    this.conflictFiles = conflictFiles
+  }
+}
+
+function collectGitErrorOutput(error: unknown): string {
+  const parts: string[] = []
+  const seen = new Set<unknown>()
+  let cursor: unknown = error
+  while (cursor && typeof cursor === 'object' && !seen.has(cursor)) {
+    seen.add(cursor)
+    const rec = cursor as { message?: unknown; stderr?: unknown; stdout?: unknown; cause?: unknown }
+    if (typeof rec.stderr === 'string') parts.push(rec.stderr)
+    else if (Buffer.isBuffer(rec.stderr)) parts.push(rec.stderr.toString('utf8'))
+    if (typeof rec.stdout === 'string') parts.push(rec.stdout)
+    else if (Buffer.isBuffer(rec.stdout)) parts.push(rec.stdout.toString('utf8'))
+    if (typeof rec.message === 'string') parts.push(rec.message)
+    cursor = rec.cause
+  }
+  return parts.join('\n')
+}
+
+function parseConflictPathsFromGitOutput(output: string): string[] {
+  const files = new Set<string>()
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (!line) continue
+    let match = /^error:\s*patch failed:\s*(.+?):\d+$/.exec(line)
+    if (match?.[1]) { files.add(match[1].trim()); continue }
+    match = /^error:\s*(.+?):\s*(?:patch does not apply|already exists in index|does not exist in index|cannot read the current contents)/.exec(line)
+    if (match?.[1]) { files.add(match[1].trim()); continue }
+    match = /^U\s+(.+)$/.exec(line)
+    if (match?.[1]) { files.add(match[1].trim()); continue }
+    match = /^CONFLICT \([^)]*\):.*?\sin\s+(.+)$/.exec(line)
+    if (match?.[1]) { files.add(match[1].trim()); continue }
+  }
+  return [...files].filter(path => path.length > 0 && !path.startsWith('('))
+}
+
+export async function targetDriftCount(
+  root: string,
+  base: string,
+  head: string,
+): Promise<{ readonly drifted: boolean; readonly count: number }> {
+  if (!base || !head || base === head) return { drifted: false, count: 0 }
+  try {
+    const { stdout } = await git.text(['rev-list', '--count', `${base}..${head}`], {
+      cwd: root,
+      envExtra: environment,
+    })
+    const count = Number.parseInt(stdout.trim(), 10)
+    if (Number.isFinite(count) && count >= 0) {
+      return { drifted: count > 0, count }
+    }
+    return { drifted: true, count: 1 }
+  } catch {
+    return { drifted: true, count: 1 }
+  }
+}
+
 /** Merge the source delta into a private index containing the *working* target, including local edits. */
 export async function mergedTree(root: string, from: string, to: string, current: string, exclude: string[]): Promise<string> {
   const input = await patch(root, from, to, exclude)
@@ -786,7 +850,34 @@ export async function mergedTree(root: string, from: string, to: string, current
       await git.buffer(['apply', '--cached', '--3way', '--whitespace=nowarn', '-'], { ...options, input })
       return (await git.text(['write-tree'], options)).stdout.trim()
     } catch (error) {
-      throw new Error('改动与原项目存在冲突，请在 IDE 中核对文件后重新预览。', { cause: error })
+      const files = new Set<string>(parseConflictPathsFromGitOutput(collectGitErrorOutput(error)))
+      try {
+        const unmerged = await git.buffer(['ls-files', '-u', '-z'], options)
+        for (const entry of unmerged.toString('utf8').split('\0')) {
+          const tab = entry.indexOf('\t')
+          if (tab >= 0) {
+            const rel = entry.slice(tab + 1).trim()
+            if (rel) files.add(rel)
+          }
+        }
+      } catch {
+        // 临时索引未写入 unmerged 条目时继续回退到差异交集计算。
+      }
+      if (files.size === 0) {
+        try {
+          const [sourceFiles, targetFiles] = await Promise.all([
+            changedFiles(root, from, to, exclude),
+            changedFiles(root, from, current, exclude),
+          ])
+          const targetSet = new Set(targetFiles)
+          for (const file of sourceFiles) {
+            if (targetSet.has(file)) files.add(file)
+          }
+        } catch {
+          // 忽略交集计算失败，保留通用冲突错误。
+        }
+      }
+      throw new MergeConflictError([...files], { cause: error })
     }
   })
 }

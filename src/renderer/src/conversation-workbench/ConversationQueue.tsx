@@ -7,6 +7,7 @@ import { SlashCommandChip } from './SlashCommandChip'
 import { userMessageText } from './threadProjectionModel'
 import { CONVERSATION_TEXT_LIMIT } from './useComposerDraft'
 import type { ConversationApplyResult, ConversationRun, ConversationThreadController } from './useConversationThread'
+import { extractUserMessageSnippets } from './userMessageSnippets'
 
 export interface ConversationQueueProps {
   readonly controller: ConversationThreadController
@@ -26,6 +27,17 @@ type QueueSession = { edit?: QueueEdit; failure?: CommandFailure; pending?: Queu
 type QueueDrag = { order: string[]; from: number; over?: number }
 const queueDragType = 'application/x-crux-queue'
 
+function compactQueuePreviewText(text: string): string {
+  const { bodyText, snippets } = extractUserMessageSnippets(text)
+  const parts: string[] = []
+  const cleanedBody = bodyText.replace(/\s+/g, ' ').trim()
+  if (cleanedBody) parts.push(cleanedBody)
+  for (const snippet of snippets) {
+    parts.push(`[${snippet.title} · ${snippet.lineCount} 行]`)
+  }
+  return parts.join(' ').trim() || text.replace(/\s+/g, ' ').trim()
+}
+
 function QueuePreview({ text, onEdit, locked }: {
   text: string
   onEdit?: MouseEventHandler<HTMLButtonElement>
@@ -33,14 +45,16 @@ function QueuePreview({ text, onEdit, locked }: {
 }): JSX.Element {
   const displayText = userMessageText(text)
   const command = parseLeadingSlashCommand(displayText)
+  const previewText = compactQueuePreviewText(command ? command.body : displayText)
+  const fullPreview = command ? `${command.raw} ${previewText}`.trim() : previewText
   const content = <>
     {command && <SlashCommandChip command={command} variant="queued" />}
-    <span className="conversation-queue-text">{command ? command.body : displayText}</span>
+    <span className="conversation-queue-text">{previewText}</span>
   </>
-  if (!onEdit) return <span className="conversation-queue-preview" title={displayText}>{content}</span>
+  if (!onEdit) return <span className="conversation-queue-preview" title={fullPreview}>{content}</span>
   return (
     <button type="button" className="conversation-queue-preview" data-queue-edit data-focus-ring="none"
-      disabled={locked} title={displayText} aria-label={`编辑排队消息，${displayText.slice(0, 80)}`} onClick={onEdit}>
+      disabled={locked} title={fullPreview} aria-label={`编辑排队消息，${fullPreview.slice(0, 80)}`} onClick={onEdit}>
       {content}
     </button>
   )

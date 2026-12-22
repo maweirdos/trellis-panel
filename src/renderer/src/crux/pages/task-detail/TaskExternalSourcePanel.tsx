@@ -10,14 +10,13 @@ import {
   MessageSquare,
   RefreshCw,
   RotateCcw,
-  Send
+  Send,
+  X
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
 import { statusOf, useCrux } from '@/crux/store'
 import { openExternalWorkItemInMyTasks } from '@/external-work'
-import { ExternalDeliveryPanel } from '@/external-work/ExternalCompanionPanels'
-import { ExternalImageLightbox } from '@/external-work/ExternalImageViewer'
 import {
   getCachedExternalAttachment,
   invalidateCachedExternalAttachment,
@@ -32,14 +31,22 @@ import { getExternalWorkPlugin } from '@/external-work/registry'
 import { refreshSingleLinkedTask, resolveSourceForExternalRef } from '@/external-work/useActiveExternalRefresh'
 import { useExternalWorkSources } from '@/external-work/useExternalWorkSources'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
-import { Button, DisclosureGrid, Modal, Tooltip } from '@/my/ui'
+import { Button, DisclosureGrid, LazyStage, Modal, ModalPresence, Tooltip } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import { hasExternalWorkApi } from '@shared/external-work'
+
+const ExternalDeliveryPanel = lazy(() =>
+  import('@/external-work/ExternalCompanionPanels').then((m) => ({ default: m.ExternalDeliveryPanel }))
+)
+const ExternalImageLightbox = lazy(() =>
+  import('@/external-work/ExternalImageViewer').then((m) => ({ default: m.ExternalImageLightbox }))
+)
 
 export interface TaskExternalSourcePanelProps {
   task: CruxTask
   snapshot: CruxSnapshot
   disabled?: boolean
+  onOpenSession?: (sessionId: string) => void
 }
 
 /**
@@ -50,7 +57,8 @@ export interface TaskExternalSourcePanelProps {
 export function TaskExternalSourcePanel({
   task,
   snapshot,
-  disabled = false
+  disabled = false,
+  onOpenSession
 }: TaskExternalSourcePanelProps): JSX.Element | null {
   const ref = task.externalRef
   const { sources } = useExternalWorkSources()
@@ -60,11 +68,13 @@ export function TaskExternalSourcePanel({
   const dismissBounce = useExternalWorkLiveCache((s) => s.dismissBounce)
   const clearBounce = useExternalWorkLiveCache((s) => s.clearBounce)
 
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(false)
   const [deliveryOpen, setDeliveryOpen] = useState(false)
   const [thumbs, setThumbs] = useState<Record<string, string>>({})
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({})
   const [lightboxAttachmentId, setLightboxAttachmentId] = useState<string | null>(null)
+  const lightboxMountedRef = useRef(false)
+  if (lightboxAttachmentId) lightboxMountedRef.current = true
   const [syncingStatus, setSyncingStatus] = useState(false)
 
   const scope = useMemo(
@@ -155,13 +165,13 @@ export function TaskExternalSourcePanel({
   return (
     <section
       aria-label={`${providerLabel} 原工单融合信息`}
-      className="space-y-2.5 rounded-my-base border border-my-line bg-my-layer-1 p-3.5"
+      className="rounded-my-base border border-my-line bg-my-layer-1 p-3.5"
     >
       {/* 测试打回醒目提醒（遵守 DESIGN.md：无左侧彩条，使用克制的语义柔底 + 语义图标） */}
       {activeBounce && (
         <div
           role="alert"
-          className="flex flex-wrap items-start gap-2.5 rounded-my-base bg-my-warning-subtle px-3 py-2.5 text-my-xs text-my-warning-text"
+          className="mb-2.5 flex flex-wrap items-start gap-2.5 rounded-my-base bg-my-warning-subtle px-3 py-2.5 text-my-xs text-my-warning-text"
         >
           <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
           <div className="min-w-0 flex-1 space-y-1">
@@ -188,52 +198,73 @@ export function TaskExternalSourcePanel({
         </div>
       )}
 
-      {/* 顶部标题与动作栏 */}
-      <div className="flex flex-wrap items-center gap-2">
+      {/* 顶部标题与动作栏（左 flex-1 min-w-0 overflow-hidden + 右 shrink-0，任意宽度零重叠） */}
+      <div className="flex min-w-0 items-center justify-between gap-2">
         <button
           type="button"
           aria-expanded={expanded}
           onClick={() => setExpanded((v) => !v)}
-          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          className="my-disclosure-trigger flex min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-my-base py-0.5 text-left transition-colors hover:text-my-primary"
         >
           <ChevronRight
             size={13}
-            className={clsx('shrink-0 text-my-icon-tertiary transition-transform duration-150', expanded && 'rotate-90')}
+            className="my-disclosure-chevron shrink-0 text-my-icon-tertiary"
+            data-open={expanded || undefined}
+            aria-hidden="true"
           />
-          <IntegrationProductIcon provider={ref.providerId} size="sm" />
-          <span className="my-item-title shrink-0">{providerLabel} 融合视图</span>
-          <span className="shrink-0 font-mono text-my-xs text-my-secondary">{ref.displayKey}</span>
+          <span className="inline-flex shrink-0 items-center">
+            <IntegrationProductIcon provider={ref.providerId} size="sm" />
+          </span>
+          <span
+            className="max-w-[14ch] shrink-0 truncate whitespace-nowrap font-mono text-my-xs font-medium text-my-primary"
+            title={ref.displayKey}
+          >
+            {ref.displayKey}
+          </span>
           {liveEntry?.item ? (
-            <span className="my-chip border border-my-line text-my-secondary">
-              {liveEntry.item.statusName}
+            <span
+              className="my-chip min-w-0 max-w-full overflow-hidden border border-my-line text-my-secondary"
+              title={liveEntry.item.statusName}
+            >
+              <span className="truncate">{liveEntry.item.statusName}</span>
             </span>
-          ) : checking ? (
-            <span className="text-my-2xs text-my-tertiary">同步中…</span>
           ) : null}
-          {liveEntry?.lastCheckedAt && !checking && (
-            <span className="hidden text-my-2xs tabular-nums text-my-tertiary sm:inline">
-              · {formatDateTime(liveEntry.lastCheckedAt)}
-            </span>
-          )}
         </button>
 
         <div className="flex shrink-0 items-center gap-1">
-          <Tooltip label="轻刷此工单最新状态与评论">
-            <Button size="sm" variant="ghost" disabled={checking || !scope} onClick={() => void handleRefresh()}>
-              <RefreshCw size={12} className={clsx(checking && 'animate-spin motion-reduce:animate-none')} />
-              <span>刷新</span>
-            </Button>
+          <Tooltip
+            wrap
+            label={
+              liveEntry?.lastCheckedAt && !checking
+                ? `刷新工单 · ${formatDateTime(liveEntry.lastCheckedAt)}`
+                : '刷新工单'
+            }
+          >
+            <button
+              type="button"
+              aria-label="刷新工单"
+              disabled={checking || !scope}
+              onClick={() => void handleRefresh()}
+              className="my-icon-control"
+            >
+              <RefreshCw
+                size={13}
+                className={clsx(checking && 'animate-spin motion-reduce:animate-none')}
+                aria-hidden="true"
+              />
+            </button>
           </Tooltip>
           {scope && detail && plugin && (
             <Button size="sm" variant="soft" disabled={disabled} onClick={() => setDeliveryOpen(true)}>
-              <Send size={12} />
-              <span>{activeBounce ? '继续修复' : '提测与记录'}</span>
+              <Send size={12} aria-hidden="true" />
+              <span className="whitespace-nowrap">{activeBounce ? '继续修复' : '提测'}</span>
             </Button>
           )}
-          <Tooltip label="在「我的任务」打开完整外部工单视图">
-            <Button
-              size="sm"
-              variant="ghost"
+          <Tooltip label="查看完整工单">
+            <button
+              type="button"
+              aria-label="查看完整工单"
+              className="my-icon-control"
               onClick={() => openExternalWorkItemInMyTasks({
                 providerId: ref.providerId,
                 connectionId: ref.connectionId,
@@ -242,25 +273,23 @@ export function TaskExternalSourcePanel({
                 displayKey: ref.displayKey
               })}
             >
-              <span>完整视图</span>
-              <ArrowUpRight size={12} aria-hidden="true" />
-            </Button>
+              <ArrowUpRight size={14} aria-hidden="true" />
+            </button>
           </Tooltip>
         </div>
       </div>
 
       {/* 融合内容：原图缩略图 + GitLab 提交 + 最新评论 */}
       <DisclosureGrid open={expanded}>
-        <div className="space-y-3 border-t border-my-line pt-3">
+        <div className="pt-2.5">
+          <div className="space-y-3 border-t border-my-line pt-3">
           {!scope ? (
-            <p className="text-my-xs text-my-tertiary">
-              未找到已启用的 {providerLabel} 连接，请检查「应用集成」以查看实时状态与原工单附件。
-            </p>
+            <p className="text-my-xs text-my-tertiary">{providerLabel} 连接未启用</p>
           ) : liveEntry?.error && !detail ? (
             <p className="text-my-xs text-my-danger-text">{liveEntry.error}</p>
           ) : !detail ? (
             <p className="text-my-xs text-my-tertiary">
-              {checking ? `正在读取 ${ref.displayKey} 的截图、提交与评论…` : '点击右上角「刷新」加载原工单附件与最新评论。'}
+              {checking ? `正在读取 ${ref.displayKey}…` : '未加载原工单详情'}
             </p>
           ) : (
             <>
@@ -273,6 +302,9 @@ export function TaskExternalSourcePanel({
                 )}
                 {Array.isArray(detail.item.providerMeta?.components) && detail.item.providerMeta.components.length > 0 && (
                   <span>组件：{(detail.item.providerMeta.components as string[]).join('、')}</span>
+                )}
+                {liveEntry?.lastCheckedAt && (
+                  <span className="tabular-nums">更新于 {formatDateTime(liveEntry.lastCheckedAt)}</span>
                 )}
               </div>
 
@@ -334,14 +366,16 @@ export function TaskExternalSourcePanel({
                         <span className="shrink-0 font-mono text-my-2xs text-my-secondary">{act.refLabel}</span>
                         <span className="min-w-0 flex-1 truncate text-my-primary">{act.message || act.summary}</span>
                         {hasIpc && (
-                          <button
-                            type="button"
-                            className="shrink-0 text-my-2xs text-my-tertiary hover:text-my-primary"
-                            onClick={() => void api.openExternal(act.url)}
-                            aria-label={`打开提交 ${act.refLabel}`}
-                          >
-                            <ArrowUpRight size={12} />
-                          </button>
+                          <Tooltip label={`打开提交 ${act.refLabel}`}>
+                            <button
+                              type="button"
+                              className="my-icon-control shrink-0"
+                              onClick={() => void api.openExternal(act.url)}
+                              aria-label={`打开提交 ${act.refLabel}`}
+                            >
+                              <ArrowUpRight size={12} aria-hidden="true" />
+                            </button>
+                          </Tooltip>
                         )}
                       </div>
                     ))}
@@ -373,49 +407,74 @@ export function TaskExternalSourcePanel({
               )}
 
               {imageAttachments.length === 0 && detail.codeActivities.length === 0 && recentComments.length === 0 && (
-                <p className="text-my-xs text-my-tertiary">
-                  原工单暂无图片附件、关联提交或评论。
-                </p>
+                <p className="text-my-xs text-my-tertiary">暂无附件、提交或评论</p>
               )}
             </>
           )}
+          </div>
         </div>
       </DisclosureGrid>
 
-      <Modal
-        open={deliveryOpen && Boolean(scope && detail && plugin)}
-        onClose={() => setDeliveryOpen(false)}
-        width={540}
-        placement="center"
-        ariaLabel={`提测与回写 ${ref.displayKey}`}
-      >
-        {deliveryOpen && scope && detail && plugin && (
-          <div className="max-h-[var(--my-modal-max-height)] overflow-y-auto p-1 my-scrollbar">
-            <ExternalDeliveryPanel
-              scope={scope}
-              detail={detail}
-              plugin={plugin}
-              task={task}
-              onNavigate={() => setDeliveryOpen(false)}
-              onCompleted={() => setDeliveryOpen(false)}
-            />
-          </div>
+      <ModalPresence value={deliveryOpen && scope && detail && plugin ? { scope, detail, plugin } : null}>
+        {(ctx) => (
+          <Modal
+            open
+            onClose={() => setDeliveryOpen(false)}
+            width={540}
+            placement="center"
+            ariaLabel={`提测与记录 ${ref.displayKey}`}
+          >
+            <div className="te-launch-modal">
+              <header className="te-modal-header">
+                <div className="flex min-w-0 items-center gap-2">
+                  <h2 className="te-popover-title">提测与记录</h2>
+                  <span className="shrink-0 font-mono text-my-xs text-my-tertiary">{ref.displayKey}</span>
+                </div>
+                <Tooltip label="关闭">
+                  <button
+                    type="button"
+                    className="my-icon-control"
+                    aria-label="关闭弹窗"
+                    onClick={() => setDeliveryOpen(false)}
+                  >
+                    <X size={15} aria-hidden="true" />
+                  </button>
+                </Tooltip>
+              </header>
+              <LazyStage layout="flow" variant="subview" label="载入提测表单" animateOnlyAfterLoad>
+                <ExternalDeliveryPanel
+                  scope={ctx.scope}
+                  detail={ctx.detail}
+                  plugin={ctx.plugin}
+                  task={task}
+                  onOpenSession={onOpenSession ? (session) => {
+                    setDeliveryOpen(false)
+                    onOpenSession(session.id)
+                  } : undefined}
+                  onNavigate={() => setDeliveryOpen(false)}
+                  onCompleted={() => setDeliveryOpen(false)}
+                />
+              </LazyStage>
+            </div>
+          </Modal>
         )}
-      </Modal>
+      </ModalPresence>
 
       {/* 原工单全屏灯箱看图 */}
-      {scope && detail && (
-        <ExternalImageLightbox
-          open={Boolean(lightboxAttachmentId)}
-          scope={scope}
-          remoteId={detail.item.ref.remoteId}
-          displayKey={detail.item.ref.displayKey}
-          issueUrl={detail.item.ref.url}
-          attachments={imageAttachments}
-          initialAttachmentId={lightboxAttachmentId}
-          cachedThumbs={thumbs}
-          onClose={() => setLightboxAttachmentId(null)}
-        />
+      {scope && detail && lightboxMountedRef.current && (
+        <Suspense fallback={null}>
+          <ExternalImageLightbox
+            open={Boolean(lightboxAttachmentId)}
+            scope={scope}
+            remoteId={detail.item.ref.remoteId}
+            displayKey={detail.item.ref.displayKey}
+            issueUrl={detail.item.ref.url}
+            attachments={imageAttachments}
+            initialAttachmentId={lightboxAttachmentId}
+            cachedThumbs={thumbs}
+            onClose={() => setLightboxAttachmentId(null)}
+          />
+        </Suspense>
       )}
     </section>
   )

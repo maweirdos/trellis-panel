@@ -48,7 +48,7 @@ function supportsCustomHighlights(): boolean {
 function isSkippableTextNode(node: Text): boolean {
   const parent = node.parentElement
   if (!parent) return true
-  if (parent.closest('button:not(.conversation-work-cmd-trigger, .conversation-work-summary-trigger), input, textarea, select, script, style, .sr-only, .conversation-sr-only, [aria-hidden="true"]')) {
+  if (parent.closest('button:not(.conversation-work-cmd-trigger, .conversation-work-summary-trigger, .conversation-user-snippet-chip), input, textarea, select, script, style, .sr-only, .conversation-sr-only, [aria-hidden="true"]')) {
     return true
   }
   return false

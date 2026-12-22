@@ -1,12 +1,11 @@
 import './workspace-companion.css'
 import { ArrowLeft, ArrowUpRight, Bot, FileText, Image as ImageIcon, Maximize2, Minimize2, Monitor, MoreHorizontal, Palette, PanelRightClose, Send, Sparkles, X } from 'lucide-react'
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
+import { lazy, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX, type ReactNode } from 'react'
 import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
-import { TaskExecutionStage } from '@/crux/execution/TaskExecutionStage'
 import { useCrux } from '@/crux/store'
 import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
 import { useMy } from '@/my/store'
-import { Button, Dropdown, DropdownItem, Tooltip } from '@/my/ui'
+import { Button, Dropdown, DropdownItem, LazyStage, Tooltip, useRetainedValue } from '@/my/ui'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import { usePointerResize } from '@/utils/use-pointer-resize'
 import type {
@@ -17,7 +16,13 @@ import type {
   CompanionTab
 } from '@workspace/collaboration/companion/types'
 import { EmbeddedChat } from '@workspace/workspace-host'
-import { CompanionArtifactStage, openCompanionArtifactStandalone } from './CompanionArtifactStage'
+
+const TaskExecutionStage = lazy(() =>
+  import('@/crux/execution/TaskExecutionStage').then((m) => ({ default: m.TaskExecutionStage }))
+)
+const CompanionArtifactStage = lazy(() =>
+  import('./CompanionArtifactStage').then((m) => ({ default: m.CompanionArtifactStage }))
+)
 
 export interface WorkspaceCompanionShellProps {
   /** 是否打开右侧工作抽屉 */
@@ -50,9 +55,10 @@ export function WorkspaceCompanionShell({
   const workspaceContext = useCrux((state) => state.workspaceContext)
   const setModule = useCrux((state) => state.setModule)
   const setInspectAgentId = useAgentChatBridge((state) => state.setInspectAgentId)
-  const drawerRef = useRef<HTMLElement>(null)
+  const drawerRef = useRef<HTMLElement | null>(null)
   const lastOwnerRef = useRef<string | null>(ownerKey)
   const narrowSidebarRestore = useRef<boolean | null>(null)
+  const returnFocusRef = useRef<HTMLElement | null>(null)
 
   const [tabs, setTabs] = useState<CompanionTab[]>([])
   const [activeTabId, setActiveTabId] = useState<string | null>(null)
@@ -63,6 +69,23 @@ export function WorkspaceCompanionShell({
   const [drawerWidthPx, setDrawerWidthPx] = useState<number | null>(null)
   const [splitLeftPct, setSplitLeftPct] = useState<number | null>(null)
   const [pendingDraft, setPendingDraft] = useState<{ nonce: number; text: string; mode: 'append' | 'replace' } | null>(null)
+
+  // 记住抽屉打开前的焦点触发点，关闭时精准归还焦点
+  useEffect(() => {
+    if (isEmbedded) return
+    if (open) {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && !drawerRef.current?.contains(active)) {
+        returnFocusRef.current = active
+      }
+      return
+    }
+    const target = returnFocusRef.current
+    returnFocusRef.current = null
+    if (target && target.isConnected && document.activeElement === document.body) {
+      target.focus({ preventScroll: true })
+    }
+  }, [isEmbedded, open])
 
   // 切换任务对象或彻底关闭时重置伴随标签
   useEffect(() => {
@@ -76,47 +99,14 @@ export function WorkspaceCompanionShell({
     }
   }, [ownerKey])
 
+  // 等整层抽屉完成退场卸载后再复位模式，避免关闭动画第 1 帧把分栏态突然缩回抽屉态引起跳变
   useEffect(() => {
-    if (!open) {
+    if (!open && !presence.mounted) {
       setSwappedArtifactKey(null)
       setMode('drawer')
+      setReadingTask(false)
     }
-  }, [open])
-
-  // 窄窗口进入双栏/沉浸态时柔和借用左侧导航宽度，退出自动恢复；抽屉态永不干涉侧栏
-  const needsWideStage = open && mode !== 'drawer'
-  useEffect(() => {
-    const drawer = drawerRef.current
-    if (!drawer || !needsWideStage) return
-    const observer = new ResizeObserver(([entry]) => {
-      const narrow = entry.contentRect.width < 900
-      setSinglePane(narrow)
-      if (!narrow) setReadingTask(false)
-    })
-    observer.observe(drawer)
-    return () => observer.disconnect()
-  }, [needsWideStage])
-  useEffect(() => {
-    const isNarrow = typeof window !== 'undefined' && window.innerWidth < NARROW_SPLIT_BREAKPOINT
-    if (needsWideStage && isNarrow) {
-      if (narrowSidebarRestore.current === null) {
-        narrowSidebarRestore.current = useMy.getState().sidebarCollapsed
-      }
-      useMy.getState().setSidebarCollapsed(true, false)
-    } else if (narrowSidebarRestore.current !== null) {
-      const restore = narrowSidebarRestore.current
-      narrowSidebarRestore.current = null
-      useMy.getState().setSidebarCollapsed(restore, false)
-    }
-  }, [needsWideStage])
-
-  useEffect(() => () => {
-    if (narrowSidebarRestore.current !== null) {
-      const restore = narrowSidebarRestore.current
-      narrowSidebarRestore.current = null
-      useMy.getState().setSidebarCollapsed(restore, false)
-    }
-  }, [])
+  }, [open, presence.mounted])
 
   const activeTab = useMemo(
     () => tabs.find((tab) => tab.id === activeTabId) ?? tabs[0] ?? null,
@@ -318,17 +308,65 @@ export function WorkspaceCompanionShell({
     }
   })
 
-  const activeArtifactKey = mode !== 'drawer'
+  const activeArtifactInRight = activeTab?.kind === 'artifact' ? activeTab.artifact : null
+  const showCompanionStage = mode !== 'drawer' && tabs.length > 0 && ownerKey === lastOwnerRef.current
+  const stagePresence = usePresence(showCompanionStage, isEmbedded ? 0 : MOTION_EXIT_MS)
+  const retainedStage = useRetainedValue(
+    showCompanionStage && activeTab
+      ? { tabs, activeTab, hasAgentTab, firstArtifactTab, activeArtifactInRight }
+      : null,
+  )
+  const visibleStage = showCompanionStage && activeTab
+    ? { tabs, activeTab, hasAgentTab, firstArtifactTab, activeArtifactInRight }
+    : retainedStage
+  const effectiveMode: CompanionStageMode = mode === 'drawer' && stagePresence.mounted ? 'split' : mode
+
+  // 窄窗口进入双栏/沉浸态时柔和借用左侧导航宽度，待右侧退场完成后再恢复，避免关闭动画中途侧栏突弹
+  const needsWideStage = open && effectiveMode !== 'drawer'
+  useEffect(() => {
+    const drawer = drawerRef.current
+    if (!drawer || !needsWideStage) return
+    const observer = new ResizeObserver(([entry]) => {
+      const narrow = entry.contentRect.width < 900
+      setSinglePane(narrow)
+      if (!narrow) setReadingTask(false)
+    })
+    observer.observe(drawer)
+    return () => observer.disconnect()
+  }, [needsWideStage])
+  useEffect(() => {
+    const isNarrow = typeof window !== 'undefined' && window.innerWidth < NARROW_SPLIT_BREAKPOINT
+    if (needsWideStage && isNarrow) {
+      if (narrowSidebarRestore.current === null) {
+        narrowSidebarRestore.current = useMy.getState().sidebarCollapsed
+      }
+      useMy.getState().setSidebarCollapsed(true, false)
+    } else if (narrowSidebarRestore.current !== null) {
+      const restore = narrowSidebarRestore.current
+      narrowSidebarRestore.current = null
+      useMy.getState().setSidebarCollapsed(restore, false)
+    }
+  }, [needsWideStage])
+
+  useEffect(() => () => {
+    if (narrowSidebarRestore.current !== null) {
+      const restore = narrowSidebarRestore.current
+      narrowSidebarRestore.current = null
+      useMy.getState().setSidebarCollapsed(restore, false)
+    }
+  }, [])
+
+  const activeArtifactKey = effectiveMode !== 'drawer'
     ? (swappedArtifact?.key ?? (activeTab?.kind === 'artifact' ? activeTab.artifact.key : null))
     : null
 
   const companionBridge = useMemo<CompanionHostBridge>(() => ({
-    isSplit: mode !== 'drawer',
+    isSplit: effectiveMode !== 'drawer',
     activeArtifactKey,
     openArtifact,
     openAgentChat,
     openTaskExecution
-  }), [mode, activeArtifactKey, openArtifact, openAgentChat, openTaskExecution])
+  }), [effectiveMode, activeArtifactKey, openArtifact, openAgentChat, openTaskExecution])
 
   const embeddedCruxConfig = useMemo(() => ({
     onClose: closeCompanionStage,
@@ -344,20 +382,26 @@ export function WorkspaceCompanionShell({
 
   if (!presence.mounted) return null
 
-  const defaultSplitPct = activeTab?.kind === 'artifact' ? 44 : 50
+  const defaultSplitPct = (visibleStage?.activeTab.kind ?? activeTab?.kind) === 'artifact' ? 44 : 50
   const drawerStyle = {
     ...(drawerWidthPx ? { '--companion-drawer-width': `${drawerWidthPx}px` } : {}),
     '--companion-split-left': `${splitLeftPct ?? defaultSplitPct}%`
   } as CSSProperties
 
-  const activeArtifactInRight = activeTab?.kind === 'artifact' ? activeTab.artifact : null
-  const showCompanionStage = mode !== 'drawer' && tabs.length > 0 && ownerKey === lastOwnerRef.current
-  const stacked = showCompanionStage && singlePane && mode === 'split' && !swappedArtifact
+  const stageTabs = visibleStage?.tabs ?? []
+  const stageActiveTab = visibleStage?.activeTab ?? null
+  const stageHasAgentTab = visibleStage?.hasAgentTab ?? false
+  const stageFirstArtifactTab = visibleStage?.firstArtifactTab ?? null
+  const stageActiveArtifactInRight = visibleStage?.activeArtifactInRight ?? null
+  const stageMounted = stagePresence.mounted && Boolean(visibleStage)
+  const stacked = stageMounted && singlePane && effectiveMode === 'split' && !swappedArtifact
   const showTask = stacked && readingTask
+  // 单执行页签时将伴随舞台控制收敛进单行执行顶栏，彻底消除双层天花板（多标签或窄屏切栏时自动恢复标签栏）
+  const mergeSingleExecutionHeader = !stacked && stageTabs.length === 1 && stageActiveTab?.kind === 'execution'
 
   return (
     <>
-      {mode === 'drawer' && !isEmbedded && (
+      {effectiveMode === 'drawer' && !isEmbedded && (
         <div
           className="companion-backdrop"
           data-state={presence.state}
@@ -368,12 +412,16 @@ export function WorkspaceCompanionShell({
         />
       )}
       <section
-        ref={drawerRef}
+        ref={(node) => {
+          drawerRef.current = node
+          node?.toggleAttribute('inert', presence.state === 'closing')
+        }}
         className="companion-drawer"
         data-state={presence.state}
-        data-mode={mode}
+        data-mode={effectiveMode}
         data-stack={stacked ? showTask ? 'task' : 'work' : undefined}
         data-variant={isEmbedded ? 'embedded' : undefined}
+        aria-hidden={presence.state === 'closing' || undefined}
         style={isEmbedded ? { '--companion-split-left': `${splitLeftPct ?? defaultSplitPct}%` } as CSSProperties : drawerStyle}
         aria-label="任务与产物协同工作台"
       >
@@ -415,11 +463,13 @@ export function WorkspaceCompanionShell({
                   </Button>
                 </Tooltip>
               </header>
-              <CompanionArtifactStage
-                artifact={swappedArtifact}
-                onClose={() => setSwappedArtifactKey(null)}
-                onReferenceToAgent={handleCanvasReference}
-              />
+              <LazyStage variant="subview" label="载入画布" animateOnlyAfterLoad>
+                <CompanionArtifactStage
+                  artifact={swappedArtifact}
+                  onClose={() => setSwappedArtifactKey(null)}
+                  onReferenceToAgent={handleCanvasReference}
+                />
+              </LazyStage>
             </>
           ) : (
             renderPrimary(companionBridge)
@@ -427,7 +477,7 @@ export function WorkspaceCompanionShell({
         </div>
 
         {/* 双栏拖拽中缝 */}
-        {showCompanionStage && mode === 'split' && !stacked && (
+        {stageMounted && effectiveMode === 'split' && !stacked && (
           <div
             role="separator"
             aria-orientation="vertical"
@@ -440,8 +490,16 @@ export function WorkspaceCompanionShell({
         )}
 
         {/* 右侧统一伴随舞台（多标签：画布产物 / 团队版本 / Agent 对话） */}
-        {showCompanionStage && (
-          <aside className="companion-stage-pane" aria-label="右侧伴随舞台">
+        {stageMounted && stageActiveTab && (
+          <aside
+            ref={(node) => { node?.toggleAttribute('inert', stagePresence.state === 'closing') }}
+            className="companion-stage-pane"
+            data-state={stagePresence.state}
+            data-unified-header={mergeSingleExecutionHeader ? 'true' : undefined}
+            aria-hidden={stagePresence.state === 'closing' || undefined}
+            aria-label="右侧伴随舞台"
+          >
+            {!mergeSingleExecutionHeader && (
             <header className="companion-stage-header">
               {stacked && <Button size="sm" variant={showTask ? 'soft' : 'ghost'}
                 aria-pressed={showTask}
@@ -449,8 +507,8 @@ export function WorkspaceCompanionShell({
                 <FileText size={13} aria-hidden="true" />任务详情
               </Button>}
               <div className="companion-tab-strip" role="tablist" aria-label="伴随工作标签">
-                {tabs.map((tab) => {
-                  const isActive = !showTask && activeTab?.id === tab.id
+                {stageTabs.map((tab) => {
+                  const isActive = !showTask && stageActiveTab.id === tab.id
                   const isSwappedLeft = tab.kind === 'artifact' && swappedArtifact?.key === tab.artifact.key
                   return (
                     <div
@@ -514,25 +572,25 @@ export function WorkspaceCompanionShell({
               </div>
 
               <div className="flex shrink-0 items-center gap-1.5">
-                {activeArtifactInRight && (activeArtifactInRight.kind !== 'custom' || activeArtifactInRight.allowPairWithAgent !== false) && (
+                {stageActiveArtifactInRight && (stageActiveArtifactInRight.kind !== 'custom' || stageActiveArtifactInRight.allowPairWithAgent !== false) && (
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => enterArtifactAgentPair(activeArtifactInRight)}
+                    onClick={() => enterArtifactAgentPair(stageActiveArtifactInRight)}
                   >
                     <Sparkles size={12} />边看边改
                   </Button>
                 )}
-                {activeTab?.kind === 'agent' && firstArtifactTab && !swappedArtifact && (
+                {stageActiveTab.kind === 'agent' && stageFirstArtifactTab && !swappedArtifact && (
                   <Button
                     size="sm"
                     variant="outline"
-                    onClick={() => setSwappedArtifactKey(firstArtifactTab.artifact.key)}
+                    onClick={() => setSwappedArtifactKey(stageFirstArtifactTab.artifact.key)}
                   >
                     <Palette size={12} />对照画布
                   </Button>
                 )}
-                {activeTab?.kind === 'agent' && swappedArtifact && (
+                {stageActiveTab.kind === 'agent' && swappedArtifact && (
                   <Button
                     size="sm"
                     variant="outline"
@@ -541,10 +599,10 @@ export function WorkspaceCompanionShell({
                     <ArrowLeft size={12} />切回任务
                   </Button>
                 )}
-                {(activeArtifactInRight || (activeTab?.kind === 'agent' && firstArtifactTab)) && (
+                {(stageActiveArtifactInRight || (stageActiveTab.kind === 'agent' && stageFirstArtifactTab)) && (
                   <span className="companion-header-divider" aria-hidden="true" />
                 )}
-                {!stacked && (activeArtifactInRight || activeTab?.kind === 'execution') && mode !== 'immersive' && (
+                {!stacked && (stageActiveArtifactInRight || stageActiveTab.kind === 'execution') && effectiveMode !== 'immersive' && (
                   <Tooltip label="放大预览">
                     <Button
                       size="sm"
@@ -556,7 +614,7 @@ export function WorkspaceCompanionShell({
                     </Button>
                   </Tooltip>
                 )}
-                {mode === 'immersive' && (
+                {effectiveMode === 'immersive' && (
                   <Tooltip label="还原并肩分栏 (Esc)">
                     <Button
                       size="sm"
@@ -568,7 +626,7 @@ export function WorkspaceCompanionShell({
                     </Button>
                   </Tooltip>
                 )}
-                {((activeArtifactInRight && (activeArtifactInRight.kind !== 'custom' || Boolean(activeArtifactInRight.externalUrl))) || tabs.length > 1) && (
+                {((stageActiveArtifactInRight && (stageActiveArtifactInRight.kind !== 'custom' || Boolean(stageActiveArtifactInRight.externalUrl))) || stageTabs.length > 1) && (
                   <Dropdown
                     align="right"
                     width={176}
@@ -582,15 +640,17 @@ export function WorkspaceCompanionShell({
                   >
                     {(dismiss) => (
                       <>
-                        {activeArtifactInRight && (activeArtifactInRight.kind !== 'custom' || Boolean(activeArtifactInRight.externalUrl)) && (
+                        {stageActiveArtifactInRight && (stageActiveArtifactInRight.kind !== 'custom' || Boolean(stageActiveArtifactInRight.externalUrl)) && (
                           <DropdownItem
                             icon={<ArrowUpRight size={14} />}
                             onClick={() => {
                               dismiss()
-                              openCompanionArtifactStandalone(activeArtifactInRight, workspaceContext)
+                              void import('./CompanionArtifactStage').then((m) =>
+                                m.openCompanionArtifactStandalone(stageActiveArtifactInRight, workspaceContext)
+                              )
                             }}
                           >
-                            {activeArtifactInRight.kind === 'custom' ? '在外部浏览器打开' : '在独立工作台打开'}
+                            {stageActiveArtifactInRight.kind === 'custom' ? '在外部浏览器打开' : '在独立工作台打开'}
                           </DropdownItem>
                         )}
                         <DropdownItem
@@ -609,7 +669,7 @@ export function WorkspaceCompanionShell({
                     )}
                   </Dropdown>
                 )}
-                {mode !== 'immersive' && (
+                {effectiveMode !== 'immersive' && (
                   <Tooltip label="收起伴随舞台 (Esc)">
                     <Button
                       size="sm"
@@ -623,36 +683,96 @@ export function WorkspaceCompanionShell({
                 )}
               </div>
             </header>
+            )}
 
             <div className="companion-stage-body">
-              {activeArtifactInRight && (
-                <CompanionArtifactStage
-                  key={activeArtifactInRight.key}
-                  artifact={activeArtifactInRight}
-                  onClose={() => closeTab(activeArtifactInRight.key)}
-                  onReferenceToAgent={handleCanvasReference}
-                />
+              {stageActiveArtifactInRight && (
+                <LazyStage variant="subview" label="载入产物" animateOnlyAfterLoad>
+                  <CompanionArtifactStage
+                    key={stageActiveArtifactInRight.key}
+                    artifact={stageActiveArtifactInRight}
+                    onClose={() => closeTab(stageActiveArtifactInRight.key)}
+                    onReferenceToAgent={handleCanvasReference}
+                  />
+                </LazyStage>
               )}
-              {open && ownerKey && lastOwnerRef.current === ownerKey && hasAgentTab && activeTab?.kind === 'agent' && (
+              {open && ownerKey && lastOwnerRef.current === ownerKey && stageHasAgentTab && stageActiveTab.kind === 'agent' && (
                 <div className="companion-chat-host">
                   <EmbeddedChat active embeddedCrux={embeddedCruxConfig} />
                 </div>
               )}
-              {activeTab?.kind === 'execution' && (
-                <TaskExecutionStage
-                  key={activeTab.sessionId}
-                  sessionId={activeTab.sessionId}
-                  verificationRequest={activeTab.verificationRequest}
-                  hideCloseButton
-                  onClose={() => closeTab(activeTab.id)}
-                  onOpenSession={(nextId) =>
-                    openTaskExecution({
-                      sessionId: nextId,
-                      taskId: activeTab.taskId,
-                      title: `${activeTab.taskId} · 复核`,
-                    })
-                  }
-                />
+              {stageActiveTab.kind === 'execution' && (
+                <LazyStage variant="subview" label="载入执行工作区" animateOnlyAfterLoad>
+                  <TaskExecutionStage
+                    key={stageActiveTab.sessionId}
+                    sessionId={stageActiveTab.sessionId}
+                    verificationRequest={stageActiveTab.verificationRequest}
+                    hideCloseButton
+                    headerLeading={mergeSingleExecutionHeader && effectiveMode === 'immersive' ? (
+                      <>
+                        <Tooltip label="还原并肩分栏 (Esc)" side="bottom">
+                          <button
+                            type="button"
+                            className="my-icon-control"
+                            aria-label="还原并肩分栏"
+                            onClick={() => setMode('split')}
+                          >
+                            <ArrowLeft size={14} aria-hidden="true" />
+                          </button>
+                        </Tooltip>
+                        <span className="te-unified-task-key truncate" title={stageActiveTab.title}>
+                          {stageActiveTab.taskId}
+                        </span>
+                        <span className="my-toolbar-divider" aria-hidden="true" />
+                      </>
+                    ) : undefined}
+                    headerStageControls={mergeSingleExecutionHeader ? (
+                      effectiveMode !== 'immersive' ? (
+                        <>
+                          <Tooltip label="放大预览" side="bottom">
+                            <button
+                              type="button"
+                              className="my-icon-control"
+                              aria-label="放大预览"
+                              onClick={() => setMode('immersive')}
+                            >
+                              <Maximize2 size={14} aria-hidden="true" />
+                            </button>
+                          </Tooltip>
+                          <Tooltip label="关闭工作区 (Esc)" side="bottom">
+                            <button
+                              type="button"
+                              className="my-icon-control"
+                              aria-label={`关闭工作区 ${stageActiveTab.title}`}
+                              onClick={() => closeTab(stageActiveTab.id)}
+                            >
+                              <PanelRightClose size={15} aria-hidden="true" />
+                            </button>
+                          </Tooltip>
+                        </>
+                      ) : (
+                        <Tooltip label="关闭执行页" side="bottom">
+                          <button
+                            type="button"
+                            className="my-icon-control"
+                            aria-label={`关闭标签 ${stageActiveTab.title}`}
+                            onClick={() => closeTab(stageActiveTab.id)}
+                          >
+                            <X size={15} aria-hidden="true" />
+                          </button>
+                        </Tooltip>
+                      )
+                    ) : undefined}
+                    onClose={() => closeTab(stageActiveTab.id)}
+                    onOpenSession={(nextId) =>
+                      openTaskExecution({
+                        sessionId: nextId,
+                        taskId: stageActiveTab.taskId,
+                        title: `${stageActiveTab.taskId} · 复核`,
+                      })
+                    }
+                  />
+                </LazyStage>
               )}
             </div>
           </aside>

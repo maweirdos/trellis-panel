@@ -5,10 +5,21 @@ import type { TaskAdoptionMember, TaskAdoptionPreview, TaskAdoptionRecord, TaskA
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { withTreeChanges } from './adoption-guard'
 import {
-  assertSnapshotRoot, changedFiles, changedFilesIgnoreEol, checkedPatch, fingerprint, lightSnapshot, materializeSnapshot, mergedTree, snapshot, writePatch,
+  assertSnapshotRoot,
+  changedFiles,
+  changedFilesIgnoreEol,
+  checkedPatch,
+  fingerprint,
+  lightSnapshot,
+  materializeSnapshot,
+  MergeConflictError,
+  mergedTree,
+  snapshot,
+  targetDriftCount,
+  writePatch,
   type AdoptionSnapshot,
 } from './adoption-snapshot'
-import { adoptionGit } from './worktree-manager'
+import { adoptionGit, isEphemeralWorktreeNoisePath } from './worktree-manager'
 
 interface Repository {
   key: string
@@ -94,6 +105,22 @@ function repositoryPair(
   return identity
 }
 
+class PendingAdoptionUnverifiedError extends Error {
+  readonly pendingAt: string
+  constructor(pendingAt: string) {
+    super('上次应用中断，原项目的部分文件已变化，请核对后再试。')
+    this.name = 'PendingAdoptionUnverifiedError'
+    this.pendingAt = pendingAt
+  }
+}
+
+class BranchMismatchError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'BranchMismatchError'
+  }
+}
+
 async function priorApplication(
   records: TaskAdoptionRecord[], repo: Repository, source: AdoptionSnapshot, target: AdoptionSnapshot,
 ): Promise<{
@@ -133,7 +160,7 @@ async function priorApplication(
       }
       return { record: healed, healedPending: { originalIndex: i, healed } }
     }
-    throw new Error('上次应用中断，原项目的部分文件已变化，请核对后再试。')
+    throw new PendingAdoptionUnverifiedError(record.at)
   }
   return {}
 }
@@ -166,12 +193,16 @@ async function prepare(
     if (!member.target) throw new Error('请先确认原项目的目标分支。')
     if (requested && requested !== member.target) throw new Error(`任务目标为 ${member.target}，请核对所选分支。`)
     if (lightTarget.branch !== member.target) {
-      throw new Error(`原项目当前为 ${lightTarget.branch ?? '分离 HEAD'}，请切换到 ${member.target} 后重新预览。`)
+      throw new BranchMismatchError(`原项目当前为 ${lightTarget.branch ?? '分离 HEAD'}，请切换到 ${member.target} 后重新预览。`)
     }
+    const drift = await targetDriftCount(repo.root, repo.base, lightTarget.head)
+    member.targetDrifted = drift.drifted
+    if (drift.count > 0) member.driftCount = drift.count
     const hasPriorRecord = (session.adoptionRecords ?? []).some(
       record => record.key === repo.key && record.target === lightTarget.branch && record.state !== 'rolled-back',
     )
     if (!hasPriorRecord && !cumulative.length) {
+      member.state = 'no_changes'
       return plan
     }
     const target = await materializeSnapshot(lightTarget)
@@ -211,15 +242,18 @@ async function prepare(
           throw new Error('任务文件的实际内容或权限已变化，请核对换行和文件模式。')
         }
         member.applied = true
+        member.state = 'applied'
         return plan
       }
     } else if (!cumulative.length) {
+      member.state = 'no_changes'
       return plan
     }
     await adoptionGit.text(['merge-base', '--is-ancestor', repo.base, source.head], { cwd: repo.source })
     const afterTree = await mergedTree(repo.root, from, source.tree, target.tree, repo.exclude)
     if (afterTree === target.tree || (await changedFilesIgnoreEol(repo.root, target.tree, afterTree, repo.exclude)).length === 0) {
       member.applied = true
+      member.state = 'applied'
       return plan
     }
     const files = await changedFiles(repo.root, target.tree, afterTree, repo.exclude)
@@ -228,7 +262,19 @@ async function prepare(
     const sourceDigest = fingerprint(repo.source, member.files)
     const input = await checkedPatch(repo.root, target.tree, afterTree, repo.exclude)
     plan.write = { input, afterTree, files, beforeDigest, sourceDigest, identity }
+    member.state = member.targetDrifted ? 'target_drifted' : 'ready'
   } catch (error) {
+    if (error instanceof MergeConflictError) {
+      member.state = 'conflict'
+      if (error.conflictFiles.length > 0) member.conflictFiles = error.conflictFiles
+    } else if (error instanceof PendingAdoptionUnverifiedError) {
+      member.state = 'unverified'
+      member.pendingRecordAt = error.pendingAt
+    } else if (error instanceof BranchMismatchError) {
+      member.state = 'branch_mismatch'
+    } else {
+      member.state = 'error'
+    }
     member.problem = error instanceof Error ? error.message : '无法核对仓库，请重新预览。'
   }
   return plan
@@ -238,6 +284,7 @@ async function review(
   session: TaskExecutionSession,
   targets?: Record<string, string>,
   onHeal?: (records: TaskAdoptionRecord[]) => TaskExecutionSession | void,
+  onPreviewSync?: (members: readonly TaskAdoptionMember[], currentSession: TaskExecutionSession) => TaskExecutionSession | void,
 ): Promise<{
   preview: TaskAdoptionPreview
   plans: Plan[]
@@ -261,6 +308,11 @@ async function review(
     const updated = onHeal(nextRecords)
     revisionSession = updated ?? { ...session, adoptionRecords: nextRecords }
   }
+  const members = plans.map(plan => plan.member)
+  if (onPreviewSync) {
+    const synced = onPreviewSync(members, revisionSession)
+    if (synced) revisionSession = synced
+  }
   const revision = hash(JSON.stringify([
     revisionSession.id, revisionSession.createdAt, revisionSession.updatedAt, revisionSession.threadId, revisionSession.workspace,
     revisionSession.sourceDigest, revisionSession.externalRef, revisionSession.adoptionRecords,
@@ -269,15 +321,16 @@ async function review(
       write && [write.afterTree, write.beforeDigest, write.sourceDigest, hash(write.input)],
     ]),
   ]))
-  return { plans, preview: { revision, members: plans.map(plan => plan.member) } }
+  return { plans, preview: { revision, members } }
 }
 
 export async function previewAdoption(
   session: TaskExecutionSession,
   targets?: Record<string, string>,
   onHeal?: (records: TaskAdoptionRecord[]) => TaskExecutionSession | void,
+  onPreviewSync?: (members: readonly TaskAdoptionMember[], currentSession: TaskExecutionSession) => TaskExecutionSession | void,
 ): Promise<TaskAdoptionPreview> {
-  return (await review(session, targets, onHeal)).preview
+  return (await review(session, targets, onHeal, onPreviewSync)).preview
 }
 
 export function umbrellaFiles(source: string, root: string, children: Set<string>): string[] {
@@ -288,7 +341,7 @@ export function umbrellaFiles(source: string, root: string, children: Set<string
     const parent = stack.pop() ?? ''
     for (const item of readdirSync(join(source, parent), { withFileTypes: true })) {
       const path = parent ? `${parent}/${item.name}` : item.name
-      if (children.has(path)) continue
+      if (children.has(path) || isEphemeralWorktreeNoisePath(path)) continue
       if (item.isDirectory() && !item.isSymbolicLink()) {
         stack.push(path)
         continue

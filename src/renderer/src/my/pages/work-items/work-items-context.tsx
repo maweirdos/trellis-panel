@@ -70,6 +70,8 @@ export interface WorkItemsSource {
     labelColor?: (label: Label) => string
     renderLabel?: (label: Label) => ReactNode
     renderRowMeta?: (issue: Issue) => ReactNode
+    /** 行悬停/聚焦零位移快捷动作（如「打开工作区 / 启动工作区」） */
+    renderRowQuickAction?: (issue: Issue) => ReactNode
     renderBoardReview?: (issue: Issue) => ReactNode
     keywordFilter?: {
       value: string
@@ -90,6 +92,7 @@ export interface WorkItemsSource {
     /** 筛选前的基准任务列表（用于计算隐藏条数、看板隐藏列 0/total 以及洞察侧栏分布） */
     unfilteredIssues?: readonly Issue[]
     /** 协作空间右键快捷动作：发起或续聊关联 Agent */
+    canStartAgent?: (issue: Issue) => boolean
     onStartAgent?: (issueId: string) => void
     /** 洞察面板点选具体状态联动筛选（协作空间按 statusId，原生按 stateGroup） */
     insightActiveStatusIds?: readonly string[]

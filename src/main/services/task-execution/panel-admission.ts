@@ -1,13 +1,15 @@
 import { cruxStableWorkspaceGeneration, cruxWorkspaceSnapshot, cruxWorkspaceStatus } from '@main/services/crux/connection-service'
 import { peekSnapshot } from '@main/services/crux/store'
 import { checkedDirectory, directoryIdentity, hash, pathKey } from '@main/services/private-conversations/files'
-import { effectiveTaskDescription } from '@shared/crux'
+import { effectiveTaskDescription, type CruxSnapshot } from '@shared/crux'
 import {
   isExternalPanelTask,
   sameTaskExternalRef,
   PANEL_READONLY_UNAVAILABLE,
   PANEL_TEAM_UNAVAILABLE,
+  type TaskExecutionLaunchBinding,
   type TaskExecutionLaunchRequest,
+  type TaskExecutionLinkedTask,
   type TaskExecutionSession,
   type TaskExecutionWorkspace,
 } from '@shared/task-execution-session'
@@ -20,14 +22,14 @@ export function assertPanelPurpose(source: Source): void {
   if (source.intent !== 'implement' || isolation === 'readonly') throw new Error(PANEL_READONLY_UNAVAILABLE)
 }
 
-interface PanelSource {
+export interface PanelSource {
   digest: string
   continuationDigest?: string
   brief?: { acceptanceCriteria: string[]; confirmedNotes: string[] }
+  linkedTask?: TaskExecutionLinkedTask
 }
 
-function localSource(source: Source): PanelSource {
-  const snapshot = peekSnapshot()
+function validateExecutorInSnapshot(source: Source, snapshot: CruxSnapshot) {
   const executor = source.executor
   const crew = executor.kind === 'crew' ? snapshot.crews.find(item => item.id === executor.crewId) : undefined
   if (executor.kind === 'crew' && (!crew || crew.archived || crew.captain.kind !== 'agent' ||
@@ -47,8 +49,59 @@ function localSource(source: Source): PanelSource {
       throw new Error('Agent 指令或技能已变化，请重新选择执行者。')
     }
   }
+  return { agent, crew, skills }
+}
+
+function resolveLinkedExternalTask(
+  snapshot: CruxSnapshot,
+  workspaceKey: string,
+  externalRef: Source['externalRef'],
+  binding?: TaskExecutionLaunchBinding,
+): TaskExecutionLinkedTask | undefined {
+  if (!externalRef) return undefined
+  const matches = snapshot.tasks.filter(task => {
+    const ref = task.externalRef
+    if (!ref || !sameTaskExternalRef(ref, externalRef)) return false
+    if (ref.connectionId && externalRef.connectionId && ref.connectionId !== externalRef.connectionId) return false
+    if ((ref.connectionRevision ?? 1) !== (externalRef.connectionRevision ?? 1)) return false
+    if (ref.projectId && externalRef.projectId && ref.projectId !== externalRef.projectId) return false
+    return true
+  })
+  if (matches.length > 1) {
+    throw new Error('该工单关联了多个冲突的空间任务，请先在协作空间核对。')
+  }
+  const matched = matches[0]
+  if (binding?.linkedTaskId) {
+    const activeSpace = matched && snapshot.spaces.some(space => space.id === matched.spaceId && !space.archived)
+    if (!matched || !activeSpace ||
+      matched.id !== binding.linkedTaskId ||
+      (binding.linkedSpaceId && matched.spaceId !== binding.linkedSpaceId) ||
+      (binding.linkedTaskCreatedAt && matched.createdAt !== binding.linkedTaskCreatedAt)) {
+      throw new Error('该工单关联的空间任务已变化或不可用，请重新打开工单核对。')
+    }
+  }
+  if (!matched) return undefined
+  return {
+    workspaceKey,
+    spaceId: matched.spaceId,
+    taskId: matched.id,
+    taskCreatedAt: matched.createdAt,
+    ...(matched.title ? { title: matched.title } : {}),
+  }
+}
+
+function localSource(source: Source): PanelSource {
+  const snapshot = peekSnapshot()
+  const { agent, crew, skills } = validateExecutorInSnapshot(source, snapshot)
   const owner = snapshot.members.find(member => member.role === 'owner')?.id
-  if (isExternalPanelTask(source)) return { digest: hash(JSON.stringify([owner, source.externalRef, agent, crew, skills])) }
+  if (isExternalPanelTask(source)) {
+    const binding = !('workspace' in source) ? source.launchBinding : undefined
+    const linkedTask = resolveLinkedExternalTask(snapshot, source.workspaceKey, source.externalRef, binding)
+    return {
+      digest: hash(JSON.stringify([owner, source.externalRef, agent, crew, skills])),
+      ...(linkedTask ? { linkedTask } : {}),
+    }
+  }
   const task = snapshot.tasks.find(item => item.id === source.taskId && item.spaceId === source.spaceId)
   if (!task || !source.taskCreatedAt || task.createdAt !== source.taskCreatedAt ||
     !snapshot.spaces.some(space => space.id === source.spaceId && !space.archived)) {
@@ -107,16 +160,36 @@ export async function capturePanelSource(
   ]))
   const legacy = context.state === 'connected' && 'workspace' in source && source.sourceDigest === legacyDigest()
   const firstTurn = !('workspace' in source) || (!source.threadId && source.manualStartReady)
-  if (context.state === 'connected' && (legacy || firstTurn && source.externalRef?.providerId === 'jira')) {
-    const { context: fresh } = await cruxWorkspaceSnapshot()
+  const binding = !('workspace' in source) ? source.launchBinding : undefined
+  if (context.state === 'connected' && binding) {
+    if ((binding.actorId && binding.actorId !== context.actorId) ||
+      (binding.connectionId && binding.connectionId !== context.connectionId) ||
+      (binding.projectId && binding.projectId !== context.projectId) ||
+      (binding.instanceId && binding.instanceId !== context.instanceId) ||
+      (binding.epoch && binding.epoch !== context.epoch) ||
+      (binding.authorizationRevision !== undefined && binding.authorizationRevision !== context.authorizationRevision)) {
+      throw new Error('团队连接、账号或项目权限已变化，请重新打开工单。')
+    }
+  }
+  let connectedLinkedTask: TaskExecutionLinkedTask | undefined
+  if (context.state === 'connected' && (legacy || firstTurn && source.externalRef?.providerId === 'jira' || Boolean(binding))) {
+    const { context: fresh, snapshot: freshSnapshot } = await cruxWorkspaceSnapshot()
     if (!current() || generation !== cruxStableWorkspaceGeneration() || fresh.state !== 'connected' ||
       !fresh.actorId || !fresh.connectionId || !fresh.origin || !fresh.instanceId || !fresh.projectId || !fresh.epoch ||
       fresh.authorizationRevision === undefined ||
       fresh.key !== context.key || fresh.connectionId !== context.connectionId || fresh.actorId !== context.actorId ||
       fresh.origin !== context.origin || fresh.instanceId !== context.instanceId || fresh.projectId !== context.projectId ||
-      fresh.epoch !== context.epoch || fresh.authorizationRevision !== context.authorizationRevision) {
+      fresh.epoch !== context.epoch || fresh.authorizationRevision !== context.authorizationRevision ||
+      (binding?.actorId && binding.actorId !== fresh.actorId) ||
+      (binding?.connectionId && binding.connectionId !== fresh.connectionId) ||
+      (binding?.projectId && binding.projectId !== fresh.projectId) ||
+      (binding?.instanceId && binding.instanceId !== fresh.instanceId) ||
+      (binding?.epoch && binding.epoch !== fresh.epoch) ||
+      (binding?.authorizationRevision !== undefined && binding.authorizationRevision !== fresh.authorizationRevision)) {
       throw new Error('团队连接或权限已变化，请重新打开工单。')
     }
+    validateExecutorInSnapshot(source, freshSnapshot)
+    connectedLinkedTask = resolveLinkedExternalTask(freshSnapshot, fresh.key, source.externalRef, binding)
   }
   const readSource = (): PanelSource => context.state === 'local'
     ? localSource(source)
@@ -133,6 +206,7 @@ export async function capturePanelSource(
           source.externalRef,
           source.executor,
         ])),
+        ...(connectedLinkedTask ? { linkedTask: connectedLinkedTask } : {}),
       }
   const captured = readSource()
   const sameAuthority = 'continuationDigest' in source && source.continuationDigest &&

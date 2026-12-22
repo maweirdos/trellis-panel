@@ -24,6 +24,8 @@ export interface HistoryGraphProps {
   uncommitted?: GitHistoryUncommitted | null
   showUncommitted?: boolean
   selected: string | null
+  /** Suppress floating hover cards when the side commit-detail split pane is already open. */
+  suppressHoverCard?: boolean
   hasMore: boolean
   limited: boolean
   totalCount: number | null
@@ -57,6 +59,7 @@ export function HistoryGraph({
   uncommitted = null,
   showUncommitted = true,
   selected,
+  suppressHoverCard = false,
   hasMore,
   limited,
   totalCount,
@@ -131,18 +134,15 @@ export function HistoryGraph({
   const scheduleHoverOpen = useCallback(
     (next: HoverCardTarget): void => {
       clearHoverTimers()
-      // Never spawn git commit stats on raw mouse-pass; wait until the user actually dwells on one row.
-      const warm = hoverTarget !== null || Date.now() - lastHoverClosedAtRef.current < 320
-      if (warm) {
-        setHoverTarget(next)
-        return
-      }
+      if (suppressHoverCard) return
+      // Wait for intentional dwell so scanning commit titles never flashes a blocking hover card.
+      const warm = hoverTarget !== null || Date.now() - lastHoverClosedAtRef.current < 260
       hoverOpenTimerRef.current = window.setTimeout(() => {
         hoverOpenTimerRef.current = null
         setHoverTarget(next)
-      }, 260)
+      }, warm ? 150 : 460)
     },
-    [clearHoverTimers, hoverTarget]
+    [clearHoverTimers, hoverTarget, suppressHoverCard]
   )
 
   const scheduleHoverClose = useCallback((): void => {
@@ -155,13 +155,15 @@ export function HistoryGraph({
   }, [clearHoverTimers])
 
   useLayoutEffect(() => {
-    if (!active) {
+    if (!active || suppressHoverCard) {
       closeHoverNow()
-      pendingFocus.current = null
-      loadingRow.current = null
+      if (!active) {
+        pendingFocus.current = null
+        loadingRow.current = null
+      }
     }
     return clearHoverTimers
-  }, [active, clearHoverTimers, closeHoverNow])
+  }, [active, suppressHoverCard, clearHoverTimers, closeHoverNow])
 
   // Fetch commit stats lazily ONLY after a hover card stays open on a single commit (prevents mouse-sweep git.exe storms).
   useEffect(() => {
@@ -492,14 +494,15 @@ export function HistoryGraph({
                           kind: 'uncommitted',
                           uncommitted: u,
                           branch: row.branch,
-                          anchorRect: event.currentTarget.getBoundingClientRect()
+                          anchorRect: event.currentTarget.getBoundingClientRect(),
+                          anchorX: event.clientX
                         })
                       }
                       onMouseLeave={scheduleHoverClose}
                       aria-label={`未提交更改，共 ${u.files} 个文件`}
                     >
                       <span className="my-git-row-main">
-                        <span className="truncate text-my-secondary">未提交的更改</span>
+                        <span className="truncate text-my-primary">未提交的更改</span>
                         <span className="my-git-count-pill tabular-nums">{u.files} 个文件</span>
                         {u.conflicts && <span className="my-git-conflict-pill">冲突</span>}
                       </span>
@@ -511,7 +514,10 @@ export function HistoryGraph({
                           </>
                         )}
                       </span>
-                      <span className="my-git-row-time text-my-tertiary">工作区</span>
+                      <span className="my-git-row-time my-git-row-workspace-link">
+                        <span>工作区</span>
+                        <ChevronRight size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                      </span>
                     </button>
                   </li>
                 )
@@ -615,6 +621,7 @@ export function HistoryGraph({
                         branchLabel,
                         activeBranch: branch,
                         anchorRect: event.currentTarget.getBoundingClientRect(),
+                        anchorX: event.clientX,
                         resolvedStats: resolvedStatsByHash?.get(commit.hash) ?? null
                       })
                     }

@@ -3,14 +3,19 @@ import {
   Check, ChevronRight, CircleCheck, CircleX, ClipboardCheck, FileDiff, FolderGit2,
   GitBranch, GitCommitHorizontal, MoreHorizontal, Network, Play, RefreshCw, SquareArrowOutUpRight, X,
 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type JSX,
+} from 'react'
 import { TaskMemberApplications } from '@/applications/TaskMemberApplications'
 import { TaskRuntimeGroup, supportsRuntimeGroup } from '@/applications/TaskRuntimeGroup'
 import { Select } from '@/components/Select'
-import { Button, Dropdown, DropdownItem, LazyStage, Modal, Segmented, SummaryDisclosure } from '@/my/ui'
+import { Button, Dropdown, DropdownItem, LazyStage, Modal, Segmented, SummaryDisclosure, useGlideHighlight } from '@/my/ui'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import type { TaskVerificationRecord, TaskVerificationSnapshot } from '@shared/task-verification'
-import { TaskAdoptionDialog } from './TaskAdoptionDialog'
 import { TaskCodeDeliveryDialog } from './TaskCodeDeliveryDialog'
 import { TaskEditorActions } from './TaskEditorActions'
 import { taskExecutionApi } from './api'
@@ -126,7 +131,15 @@ function Verification({ session, active }: { session: TaskExecutionSession; acti
           disabled={busy} placeholder="验证备注（选填）" onChange={event => setNote(event.target.value)} />
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button size="sm" variant="soft" disabled={busy} onClick={() => void finish('failed')}><X size={13} />未通过</Button>
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => void finish('passed')}><Check size={13} />验证通过</Button>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={busy || route === 'unknown'}
+            title={route === 'unknown' ? '请先确认请求去向' : undefined}
+            onClick={() => void finish('passed')}
+          >
+            <Check size={13} />验证通过
+          </Button>
         </div>
       </>}
       {error && <div data-verify-focus className="my-decision-enter flex items-center justify-between gap-2"><p className="te-alert-inline" role="alert">{error}</p>
@@ -136,12 +149,87 @@ function Verification({ session, active }: { session: TaskExecutionSession; acti
   </LazyStage>
 }
 
-export function TaskDevelopmentActions({ session, expanded, toggle, inline = false, onOpenGit }: {
+function DevOverflowMenu({
+  workspaceIsolation,
+  onOpenTest,
+  onOpenCode,
+  onOpenGit,
+  onOpenApply,
+  close,
+}: {
+  workspaceIsolation: TaskExecutionSession['workspace']['isolation']
+  onOpenTest: () => void
+  onOpenCode: () => void
+  onOpenGit?: () => void
+  onOpenApply: () => void
+  close: () => void
+}): JSX.Element {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const activeRef = useRef<HTMLElement | null>(null)
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null)
+  const glide = useGlideHighlight(containerRef, activeRef, hoveredKey)
+
+  const trackGlide = (eventTarget: EventTarget | null): void => {
+    const container = containerRef.current
+    const item = (eventTarget as HTMLElement | null)?.closest<HTMLElement>('.my-menu-item:not(:disabled)')
+    if (!container || !item) return
+    const index = Array.from(container.querySelectorAll('.my-menu-item')).indexOf(item)
+    activeRef.current = item
+    setHoveredKey(index >= 0 ? String(index) : item.textContent?.trim() || 'item')
+  }
+
+  const clearGlide = (): void => {
+    activeRef.current = null
+    setHoveredKey(null)
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      data-glide={glide.visible ? 'true' : undefined}
+      className="my-glide-list flex flex-col gap-0.5"
+      onMouseOver={(event) => trackGlide(event.target)}
+      onFocusCapture={(event) => trackGlide(event.target)}
+      onMouseLeave={clearGlide}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) clearGlide()
+      }}
+    >
+      <div
+        className="my-glide-pill"
+        data-visible={glide.visible ? 'true' : undefined}
+        data-instant={glide.instant ? 'true' : undefined}
+        style={glide.style}
+        aria-hidden="true"
+      />
+      <DropdownItem icon={<Play size={14} aria-hidden="true" />} onClick={() => { close(); onOpenTest() }}>
+        运行测试
+      </DropdownItem>
+      <DropdownItem icon={<GitCommitHorizontal size={14} aria-hidden="true" />} onClick={() => { close(); onOpenCode() }}>
+        交付代码
+      </DropdownItem>
+      {onOpenGit && (
+        <DropdownItem icon={<GitBranch size={14} aria-hidden="true" />} onClick={() => { close(); onOpenGit() }}>
+          Git 工作区
+        </DropdownItem>
+      )}
+      {workspaceIsolation === 'worktree' && (
+        <DropdownItem icon={<SquareArrowOutUpRight size={14} aria-hidden="true" />} onClick={() => { close(); onOpenApply() }}>
+          合回工作区
+        </DropdownItem>
+      )}
+    </div>
+  )
+}
+
+export function TaskDevelopmentActions({ session, expanded, toggle, inline = false, headless = false, onOpenGit, requestedDialog }: {
   session: TaskExecutionSession
   expanded: boolean
   toggle: () => void
   inline?: boolean
+  headless?: boolean
   onOpenGit?: () => void
+  requestedDialog?: { kind: 'apply' | 'code' | 'test'; nonce: number }
 }): JSX.Element {
   const { workspace, delivery } = session
   const members = [
@@ -165,6 +253,16 @@ export function TaskDevelopmentActions({ session, expanded, toggle, inline = fal
   const base = member.base?.replace(/^refs\/remotes\//, '')
   const close = () => setDialog(null)
   const header = useRef<HTMLElement>(null)
+  const lastHandledNonce = useRef<number>(0)
+
+  useEffect(() => {
+    if (!requestedDialog || requestedDialog.nonce === lastHandledNonce.current) return
+    lastHandledNonce.current = requestedDialog.nonce
+    if (requestedDialog.kind === 'test') {
+      setView(grouped && members.length > 1 ? 'group' : 'services')
+    }
+    setDialog(requestedDialog.kind)
+  }, [grouped, members.length, requestedDialog])
   useLayoutEffect(() => {
     if (dialog === 'test') header.current?.querySelector<HTMLButtonElement>('button[aria-pressed="true"]')?.focus({ preventScroll: true })
   }, [dialog, view])
@@ -174,7 +272,7 @@ export function TaskDevelopmentActions({ session, expanded, toggle, inline = fal
     setDialog('test')
   }
 
-  const controls = inline ? (
+  const controls = headless ? null : inline ? (
     <div className="te-dev-inline">
       <Button
         size="sm"
@@ -204,24 +302,14 @@ export function TaskDevelopmentActions({ session, expanded, toggle, inline = fal
         )}
       >
         {(close) => (
-          <>
-            <DropdownItem icon={<Play size={14} aria-hidden="true" />} onClick={() => { close(); openTestDialog() }}>
-              运行测试
-            </DropdownItem>
-            <DropdownItem icon={<GitCommitHorizontal size={14} aria-hidden="true" />} onClick={() => { close(); setDialog('code') }}>
-              交付代码
-            </DropdownItem>
-            {onOpenGit && (
-              <DropdownItem icon={<GitBranch size={14} aria-hidden="true" />} onClick={() => { close(); onOpenGit() }}>
-                Git 工作区
-              </DropdownItem>
-            )}
-            {workspace.isolation === 'worktree' && (
-              <DropdownItem icon={<SquareArrowOutUpRight size={14} aria-hidden="true" />} onClick={() => { close(); setDialog('apply') }}>
-                合回工作区
-              </DropdownItem>
-            )}
-          </>
+          <DevOverflowMenu
+            workspaceIsolation={workspace.isolation}
+            onOpenTest={openTestDialog}
+            onOpenCode={() => setDialog('code')}
+            onOpenGit={onOpenGit}
+            onOpenApply={() => setDialog('apply')}
+            close={close}
+          />
         )}
       </Dropdown>
     </div>
@@ -250,10 +338,14 @@ export function TaskDevelopmentActions({ session, expanded, toggle, inline = fal
     </div>
   )
 
-  return <div className={inline ? 'te-dev-tools te-dev-tools--inline' : 'te-dev-tools'}>
+  return <div className={headless ? undefined : inline ? 'te-dev-tools te-dev-tools--inline' : 'te-dev-tools'}>
     {controls}
-    <TaskAdoptionDialog open={dialog === 'apply'} session={session} close={close} />
-    <TaskCodeDeliveryDialog open={dialog === 'code'} session={session} close={close} />
+    <TaskCodeDeliveryDialog
+      open={dialog === 'code' || dialog === 'apply'}
+      initialMode={dialog === 'apply' ? 'adopt' : undefined}
+      session={session}
+      close={close}
+    />
     <Modal open={dialog === 'test'} onClose={close} width={grouped ? 620 : 540} placement="top" ariaLabel="运行测试">
       <div className="te-launch-modal te-test-dialog">
         <header ref={header} className="te-modal-header">

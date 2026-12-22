@@ -45,11 +45,11 @@ import {
 import { api, hasIpc } from '@/api'
 import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
 import { WorkspaceCompanionShell } from '@/crux/companion/WorkspaceCompanionShell'
-import { useTaskExecutions } from '@/crux/execution'
+import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import { useCrux } from '@/crux/store'
-import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
 import { PriorityIcon, StateGroupIcon } from '@/my/icons'
 import { PAGE_LAYOUTS, PageHeader, PageLayout } from '@/my/layout/PageLayout'
+import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
 import type { StateGroup } from '@/my/types'
 import {
@@ -63,12 +63,14 @@ import {
   EmptyState,
   NumberTicker,
   Segmented,
+  ShimmerText,
   SkeletonBlock,
   SkeletonGroup,
   Tooltip,
   useFlipList
 } from '@/my/ui'
 import { useApp } from '@/store'
+import type { CruxTask } from '@shared/crux'
 import {
   hasExternalWorkApi,
   type ExternalWorkAction,
@@ -78,19 +80,22 @@ import {
   type ExternalWorkProject,
   type ExternalWorkStatusCategory
 } from '@shared/external-work'
-import type { CruxTask } from '@shared/crux'
 import { deliveryExpectation } from '@shared/external-work/delivery'
-import { issueProjectChanged, linkedIssue } from './delivery-task'
 import { canReadTaskSpace, taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
-import { externalWorkStatus, indexExternalSessions, issueSessions } from './external-step'
-import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
 import { ExternalWorkDrawer } from './ExternalWorkDrawer'
 import { prefetchExternalWorkItem } from './attachment-cache'
+import { issueProjectChanged, linkedIssue } from './delivery-task'
 import {
+  externalWorkStatusMeta,
+  indexExternalSessions,
+  issueSessions,
+  type ExternalWorkStatusMeta,
+} from './external-step'
+import {
+  automaticJiraSpace,
   isStartAction,
   matchSpacesForExternalItem,
   promoteExternalItemToSpace,
-  automaticJiraSpace
 } from './jira-space-routing'
 import {
   compareVersionNamesDesc,
@@ -100,6 +105,7 @@ import {
   resolveJiraScopeQuery,
   saveSessionFocusedVersion
 } from './jql-presets'
+import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
 import { getExternalWorkPlugin } from './registry'
 import { useExternalWorkNav } from './store'
 import type { ExternalWorkQueryState, ExternalWorkSourceDescriptor } from './types'
@@ -380,6 +386,35 @@ function MiniAssigneeAvatar({ name }: { name: string }): JSX.Element {
   return (
     <span className={clsx('ew-mini-avatar', `is-tone-${tone}`)} aria-hidden="true">
       {initial}
+    </span>
+  )
+}
+
+function ExternalStepBadge({ meta }: { meta?: ExternalWorkStatusMeta }): JSX.Element | null {
+  if (!meta) return null
+  return (
+    <span
+      className="ew-step-badge"
+      data-tone={meta.tone}
+      data-working={meta.working ? 'true' : undefined}
+      data-waiting={meta.waiting ? 'true' : undefined}
+    >
+      {(meta.working || meta.waiting) && (
+        <span
+          className="te-status-dot"
+          data-tone={meta.tone}
+          data-active={meta.working ? 'true' : undefined}
+          data-waiting={meta.waiting ? 'true' : undefined}
+          aria-hidden="true"
+        />
+      )}
+      {meta.working ? (
+        <span key={meta.label} className="my-phase-swap">
+          <ShimmerText active>{meta.label}</ShimmerText>
+        </span>
+      ) : (
+        <span>{meta.label}</span>
+      )}
     </span>
   )
 }
@@ -677,7 +712,7 @@ export function ExternalWorkWorkspace({
     setError(null)
 
     if (!hasIpc || !hasExternalWorkApi(api.externalWork)) {
-      setError('当前尚未检测到外部任务源后台桥接，请完整退出并重新启动应用后再试。')
+      setError('外部任务源未就绪，请重启应用后重试')
       setInitialLoading(false)
       setRefetching(false)
       setLoadingMore(false)
@@ -930,7 +965,7 @@ export function ExternalWorkWorkspace({
       useApp.getState().pushToast({
         kind: 'info',
         title: `${item.ref.displayKey} 无法直接拖入该列`,
-        body: '远端工作流当前没有直达该状态的合法流转，请打开工单详情查看可用流转。'
+        body: '无直达该状态的流转，请在详情中选择'
       })
       return
     }
@@ -1000,11 +1035,11 @@ export function ExternalWorkWorkspace({
   const steps = useMemo(() => {
     return new Map(items.map(item => {
       const task = linkedTaskByRef.get(item.ref.remoteId)?.task
-      const rows = issueSessions(item, task, sessionsByIssue.get(item.ref.remoteId))
+      const rows = issueSessions(item, task, sessionsByIssue.get(item.ref.remoteId), context.key)
       const bounce = liveEntries[externalLiveKey(item.ref)]?.bounce
-      return [item.ref.remoteId, externalWorkStatus(item, task, rows, bounce?.toStatus === item.statusName ? bounce.detectedAt : 0)]
+      return [item.ref.remoteId, externalWorkStatusMeta(item, task, rows, bounce?.toStatus === item.statusName ? bounce.detectedAt : 0)]
     }))
-  }, [items, liveEntries, linkedTaskByRef, sessionsByIssue, context.state])
+  }, [items, liveEntries, linkedTaskByRef, sessionsByIssue, context.key])
 
   const isLocallyFiltered = visibleItems.length !== items.length || activeFacetCount > 0
 
@@ -1279,7 +1314,16 @@ export function ExternalWorkWorkspace({
   const renderedItem = selectedItem ?? lastSelectedRef.current
 
   if (!plugin) {
-    return <EmptyState title="未找到对应的外部任务源插件" description="请在应用集成中核对连接状态。" />
+    return (
+      <EmptyState
+        title="外部任务源不可用"
+        action={
+          <Button size="sm" variant="outline" onClick={() => useApp.getState().setPage('integrations')}>
+            检查集成连接
+          </Button>
+        }
+      />
+    )
   }
 
   const FilterSlot = plugin.FilterSlot
@@ -1462,7 +1506,12 @@ export function ExternalWorkWorkspace({
           >
             <span className="ew-live-dot" aria-hidden="true" />
             <span className="max-w-28 truncate text-my-xs text-my-secondary">{source.hostLabel}</span>
-            <ChevronDown size={11} className={clsx('text-my-icon-tertiary transition-transform', open && 'rotate-180')} />
+            <ChevronDown
+              size={11}
+              className="ew-chevron-flip shrink-0 text-my-icon-tertiary"
+              data-open={open || undefined}
+              aria-hidden="true"
+            />
           </button>
         </Tooltip>
       )}
@@ -1568,7 +1617,7 @@ export function ExternalWorkWorkspace({
                     <ListTree size={13} />
                   </button>
                 </Tooltip>
-                <Tooltip label="分栏审阅（左单右详，支持 ↑↓ 切换）" side="bottom">
+                <Tooltip label="分栏视图" side="bottom">
                   <button
                     type="button"
                     aria-label="布局：分栏审阅"
@@ -1689,12 +1738,7 @@ export function ExternalWorkWorkspace({
               </div>
             ) : visibleItems.length === 0 ? (
               <EmptyState
-                title={items.length > 0 ? '没有符合当前筛选条件的工单' : `当前条件下暂无 ${plugin.displayName} 工单`}
-                description={
-                  items.length > 0
-                    ? `已加载 ${items.length} 条工单，可清空搜索词或调整优先级、类型与版本筛选。`
-                    : '可以切换筛选预设、放宽项目条件或调整查询语句重新检索。'
-                }
+                title={items.length > 0 ? '暂无匹配工单' : `暂无 ${plugin.displayName} 工单`}
                 action={
                   <Button size="sm" variant="outline" onClick={handleResetFilters}>
                     <RotateCcw size={13} />重置筛选
@@ -1824,18 +1868,11 @@ export function ExternalWorkWorkspace({
                                 {isDropActive
                                   ? `松手流转至「${col.label}」`
                                   : statusCat === 'in_progress'
-                                    ? '暂无进行中工单'
+                                    ? '暂无进行中'
                                     : statusCat === 'review'
-                                      ? '暂无待验收工单'
-                                      : '当前暂无工单'}
+                                      ? '暂无待验收'
+                                      : '暂无工单'}
                               </p>
-                              <span className="ew-empty-hint">
-                                {statusCat === 'in_progress'
-                                  ? '拖入卡片可流转至进行中'
-                                  : statusCat === 'review'
-                                    ? '拖入卡片即可展开交付回写'
-                                    : '可切换筛选或按模块分组查看'}
-                              </span>
                             </div>
                           ) : (
                             col.items.map((item) => {
@@ -2001,7 +2038,7 @@ export function ExternalWorkWorkspace({
                                     </div>
 
                                     <div className="flex shrink-0 items-center gap-1.5">
-                                      {step && <span className="text-my-2xs text-my-secondary">{step}</span>}
+                                      <ExternalStepBadge meta={step} />
                                       <time className="text-my-2xs tabular-nums text-my-tertiary">
                                         {formatRelativeTime(item.updatedAt)}
                                       </time>
@@ -2086,8 +2123,10 @@ export function ExternalWorkWorkspace({
                                         </span>
                                       )}
                                     </span>
-                                      {step && <span className="shrink-0 text-my-secondary">{step}</span>}
-                                    <time className="shrink-0 tabular-nums">{formatRelativeTime(item.updatedAt)}</time>
+                                    <div className="flex shrink-0 items-center gap-1.5">
+                                      <ExternalStepBadge meta={step} />
+                                      <time className="shrink-0 tabular-nums">{formatRelativeTime(item.updatedAt)}</time>
+                                    </div>
                                   </div>
                                 </button>
                               )
@@ -2141,9 +2180,12 @@ export function ExternalWorkWorkspace({
                           className="ew-list-group-head"
                           onClick={() => setCollapsedListGroups((prev) => ({ ...prev, [col.id]: !prev[col.id] }))}
                         >
-                          {isGroupOpen
-                            ? <ChevronDown size={13} className="shrink-0 text-my-icon-tertiary" />
-                            : <ChevronRight size={13} className="shrink-0 text-my-icon-tertiary" />}
+                          <ChevronRight
+                            size={13}
+                            className="my-disclosure-chevron shrink-0 text-my-icon-tertiary"
+                            data-open={isGroupOpen || undefined}
+                            aria-hidden="true"
+                          />
                           {col.icon}
                           <span className="text-my-xs font-medium text-my-primary">{col.label}</span>
                           <span className="ew-column-count">
@@ -2248,7 +2290,7 @@ export function ExternalWorkWorkspace({
                                   </div>
 
                                   <div className="shrink-0">
-                                    {step && <span className="text-my-2xs text-my-secondary">{step}</span>}
+                                    <ExternalStepBadge meta={step} />
                                   </div>
 
                                   <span className="ew-list-status hidden shrink-0 md:inline-flex">

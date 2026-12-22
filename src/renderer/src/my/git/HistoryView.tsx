@@ -1,15 +1,16 @@
 import { clsx } from 'clsx'
 import {
-  ArrowLeft, ArrowUpRight, Check, ChevronDown, ChevronUp, ChevronsDownUp, ChevronsUpDown, Copy, FileCode2,
+  ArrowLeft, ArrowUpRight, ChevronRight, ChevronsDownUp, ChevronsUpDown, FileCode2,
   GitCommitHorizontal, Loader2, Maximize2, Minimize2, RefreshCw, Search, X
 } from 'lucide-react'
 import {
   useCallback, useEffect, useMemo, useRef, useState,
   type CSSProperties, type JSX, type PointerEvent as ReactPointerEvent, type ReactNode
 } from 'react'
+import { createPortal } from 'react-dom'
 import { api } from '@/api'
 import { projectRootKey } from '@/my/navigation'
-import { Button, Tooltip } from '@/my/ui'
+import { Button, CopyMorphIcon, DisclosureGrid, Tooltip } from '@/my/ui'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import {
   GIT_HISTORY_LIMIT,
@@ -273,10 +274,16 @@ function CommitDetails({
                     aria-expanded={bodyExpanded}
                     onClick={() => setBodyExpanded((v) => !v)}
                   >
-                    {bodyExpanded ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
-                    <span>{bodyExpanded ? '收起提交正文' : '展开提交正文'}</span>
+                    <ChevronRight
+                      size={12}
+                      className={clsx('transition-transform', bodyExpanded && 'rotate-90')}
+                      aria-hidden="true"
+                    />
+                    <span>{bodyExpanded ? '收起正文' : '提交正文'}</span>
                   </button>
-                  {bodyExpanded && <pre className="my-git-commit-body my-scrollbar mt-1.5 max-h-36 overflow-y-auto">{bodyText}</pre>}
+                  <DisclosureGrid mode="flow" open={bodyExpanded}>
+                    <pre className="my-git-commit-body my-scrollbar mt-1.5 max-h-36 overflow-y-auto">{bodyText}</pre>
+                  </DisclosureGrid>
                 </div>
               ) : (
                 <pre className="my-git-commit-body">{bodyText}</pre>
@@ -310,7 +317,7 @@ function CommitDetails({
               >
                 <GitCommitHorizontal size={12} aria-hidden="true" />
                 <span className="font-mono">{detail.commit.hash.slice(0, 8)}</span>
-                {copied ? <Check size={11} className="text-my-success-text" /> : <Copy size={11} className="text-my-icon-tertiary" />}
+                <CopyMorphIcon copied={copied} size={11} />
               </button>
 
               {detail.parent !== null && (
@@ -349,7 +356,7 @@ function CommitDetails({
           )}
 
           {detail.files.length === 0 ? (
-            <p className="my-item-description py-4">此比较下无文件改动。</p>
+            <p className="my-item-description py-4">无文件改动</p>
           ) : (
             <div className={clsx('my-git-detail-content', expanded && 'is-expanded')}>
               <div className="my-git-detail-files-box">
@@ -529,6 +536,8 @@ export interface HistoryViewProps {
   mode?: 'page' | 'modal'
   frameless?: boolean
   headerLeading?: ReactNode
+  /** When mounted inside GitWorkbench's persistent header, portal view-specific controls into this host. */
+  embeddedHeaderHost?: HTMLElement | null
   subHeader?: ReactNode
   refreshSignal?: number
   knownTaskIds?: ReadonlySet<string>
@@ -550,6 +559,7 @@ export function HistoryView({
   mode = 'page',
   frameless = false,
   headerLeading,
+  embeddedHeaderHost,
   subHeader,
   refreshSignal = 0,
   knownTaskIds,
@@ -927,115 +937,122 @@ export function HistoryView({
     }
   })
 
-  return (
-    <div
-      className={clsx('my-git-history-root', mode === 'modal' ? 'is-modal' : 'is-page', frameless && 'is-frameless')}
-      aria-label="提交历史"
-      aria-busy={isLoading}
-    >
-      {/* Top header: single unified bar without nested card chrome */}
-      <header className="my-git-history-header">
-        {headerLeading ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2">{headerLeading}</div>
-        ) : (
-          <div className="flex min-w-0 items-center gap-2">
-            <h2 className="truncate text-my-md font-medium text-my-primary">提交历史</h2>
-            {countDisplay !== null && (
-              <span className="my-git-count-badge tabular-nums" aria-label={`共 ${countDisplay} 条提交`}>
-                {countDisplay.toLocaleString()}
-              </span>
-            )}
-          </div>
-        )}
-
-        <div className="ml-auto flex min-w-0 shrink items-center gap-1.5">
-          {history && !modalShowingDetail && (
-            <div className="my-git-search-box" role="search">
-              <Search size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-              <input
-                type="text"
-                className="my-git-search-input"
-                value={searchInput}
-                placeholder="搜索提交 / 作者 / 哈希…"
-                aria-label="搜索提交记录，按 Enter 搜索全部历史"
-                onChange={(e) => handleSearchChange(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && searchInput.trim()) {
-                    e.preventDefault()
-                    runRemoteSearch(searchInput)
-                  } else if (e.key === 'Escape' && searchInput) {
-                    e.stopPropagation()
-                    clearSearch()
-                  }
-                }}
-              />
-              {searchInput && (
-                <button
-                  type="button"
-                  className="my-git-search-clear"
-                  aria-label="清除搜索"
-                  onClick={clearSearch}
-                >
-                  <X size={11} aria-hidden="true" />
-                </button>
-              )}
-            </div>
-          )}
-
-          {history && (
-            <RefFilterDropdown
-              refs={history.refs}
-              activeBranch={history.branch}
-              selectedRef={history.selectedRef}
-              disabled={false}
-              quickActions={quickActions}
-              onSelect={handleSelectRef}
-            />
-          )}
-
-          {canCompact && showListPane && !normalizedSearch && !remoteSearch && (
-            <Tooltip label={hasAnyCollapsed ? '展开已折叠提交' : '折叠连续提交与支线'}>
-              <button
-                type="button"
-                className="my-icon-control"
-                aria-label={hasAnyCollapsed ? '展开已折叠提交' : '折叠连续提交与支线'}
-                aria-pressed={hasAnyCollapsed}
-                onClick={toggleCompactAll}
-              >
-                {hasAnyCollapsed ? <ChevronsUpDown size={14} aria-hidden="true" /> : <ChevronsDownUp size={14} aria-hidden="true" />}
-              </button>
-            </Tooltip>
-          )}
-
-          <GraphLegendPopover />
-
-          <Tooltip label="刷新历史与仓库状态">
+  const hasEmbeddedHeader = embeddedHeaderHost !== undefined
+  const headerActions = (
+    <>
+      {history && !modalShowingDetail && (
+        <div className="my-git-search-box" role="search">
+          <Search size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+          <input
+            type="text"
+            className="my-git-search-input my-focus-none"
+            value={searchInput}
+            placeholder="搜索提交…"
+            aria-label="搜索提交、作者或哈希，按 Enter 搜全库"
+            onChange={(e) => handleSearchChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && searchInput.trim()) {
+                e.preventDefault()
+                runRemoteSearch(searchInput)
+              } else if (e.key === 'Escape' && searchInput) {
+                e.stopPropagation()
+                clearSearch()
+              }
+            }}
+          />
+          {searchInput && (
             <button
               type="button"
-              className="my-icon-control"
-              aria-label="刷新历史"
-              disabled={isLoading}
-              onClick={() => {
-                onAfterRefresh?.()
-                void readPage(null, history?.selectedRef ?? null, remoteSearch, { force: true })
-              }}
+              className="my-git-search-clear"
+              aria-label="清除搜索"
+              onClick={clearSearch}
             >
-              {isLoading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
-            </button>
-          </Tooltip>
-
-          {mode === 'modal' && onClose && (
-            <button
-              type="button"
-              className="my-icon-control"
-              aria-label="关闭提交历史"
-              onClick={onClose}
-            >
-              <X size={15} aria-hidden="true" />
+              <X size={11} aria-hidden="true" />
             </button>
           )}
         </div>
-      </header>
+      )}
+
+      {history && (
+        <RefFilterDropdown
+          refs={history.refs}
+          activeBranch={history.branch}
+          selectedRef={history.selectedRef}
+          disabled={false}
+          quickActions={quickActions}
+          onSelect={handleSelectRef}
+        />
+      )}
+
+      {history && <span className="my-toolbar-divider" aria-hidden="true" />}
+
+      <div className="my-git-header-tools">
+        {canCompact && showListPane && !normalizedSearch && !remoteSearch && (
+          <Tooltip label={hasAnyCollapsed ? '展开已折叠提交' : '折叠连续提交与支线'}>
+            <button
+              type="button"
+              className="my-icon-control my-git-header-icon-btn"
+              aria-label={hasAnyCollapsed ? '展开已折叠提交' : '折叠连续提交与支线'}
+              aria-pressed={hasAnyCollapsed}
+              onClick={toggleCompactAll}
+            >
+              {hasAnyCollapsed ? <ChevronsUpDown size={14} aria-hidden="true" /> : <ChevronsDownUp size={14} aria-hidden="true" />}
+            </button>
+          </Tooltip>
+        )}
+
+        <GraphLegendPopover />
+
+        <Tooltip label="刷新历史">
+          <button
+            type="button"
+            className="my-icon-control my-git-header-icon-btn"
+            aria-label="刷新历史"
+            disabled={isLoading}
+            onClick={() => {
+              onAfterRefresh?.()
+              void readPage(null, history?.selectedRef ?? null, remoteSearch, { force: true })
+            }}
+          >
+            {isLoading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+          </button>
+        </Tooltip>
+
+        {mode === 'modal' && onClose && (
+          <button
+            type="button"
+            className="my-icon-control my-git-header-icon-btn"
+            aria-label="关闭提交历史"
+            onClick={onClose}
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    </>
+  )
+
+  const content = (
+    <>
+      {hasEmbeddedHeader ? (
+        embeddedHeaderHost ? createPortal(headerActions, embeddedHeaderHost) : null
+      ) : (
+        <header className="my-git-history-header">
+          {headerLeading ? (
+            <div className="my-git-header-leading">{headerLeading}</div>
+          ) : (
+            <div className="my-git-header-leading">
+              <h2 className="truncate text-my-md font-medium text-my-primary">提交历史</h2>
+              {countDisplay !== null && (
+                <span className="my-git-tab-count tabular-nums" aria-label={`共 ${countDisplay} 条提交`}>
+                  {countDisplay.toLocaleString()}
+                </span>
+              )}
+            </div>
+          )}
+          <div className="my-git-header-trailing">{headerActions}</div>
+        </header>
+      )}
 
       {subHeader}
 
@@ -1044,7 +1061,7 @@ export function HistoryView({
           {remoteSearch ? (
             <>
               <span className="truncate text-my-xs text-my-secondary">
-                全库搜索「<strong className="font-medium text-my-primary">{remoteSearch}</strong>」 · 找到 {history.commits.length}{history.hasMore ? '+' : ''} 条提交
+                全库搜索「<strong className="font-medium text-my-primary">{remoteSearch}</strong>」 · {history.commits.length}{history.hasMore ? '+' : ''} 条
               </span>
               <button type="button" className="my-git-search-banner-btn ml-auto" onClick={clearSearch}>
                 清除搜索
@@ -1053,7 +1070,7 @@ export function HistoryView({
           ) : (
             <>
               <span className="truncate text-my-xs text-my-secondary">
-                已加载 {history.commits.length} 条中匹配 <strong className="font-medium text-my-primary tabular-nums">{visibleCommits.length}</strong> 条
+                当前 {history.commits.length} 条中匹配 <strong className="font-medium text-my-primary tabular-nums">{visibleCommits.length}</strong> 条
               </span>
               {history.hasMore && (
                 <button
@@ -1061,7 +1078,7 @@ export function HistoryView({
                   className="my-git-search-banner-btn is-primary"
                   onClick={() => runRemoteSearch(searchInput)}
                 >
-                  Enter 搜全库{history.totalCount ? `（${history.totalCount.toLocaleString()} 条）` : ''}
+                  Enter 搜全库{history.totalCount ? `（${history.totalCount.toLocaleString()}）` : ''}
                 </button>
               )}
               <button type="button" className="my-git-search-banner-btn ml-auto" onClick={clearSearch}>
@@ -1073,7 +1090,7 @@ export function HistoryView({
       )}
 
       {error && (
-        <div className="px-4 pt-2">
+        <div className="px-6 pt-3">
           <p className="my-git-notice text-my-warning-text" role="alert">{error}</p>
         </div>
       )}
@@ -1090,14 +1107,14 @@ export function HistoryView({
           <GitCommitHorizontal size={22} className="text-my-icon-tertiary" aria-hidden="true" />
           <p className="my-item-description">
             {remoteSearch
-              ? `未找到包含「${remoteSearch}」的提交记录。`
+              ? `未找到「${remoteSearch}」`
               : isLocalFiltering
-                ? `当前已加载的 ${history.commits.length} 条提交中未匹配「${searchInput.trim()}」。`
-                : '当前范围尚无提交记录。'}
+                ? `已加载的 ${history.commits.length} 条中未匹配「${searchInput.trim()}」`
+                : '当前范围无提交记录'}
           </p>
           {isLocalFiltering && history.hasMore && (
             <Button size="sm" variant="soft" onClick={() => runRemoteSearch(searchInput)}>
-              在全部 {history.totalCount?.toLocaleString() ?? ''} 条历史中搜索
+              搜全库（{history.totalCount?.toLocaleString() ?? ''} 条）
             </Button>
           )}
           {(remoteSearch || isLocalFiltering) && (
@@ -1133,6 +1150,7 @@ export function HistoryView({
                 uncommitted={effectiveUncommitted}
                 showUncommitted={showUncommitted}
                 selected={selected}
+                suppressHoverCard={mode === 'page' && selected !== null}
                 hasMore={!isLocalFiltering && history.hasMore}
                 limited={!isLocalFiltering && history.limited}
                 totalCount={isLocalFiltering ? visibleCommits.length : history.totalCount}
@@ -1189,6 +1207,24 @@ export function HistoryView({
           )}
         </div>
       )}
+    </>
+  )
+
+  if (hasEmbeddedHeader) {
+    return (
+      <div className="my-git-view-body" aria-label="提交历史" aria-busy={isLoading}>
+        {content}
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className={clsx('my-git-history-root', mode === 'modal' ? 'is-modal' : 'is-page', frameless && 'is-frameless')}
+      aria-label="提交历史"
+      aria-busy={isLoading}
+    >
+      {content}
     </div>
   )
 }

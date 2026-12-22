@@ -1,3 +1,25 @@
+@keyframes bot-assistant-drawer-in {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bot-assistant-drawer-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
+  }
+}
+
 .bot-assistant-drawer {
   width: 344px;
   min-width: 312px;
@@ -8,6 +30,12 @@
   min-height: 0;
   background: var(--my-bg-sidebar);
   border-left: 1px solid var(--my-border-subtle);
+  animation: bot-assistant-drawer-in var(--my-motion-normal) var(--my-ease-spring) backwards;
+}
+
+.bot-assistant-drawer[data-state='closing'] {
+  pointer-events: none;
+  animation: bot-assistant-drawer-out var(--my-motion-exit) var(--my-ease-exit) both;
 }
 
 @media (max-width: 1100px) {
@@ -166,6 +194,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .bot-assistant-drawer,
+  .bot-assistant-drawer[data-state='closing'] {
+    animation: none;
+  }
   .bot-status-pill,
   .bot-suggestion-row,
   .bot-suggestion-row > svg,

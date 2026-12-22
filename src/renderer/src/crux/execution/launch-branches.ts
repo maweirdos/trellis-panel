@@ -81,8 +81,19 @@ export function planLaunchBranches(
   const versions = jira ? externalRef?.fixVersionDetails : undefined
   const version = selectedFixVersion(externalRef)
   if (externalRef && version) externalRef.selectedFixVersionId = version.id
+  const versionStatus: 'none' | 'selected' | 'empty' | 'unknown' | 'ambiguous' = !jira
+    ? 'none'
+    : version
+      ? 'selected'
+      : versions === undefined
+        ? 'unknown'
+        : versions.length === 0
+          ? 'empty'
+          : 'ambiguous'
   const key = preferenceKey(subject, repo, version?.id)
-  const preferences = worktree && !previous && (!jira || version || versions?.length === 0) ? readPreferences(key) : []
+  const preferences = worktree && !previous && (!jira || version || versions?.length === 0 || versions === undefined)
+    ? readPreferences(key)
+    : []
   const repositories = launchRepositories(repo)
   let blocker: string | undefined
   let directMismatch = false
@@ -98,7 +109,6 @@ export function planLaunchBranches(
     const { repoIdentity, relPath, currentBranch } = member
     const business = relPath !== '.' || !repo.childRepos?.length
     const mapped = business && version ? matchingTargets(member, version.name) : []
-    const missingMapping = Boolean(version && business && !mapped.length)
     const targets = version && business ? versionBranches(member, version, versions ?? []) : targetNames(member)
     const override = draft.overrides?.[relPath]
     const preference = preferences.find(saved => saved.relPath === relPath && saved.repoIdentity === repoIdentity)
@@ -109,7 +119,18 @@ export function planLaunchBranches(
       : previous?.isolation === 'worktree' ? oldBase : undefined
     const savedTarget = previousTarget ?? preference?.targetBranch
     const auto = mapped.length === 1 ? mapped[0] : undefined
-    const preferred = savedTarget && targets.includes(savedTarget) ? savedTarget : auto
+    const safeCurrentFallback =
+      !previous &&
+      version &&
+      business &&
+      !mapped.length &&
+      currentBranch &&
+      targets.includes(currentBranch) &&
+      !conflictsWithRelease(currentBranch, version.name) &&
+      !versions?.some(other => other.name !== version.name && other.name === currentBranch)
+        ? currentBranch
+        : undefined
+    const preferred = savedTarget && targets.includes(savedTarget) ? savedTarget : (auto ?? safeCurrentFallback)
     const fallback = preference && preferred === preference.targetBranch ? startRef(preference) : defaultBase(member, preferred)
     const base = worktree ? override?.base ?? originalBase ?? fallback : currentBranch ?? ''
     const { baseBranch, remote } = splitRef(base)
@@ -122,6 +143,7 @@ export function planLaunchBranches(
     if (sync && !releaseMismatch && !mapped.length && targetBranch && targetBranch === baseBranch && !targets.includes(targetBranch)) {
       targets.push(targetBranch)
     }
+    const missingMapping = Boolean(version && business && !mapped.length && !targetBranch)
     if (releaseMismatch) {
       blocker ??= `${member.repoName} 的${worktree ? '起点' : '当前分支'}与 ${version?.name} 不符。${worktree ? '' : '请改用工作树。'}`
     }
@@ -162,10 +184,10 @@ export function planLaunchBranches(
     return [{ versionId, name: item.name, selected: Boolean(selected), choices }]
   }) : []
   return {
-    rows, key, blocker, versions, version, externalRef, directMismatch, extraVersions,
+    rows, key, blocker, versions, version, versionStatus, externalRef, directMismatch, extraVersions,
     members: rows.map(row => row.choice),
     sync: rows.some(row => row.choice.fetchRevision),
-    needsReview: rows.some(row => row.missingMapping) || Boolean(blocker) || (jira && !versions),
+    needsReview: rows.some(row => row.missingMapping) || Boolean(blocker),
   }
 }
 

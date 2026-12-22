@@ -623,8 +623,17 @@ export function ConversationRightPanel({
   </div> : null
 
   if (narrow) {
+    const wideSurface = renderedActive?.kind === 'changes'
+      || renderedActive?.kind === 'file'
+      || renderedActive?.kind === 'artifact'
     return (
-      <Modal open={isOpen} onClose={onHide} ariaLabel="会话工作台" placement="center" width="min(100%, var(--my-inspector-width-wide))">
+      <Modal
+        open={isOpen}
+        onClose={onHide}
+        ariaLabel="会话工作台"
+        placement="center"
+        width={wideSurface ? 'min(1040px, calc(100vw - 48px))' : 'min(100%, var(--my-inspector-width-wide))'}
+      >
         {content}
       </Modal>
     )
@@ -645,7 +654,13 @@ export function ConversationRightPanel({
     >
       <InteractionScope active={isOpen}>
         {presence.mounted && content && (
-          <aside className="conversation-right-panel" data-expanded={expanded ? 'true' : undefined} aria-label="会话工作台">
+          <aside
+            ref={(node) => { node?.toggleAttribute('inert', presence.state === 'closing') }}
+            className="conversation-right-panel"
+            data-state={presence.state}
+            data-expanded={expanded ? 'true' : undefined}
+            aria-label="会话工作台"
+          >
             {!expanded && isOpen && (
               <div
                 role="separator"

@@ -1,13 +1,14 @@
 import { clsx } from 'clsx'
 import {
-  Check, ChevronDown, ChevronRight, FileCode2, GitCommitHorizontal,
+  Check, ChevronRight, FileCode2, GitCommitHorizontal,
   Loader2, Minus, Plus, RefreshCw, Upload, X
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { api, hasIpc } from '@/api'
 import { Select } from '@/components/Select'
 import { projectRootKey } from '@/my/navigation'
-import { Button, Checkbox, EmptyState, Modal, SearchInput, Tooltip } from '@/my/ui'
+import { Button, Checkbox, DisclosureGrid, EmptyState, Modal, SearchInput, Tooltip } from '@/my/ui'
 import { useApp } from '@/store'
 import type { GitWorkspaceBranch, GitWorkspaceChange, GitWorkspaceMutationResult, GitWorkspaceSnapshot } from '@shared/git-workspace'
 import type { GitReadonlyFileDiff } from '@shared/types'
@@ -53,6 +54,8 @@ export interface WorkspaceViewProps {
   mode?: 'page' | 'modal'
   frameless?: boolean
   headerLeading?: ReactNode
+  /** When mounted inside GitWorkbench's persistent header, portal view-specific controls into this host. */
+  embeddedHeaderHost?: HTMLElement | null
   subHeader?: ReactNode
   refreshSignal?: number
   quickActions?: GitQuickActionHandlers
@@ -83,6 +86,7 @@ export function WorkspaceView({
   mode = 'page',
   frameless = false,
   headerLeading,
+  embeddedHeaderHost,
   subHeader,
   refreshSignal = 0,
   quickActions,
@@ -470,9 +474,13 @@ export function WorkspaceView({
             aria-expanded={!isCollapsed}
             onClick={() => toggleGroup(key)}
           >
-            {isCollapsed ? <ChevronRight size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}
+            <ChevronRight
+              size={12}
+              className={clsx('transition-transform', !isCollapsed && 'rotate-90')}
+              aria-hidden="true"
+            />
             <span>{title}</span>
-            <span className="my-git-count-badge tabular-nums">{items.length}</span>
+            <span className="my-git-tab-count tabular-nums">{items.length}</span>
           </button>
           <button
             type="button"
@@ -483,7 +491,7 @@ export function WorkspaceView({
             {key === 'staged' ? '全部取消' : '全部暂存'}
           </button>
         </div>
-        {!isCollapsed && (
+        <DisclosureGrid mode="flow" open={!isCollapsed} animated={items.length <= 40}>
           <ul className="my-git-ws-group-list">
             {items.length > 0 ? (
               items.map((item) => renderChangeItem(item, key))
@@ -491,86 +499,94 @@ export function WorkspaceView({
               <li className="px-3 py-1.5 text-my-2xs text-my-tertiary">无匹配文件</li>
             )}
           </ul>
-        )}
+        </DisclosureGrid>
       </section>
     )
   }
 
-  return (
-    <div
-      className={clsx('my-git-history-root', mode === 'modal' ? 'is-modal' : 'is-page', frameless && 'is-frameless')}
-      aria-label="工作区更改"
-      aria-busy={loading || Boolean(busy)}
-    >
-      <header className="my-git-history-header">
-        {headerLeading ? (
-          <div className="flex min-w-0 flex-1 items-center gap-2">{headerLeading}</div>
-        ) : (
-          <div className="flex min-w-0 items-center gap-2">
-            <h2 className="truncate text-my-md font-medium text-my-primary">工作区更改</h2>
-            {snapshot && (
-              <span className="my-git-count-badge tabular-nums">{totalRawCount}</span>
-            )}
-          </div>
-        )}
+  const hasEmbeddedHeader = embeddedHeaderHost !== undefined
+  const headerActions = (
+    <>
+      {snapshot && (
+        <BranchActionsDropdown
+          currentLabel={branchLabel}
+          ariaLabel={`当前工作分支 ${branchLabel}，点击执行快捷操作或切换分支`}
+          triggerTitle={`当前工作分支：${branchLabel}`}
+          ahead={currentBranchMeta?.ahead}
+          behind={currentBranchMeta?.behind}
+          disabled={Boolean(busy)}
+          sections={workspaceBranchSections}
+          selectedId={snapshot.branch}
+          quickActions={mergedWorkspaceQuickActions}
+          onSelectItem={(name) => {
+            const targetBranch = snapshot.branches.find((b) => b.name === name)
+            if (!targetBranch || targetBranch.current || !canMutate) return
+            if (quickActions?.onSwitchBranch) quickActions.onSwitchBranch(targetBranch.name)
+            else openDialog({ kind: 'switch-branch', branch: targetBranch })
+          }}
+        />
+      )}
 
-        <div className="ml-auto flex shrink-0 items-center gap-1.5">
-          {snapshot && (
-            <BranchActionsDropdown
-              currentLabel={branchLabel}
-              ariaLabel={`当前工作分支 ${branchLabel}，点击执行快捷操作或切换分支`}
-              triggerTitle={`当前工作分支：${branchLabel}（点击执行更新/推送/新建分支或切换本地分支）`}
-              ahead={currentBranchMeta?.ahead}
-              behind={currentBranchMeta?.behind}
-              disabled={Boolean(busy)}
-              sections={workspaceBranchSections}
-              selectedId={snapshot.branch}
-              quickActions={mergedWorkspaceQuickActions}
-              onSelectItem={(name) => {
-                const targetBranch = snapshot.branches.find((b) => b.name === name)
-                if (!targetBranch || targetBranch.current || !canMutate) return
-                if (quickActions?.onSwitchBranch) quickActions.onSwitchBranch(targetBranch.name)
-                else openDialog({ kind: 'switch-branch', branch: targetBranch })
-              }}
-            />
-          )}
+      {snapshot && <span className="my-toolbar-divider" aria-hidden="true" />}
 
-          {snapshot && snapshot.remotes.length > 0 && snapshot.branch && (
-            <Tooltip label="推送当前分支到远端">
-              <button
-                type="button"
-                className="my-icon-control"
-                aria-label="推送分支"
-                disabled={!canMutate || !snapshot.head}
-                onClick={() => (quickActions?.onPush ? quickActions.onPush() : openDialog({ kind: 'push' }))}
-              >
-                <Upload size={14} aria-hidden="true" />
-              </button>
-            </Tooltip>
-          )}
-
-          <Tooltip label="刷新工作区与仓库状态">
+      <div className="my-git-header-tools">
+        {snapshot && snapshot.remotes.length > 0 && snapshot.branch && (
+          <Tooltip label="推送当前分支到远端">
             <button
               type="button"
-              className="my-icon-control"
-              aria-label="刷新工作区"
-              disabled={loading || Boolean(busy)}
-              onClick={() => {
-                onAfterRefresh?.()
-                void loadStatus(false, true)
-              }}
+              className="my-icon-control my-git-header-icon-btn"
+              aria-label="推送分支"
+              disabled={!canMutate || !snapshot.head}
+              onClick={() => (quickActions?.onPush ? quickActions.onPush() : openDialog({ kind: 'push' }))}
             >
-              {loading || busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+              <Upload size={14} aria-hidden="true" />
             </button>
           </Tooltip>
+        )}
 
-          {mode === 'modal' && onClose && (
-            <button type="button" className="my-icon-control" aria-label="关闭 Git 窗口" onClick={onClose}>
-              <X size={15} aria-hidden="true" />
-            </button>
+        <Tooltip label="刷新工作区">
+          <button
+            type="button"
+            className="my-icon-control my-git-header-icon-btn"
+            aria-label="刷新工作区"
+            disabled={loading || Boolean(busy)}
+            onClick={() => {
+              onAfterRefresh?.()
+              void loadStatus(false, true)
+            }}
+          >
+            {loading || busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+          </button>
+        </Tooltip>
+
+        {mode === 'modal' && onClose && (
+          <button type="button" className="my-icon-control my-git-header-icon-btn" aria-label="关闭 Git 窗口" onClick={onClose}>
+            <X size={15} aria-hidden="true" />
+          </button>
+        )}
+      </div>
+    </>
+  )
+
+  const content = (
+    <>
+      {hasEmbeddedHeader ? (
+        embeddedHeaderHost ? createPortal(headerActions, embeddedHeaderHost) : null
+      ) : (
+        <header className="my-git-history-header">
+          {headerLeading ? (
+            <div className="my-git-header-leading">{headerLeading}</div>
+          ) : (
+            <div className="my-git-header-leading">
+              <h2 className="truncate text-my-md font-medium text-my-primary">工作区更改</h2>
+              {snapshot && (
+                <span className="my-git-tab-count tabular-nums">{totalRawCount}</span>
+              )}
+            </div>
           )}
-        </div>
-      </header>
+          <div className="my-git-header-trailing">{headerActions}</div>
+        </header>
+      )}
 
       {subHeader}
 
@@ -622,7 +638,7 @@ export function WorkspaceView({
           <EmptyState
             icon={<GitCommitHorizontal size={22} />}
             title="工作区干净"
-            description={`当前分支 ${branchLabel} 没有未提交的本地更改。`}
+            description={branchLabel}
             action={
               onOpenHistory ? (
                 <Button size="sm" variant="soft" onClick={onOpenHistory}>
@@ -643,7 +659,7 @@ export function WorkspaceView({
                   size="sm"
                   value={query}
                   onChange={setQuery}
-                  placeholder={`筛选 ${totalRawCount} 个改动文件…`}
+                  placeholder="筛选文件…"
                   ariaLabel="筛选改动文件"
                 />
               </div>
@@ -677,46 +693,57 @@ export function WorkspaceView({
                 handleCommit()
               }}
             >
-              <textarea
-                className="my-input my-git-ws-commit-input"
-                rows={2}
-                value={commitMessage}
-                disabled={!canMutate || snapshot.staged.length === 0}
-                maxLength={65_536}
-                placeholder={snapshot.staged.length > 0 ? '输入提交说明（Ctrl+Enter 提交）…' : '先暂存需要提交的文件…'}
-                aria-label="提交说明"
-                onChange={(e) => setCommitMessage(e.target.value)}
-                onKeyDown={(e) => {
-                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
-                    e.preventDefault()
-                    handleCommit()
-                  }
-                }}
-              />
+              <DisclosureGrid mode="flow" open={snapshot.staged.length > 0}>
+                <div className="my-git-ws-commit-drawer">
+                  <textarea
+                    className="my-input my-git-ws-commit-input"
+                    rows={2}
+                    value={commitMessage}
+                    disabled={!canMutate || snapshot.staged.length === 0}
+                    maxLength={65_536}
+                    placeholder="提交说明…"
+                    aria-label="提交说明"
+                    onChange={(e) => setCommitMessage(e.target.value)}
+                    onKeyDown={(e) => {
+                      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        handleCommit()
+                      }
+                    }}
+                  />
+                </div>
+              </DisclosureGrid>
               <div className="flex items-center justify-between gap-2">
                 {snapshot.staged.length === 0 ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    type="button"
-                    disabled={!canMutate || (snapshot.unstaged.length === 0 && snapshot.untracked.length === 0)}
-                    onClick={() => handleStage([...snapshot.unstaged.map((c) => c.path), ...snapshot.untracked])}
-                  >
-                    暂存全部更改
-                  </Button>
+                  <>
+                    <span className="text-my-2xs text-my-tertiary tabular-nums">
+                      未暂存 {snapshot.unstaged.length + snapshot.untracked.length} 项
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="soft"
+                      type="button"
+                      disabled={!canMutate || (snapshot.unstaged.length === 0 && snapshot.untracked.length === 0)}
+                      onClick={() => handleStage([...snapshot.unstaged.map((c) => c.path), ...snapshot.untracked])}
+                    >
+                      暂存全部更改
+                    </Button>
+                  </>
                 ) : (
-                  <span className="text-my-2xs text-my-tertiary tabular-nums">
-                    已暂存 {snapshot.staged.length} 个文件
-                  </span>
+                  <>
+                    <span className="text-my-2xs text-my-tertiary tabular-nums">
+                      已暂存 {snapshot.staged.length} 项
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      type="submit"
+                      disabled={!canMutate || !commitMessage.trim()}
+                    >
+                      提交
+                    </Button>
+                  </>
                 )}
-                <Button
-                  size="sm"
-                  variant="primary"
-                  type="submit"
-                  disabled={!canMutate || snapshot.staged.length === 0 || !commitMessage.trim()}
-                >
-                  提交
-                </Button>
               </div>
             </form>
           </aside>
@@ -724,7 +751,7 @@ export function WorkspaceView({
           <section className="my-git-ws-preview" aria-label="文件差异预览">
             {!selected ? (
               <div className="flex h-full items-center justify-center text-my-xs text-my-tertiary">
-                选择左侧文件查看差异内容
+                未选择文件
               </div>
             ) : (
               <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
@@ -881,6 +908,24 @@ export function WorkspaceView({
           </div>
         )}
       </Modal>
+    </>
+  )
+
+  if (hasEmbeddedHeader) {
+    return (
+      <div className="my-git-view-body" aria-label="工作区更改" aria-busy={loading || Boolean(busy)}>
+        {content}
+      </div>
+    )
+  }
+
+  return (
+    <div
+      className={clsx('my-git-history-root', mode === 'modal' ? 'is-modal' : 'is-page', frameless && 'is-frameless')}
+      aria-label="工作区更改"
+      aria-busy={loading || Boolean(busy)}
+    >
+      {content}
     </div>
   )
 }

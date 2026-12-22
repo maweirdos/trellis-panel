@@ -12,7 +12,12 @@ import { activeIntegrations } from './code-delivery-copies'
 import { assertPanelDirectories } from './panel-admission'
 import { inspectWorktreeDeletion, umbrellaFiles, worktreeRepositories } from './worktree-adoption'
 import { isValidHydratedDependency } from './worktree-dependency-links'
-import { adoptionGit as git, assertManagedWorktree, removeManagedMember } from './worktree-manager'
+import {
+  adoptionGit as git,
+  assertManagedWorktree,
+  isEphemeralWorktreeNoisePath,
+  removeManagedMember,
+} from './worktree-manager'
 
 type Member = ReturnType<typeof worktreeRepositories>[number]
 type Entry = WorktreeReclamation['members'][number]
@@ -68,6 +73,8 @@ function members(session: TaskExecutionSession): Member[] {
   return result
 }
 
+const DIR_STAT_BATCH_SIZE = 64
+
 async function directoryBytes(repo: Member): Promise<number> {
   const stack = ['']
   let bytes = 0
@@ -76,12 +83,18 @@ async function directoryBytes(repo: Member): Promise<number> {
     const prefix = stack.pop() ?? ''
     const dir = join(repo.source, prefix)
     if ((await lstat(dir)).isSymbolicLink()) throw new Error('目录已重定向')
+    const filesToStat: string[] = []
     for await (const item of await opendir(dir)) {
       if (++count > 300_000) throw new Error('文件过多，请手动核对')
       const relative = prefix ? `${prefix}/${item.name}` : item.name
       if (repo.exclude.includes(relative)) continue
       if (item.isDirectory() && !item.isSymbolicLink()) stack.push(relative)
-      else bytes += (await lstat(join(dir, item.name))).size
+      else filesToStat.push(join(dir, item.name))
+    }
+    for (let i = 0; i < filesToStat.length; i += DIR_STAT_BATCH_SIZE) {
+      const batch = filesToStat.slice(i, i + DIR_STAT_BATCH_SIZE)
+      const stats = await Promise.all(batch.map(filePath => lstat(filePath)))
+      for (const st of stats) bytes += st.size
     }
   }
   return bytes
@@ -119,6 +132,7 @@ async function checkPrivateFiles(session: TaskExecutionSession, repo: Member): P
   for (const path of ignored) {
     // Git can still list an ignored nested worktree as a single directory path.
     if (repo.exclude.some(key => path === `${key}/`)) continue
+    if (isEphemeralWorktreeNoisePath(path)) continue
     const name = repo.key === '.' ? path : `${repo.key}/${path}`
     if (!included.has(name) || !readRegular(repo.source, path).bytes.equals(readRegular(repo.root, path).bytes)) {
       throw new Error(`有本机独有文件 · ${path}`)
@@ -202,23 +216,38 @@ export async function inspectResources(session: TaskExecutionSession, days: Work
     view.members = progress.members.map(item => ({ key: item.key, removed: true, users: [], bytes: 0 }))
   } else {
     view.problem = retentionBlocker(session)
-    for (const repo of members(session)) {
+    const repos = members(session)
+    const inspectedMembers = await Promise.all(repos.map(async repo => {
       const saved = progress?.members.find(row => row.key === repo.key)
-      const row: Resource = { key: repo.key, removed: saved?.state === 'removed', users: [], bytes: saved?.state === 'removed' ? 0 : undefined }
-      view.members.push(row)
+      const row: Resource = {
+        key: repo.key,
+        removed: saved?.state === 'removed',
+        users: [],
+        bytes: saved?.state === 'removed' ? 0 : undefined,
+      }
       try {
         if (lstatSync(repo.source, { throwIfNoEntry: false })) {
           if (saved && (row.removed || directoryIdentity(repo.source) !== saved.directory)) throw new Error('工作树已替换')
-          const uses = await inspectWorkcopyUse(repo.source)
+          const [uses, bytes] = await Promise.all([
+            inspectWorkcopyUse(repo.source),
+            directoryBytes(repo),
+          ])
           row.users = [...new Set(uses.uses.map(use => use.owner.label + (use.state === 'unknown' ? ' · 待核对' : '')))]
-          row.bytes = await directoryBytes(repo)
-          if (row.users.length || view.problem) continue
+          row.bytes = bytes
+          if (row.users.length || view.problem) return { row }
         }
         const checked = await inspectMember(session, repo, saved)
-        entries.push(checked.entry)
-        revisions.push(checked.revision)
+        return { row, checked }
       } catch (error) {
         row.problem = error instanceof Error ? error.message : '目录状态待核对'
+        return { row }
+      }
+    }))
+    for (const item of inspectedMembers) {
+      view.members.push(item.row)
+      if (item.checked) {
+        entries.push(item.checked.entry)
+        revisions.push(item.checked.revision)
       }
     }
     if (!view.problem && entries.length === view.members.length && !progress) view.state = 'available'

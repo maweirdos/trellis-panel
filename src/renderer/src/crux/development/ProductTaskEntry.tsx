@@ -187,7 +187,7 @@ export function ProductTaskEntry({ snapshot, task, client, legacy, compact, disa
         prepare && view?.continuation ? view.continuation.selection.mode === 'device' ? '查看设备交接' : '查看需求变化' :
         view?.state === 'stopped' ? '查看执行结果' :
         view?.state === 'preparing' || readError ? '核对原操作' : view?.blockers.length ? '补齐开发条件' :
-          prepare && !target && engine.catalog.status === 'ready' ? '选择开发模型' : view ? '进入开发' : '查看工作记录'
+          prepare && !target && engine.catalog.status === 'ready' ? '选择开发模型' : view ? '进入开发' : '查看开发进展'
     return <div className="min-w-0 space-y-1">
       {compact === 'rail' && view && targetLine}
       {direct && fileFields}

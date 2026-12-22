@@ -461,6 +461,181 @@
   background: color-mix(in oklab, var(--my-txt-primary) 12%, transparent);
 }
 
+/* 时间线一体化执行节点：沿用 19px 时间轴对齐与无框轻悬停，消除突兀大白卡 */
+.task-discussion-exec-item {
+  position: relative;
+  display: grid;
+  grid-template-columns: 19px minmax(0, 1fr);
+  align-items: start;
+  gap: var(--my-space-10);
+  min-width: 0;
+}
+
+.task-discussion-exec-item::before {
+  content: '';
+  position: absolute;
+  left: 9px;
+  top: 22px;
+  bottom: -10px;
+  width: 1px;
+  background: var(--my-border-subtle);
+}
+
+.task-discussion-exec-item:last-child::before,
+.task-discussion-exec-item:has(+ .task-discussion-thread)::before {
+  display: none;
+}
+
+.task-discussion-exec-node {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  margin-top: 3px;
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-layer-2);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.task-discussion-exec-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-4);
+  width: calc(100% + var(--my-space-12));
+  min-width: 0;
+  margin-inline: calc(var(--my-space-6) * -1);
+  padding: var(--my-space-4) var(--my-space-6);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.task-discussion-exec-row:hover {
+  background: var(--my-bg-navigation-hover);
+}
+
+.task-discussion-exec-row:active {
+  background: var(--my-bg-layer-2-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.task-discussion-exec-row:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(var(--my-focus-width) * -1);
+}
+
+.task-discussion-exec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  width: 100%;
+  min-width: 0;
+}
+
+.task-discussion-exec-identity {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.task-discussion-exec-agent {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-primary);
+}
+
+.task-discussion-exec-verb {
+  flex-shrink: 0;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-tertiary);
+}
+
+.task-discussion-exec-repo {
+  flex-shrink: 0;
+  max-width: 132px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+}
+
+.task-discussion-exec-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  flex-shrink: 0;
+}
+
+.task-discussion-exec-time {
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--my-txt-tertiary);
+  white-space: nowrap;
+}
+
+.task-discussion-exec-arrow {
+  flex-shrink: 0;
+  color: var(--my-txt-icon-tertiary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.task-discussion-exec-row:hover .task-discussion-exec-arrow {
+  color: var(--my-txt-icon-primary);
+}
+
+.task-discussion-exec-sub {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-3);
+  min-width: 0;
+}
+
+.task-discussion-exec-summary {
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: var(--my-text-xs);
+  line-height: 1.45;
+  color: var(--my-txt-secondary);
+}
+
+.task-discussion-exec-summary.is-error {
+  color: var(--my-txt-danger-primary);
+}
+
+.task-discussion-exec-stats {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-6);
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+}
+
+.task-discussion-exec-diff {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  font-family: var(--my-font-mono);
+}
+
 .task-discussion-unavailable {
   margin: var(--my-space-6) 0 0;
   color: var(--my-txt-tertiary);

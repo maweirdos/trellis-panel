@@ -125,9 +125,9 @@
   grid-template-rows: 1fr;
   opacity: 1;
   transition:
-    grid-template-rows var(--my-dur-panel, 200ms) var(--my-ease-out),
-    opacity var(--my-dur-micro, 140ms) var(--my-ease-out),
-    padding-block var(--my-dur-panel, 200ms) var(--my-ease-out);
+    grid-template-rows var(--my-motion-normal) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    padding-block var(--my-motion-normal) var(--my-ease-out);
 }
 
 .conversation-composer-shell[data-collapsed='true'] {
@@ -166,8 +166,8 @@
   opacity: 0;
   pointer-events: none;
   transition:
-    grid-template-rows var(--my-dur-panel, 200ms) var(--my-ease-out),
-    opacity var(--my-dur-micro, 150ms) var(--my-ease-out);
+    grid-template-rows var(--my-motion-normal) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out);
 }
 
 .conversation-dock-slot[data-visible='true'] {
@@ -177,8 +177,18 @@
 }
 
 .conversation-dock-clip {
+  min-height: 0;
   overflow: hidden;
+  margin-bottom: 0;
+  transition: margin-bottom var(--my-motion-normal) var(--my-ease-out);
+}
+
+.conversation-dock-slot[data-visible='true'] > .conversation-dock-clip {
   margin-bottom: calc(-1 * var(--my-radius-composer));
+}
+
+.conversation-top-dock-anchor[data-stacked='true'] > .conversation-top-dock-slot {
+  z-index: 0;
 }
 
 .conversation-dock-surface {
@@ -458,6 +468,7 @@
 @media (prefers-reduced-motion: reduce) {
   .conversation-composer-shell,
   .conversation-dock-slot,
+  .conversation-dock-clip,
   .conversation-dock-chevron {
     transition-duration: 0.01ms !important;
   }
@@ -765,6 +776,44 @@
 
 .conversation-controls:empty {
   display: none;
+}
+
+.conversation-composer-dock-shell {
+  flex-shrink: 0;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  margin-block: 0;
+  border: 0;
+  overflow: hidden;
+}
+
+/* 始终裁切内层容器，避免 DisclosureGrid 在窗口遮挡或长帧中提前置 data-settled="true" 时，
+   0fr 过渡首帧将操作胶囊溢出到编写器后方（内部菜单/气泡/弹窗均经 Portal 挂载，不受影响）。 */
+.my-root .my-disclosure.conversation-composer-dock-shell > .my-disclosure-inner,
+.my-root .my-disclosure.conversation-composer-dock-shell[data-open='true'][data-settled='true'] > .my-disclosure-inner {
+  overflow: hidden;
+}
+
+.conversation-composer-dock {
+  padding: var(--my-space-6) var(--my-space-2) var(--my-space-4);
+  min-width: 0;
+}
+
+.conversation-composer-dock:empty {
+  display: none;
+}
+
+/* 当操作顶冠或胶囊停靠在编写器上方时，将回到底部按钮移至正文右侧外槽并保留底部呼吸留白，杜绝遮挡末行正文或卡片右上角按钮 */
+.acp-content:has(.conversation-top-dock-slot[data-visible='true']) > .conversation-timeline-viewport > .conversation-return-anchor,
+.acp-content:has(> .conversation-composer-dock-shell:not([data-open='false'])) > .conversation-timeline-viewport > .conversation-return-anchor {
+  inset-block-end: var(--my-space-12);
+  inset-inline-end: max(var(--my-space-10), calc((100% - var(--my-conversation-width)) / 2 - var(--my-space-44)));
+}
+
+.acp-content:has(.conversation-top-dock-slot[data-visible='true']) .conversation-timeline-list-end,
+.acp-content:has(> .conversation-composer-dock-shell:not([data-open='false'])) .conversation-timeline-list-end {
+  padding-block-end: var(--my-space-24);
 }
 
 .acp-composer-region > .my-feedback.is-bar {
@@ -1243,9 +1292,9 @@
   display: inline-flex;
   align-items: center;
   flex: none;
-  padding: var(--my-space-1) var(--my-space-6);
-  border-radius: var(--my-radius-full);
-  background: var(--my-bg-warning-subtle);
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
   color: var(--my-txt-warning-primary);
   font-size: var(--my-text-2xs);
   font-weight: var(--my-weight-normal);
@@ -1448,9 +1497,9 @@
   justify-content: space-between;
   gap: var(--my-space-8);
   padding: var(--my-space-8) var(--my-space-10);
-  border: 1px solid color-mix(in oklab, var(--my-border-danger-strong) 40%, var(--my-border-subtle));
+  border: 0;
   border-radius: var(--my-radius-base);
-  background: var(--my-bg-panel-header);
+  background: var(--my-bg-danger-subtle);
 }
 
 .conversation-request-high-risk-confirm-copy {

@@ -2,6 +2,7 @@ import './assistant.css'
 import { AlertCircle, ArrowLeft, Eye, Hand, Play, Plus, RefreshCw, Settings2, Square, X } from 'lucide-react'
 import { useState, type JSX } from 'react'
 import { PersonalPreferencesContent } from '@/conversation-workbench/PersonalPreferencesPanel'
+import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
 import { Button, SummaryDisclosure, Switch } from '@/my/ui'
 import type { BotSchedule } from '@shared/bot-domain'
 import { isActivePreflight, PreflightReviewList } from './PreflightReviewList'
@@ -49,8 +50,9 @@ export function AssistantCompanionDrawer({
   assistant,
 }: AssistantCompanionDrawerProps): JSX.Element | null {
   const [drilledFromActivity, setDrilledFromActivity] = useState(false)
+  const presence = usePresence(open, MOTION_EXIT_MS)
 
-  if (!open) return null
+  if (!presence.mounted) return null
   const snap = assistant.snapshot
   const needsYou = snap?.needsYou ?? []
   const adoptedRoutes = snap?.adoptedRoutes ?? []
@@ -71,7 +73,13 @@ export function AssistantCompanionDrawer({
   }
 
   return (
-    <aside className="bot-assistant-drawer" aria-label={activeTab === 'settings' ? 'CruxBot 偏好' : 'CruxBot 动态'}>
+    <aside
+      ref={(node) => { node?.toggleAttribute('inert', presence.state === 'closing') }}
+      className="bot-assistant-drawer"
+      data-state={presence.state}
+      aria-hidden={presence.state === 'closing' || undefined}
+      aria-label={activeTab === 'settings' ? 'CruxBot 偏好' : 'CruxBot 动态'}
+    >
       <header className="flex h-my-header shrink-0 items-center justify-between gap-2 border-b border-my-line px-3">
         <div className="flex min-w-0 items-center gap-1.5">
           {activeTab === 'settings' && drilledFromActivity && (

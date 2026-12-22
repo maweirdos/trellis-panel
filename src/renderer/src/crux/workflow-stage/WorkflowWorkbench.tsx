@@ -1,7 +1,7 @@
 import { ChevronRight, FileText, Palette } from 'lucide-react'
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { useTaskDraft, useTaskDraftField } from '@/crux/pages/task-detail/task-drafts'
-import { useCrux } from '@/crux/store'
+import { statusDisplayName, statusOf, useCrux } from '@/crux/store'
 import type { TaskMaterialReviewState } from '@/crux/task-materials/TaskMaterials'
 import { Field, textareaClass } from '@/crux/ui'
 import { Button, ContentClamp, DisclosureGrid } from '@/my/ui'
@@ -34,8 +34,16 @@ export function WorkflowWorkbench({ snapshot, task, cancelled, canHandle, action
   const testRun = task.workflow?.deliveryState?.testRuns.find(run => run.id === passed?.deliveryLinks?.testRunId)
   const reference = taskDesignReference(task)
   const returned = event && ['return_design', 'return_development', 'return_delivery'].includes(event.action)
-  const stageLabel = cancelled ? '已取消' : task.triagePending ? '待分拣' : !task.workflow ? '待安排'
-    : stage === 'developing' && task.workKind === 'code' ? '开发中' : getCruxTaskStageMetadata(stage).label
+  const state = statusOf(snapshot, task.statusId)
+  const stageLabel = cancelled
+    ? '已取消'
+    : task.triagePending
+      ? '待分拣'
+      : !task.workflow || stage === 'accepted'
+        ? (state ? statusDisplayName(state) : '待开始')
+        : stage === 'developing' && task.workKind === 'code'
+          ? '开发中'
+          : getCruxTaskStageMetadata(stage).label
   const defaultHandoffOpen = event?.action === 'request_info' || returned ||
     event?.assigneeId === actorId && (stage === 'testing' && event?.action === 'submit_test' || stage === 'acceptance' && event?.action === 'pass_test')
   const [handoffOpen, setHandoffOpen] = useState(defaultHandoffOpen)

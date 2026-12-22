@@ -1,8 +1,9 @@
 import './task-execution.css'
 import './task-development.css'
 import { ArrowRight, Check, ChevronRight, FileDiff, Folder, GitBranch, Loader2, RefreshCw, TriangleAlert, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useState, type JSX } from 'react'
-import { Button, Checkbox, DisclosureGrid, LazyStage, Modal, SummaryDisclosure } from '@/my/ui'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { splitDisplayFilePath } from '@/conversation-workbench/turnChangedFiles'
+import { Button, Checkbox, CopyMorphIcon, DisclosureGrid, LazyStage, Modal, SummaryDisclosure, Tooltip } from '@/my/ui'
 import type { TaskAdoptionMember, TaskAdoptionPreview } from '@shared/task-adoption'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { GitDeliveryGraph, type GitDeliveryGraphPhase } from './GitDeliveryGraph'
@@ -10,6 +11,16 @@ import { taskExecutionApi } from './api'
 import { useTaskExecutions } from './useTaskExecutions'
 
 function selectable(item: TaskAdoptionMember): boolean {
+  if (
+    item.state === 'conflict' ||
+    item.state === 'unverified' ||
+    item.state === 'error' ||
+    item.state === 'branch_mismatch' ||
+    item.state === 'applied' ||
+    item.state === 'no_changes'
+  ) {
+    return false
+  }
   return !item.applied && !item.problem && !!item.target && item.branch === item.target && item.files.length > 0
 }
 
@@ -25,6 +36,35 @@ function resolveWorktreeHint(session: TaskExecutionSession, memberKey: string): 
   return raw.replace(/\\/g, '/').split('/').filter(Boolean).at(-1) ?? null
 }
 
+function FilePathList({
+  title,
+  paths,
+  tone,
+}: {
+  title: string
+  paths: readonly string[]
+  tone?: 'danger'
+}): JSX.Element {
+  return (
+    <div className="min-w-0">
+      <span className={tone === 'danger' ? 'te-apply-section-title text-my-danger-text' : 'te-apply-section-title'}>
+        {title}
+      </span>
+      <ul className="te-apply-files my-scrollbar">
+        {paths.map(path => {
+          const { fileName, compactDirectory } = splitDisplayFilePath(path)
+          return (
+            <li key={path} className="te-apply-file-row" data-tone={tone} title={path}>
+              <span className="te-apply-file-name">{fileName}</span>
+              {compactDirectory && <span className="te-apply-file-dir">{compactDirectory}</span>}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
 function RepositoryRow({ item, checked, disabled, onChange, received }: {
   item: TaskAdoptionMember
   checked: boolean
@@ -32,44 +72,62 @@ function RepositoryRow({ item, checked, disabled, onChange, received }: {
   onChange: (checked: boolean) => void
   received: boolean
 }): JSX.Element {
-  const [expanded, setExpanded] = useState(false)
-  const mismatch = item.branch && item.target && item.target !== item.branch
+  const [expanded, setExpanded] = useState(Boolean(item.conflictFiles?.length))
+  const mismatch = item.state === 'branch_mismatch' || Boolean(item.branch && item.target && item.target !== item.branch)
+  const isUnverified = item.state === 'unverified' || Boolean(item.pendingRecordAt)
+  const isConflict = item.state === 'conflict' || Boolean(item.conflictFiles?.length)
+  const isDrifted = item.state === 'target_drifted' || Boolean(item.targetDrifted)
   const blocked = !item.applied && !selectable(item)
-  const label = mismatch ? '请切换原项目分支' : item.problem
+  const totalFiles = (item.conflictFiles?.length ?? 0) + item.files.length + (item.localFiles?.length ?? 0)
+  const label = isUnverified
+    ? item.problem || '上次合回结果待核对'
+    : isConflict
+      ? item.problem || `与目标分支存在 ${item.conflictFiles?.length ?? ''} 处合并冲突`
+      : mismatch
+        ? '请切换原项目分支'
+        : isDrifted
+          ? item.problem || `目标分支已领先${item.driftCount ? ` ${item.driftCount} 个提交` : ''}，请核对后再合回`
+          : item.problem
   return <section className={received && item.applied ? 'my-diff-accept-flash' : undefined}>
     <div className="te-apply-row" data-selected={checked}>
       <div className="flex w-5 shrink-0 justify-center">
-        {item.applied ? <Check size={16} className="my-check-draw text-my-success-text" aria-hidden />
+        {item.applied && !isUnverified ? <Check size={16} className="my-check-draw text-my-success-text" aria-hidden="true" />
           : blocked ? <TriangleAlert size={16} className="text-my-warning-text" aria-label="暂时无法合回" />
             : <Checkbox checked={checked} ariaLabel={`合回 ${item.name}`} disabled={disabled} onChange={onChange} />}
       </div>
       <button type="button" className="te-dev-trigger min-w-0 flex-1" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        <span className="grid min-w-0 flex-1 gap-1.5">
-          <span className="flex flex-wrap items-center gap-x-2">
-            <span className="my-item-title break-all">{item.name}</span>
-            {item.applied ? <span className="text-my-xs text-my-success-text">已合回</span>
-              : item.dirty && <span className="text-my-xs text-my-secondary">本地有修改</span>}
+        <span className="grid min-w-0 flex-1 gap-1">
+          <span className="flex min-w-0 items-center gap-x-2">
+            <span className="my-item-title truncate" title={item.name}>{item.name}</span>
+            {item.applied && !isUnverified ? <span className="shrink-0 text-my-xs text-my-success-text">已合回</span>
+              : isUnverified ? <span className="shrink-0 text-my-xs text-my-warning-text">待核对</span>
+                : isConflict ? <span className="shrink-0 text-my-xs text-my-danger-text">合并冲突</span>
+                  : isDrifted ? <span className="shrink-0 text-my-xs text-my-warning-text">目标已前进</span>
+                    : item.dirty && <span className="shrink-0 text-my-xs text-my-secondary">本地有修改</span>}
           </span>
-          {item.branch && <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-my-xs">
-            <GitBranch size={13} /><span className="break-all" title="原项目当前分支">{item.branch}</span>
-            {mismatch && <><ArrowRight size={13} /><span className="break-all text-my-warning-text" title="任务目标分支">{item.target}</span></>}
+          {item.branch && <span className="flex min-w-0 items-center gap-x-1.5 text-my-xs">
+            <GitBranch size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+            <span className="truncate font-mono text-my-2xs" title={item.branch}>{item.branch}</span>
+            {mismatch && <>
+              <ArrowRight size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+              <span className="truncate font-mono text-my-2xs text-my-warning-text" title={item.target ?? undefined}>{item.target}</span>
+            </>}
           </span>}
           {blocked && <span className="break-words text-my-xs text-my-warning-text" role="status">{label || '请核对目标分支'}</span>}
         </span>
-        {item.files.length > 0 && <span className="inline-flex shrink-0 items-center gap-1 text-my-xs tabular-nums" aria-label={`${item.files.length} 个文件`}>
-          <FileDiff size={13} />{item.files.length}
+        {item.files.length > 0 && <span className="inline-flex shrink-0 items-center gap-1 text-my-xs tabular-nums text-my-tertiary" aria-label={`${item.files.length} 个文件`}>
+          <FileDiff size={13} aria-hidden="true" />{item.files.length}
         </span>}
-        <ChevronRight size={14} className="my-disclosure-chevron" data-open={expanded} />
+        <ChevronRight size={14} className="my-disclosure-chevron shrink-0" data-open={expanded || undefined} aria-hidden="true" />
       </button>
     </div>
-    <DisclosureGrid mode="flow" open={expanded}>
-      <div className="grid select-text gap-2 break-all px-3 py-2 text-my-xs text-my-secondary">
-        {mismatch && item.problem && <p>{item.problem}</p>}
-        {!item.branch && item.target && <p>目标分支 {item.target}</p>}
-        {item.files.length > 0 && <div><span className="text-my-primary">{item.applied ? '已合回文件' : '待合回改动'}</span>
-          <ul className="mt-1 grid gap-1 font-mono">{item.files.map(path => <li key={path}>{path}</li>)}</ul></div>}
-        {!!item.localFiles?.length && <div><span className="text-my-primary">原项目未提交</span>
-          <ul className="mt-1 grid gap-1 font-mono">{item.localFiles.map(path => <li key={path}>{path}</li>)}</ul></div>}
+    <DisclosureGrid mode="flow" open={expanded} animated={totalFiles <= 40}>
+      <div className="te-apply-detail">
+        {mismatch && item.problem && <p className="break-words">{item.problem}</p>}
+        {!item.branch && item.target && <p className="truncate font-mono text-my-2xs" title={item.target}>目标分支 {item.target}</p>}
+        {!!item.conflictFiles?.length && <FilePathList title="冲突文件" paths={item.conflictFiles} tone="danger" />}
+        {item.files.length > 0 && <FilePathList title={item.applied && !isUnverified ? '已合回文件' : '待合回改动'} paths={item.files} />}
+        {!!item.localFiles?.length && <FilePathList title="原项目未提交" paths={item.localFiles} />}
       </div>
     </DisclosureGrid>
   </section>
@@ -89,6 +147,23 @@ export function TaskAdoptionDialog({ session, open, close }: {
   const [hoverApply, setHoverApply] = useState(false)
   const [error, setError] = useState('')
   const [receipt, setReceipt] = useState<string[]>([])
+  const [copiedRoot, setCopiedRoot] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => () => {
+    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+  }, [])
+
+  const copyRepoRoot = (): void => {
+    void navigator.clipboard?.writeText(session.workspace.repoRoot).then(() => {
+      setCopiedRoot(true)
+      if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null
+        setCopiedRoot(false)
+      }, 1800)
+    }).catch(() => undefined)
+  }
 
   useLayoutEffect(() => {
     if (!open) return
@@ -119,9 +194,7 @@ export function TaskAdoptionDialog({ session, open, close }: {
       }
       const { members } = result.data
       setPreview(result.data)
-      if (!members.some(item => item.problem) && refresh === 0) {
-        setSelected(members.filter(selectable).map(item => item.key))
-      }
+      setSelected(members.filter(selectable).map(item => item.key))
     }).catch(() => {
       if (current) {
         setPreview(undefined)
@@ -179,20 +252,44 @@ export function TaskAdoptionDialog({ session, open, close }: {
       <header className="te-modal-header">
         <h2 className="te-popover-title">合回当前分支</h2>
         <div className="flex items-center gap-1">
-          <Button size="sm" variant="ghost" aria-label="重新核对" title="重新核对" aria-disabled={busy} onClick={() => {
-            if (busy) return
-            setError('')
-            setReceipt([])
-            setLoading(true)
-            setRefresh(value => value + 1)
-          }}><RefreshCw size={14} className={loading && preview ? 'motion-safe:animate-spin' : undefined} /></Button>
-          <Button variant="ghost" size="sm" aria-label="关闭" onClick={dismiss} disabled={applying}><X size={16} /></Button>
+          <Tooltip label="重新核对">
+            <button
+              type="button"
+              className="my-icon-control"
+              aria-label="重新核对"
+              disabled={busy}
+              onClick={() => {
+                if (busy) return
+                setError('')
+                setReceipt([])
+                setLoading(true)
+                setRefresh(value => value + 1)
+              }}
+            >
+              <RefreshCw size={14} className={loading && preview ? 'motion-safe:animate-spin' : undefined} />
+            </button>
+          </Tooltip>
+          <Tooltip label="关闭">
+            <button type="button" className="my-icon-control" aria-label="关闭" onClick={dismiss} disabled={applying}>
+              <X size={15} />
+            </button>
+          </Tooltip>
         </div>
       </header>
       <div className="te-dev-content my-scrollbar py-3" aria-busy={busy}>
         <SummaryDisclosure className="min-w-0 pb-2 text-my-xs text-my-secondary" summaryClassName="flex max-w-full items-center gap-1.5 text-left hover:text-my-primary" summary={<>
-          <Folder size={14} /><span className="min-w-0 truncate">{session.workspace.repoName}</span>
-        </>}><div className="select-text break-all">{session.workspace.repoRoot}</div></SummaryDisclosure>
+          <Folder size={14} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+          <span className="min-w-0 truncate">{session.workspace.repoName}</span>
+        </>}>
+          <div className="te-repo-path-row">
+            <span className="te-repo-path-text" title={session.workspace.repoRoot}>{session.workspace.repoRoot}</span>
+            <Tooltip label={copiedRoot ? '已复制' : '复制路径'}>
+              <button type="button" className="my-icon-control shrink-0" aria-label="复制仓库路径" onClick={copyRepoRoot}>
+                <CopyMorphIcon copied={copiedRoot} size={12} />
+              </button>
+            </Tooltip>
+          </div>
+        </SummaryDisclosure>
         <LazyStage layout="flow" variant="subview" loading={!preview && loading} label="核对分支">
           {heroRow && (
             <div className="pb-2">
@@ -203,6 +300,7 @@ export function TaskAdoptionDialog({ session, open, close }: {
                 worktreeHint={resolveWorktreeHint(session, heroRow.key)}
                 fileCount={selectedFiles || heroRow.files.length}
                 phase={graphPhase}
+                loopPreview={hoverApply}
                 compact
               />
             </div>
@@ -222,8 +320,8 @@ export function TaskAdoptionDialog({ session, open, close }: {
         <Button
           size="sm"
           variant={done ? 'soft' : 'primary'}
-          disabled={!done && !selectedFiles}
-          aria-disabled={!done && (!selectedFiles || busy)}
+          disabled={!done && (!selectedFiles || busy)}
+          aria-busy={applying || undefined}
           title={!done && !busy && !selectedFiles ? '请先选择仓库' : undefined}
           onMouseEnter={() => { if (!done && selectedFiles > 0) setHoverApply(true) }}
           onFocus={() => { if (!done && selectedFiles > 0) setHoverApply(true) }}

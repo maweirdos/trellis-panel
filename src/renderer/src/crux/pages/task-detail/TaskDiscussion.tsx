@@ -1,11 +1,15 @@
 import './task-discussion.css'
-import { ArrowRight, Bot, ChevronDown, CircleDot, CornerUpLeft, MoreHorizontal, Plus, RotateCcw, Send, UserRound } from 'lucide-react'
+import { ArrowRight, Bot, Check, ChevronDown, ChevronRight, CircleDot, CornerUpLeft, FileCode2, MoreHorizontal, Plus, RotateCcw, Send, UserRound, Users } from 'lucide-react'
 import { Fragment, useId, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { AgentActivityMark } from '@/acp/AgentActivityMark'
+import { formatRelativeTime } from '@/acp/conversation-selection'
 import { api } from '@/api'
 import { promptDialog } from '@/components/Dialogs'
+import { AgentAvatar } from '@/crux/AgentAvatar'
+import { sessionPreviewLine } from '@/crux/execution/TaskLaunchAction'
 import { useCrux } from '@/crux/store'
 import { formatCollaborationTime } from '@/crux/ui'
-import { Avatar, Button, Dropdown, DropdownItem } from '@/my/ui'
+import { Avatar, Button, Dropdown, DropdownItem, ShimmerText } from '@/my/ui'
 import {
   type CruxActivity,
   type CruxComment,
@@ -13,6 +17,8 @@ import {
   type CruxTask,
   canConfirmTaskClarification,
 } from '@shared/crux'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
+import { executorDisplayName, isSessionActive, statusToneLabel, toAvatarId } from '@workspace/collaboration/execution/helpers'
 import { TaskPostFiles } from './TaskPostFiles'
 import { useTaskDraftField, type TaskDraft } from './task-drafts'
 import { useTaskSource, type TaskMutation, type TaskSourceOwner } from './use-task-source'
@@ -38,6 +44,7 @@ interface MentionOption {
 type FeedEntry =
   | { kind: 'activity'; key: string; at: string; activity: CruxActivity }
   | { kind: 'thread'; key: string; at: string; root: CruxComment; replies: CruxComment[] }
+  | { kind: 'execution'; key: string; at: string; session: TaskExecutionSession }
 
 type FeedRenderBlock =
   | FeedEntry
@@ -84,7 +91,12 @@ function isDuplicatedCommentActivity(activity: CruxActivity, comments: readonly 
   })
 }
 
-function buildFeed(snapshot: CruxSnapshot, comments: readonly CruxComment[], activities: readonly CruxActivity[]): FeedEntry[] {
+function buildFeed(
+  snapshot: CruxSnapshot,
+  comments: readonly CruxComment[],
+  activities: readonly CruxActivity[],
+  sessions: readonly TaskExecutionSession[] = [],
+): FeedEntry[] {
   const rootComments = comments.filter((comment) => !comment.parentId || !comments.some((candidate) => candidate.id === comment.parentId))
   const childrenByParent = new Map<string, CruxComment[]>()
   for (const comment of comments) {
@@ -114,6 +126,12 @@ function buildFeed(snapshot: CruxSnapshot, comments: readonly CruxComment[], act
     key: `activity:${activity.id}`,
     at: activity.at,
     activity
+  })))
+  entries.push(...sessions.map((session) => ({
+    kind: 'execution' as const,
+    key: `execution:${session.id}`,
+    at: session.updatedAt || session.createdAt,
+    session
   })))
   return entries.slice().sort((left: FeedEntry, right: FeedEntry) => timestamp(left.at) - timestamp(right.at))
 }
@@ -185,7 +203,18 @@ function renderCommentBody(body: string, memberNames: readonly string[]): ReactN
   })
 }
 
-export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, taskDraft, source: parentSource, feedFilter: controlledFilter }: {
+export function TaskDiscussion({
+  snapshot,
+  task,
+  actorId,
+  disabled,
+  mutate,
+  taskDraft,
+  source: parentSource,
+  feedFilter: controlledFilter,
+  sessions = [],
+  onOpenSession,
+}: {
   taskDraft: TaskDraft
   snapshot: CruxSnapshot
   task: CruxTask
@@ -194,6 +223,8 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
   mutate: TaskMutation
   source?: TaskSourceOwner
   feedFilter?: 'all' | 'comments'
+  sessions?: readonly TaskExecutionSession[]
+  onOpenSession?: (session: TaskExecutionSession) => void
 }): JSX.Element {
   const context = useCrux((state) => state.workspaceContext)
   const ownSource = useTaskSource({ taskId: task.id, spaceId: task.spaceId, embedded: Boolean(parentSource) })
@@ -221,7 +252,7 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
     [snapshot.members, snapshot.spaces, task.spaceId]
   )
   const memberNames = useMemo(() => members.map((member) => member.name), [members])
-  const feed = useMemo(() => buildFeed(snapshot, comments, activities), [snapshot, comments, activities])
+  const feed = useMemo(() => buildFeed(snapshot, comments, activities, sessions), [snapshot, comments, activities, sessions])
   const filteredFeed = useMemo(
     () => (feedFilter === 'comments' ? feed.filter((entry) => entry.kind === 'thread') : feed),
     [feed, feedFilter]
@@ -330,7 +361,7 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
       <div className="task-discussion-feed" role="feed" aria-label="任务动态流">
         {blocks.length === 0 && (
           <p className="task-discussion-empty">
-            {feedFilter === 'comments' ? '暂无讨论评论，可在下方直接输入。' : '暂无动态'}
+            {feedFilter === 'comments' ? '暂无评论' : '暂无动态'}
           </p>
         )}
         {blocks.map((block) => {
@@ -358,6 +389,105 @@ export function TaskDiscussion({ snapshot, task, actorId, disabled, mutate, task
                   <span>{block.activity.text}</span>
                   <time dateTime={block.activity.at}>{formatCollaborationTime(block.activity.at)}</time>
                 </p>
+              </article>
+            )
+          }
+          if (block.kind === 'execution') {
+            const { session } = block
+            const tone = statusToneLabel(session)
+            const working = isSessionActive(session) && session.status !== 'awaiting_approval' && session.status !== 'reconciling'
+            const waiting = session.status === 'awaiting_approval' || session.status === 'reconciling'
+            const agentName = executorDisplayName(session.executor)
+            const rawPreview = sessionPreviewLine(session)
+            const preview = rawPreview.startsWith(agentName)
+              ? rawPreview.slice(agentName.length).replace(/^[\s:：·—-]+/, '').trim()
+              : rawPreview
+            const intentVerb = session.intent === 'plan' ? '规划' : session.intent === 'review' ? '复核' : '执行'
+            const files = session.delivery?.files ?? []
+            const additions = files.reduce((sum, file) => sum + file.additions, 0)
+            const deletions = files.reduce((sum, file) => sum + file.deletions, 0)
+            const failedChecks = (session.delivery?.checks ?? []).filter((check) => !check.passed).length
+            const ts = Date.parse(session.updatedAt || session.createdAt) || undefined
+            const relTime = formatRelativeTime(ts)
+            const hasStats = files.length > 0 || failedChecks > 0
+            return (
+              <article key={block.key} className="task-discussion-exec-item">
+                <span className="task-discussion-exec-node" aria-hidden="true">
+                  {working ? (
+                    <AgentActivityMark size={13} active />
+                  ) : session.executor.kind === 'defined_agent' ? (
+                    <AgentAvatar avatarId={toAvatarId(session.executor.avatarId)} size={19} />
+                  ) : (
+                    <Users size={11} className="text-my-icon-secondary" />
+                  )}
+                </span>
+
+                <button
+                  type="button"
+                  className="task-discussion-exec-row"
+                  data-tone={tone.tone}
+                  onClick={() => onOpenSession?.(session)}
+                  aria-label={`打开与 ${agentName} 的执行工作区 · ${tone.label}`}
+                >
+                  <span className="task-discussion-exec-head">
+                    <span className="task-discussion-exec-identity">
+                      <span className="my-item-title task-discussion-exec-agent">{agentName}</span>
+                      <span className="task-discussion-exec-verb">{intentVerb}</span>
+                      {session.workspace.repoName && (
+                        <span className="task-discussion-exec-repo">{session.workspace.repoName}</span>
+                      )}
+                    </span>
+                    <span className="task-discussion-exec-meta">
+                      <span className="collab-ws-inline-status" data-tone={tone.tone}>
+                        {tone.tone === 'success' ? (
+                          <Check size={10} className="shrink-0" aria-hidden="true" />
+                        ) : (
+                          <span
+                            className="collab-ws-card-dot"
+                            data-tone={tone.tone}
+                            data-active={working ? 'true' : undefined}
+                            data-waiting={waiting ? 'true' : undefined}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>{working ? <ShimmerText active>{tone.label}</ShimmerText> : tone.label}</span>
+                      </span>
+                      {relTime && <time className="task-discussion-exec-time">{relTime}</time>}
+                      <ChevronRight size={13} className="task-discussion-exec-arrow" aria-hidden="true" />
+                    </span>
+                  </span>
+
+                  {(preview || hasStats) && (
+                    <span className="task-discussion-exec-sub">
+                      {preview && (
+                        <span className={`task-discussion-exec-summary ${session.status === 'failed' ? 'is-error' : ''}`}>
+                          {preview}
+                        </span>
+                      )}
+                      {(files.length > 0 || failedChecks > 0) && (
+                        <span className="task-discussion-exec-stats">
+                          {files.length > 0 && (
+                            <>
+                              <FileCode2 size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                              <span className="tabular-nums">{files.length} 改动</span>
+                              {(additions > 0 || deletions > 0) && (
+                                <span className="task-discussion-exec-diff tabular-nums">
+                                  {additions > 0 && <span className="text-my-success-text">+{additions}</span>}
+                                  {deletions > 0 && <span className="text-my-danger-text">-{deletions}</span>}
+                                </span>
+                              )}
+                            </>
+                          )}
+                          {failedChecks > 0 && (
+                            <span className="text-my-danger-text tabular-nums">
+                              {files.length > 0 ? '· ' : ''}{failedChecks} 项检查未通过
+                            </span>
+                          )}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </button>
               </article>
             )
           }

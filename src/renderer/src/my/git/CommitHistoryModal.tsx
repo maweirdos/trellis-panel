@@ -56,7 +56,7 @@ export function CommitHistoryModal({
     <Modal
       open={open}
       placement="center"
-      width={940}
+      width="min(1160px, 92vw)"
       onClose={() => {
         setSelectedOverride(null)
         onClose()

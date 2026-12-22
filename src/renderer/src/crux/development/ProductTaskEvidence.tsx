@@ -1,5 +1,5 @@
-import { useRef, useState, type JSX, type ReactNode } from 'react'
 import { Check, FileText, ScrollText } from 'lucide-react'
+import { useRef, useState, type JSX, type ReactNode } from 'react'
 import { Button, LabeledDisclosure, NumberTicker } from '@/my/ui'
 import { isAcpPermissionReviewable } from '@shared/acp-permission-review'
 import type { ProductTaskView } from '@shared/product-task-entry'

@@ -1,5 +1,5 @@
 import './external-work.css'
-import { ArrowUpRight, GitCommitHorizontal, RefreshCw, Send } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, GitCommitHorizontal, RefreshCw, Send } from 'lucide-react'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
 import { Select } from '@/components/Select'
@@ -85,7 +85,12 @@ function DeliveryBody({ scope, detail, plugin, initialActionId, session, task, o
   const issue = fresh && (fresh.item.updatedAt ?? 0) >= (detail.item.updatedAt ?? 0) ? fresh : detail
   const { item, actions } = issue
   const key = externalLiveKey(item.ref)
-  const [actionId, setActionId] = useState(initialActionId ?? actions.find(row => row.semantic === 'deliver')?.id ?? '')
+  const [actionId, setActionId] = useState(
+    initialActionId
+      ?? actions.find(row => row.semantic === 'deliver')?.id
+      ?? actions.find(row => row.targetCategory === 'review')?.id
+      ?? '',
+  )
   const action = actions.find(row => row.id === actionId) ?? null
   const [summary, setSummary] = useState('')
   const [deployment, setDeployment] = useState('')
@@ -109,7 +114,7 @@ function DeliveryBody({ scope, detail, plugin, initialActionId, session, task, o
   const sessionError = useTaskExecutions(state => state.error)
   const bounce = useExternalWorkLiveCache(state => state.entries[key]?.bounce)
   const candidates = (rows: TaskExecutionSession[]) => issueSessions(item, task, rows.filter(row =>
-    row.workspaceKey === workspace && row.intent === 'implement' && row.externalRef?.connectionRevision === scope.connectionRevision))
+    row.workspaceKey === workspace && row.intent === 'implement' && row.externalRef?.connectionRevision === scope.connectionRevision), workspace)
   const matches = candidates(sessions)
   const records = ledger?.rows.filter(row => row.workspace === ledger.workspace && row.revision === scope.connectionRevision &&
     row.expected.projectId === item.projectId && row.delivery && row.state === 'done') ?? []
@@ -136,9 +141,11 @@ function DeliveryBody({ scope, detail, plugin, initialActionId, session, task, o
   const missing = deliveryBlocker(action, active, after)
   const blocked = !showActions || !!missing || manualRequired && !manualResult.trim()
   const revision = JSON.stringify([active?.id, active?.updatedAt, active?.turnDelivery?.commandId, commits, checks, links, missing, after, manual])
-  const staleQuote = Boolean(quoted && quoted !== revision)
+  const evidenceSignature = JSON.stringify([active?.id, commits, checks, links])
+  const staleQuote = Boolean(quoted && quoted !== evidenceSignature)
   const latestRevision = useRef(revision)
   latestRevision.current = revision
+  const prefilledSessionRef = useRef<string | null>(null)
   const last = ledger?.rows.at(-1)
   const recovering = needsRecovery(last)
   const fixed = task?.workflow?.deliveryState
@@ -174,6 +181,26 @@ function DeliveryBody({ scope, detail, plugin, initialActionId, session, task, o
   useEffect(() => {
     if (ready && selected === undefined && active) setSelected(active.id)
   }, [ready, selected, active])
+
+  // Auto-prefill real session evidence once per selected session so users skip 3 repetitive quote clicks.
+  useEffect(() => {
+    if (!ready || !active || prefilledSessionRef.current === active.id) return
+    prefilledSessionRef.current = active.id
+    let usedEvidence = false
+    if (commits.length > 0 && !summary.trim()) {
+      setSummary(describeCommits(commits))
+      usedEvidence = true
+    }
+    if (links.length === 1 && !deployment.trim()) {
+      setDeployment(links[0].url)
+      usedEvidence = true
+    }
+    if (checks.length > 0 && !verification.trim()) {
+      setVerification(describeChecks(checks))
+      usedEvidence = true
+    }
+    if (usedEvidence) setQuoted(evidenceSignature)
+  }, [active, checks, commits, deployment, evidenceSignature, links, ready, summary, verification])
 
   async function authorize(): Promise<void> {
     if (!current() || blocked) throw new Error('任务已变化，请重新核对。')
@@ -291,59 +318,135 @@ function DeliveryBody({ scope, detail, plugin, initialActionId, session, task, o
           <p role="status" className="text-my-warning-text">{last.workspace === ledger?.workspace && last.revision === scope.connectionRevision
             ? `${last.target} · ${last.state === 'sync' ? '远端已完成，待同步本地' : '上次回写待核对'}`
             : '请在原工作区和连接中核对。'}</p>
-        ) : showActions && (<>
-          <div className="flex flex-wrap gap-1.5">
-            {!actions.length && <span>暂无可用流转</span>}
-            {actions.map(row => <Button key={row.id} size="sm" aria-pressed={row.id === actionId} disabled={busy}
-              variant={row.id === actionId ? 'surface' : 'ghost'} className="max-w-full"
-              onClick={() => { setActionId(row.id); setError('') }}>
-              <span className="truncate">{row.name}{row.targetStatusName !== row.name && ` → ${row.targetStatusName}`}</span>
-            </Button>)}
-          </div>
-          {!!actions.length && <DisclosureGrid mode="flow" open={!missing}>
-            <fieldset className="min-w-0 space-y-2" disabled={busy || !!missing}>
-              <legend>写入 {plugin.displayName} 评论{action?.requiresComment ? '（必填）' : ''}</legend>
-              {!!commits.length && <Button size="sm" variant="ghost" disabled={staleQuote} onClick={() => {
-                setQuoted(revision)
-                setSummary([summary.trim(), describeCommits(commits)].filter(Boolean).join('\n'))
-              }}>
-                <GitCommitHorizontal size={13} />引用提交（{commits.length}）
-              </Button>}
-              <textarea aria-label="提交摘要" placeholder="提交摘要" rows={3} className="ew-textarea" value={summary} onChange={event => setSummary(event.target.value)} />
-              <input aria-label="部署链接" placeholder="部署链接" type="url" className="ew-textarea" value={deployment} onChange={event => setDeployment(event.target.value)} />
-              {!!links.length && <Select size="sm" ariaLabel="引用已核对的测试入口" placeholder="引用测试入口"
-                disabled={staleQuote} value={links.find(link => link.url === deployment)?.id ?? ''}
-                options={links.map(link => ({ value: link.id, label: link.target }))}
-                onChange={id => {
-                  const link = links.find(row => row.id === id)
-                  if (link) { setQuoted(revision); setDeployment(link.url) }
-                }} />}
-              {!!checks.length && <>
-                <Button size="sm" variant="ghost" aria-expanded={showChecks} onClick={() => setShowChecks(!showChecks)}>查看自测</Button>
-                <DisclosureGrid mode="flow" open={showChecks}>
-                  <div className="space-y-1 whitespace-pre-wrap break-words">
-                    {checks.map(check => <div key={JSON.stringify([check.key, check.target])}>
-                      <p>{describeChecks([check])}</p>
-                      {check.note && <p className="text-my-tertiary">本机备注 · {check.note}</p>}
-                    </div>)}
-                    <Button size="sm" variant="surface" disabled={staleQuote} onClick={() => {
-                      setQuoted(revision)
-                      setVerification([verification.trim(), describeChecks(checks)].filter(Boolean).join('\n'))
-                    }}>引用结果</Button>
-                  </div>
-                </DisclosureGrid>
-              </>}
-              <textarea aria-label="开发自测" required={manualRequired} placeholder={manualRequired ? '自测结果（必填）' : '自测结果'}
-                rows={3} className="ew-textarea" value={manualRequired ? manualResult : verification}
-                onChange={event => manualRequired ? setManualResult(event.target.value) : setVerification(event.target.value)} />
+        ) : showActions && (
+          <div className="flex min-w-0 flex-col">
+            <div className="flex flex-wrap gap-1.5">
+              {!actions.length && <span>暂无可用流转</span>}
+              {actions.map(row => <Button key={row.id} size="sm" aria-pressed={row.id === actionId} disabled={busy}
+                variant={row.id === actionId ? 'surface' : 'ghost'} className="max-w-full"
+                onClick={() => { setActionId(row.id); setError('') }}>
+                <span className="truncate">{row.name}{row.targetStatusName !== row.name && ` → ${row.targetStatusName}`}</span>
+              </Button>)}
+            </div>
+            {!!actions.length && <DisclosureGrid mode="flow" open={!missing}>
+              <fieldset className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0 pt-3.5" disabled={busy || !!missing}>
+              <div className="te-popover-field">
+                <div className="te-field-label">
+                  <span>{plugin.displayName} 评论摘要{action?.requiresComment ? '（必填）' : ''}</span>
+                  {!!commits.length && (
+                    <button
+                      type="button"
+                      className="te-inline-action"
+                      disabled={staleQuote}
+                      onClick={() => {
+                        setQuoted(evidenceSignature)
+                        setSummary([summary.trim(), describeCommits(commits)].filter(Boolean).join('\n'))
+                      }}
+                    >
+                      <GitCommitHorizontal size={12} aria-hidden="true" />
+                      <span>引用提交（{commits.length}）</span>
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  aria-label="提交摘要"
+                  placeholder="提交摘要"
+                  rows={3}
+                  className="my-input my-scrollbar w-full resize-none"
+                  value={summary}
+                  onChange={event => setSummary(event.target.value)}
+                />
+              </div>
+
+              <div className="te-popover-field">
+                <span className="te-field-label">部署链接</span>
+                <input
+                  aria-label="部署链接"
+                  placeholder="https://…"
+                  type="url"
+                  className="my-input w-full"
+                  value={deployment}
+                  onChange={event => setDeployment(event.target.value)}
+                />
+                {!!links.length && (
+                  <Select
+                    size="sm"
+                    className="w-full"
+                    ariaLabel="引用已核对的测试入口"
+                    placeholder="引用测试入口"
+                    disabled={staleQuote}
+                    value={links.find(link => link.url === deployment)?.id ?? ''}
+                    options={links.map(link => ({ value: link.id, label: link.target }))}
+                    onChange={id => {
+                      const link = links.find(row => row.id === id)
+                      if (link) { setQuoted(evidenceSignature); setDeployment(link.url) }
+                    }}
+                  />
+                )}
+              </div>
+
+              <div className="te-popover-field">
+                <div className="te-field-label">
+                  <span>开发自测{manualRequired ? '（必填）' : ''}</span>
+                  {!!checks.length && (
+                    <button
+                      type="button"
+                      className="te-inline-action"
+                      aria-expanded={showChecks}
+                      onClick={() => setShowChecks(!showChecks)}
+                    >
+                      <ChevronRight size={11} className="my-disclosure-chevron" data-open={showChecks || undefined} aria-hidden="true" />
+                      <span>自测记录（{checks.length}）</span>
+                    </button>
+                  )}
+                </div>
+                <div className="flex min-w-0 flex-col">
+                  <textarea
+                    aria-label="开发自测"
+                    required={manualRequired}
+                    placeholder={manualRequired ? '自测结果（必填）' : '自测结果'}
+                    rows={3}
+                    className="my-input my-scrollbar w-full resize-none"
+                    value={manualRequired ? manualResult : verification}
+                    onChange={event => manualRequired ? setManualResult(event.target.value) : setVerification(event.target.value)}
+                  />
+                  {!!checks.length && (
+                    <DisclosureGrid mode="flow" open={showChecks}>
+                      <div className="pt-2">
+                        <div className="space-y-1.5 whitespace-pre-wrap break-words rounded-my-base border border-my-line bg-my-layer-1 p-2.5">
+                          {checks.map(check => <div key={JSON.stringify([check.key, check.target])}>
+                            <p>{describeChecks([check])}</p>
+                            {check.note && <p className="text-my-tertiary">本机备注 · {check.note}</p>}
+                          </div>)}
+                          <Button size="sm" variant="surface" disabled={staleQuote} onClick={() => {
+                            setQuoted(evidenceSignature)
+                            setVerification([verification.trim(), describeChecks(checks)].filter(Boolean).join('\n'))
+                          }}>引用结果</Button>
+                        </div>
+                      </div>
+                    </DisclosureGrid>
+                  )}
+                </div>
+              </div>
+
               {staleQuote && <p role="alert" className="text-my-warning-text">会话或记录已变，请核对引用内容。
                 <Button size="sm" variant="ghost" onClick={() => setQuoted(undefined)}>已核对</Button>
               </p>}
               <Slot detail={issue} selectedAction={action} comment={summary} onCommentChange={setSummary} />
-            </fieldset>
-          </DisclosureGrid>}
-        </>)}
-        {!recovering && route === 'manual' && missing && <p role="status" className="my-decision-enter break-all text-my-warning-text">{missing}</p>}
+              </fieldset>
+            </DisclosureGrid>}
+          </div>
+        )}
+        {!recovering && route === 'manual' && missing && (
+          <div role="status" className="my-decision-enter flex flex-wrap items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2 text-my-warning-text">
+            <span className="min-w-0 flex-1 break-words">{missing}</span>
+            {active && onOpenSession && (
+              <Button size="sm" variant="soft" onClick={() => onOpenSession(active)}>
+                去验证
+              </Button>
+            )}
+          </div>
+        )}
         {error && <p role="alert" className="break-words text-my-danger-text">{error}</p>}
         {(recovering || (showActions && !!actions.length)) && <div className="flex justify-end">
           <Button size="sm" variant="primary" disabled={busy || !ledger || (!recovering && (staleQuote || blocked || !action || !!action.requiredFields.length))} onClick={() => void submit()}>

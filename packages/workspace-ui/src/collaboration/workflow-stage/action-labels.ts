@@ -13,6 +13,6 @@ export function hasAssignedNextStep(task: CruxTask): boolean {
 }
 
 export function workflowActionLabel(action: CruxTaskAction, task: CruxTask): string {
-  if (action === 'arrange' && hasAssignedNextStep(task)) return '选择下一步'
+  if (action === 'arrange' && hasAssignedNextStep(task)) return '推进任务'
   return action === 'decline' && task.workflow && !task.triagePending ? '取消任务' : WORKFLOW_ACTION_LABELS[action]
 }

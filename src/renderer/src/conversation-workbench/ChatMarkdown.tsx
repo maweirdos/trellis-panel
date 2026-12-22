@@ -1,5 +1,5 @@
 import { memo, useContext, useMemo } from 'react'
-import { ChatCodeBlock } from '@/components/ChatCodeBlock'
+import { ChatCodeBlock, UserInlineCodeBlockContext } from '@/components/ChatCodeBlock'
 import { MarkdownView } from '@/components/MarkdownView'
 import { ChatProjectFileLinks, resolveChatProjectFile } from './chatProjectFileLinks'
 import { splitMarkdownBlocks } from './markdownStreamBlocks'
@@ -24,9 +24,17 @@ export const ChatMarkdown = memo(function ChatMarkdown({ text, isStreaming = fal
     () => (user ? 'user-message-markdown' : shouldPreserveAssistantLineBreaks(text) ? 'assistant-message-preserve-lines' : undefined),
     [user, text],
   )
-  return <MarkdownView content={text} surface="chat" chatCodeBlock={ChatCodeBlock} blocks={blocks}
-    chatFileLinks={chatFileLinks}
-    chatArtifactLinks={files?.artifact}
-    className={className}
-    data-streaming={isStreaming ? '' : undefined} />
+  const view = (
+    <MarkdownView content={text} surface="chat" chatCodeBlock={ChatCodeBlock} blocks={blocks}
+      chatFileLinks={chatFileLinks}
+      chatArtifactLinks={files?.artifact}
+      className={className}
+      data-streaming={isStreaming ? '' : undefined} />
+  )
+  if (!user) return view
+  return (
+    <UserInlineCodeBlockContext.Provider value>
+      {view}
+    </UserInlineCodeBlockContext.Provider>
+  )
 })

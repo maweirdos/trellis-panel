@@ -19,6 +19,16 @@ export const taskAdoptionRequestSchema = taskAdoptionPreviewRequestSchema.extend
 })
 export type TaskAdoptionRequest = z.infer<typeof taskAdoptionRequestSchema>
 
+export type TaskAdoptionMemberState =
+  | 'ready'
+  | 'applied'
+  | 'no_changes'
+  | 'branch_mismatch'
+  | 'target_drifted'
+  | 'conflict'
+  | 'unverified'
+  | 'error'
+
 export interface TaskAdoptionMember {
   key: string
   name: string
@@ -29,6 +39,11 @@ export interface TaskAdoptionMember {
   applied: boolean
   dirty: boolean
   localFiles?: string[]
+  state?: TaskAdoptionMemberState
+  conflictFiles?: string[]
+  targetDrifted?: boolean
+  driftCount?: number
+  pendingRecordAt?: string
 }
 
 export interface TaskAdoptionPreview {

@@ -1,38 +1,31 @@
-import { ArrowUpRight, Bell, Check, ChevronRight, Code2, GitBranch, MessageSquare, MoreHorizontal, Star, Trash2, X } from 'lucide-react'
-import { useEffect, useId, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
+import { Bell, Bug, Check, ChevronRight, Code2, FileText, GitBranch, MessageSquare, MoreHorizontal, Star, Trash2, X } from 'lucide-react'
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { api, hasIpc } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
 import { openTaskWorkThread } from '@/conversation-workbench/task-work-navigation'
-import { TaskWorkflow } from '@/crux/TaskWorkflow'
 import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
-import { TaskCodeResources } from '@/crux/code-resources/TaskCodeResources'
 import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
-import { TaskExecutionHistoryTab, TaskLaunchAction, useTaskExecutions } from '@/crux/execution'
-import { matchesPanelTask } from '@/crux/execution/launch-helpers'
+import { TaskLaunchAction } from '@/crux/execution/TaskLaunchAction'
+import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import { resolveTaskGitChoices, useSpaceGitRepos } from '@/crux/git/space-git-repos'
-import { TaskInputPanel, type TaskInputPreparation } from '@/crux/governance/TaskInputPanel'
+import type { TaskInputPreparation } from '@/crux/governance/TaskInputPanel'
 import { memberOf, useCrux } from '@/crux/store'
 import { openOrdinaryTaskConversation } from '@/crux/task-conversation'
-import { TaskConversationSupplement } from '@/crux/task-materials/TaskConversationSupplement'
-import { TaskExecutionDocuments } from '@/crux/task-materials/TaskExecutionDocuments'
-import { TaskDocumentEditor } from '@/crux/task-materials/TaskMaterials'
-import { TaskRequirementSummary } from '@/crux/task-materials/TaskRequirementSummary'
 import { TaskDocumentScope, useTaskDocuments } from '@/crux/task-materials/task-document-scope'
 import { formatCollaborationTime } from '@/crux/ui'
-import { openExternalWorkItemInMyTasks } from '@/external-work/store'
-import { CommitHistoryModal } from '@/my/git/CommitHistoryModal'
 import { PageContent, PageLayout } from '@/my/layout/PageLayout'
 import { prefersReducedMotion } from '@/my/motion'
-import { Button, Checkbox, DisclosureGrid, Dropdown, DropdownItem, Tabs, Tooltip } from '@/my/ui'
+import { Button, Checkbox, DisclosureGrid, Dropdown, DropdownItem, LazyStage, Tabs, Tooltip } from '@/my/ui'
 import { InteractionScope } from '@/utils/interaction-scope'
 import { isOrdinaryConversationTask } from '@shared/conversation/task-scope'
 import { type CruxSnapshot, type CruxTask, currentPostInput, fixedPostInput } from '@shared/crux'
 import { getCruxLightweightTaskCapabilities } from '@shared/crux-domain/lightweight'
 import { canStartAssignedTaskPlan, currentTaskTestPass, currentTaskTestSubmission, getCruxTaskStageMetadata } from '@shared/crux-domain/workflow'
+import { matchesExternalPanelIdentity } from '@shared/task-execution-session'
 import { taskInputCanonical } from '@shared/team-canonical'
-import type { TaskInputRead } from '@shared/team-task-inputs'
+import { requiresWorkflowCodeDelivery, type TaskInputRead, type TeamTaskStatusView } from '@shared/team-task-inputs'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
-import { NewTaskModal } from './TaskCreateModal'
+import { isSessionActive } from '@workspace/collaboration/execution/helpers'
 import { TaskConversationResults } from './task-detail/TaskConversationResults'
 import { TaskDiscussion } from './task-detail/TaskDiscussion'
 import { TaskExternalSourcePanel } from './task-detail/TaskExternalSourcePanel'
@@ -41,11 +34,22 @@ import { TaskLinks } from './task-detail/TaskLinks'
 import { TaskPostControls, updatePostAssignmentOrStatus } from './task-detail/TaskPostControls'
 import { TaskPostBody, TaskPostTitle, type TaskPostSelection } from './task-detail/TaskPostEditor'
 import { TaskPostFiles } from './task-detail/TaskPostFiles'
-import { TaskProgressPanel } from './task-detail/TaskProgressPanel'
 import { TaskProperties } from './task-detail/TaskProperties'
 import { PersonalTaskHistory, TeamTaskHistory } from './task-detail/TrellisTaskHistory'
 import { useTaskDraft } from './task-detail/task-drafts'
 import { canReadTaskSpace, taskActorId, taskSourceKey, useTaskMutation, useTaskSource, useTaskSurfaceGeneration } from './task-detail/use-task-source'
+
+const TaskWorkflow = lazy(() => import('@/crux/TaskWorkflow').then((m) => ({ default: m.TaskWorkflow })))
+const TaskCodeResources = lazy(() => import('@/crux/code-resources/TaskCodeResources').then((m) => ({ default: m.TaskCodeResources })))
+const TaskExecutionHistoryTab = lazy(() => import('@/crux/execution/TaskExecutionHistoryTab').then((m) => ({ default: m.TaskExecutionHistoryTab })))
+const TaskInputPanel = lazy(() => import('@/crux/governance/TaskInputPanel').then((m) => ({ default: m.TaskInputPanel })))
+const TaskConversationSupplement = lazy(() => import('@/crux/task-materials/TaskConversationSupplement').then((m) => ({ default: m.TaskConversationSupplement })))
+const TaskExecutionDocuments = lazy(() => import('@/crux/task-materials/TaskExecutionDocuments').then((m) => ({ default: m.TaskExecutionDocuments })))
+const TaskDocumentEditor = lazy(() => import('@/crux/task-materials/TaskMaterials').then((m) => ({ default: m.TaskDocumentEditor })))
+const TaskRequirementSummary = lazy(() => import('@/crux/task-materials/TaskRequirementSummary').then((m) => ({ default: m.TaskRequirementSummary })))
+const CommitHistoryModal = lazy(() => import('@/my/git/CommitHistoryModal').then((m) => ({ default: m.CommitHistoryModal })))
+const NewTaskModal = lazy(() => import('./TaskCreateModal').then((m) => ({ default: m.NewTaskModal })))
+const TaskProgressPanel = lazy(() => import('./task-detail/TaskProgressPanel').then((m) => ({ default: m.TaskProgressPanel })))
 
 function DetailDisclosure({
   title,
@@ -198,6 +202,7 @@ export interface TaskFocusTarget {
   tab?: 'activity' | 'workflow' | 'runs'
   commentId?: string
   focusComposer?: boolean
+  focusLaunch?: boolean
 }
 
 export interface EmbeddedTaskPostProps {
@@ -280,7 +285,7 @@ function TaskDetails({
   companion
 }: {
   snapshot: CruxSnapshot
-  task: CruxTask
+  task: TeamTaskStatusView
   embedded?: boolean
   onClose(): void
   onContinue?(): void
@@ -302,15 +307,30 @@ function TaskDetails({
   const sessions = useTaskExecutions((state) => state.sessions)
   const ensureExecutionsSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
   const taskSessions = useMemo(
-    () => sessions.filter(session => matchesPanelTask(session, {
-      workspaceKey: context.key, taskId: task.id, taskCreatedAt: task.createdAt, spaceId: task.spaceId,
-    })),
-    [sessions, context.key, task.id, task.spaceId, task.createdAt],
+    () => sessions.filter((session) =>
+      matchesExternalPanelIdentity(session, {
+        workspaceKey: context.key,
+        taskId: task.id,
+        taskCreatedAt: task.createdAt,
+        spaceId: task.spaceId,
+        externalRef: task.externalRef
+      }).matched
+    ),
+    [sessions, context.key, task.id, task.spaceId, task.createdAt, task.externalRef]
   )
+  const preferredSession = useMemo(() => {
+    if (taskSessions.length === 0) return undefined
+    const waiting = taskSessions.find((item) => item.status === 'awaiting_approval' || item.status === 'reconciling')
+    if (waiting) return waiting
+    const active = taskSessions.find((item) => isSessionActive(item))
+    return active ?? taskSessions[0]
+  }, [taskSessions])
   const spaceGit = useSpaceGitRepos(task.spaceId)
   const [taskGitOpen, setTaskGitOpen] = useState(false)
+  const taskGitMountedRef = useRef(false)
+  if (taskGitOpen) taskGitMountedRef.current = true
   const taskGitChoices = useMemo(() => {
-    const taskSpecific = resolveTaskGitChoices(task, taskSessions, spaceGit.selectedPath ?? undefined)
+    const taskSpecific = resolveTaskGitChoices(task, taskSessions, spaceGit.selectedPath ?? undefined, context.key)
     const seen = new Set(taskSpecific.map((item) => item.path.toLowerCase()))
     const merged = [...taskSpecific]
     for (const item of spaceGit.choices) {
@@ -320,7 +340,7 @@ function TaskDetails({
       }
     }
     return merged
-  }, [task, taskSessions, spaceGit.selectedPath, spaceGit.choices])
+  }, [task, taskSessions, spaceGit.selectedPath, spaceGit.choices, context.key])
   const knownSpaceTaskIds = useMemo(
     () => new Set(snapshot.tasks.filter((t) => t.spaceId === task.spaceId).map((t) => t.id)),
     [snapshot.tasks, task.spaceId]
@@ -340,26 +360,46 @@ function TaskDetails({
   }, [companion, consumePendingOpenSession, pendingOpenSession, task.id, taskSessions])
   const source = useTaskSource({ spaceId: task.spaceId, taskId: task.id, embedded })
   const { mutate, error, pending } = useTaskMutation(source)
-  const [propertiesOpen, setPropertiesOpen] = useState<boolean>(() => (
-    companion ? !companion.isSplit : !embedded
-  ))
-  const prevSplitRef = useRef<boolean | undefined>(companion?.isSplit)
-  useEffect(() => {
-    if (!companion) return
-    if (prevSplitRef.current === companion.isSplit) return
-    prevSplitRef.current = companion.isSplit
-    // 进入双栏伴随态自动收拢右侧属性栏释放正文宽度；退出双栏自动恢复属性栏
-    setPropertiesOpen(!companion.isSplit)
-  }, [companion?.isSplit, companion])
+  const detailRootRef = useRef<HTMLDivElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  const isCompanionSplit = Boolean(companion?.isSplit)
+  const defaultPropertiesOpen = companion ? !isCompanionSplit : !embedded
+  // 同帧同步派生属性栏显隐，避免进入/退出分栏时 useEffect 晚一帧卸载造成重排抖动，同时保留用户手动开关记忆
+  const [propertiesOverride, setPropertiesOverride] = useState<{ split: boolean; open: boolean } | null>(null)
+  const propertiesOpen = propertiesOverride?.split === isCompanionSplit ? propertiesOverride.open : defaultPropertiesOpen
+  const setPropertiesOpen = (next: boolean | ((prev: boolean) => boolean)): void => {
+    setPropertiesOverride((prev) => {
+      const current = prev?.split === isCompanionSplit ? prev.open : defaultPropertiesOpen
+      const resolved = typeof next === 'function' ? next(current) : next
+      return { split: isCompanionSplit, open: resolved }
+    })
+  }
+
+  const spaceExists = Boolean(snapshot.spaces.some((candidate) => candidate.id === task.spaceId))
+  useLayoutEffect(() => {
+    const node = detailRootRef.current
+    if (!node) return
+    const measure = (): void => {
+      if (node.clientWidth <= 0) return
+      setNarrow(node.clientWidth <= 620)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [source.available, spaceExists])
 
   const starred = favorites.some((fav) => fav.kind === 'task' && fav.id === task.id)
   const subtasks = snapshot.tasks.filter((candidate) => candidate.parentTaskId === task.id)
   const doneSubtasks = subtasks.filter((candidate) => snapshot.taskStatuses.find((st) => st.id === candidate.statusId)?.category === 'done').length
   const [selectedSection, setSection] = useState<PostTab>('activity')
+  const [manualWorkflowOpen, setManualWorkflowOpen] = useState(false)
   const [commentTarget, setCommentTarget] = useState<{ id: string }>()
   const [discussionFilter, setDiscussionFilter] = useState<'all' | 'comments'>('all')
   useEffect(() => {
     setDiscussionFilter('all')
+    setManualWorkflowOpen(false)
   }, [task.id])
   const taskHasSystemActivities = useMemo(
     () => snapshot.activities.some((activity) => activity.taskId === task.id),
@@ -379,6 +419,8 @@ function TaskDetails({
   const resourcesToggle = useRef<HTMLButtonElement>(null)
   const draft = useTaskDraft(snapshot, context, { kind: 'details', spaceId: task.spaceId, task })
   const [subtaskOpen, setSubtaskOpen] = useState(false)
+  const subtaskMountedRef = useRef(false)
+  if (subtaskOpen) subtaskMountedRef.current = true
   const [conversationPending, setConversationPending] = useState(false)
   const openingConversation = useRef(false)
   const [conversationError, setConversationError] = useState('')
@@ -390,7 +432,9 @@ function TaskDetails({
   const jiraTask = teamTask && (task.externalRef?.providerId === 'jira' || Boolean(task.jiraIssues?.length))
   const identity = taskActorId(snapshot, context)
   const actorId = identity && space?.memberIds.includes(identity) ? identity : undefined
-  const disabled = busy || pending || !hasIpc || Boolean(space?.archived)
+  const readOnly = !hasIpc || Boolean(space?.archived)
+  const mutating = busy || pending
+  const disabled = readOnly || mutating
   const governanceApi = api && Object.hasOwn(api, 'cruxGovernance') ? api.cruxGovernance : undefined
   const materialsApi = api && Object.hasOwn(api, 'cruxMaterials') ? api.cruxMaterials : undefined
   const sharedInputs = governanceApi && teamTask && canReadTaskSpace(snapshot, context, task.spaceId)
@@ -423,8 +467,9 @@ function TaskDetails({
     const nextTab: PostTab | undefined = (focusTarget.commentId || focusTarget.focusComposer)
       ? 'activity'
       : focusTarget.tab
-    const workflowTarget = nextTab === 'workflow' || teamTask && nextTab === 'runs'
-    if (nextTab) setSection(workflowTarget ? 'workflow' : nextTab)
+    const workflowTarget = nextTab === 'workflow'
+    if (workflowTarget) setManualWorkflowOpen(true)
+    if (nextTab) setSection(nextTab === 'runs' && teamTask && taskSessions.length === 0 ? 'activity' : nextTab)
     let rafA = 0
     let rafB = 0
     let highlightTimer: number | undefined
@@ -433,6 +478,11 @@ function TaskDetails({
     rafA = requestAnimationFrame(() => {
       rafB = requestAnimationFrame(() => {
         if (!source.owns()) return
+        if (focusTarget.focusLaunch) {
+          const launchTrigger = tabBar.current?.closest('.collab-task-detail')?.querySelector<HTMLButtonElement>('.te-launch-trigger')
+          launchTrigger?.focus({ preventScroll: true })
+          return
+        }
         if (workflowTarget) {
           focusWorkflow()
           return
@@ -466,7 +516,7 @@ function TaskDetails({
       if (highlightTimer !== undefined) window.clearTimeout(highlightTimer)
       highlightedNode?.classList.remove('collab-comment-highlight')
     }
-  }, [focusTarget?.key, focusTarget?.tab, focusTarget?.commentId, focusTarget?.focusComposer, source.available, space?.id, task.id])
+  }, [focusTarget?.key, focusTarget?.tab, focusTarget?.commentId, focusTarget?.focusComposer, focusTarget?.focusLaunch, source.available, space?.id, task.id, teamTask, taskSessions.length])
 
   const effectiveQuote = useMemo(() => {
     if (onQuote) return onQuote
@@ -509,21 +559,58 @@ function TaskDetails({
   const desktop = hasIpc && Object.hasOwn(api, 'conversationRead') && typeof api.conversationRead === 'function'
   const template = workflowInputs?.current?.template?.settings
   const usesCollaboration = template?.kind === 'workflow-template' && Boolean(template.collaboration)
-  const workflowAvailable = Boolean(sharedInputs) || jiraTask || !simple || teamTask && Boolean(task.workflow || task.triagePending ||
-    template?.kind === 'workflow-template' || selectedSection === 'workflow' && !workflowInputs)
-  const availableTabs: PostTab[] = teamTask ? ['activity'] : ['activity', 'runs']
+  const hasAdoptedDocuments = Boolean(workflowInputs?.current?.documents.length)
+  const isExternalLinkedTask = Boolean(task.externalRef || task.jiraIssues?.length)
+  // 外部关联任务（无论本机或团队空间）在未进入正式多阶段（planning/developing/testing/acceptance）前，不得因 triagePending 默认摊出旧「工作记录 / 指定执行者 / 需求与文档」
+  const hasActiveFormalStage = Boolean(
+    (task.workflow && task.workflow.stage !== 'accepted')
+    || (!isExternalLinkedTask && task.triagePending)
+  )
+  const hasExplicitGovernanceTemplate = Boolean(
+    !isExternalLinkedTask && (
+      Boolean(task.requiresCodeDelivery) ||
+      requiresWorkflowCodeDelivery(workflowInputs?.current) ||
+      template?.kind === 'workflow-template'
+    )
+  )
+  // 仅当任务真实处于多角色正式流程、存在已采用共享文档或非 Jira 正式治理模板时，才默认暴露「工作记录」页签
+  const hasFormalWorkflow = hasActiveFormalStage || hasAdoptedDocuments || hasExplicitGovernanceTemplate
+  const canOpenWorkflowOnDemand = Boolean(sharedInputs || teamTask || !simple)
+  const workflowAvailable = hasFormalWorkflow || manualWorkflowOpen
+  const availableTabs: PostTab[] = !teamTask || taskSessions.length > 0 ? ['activity', 'runs'] : ['activity']
   if (desktop && workSources.length) availableTabs.push('conversations')
   if (workflowAvailable) availableTabs.push('workflow')
-  const requestedSection = teamTask && selectedSection === 'runs' ? 'workflow' : selectedSection
+  const requestedSection = teamTask && selectedSection === 'runs' && taskSessions.length === 0
+    ? (workflowAvailable ? 'workflow' : 'activity')
+    : selectedSection
   const section = availableTabs.includes(requestedSection) ? requestedSection : 'activity'
   const canPlanInProject = !jiraTask && context.state === 'connected' && !closed && canStartAssignedTaskPlan(task, actorId)
   const canOpenTaskChat = desktop && context.state === 'connected' && Boolean(actorId && task.assigneeIds[0] === actorId) &&
     isOrdinaryConversationTask(task) && typeof api.conversationTaskScope === 'function'
-  const project = task.projectId ? snapshot.projects.find((item) => item.id === task.projectId && item.spaceId === task.spaceId) : undefined
+  const spaceTaskTypes = useMemo(
+    () => snapshot.taskTypes.filter((item) => item.spaceId === task.spaceId),
+    [snapshot.taskTypes, task.spaceId]
+  )
+  const currentTaskType = useMemo(
+    () => spaceTaskTypes.find((item) => item.id === task.typeId),
+    [spaceTaskTypes, task.typeId]
+  )
+  const isBugType = Boolean(currentTaskType && /缺陷|bug/i.test(currentTaskType.name))
+  const openExecutionSessionInView = (sessionId: string): void => {
+    if (companion) {
+      companion.openTaskExecution({
+        sessionId,
+        taskId: task.id,
+        title: `${task.id} · ${task.title}`,
+      })
+    } else {
+      switchSection('runs', true)
+    }
+  }
   const workLabel = task.workflow?.stage === 'testing' ? '查看测试交付' : task.workflow?.stage === 'acceptance' ? '查看验收' : '查看当前工作'
   const done = flow.statusOptions.find((item) => item.category === 'done')
   const reopenStatus = flow.statusOptions.find((item) => item.category === 'in_progress' || item.category === 'todo')
-  const arrangeWorkflow = simple && workflowAvailable && !closed && !task.workflow && template?.kind === 'workflow-template'
+  const arrangeWorkflow = simple && hasFormalWorkflow && !closed && !task.workflow && template?.kind === 'workflow-template'
   const canQuickToggleDone = Boolean(simple && (!jiraTask || closed) && (!sharedInputs || workflowInputs) && !arrangeWorkflow && done &&
     (flow.canEditStatus || flow.canRestore) && (!closed || reopenStatus))
 
@@ -531,8 +618,9 @@ function TaskDetails({
     setSection(next)
     if (focus) requestAnimationFrame(() => tabBar.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus())
   }
-  const openWorkflow = !workflowAvailable ? undefined : (): void => {
+  const openWorkflow = !canOpenWorkflowOnDemand ? undefined : (): void => {
     if (!source.owns()) return
+    setManualWorkflowOpen(true)
     switchSection('workflow')
     requestAnimationFrame(focusWorkflow)
   }
@@ -575,8 +663,9 @@ function TaskDetails({
     }
   }
 
-  const showInlineMetaRow = !propertiesOpen
-  const showLaunch = !teamTask || Boolean(task.workflow && task.workflow.stage !== 'accepted')
+  const showInlineMetaRow = !propertiesOpen || narrow
+  // 轻量/accepted/Jira 关联空间任务均直接呈现统一的工作区启动入口，不再隐藏或逼回旧工作流表单。
+  const showLaunch = !closed || taskSessions.length > 0
   const postBody = <TaskPostBody task={task} draft={draft} disabled={disabled || !actorId} mutate={mutate}
     onQuote={effectiveQuote} onPolish={effectivePolish} editorDecoration={editorDecoration} />
   const hasSecondaryActionRow = Boolean(
@@ -609,6 +698,7 @@ function TaskDetails({
           const plan = task.workflow?.stage === 'planning' && bundle.documents.some(document => document.kind === 'implement')
           if (!jiraTask && !plan && (task.workflow || !bundle.template)) return
           documents.setInputsOpen(false)
+          setManualWorkflowOpen(true)
           switchSection('workflow')
           requestAnimationFrame(focusWorkflow)
         }}
@@ -634,6 +724,8 @@ function TaskDetails({
           collaborationDisabled={disabled}
           canAdoptInputs={canAdoptInputs && !closed}
           linkedJira={jiraTask}
+          hasExecutionSession={taskSessions.length > 0}
+          allowFormalArrange={manualWorkflowOpen || hasFormalWorkflow}
           inputPreparation={sharedInputs ? inputPreparation : undefined}
           resourceRefresh={resourceRefresh}
           onOpenResources={() => {
@@ -663,7 +755,7 @@ function TaskDetails({
   )
 
   const content = (
-    <div className="collab-task-detail flex min-h-0 flex-1 flex-col bg-my-canvas">
+    <div ref={detailRootRef} className="collab-task-detail flex min-h-0 flex-1 flex-col bg-my-canvas">
       <PageLayout variant="full" className="collab-task-detail-layout" style={{ height: 'auto', background: 'inherit' }}>
         <header className="collab-task-detail-header flex shrink-0 items-center gap-2 border-b border-my-line px-5">
           {!hideCloseButton && companion && (
@@ -675,37 +767,20 @@ function TaskDetails({
           )}
           {headerLeading}
           <div className="collab-task-breadcrumb" data-linked={jiraTask || undefined}>
-            <span className="truncate">{space.name}</span>
+            <span className="shrink-0 truncate">{space.name}</span>
             <span className="collab-task-breadcrumb-sep" aria-hidden="true">/</span>
-            <span className="shrink-0 font-mono text-my-secondary">{task.id}</span>
-            <span className="collab-task-source-meta">
-              <span className="collab-task-breadcrumb-sep" aria-hidden="true">·</span>
-              <span>{context.state === 'local' ? '本机任务' : '团队任务'}</span>
-            </span>
-            {task.externalRef && (
-              <button
-                type="button"
-                className="collab-task-source-chip my-control ml-1 cursor-pointer hover:text-my-primary"
-                aria-label={`查看原工单 ${task.externalRef.displayKey}`}
-                onClick={() => openExternalWorkItemInMyTasks({
-                  providerId: task.externalRef!.providerId,
-                  connectionId: task.externalRef!.connectionId,
-                  instanceId: task.externalRef!.instanceId,
-                  remoteId: task.externalRef!.remoteId,
-                  displayKey: task.externalRef!.displayKey,
-                })}
-              >
-                <span className="truncate">
-                  {task.externalRef.providerId === 'jira' ? 'Jira' : task.externalRef.providerId.toUpperCase()} · {task.externalRef.displayKey}
-                </span>
-                <ArrowUpRight size={11} aria-hidden="true" />
-              </button>
+            <span className="shrink-0 font-mono text-my-primary">{task.id}</span>
+            {task.title && (
+              <>
+                <span className="collab-task-breadcrumb-sep collab-task-breadcrumb-title-sep" aria-hidden="true">·</span>
+                <span className="collab-task-breadcrumb-title truncate" title={task.title}>{task.title}</span>
+              </>
             )}
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1.5">
             {headerActions}
-            {desktop && (
-              <Tooltip label={taskGitChoices[0] ? `原地查看 ${taskGitChoices[0].name} 的 Git 历史与工作区` : '关联本地仓库并查看 Git'}>
+            {desktop && !companion?.isSplit && (
+              <Tooltip label={taskGitChoices[0] ? `查看 ${taskGitChoices[0].name} 的代码改动与提交` : '关联本地仓库并查看 Git'}>
                 <Button
                   size="sm"
                   variant="ghost"
@@ -717,8 +792,6 @@ function TaskDetails({
                 </Button>
               </Tooltip>
             )}
-            {!jiraTask && arrangeWorkflow && section !== 'workflow' && <Button size="sm" variant="soft"
-              onClick={openWorkflow}>查看下一步</Button>}
             {canQuickToggleDone && (
               <Tooltip label={closed ? '点击恢复为进行中' : '标记任务为已完成'}>
                 <Button
@@ -774,6 +847,23 @@ function TaskDetails({
                   <DropdownItem onClick={() => { dismiss(); setPropertiesOpen((prev) => !prev) }}>
                     {propertiesOpen ? '收起属性栏' : '展开属性栏'}
                   </DropdownItem>
+                  {canOpenWorkflowOnDemand && !hasFormalWorkflow && (
+                    <DropdownItem
+                      onClick={() => {
+                        dismiss()
+                        if (manualWorkflowOpen) {
+                          setManualWorkflowOpen(false)
+                          if (selectedSection === 'workflow') setSection('activity')
+                        } else {
+                          setManualWorkflowOpen(true)
+                          switchSection('workflow')
+                          requestAnimationFrame(focusWorkflow)
+                        }
+                      }}
+                    >
+                      {manualWorkflowOpen ? '隐藏流程与材料' : '流程与材料'}
+                    </DropdownItem>
+                  )}
                   <DropdownItem danger disabled={disabled} icon={<Trash2 size={14} />} onClick={() => { dismiss(); void removeTask() }}>
                     删除任务
                   </DropdownItem>
@@ -800,12 +890,10 @@ function TaskDetails({
               <div className="collab-task-detail-scroll my-scrollbar min-h-0 flex-1 overflow-y-auto">
                 <article className="collab-task-story flex min-w-0 flex-col gap-5" aria-label="任务详情">
                   <div className="flex min-w-0 flex-col gap-2.5">
-                    <TaskPostTitle task={task} draft={draft} disabled={disabled || !actorId} mutate={mutate} />
-
-                    {/* 仅在属性栏收起（如进入右侧伴随双栏态）时呈现紧凑内联元数据胶囊条，与右侧属性栏不重复 */}
-                    {showInlineMetaRow && (
-                      <div className="collab-inline-meta-bar">
-                        {showLaunch && <TaskLaunchAction
+                    {/* 分栏态或属性栏收起时，在标题上方呈现「召唤 Agent + 当前会话芯片」轻盈顶条 */}
+                    {showInlineMetaRow && showLaunch && (
+                      <div className="collab-inline-agent-bar">
+                        <TaskLaunchAction
                           snapshot={snapshot}
                           task={task}
                           disabled={disabled}
@@ -816,18 +904,73 @@ function TaskDetails({
                           usesCollaboration={usesCollaboration}
                           resourceRefresh={resourceRefresh}
                           onOpenSession={!companion ? () => switchSection('runs', true) : undefined}
-                        />}
-                        {showLaunch && <span className="collab-inline-meta-divider" aria-hidden="true" />}
+                        />
+                      </div>
+                    )}
+
+                    <div className="collab-task-title-row">
+                      {currentTaskType && (
+                        <Dropdown
+                          width={176}
+                          disabled={disabled}
+                          trigger={({ toggle, open }) => (
+                            <button
+                              type="button"
+                              disabled={disabled}
+                              aria-label={`任务类型：${currentTaskType.name}`}
+                              aria-expanded={open}
+                              aria-haspopup="true"
+                              onClick={toggle}
+                              className="collab-task-type-pill"
+                              data-kind={isBugType ? 'bug' : 'story'}
+                            >
+                              {isBugType ? (
+                                <Bug size={12} aria-hidden="true" />
+                              ) : (
+                                <FileText size={12} aria-hidden="true" />
+                              )}
+                              <span>{currentTaskType.name}</span>
+                            </button>
+                          )}
+                        >
+                          {(dismiss) => (
+                            <div className="my-scrollbar max-h-60 overflow-y-auto">
+                              {spaceTaskTypes.map((typeItem) => (
+                                <DropdownItem
+                                  key={typeItem.id}
+                                  selected={typeItem.id === currentTaskType.id}
+                                  onClick={() => {
+                                    dismiss()
+                                    if (typeItem.id !== task.typeId) {
+                                      void mutate('更新任务类型', () => api.crux.updateTask({ id: task.id, patch: { typeId: typeItem.id } }))
+                                    }
+                                  }}
+                                >
+                                  {typeItem.name}
+                                </DropdownItem>
+                              ))}
+                            </div>
+                          )}
+                        </Dropdown>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <TaskPostTitle task={task} draft={draft} disabled={disabled || !actorId} mutate={mutate} />
+                      </div>
+                    </div>
+
+                    {/* 属性栏收起或窄屏单栏折叠时，在标题下方呈现一行紧凑属性芯片流（人→Agent / 状态 / 优先级 / 专项 / 迭代） */}
+                    {showInlineMetaRow && (
+                      <div className="collab-inline-meta-bar">
                         <TaskPostControls
                           task={task}
                           snapshot={snapshot}
                           actor={actorId}
                           disabled={disabled}
                           mutate={mutate}
+                          activeSession={preferredSession}
                           onProperties={() => setPropertiesOpen((prev) => !prev)}
-                          onWorkflow={openWorkflow ?? (() => switchSection('workflow', true))}
+                          onWorkflow={openWorkflow ?? (() => { setManualWorkflowOpen(true); switchSection('workflow', true) })}
                         />
-                        {project && <span className="my-chip">专项 · {project.name}</span>}
                       </div>
                     )}
                   </div>
@@ -839,6 +982,17 @@ function TaskDetails({
                       task={task}
                       snapshot={snapshot}
                       disabled={disabled}
+                      onOpenSession={(sessionId) => {
+                        if (companion) {
+                          companion.openTaskExecution({
+                            sessionId,
+                            taskId: task.id,
+                            title: `${task.id} · ${task.title}`,
+                          })
+                        } else {
+                          switchSection('runs', true)
+                        }
+                      }}
                     />
                   )}
 
@@ -1001,7 +1155,7 @@ function TaskDetails({
                         onChange={(next) => switchSection(next)}
                         ariaLabel="任务记录"
                       />
-                      {section === 'activity' && taskHasSystemActivities && (
+                      {section === 'activity' && (taskHasSystemActivities || taskSessions.length > 0) && (
                         <div className="task-discussion-filter" role="group" aria-label="动态筛选">
                           <button
                             type="button"
@@ -1026,50 +1180,78 @@ function TaskDetails({
                     </div>
                     <div hidden={section !== 'workflow'} role="tabpanel" aria-label="工作记录" className="task-post-tab-content">
                       <div className="my-subview-stage flex min-w-0 flex-col gap-4">
-                        {section === 'workflow' && workflowPanel}
+                        {section === 'workflow' && (
+                          <LazyStage layout="flow" variant="subview" label="载入工作记录" animateOnlyAfterLoad>
+                            {workflowPanel}
+                          </LazyStage>
+                        )}
                         {sharedInputs && (
-                          <TaskDocumentScope.Provider value={documents}>
-                            {section === 'workflow' && !intake && <TaskRequirementSummary task={task} api={governanceApi} workspaceKey={context.key} showComment={showComment}
-                              canAdopt={canAdoptInputs && !disabled && !closed}
-                              renderCriteria={(criteria, requirement) => <TaskAcceptanceChecklist
-                                key={JSON.stringify([task.id, task.createdAt, requirement?.baselineId, requirement?.criterionIds, criteria])}
-                                task={task} criteria={criteria} simple={simple && !requirement} onOpenWorkflow={openWorkflow} />} />}
-                            <DetailDisclosure title="需求与文档" keepMounted open={documents.open} onToggle={documents.setOpen} buttonRef={documents.editorButton}>
-                              <TaskDocumentEditor
-                                task={task}
-                                snapshot={snapshot}
-                                entryRequest={documents.entry}
-                                onReviewState={documents.setReview}
-                                onPlanHandled={id => documents.setEntry(entry => entry?.requestId === id ? { ...entry, planText: undefined } : entry)}
-                                onCommitted={() => { if (source.owns()) { setMaterialRefresh(value => value + 1); setResourceRefresh(value => value + 1) } }}
-                                onOpenInputs={documents.showInputs}
-                              />
-                            </DetailDisclosure>
-                            {inputsPanel}
-                          </TaskDocumentScope.Provider>
+                          <Suspense fallback={null}>
+                            <TaskDocumentScope.Provider value={documents}>
+                              {section === 'workflow' && !intake && <TaskRequirementSummary task={task} api={governanceApi} workspaceKey={context.key} showComment={showComment}
+                                canAdopt={canAdoptInputs && !disabled && !closed}
+                                renderCriteria={(criteria, requirement) => <TaskAcceptanceChecklist
+                                  key={JSON.stringify([task.id, task.createdAt, requirement?.baselineId, requirement?.criterionIds, criteria])}
+                                  task={task} criteria={criteria} simple={simple && !requirement} onOpenWorkflow={openWorkflow} />} />}
+                              <DetailDisclosure title="需求与文档" keepMounted open={documents.open} onToggle={documents.setOpen} buttonRef={documents.editorButton}>
+                                <TaskDocumentEditor
+                                  task={task}
+                                  snapshot={snapshot}
+                                  entryRequest={documents.entry}
+                                  onReviewState={documents.setReview}
+                                  onPlanHandled={id => documents.setEntry(entry => entry?.requestId === id ? { ...entry, planText: undefined } : entry)}
+                                  onCommitted={() => { if (source.owns()) { setMaterialRefresh(value => value + 1); setResourceRefresh(value => value + 1) } }}
+                                  onOpenInputs={documents.showInputs}
+                                />
+                              </DetailDisclosure>
+                              {inputsPanel}
+                            </TaskDocumentScope.Provider>
+                          </Suspense>
                         )}
                       </div>
                     </div>
                     {section !== 'workflow' && <div key={section} id={`${sectionId}-panel`} role="tabpanel" aria-labelledby={`${sectionId}-${section}`} className="task-post-tab-content my-subview-stage">
                       {section === 'activity' && (
-                        <TaskDiscussion taskDraft={draft} snapshot={snapshot} task={task} actorId={actorId} disabled={disabled} mutate={mutate} source={source} feedFilter={discussionFilter} />
+                        <TaskDiscussion
+                          taskDraft={draft}
+                          snapshot={snapshot}
+                          task={task}
+                          actorId={actorId}
+                          disabled={disabled}
+                          mutate={mutate}
+                          source={source}
+                          feedFilter={discussionFilter}
+                          sessions={taskSessions}
+                          onOpenSession={(session) => openExecutionSessionInView(session.id)}
+                        />
                       )}
                       {section === 'runs' && (
-                        <TaskExecutionHistoryTab snapshot={snapshot} task={task} disabled={disabled} companion={companion} />
+                        <LazyStage layout="flow" variant="subview" label="载入执行记录" animateOnlyAfterLoad>
+                          <TaskExecutionHistoryTab
+                            snapshot={snapshot}
+                            task={task}
+                            disabled={disabled}
+                            companion={companion}
+                            hideHeaderLaunch={showLaunch}
+                            showCollaborationHistory={usesCollaboration && Boolean(task.workflow && task.workflow.stage !== 'accepted')}
+                          />
+                        </LazyStage>
                       )}
                       {section === 'conversations' && (
                         <div className="task-post-conversations">
-                          <p className="my-item-description">原对话仅本机所有者可见。确认分享后，能查看任务的成员可见所选评论。</p>
                           {workSources.map((link) => (
                             <div key={link.id} className="flex min-w-0 flex-wrap items-center gap-2">
                               <button type="button" className="task-post-conversation min-w-0 flex-1" disabled={conversationPending} onClick={() => void openConversation(link.id)}>
                                 <MessageSquare size={16} aria-hidden="true" />
                                 <span className="my-item-title">{link.title}</span>
                               </button>
-                              {actorId && !closed && context.state === 'connected' && typeof api.conversationWorkRoot === 'function' &&
-                                <TaskConversationSupplement key={context.authorizationRevision} task={task} snapshot={snapshot}
-                                  actorId={actorId} threadId={link.id} disabled={disabled || conversationPending}
-                                  source={source} draft={draft} mutate={mutate} showComment={showComment} />}
+                              {actorId && !closed && context.state === 'connected' && typeof api.conversationWorkRoot === 'function' && (
+                                <Suspense fallback={null}>
+                                  <TaskConversationSupplement key={context.authorizationRevision} task={task} snapshot={snapshot}
+                                    actorId={actorId} threadId={link.id} disabled={disabled || conversationPending}
+                                    source={source} draft={draft} mutate={mutate} showComment={showComment} />
+                                </Suspense>
+                              )}
                             </div>
                           ))}
                         </div>
@@ -1082,37 +1264,48 @@ function TaskDetails({
 
             {propertiesOpen && (
               <aside className="collab-task-detail-properties my-scrollbar" aria-label="任务属性区域">
-                {showLaunch && section !== 'workflow' && <div className="mb-3">
-                  <TaskLaunchAction
+                {showLaunch && !showInlineMetaRow && (
+                  <div className="collab-rail-workspace-slot">
+                    <TaskLaunchAction
+                      snapshot={snapshot}
+                      task={task}
+                      disabled={disabled}
+                      variant="rail"
+                      companion={companion}
+                      onOpenWorkflow={openWorkflow}
+                      usesCollaboration={usesCollaboration}
+                      resourceRefresh={resourceRefresh}
+                      onOpenSession={!companion ? () => switchSection('runs', true) : undefined}
+                    />
+                  </div>
+                )}
+                <section className="collab-rail-group" aria-label="属性">
+                  <div className="collab-rail-group-head">
+                    <h3 className="collab-rail-heading">属性</h3>
+                    <Tooltip label="收起属性栏">
+                      <button
+                        type="button"
+                        className="my-icon-control collab-rail-icon-btn"
+                        aria-label="收起任务属性"
+                        onClick={() => setPropertiesOpen(false)}
+                      >
+                        <X size={13} aria-hidden="true" />
+                      </button>
+                    </Tooltip>
+                  </div>
+                  <TaskProperties
                     snapshot={snapshot}
                     task={task}
-                    disabled={disabled}
-                    variant="rail"
-                    companion={companion}
-                    onOpenWorkflow={openWorkflow}
-                    usesCollaboration={usesCollaboration}
-                    resourceRefresh={resourceRefresh}
-                    onOpenSession={!companion ? () => switchSection('runs', true) : undefined}
+                    disabled={readOnly}
+                    mutating={mutating}
+                    actorId={actorId}
+                    source={source}
+                    mutate={mutate}
+                    hideTypeRow={Boolean(currentTaskType)}
+                    onOpenTask={embedded ? (targetTaskId) => { onClose(); useCrux.getState().openTask(targetTaskId) } : undefined}
                   />
-                </div>}
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <h3 className="text-my-xs font-medium text-my-tertiary">属性</h3>
-                  <Tooltip label="收起属性栏">
-                    <Button size="sm" variant="ghost" aria-label="收起任务属性" onClick={() => setPropertiesOpen(false)}>
-                      <X size={13} />
-                    </Button>
-                  </Tooltip>
-                </div>
-                <TaskProperties
-                  snapshot={snapshot}
-                  task={task}
-                  disabled={disabled}
-                  actorId={actorId}
-                  source={source}
-                  mutate={mutate}
-                  onOpenTask={embedded ? (targetTaskId) => { onClose(); useCrux.getState().openTask(targetTaskId) } : undefined}
-                />
-                <div className="mt-4 border-t border-my-line pt-4">
+                </section>
+                <div className="collab-rail-group">
                   <TaskLinks snapshot={snapshot} task={task} disabled={disabled} source={source} mutate={mutate} onNewSubtask={() => setSubtaskOpen(true)} />
                 </div>
               </aside>
@@ -1120,22 +1313,29 @@ function TaskDetails({
           </div>
         </PageContent>
       </PageLayout>
-      <NewTaskModal open={subtaskOpen} onClose={() => setSubtaskOpen(false)} spaceId={task.spaceId} parentTaskId={task.id} projectId={task.projectId} iterationId={task.iterationIds[0]} />
-      {desktop && (
-        <CommitHistoryModal
-          open={taskGitOpen}
-          root={taskGitChoices[0]?.path ?? null}
-          repoChoices={taskGitChoices}
-          pickingRepo={spaceGit.picking}
-          pickError={spaceGit.pickError}
-          knownTaskIds={knownSpaceTaskIds}
-          onPickRepo={() => void spaceGit.pickAndAddRepo()}
-          onOpenTask={(targetTaskId) => {
-            useCrux.getState().setModule('tasks')
-            useCrux.getState().openTask(targetTaskId)
-          }}
-          onClose={() => setTaskGitOpen(false)}
-        />
+      {subtaskMountedRef.current && (
+        <Suspense fallback={null}>
+          <NewTaskModal open={subtaskOpen} onClose={() => setSubtaskOpen(false)} spaceId={task.spaceId} parentTaskId={task.id} projectId={task.projectId} iterationId={task.iterationIds[0]} />
+        </Suspense>
+      )}
+      {desktop && taskGitMountedRef.current && (
+        <Suspense fallback={null}>
+          <CommitHistoryModal
+            open={taskGitOpen}
+            root={taskGitChoices[0]?.path ?? null}
+            initialTab={(preferredSession?.delivery?.files.length ?? 0) > 0 ? 'workspace' : 'history'}
+            repoChoices={taskGitChoices}
+            pickingRepo={spaceGit.picking}
+            pickError={spaceGit.pickError}
+            knownTaskIds={knownSpaceTaskIds}
+            onPickRepo={() => void spaceGit.pickAndAddRepo()}
+            onOpenTask={(targetTaskId) => {
+              useCrux.getState().setModule('tasks')
+              useCrux.getState().openTask(targetTaskId)
+            }}
+            onClose={() => setTaskGitOpen(false)}
+          />
+        </Suspense>
       )}
     </div>
   )

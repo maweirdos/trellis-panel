@@ -9,6 +9,16 @@ export const CRUX_STATE_GROUPS: Record<CruxStatusCategory, StateGroup> = {
   blocked: 'started', done: 'completed', cancelled: 'cancelled'
 }
 
+const CATEGORY_BASE_SEQUENCE: Record<CruxStatusCategory, number> = {
+  backlog: 1,
+  todo: 2,
+  in_progress: 3,
+  in_review: 4,
+  done: 5,
+  blocked: 6,
+  cancelled: 7
+}
+
 export function cruxStatusColor(category: CruxStatusCategory): string {
   if (category === 'blocked') return 'var(--my-txt-danger-primary)'
   if (category === 'in_review') return 'var(--my-txt-icon-states-monitoring)'
@@ -32,9 +42,27 @@ export function deriveTaskWorkspaceDataset(
   const projects = snapshot.projects.filter((project) => spaceIds.has(project.spaceId))
   const referencedPeople = new Set(tasks.flatMap((task) => [...task.assigneeIds, task.creatorId]))
   const people = snapshot.members.filter((member) => !spaceId || referencedPeople.has(member.id) || spaces.some((space) => space.memberIds.includes(member.id)))
-  const visibleStage = (task: CruxTask) => task.workflow && !canRestoreLightweightTask(task) && !task.triagePending && snapshot.taskStatuses.find(status => status.id === task.statusId)?.category !== 'cancelled' ? task.workflow.stage : undefined
+  // 隐藏仅用于底层接入态的 accepted，避免在任务菜单顶部冒出「已接受」异类分组；任务自然归属真实空间状态。
+  const visibleStage = (task: CruxTask) =>
+    task.workflow &&
+    task.workflow.stage !== 'accepted' &&
+    !canRestoreLightweightTask(task) &&
+    !task.triagePending &&
+    snapshot.taskStatuses.find(status => status.id === task.statusId)?.category !== 'cancelled'
+      ? task.workflow.stage
+      : undefined
   const workflowStages = [...new Set(tasks.flatMap(task => { const stage = visibleStage(task); return stage ? [stage] : [] }))]
-  const workflowStates = workflowStages.map((stage, index) => { const metadata = getCruxTaskStageMetadata(stage); const group = CRUX_STATE_GROUPS[metadata.category]; return { id: `workflow:${stage}`, name: metadata.label, color: `var(--my-txt-icon-states-${group})`, group, sequence: index } })
+  const workflowStates = workflowStages.map((stage, index) => {
+    const metadata = getCruxTaskStageMetadata(stage)
+    const group = CRUX_STATE_GROUPS[metadata.category]
+    return {
+      id: `workflow:${stage}`,
+      name: metadata.label,
+      color: cruxStatusColor(metadata.category),
+      group,
+      sequence: CATEGORY_BASE_SEQUENCE[metadata.category] + (index + 1) * 0.01
+    }
+  })
   return {
     workspace: { name: workspaceName ?? spaces[0]?.name ?? '团队', slug: workspaceKey, memberId: actorId ?? '' },
     members: people.map((person) => ({

@@ -212,8 +212,6 @@
   6.28.x（v7+/v8 顶层调用 `webidl.util.markAsUncloneable`，Node ≥22 才有）；Electron ≥35
   （Node ≥22）→ undici v7/v8 可用。行为差异备忘：undici v6 ProxyAgent 对 http 目标走
   CONNECT 隧道，v8 为 absolute-form 直转——代理实现应两者兼备（冒烟代理已双形态支持）。
-  历史教训（同日）：降级期间曾锁定 6.28 并要求"升 Electron 前不得升 undici"，该约束随
-  本次升级解除。
 
 <a id="tpd-016"></a>
 

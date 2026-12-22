@@ -5,11 +5,14 @@ import { useCrux } from '@/crux/store'
 import { projectRootKey } from '@/my/navigation'
 import type { CruxAgent, CruxCrew, CruxSnapshot, CruxTask } from '@shared/crux'
 import {
+  type LinkedSpaceTaskIdentity,
+  type PanelIdentityMatch,
   type TaskExecutionEngineChoice,
   type TaskExecutionEngineOption,
   type TaskExecutionExecutor,
   type TaskExecutionIntent,
   type TaskExecutionIsolation,
+  type TaskExecutionLaunchBinding,
   type TaskExecutionLaunchRequest,
   type TaskExecutionModelOptionSelection,
   type TaskExecutionRepoInspection,
@@ -18,7 +21,9 @@ import {
   type TaskExecutionSession,
   isActiveTaskExecutionStatus,
   isExternalPanelTask,
+  matchesExternalPanelIdentity,
   panelSelectionError,
+  panelSessionAuthority,
   PANEL_READONLY_UNAVAILABLE,
   PANEL_TEAM_UNAVAILABLE,
   sameTaskExternalRef,
@@ -31,6 +36,14 @@ import { useTaskExecutions } from './useTaskExecutions'
 export type ExecutorChoice =
   | { key: string; kind: 'defined_agent'; agent: CruxAgent }
   | { key: string; kind: 'crew'; crew: CruxCrew }
+
+export type LaunchBlockerCode =
+  | 'REPO_REQUIRED'
+  | 'BRANCH_DECISION'
+  | 'ENGINE_REQUIRED'
+  | 'WORKTREE_UNSAFE'
+  | 'SCOPE_ERROR'
+  | 'TRANSIENT_ERROR'
 
 export const INTENT_OPTIONS: ReadonlyArray<{
   readonly value: TaskExecutionIntent
@@ -144,8 +157,14 @@ export function resolvePresetReasoningEffort(
   const option = resolveReasoningOptionForModel(engine, modelId)
   if (!engine || !option) return { value: '' }
 
+  const validChoice = (candidate: string | undefined): string =>
+    candidate && option.choices.some((choice) => choice.value === candidate) ? candidate : ''
+
   const config = runtimeLaunchConfigs?.[engine.instanceId]
-  const chosen = config?.reasoningEffortByModel?.[modelId] ?? config?.defaultReasoningEffort ?? option.current ?? ''
+  const chosen =
+    validChoice(config?.reasoningEffortByModel?.[modelId]) ||
+    validChoice(config?.defaultReasoningEffort) ||
+    validChoice(option.current)
 
   return {
     option,
@@ -155,9 +174,12 @@ export function resolvePresetReasoningEffort(
 }
 
 export function resolveDefaultModelForEngine(engine: TaskExecutionEngineChoice): string {
-  if (engine.selectedModel) return engine.selectedModel
+  if (engine.selectedModel && engine.models.some((model) => model.id === engine.selectedModel)) {
+    return engine.selectedModel
+  }
   const defaults = engine.models.filter(model => model.isDefault)
-  return defaults.length === 1 ? defaults[0].id : ''
+  if (defaults.length === 1) return defaults[0].id
+  return engine.models.length === 1 ? engine.models[0].id : ''
 }
 
 export function pickPreferredEngineAndModel(
@@ -174,9 +196,13 @@ export function pickPreferredEngineAndModel(
   const instanceId = preferredInstanceId || slot?.runtimeId || ''
   const picked = engines.find(item => item.instanceId === instanceId)
   if (!picked) return { instanceId, model: '', effortValue: '' }
-  const model = slot?.runtimeId === instanceId && slot.model !== 'follow-runtime'
-    ? slot.model
-    : resolveDefaultModelForEngine(picked)
+  const slotModelValid = Boolean(
+    slot?.runtimeId === instanceId &&
+    slot.model &&
+    slot.model !== 'follow-runtime' &&
+    picked.models.some(item => item.id === slot.model),
+  )
+  const model = slotModelValid ? slot!.model : resolveDefaultModelForEngine(picked)
   const effort = resolvePresetReasoningEffort(picked, model, runtimeLaunchConfigs)
   return {
     instanceId: picked.instanceId,
@@ -408,32 +434,81 @@ export function countActiveForChoice(
 export function resolveExistingSessionRepo(
   sessions: readonly TaskExecutionSession[],
   subject: TaskLaunchSubject,
+  linkedTask?: LinkedSpaceTaskIdentity | null,
 ): string {
   return (
-    sessions.find(
-      (s) =>
-        matchesPanelTask(s, subject) &&
-        (isExternalPanelTask(subject) || s.taskCreatedAt === subject.taskCreatedAt)
-        && s.workspace.repoRoot !== 'pending'
-        && Boolean(s.workspace.repoRoot),
-    )?.workspace.repoRoot ?? ''
+    sessions.find((s) => {
+      const match = matchPanelTaskDetail(s, subject, linkedTask)
+      return (
+        match.matched &&
+        match.resumable &&
+        s.workspace.repoRoot !== 'pending' &&
+        Boolean(s.workspace.repoRoot)
+      )
+    })?.workspace.repoRoot ?? ''
   )
+}
+
+export function matchPanelTaskDetail(
+  session: TaskExecutionSession,
+  subject: Pick<TaskLaunchSubject, 'workspaceKey' | 'spaceId' | 'taskId' | 'taskCreatedAt' | 'externalRef'>,
+  linkedTask?: LinkedSpaceTaskIdentity | null,
+): PanelIdentityMatch {
+  return matchesExternalPanelIdentity(session, subject, linkedTask)
 }
 
 export function matchesPanelTask(
   session: TaskExecutionSession,
   subject: Pick<TaskLaunchSubject, 'workspaceKey' | 'spaceId' | 'taskId' | 'taskCreatedAt' | 'externalRef'>,
+  linkedTask?: LinkedSpaceTaskIdentity | null,
 ): boolean {
-  if (session.workspaceKey !== subject.workspaceKey) return false
-  if (isExternalPanelTask(subject)) return Boolean(session.externalRef) &&
-    session.externalRef?.connectionId === subject.externalRef?.connectionId &&
-    session.externalRef?.connectionRevision === subject.externalRef?.connectionRevision &&
-    Boolean(session.externalRef?.projectId && subject.externalRef?.projectId &&
-      session.externalRef.projectId === subject.externalRef.projectId) &&
-    sameTaskExternalRef(session.externalRef, subject.externalRef)
-  if (session.spaceId !== subject.spaceId) return false
-  return !isExternalPanelTask(session) && session.taskId === subject.taskId &&
-    (session.taskCreatedAt === subject.taskCreatedAt || !session.taskCreatedAt && subject.workspaceKey === 'local')
+  return matchesExternalPanelIdentity(session, subject, linkedTask).matched
+}
+
+/** 唯一真源：从当前快照解析外部工单唯一关联的空间任务（若有冲突或多个则不绑定）。 */
+export function resolveUniqueLinkedSpaceTask(
+  snapshot: CruxSnapshot | null | undefined,
+  externalRef: TaskLaunchSubject['externalRef'],
+): CruxTask | undefined {
+  if (!snapshot || !externalRef) return undefined
+  const matches = snapshot.tasks.filter((task) => {
+    const source = task.externalRef
+    if (!source || !sameTaskExternalRef(source, externalRef)) return false
+    if (source.connectionId && externalRef.connectionId && source.connectionId !== externalRef.connectionId) {
+      return false
+    }
+    if ((source.connectionRevision ?? 1) !== (externalRef.connectionRevision ?? 1)) return false
+    if (source.projectId && externalRef.projectId && source.projectId !== externalRef.projectId) return false
+    return true
+  })
+  return matches.length === 1 ? matches[0] : undefined
+}
+
+function buildLaunchBinding(
+  subject: TaskLaunchSubject,
+  snapshot: CruxSnapshot | null | undefined,
+): TaskExecutionLaunchBinding | undefined {
+  const ctx = useCrux.getState().workspaceContext
+  if (ctx.key !== subject.workspaceKey) return undefined
+  const linked = isExternalPanelTask(subject)
+    ? resolveUniqueLinkedSpaceTask(snapshot, subject.externalRef)
+    : undefined
+  const binding: TaskExecutionLaunchBinding = {
+    ...(ctx.actorId ? { actorId: ctx.actorId } : {}),
+    ...(ctx.connectionId ? { connectionId: ctx.connectionId } : {}),
+    ...(ctx.projectId ? { projectId: ctx.projectId } : {}),
+    ...(ctx.instanceId ? { instanceId: ctx.instanceId } : {}),
+    ...(ctx.epoch ? { epoch: ctx.epoch } : {}),
+    ...(ctx.authorizationRevision !== undefined ? { authorizationRevision: ctx.authorizationRevision } : {}),
+    ...(linked
+      ? {
+          linkedTaskId: linked.id,
+          linkedSpaceId: linked.spaceId,
+          linkedTaskCreatedAt: linked.createdAt,
+        }
+      : {}),
+  }
+  return Object.keys(binding).length > 0 ? binding : undefined
 }
 
 export function usesTeamTaskEntry(subject: TaskLaunchSubject): boolean {
@@ -447,9 +522,25 @@ export function resolveCandidateRepo(
   policyAgent: CruxAgent | undefined,
   slot: Pick<LocalExecutionSlot, 'workingDirectory' | 'localWorkdirPath'> | undefined,
   getProjectRepo: (key: string) => string | undefined,
+  linkedTask?: LinkedSpaceTaskIdentity | null,
 ): string {
+  let effectiveLinked = linkedTask
+  if (effectiveLinked === undefined && isExternalPanelTask(subject)) {
+    const { snapshot, workspaceContext } = useCrux.getState()
+    if (workspaceContext.key === subject.workspaceKey) {
+      const unique = resolveUniqueLinkedSpaceTask(snapshot, subject.externalRef)
+      if (unique) {
+        effectiveLinked = {
+          id: unique.id,
+          spaceId: unique.spaceId,
+          createdAt: unique.createdAt,
+          externalRef: unique.externalRef,
+        }
+      }
+    }
+  }
   return (
-    resolveExistingSessionRepo(sessions, subject)
+    resolveExistingSessionRepo(sessions, subject, effectiveLinked)
     || resolveAgentBoundRepo(policyAgent, slot)
     || getProjectRepo(projectRepoMemoryKey(subject))
     || ''
@@ -589,12 +680,14 @@ export function buildPanelLaunch(input: PanelLaunchInput): TaskExecutionResult<T
     input.baseBranch ? { overrides: { '.': { base: input.baseBranch } } } : {})
   if (branches.blocker) return { ok: false, error: branches.blocker }
   const baseBranch = branches.members.find(member => member.relPath === '.')?.baseBranch
+  const launchBinding = buildLaunchBinding(subject, snapshot)
   return { ok: true, data: {
     workspaceKey, spaceId: subject.spaceId, spaceName: snapshot?.spaces.find(space => space.id === subject.spaceId)?.name,
     taskId: subject.taskId, taskCreatedAt: subject.taskCreatedAt, taskUpdatedAt: task?.updatedAt,
     taskTitle: subject.taskTitle, taskDescription: subject.taskDescription,
     acceptanceCriteria: subject.acceptanceCriteria, confirmedNotes: subject.confirmedNotes,
     pinnedMaterials: subject.pinnedMaterials, externalRef: branches.externalRef, members: branches.members,
+    ...(launchBinding ? { launchBinding } : {}),
     ...executor, intent, isolation, repoRoot: repo.repoRoot, repoIdentity: repo.repoIdentity, baseBranch,
     instanceId: engine.instanceId, driverKind: engine.driverKind, configurationKey: engine.configurationKey,
     model, modelOptions, runtimeMode: input.runtimeMode,
@@ -626,54 +719,92 @@ export async function launchQuickPanel(
   current: () => boolean = () => true,
 ): Promise<TaskExecutionResult<TaskExecutionSession>> {
   const error = panelScopeError(subject)
-  if (error) return { ok: false, error }
-  if (subject.defaultIntent !== 'implement') return { ok: false, error: PANEL_READONLY_UNAVAILABLE }
+  if (error) return { ok: false, code: 'SCOPE_ERROR', error }
+  if (subject.defaultIntent !== 'implement') return { ok: false, code: 'SCOPE_ERROR', error: PANEL_READONLY_UNAVAILABLE }
   const agent = resolvePolicyAgent(choice, snapshot)
-  if (!agent) return { ok: false, error: '请选择有可用 Agent 队长的小队。' }
-  if (!current()) return { ok: false, error: '工单或工作区已变化，请重新打开。' }
+  if (!agent) return { ok: false, code: 'SCOPE_ERROR', error: '请选择有可用 Agent 队长的小队。' }
+  if (!current()) return { ok: false, code: 'TRANSIENT_ERROR', error: '工单或工作区已变化，请重新打开。' }
+  const initialCtx = useCrux.getState().workspaceContext
+  if (initialCtx.key !== subject.workspaceKey || initialCtx.state === 'access-revoked') {
+    return { ok: false, code: 'SCOPE_ERROR', error: '当前工作区已切换或访问权限已失效，请重新确认。' }
+  }
+  const authorityUnchanged = (): boolean => {
+    const now = useCrux.getState().workspaceContext
+    return (
+      now.key === initialCtx.key &&
+      now.actorId === initialCtx.actorId &&
+      now.connectionId === initialCtx.connectionId &&
+      now.projectId === initialCtx.projectId &&
+      now.instanceId === initialCtx.instanceId &&
+      now.epoch === initialCtx.epoch &&
+      now.authorizationRevision === initialCtx.authorizationRevision &&
+      now.state !== 'access-revoked'
+    )
+  }
   const slots = useLocalExecutionSlot.getState()
   const platform = useCollaborationPlatform.getState()
   const store = useTaskExecutions.getState()
   const slot = slots.resolveAgentSlot(agent.id, agent).slot
-  if (!slot.runtimeId) return { ok: false, error: '请为该 Agent 选择本机引擎和模型。' }
+  if (!slot.runtimeId) return { ok: false, code: 'ENGINE_REQUIRED', error: '请为该 Agent 选择本机引擎和模型。' }
   const meta = platform.getAgentMeta(agent.id)
   const runtimeMode = panelRuntimeMode(agent.id, slot)
   const isolation = meta.isolationMode === 'in_place' ? 'direct' : 'worktree'
   const candidate = resolveCandidateRepo(store.sessions, subject, agent, slot, platform.getProjectRepo)
   if (!candidate) return { ok: false, code: 'REPO_REQUIRED', error: '请先选择工作目录。' }
   const inspected = await store.inspectRepo(candidate)
-  if (!inspected.ok) return inspected
-  if (!current()) return { ok: false, error: '工单或工作区已变化，请重新打开。' }
+  if (!inspected.ok) return { ok: false, code: 'REPO_REQUIRED', error: inspected.error }
+  if (!current() || !authorityUnchanged()) return { ok: false, code: 'TRANSIENT_ERROR', error: '工单或工作区已变化，请重新打开。' }
   const repo = inspected.data
-  const normalize = (path: string): string => path.replace(/\\/g, '/').replace(/\/+$/, '')
-  if (normalize(repo.repoRoot) !== normalize(candidate)) {
-    return { ok: false, error: '绑定目录与仓库根目录不同，请确认本次工作目录。' }
+  const repoKey = projectRootKey(repo.repoRoot)
+  const candidateKey = projectRootKey(candidate)
+  if (!repoKey || repoKey !== candidateKey) {
+    return { ok: false, code: 'REPO_REQUIRED', error: '绑定目录与仓库根目录不同，请确认本次工作目录。' }
+  }
+  if (isolation === 'worktree' && (!repo.safeForWorktree || repo.childRepos?.some(child => !child.safeForWorktree))) {
+    return {
+      ok: false,
+      code: 'WORKTREE_UNSAFE',
+      error: '无法创建完整工作树。请选择其他仓库，或切换为原地执行。',
+    }
   }
   const branches = planLaunchBranches(repo, subject, isolation === 'worktree')
-  if (branches.needsReview) return { ok: false, error: branches.blocker ?? '请核对 Jira 修复版本和目标分支。' }
+  if (branches.needsReview) {
+    return { ok: false, code: 'BRANCH_DECISION', error: branches.blocker ?? '请核对 Jira 修复版本和目标分支。' }
+  }
   const catalog = await store.listEngines({ repoRoot: repo.repoRoot, instanceId: slot.runtimeId })
-  if (!catalog.ok) return catalog
-  if (!current()) return { ok: false, error: '工单或工作区已变化，请重新打开。' }
+  if (!catalog.ok) return { ok: false, code: 'ENGINE_REQUIRED', error: catalog.error }
+  if (!current() || !authorityUnchanged()) return { ok: false, code: 'TRANSIENT_ERROR', error: '工单或工作区已变化，请重新打开。' }
   const picked = pickPreferredEngineAndModel(catalog.data, slot.runtimeId, slot, platform.runtimeLaunchConfigs)
   const engine = catalog.data.find(item => item.instanceId === slot.runtimeId)
-  if (!engine) return { ok: false, error: '未找到原引擎实例，请重新选择。' }
+  if (!engine) return { ok: false, code: 'ENGINE_REQUIRED', error: '未找到原引擎实例，请重新选择。' }
+  const selectionErr = panelSelectionError(engine, picked.model, picked.modelOptions)
+  if (selectionErr) return { ok: false, code: 'ENGINE_REQUIRED', error: selectionErr }
   const request = buildPanelLaunch({
     subject, snapshot, choice, repo, engine, model: picked.model, modelOptions: picked.modelOptions,
     intent: subject.defaultIntent, isolation, runtimeMode, skipInitialTurn: getPreferredSkipInitialTurn(),
     maxConcurrency: meta.concurrency, branches,
   })
-  if (!request.ok) return request
+  if (!request.ok) return { ok: false, code: 'TRANSIENT_ERROR', error: request.error }
   const latest = useCollaborationPlatform.getState()
-  if (useCrux.getState().workspaceContext.key !== subject.workspaceKey ||
+  if (!authorityUnchanged() ||
     JSON.stringify(slots.resolveAgentSlot(agent.id, agent).slot) !== JSON.stringify(slot) ||
     latest.agentMeta[agent.id] !== platform.agentMeta[agent.id] ||
     latest.runtimeLaunchConfigs[slot.runtimeId] !== platform.runtimeLaunchConfigs[slot.runtimeId]) {
-    return { ok: false, error: '工作区或 Agent 配置已变化，请重新确认。' }
+    return { ok: false, code: 'TRANSIENT_ERROR', error: '工作区或 Agent 配置已变化，请重新确认。' }
   }
-  if (!current()) return { ok: false, error: '工单或 Agent 配置已变化，请重新打开。' }
+  if (!current()) return { ok: false, code: 'TRANSIENT_ERROR', error: '工单或 Agent 配置已变化，请重新打开。' }
   const result = await store.launch(request.data)
-  if (result.ok) platform.rememberProjectRepo(projectRepoMemoryKey(subject), repo.repoRoot)
-  return result
+  if (result.ok) {
+    platform.rememberProjectRepo(projectRepoMemoryKey(subject), repo.repoRoot)
+    const storedOverride = useLocalExecutionSlot.getState().agentOverrides[agent.id]?.localWorkdirPath
+    if (storedOverride && projectRootKey(storedOverride) === repoKey && storedOverride !== repo.repoRoot) {
+      useLocalExecutionSlot.getState().setAgentOverride(agent.id, {
+        workingDirectory: 'repo',
+        localWorkdirPath: repo.repoRoot,
+      })
+    }
+  }
+  return result.ok ? result : { ...result, code: result.code ?? 'TRANSIENT_ERROR' }
 }
 
 export async function launchAssignedTask(
@@ -699,12 +830,15 @@ export async function rerunPanelSession(
   session: TaskExecutionSession, snapshot: CruxSnapshot | null, workspaceKey: string,
   implementationNote?: string,
 ): Promise<TaskExecutionResult<TaskExecutionSession>> {
-  if (workspaceKey !== session.workspaceKey || !snapshot) return { ok: false, error: '请返回原工作区重新执行。' }
-  if (session.workspaceKey !== 'local' && !isExternalPanelTask(session)) return { ok: false, error: PANEL_TEAM_UNAVAILABLE }
-  const { engine, workspace, executor } = session
-  if (implementationNote === undefined && (session.intent !== 'implement' || workspace.isolation === 'readonly')) {
-    return { ok: false, error: PANEL_READONLY_UNAVAILABLE }
+  if (!snapshot) return { ok: false, error: '请返回原工作区重新执行。' }
+  if (implementationNote === undefined) {
+    const authority = panelSessionAuthority(session, workspaceKey)
+    if (!authority.resumable) return { ok: false, error: authority.viewOnlyReason ?? PANEL_TEAM_UNAVAILABLE }
+  } else {
+    if (workspaceKey !== session.workspaceKey) return { ok: false, error: '请返回原工作区重新执行。' }
+    if (session.workspaceKey !== 'local' && !isExternalPanelTask(session)) return { ok: false, error: PANEL_TEAM_UNAVAILABLE }
   }
+  const { engine, workspace, executor } = session
   if (!engine.runtimeMode || !engine.configurationKey || !workspace.repoIdentity) {
     return { ok: false, error: '历史记录缺少引擎配置或目录身份，请重新选择工作区、引擎和权限。' }
   }

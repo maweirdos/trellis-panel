@@ -18,11 +18,11 @@
   inset: 0;
   z-index: 20;
   background: color-mix(in oklab, var(--my-txt-primary) 5%, transparent);
-  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+  animation: companion-backdrop-enter var(--my-motion-fast) var(--my-ease-out) backwards;
 }
 
-.companion-backdrop[data-state='exiting'] {
-  opacity: 0;
+.companion-backdrop[data-state='closing'] {
+  animation: companion-backdrop-exit var(--my-motion-exit) var(--my-ease-exit) both;
   pointer-events: none;
 }
 
@@ -41,14 +41,10 @@
   border-inline-start: 1px solid var(--my-border-strong);
   box-shadow: var(--my-shadow-overlay-200);
   overflow: hidden;
-  transition:
-    width var(--my-motion-normal) var(--my-ease-out),
-    max-width var(--my-motion-normal) var(--my-ease-out),
-    box-shadow var(--my-motion-normal) var(--my-ease-out);
-  animation: companion-drawer-enter var(--my-motion-normal) var(--my-ease-out) backwards;
+  animation: companion-drawer-enter var(--my-motion-normal) var(--my-ease-spring) backwards;
 }
 
-.companion-drawer[data-state='exiting'] {
+.companion-drawer[data-state='closing'] {
   animation: companion-drawer-exit var(--my-motion-exit) var(--my-ease-exit) both;
   pointer-events: none;
 }
@@ -76,10 +72,28 @@
   animation: none;
 }
 
+@keyframes companion-backdrop-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes companion-backdrop-exit {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
 @keyframes companion-drawer-enter {
   from {
     opacity: 0;
-    transform: translateX(28px);
+    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
   }
   to {
     opacity: 1;
@@ -90,11 +104,11 @@
 @keyframes companion-drawer-exit {
   from {
     opacity: 1;
-    transform: none;
+    transform: translate3d(0, 0, 0);
   }
   to {
     opacity: 0;
-    transform: translateX(24px);
+    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
   }
 }
 
@@ -201,7 +215,12 @@
   min-height: 0;
   background: var(--my-bg-canvas);
   overflow: hidden;
-  animation: companion-stage-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+  animation: companion-stage-enter var(--my-motion-normal) var(--my-ease-spring) backwards;
+}
+
+.companion-stage-pane[data-state='closing'] {
+  animation: companion-stage-exit var(--my-motion-exit) var(--my-ease-exit) both;
+  pointer-events: none;
 }
 
 .companion-drawer[data-mode='immersive'] .companion-stage-pane {
@@ -212,9 +231,22 @@
 @keyframes companion-stage-enter {
   from {
     opacity: 0;
+    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
   }
   to {
     opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes companion-stage-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
   }
 }
 
@@ -371,11 +403,20 @@
 .companion-chat-host .acp-workspace-header {
   height: 36px;
   min-height: 36px;
-  padding: 0 var(--my-space-16);
-  background: var(--my-bg-layer-1);
+  padding: 0 var(--my-space-14);
+  background: var(--my-bg-canvas);
   border-bottom: 1px solid var(--my-border-subtle);
   font-size: var(--my-text-xs);
   color: var(--my-txt-secondary);
+}
+
+/* 单执行页签融合为单层顶栏时，与左侧任务顶栏保持同一高度与基准纸面，形成一条连续横线 */
+.companion-stage-pane[data-unified-header='true'] .te-stage .acp-workspace-header,
+.companion-stage-pane[data-unified-header='true'] .te-stage .te-stage-header {
+  height: var(--my-workspace-header-height);
+  min-height: var(--my-workspace-header-height);
+  padding: 0 var(--my-space-14);
+  background: var(--my-bg-canvas);
 }
 
 .companion-chat-host .acp-workspace-header .acp-header-identity strong {
@@ -596,8 +637,11 @@
   .companion-drawer[data-stack] > .companion-primary-pane,
   .companion-drawer[data-stack] > .companion-stage-pane > .companion-stage-body,
   .companion-drawer,
+  .companion-drawer[data-state='closing'],
   .companion-stage-pane,
+  .companion-stage-pane[data-state='closing'],
   .companion-backdrop,
+  .companion-backdrop[data-state='closing'],
   .companion-tab-item,
   .task-artifact-card,
   .task-artifact-stage-pill {

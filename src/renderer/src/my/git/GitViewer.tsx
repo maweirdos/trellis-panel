@@ -30,7 +30,6 @@ export function GitViewer({ root }: { root: string | null }): JSX.Element {
         repoChoices={repoChoices}
         onSelectRepo={setPickedRoot}
         emptyTitle="尚未选择本地 Git 仓库"
-        emptyDescription="可先在左侧空间里打开「Git」关联空间仓库，或打开一个本机项目目录。"
       />
     </section>
   )

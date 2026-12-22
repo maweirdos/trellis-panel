@@ -1043,6 +1043,17 @@
   }
 }
 
+@keyframes kb2-drawer-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
+  }
+}
+
 .kb2-inspector {
   display: flex;
   flex-direction: column;
@@ -1053,6 +1064,11 @@
   min-height: 0;
   background: var(--my-bg-sidebar);
   animation: kb2-drawer-enter var(--my-motion-normal) var(--my-ease-spring) backwards;
+}
+
+.kb2-inspector[data-state='closing'] {
+  pointer-events: none;
+  animation: kb2-drawer-exit var(--my-motion-exit) var(--my-ease-exit) both;
 }
 
 .kb2-inspector-header {
@@ -1622,6 +1638,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .kb2-inspector,
+  .kb2-inspector[data-state='closing'],
   .kb2-batch-bar,
   .kb2-peek-popover,
   .kb2-dwell-bar,

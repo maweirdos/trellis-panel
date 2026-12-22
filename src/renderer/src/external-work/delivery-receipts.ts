@@ -196,8 +196,8 @@ export function deliveryComment(summary: string, deployment: string, verificatio
   if (link) {
     let url: URL | undefined
     try { url = new URL(link) } catch { /* report below */ }
-    if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || /\s/.test(link)) {
-      throw new Error('请填写不带凭据、参数或片段的 HTTP(S) 地址。')
+    if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || /\s/.test(link)) {
+      throw new Error('请填写不带凭据或空格的 HTTP(S) 地址。')
     }
   }
   const comment = [summary.trim(), link && `部署链接：${link}`, verification.trim() && `开发自测：${verification.trim()}`].filter(Boolean).join('\n')

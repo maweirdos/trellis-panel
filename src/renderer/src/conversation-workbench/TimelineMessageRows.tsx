@@ -2,29 +2,32 @@ import {
   ArrowUp,
   ArrowUpRight,
   CheckSquare,
-  ChevronRight,
   Clock,
-  FolderGit2,
-  GitBranch,
+  Code2,
+  FileText,
   GitFork,
   LoaderCircle,
   Network,
-  Paperclip,
   Pencil,
   Reply,
   RotateCcw,
   RotateCw,
-  ScrollText,
+  Terminal,
   Ticket,
+  WrapText,
+  X,
 } from 'lucide-react'
-import { type ReactNode, memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
-import { Checkbox, CopyMorphIcon, DisclosureGrid, ShimmerText } from '@/my/ui'
+import { ChatCodeText } from '@/components/ChatCodeBlock'
+import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
+import { Checkbox, ContentClamp, CopyMorphIcon, Modal, ShimmerText, useRetainedValue } from '@/my/ui'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import { collectAssistantCitations } from '@shared/conversation/assistantCitationText'
 import type { AssistantCitation } from '@shared/conversation/assistantCitations'
 import { PROPOSED_PLAN_LIMIT } from '@shared/conversation/proposed-plan'
 import { parseLeadingSlashCommand } from '@shared/conversation/slashCommands'
+import type { ProviderId } from '@shared/integrations'
 import { AssistantCitationChip, type OpenAssistantCitation } from './AssistantCitationChip'
 import { captureAssistantCitation } from './AssistantCitationSource'
 import { ChatMarkdown } from './ChatMarkdown'
@@ -33,6 +36,7 @@ import { formatCompactDuration, formatDayAwareTimestamp, formatDuration } from '
 import { userMessageText } from './threadProjectionModel'
 import { CONVERSATION_TEXT_LIMIT } from './useComposerDraft'
 import type { ConversationMessage, ConversationTimelineRow } from './useConversationThread'
+import { extractUserMessageSnippets, type ExtractedUserSnippet } from './userMessageSnippets'
 
 export { formatCompactDuration, formatDuration }
 
@@ -53,15 +57,14 @@ export interface InlineMessageEditState {
 
 export interface TaskLaunchCardMeta {
   readonly id: string
+  readonly providerId?: ProviderId
   readonly providerLabel: string
   readonly isExternal: boolean
   readonly title: string
   readonly intentLabel?: string
-  readonly isolationLabel?: string
-  readonly branchLabel?: string
-  readonly repoName?: string
-  readonly materials?: readonly { id: string; title: string; version: string }[]
-  readonly rules?: readonly string[]
+  readonly itemKind?: string
+  readonly fixVersion?: string
+  readonly acceptanceCriteria?: readonly string[]
   readonly onOpenOrigin?: () => void
 }
 
@@ -80,6 +83,7 @@ export interface TimelineMessageActions {
   readonly onOpenCitation?: OpenAssistantCitation
   readonly sourceThreadId?: string
   readonly taskLaunchCard?: TaskLaunchCardMeta | null
+  readonly forceExpand?: boolean
   readonly footerSlot?: ReactNode
 }
 
@@ -284,8 +288,22 @@ function InlineUserMessageEditor({ edit }: { readonly edit: InlineMessageEditSta
   )
 }
 
-const TASK_LAUNCH_HEADER_RE = /^(?:开始执行|请分析|请审查)\s+([A-Za-z0-9_-]{2,48})(?:[：:]\s*([^\r\n]+))?(?:\r?\n+([\s\S]*))?$/
+const TASK_LAUNCH_PREFIXES = ['开始执行', '请分析', '请审查'] as const
 const TASK_REVIEW_DEFAULT_PROMPT = '请对父会话改动进行独立只读审查并给出结论与风险项。'
+
+function isDefaultTaskInlineTitle(inlineText: string, cardTitle: string): boolean {
+  const trimmedInline = inlineText.trim()
+  if (!trimmedInline) return true
+  const trimmedTitle = cardTitle.trim()
+  if (!trimmedTitle) return false
+  const collapsedTitle = trimmedTitle.replace(/\s+/g, ' ')
+  return (
+    trimmedInline === trimmedTitle
+    || trimmedInline === collapsedTitle
+    || trimmedInline === `${trimmedTitle}，并给出实施方案`
+    || trimmedInline === `${collapsedTitle}，并给出实施方案`
+  )
+}
 
 function parseTaskLaunchUserNote(text: string, card: TaskLaunchCardMeta): { readonly matched: boolean; readonly note?: string } {
   const trimmed = text.trim()
@@ -293,117 +311,252 @@ function parseTaskLaunchUserNote(text: string, card: TaskLaunchCardMeta): { read
   if (trimmed === TASK_REVIEW_DEFAULT_PROMPT) {
     return { matched: true }
   }
-  const m = TASK_LAUNCH_HEADER_RE.exec(trimmed)
-  if (m) {
-    const [, matchedId, , trailing] = m
-    if (!matchedId || matchedId.toUpperCase() === card.id.toUpperCase()) {
-      const note = trailing?.trim()
-      return { matched: true, ...(note ? { note } : {}) }
+
+  const newlineIndex = trimmed.search(/\r?\n/)
+  const firstLine = newlineIndex >= 0 ? trimmed.slice(0, newlineIndex) : trimmed
+  const trailing = newlineIndex >= 0 ? trimmed.slice(newlineIndex).trim() : ''
+  const cardId = card.id.trim()
+  const cardIdUpper = cardId.toUpperCase()
+
+  if (cardIdUpper) {
+    for (const prefix of TASK_LAUNCH_PREFIXES) {
+      const prefixWithSpace = `${prefix} `
+      if (!firstLine.startsWith(prefixWithSpace)) continue
+      const afterPrefix = firstLine.slice(prefixWithSpace.length).trimStart()
+      if (!afterPrefix.toUpperCase().startsWith(cardIdUpper)) continue
+      const rest = afterPrefix.slice(cardId.length)
+      if (rest === '') {
+        return trailing ? { matched: true, note: trailing } : { matched: true }
+      }
+      if (rest.startsWith('：') || rest.startsWith(':')) {
+        const inlineText = rest.slice(1).trim()
+        const noteParts: string[] = []
+        if (!isDefaultTaskInlineTitle(inlineText, card.title)) {
+          noteParts.push(inlineText)
+        }
+        if (trailing) {
+          noteParts.push(trailing)
+        }
+        const note = noteParts.join('\n').trim()
+        return note ? { matched: true, note } : { matched: true }
+      }
     }
   }
-  if (
-    trimmed === `开始执行 ${card.id}`
-    || trimmed.startsWith(`开始执行 ${card.id}：`)
-    || trimmed.startsWith(`开始执行 ${card.id}:`)
-    || trimmed === `请分析 ${card.id}`
-    || trimmed.startsWith(`请分析 ${card.id}：`)
-    || trimmed.startsWith(`请分析 ${card.id}:`)
-    || trimmed === `请审查 ${card.id}`
-    || trimmed.startsWith(`请审查 ${card.id}：`)
-    || trimmed.startsWith(`请审查 ${card.id}:`)
-  ) {
-    return { matched: true }
-  }
-  // 任务来源会话的首条用户消息若为自定义启动说明，同样以任务引用卡 + 补充说明呈现
+
+  // 任务来源会话的首条用户消息若为自定义启动说明，同样以任务启动气泡 + 补充说明呈现
   return { matched: true, note: trimmed }
 }
 
-function TaskLaunchReferenceCard({
+function TaskLaunchPrompt({
   card,
   note,
+  onOpenCitation,
 }: {
   readonly card: TaskLaunchCardMeta
   readonly note?: string
+  readonly onOpenCitation?: OpenAssistantCitation
 }): JSX.Element {
-  const [expanded, setExpanded] = useState(false)
-  const { materials = [], rules = [] } = card
-  const hasSources = materials.length + rules.length > 0
-  const hasMeta = Boolean(card.repoName || card.branchLabel || card.isolationLabel || hasSources)
+  const sourceIcon = card.isExternal && card.providerId
+    ? (
+      <span className="conversation-task-prompt-brand">
+        <IntegrationProductIcon provider={card.providerId} size="sm" />
+      </span>
+    )
+    : card.isExternal
+      ? <Ticket size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+      : <CheckSquare size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+  const originText = card.isExternal ? '查看原工单' : '查看任务'
+  const originLabel = card.isExternal
+    ? `查看原工单 ${card.providerLabel} ${card.id}`
+    : `查看源任务 ${card.id}`
+  const metaTokens: Array<{ readonly kind: 'intent' | 'itemKind' | 'fixVersion'; readonly text: string; readonly mono?: boolean }> = []
+  if (card.intentLabel) metaTokens.push({ kind: 'intent', text: card.intentLabel })
+  if (card.itemKind) metaTokens.push({ kind: 'itemKind', text: card.itemKind })
+  if (card.fixVersion) metaTokens.push({ kind: 'fixVersion', text: card.fixVersion, mono: true })
+  const criteria = card.acceptanceCriteria ?? []
+  const previewCriteria = criteria.slice(0, 2)
+  const extraCriteriaCount = Math.max(0, criteria.length - previewCriteria.length)
+
   return (
-    <div className="conversation-task-ref-card" data-clickable={card.onOpenOrigin ? 'true' : undefined}>
-      <div className="conversation-task-ref-top">
-        <span className="conversation-task-ref-provider" data-external={card.isExternal ? 'true' : undefined}>
-          {card.isExternal ? <Ticket size={12} aria-hidden="true" /> : <CheckSquare size={12} aria-hidden="true" />}
-          <span>{card.providerLabel}</span>
-        </span>
-        <span className="conversation-task-ref-key">{card.id}</span>
-        {card.intentLabel && (
-          <span className="conversation-task-ref-intent">{card.intentLabel}</span>
-        )}
+    <div className="conversation-task-prompt-inner" data-has-note={note ? 'true' : undefined}>
+      <div className="conversation-task-prompt-head">
+        <div className="conversation-task-prompt-identity">
+          <span className="conversation-task-prompt-icon" data-external={card.isExternal ? 'true' : undefined}>
+            {sourceIcon}
+          </span>
+          <span className="conversation-task-prompt-key">{card.id}</span>
+          {metaTokens.map((token, idx) => (
+            <span key={`${token.kind}-${idx}`} className="conversation-task-prompt-meta-item">
+              <span className="conversation-task-prompt-sep" aria-hidden="true">·</span>
+              <span
+                className={token.mono ? 'conversation-task-prompt-meta-mono' : 'conversation-task-prompt-meta-text'}
+                title={token.text}
+              >
+                {token.text}
+              </span>
+            </span>
+          ))}
+        </div>
         {card.onOpenOrigin && (
           <button
             type="button"
-            className="conversation-task-ref-open my-icon-control"
-            title={`查看原工单 ${card.id}`}
-            aria-label={`查看原工单 ${card.id}`}
+            className="conversation-task-prompt-origin-link"
+            title={originLabel}
+            aria-label={originLabel}
             onClick={card.onOpenOrigin}
           >
-            <ArrowUpRight size={13} aria-hidden="true" />
+            <span>{originText}</span>
+            <ArrowUpRight size={12} aria-hidden="true" />
           </button>
         )}
       </div>
-      <div
-        className="conversation-task-ref-title"
-        role={card.onOpenOrigin ? 'button' : undefined}
-        tabIndex={card.onOpenOrigin ? 0 : undefined}
-        onClick={card.onOpenOrigin}
-        onKeyDown={card.onOpenOrigin ? (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            card.onOpenOrigin?.()
-          }
-        } : undefined}
-      >
-        {card.title}
-      </div>
-      {hasMeta && (
-        <div className="conversation-task-ref-meta">
-          {card.repoName && (
-            <span className="conversation-task-ref-pill">
-              <FolderGit2 size={11} aria-hidden="true" />
-              <span className="truncate">{card.repoName}</span>
-            </span>
+      <div className="conversation-task-prompt-title">{card.title}</div>
+      {previewCriteria.length > 0 && (
+        <ul className="conversation-task-prompt-criteria" aria-label="验收标准">
+          {previewCriteria.map((item, idx) => (
+            <li key={`${idx}-${item}`} className="conversation-task-prompt-criterion">
+              <span className="conversation-task-prompt-criterion-dot" aria-hidden="true" />
+              <span className="conversation-task-prompt-criterion-text">{item}</span>
+            </li>
+          ))}
+          {extraCriteriaCount > 0 && (
+            <li className="conversation-task-prompt-criterion-more tabular-nums">
+              +{extraCriteriaCount} 项验收标准
+            </li>
           )}
-          {(card.branchLabel || card.isolationLabel) && (
-            <span className="conversation-task-ref-pill font-mono">
-              <GitBranch size={11} aria-hidden="true" />
-              <span className="truncate">{card.branchLabel ?? card.isolationLabel}</span>
-            </span>
-          )}
-          {hasSources && <button type="button" className="conversation-task-ref-pill my-control tabular-nums"
-            data-transcript-disclosure aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>
-            {rules.length > 0 && <><ScrollText size={12} aria-hidden="true" />匹配规则 {rules.length}</>}
-            {materials.length > 0 && <><Paperclip size={12} aria-hidden="true" />材料 {materials.length}</>}
-            <ChevronRight size={12} className="my-disclosure-chevron" data-open={expanded} aria-hidden="true" />
-          </button>}
-        </div>
-      )}
-      {hasSources && <DisclosureGrid mode="reveal" open={expanded}>
-        <ul className="my-scrollbar max-h-48 space-y-1 overflow-y-auto text-my-xs text-my-secondary">
-          {rules.map((title, index) => <li key={index} className="flex items-center gap-2">
-            <ScrollText size={12} className="shrink-0" /><span className="break-all">{title}</span>
-          </li>)}
-          {materials.map(item => <li key={item.id} className="flex items-center gap-2">
-            <Paperclip size={12} className="shrink-0" /><span className="break-all">{item.title} · {item.version}</span>
-          </li>)}
         </ul>
-      </DisclosureGrid>}
+      )}
       {note && (
-        <div className="conversation-task-ref-note">
-          {note}
+        <div className="conversation-task-prompt-note">
+          <span className="conversation-task-prompt-note-label">补充要求</span>
+          <MessageBody>
+            <UserMessageContextChips text={note} onOpenCitation={onOpenCitation} />
+          </MessageBody>
         </div>
       )}
     </div>
+  )
+}
+
+function SnippetKindIcon({ kind }: { readonly kind: ExtractedUserSnippet['kind'] }): JSX.Element {
+  if (kind === 'log') return <Terminal size={13} aria-hidden="true" />
+  if (kind === 'code') return <Code2 size={13} aria-hidden="true" />
+  return <FileText size={13} aria-hidden="true" />
+}
+
+function UserSnippetAttachments({
+  snippets,
+  highlighted = false,
+}: {
+  readonly snippets: readonly ExtractedUserSnippet[]
+  readonly highlighted?: boolean
+}): JSX.Element {
+  const [activeSnippet, setActiveSnippet] = useState<ExtractedUserSnippet | null>(null)
+  const [wrapped, setWrapped] = useState(true)
+  const retained = useRetainedValue(activeSnippet)
+  const copy = useCopyFeedback(retained?.code ?? '')
+  const wrapLabel = wrapped ? '关闭自动换行' : '自动换行'
+  const copyLabel = copy.status === 'error' ? '重试复制内容' : '复制全部内容'
+
+  return (
+    <>
+      <div className="conversation-user-snippets" role="list" aria-label="附带代码与日志片段">
+        {snippets.map((snippet) => (
+          <button
+            key={snippet.id}
+            type="button"
+            role="listitem"
+            className="conversation-user-snippet-chip"
+            data-highlighted={highlighted ? 'true' : undefined}
+            title={`${snippet.title} · ${snippet.lineCount} 行`}
+            onClick={() => setActiveSnippet(snippet)}
+          >
+            <span className="conversation-user-snippet-icon" aria-hidden="true">
+              <SnippetKindIcon kind={snippet.kind} />
+            </span>
+            <span className="conversation-user-snippet-meta">
+              <span className="conversation-user-snippet-head">
+                <span className="conversation-user-snippet-title">{snippet.title}</span>
+                <span className="conversation-user-snippet-count tabular-nums">{snippet.lineCount} 行</span>
+              </span>
+              {snippet.preview && (
+                <span className="conversation-user-snippet-preview">{snippet.preview}</span>
+              )}
+            </span>
+          </button>
+        ))}
+      </div>
+
+      <Modal
+        open={Boolean(activeSnippet)}
+        onClose={() => setActiveSnippet(null)}
+        width={760}
+        placement="center"
+        ariaLabel={retained ? `${retained.title}，共 ${retained.lineCount} 行` : '查看片段内容'}
+      >
+        {retained && (
+          <div className="conversation-snippet-modal">
+            <div className="conversation-snippet-modal-head">
+              <div className="conversation-snippet-modal-identity">
+                <span className="conversation-user-snippet-icon" aria-hidden="true">
+                  <SnippetKindIcon kind={retained.kind} />
+                </span>
+                <span className="conversation-snippet-modal-title" title={retained.title}>
+                  {retained.title}
+                </span>
+                <span className="conversation-snippet-modal-count tabular-nums">
+                  {retained.lineCount} 行
+                </span>
+              </div>
+              <div className="conversation-snippet-modal-actions">
+                <button
+                  type="button"
+                  className="my-icon-control"
+                  aria-pressed={wrapped}
+                  aria-label={wrapLabel}
+                  title={wrapLabel}
+                  onClick={() => setWrapped((value) => !value)}
+                >
+                  <WrapText size={13} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="my-icon-control"
+                  aria-label={copyLabel}
+                  title={copyLabel}
+                  aria-disabled={copy.status === 'copying'}
+                  onClick={() => { if (copy.status !== 'copying') void copy.copy(retained.code) }}
+                >
+                  <CopyMorphIcon copied={copy.status === 'copied'} error={copy.status === 'error'} size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="my-icon-control"
+                  aria-label="关闭"
+                  title="关闭"
+                  onClick={() => setActiveSnippet(null)}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+            <pre
+              className="conversation-snippet-modal-pre my-scrollbar"
+              tabIndex={0}
+              data-wrap={wrapped ? 'true' : 'false'}
+              aria-label={`${retained.title} 内容`}
+            >
+              <ChatCodeText code={retained.code} language={retained.language}>
+                {retained.code}
+              </ChatCodeText>
+            </pre>
+            <span role="status" className="conversation-sr-only">
+              {copy.status === 'error' ? '复制失败，请重试' : copy.status === 'copied' ? '已复制' : ''}
+            </span>
+          </div>
+        )}
+      </Modal>
+    </>
   )
 }
 
@@ -419,12 +572,24 @@ export const UserMessageRow = memo(function UserMessageRow({
   onRollbackRun,
   onOpenCitation,
   taskLaunchCard,
+  forceExpand = false,
 }: MessageRowProps) {
   const { message } = row
+  const displayText = userMessageText(message.text)
+  const taskCardMatch = taskLaunchCard ? parseTaskLaunchUserNote(displayText, taskLaunchCard) : null
+  const showTaskRefCard = Boolean(taskLaunchCard && taskCardMatch?.matched)
+  const extracted = useMemo(
+    () => (showTaskRefCard ? null : extractUserMessageSnippets(displayText)),
+    [displayText, showTaskRefCard],
+  )
+  const bubbleText = extracted && extracted.snippets.length > 0 ? extracted.bodyText : displayText
+  const expandLabel = useMemo(() => {
+    const lines = bubbleText.trim() ? bubbleText.trim().split(/\r?\n/).length : 0
+    return lines >= 8 ? `展开全部 · ${lines} 行` : '展开全部'
+  }, [bubbleText])
   if (inlineEdit && inlineEdit.messageId === message.id) {
     return <InlineUserMessageEditor edit={inlineEdit} />
   }
-  const displayText = userMessageText(message.text)
   if (row.withdrawn) return (
     <article className="my-item-description flex min-w-0 items-center justify-end gap-2" data-user-message-row>
       <span className="shrink-0">未发送</span>
@@ -434,8 +599,8 @@ export const UserMessageRow = memo(function UserMessageRow({
     </article>
   )
   const isFailedMessage = Boolean(failedMessageId && failedMessageId === message.id)
-  const taskCardMatch = taskLaunchCard ? parseTaskLaunchUserNote(displayText, taskLaunchCard) : null
-  const showTaskRefCard = Boolean(taskLaunchCard && taskCardMatch?.matched)
+  const snippets = extracted?.snippets ?? []
+  const quoteDisplayText = snippets.length > 0 && bubbleText ? bubbleText : displayText
   return (
     <article
       className="conversation-message conversation-message-user"
@@ -444,17 +609,34 @@ export const UserMessageRow = memo(function UserMessageRow({
       data-failed={isFailedMessage ? 'true' : undefined}
     >
       {showTaskRefCard && taskLaunchCard ? (
-        <div className="conversation-message-bubble conversation-message-bubble-card" data-user-message-bubble>
-          <MessageAuthorHeading>任务引用</MessageAuthorHeading>
-          <TaskLaunchReferenceCard card={taskLaunchCard} note={taskCardMatch?.note} />
+        <div className="conversation-message-bubble conversation-task-prompt" data-user-message-bubble>
+          <MessageAuthorHeading>任务启动</MessageAuthorHeading>
+          <TaskLaunchPrompt card={taskLaunchCard} note={taskCardMatch?.note} onOpenCitation={onOpenCitation} />
         </div>
       ) : (
-        <div className="conversation-message-bubble" data-user-message-bubble>
-          <MessageAuthorHeading>你的消息</MessageAuthorHeading>
-          <MessageBody>
-            <UserMessageContextChips text={displayText} onOpenCitation={onOpenCitation} />
-          </MessageBody>
-        </div>
+        <>
+          {snippets.length > 0 && (
+            <UserSnippetAttachments snippets={snippets} highlighted={forceExpand} />
+          )}
+          {bubbleText && (
+            <div className="conversation-message-bubble" data-user-message-bubble>
+              <MessageAuthorHeading>你的消息</MessageAuthorHeading>
+              <MessageBody>
+                <ContentClamp
+                  collapsedHeight={240}
+                  overflowTolerance={48}
+                  collapsible
+                  expandLabel={expandLabel}
+                  collapseLabel="收起"
+                  forceExpanded={forceExpand}
+                  className="conversation-user-message-clamp"
+                >
+                  <UserMessageContextChips text={bubbleText} onOpenCitation={onOpenCitation} />
+                </ContentClamp>
+              </MessageBody>
+            </div>
+          )}
+        </>
       )}
       <MessageActions>
         <TimelineRowTimestamp createdAt={message.createdAt} />
@@ -474,7 +656,7 @@ export const UserMessageRow = memo(function UserMessageRow({
             </button>
           )}
           <MessageCopyButton message={message} user copyText={displayText} />
-          {onQuote && <MessageReplyButton message={message} onQuote={onQuote} label="引用这条消息" displayText={displayText} />}
+          {onQuote && <MessageReplyButton message={message} onQuote={onQuote} label="引用这条消息" displayText={quoteDisplayText} />}
           {onEditAndRerun && message.runId ? (
             <button type="button" className="my-icon-control" title="编辑消息" aria-label="编辑消息"
               onClick={() => onEditAndRerun(message)}><Pencil size={12} aria-hidden="true" /></button>

@@ -45,6 +45,7 @@ type InspectorTab = 'body' | 'chunks' | 'info'
 
 export interface KbInspectorDrawerProps {
   documentId: string
+  presenceState?: 'open' | 'closing'
   activeChunkSeq: number | null
   width: number
   onWidthChange: (next: number) => void
@@ -58,6 +59,7 @@ export interface KbInspectorDrawerProps {
 
 export function KbInspectorDrawer({
   documentId,
+  presenceState = 'open',
   activeChunkSeq,
   width,
   onWidthChange,
@@ -376,7 +378,14 @@ export function KbInspectorDrawer({
         onKeyDown={onHandleKeyDown}
       />
 
-      <aside className="kb2-inspector" style={{ width }} aria-label="文档预览与详情">
+      <aside
+        ref={(node) => { node?.toggleAttribute('inert', presenceState === 'closing') }}
+        className="kb2-inspector"
+        data-state={presenceState}
+        aria-hidden={presenceState === 'closing' || undefined}
+        style={{ width }}
+        aria-label="文档预览与详情"
+      >
         <header className="kb2-inspector-header">
           {detail && <span className="text-my-icon-secondary shrink-0">{formatDocIcon(detail.format, 15)}</span>}
           <span className="my-item-title min-w-0 flex-1 truncate" title={detail?.title}>

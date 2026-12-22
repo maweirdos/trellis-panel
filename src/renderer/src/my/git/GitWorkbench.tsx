@@ -3,10 +3,21 @@ import {
   Check, ChevronDown, ChevronRight, Folder, FolderGit2, FolderPlus,
   GitBranch, GitFork, Link2, Loader2, Trash2, X
 } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import {
+  lazy,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type JSX,
+  type KeyboardEvent as ReactKeyboardEvent
+} from 'react'
 import { api, hasIpc } from '@/api'
 import { projectNameFromPath, projectRootKey } from '@/my/navigation'
-import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, EmptyState, SearchInput, Tooltip } from '@/my/ui'
+import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, EmptyState, LazyStage, SearchInput, Tooltip } from '@/my/ui'
 import type { GitHistoryUncommitted } from '@shared/git-readonly'
 import type { GitWorkspaceSnapshot } from '@shared/git-workspace'
 import type { TaskExecutionChildRepoKind, TaskExecutionRepoInspection } from '@shared/task-execution-session'
@@ -229,7 +240,7 @@ function RepoTreeDropdown({
                 size="sm"
                 value={query}
                 onChange={setQuery}
-                placeholder="筛选仓库名称或分支…"
+                placeholder="筛选仓库…"
                 ariaLabel="筛选仓库"
               />
             </div>
@@ -480,6 +491,117 @@ function uncommittedFromWorkspaceSnapshot(snap: GitWorkspaceSnapshot): GitHistor
   }
 }
 
+function GitViewTabs({
+  active,
+  historyCount,
+  uncommittedCount,
+  effectiveRepoPath,
+  onChange
+}: {
+  active: GitWorkbenchTab
+  historyCount: number | null
+  uncommittedCount: number | null
+  effectiveRepoPath: string | null
+  onChange: (next: GitWorkbenchTab) => void
+}): JSX.Element {
+  const trackRef = useRef<HTMLDivElement>(null)
+  const measuredOnce = useRef(false)
+  const [pill, setPill] = useState<{ x: number; w: number; ready: boolean; instant: boolean }>({
+    x: 0,
+    w: 0,
+    ready: false,
+    instant: true
+  })
+
+  const signature = `${active}:${historyCount ?? ''}:${uncommittedCount ?? ''}`
+
+  useLayoutEffect(() => {
+    const track = trackRef.current
+    if (!track) return
+    const sync = (instantOverride?: boolean): void => {
+      const selected = track.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+      if (!selected) {
+        setPill((prev) => (prev.ready ? { ...prev, ready: false } : prev))
+        return
+      }
+      const x = selected.offsetLeft
+      const w = selected.offsetWidth
+      const instant = instantOverride ?? !measuredOnce.current
+      measuredOnce.current = true
+      setPill((prev) =>
+        prev.x === x && prev.w === w && prev.ready && prev.instant === instant
+          ? prev
+          : { x, w, ready: true, instant }
+      )
+    }
+    sync()
+    const observer = new ResizeObserver(() => sync(true))
+    observer.observe(track)
+    return () => observer.disconnect()
+  }, [signature])
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home' || event.key === 'End') {
+      event.preventDefault()
+      if (event.key === 'Home') onChange('history')
+      else if (event.key === 'End') onChange('workspace')
+      else onChange(active === 'history' ? 'workspace' : 'history')
+    }
+  }
+
+  return (
+    <div
+      ref={trackRef}
+      className="my-tabs-track my-git-view-tabs"
+      role="tablist"
+      aria-label="Git 视图切换"
+      onKeyDown={handleKeyDown}
+    >
+      <span
+        className="my-tabs-indicator"
+        data-ready={pill.ready || undefined}
+        data-instant={pill.instant || undefined}
+        style={{ '--my-tab-x': `${pill.x}px`, '--my-tab-w': `${pill.w}px` } as CSSProperties}
+        aria-hidden="true"
+      />
+      <button
+        type="button"
+        role="tab"
+        aria-selected={active === 'history'}
+        className={clsx(
+          'my-control my-control-sm my-git-view-tab',
+          active === 'history' && 'is-active'
+        )}
+        onPointerEnter={() => { if (active !== 'history') warmGitRepoHistory(effectiveRepoPath) }}
+        onFocus={() => { if (active !== 'history') warmGitRepoHistory(effectiveRepoPath) }}
+        onClick={() => onChange('history')}
+      >
+        <span>提交历史</span>
+        {historyCount !== null && (
+          <span className="my-git-tab-count tabular-nums">{historyCount.toLocaleString()}</span>
+        )}
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={active === 'workspace'}
+        className={clsx(
+          'my-control my-control-sm my-git-view-tab',
+          active === 'workspace' && 'is-active'
+        )}
+        onPointerEnter={() => { if (active !== 'workspace') prefetchWorkspaceStatus(effectiveRepoPath) }}
+        onFocus={() => { if (active !== 'workspace') prefetchWorkspaceStatus(effectiveRepoPath) }}
+        onClick={() => onChange('workspace')}
+      >
+        <span>工作区更改</span>
+        {uncommittedCount !== null && uncommittedCount > 0 && (
+          <span className="my-git-tab-count is-dirty tabular-nums">{uncommittedCount.toLocaleString()}</span>
+        )}
+      </button>
+    </div>
+  )
+}
+
 export function GitWorkbench({
   root,
   mode = 'page',
@@ -490,7 +612,7 @@ export function GitWorkbench({
   pickError = null,
   knownTaskIds,
   emptyTitle = '尚未关联本地 Git 仓库',
-  emptyDescription = '关联当前空间的本地代码文件夹（支持多仓父目录与子仓库）后即可直接查看提交图谱与工作区改动，无需切换全局本地项目。',
+  emptyDescription,
   onSelectRepo,
   onPickRepo,
   onRemovePinnedRepo,
@@ -498,6 +620,7 @@ export function GitWorkbench({
   onClose
 }: GitWorkbenchProps): JSX.Element {
   const [tab, setTab] = useState<GitWorkbenchTab>(initialTab)
+  const [headerTrailingHost, setHeaderTrailingHost] = useState<HTMLDivElement | null>(null)
   const [activeRepoPath, setActiveRepoPath] = useState<string | null>(root)
   const [inspection, setInspection] = useState<TaskExecutionRepoInspection | null>(() =>
     root ? getCachedInspection(root) : null
@@ -844,61 +967,12 @@ export function GitWorkbench({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [effectiveRepoPath, quickDialog])
 
-  const headerLeading = (
-    <>
-      <RepoTreeDropdown
-        umbrellaRoot={root}
-        umbrellaName={inspection?.repoName ?? null}
-        parentIsGit={inspection?.isGit ?? true}
-        activeRoot={effectiveRepoPath}
-        treeEntries={treeEntries}
-        choices={repoChoices}
-        picking={pickingRepo}
-        onSelectActiveRepo={handleSelectActiveRepo}
-        onSelectUmbrella={onSelectRepo}
-        onPick={onPickRepo}
-        onRemovePinned={onRemovePinnedRepo}
-      />
-      <div className="my-git-view-tabs" role="tablist" aria-label="Git 视图切换">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'history'}
-          className={clsx('my-git-view-tab', tab === 'history' && 'is-active')}
-          onPointerEnter={() => { if (tab !== 'history') warmGitRepoHistory(effectiveRepoPath) }}
-          onFocus={() => { if (tab !== 'history') warmGitRepoHistory(effectiveRepoPath) }}
-          onClick={() => setTab('history')}
-        >
-          <span>提交历史</span>
-          {historyCount !== null && (
-            <span className="my-git-count-badge tabular-nums">{historyCount.toLocaleString()}</span>
-          )}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'workspace'}
-          className={clsx('my-git-view-tab', tab === 'workspace' && 'is-active')}
-          onPointerEnter={() => { if (tab !== 'workspace') prefetchWorkspaceStatus(effectiveRepoPath) }}
-          onFocus={() => { if (tab !== 'workspace') prefetchWorkspaceStatus(effectiveRepoPath) }}
-          onClick={() => setTab('workspace')}
-        >
-          <span>工作区更改</span>
-          {uncommittedCount !== null && uncommittedCount > 0 && (
-            <span className="my-git-count-badge tabular-nums">{uncommittedCount.toLocaleString()}</span>
-          )}
-        </button>
-      </div>
-    </>
-  )
-
   if (!hasIpc) {
     return (
       <div className="flex h-full flex-1 items-center justify-center p-6">
         <EmptyState
           icon={<FolderGit2 size={22} />}
-          title="请在桌面端使用本机 Git"
-          description="浏览器预览模式未连接本机 Git 进程，打开 crux 桌面端即可查看仓库提交与工作区更改。"
+          title="仅桌面端支持本机 Git"
         />
       </div>
     )
@@ -924,7 +998,7 @@ export function GitWorkbench({
               onPickRepo ? (
                 <Button size="sm" variant="primary" disabled={pickingRepo} onClick={onPickRepo}>
                   <FolderPlus size={14} aria-hidden="true" />
-                  {pickingRepo ? '正在选择文件夹…' : '关联本地仓库文件夹'}
+                  {pickingRepo ? '正在选择文件夹…' : '关联本地仓库'}
                 </Button>
               ) : undefined
             }
@@ -937,7 +1011,39 @@ export function GitWorkbench({
 
   return (
     <div className="my-git-workbench-shell">
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      <div
+        className={clsx(
+          'my-git-history-root',
+          mode === 'modal' ? 'is-modal' : 'is-page',
+          frameless && 'is-frameless'
+        )}
+      >
+        <header className="my-git-history-header">
+          <div className="my-git-header-leading">
+            <RepoTreeDropdown
+              umbrellaRoot={root}
+              umbrellaName={inspection?.repoName ?? null}
+              parentIsGit={inspection?.isGit ?? true}
+              activeRoot={effectiveRepoPath}
+              treeEntries={treeEntries}
+              choices={repoChoices}
+              picking={pickingRepo}
+              onSelectActiveRepo={handleSelectActiveRepo}
+              onSelectUmbrella={onSelectRepo}
+              onPick={onPickRepo}
+              onRemovePinned={onRemovePinnedRepo}
+            />
+            <span className="my-toolbar-divider" aria-hidden="true" />
+            <GitViewTabs
+              active={tab}
+              historyCount={historyCount}
+              uncommittedCount={uncommittedCount}
+              effectiveRepoPath={effectiveRepoPath}
+              onChange={setTab}
+            />
+          </div>
+          <div ref={setHeaderTrailingHost} className="my-git-header-trailing" />
+        </header>
         {(pickError || actionBanner) && (
           <div className="my-git-ws-banner-strip">
             {pickError && <span role="alert" className="text-my-xs text-my-danger-text">{pickError}</span>}
@@ -973,41 +1079,41 @@ export function GitWorkbench({
             )}
           </div>
         )}
-        {tab === 'history' ? (
-          <HistoryView
-            root={effectiveRepoPath}
-            mode={mode}
-            frameless={frameless}
-            headerLeading={headerLeading}
-            refreshSignal={historyRefreshKey}
-            knownTaskIds={knownTaskIds}
-            quickActions={quickActions}
-            deferUncommitted
-            externalUncommitted={liveUncommitted}
-            onOpenTask={onOpenTask}
-            onSummaryChange={handleHistorySummary}
-            onInitialSettled={handleHistoryInitialSettled}
-            onAfterRefresh={handleRefreshAll}
-            onClose={onClose}
-            onOpenWorkspace={() => setTab('workspace')}
-          />
-        ) : (
-          <Suspense fallback={<div role="status" className="my-item-description">正在加载 Git 工作区…</div>}>
+        <LazyStage variant="subview" revealKey={tab} className="min-h-0 flex-1">
+          {tab === 'history' ? (
+            <HistoryView
+              root={effectiveRepoPath}
+              mode={mode}
+              frameless={frameless}
+              embeddedHeaderHost={headerTrailingHost}
+              refreshSignal={historyRefreshKey}
+              knownTaskIds={knownTaskIds}
+              quickActions={quickActions}
+              deferUncommitted
+              externalUncommitted={liveUncommitted}
+              onOpenTask={onOpenTask}
+              onSummaryChange={handleHistorySummary}
+              onInitialSettled={handleHistoryInitialSettled}
+              onAfterRefresh={handleRefreshAll}
+              onClose={onClose}
+              onOpenWorkspace={() => setTab('workspace')}
+            />
+          ) : (
             <WorkspaceView
               root={effectiveRepoPath}
               mode={mode}
               frameless={frameless}
-              headerLeading={headerLeading}
+              embeddedHeaderHost={headerTrailingHost}
               refreshSignal={workspaceRefreshKey}
               quickActions={quickActions}
               onClose={onClose}
               onOpenHistory={() => setTab('history')}
-            onSnapshot={handleWorkspaceSnapshot}
+              onSnapshot={handleWorkspaceSnapshot}
               onAfterRefresh={handleRefreshAll}
               onCommitted={handleCommitted}
             />
-          </Suspense>
-        )}
+          )}
+        </LazyStage>
       </div>
       <GitQuickActionsModal
         root={effectiveRepoPath}

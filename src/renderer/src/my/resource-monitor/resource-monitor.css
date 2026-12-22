@@ -1,7 +1,5 @@
-/* Resource Monitor — Crux 9.5+ precision instrument aesthetic.
- * Clean paper-white / graphite / midnight canvas + single primary telemetry hue (--my-chart-1)
- * + UsageQuotasView-aligned semantic level palette (--my-meter-healthy / caution / critical).
- * Zero rainbow clutter, zero height jitter, strict Crux token discipline.
+/* Resource Monitor — Crux precision instrument surface.
+ * Restraint-first neutral shell + honest threshold semantics + zero height jitter.
  */
 
 /* ---------------- 1. TitleBar Trigger ---------------- */
@@ -94,12 +92,12 @@
 .my-root .my-rm-trigger-dot[data-tone='caution'] { background: var(--my-meter-caution); }
 .my-root .my-rm-trigger-dot[data-tone='critical'] { background: var(--my-meter-critical); }
 
-/* ---------------- 2. Anchored Popover Shell (Zero Height Jitter) ---------------- */
+/* ---------------- 2. Anchored Popover Shell ---------------- */
 
 .my-root .my-rm-popover {
   position: fixed;
   z-index: var(--my-z-menu);
-  width: min(372px, calc(100vw - var(--my-space-16)));
+  width: min(388px, calc(100vw - var(--my-space-16)));
   max-height: calc(100vh - var(--my-space-16));
   display: flex;
   flex-direction: column;
@@ -143,16 +141,31 @@
   font-weight: var(--my-weight-medium);
   color: var(--my-txt-primary);
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
-.my-root .my-rm-status-text {
+.my-root .my-rm-status-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding-inline: var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: color-mix(in oklab, var(--my-txt-primary) 5%, transparent);
   font-size: var(--my-text-2xs);
+  line-height: 1;
   color: var(--my-txt-tertiary);
   white-space: nowrap;
 }
 
-.my-root .my-rm-status-text[data-tone='caution'] { color: var(--my-txt-meter-caution); }
-.my-root .my-rm-status-text[data-tone='critical'] { color: var(--my-txt-meter-critical); }
+.my-root .my-rm-status-badge[data-tone='caution'] {
+  background: var(--my-bg-warning-subtle);
+  color: var(--my-txt-meter-caution);
+}
+
+.my-root .my-rm-status-badge[data-tone='critical'] {
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-meter-critical);
+}
 
 .my-root .my-rm-head-actions {
   display: inline-flex;
@@ -164,6 +177,7 @@
 .my-root .my-rm-pop-body {
   flex: 1;
   min-height: 0;
+  overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: auto;
@@ -172,6 +186,7 @@
 }
 
 .my-root .my-rm-pop-section {
+  min-width: 0;
   padding: var(--my-space-12) var(--my-space-14);
   border-top: 1px solid var(--my-border-subtle);
 }
@@ -183,8 +198,8 @@
 .my-root .my-rm-pop-foot {
   display: flex;
   flex-direction: column;
-  gap: var(--my-space-8);
-  padding: var(--my-space-10) var(--my-space-14) var(--my-space-12);
+  gap: var(--my-space-10);
+  padding: var(--my-space-12) var(--my-space-14);
   border-top: 1px solid var(--my-border-subtle);
   background: var(--my-bg-panel-header);
   flex-shrink: 0;
@@ -195,183 +210,11 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--my-space-8);
-  height: 22px;
+  height: 33px;
+  padding-top: var(--my-space-8);
+  border-top: 1px solid var(--my-border-subtle);
   min-width: 0;
-}
-
-/* ---------------- 3. Unified Interactive Metric Tabs (Popover) ---------------- */
-
-.my-root .my-rm-metric-tabs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--my-space-10);
-}
-
-.my-root .my-rm-metric-tab {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--my-space-3);
-  padding: var(--my-space-6) var(--my-space-8);
-  margin: calc(var(--my-space-6) * -1) calc(var(--my-space-8) * -1);
-  border: 1px solid transparent;
-  border-radius: var(--my-control-radius);
-  background: transparent;
-  text-align: left;
-  cursor: pointer;
-  min-width: 0;
-  transition:
-    background-color var(--my-motion-fast) var(--my-ease-out),
-    border-color var(--my-motion-fast) var(--my-ease-out),
-    opacity var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-rm-metric-tab:hover {
-  background: var(--my-bg-layer-transparent-hover);
-}
-
-.my-root .my-rm-metric-tab[aria-pressed='true'] {
-  border-color: var(--my-border-subtle-1);
-  background: var(--my-bg-layer-3);
-}
-
-.my-root .my-rm-metric-tab.is-muted {
-  opacity: 0.42;
-}
-
-.my-root .my-rm-metric-tab:focus-visible {
-  outline: var(--my-focus-width) solid var(--my-focus-ring);
-  outline-offset: -1px;
-}
-
-.my-root .my-rm-metric-tab-head {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--my-space-5);
-  font-size: var(--my-text-2xs);
-  color: var(--my-txt-tertiary);
-  white-space: nowrap;
-}
-
-.my-root .my-rm-line-swatch {
-  width: 10px;
-  height: 2px;
-  border-radius: var(--my-radius-full);
-  flex-shrink: 0;
-}
-
-.my-root .my-rm-line-swatch.is-primary { background: var(--my-chart-1); }
-.my-root .my-rm-line-swatch.is-secondary { background: var(--my-txt-tertiary); opacity: 0.72; }
-.my-root .my-rm-line-swatch.is-healthy { background: var(--my-meter-healthy); }
-.my-root .my-rm-line-swatch.is-caution { background: var(--my-meter-caution); }
-.my-root .my-rm-line-swatch.is-critical { background: var(--my-meter-critical); }
-.my-root .my-rm-line-swatch.is-dashed {
-  background: repeating-linear-gradient(to right, var(--my-txt-tertiary) 0 4px, transparent 4px 6px);
-  opacity: 0.65;
-}
-
-.my-root .my-rm-metric-tab-val {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 2px;
-  font-size: var(--my-text-title);
-  line-height: 22px;
-  height: 22px;
-  font-weight: var(--my-weight-semibold);
-  letter-spacing: -0.02em;
-  font-variant-numeric: tabular-nums;
-  color: var(--my-txt-primary);
-  white-space: nowrap;
-}
-
-.my-root .my-rm-metric-tab-val[data-tone='caution'] { color: var(--my-txt-meter-caution); }
-.my-root .my-rm-metric-tab-val[data-tone='critical'] { color: var(--my-txt-meter-critical); }
-
-.my-root .my-rm-metric-tab-pct {
-  font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-medium);
-  color: var(--my-txt-secondary);
-}
-
-.my-root .my-rm-metric-tab-unit {
-  margin-left: var(--my-space-2);
-  font-size: var(--my-text-2xs);
-  font-weight: var(--my-weight-normal);
-  color: var(--my-txt-tertiary);
-}
-
-.my-root .my-rm-metric-tab-sub {
-  font-size: var(--my-text-2xs);
-  line-height: 15px;
-  height: 15px;
-  font-variant-numeric: tabular-nums;
-  color: var(--my-txt-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
-
-.my-root .my-rm-micro-track {
-  position: relative;
-  width: 100%;
-  height: 2.5px;
-  margin-top: var(--my-space-2);
-  border-radius: var(--my-radius-full);
-  background: color-mix(in oklab, var(--my-txt-primary) 8%, transparent);
-  overflow: hidden;
-}
-
-.my-root .my-rm-micro-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  border-radius: var(--my-radius-full);
-  transition:
-    width var(--my-motion-normal) var(--my-ease-out),
-    background-color var(--my-motion-normal) var(--my-ease-out);
-}
-
-/* ---------------- 4. Single-Focus Smooth Trend Chart ---------------- */
-
-.my-root .my-rm-chart-block {
-  display: flex;
-  flex-direction: column;
-  gap: var(--my-space-8);
-  min-width: 0;
-}
-
-.my-root .my-rm-chart-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--my-space-8);
-  min-height: 24px;
-  min-width: 0;
-}
-
-.my-root .my-rm-chart-readout {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--my-space-6);
-  min-width: 0;
-  font-size: var(--my-text-2xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--my-txt-tertiary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.my-root .my-rm-chart-readout strong {
-  font-weight: var(--my-weight-medium);
-  color: var(--my-txt-primary);
-}
-
-.my-root .my-rm-section-title {
-  font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-medium);
-  color: var(--my-txt-primary);
-  white-space: nowrap;
+  box-sizing: border-box;
 }
 
 .my-root .my-rm-section-meta {
@@ -381,169 +224,7 @@
   white-space: nowrap;
 }
 
-.my-root .my-rm-wide-legend {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--my-space-4);
-}
-
-.my-root .my-rm-legend-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--my-space-5);
-  height: 22px;
-  padding-inline: var(--my-space-6);
-  border: 0;
-  border-radius: var(--my-radius-base);
-  background: transparent;
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-2xs);
-  font-variant-numeric: tabular-nums;
-  cursor: pointer;
-  transition:
-    opacity var(--my-motion-fast) var(--my-ease-out),
-    background-color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-rm-legend-btn:hover {
-  background: var(--my-bg-layer-transparent-hover);
-  color: var(--my-txt-primary);
-}
-
-.my-root .my-rm-legend-btn.is-hidden { opacity: 0.32; }
-.my-root .my-rm-legend-btn.is-dimmed { opacity: 0.45; }
-
-.my-root .my-rm-chart-stage {
-  position: relative;
-  width: 100%;
-  padding-right: 34px;
-}
-
-.my-root .my-rm-chart-plot {
-  position: relative;
-  width: 100%;
-  cursor: crosshair;
-}
-
-.my-root .my-rm-chart-svg {
-  width: 100%;
-  height: 92px;
-  display: block;
-}
-
-.my-root .my-rm-chart-svg.is-wide {
-  height: 162px;
-}
-
-.my-root .my-rm-chart-line {
-  transition: opacity var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-rm-crosshair {
-  position: absolute;
-  top: 6px;
-  bottom: 4px;
-  width: 1px;
-  background: var(--my-border-strong);
-  pointer-events: none;
-}
-
-.my-root .my-rm-point-dot {
-  position: absolute;
-  width: 6px;
-  height: 6px;
-  margin-left: -3px;
-  margin-top: -3px;
-  border-radius: var(--my-radius-round);
-  background: var(--my-bg-elevated);
-  border: 1.75px solid currentColor;
-  pointer-events: none;
-}
-
-/* Soft halo on live latest reading conveys live telemetry pulse without loud chrome. */
-.my-root .my-rm-point-dot.is-live {
-  background: currentColor;
-  border: 1.5px solid var(--my-bg-elevated);
-  box-shadow: 0 0 0 3px color-mix(in oklab, currentColor 20%, transparent);
-}
-
-.my-root .my-rm-avg-tag {
-  position: absolute;
-  left: 4px;
-  transform: translateY(-100%);
-  padding-bottom: 2px;
-  font-family: var(--my-font-mono);
-  font-size: var(--my-text-2xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--my-txt-tertiary);
-  pointer-events: none;
-}
-
-.my-root .my-rm-chart-tooltip {
-  position: absolute;
-  top: 2px;
-  z-index: 3;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--my-space-8);
-  padding: var(--my-space-4) var(--my-space-8);
-  border: 1px solid var(--my-border-subtle-1);
-  border-radius: var(--my-radius-base);
-  background: var(--my-bg-elevated);
-  box-shadow: var(--my-shadow-raised-100);
-  font-size: var(--my-text-2xs);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  pointer-events: none;
-}
-
-.my-root .my-rm-chart-tooltip[data-align='left'] { transform: translateX(0); }
-.my-root .my-rm-chart-tooltip[data-align='center'] { transform: translateX(-50%); }
-.my-root .my-rm-chart-tooltip[data-align='right'] { transform: translateX(-100%); }
-
-.my-root .my-rm-tooltip-time {
-  font-family: var(--my-font-mono);
-  color: var(--my-txt-tertiary);
-}
-
-.my-root .my-rm-yaxis-tick {
-  position: absolute;
-  right: 0;
-  transform: translateY(-50%);
-  font-family: var(--my-font-mono);
-  font-size: var(--my-text-2xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--my-txt-tertiary);
-  line-height: 1;
-  pointer-events: none;
-}
-
-.my-root .my-rm-chart-axis {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  height: 14px;
-  padding-right: 34px;
-  font-family: var(--my-font-mono);
-  font-size: var(--my-text-2xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--my-txt-tertiary);
-}
-
-.my-root .my-rm-chart-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--my-space-8);
-  padding-top: var(--my-space-10);
-  border-top: 1px solid var(--my-border-subtle);
-  font-size: var(--my-text-2xs);
-  font-variant-numeric: tabular-nums;
-  color: var(--my-txt-tertiary);
-}
-
-/* ---------------- 5. Shared Segmented Controls ---------------- */
+/* ---------------- 3. Shared Segmented Controls & Governance Policy ---------------- */
 
 .my-root .my-rm-preset-segmented {
   display: flex;
@@ -597,20 +278,71 @@
 }
 
 .my-root .my-rm-policy-line {
-  display: flex;
-  align-items: center;
-  gap: var(--my-space-5);
-  font-size: var(--my-text-2xs);
-  font-variant-numeric: tabular-nums;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+  height: 34px;
+  margin: 0;
   color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.my-root .my-rm-policy-line > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding-inline: var(--my-space-4);
+  text-align: center;
+}
+
+.my-root .my-rm-policy-line > div + div {
+  border-inline-start: 1px solid var(--my-border-subtle);
+}
+
+.my-root .my-rm-policy-line dt {
+  height: 15px;
+  line-height: 15px;
+  color: var(--my-txt-tertiary);
+  white-space: nowrap;
+}
+
+.my-root .my-rm-policy-line dd {
+  max-width: 100%;
+  height: 17px;
+  line-height: 17px;
+  margin: var(--my-space-2) 0 0;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-primary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  min-width: 0;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
 }
 
-.my-root .my-rm-policy-sep {
-  opacity: 0.4;
+.my-root .my-rm-policy-line dd[data-changed='true'] {
+  color: var(--my-chart-1);
+}
+
+.my-root .my-rm-batch-grid {
+  display: inline-grid;
+  grid-template-columns: repeat(8, 3px);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.my-root .my-rm-batch-grid i {
+  width: 3px;
+  height: 3px;
+  border-radius: var(--my-radius-round);
+  background: var(--my-border-strong-1);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-batch-grid i[data-active='true'] {
+  background: var(--my-chart-1);
 }
 
 .my-root .preference-row:has(.my-rm-seg-inline, .my-rm-preset-segmented, .my-rm-threshold-pair) > .preference-row-control {
@@ -623,7 +355,7 @@
   min-width: min(340px, 60%);
 }
 
-/* ---------------- 6. Tonal Process Ranking (Single-Hue Luminance Ladder + Zero Jitter) ---------------- */
+/* ---------------- 4. Status Dot & Process Ranking (Fixed 4/5-Col Grid + Zero Jitter) ---------------- */
 
 .my-root .my-rm-status-dot {
   width: 6px;
@@ -663,27 +395,29 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--my-space-8);
-  height: 22px;
+  height: 24px;
 }
 
 .my-root .my-rm-rank-left {
   display: inline-flex;
   align-items: center;
-  gap: var(--my-space-6);
+  gap: var(--my-space-8);
   min-width: 0;
 }
 
 .my-root .my-rm-rank-btn {
   display: inline-flex;
   align-items: center;
-  gap: var(--my-space-4);
+  gap: var(--my-space-3);
   height: 22px;
-  padding-inline: var(--my-space-5);
+  padding-inline: var(--my-space-6);
+  margin-inline-end: calc(var(--my-space-6) * -1);
   border: 0;
   border-radius: var(--my-radius-base);
   background: transparent;
   color: var(--my-txt-tertiary);
   font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition:
     background-color var(--my-motion-fast) var(--my-ease-out),
@@ -693,6 +427,12 @@
 .my-root .my-rm-rank-btn:hover {
   background: var(--my-bg-layer-transparent-hover);
   color: var(--my-txt-primary);
+}
+
+.my-root .my-rm-rank-btn:active {
+  background: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
 .my-root .my-rm-rank-btn:focus-visible {
@@ -708,69 +448,96 @@
   transform: rotate(90deg);
 }
 
-/* Single primary-hue tonal ladder (cohesive with CPU line, zero rainbow noise). */
-.my-root .my-rm-stack-bar {
-  display: flex;
-  gap: 2px;
-  height: 6px;
-  border-radius: var(--my-radius-full);
-  overflow: hidden;
-  background: color-mix(in oklab, var(--my-txt-primary) 7%, transparent);
+/* Bounded local process viewport: keeps scroll strictly inside process module with 0px horizontal shift */
+.my-root .my-rm-proc-frame {
+  position: relative;
+  margin-inline: calc(var(--my-space-6) * -1);
 }
 
-.my-root .my-rm-stack-seg {
-  height: 100%;
-  min-width: 4px;
-  transition: flex-grow var(--my-motion-slow) var(--my-ease-spring);
+.my-root .my-rm-proc-frame[data-scrollable='true'] {
+  margin-inline-end: calc(var(--my-space-12) * -1);
 }
 
-.my-root .my-rm-stack-seg[data-shade='agent'] { background: var(--my-meter-healthy); }
-.my-root .my-rm-stack-seg[data-shade='rank-1'] { background: var(--my-chart-1); opacity: 0.9; }
-.my-root .my-rm-stack-seg[data-shade='rank-2'] { background: var(--my-chart-1); opacity: 0.56; }
-.my-root .my-rm-stack-seg[data-shade='rank-3'] { background: var(--my-chart-1); opacity: 0.32; }
-.my-root .my-rm-stack-seg[data-shade='rank-rest'] { background: color-mix(in oklab, var(--my-txt-primary) 16%, transparent); }
+.my-root .my-rm-proc-frame::before,
+.my-root .my-rm-proc-frame::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
 
-/* Hairline vertical tonal tick linking each row cleanly to the proportion bar above. */
-.my-root .my-rm-row-tick {
-  width: 2.5px;
+.my-root .my-rm-proc-frame[data-scrollable='true']::before,
+.my-root .my-rm-proc-frame[data-scrollable='true']::after {
+  right: var(--my-space-6);
+}
+
+.my-root .my-rm-proc-frame::before {
+  top: 0;
   height: 10px;
-  border-radius: var(--my-radius-full);
-  flex-shrink: 0;
+  background: linear-gradient(to bottom, var(--my-bg-elevated), transparent);
 }
 
-.my-root .my-rm-row-tick[data-shade='agent'] { background: var(--my-meter-healthy); }
-.my-root .my-rm-row-tick[data-shade='rank-1'] { background: var(--my-chart-1); opacity: 0.9; }
-.my-root .my-rm-row-tick[data-shade='rank-2'] { background: var(--my-chart-1); opacity: 0.56; }
-.my-root .my-rm-row-tick[data-shade='rank-3'] { background: var(--my-chart-1); opacity: 0.32; }
-.my-root .my-rm-row-tick[data-shade='rank-rest'] { background: color-mix(in oklab, var(--my-txt-primary) 20%, transparent); }
+.my-root .my-rm-proc-frame::after {
+  bottom: 0;
+  height: 12px;
+  background: linear-gradient(to top, var(--my-bg-elevated), transparent);
+}
+
+.my-root .my-rm-proc-frame[data-fade-top='true']::before,
+.my-root .my-rm-proc-frame[data-fade-bottom='true']::after {
+  opacity: 1;
+}
 
 .my-root .my-rm-proc-list {
   display: flex;
   flex-direction: column;
 }
 
-.my-root .my-rm-proc-top-fixed {
-  min-height: 84px;
-  display: flex;
-  flex-direction: column;
+.my-root .my-rm-proc-viewport {
+  overflow-x: hidden;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
+  transition: height var(--my-motion-disclosure) var(--my-ease-standard);
 }
 
-/* Strictly fixed 28px row height prevents popover height jitter on live re-ranking. */
+.my-root .my-rm-proc-viewport[data-animated='false'] {
+  transition-duration: 0ms;
+}
+
+.my-root .my-rm-proc-viewport.is-scrollable {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.my-root .my-rm-proc-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 84px;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-tertiary);
+}
+
+/* Strictly fixed 28px single-line 4-col (or 5-col with terminate) grid prevents row wrap & jitter */
 .my-root .my-rm-proc-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 44px 58px;
+  grid-template-columns: minmax(0, 1fr) 48px 42px 58px;
   align-items: center;
-  gap: var(--my-space-6);
+  gap: var(--my-space-8);
   height: 28px;
   flex-shrink: 0;
   padding-inline: var(--my-space-6);
-  margin-inline: calc(var(--my-space-6) * -1);
   border-radius: var(--my-control-radius);
   transition: background-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .my-root .my-rm-proc-row.has-action-col {
-  grid-template-columns: minmax(0, 1fr) 42px 54px 36px;
+  grid-template-columns: minmax(0, 1fr) 36px 40px 54px 36px;
+  gap: var(--my-space-6);
 }
 
 .my-root .my-rm-proc-row:hover {
@@ -796,8 +563,8 @@
   flex-shrink: 0;
   padding: 0 var(--my-space-5);
   border-radius: var(--my-radius-base);
-  background: var(--my-bg-success-subtle);
-  color: var(--my-txt-meter-healthy);
+  background: var(--my-bg-violet-subtle);
+  color: var(--my-txt-violet-primary);
   font-size: var(--my-text-2xs);
   line-height: 16px;
 }
@@ -809,6 +576,17 @@
   font-variant-numeric: tabular-nums;
   color: var(--my-txt-secondary);
   white-space: nowrap;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-proc-list[data-sort='cpu'] .my-rm-proc-cpu,
+.my-root .my-rm-proc-list[data-sort='memory'] .my-rm-proc-mem {
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-rm-proc-list[data-sort='cpu'] .my-rm-proc-mem,
+.my-root .my-rm-proc-list[data-sort='memory'] .my-rm-proc-cpu {
+  color: var(--my-txt-tertiary);
 }
 
 .my-root .my-rm-proc-sub {
@@ -821,14 +599,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: var(--my-space-4);
-  height: 22px;
+  gap: var(--my-space-5);
+  height: 24px;
   padding-inline: var(--my-space-6);
+  margin-inline: calc(var(--my-space-6) * -1);
   border: 0;
   border-radius: var(--my-radius-base);
   background: transparent;
   color: var(--my-txt-secondary);
   font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -837,9 +617,24 @@
     color var(--my-motion-fast) var(--my-ease-out);
 }
 
+.my-root .my-rm-inline-btn[data-previewing='true'] {
+  color: var(--my-chart-1);
+}
+
 .my-root .my-rm-inline-btn:hover:not(:disabled) {
   background: var(--my-bg-layer-transparent-hover);
   color: var(--my-txt-primary);
+}
+
+.my-root .my-rm-inline-btn:active:not(:disabled) {
+  background: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .my-rm-inline-btn:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
 }
 
 .my-root .my-rm-inline-btn.is-danger:hover:not(:disabled) {
@@ -852,7 +647,7 @@
   cursor: default;
 }
 
-/* ---------------- 7. Settings Page (UsageSettings Tabs + Quota-Grade KPI Strip) ---------------- */
+/* ---------------- 5. Settings Page & Process Table ---------------- */
 
 .my-root .my-settings-layout:has(.my-rm-settings-page) {
   --my-settings-content-width: 1080px;
@@ -903,153 +698,6 @@
   box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
 }
 
-/* 4-up Quota-style KPI strip (all 4 cards share identical 3-row geometry + semantic pill meters) */
-.my-root .my-rm-kpi-row {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--my-space-12);
-  min-width: 0;
-}
-
-@container (max-width: 820px) {
-  .my-root .my-rm-kpi-row {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@container (max-width: 460px) {
-  .my-root .my-rm-kpi-row {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-.my-root .my-rm-kpi-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--my-space-6);
-  padding: var(--my-space-12) var(--my-space-14);
-  min-width: 0;
-}
-
-.my-root .my-rm-kpi-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--my-space-6);
-  font-size: var(--my-text-2xs);
-  color: var(--my-txt-tertiary);
-}
-
-.my-root .my-rm-kpi-status {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--my-space-5);
-  font-weight: var(--my-weight-medium);
-  white-space: nowrap;
-}
-
-.my-root .my-rm-kpi-status[data-tone='healthy'] { color: var(--my-txt-meter-healthy); }
-.my-root .my-rm-kpi-status[data-tone='steady'] { color: var(--my-txt-meter-steady); }
-.my-root .my-rm-kpi-status[data-tone='caution'] { color: var(--my-txt-meter-caution); }
-.my-root .my-rm-kpi-status[data-tone='critical'] { color: var(--my-txt-meter-critical); }
-
-.my-root .my-rm-kpi-val-row {
-  display: flex;
-  align-items: baseline;
-  gap: var(--my-space-5);
-  min-width: 0;
-}
-
-.my-root .my-rm-kpi-val {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 2px;
-  font-size: var(--my-text-xl);
-  font-weight: var(--my-weight-semibold);
-  letter-spacing: -0.02em;
-  color: var(--my-txt-primary);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.15;
-  flex-shrink: 0;
-}
-
-.my-root .my-rm-kpi-val[data-tone='caution'] { color: var(--my-txt-meter-caution); }
-.my-root .my-rm-kpi-val[data-tone='critical'] { color: var(--my-txt-meter-critical); }
-
-.my-root .my-rm-kpi-suffix {
-  font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-medium);
-  color: var(--my-txt-secondary);
-}
-
-.my-root .my-rm-kpi-unit {
-  font-size: var(--my-text-2xs);
-  color: var(--my-txt-tertiary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-
-/* 16-pip pill meter matching UsageQuotasView vibrant healthy-green / steady-blue semantics */
-.my-root .my-rm-pill-meter {
-  display: grid;
-  grid-template-columns: repeat(16, minmax(0, 1fr));
-  gap: 2px;
-  margin-top: var(--my-space-2);
-}
-
-.my-root .my-rm-pill-seg {
-  height: 5px;
-  border-radius: var(--my-radius-full);
-  background: var(--my-bg-layer-3);
-  transition: background-color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-rm-pill-seg.is-primary { background: var(--my-chart-1); }
-.my-root .my-rm-pill-seg.is-healthy { background: var(--my-meter-healthy); }
-.my-root .my-rm-pill-seg.is-caution { background: var(--my-meter-caution); }
-.my-root .my-rm-pill-seg.is-critical { background: var(--my-meter-critical); }
-
-.my-root .my-rm-kpi-foot {
-  margin-top: auto;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--my-space-6);
-  font-size: var(--my-text-2xs);
-  color: var(--my-txt-tertiary);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.my-root .my-rm-trend-card {
-  padding: var(--my-space-14) var(--my-space-16) var(--my-space-12);
-}
-
-.my-root .my-rm-trend-card .my-rm-chart-bar {
-  flex-wrap: wrap;
-}
-
-.my-root .my-rm-env-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--my-space-6);
-}
-
-.my-root .my-rm-env-chip {
-  display: inline-flex;
-  align-items: center;
-  height: var(--my-chip-height);
-  padding-inline: var(--my-space-6);
-  border-radius: var(--my-radius-base);
-  background: var(--my-bg-layer-3);
-  font-family: var(--my-font-mono);
-  font-size: var(--my-text-2xs);
-  color: var(--my-txt-secondary);
-}
-
 .my-root .my-rm-threshold-pair {
   display: inline-flex;
   align-items: center;
@@ -1079,6 +727,11 @@
 .my-root .my-rm-num-unit {
   font-size: var(--my-text-xs);
   color: var(--my-txt-tertiary);
+}
+
+.my-root .my-rm-limit {
+  width: min(220px, 30vw);
+  accent-color: var(--my-chart-1);
 }
 
 /* Settings Process Table: clean 5-col by default, 6-col only when terminable Agent exists */
@@ -1122,24 +775,26 @@
 .my-root .my-rm-share-track {
   position: relative;
   width: 100%;
-  height: 5px;
+  height: 3.5px;
   border-radius: var(--my-radius-full);
-  background: var(--my-bg-layer-3);
+  background: color-mix(in oklab, var(--my-txt-primary) 8%, transparent);
   overflow: hidden;
 }
 
 .my-root .my-rm-share-fill {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0;
+  width: 100%;
   border-radius: var(--my-radius-full);
-  background: var(--my-chart-1);
-  opacity: 0.78;
-  transition: width var(--my-motion-normal) var(--my-ease-out);
+  background: color-mix(in oklab, var(--my-chart-1) 66%, transparent);
+  transform-origin: left center;
+  transition:
+    transform var(--my-motion-normal) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .my-root .my-rm-share-fill.is-agent {
-  background: var(--my-meter-healthy);
-  opacity: 1;
+  background: var(--my-txt-violet-primary);
 }
 
 .my-root .my-rm-sort-btn {
@@ -1169,11 +824,6 @@
   text-align: center;
   font-size: var(--my-text-xs);
   color: var(--my-txt-tertiary);
-}
-
-.my-root .my-rm-inline-notice {
-  font-size: var(--my-text-xs);
-  color: var(--my-txt-secondary);
 }
 
 .my-root .my-rm-inline-error {
@@ -1206,43 +856,7 @@
   }
 }
 
-
-.my-root .my-rm-policy-line {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--my-space-8);
-  width: 100%;
-  margin: 0;
-  color: var(--my-txt-tertiary);
-  font-size: var(--my-text-2xs);
-  font-variant-numeric: tabular-nums;
-}
-.my-root .my-rm-policy-line div { min-width: 0; }
-.my-root .my-rm-policy-line dt { color: var(--my-txt-tertiary); }
-.my-root .my-rm-policy-line dd { margin: var(--my-space-2) 0 0; color: var(--my-txt-primary); }
-.my-root .my-rm-share-fill { transform-origin: left center; }
-.my-root .my-rm-limit {
-  width: min(220px, 30vw);
-  accent-color: var(--my-chart-1);
-}
-.my-root .my-rm-batch-grid {
-  display: inline-grid;
-  grid-template-columns: repeat(8, 3px);
-  gap: 2px;
-  flex-shrink: 0;
-}
-.my-root .my-rm-batch-grid i {
-  width: 3px;
-  height: 3px;
-  border-radius: var(--my-radius-round);
-  background: var(--my-border-strong-1);
-}
-.my-root .my-rm-batch-grid i[data-active='true'] { background: var(--my-chart-1); }
-@container (max-width: 670px) {
-  .my-root .my-rm-policy-line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-
-/* ---------------- 8. Keyframes & Reduced Motion ---------------- */
+/* ---------------- 6. Keyframes & Reduced Motion ---------------- */
 
 @keyframes my-rm-pop-in {
   from {
@@ -1278,12 +892,13 @@
     animation: none;
   }
   .my-root .my-rm-trigger,
-  .my-root .my-rm-micro-fill,
-  .my-root .my-rm-pill-seg,
   .my-root .my-rm-share-fill,
-  .my-root .my-rm-stack-seg,
   .my-root .my-rm-rank-chevron,
-  .my-root .my-rm-chart-line {
+  .my-root .my-rm-proc-viewport,
+  .my-root .my-rm-proc-frame::before,
+  .my-root .my-rm-proc-frame::after,
+  .my-root .my-rm-policy-line dd,
+  .my-root .my-rm-batch-grid i {
     transition: none;
   }
 }

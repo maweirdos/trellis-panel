@@ -1,6 +1,11 @@
 import { pathKey } from '@main/services/private-conversations/files'
 import type { ConversationThreadSnapshot } from '@shared/conversation/command-runtime'
 import type { TaskExecutionSession, TaskTurnDelivery } from '@shared/task-execution-session'
+import {
+  markContextReceiptDelivered,
+  markContextReceiptSettled,
+  markContextReceiptUnverified,
+} from './context-receipt'
 import { toIsoTimestamp } from './projection'
 
 type Run = ConversationThreadSnapshot['runs'][number]
@@ -67,10 +72,18 @@ export function directFileWrites(session: TaskExecutionSession, snapshot: Conver
 export function observeTurnDelivery(session: TaskExecutionSession, snapshot: ConversationThreadSnapshot): TaskExecutionSession {
   const delivery = session.turnDelivery
   if (!delivery || delivery.state === 'rejected' || delivery.state === 'delivered') return session
+  const now = new Date().toISOString()
   const run = snapshot.runs.find(item => item.userMessageId === delivery.messageId)
   if (!run || run.threadId !== session.threadId || snapshot.thread.id !== session.threadId ||
     delivery.runId && delivery.runId !== run.id || delivery.storageId && delivery.storageId !== snapshot.cursor.storageId) {
-    return { ...session, turnDelivery: { ...delivery, state: 'unknown' } }
+    const contextReceipt = markContextReceiptUnverified(session.contextReceipt, now, {
+      initialTurn: delivery.kind === 'initial',
+    })
+    return {
+      ...session,
+      turnDelivery: { ...delivery, state: 'unknown' },
+      ...(contextReceipt ? { contextReceipt } : {}),
+    }
   }
   const target = delivery.kind === 'steer' ? snapshot.runs.find(item => item.id === delivery.targetRunId) : run
   const sameTarget = target && (!delivery.nativeTurnId || delivery.nativeTurnId === target.nativeTurnId) &&
@@ -82,20 +95,43 @@ export function observeTurnDelivery(session: TaskExecutionSession, snapshot: Con
       : run.status === 'queued' ? 'queued'
         : settledTaskStatus(run) ? 'rejected' : 'pending'
   const turnDelivery: TaskTurnDelivery = { ...delivery, runId: run.id, state, storageId: snapshot.cursor.storageId }
-  if (!accepted) return { ...session, turnDelivery }
+  if (!accepted) {
+    const contextReceipt = state === 'unknown'
+      ? markContextReceiptUnverified(session.contextReceipt, now, { initialTurn: delivery.kind === 'initial' })
+      : state === 'rejected' && delivery.kind === 'initial'
+        ? markContextReceiptSettled(session.contextReceipt, { status: 'failed', hasVerifiedChanges: false }, now)
+        : session.contextReceipt
+    return {
+      ...session,
+      turnDelivery,
+      ...(contextReceipt && contextReceipt !== session.contextReceipt ? { contextReceipt } : {}),
+    }
+  }
   turnDelivery.nativeTurnId = target.nativeTurnId
   turnDelivery.nativeThreadId = target.providerThreadId ?? undefined
   turnDelivery.pendingBrief = undefined
   const brief = { ...session.brief, ...delivery.pendingBrief, contextDigest: delivery.digest }
   const context = session.brief.contextSnapshot
+  const contextReceipt = markContextReceiptDelivered(
+    session.contextReceipt,
+    {
+      runId: run.id,
+      turnId: target.nativeTurnId,
+      nativeThreadId: target.providerThreadId ?? undefined,
+      engineAcceptedAt: run.engineAcceptedAt,
+      firstOutputAt: run.firstOutputAt,
+    },
+    now,
+  )
   return {
     ...session,
     turnDelivery,
+    ...(contextReceipt ? { contextReceipt } : {}),
     sourceDigest: delivery.sourceDigest ?? session.sourceDigest,
     brief: context ? { ...brief, contextSnapshot: {
       ...context,
       deliveredDeltaDigests: [...(context.deliveredDeltaDigests ?? []).slice(-31), delivery.digest],
-      ...(delivery.delta && { lastDeltaAt: run.engineAcceptedAt ?? toIsoTimestamp(run.completedAt, new Date().toISOString()) }),
+      ...(delivery.delta && { lastDeltaAt: run.engineAcceptedAt ?? toIsoTimestamp(run.completedAt, now) }),
     } } : brief,
   }
 }

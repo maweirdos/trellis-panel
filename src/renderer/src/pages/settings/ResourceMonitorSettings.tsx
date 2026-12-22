@@ -3,12 +3,12 @@ import { ArrowDown, ArrowUp, Pause, Play, RotateCcw } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
+import { DispatchPreview } from '@/my/resource-monitor/DispatchPreview'
 import {
   DisplayMotionStage,
   MemoryPreview,
   ReclaimActionContent
 } from '@/my/resource-monitor/ResourceGovernanceMotion'
-import { DispatchPreview } from '@/my/resource-monitor/DispatchPreview'
 import { GovernancePresetBar } from '@/my/resource-monitor/ResourceMonitorVisuals'
 import { ResourceTelemetry, type TelemetryMetric } from '@/my/resource-monitor/ResourceTelemetry'
 import {
@@ -192,7 +192,7 @@ export function ResourceMonitorSettings(): JSX.Element {
   useFlipList(tableRef, sortedEntries.map((entry) => entry.pid).join(','))
   const maxMetricForBar = useMemo(() => {
     if (sortKey === 'cpu') {
-      return Math.max(1, ...sortedEntries.map((entry) => entry.cpuPercent))
+      return Math.max(15, ...sortedEntries.map((entry) => entry.cpuPercent))
     }
     return Math.max(1, ...sortedEntries.map((entry) => entry.memoryBytes))
   }, [sortedEntries, sortKey])

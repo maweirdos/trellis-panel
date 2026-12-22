@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { fileVersion, readBounded, writeAtomic, writeExclusiveAtomic } from '@main/platform/files'
 import { profileData, profileDirectory } from '@main/platform/storage-paths'
 import { isActiveTaskExecutionStatus, taskExecutionSessionSchema, type TaskExecutionSession } from '@shared/task-execution-session'
+import { markContextReceiptSettled, markContextReceiptUnverified } from './context-receipt'
 
 const maxBytes = 64 * 1024 * 1024
 
@@ -25,20 +26,31 @@ function recover(session: TaskExecutionSession, now: string): TaskExecutionSessi
   const preparingWorkspace = session.status === 'preparing' && !session.brief.contextSnapshot && !session.messages.length
   if (session.threadId || session.turnDelivery || session.stopIntent ||
     (session.status !== 'queued' && !preparingWorkspace && !session.manualStartReady)) {
+    const isInitialTurn = session.turnDelivery
+      ? session.turnDelivery.kind === 'initial'
+      : session.contextReceipt?.firstTurnState !== 'settled'
+    const contextReceipt = markContextReceiptUnverified(session.contextReceipt, now, { initialTurn: isInitialTurn })
     return {
       ...session,
       status: session.stopIntent ? 'stopping' : 'reconciling',
       ...(session.turnDelivery && { turnDelivery: { ...session.turnDelivery, continuityLost: true as const } }),
+      ...(contextReceipt && { contextReceipt }),
       updatedAt: now,
       finishedAt: undefined,
       error: '正在核对原发送记录、回合和工具状态。',
     }
   }
+  const contextReceipt = markContextReceiptSettled(
+    session.contextReceipt,
+    { status: 'stopped', hasVerifiedChanges: false },
+    now,
+  )
   return {
     ...session,
     status: 'stopped',
     activeRunId: undefined,
     queueReason: undefined,
+    ...(contextReceipt && { contextReceipt }),
     updatedAt: now,
     finishedAt: session.finishedAt ?? now,
     error: preparingWorkspace ? '上次准备工作区时退出，尚未发送。' : '上次只在本机排队，尚未发送。',

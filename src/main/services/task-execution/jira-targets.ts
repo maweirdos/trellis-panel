@@ -8,7 +8,7 @@ import { inspectRepository } from './worktree-manager'
 
 function verifiedVersion(ref: TaskExecutionExternalRef, live: FixVersion[] | undefined, versionId?: string): FixVersion | null {
   const previous = ref.fixVersionDetails
-  if (previous?.length === 0 && live?.length === 0 && !versionId) return null
+  if ((!previous || previous.length === 0) && !ref.selectedFixVersionId && live?.length === 0 && !versionId) return null
   if (!live?.length || live.some(version => !version.id) || new Set(live.map(version => version.id)).size !== live.length) {
     throw new Error('Jira 修复版本缺失或标识重复，请核对原工单。')
   }

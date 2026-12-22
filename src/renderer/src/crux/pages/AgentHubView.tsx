@@ -58,11 +58,11 @@ import {
   AGENT_PRESENCE_META,
   computeAgentPresenceFromSessions,
   isActiveTaskExecutionStatus,
-  TASK_EXECUTION_STATUS_META,
   type TaskExecutionSession
 } from '@shared/task-execution-session'
 import type { AcpAgentStatus, GatewayStatus, KbMcpStatus } from '@shared/types'
 import { resolveAgentBoundRepo } from '@workspace/collaboration/execution/agent-config'
+import { statusToneLabel } from '@workspace/collaboration/execution/helpers'
 import { FlowIcon } from '@workspace/collaboration/icons'
 import { identityTone } from '@workspace/collaboration/identity-tone'
 import { AssignTaskModal, CreateAgentModal, CreateCrewModal } from './AgentModals'
@@ -2682,7 +2682,7 @@ function AgentInspectorDrawer({
                   const cleanPreview = stripMarkdownForPreview(rawSummary)
                   const canRerun = Boolean(taskExecutionApi())
                   const active = isActiveTaskExecutionStatus(entry.status)
-                  const statusMeta = TASK_EXECUTION_STATUS_META[entry.status]
+                  const statusMeta = statusToneLabel(entry)
                   const badgeLabel = entry.externalRef
                     ? (entry.externalRef.providerId === 'jira' ? 'Jira' : entry.externalRef.providerId.toUpperCase())
                     : '任务'
@@ -2691,15 +2691,17 @@ function AgentInspectorDrawer({
                   const statusIcon = active ? (
                     <span
                       className="collab-history-live-pill"
-                      data-tone={entry.status === 'awaiting_approval' ? 'warning' : 'info'}
+                      data-tone={statusMeta.tone === 'warning' ? 'warning' : 'info'}
                     >
                       <Loader2 size={11} className="shrink-0 animate-spin motion-reduce:animate-none" aria-hidden="true" />
                       <span>{statusMeta.label}</span>
                     </span>
-                  ) : entry.status === 'completed' || entry.status === 'awaiting_review' ? (
-                    <CheckCircle2 size={13} className="shrink-0 text-my-success-text" aria-hidden="true" />
-                  ) : entry.status === 'failed' ? (
+                  ) : statusMeta.tone === 'danger' ? (
                     <AlertCircle size={13} className="shrink-0 text-my-danger-text" aria-hidden="true" />
+                  ) : statusMeta.tone === 'warning' ? (
+                    <AlertCircle size={13} className="shrink-0 text-my-warning-text" aria-hidden="true" />
+                  ) : statusMeta.tone === 'success' ? (
+                    <CheckCircle2 size={13} className="shrink-0 text-my-success-text" aria-hidden="true" />
                   ) : (
                     <span className="collab-presence-dot" data-state="idle" />
                   )
@@ -2852,7 +2854,16 @@ function AgentInspectorDrawer({
                     <StatusBadge status={statusOf(snapshot, t.statusId)} />
                   </button>
                 ))}
-                {executedExternalTasks.map((item) => (
+                {executedExternalTasks.map((item) => {
+                  const itemStatus = statusToneLabel(item.session)
+                  const statusToneClass = itemStatus.tone === 'danger'
+                    ? 'text-my-danger-text'
+                    : itemStatus.tone === 'warning'
+                      ? 'text-my-warning-text'
+                      : itemStatus.tone === 'success'
+                        ? 'text-my-success-text'
+                        : 'text-my-tertiary'
+                  return (
                   <button
                     key={item.key}
                     type="button"
@@ -2881,11 +2892,12 @@ function AgentInspectorDrawer({
                       </span>
                       <span className="mt-0.5 block font-mono text-my-2xs text-my-tertiary">{item.taskId}</span>
                     </span>
-                    <span className="shrink-0 text-my-2xs text-my-tertiary">
-                      {TASK_EXECUTION_STATUS_META[item.session.status].label}
+                    <span className={`shrink-0 text-my-2xs ${statusToneClass}`}>
+                      {itemStatus.label}
                     </span>
                   </button>
-                ))}
+                  )
+                })}
               </div>
             )
           )}

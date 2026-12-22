@@ -47,10 +47,7 @@ From Step 1 you know the current task and status. Check the task directory:
   ```bash
   python ./.trellis/scripts/get_context.py --mode phase --step 2.1
   ```
-- **No active task** → triage by scope and risk:
-  - Simple conversation or well-scoped small change (single module, low risk): execute directly without creating a Trellis task or asking for task-creation consent.
-  - Medium clear task (2–3 files, clear requirements): state brief scope and proceed via `trellis-before-dev`; create a Trellis task only if tracking is requested.
-  - Complex, ambiguous, multi-module, or high-risk task: ask whether to create a Trellis task and enter planning. If the user declines, skip Trellis and clarify scope or suggest a smaller split.
+- **No active task**: follow the request triage rules in the Phase Index loaded in Step 2. If unavailable, read the triage section of `.trellis/workflow.md`.
 
 ---
 

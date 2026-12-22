@@ -1,26 +1,73 @@
 import './task-execution.css'
-import { GitBranch, History, Play, Trash2 } from 'lucide-react'
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { clsx } from 'clsx'
+import { GitBranch, History, Play, Trash2, Users } from 'lucide-react'
+import { lazy, useEffect, useMemo, useState, type JSX } from 'react'
 import { api } from '@/api'
 import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '@/conversation-workbench/SessionDeleteConfirmModal'
 import { useConversationNavigation } from '@/conversation-workbench/conversation-navigation-store'
+import { AgentAvatar } from '@/crux/AgentAvatar'
 import { useCrux } from '@/crux/store'
-import { Button, EmptyState, Modal, Tooltip, formatDate } from '@/my/ui'
+import { Button, EmptyState, LazyStage, Modal, ModalPresence, Tooltip, useNow } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 import {
   TASK_EXECUTION_INTENT_META,
   type TaskExecutionSession,
 } from '@shared/task-execution-session'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
-import { executorDisplayName, isSessionActive, statusToneLabel } from '@workspace/collaboration/execution/helpers'
+import { executorDisplayName, isSessionActive, statusToneLabel, toAvatarId } from '@workspace/collaboration/execution/helpers'
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { TaskCollaborationActions } from './TaskCollaboration'
-import { TaskExecutionStage } from './TaskExecutionStage'
 import { TaskLaunchPopover } from './TaskLaunchPopover'
-import { TaskWorktreeResources } from './TaskWorktreeResources'
 import { taskExecutionApi } from './api'
 import { matchesPanelTask, resolveLaunchSubject } from './launch-helpers'
 import { useTaskExecutions } from './useTaskExecutions'
+
+const TaskExecutionStage = lazy(() =>
+  import('./TaskExecutionStage').then((m) => ({ default: m.TaskExecutionStage }))
+)
+
+function formatSessionTime(iso: string | undefined, now: number): { label: string; full: string } {
+  if (!iso) return { label: '', full: '' }
+  const d = new Date(iso)
+  const ts = d.getTime()
+  if (Number.isNaN(ts)) return { label: '', full: '' }
+  const full = d.toLocaleString('zh-CN', {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+  const diffMs = Math.max(0, now - ts)
+  const mins = Math.floor(diffMs / 60_000)
+  if (mins < 1) return { label: '刚刚', full }
+  if (mins < 60) return { label: `${mins} 分钟前`, full }
+  const nowDate = new Date(now)
+  const sameDay =
+    d.getFullYear() === nowDate.getFullYear() &&
+    d.getMonth() === nowDate.getMonth() &&
+    d.getDate() === nowDate.getDate()
+  const hhmm = d.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })
+  if (sameDay) return { label: `今天 ${hhmm}`, full }
+  const yesterday = new Date(nowDate)
+  yesterday.setDate(nowDate.getDate() - 1)
+  const isYesterday =
+    d.getFullYear() === yesterday.getFullYear() &&
+    d.getMonth() === yesterday.getMonth() &&
+    d.getDate() === yesterday.getDate()
+  if (isYesterday) return { label: `昨天 ${hhmm}`, full }
+  if (d.getFullYear() === nowDate.getFullYear()) {
+    return { label: `${d.getMonth() + 1}月${d.getDate()}日`, full }
+  }
+  return { label: `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`, full }
+}
+
+function compactBranchName(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.length <= 34) return trimmed
+  return `${trimmed.slice(0, 18)}…${trimmed.slice(-13)}`
+}
 
 export interface TaskExecutionHistoryTabProps {
   subject?: TaskLaunchSubject
@@ -29,6 +76,8 @@ export interface TaskExecutionHistoryTabProps {
   disabled?: boolean
   companion?: CompanionHostBridge
   onLaunchNew?: () => void
+  hideHeaderLaunch?: boolean
+  showCollaborationHistory?: boolean
 }
 
 export function TaskExecutionHistoryTab({
@@ -38,10 +87,13 @@ export function TaskExecutionHistoryTab({
   disabled = false,
   companion,
   onLaunchNew,
+  hideHeaderLaunch = false,
+  showCollaborationHistory = false,
 }: TaskExecutionHistoryTabProps): JSX.Element {
   const ensureSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
   const sessions = useTaskExecutions((state) => state.sessions)
   const remove = useTaskExecutions((state) => state.remove)
+  const now = useNow()
   const [modalSessionId, setModalSessionId] = useState<string | null>(null)
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [errorText, setErrorText] = useState<string | null>(null)
@@ -158,40 +210,46 @@ export function TaskExecutionHistoryTab({
     }
   }
 
+  const launchControl = onLaunchNew ? (
+    <Button size="sm" variant="soft" disabled={disabled} onClick={onLaunchNew}>
+      <Play size={12} aria-hidden="true" />
+      <span>启动新工作区</span>
+    </Button>
+  ) : (
+    <TaskLaunchPopover
+      subject={subject}
+      snapshot={snapshot}
+      task={task}
+      companion={companion}
+      disabled={disabled}
+      trigger={({ open, toggle }) => (
+        <Button
+          size="sm"
+          variant="soft"
+          disabled={disabled}
+          aria-expanded={open}
+          onClick={toggle}
+        >
+          <Play size={12} aria-hidden="true" />
+          <span>启动新工作区</span>
+        </Button>
+      )}
+    />
+  )
+  const showHeaderBar = Boolean(
+    (showCollaborationHistory && task) || (!hideHeaderLaunch && taskSessions.length > 0)
+  )
+
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="mr-auto text-my-xs text-my-secondary">
-          执行会话 {taskSessions.length} 条
-        </span>
-        {task && <TaskCollaborationActions task={task} disabled={disabled} historyOnly />}
-        {onLaunchNew ? (
-          <Button size="sm" variant="soft" disabled={disabled} onClick={onLaunchNew}>
-            <Play size={12} aria-hidden="true" />
-            <span>启动新工作区</span>
-          </Button>
-        ) : (
-          <TaskLaunchPopover
-            subject={subject}
-            snapshot={snapshot}
-            task={task}
-            companion={companion}
-            disabled={disabled}
-            trigger={({ open, toggle }) => (
-              <Button
-                size="sm"
-                variant="soft"
-                disabled={disabled}
-                aria-expanded={open}
-                onClick={toggle}
-              >
-                <Play size={12} aria-hidden="true" />
-                <span>启动新工作区</span>
-              </Button>
-            )}
-          />
-        )}
-      </div>
+    <div className="flex flex-col gap-2.5">
+      {showHeaderBar && (
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {showCollaborationHistory && task && (
+            <TaskCollaborationActions task={task} disabled={disabled} historyOnly />
+          )}
+          {!hideHeaderLaunch && launchControl}
+        </div>
+      )}
 
       {errorText && (
         <div className="te-alert-inline" role="alert">
@@ -203,6 +261,7 @@ export function TaskExecutionHistoryTab({
         <EmptyState
           icon={<History size={22} />}
           title="暂无执行会话"
+          action={!hideHeaderLaunch ? launchControl : undefined}
         />
       ) : (
         <div className="flex flex-col divide-y divide-[var(--my-border-subtle)]">
@@ -210,8 +269,13 @@ export function TaskExecutionHistoryTab({
             const statusInfo = statusToneLabel(session)
             const active = isSessionActive(session)
             const filesCount = session.delivery?.files.length ?? 0
-            const passedChecks = (session.delivery?.checks ?? []).filter((c) => c.passed).length
+            const passedChecks = (session.delivery?.checks ?? []).filter((c) => c.passed && c.exitCode === 0).length
             const totalChecks = session.delivery?.checks.length ?? 0
+            const time = formatSessionTime(session.updatedAt || session.createdAt, now)
+            const rawBranch = session.worktreeReclamation
+              ? (session.worktreeReclamation.completedAt ? '已回收 · 可返修' : '回收待续')
+              : (session.workspace.worktreeBranch ?? session.workspace.baseBranch ?? session.workspace.repoName)
+            const branchDisplay = compactBranchName(rawBranch)
 
             return (
               <div
@@ -225,65 +289,84 @@ export function TaskExecutionHistoryTab({
                     handleOpenSession(session)
                   }
                 }}
-                className="collab-history-row group flex flex-col gap-1"
+                className={clsx('collab-history-row group flex items-start gap-2.5', active && 'is-running')}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <span className="truncate text-my-xs font-medium text-my-primary">
-                      {executorDisplayName(session.executor)}
-                    </span>
-                    <span className="te-tone-pill shrink-0" data-tone={statusInfo.tone}>
-                      <span
-                        className="te-status-dot"
-                        data-active={statusInfo.active ? 'true' : undefined}
-                      />
-                      <span>{statusInfo.label}</span>
-                    </span>
-                    <span className="collab-history-tag">
-                      {TASK_EXECUTION_INTENT_META[session.intent].shortLabel}
-                    </span>
-                  </div>
-
-                  <div className="collab-history-tail">
-                    <span className="collab-history-rest font-mono text-my-2xs tabular-nums text-my-tertiary">
-                      {formatDate(session.updatedAt)}
-                    </span>
-                    <div
-                      className="collab-history-actions"
-                      onClick={(e) => e.stopPropagation()}
-                      onKeyDown={(e) => e.stopPropagation()}
-                    >
-                      <TaskWorktreeResources session={session} compact />
-                      <Tooltip label={active ? '停止并删除' : '删除记录'}>
-                        <button
-                          type="button"
-                          disabled={removingId === session.id}
-                          aria-label={active ? '停止并删除执行记录' : '删除执行记录'}
-                          onClick={() => void handleRemove(session)}
-                          className="collab-history-icon-btn is-danger"
-                        >
-                          <Trash2 size={13} aria-hidden="true" />
-                        </button>
-                      </Tooltip>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2.5 text-my-2xs text-my-tertiary">
-                  <span className="inline-flex items-center gap-1 font-mono">
-                    <GitBranch size={11} aria-hidden="true" />
-                    <span>
-                      {session.worktreeReclamation ? (session.worktreeReclamation.completedAt ? '已回收 · 可返修' : '回收待续') : session.workspace.worktreeBranch ??
-                        session.workspace.baseBranch ??
-                        session.workspace.repoName}
-                    </span>
-                  </span>
-                  {filesCount > 0 && <span className="tabular-nums">{filesCount} 处改动</span>}
-                  {totalChecks > 0 && (
-                    <span className="tabular-nums">
-                      自检 {passedChecks}/{totalChecks}
+                <span className="mt-0.5 inline-flex shrink-0 items-center justify-center">
+                  {session.executor.kind === 'defined_agent' ? (
+                    <AgentAvatar avatarId={toAvatarId(session.executor.avatarId)} size={22} />
+                  ) : (
+                    <span className="te-quick-crew-icon te-quick-crew-icon--sm" aria-hidden="true">
+                      <Users size={11} />
                     </span>
                   )}
+                </span>
+
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <span className="my-item-title truncate text-my-primary">
+                        {executorDisplayName(session.executor)}
+                      </span>
+                      <span className="te-tone-pill shrink-0" data-tone={statusInfo.tone}>
+                        <span
+                          className="te-status-dot"
+                          data-active={statusInfo.active ? 'true' : undefined}
+                          data-waiting={session.status === 'awaiting_approval' || session.status === 'reconciling' ? 'true' : undefined}
+                        />
+                        <span>{statusInfo.label}</span>
+                      </span>
+                      {session.intent !== 'implement' && (
+                        <span className="collab-history-tag">
+                          {TASK_EXECUTION_INTENT_META[session.intent].shortLabel}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="collab-history-tail">
+                      <time
+                        dateTime={session.updatedAt || session.createdAt}
+                        title={time.full}
+                        className="collab-history-rest whitespace-nowrap text-my-2xs tabular-nums text-my-tertiary"
+                      >
+                        {time.label}
+                      </time>
+                      <div
+                        className="collab-history-actions"
+                        onClick={(e) => e.stopPropagation()}
+                        onKeyDown={(e) => e.stopPropagation()}
+                      >
+                        <Tooltip label={active ? '停止并删除' : '删除记录'}>
+                          <button
+                            type="button"
+                            disabled={removingId === session.id}
+                            aria-label={active ? '停止并删除执行记录' : '删除执行记录'}
+                            onClick={() => void handleRemove(session)}
+                            className="collab-history-icon-btn is-danger"
+                          >
+                            <Trash2 size={13} aria-hidden="true" />
+                          </button>
+                        </Tooltip>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-my-2xs text-my-tertiary">
+                    <span className="inline-flex min-w-0 items-center gap-1 font-mono" title={rawBranch}>
+                      <GitBranch size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                      <span className="truncate">{branchDisplay}</span>
+                    </span>
+                    {filesCount > 0 && <span className="shrink-0 tabular-nums">{filesCount} 处改动</span>}
+                    {totalChecks > 0 && (
+                      <span
+                        className={clsx(
+                          'shrink-0 tabular-nums',
+                          passedChecks === totalChecks ? 'text-my-success-text' : 'text-my-danger-text'
+                        )}
+                      >
+                        自检 {passedChecks}/{totalChecks}
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
             )
@@ -291,24 +374,28 @@ export function TaskExecutionHistoryTab({
         </div>
       )}
 
-      {modalSessionId && (
-        <Modal
-          open={Boolean(modalSessionId)}
-          onClose={() => setModalSessionId(null)}
-          width={760}
-          ariaLabel="任务执行详情"
-        >
-          <div className="h-[72vh] min-h-[420px] overflow-hidden rounded-my-base border border-my-line">
-            <TaskExecutionStage
-              key={modalSessionId}
-              sessionId={modalSessionId}
-              task={task}
-              onClose={() => setModalSessionId(null)}
-              onOpenSession={(nextId) => setModalSessionId(nextId)}
-            />
-          </div>
-        </Modal>
-      )}
+      <ModalPresence value={modalSessionId}>
+        {(activeSessionId) => (
+          <Modal
+            open
+            onClose={() => setModalSessionId(null)}
+            width={760}
+            ariaLabel="任务执行详情"
+          >
+            <div className="h-[72vh] min-h-[420px] overflow-hidden rounded-my-base border border-my-line">
+              <LazyStage variant="subview" label="载入执行工作区" animateOnlyAfterLoad>
+                <TaskExecutionStage
+                  key={activeSessionId}
+                  sessionId={activeSessionId}
+                  task={task}
+                  onClose={() => setModalSessionId(null)}
+                  onOpenSession={(nextId) => setModalSessionId(nextId)}
+                />
+              </LazyStage>
+            </div>
+          </Modal>
+        )}
+      </ModalPresence>
       <SessionDeleteConfirmModal
         target={deleteConfirmTarget}
         busy={deleteConfirmBusy}

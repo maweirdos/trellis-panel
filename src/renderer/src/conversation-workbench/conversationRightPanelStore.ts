@@ -1,4 +1,4 @@
-import { useCallback, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { projectRootKey } from '@/my/navigation'
 
 export type ConversationThreadSurface = { readonly id: `thread:${string}`; readonly kind: 'thread'; readonly threadId: string }
@@ -206,9 +206,19 @@ function visiblePanel(state: ConversationRightPanelState, relatedThreads: Readon
   return { surfaces, activeSurfaceId: selected?.id ?? null, isOpen: Boolean(selected && state.isOpen) }
 }
 
-export function useConversationRightPanel(ownerKey: string | null, hostThreadId: string | null, relatedThreads: ReadonlySet<string>) {
+export function useConversationRightPanel(
+  ownerKey: string | null,
+  hostThreadId: string | null,
+  relatedThreads: ReadonlySet<string>,
+  options?: { readonly restoreOpen?: boolean },
+) {
+  const restoreOpen = options?.restoreOpen ?? true
   const latestOwner = useRef(ownerKey)
   latestOwner.current = ownerKey
+  const [allowedOwner, setAllowedOwner] = useState<string | null>(null)
+  useEffect(() => {
+    setAllowedOwner(null)
+  }, [ownerKey, restoreOpen])
   const subscribe = useCallback((notify: () => void) => {
     if (ownerKey === null) return () => {}
     const current = listeners.get(ownerKey) ?? new Set()
@@ -224,23 +234,35 @@ export function useConversationRightPanel(ownerKey: string | null, hostThreadId:
   }, [ownerKey])
   const snapshot = useCallback(() => read(ownerKey), [ownerKey])
   const stored = useSyncExternalStore(subscribe, snapshot, () => EMPTY_PANEL)
-  const state = visiblePanel(stored, relatedThreads)
+  const rawState = visiblePanel(stored, relatedThreads)
+  const effectiveOpen = restoreOpen ? rawState.isOpen : (rawState.isOpen && allowedOwner === ownerKey)
+  const state: ConversationRightPanelState = effectiveOpen === rawState.isOpen
+    ? rawState
+    : { ...rawState, isOpen: effectiveOpen }
   const update = useCallback((change: (state: ConversationRightPanelState) => ConversationRightPanelState) => {
     if (ownerKey !== null && latestOwner.current === ownerKey) write(ownerKey, change)
   }, [ownerKey])
   const open = useCallback((surface: ConversationRightPanelSurface) => {
     if (surface.kind === 'thread' && surface.threadId === hostThreadId) return
+    if (!restoreOpen && ownerKey !== null) setAllowedOwner(ownerKey)
     update(current => openConversationSurface(current, surface))
-  }, [hostThreadId, update])
+  }, [hostThreadId, ownerKey, restoreOpen, update])
   const activate = (surfaceId: string): void => {
+    if (!restoreOpen && ownerKey !== null) setAllowedOwner(ownerKey)
     update(current => current.surfaces.some(surface => surface.id === surfaceId)
       ? { ...current, activeSurfaceId: surfaceId, isOpen: true } : current)
   }
   const close = (surfaceId: string): void => update(current => closeConversationSurface(current, surfaceId))
-  const hide = (): void => update(current => current.isOpen ? { ...current, isOpen: false } : current)
-  const show = (): void => update(current => visiblePanel(current, relatedThreads).surfaces.length
-    ? { ...current, isOpen: true }
-    : openConversationSurface(current, conversationChangesSurface()))
+  const hide = (): void => {
+    if (!restoreOpen) setAllowedOwner(null)
+    update(current => current.isOpen ? { ...current, isOpen: false } : current)
+  }
+  const show = (): void => {
+    if (!restoreOpen && ownerKey !== null) setAllowedOwner(ownerKey)
+    update(current => visiblePanel(current, relatedThreads).surfaces.length
+      ? { ...current, isOpen: true }
+      : openConversationSurface(current, conversationChangesSurface()))
+  }
   const move = (surfaceId: string, toIndex: number): void => update(current => {
     const target = visiblePanel(current, relatedThreads).surfaces[toIndex]
     const fromIndex = current.surfaces.findIndex(surface => surface.id === surfaceId)

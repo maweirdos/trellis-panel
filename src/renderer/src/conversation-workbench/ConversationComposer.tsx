@@ -78,6 +78,9 @@ export interface ConversationComposerProps {
   readonly artifactBanner?: ReactNode
   readonly queueTray?: ReactNode
   readonly footerTray?: ReactNode
+  readonly topDock?: ReactNode
+  readonly topDockVisible?: boolean
+  readonly topDockKey?: string
   readonly dockedNotice?: ComposerDockedNotice | null
   readonly collapsed?: boolean
   readonly quietDisabled?: boolean
@@ -180,6 +183,7 @@ export function ConversationComposer({
   onForceStop, forceStopping = false, stopUnconfirmed = false,
   canResume = false, resuming = false, resumeLabel = '继续对话', onResume, onBeforeSend, queuePaused,
   canSteer, disabledReason, placeholder, editorRef, leadingControls, contextControl, draftReferences, artifactBanner, queueTray, footerTray,
+  topDock, topDockVisible = false, topDockKey,
   dockedNotice = null, collapsed = false, quietDisabled = false, suppressModelStatusHint = false, onOpenModelSettings, onPaste, onDrop, onDragOver, previousPrompt,
   promptHistoryMessages, promptSuggestion,
   taskSection, mentionableThreads = noThreads, onOpenCitation, projectPaths,
@@ -598,7 +602,29 @@ export function ConversationComposer({
     <VoiceInputSetupModal setup={speech.setup} />
     <ComposerSurface.Host
       {...guideAnchorProps(GUIDE_ANCHORS.chatComposer)}
-      dockedTray={<ComposerDockedTray notice={activeDockedNotice} diagnosticId={diagnosticId} />}
+      dockedTray={
+        <>
+          {topDock && (
+            <div
+              key={topDockKey}
+              className="conversation-dock-anchor conversation-top-dock-anchor"
+              data-stacked={activeDockedNotice ? 'true' : undefined}
+            >
+              <div
+                ref={(element) => { element?.toggleAttribute('inert', !topDockVisible) }}
+                className="conversation-dock-slot conversation-top-dock-slot"
+                data-visible={topDockVisible ? 'true' : 'false'}
+                aria-hidden={topDockVisible ? undefined : true}
+              >
+                <div className="conversation-dock-clip">
+                  {topDock}
+                </div>
+              </div>
+            </div>
+          )}
+          <ComposerDockedTray notice={activeDockedNotice} diagnosticId={diagnosticId} />
+        </>
+      }
       queue={queueTray}
       footerTray={footerTray}
       quietDisabled={quietDisabled}

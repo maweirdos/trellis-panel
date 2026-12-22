@@ -514,6 +514,32 @@ function assertSafeRepoConfig(repoRoot: string): void {
   }
 }
 
+const EPHEMERAL_NOISE_DIRS = new Set(['__pycache__'])
+const EPHEMERAL_NOISE_BASENAMES = new Set(['.ds_store', 'thumbs.db', 'desktop.ini'])
+
+/**
+ * 单源过滤明显属于操作系统或 Python 字节码缓存的临时产物（`__pycache__/`、`*.pyc`、`*.pyo`、
+ * `.DS_Store`、`Thumbs.db`、`desktop.ini`），防止干净工作树被误判为「有本机独有文件」或脏目录；
+ * 所有真实源码与配置文件均保持 100% 受保护。
+ */
+export function isEphemeralWorktreeNoisePath(rawPath: string): boolean {
+  const normalized = rawPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  if (!normalized) return false
+  const segments = normalized.split('/').filter(Boolean)
+  if (segments.length === 0) return false
+  for (const segment of segments) {
+    if (EPHEMERAL_NOISE_DIRS.has(segment.toLowerCase())) {
+      return true
+    }
+  }
+  const fileName = segments[segments.length - 1].toLowerCase()
+  return (
+    EPHEMERAL_NOISE_BASENAMES.has(fileName) ||
+    fileName.endsWith('.pyc') ||
+    fileName.endsWith('.pyo')
+  )
+}
+
 function normalizeRelPath(relPath: string): string {
   return relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
 }
@@ -667,6 +693,9 @@ function parsePorcelainV2Status(stdout: string): {
       continue
     }
     if (rawLine.startsWith('# ')) continue
+    if (rawLine.startsWith('? ') && isEphemeralWorktreeNoisePath(rawLine.slice(2).trim())) {
+      continue
+    }
     changedCount += 1
   }
   return { hasHead, currentBranch, changedCount }
@@ -942,6 +971,7 @@ function copyTreeBounded(
       const childName = String(rawEntry.name)
       if (SKIP_SCAN_DIRS.has(childName)) continue
       const nextRel = currentRel ? `${currentRel}/${childName}` : childName
+      if (isEphemeralWorktreeNoisePath(nextRel)) continue
       if (isRelPathUnderAny(nextRel, excludeRelPrefixes)) continue
       const ok = copyTreeBounded(
         join(sourcePath, childName),
@@ -1645,6 +1675,7 @@ function parsePorcelainV1Status(output: Buffer): {
     const cleanPath = rawPath.endsWith('/') ? rawPath.replace(/\/+$/, '') : rawPath
     if (!cleanPath) continue
     if (x === '?' && y === '?') {
+      if (isEphemeralWorktreeNoisePath(cleanPath)) continue
       if (!seen.has(cleanPath)) {
         seen.add(cleanPath)
         dirtyWorktreePaths.push(cleanPath)
@@ -2407,12 +2438,17 @@ async function collectDirtyPathsForDir(
       cwd: worktreePath,
       quotePathFalse: true,
     })
-    return statusRes.stdout
-      .split(/\r?\n/)
-      .map((line) => line.trimEnd())
-      .filter((line) => line.length >= 4)
-      .map((line) => line.slice(3).trim())
-      .filter(Boolean)
+    const dirtyPaths: string[] = []
+    for (const rawLine of statusRes.stdout.split(/\r?\n/)) {
+      const line = rawLine.trimEnd()
+      if (line.length < 4) continue
+      const untracked = line[0] === '?' && line[1] === '?'
+      const relPath = line.slice(3).trim()
+      if (!relPath) continue
+      if (untracked && isEphemeralWorktreeNoisePath(relPath)) continue
+      dirtyPaths.push(relPath)
+    }
+    return dirtyPaths
   } catch (error) {
     throw new Error(`无法确认工作树「${worktreePath}」的改动，已停止清理：${error instanceof Error ? error.message : String(error)}`)
   }
@@ -2488,6 +2524,68 @@ export function assertManagedWorktree(session: TaskExecutionSession): string {
   return root
 }
 
+/**
+ * 仅在 `confirm()` 校验通过后、非 `--force` 的 `git worktree remove` 之前，
+ * 清理工作树内确认属于未追踪的临时缓存产物（`__pycache__/`、`*.pyc`、`*.pyo`、`.DS_Store`、`Thumbs.db`、`desktop.ini`），
+ * 确保 `git worktree remove` 仍对任何并发写入的真实文件保持原生安全阻断。
+ */
+async function pruneUntrackedEphemeralNoise(
+  worktreeRealPath: string,
+  containerRealPath: string,
+): Promise<void> {
+  const statusBuf = await execGitBuffer(
+    ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=dirty'],
+    { cwd: worktreeRealPath },
+  )
+  const tokens = new TextDecoder('utf-8', { fatal: true }).decode(statusBuf).split('\0')
+  const candidateDirs = new Set<string>()
+  for (let i = 0; i < tokens.length; i += 1) {
+    const entry = tokens[i]
+    if (!entry || entry.length < 4) continue
+    const x = entry[0]
+    const y = entry[1]
+    if (x === 'R' || x === 'C') {
+      i += 1
+      continue
+    }
+    if (x !== '?' || y !== '?') continue
+    const rawPath = entry.slice(3).replace(/\/+$/, '')
+    if (!rawPath || !isEphemeralWorktreeNoisePath(rawPath)) continue
+    let target: string
+    try {
+      target = resolveFileTargetInsideRoot(worktreeRealPath, rawPath)
+      assertPathContainedInDir(target, containerRealPath)
+    } catch {
+      continue
+    }
+    const stat = lstatSync(target, { throwIfNoEntry: false })
+    if (!stat || stat.isSymbolicLink() || !stat.isFile()) continue
+    rmSync(target, { force: true })
+    let dir = dirname(target)
+    while (pathKey(dir) !== pathKey(worktreeRealPath) && isPathSameOrInside(worktreeRealPath, dir)) {
+      if (EPHEMERAL_NOISE_DIRS.has(basename(dir).toLowerCase())) {
+        candidateDirs.add(dir)
+      }
+      const next = dirname(dir)
+      if (next === dir) break
+      dir = next
+    }
+  }
+  const sortedDirs = [...candidateDirs].sort((a, b) => b.length - a.length)
+  for (const dir of sortedDirs) {
+    try {
+      assertPathContainedInDir(dir, containerRealPath)
+      const stat = lstatSync(dir, { throwIfNoEntry: false })
+      if (!stat || stat.isSymbolicLink() || !stat.isDirectory()) continue
+      if (readdirSync(dir).length === 0) {
+        rmdirSync(dir)
+      }
+    } catch {
+      // 忽略空目录清理竞争异常，交由后续 git worktree remove 做最终判定
+    }
+  }
+}
+
 export async function removeManagedMember(
   repoRoot: string, path: string, git: boolean, confirm: () => Promise<void>,
 ): Promise<void> {
@@ -2497,6 +2595,7 @@ export async function removeManagedMember(
   if (pathKey(checkedDirectory(path)) !== pathKey(safe)) throw new Error('工作树目录已变化。')
   unlinkManagedDependencyLinks(safe)
   if (git) {
+    await pruneUntrackedEphemeralNoise(safe, container)
     await execGitText(['worktree', 'remove', safe], { cwd: repoRoot })
     clearRepoInspectionCache()
   } else {
@@ -2640,7 +2739,7 @@ function hasConcurrentWriteSince(dirPath: string, thresholdMs: number, maxEntrie
     for (const entry of entries) {
       if (inspected >= maxEntries) break
       const name = String(entry.name)
-      if (SKIP_SCAN_DIRS.has(name)) continue
+      if (SKIP_SCAN_DIRS.has(name) || isEphemeralWorktreeNoisePath(name)) continue
       const full = join(current, name)
       inspected += 1
       try {

@@ -11,6 +11,7 @@ type Props = {
   worktree: boolean
   trusted: boolean
   focusedChild: boolean
+  forceExpanded?: boolean
   onChange: (draft: BranchDraft) => void
   onPick: () => void
   children?: ReactNode
@@ -69,10 +70,10 @@ function AdditionalTargets({ plan, draft, onChange }: Pick<Props, 'plan' | 'draf
   </div>
 }
 
-export function TaskLaunchBranches({ plan, draft, worktree, trusted, focusedChild, onChange, onPick, children }: Props): JSX.Element {
+export function TaskLaunchBranches({ plan, draft, worktree, trusted, focusedChild, forceExpanded = false, onChange, onPick, children }: Props): JSX.Element {
   const { version, versions, externalRef, rows } = plan
   const [expanded, setExpanded] = useState<boolean>()
-  const open = expanded ?? (focusedChild || plan.needsReview)
+  const open = forceExpanded || (expanded ?? (focusedChild || plan.needsReview))
   const multiple = rows.length > 1
   const targets = [...new Set(rows.map(row => row.choice.targetBranch).filter(Boolean))]
   const summary = version?.name ?? (targets.length > 1 ? `${targets.length} 个目标` : targets[0] ?? '待选择')
@@ -85,21 +86,23 @@ export function TaskLaunchBranches({ plan, draft, worktree, trusted, focusedChil
 
   return (
     <div className="te-launch-branches">
-      <button type="button" className="te-modal-advanced-toggle" aria-expanded={open} onClick={() => setExpanded(!open)}>
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-my-secondary">
-          <ChevronRight size={12} className="my-disclosure-chevron" data-open={open || undefined} aria-hidden="true" />
-          {multiple ? `${rows.length} 个仓库` : focusedChild ? '仅此仓库' : '目标分支'}
-        </span>
-        <span className="inline-flex min-w-0 items-center gap-1.5 text-my-secondary">
-          {plan.blocker ? <CircleAlert size={13} className="shrink-0 text-my-warning-text" aria-hidden="true" />
-            : version ? <Tag size={13} className="shrink-0" aria-hidden="true" />
-            : <GitBranch size={13} className="shrink-0" aria-hidden="true" />}
-          <span className="truncate" title={summary}>{summary}</span>
-          {externalRef?.additionalFixTargets?.length ? <span className="shrink-0 text-my-tertiary">+{externalRef.additionalFixTargets.length}</span> : null}
-        </span>
-      </button>
-      <DisclosureGrid open={open} mode="flow">
-        <div className="te-modal-advanced-panel">
+      {!forceExpanded && (
+        <button type="button" className="te-modal-advanced-toggle" aria-expanded={open} onClick={() => setExpanded(!open)}>
+          <span className="inline-flex shrink-0 items-center gap-1.5 text-my-secondary">
+            <ChevronRight size={12} className="my-disclosure-chevron" data-open={open || undefined} aria-hidden="true" />
+            {multiple ? `${rows.length} 个仓库` : focusedChild ? '仅此仓库' : '目标分支'}
+          </span>
+          <span className="inline-flex min-w-0 items-center gap-1.5 text-my-secondary">
+            {plan.blocker ? <CircleAlert size={13} className="shrink-0 text-my-warning-text" aria-hidden="true" />
+              : version ? <Tag size={13} className="shrink-0" aria-hidden="true" />
+              : <GitBranch size={13} className="shrink-0" aria-hidden="true" />}
+            <span className="truncate" title={summary}>{summary}</span>
+            {externalRef?.additionalFixTargets?.length ? <span className="shrink-0 text-my-tertiary">+{externalRef.additionalFixTargets.length}</span> : null}
+          </span>
+        </button>
+      )}
+      <DisclosureGrid open={open} mode="flow" animated={!forceExpanded}>
+        <div className={forceExpanded ? 'flex flex-col gap-2.5' : 'te-modal-advanced-panel'}>
           {children}
           {externalRef?.providerId === 'jira' && (
             <div className="flex min-w-0 items-center gap-2">
@@ -115,7 +118,7 @@ export function TaskLaunchBranches({ plan, draft, worktree, trusted, focusedChil
                   onChange={versionId => change({ versionId,
                     additionalFixTargets: externalRef.additionalFixTargets?.filter(item => item.versionId !== versionId),
                   })} />
-              ) : <span className="my-item-description">{versions ? '未指定' : '待核对'}</span>}
+              ) : <span className="my-item-description">{plan.versionStatus === 'empty' ? '未指定' : '版本未知'}</span>}
               {checkedAt && <span className="truncate text-my-2xs text-my-tertiary" title={new Date(checkedAt).toLocaleString()}>
                 记录于 {new Date(checkedAt).toLocaleDateString()}
               </span>}
@@ -147,7 +150,7 @@ export function TaskLaunchBranches({ plan, draft, worktree, trusted, focusedChil
                   </div>
                 )}
                 <div className="te-branch-columns">
-                  {relPath !== '.' && worktree ? (
+                  {worktree && (relPath !== '.' || forceExpanded) ? (
                     <Select size="sm" className="w-full" ariaLabel={`${repoName} 起点`} value={base}
                       placeholder={currentBranch ? '选择起点' : '当前 HEAD'} title={base.replace(/^refs\/remotes\//, '')}
                       options={[

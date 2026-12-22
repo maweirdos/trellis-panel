@@ -41,6 +41,7 @@ Managed by Trellis. Edits outside this block are preserved; edits inside may be 
 - **任何前端局部调整**：必须先遵守下方两项硬红线，并阅读受影响模块对应的 `.trellis/spec/` 文档。
 - **样式、控件、交互与布局调整**：必读 [DESIGN.md](DESIGN.md) 相关章节、[MOTION.md](MOTION.md)、[前端视觉与交互设计规范](.trellis/spec/frontend/design-principles.md) 与 [前端样式规范](.trellis/spec/frontend/css-design.md)。
 - **新页面或重设计**：先通读 [PRODUCT.md](PRODUCT.md)、[前端视觉与交互设计规范](.trellis/spec/frontend/design-principles.md) 与 [MOTION.md](MOTION.md)，再对照 [DESIGN.md](DESIGN.md) 与 [前端样式规范](.trellis/spec/frontend/css-design.md)。
+- **技能选择**：本项目使用仓库内的 [impeccable](.agents/skills/impeccable/SKILL.md)。
 - **冲突裁决**：`impeccable`、`ui-and-motion` 等通用前端技能的默认建议若与 `DESIGN.md`、`MOTION.md`、`design-principles.md` 或 `css-design.md` 冲突（例如 `10px` 圆角、浅色卡片 `1px` 发丝边配合微阴影、按钮零位移沉降按压、严禁界面解释文字），一律以本项目上述四份规范为准。
 
 ## 界面文案红线（默认严禁一切解释性文字描述）
@@ -59,18 +60,10 @@ Managed by Trellis. Edits outside this block are preserved; edits inside may be 
 
 ## 动效与动画强制红线（必须执行）
 
-- **唯一令牌与共享原语**：所有新增或重构交互**必须**严格执行 [MOTION.md](MOTION.md) 与 [前端动效与防抖系统规范](.trellis/spec/frontend/motion-system.md)，复用 `packages/workspace-ui/src/styles/my-tokens.css`、`my-motion.css` 与 `packages/workspace-ui` / `src/renderer/src/my/ui.tsx` 共享原语；**严禁**手写私有动画时长/缓动数值、新建平行动画样式或引入第三方动画库。
-- **强制原语配对（严禁生硬硬切）**：
-  - **浮层与显隐切换**：弹窗、下拉菜单、气泡、抽屉、浮动胶囊、筛选芯片等**必须**经 `usePresence` / `Modal` / `Dropdown` / `Tooltip` 提供完整进退场双态动画（进柔 `160ms–220ms` / 退快 `130ms`）；**严禁**外层直接 `if (!open) return null` 绕过退场动画，**严禁**裸用 `animate-fade-in` 只进不退。
-  - **折叠展开与虚拟列表分治**：常规文档流折叠**必须**使用 `<DisclosureGrid mode="flow">`（`0fr ↔ 1fr`，超 40 行自动直切）；`LegendList` 等绝对定位虚拟列表顶层行**必须**使用 `<DisclosureGrid mode="reveal">`，**严禁**对虚拟列表顶层行做容器高度动画。
-  - **长内容展开**：长正文/日志/预览解裁切**必须**使用 `<ContentClamp>`，**严禁**硬切 `max-height: none` 导致下方内容跳动。
-  - **加载与页面交接**：懒加载、路由与异步就绪交接**必须**经 `<LazyStage>` + `<PageLoading>` 平滑过渡（快于 `140ms` 不显转圈/流光条），**严禁**加载完毕硬切闪现或露出空白/临时界面。
-  - **AI 工作台与高频微交互**：AI 思考扫光与阶段切换、工具轨迹、数字滚动、非虚拟列表重排、复制图标切换、同步骨架屏、上下文树图、高危长按确认、菜单光枕跟随、连接心跳与空状态，**必须**优先复用 `MOTION.md` §5 已有共享原语（`ShimmerText`、`NumberTicker`、`useSmoothValue`、`useFlipList`、`useGlideHighlight`、`CopyMorphIcon`、`SkeletonGroup`、`ContextMapBar`、`HoldToConfirmButton`、`KnockIndicator`、`EmptyState`）。
-  - **以视觉与动效直接表意（替代解释文字）**：当界面去掉解释文字后用户仍可能困惑意图、分不清选项差异或难以预判后果时，**必须**优先通过视觉形态与因果动效直接表意（结果预演、形态连续、物理阻尼、状态节律），不再靠文字段落补救；图形须 100% 源自产品既有令牌与几何语法（拒绝卡通插画与死板循环蚂蚁线），围绕真实对象标识紧凑嵌入，不挤压主内容区；交互预演遵循「切换/初见演 1 遍后静驻终态，悬停/聚焦控制项或图示时温和呼吸循环」节奏，不得在打开时触发额外重型子进程。
-- **零抖动与渲染安全硬约束**：
-  - **零抖动按压**：普通按钮、图标按钮、导航项与可点击卡片在 `:hover` / `:active` **严禁**施加 `translateY` 位移或 `scale` 缩放，仅允许 `45ms` 底色沉降与 `--my-shadow-pressed` 阴影收平；激活/选中/展开态**严禁**改 `font-weight`、`padding`、`border-width` 或宽度引起位移抖动。
-  - **ClearType 与 Sticky 安全**：所有进场 `@keyframes` 终态**必须**归零至 `transform: none` 且使用 `backwards` 或省略 fill-mode，**严禁** `forwards` 锁留合成层；全视口遮罩与吸顶头**严禁** `backdrop-filter`；`:hover / :focus / :active` **严禁**改写 `overflow` / `scrollbar-*`。
-  - **可中断与无障碍降级**：所有动效**必须**随时可中途反向打断、不阻断操作、不以 `animationend` / `transitionend` 推进业务状态，并在 `prefers-reduced-motion: reduce` 下收敛为即时直切且功能完整。
+- 新增和重构交互必须遵守 [MOTION.md](MOTION.md) 与 [动效系统规范](.trellis/spec/frontend/motion-system.md) 第 0 节。复用共享令牌和原语，禁止私有动画参数、平行动画体系和第三方动画库。
+- 浮层必须完整进退场（进场 160–220ms，退场 130ms）。按规范区分文档流折叠、虚拟列表、长内容和异步加载，文档流超过 40 行自动直切。
+- 按压、选中和展开不得引起位移或尺寸变化。执行 ClearType、吸顶与滚动安全约束，动效可中断，减弱动态效果下功能完整。
+- **以视觉与动效直接表意（替代解释文字）**：当界面去掉解释文字后用户仍可能困惑意图、分不清选项差异或难以预判后果时，**必须**优先通过视觉形态与因果动效直接表意（结果预演、形态连续、物理阻尼、状态节律），不再靠文字段落补救；图形须 100% 源自产品既有令牌与几何语法（拒绝卡通插画与死板循环蚂蚁线），围绕真实对象标识紧凑嵌入，不挤压主内容区；交互预演遵循「切换/初见演 1 遍后静驻终态，悬停/聚焦控制项或图示时温和呼吸循环」节奏，不得在打开时触发额外重型子进程。
 
 ## 核心视觉红线
 

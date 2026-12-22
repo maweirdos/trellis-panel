@@ -1,7 +1,12 @@
+import { cruxWorkspaceStatus } from '@main/services/crux/connection-service'
 import { pathKey } from '@main/services/private-conversations/files'
 import type { RuntimeBody } from '@shared/daemon-runtime'
 import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
-import { formatUserFacingExecutionError, type TaskExecutionSession } from '@shared/task-execution-session'
+import {
+  formatUserFacingExecutionError,
+  panelSessionAuthority,
+  type TaskExecutionSession,
+} from '@shared/task-execution-session'
 import { buildRideAlongDelta, computeTaskBriefDigest } from './context-envelope'
 import { assertPanelDirectories, assertPanelPurpose, capturePanelSource, panelExecutionDirectory } from './panel-admission'
 
@@ -53,6 +58,7 @@ export interface TaskCommandPolicyContext {
   readonly isStopRequestedDuringPreparation: (sessionId: string) => boolean
   readonly getSession: (sessionId: string) => TaskExecutionSession | undefined
   readonly assertSessionCurrent: (sessionId: string) => void
+  readonly getWorkspaceStatus?: () => Promise<{ readonly key: string; readonly state: string }>
 }
 
 function mergeHiddenContext(existing: string | undefined, deltaHidden: string | undefined): string | undefined {
@@ -126,8 +132,28 @@ export async function prepareTaskExecutionCommand(
     return failNotAdmitted(IpcErrorCode.Conflict, '请先从值守机器人接回控制权。')
   }
 
+  let workspaceStatus: { readonly key: string; readonly state: string }
+  try {
+    workspaceStatus = await (context.getWorkspaceStatus ?? cruxWorkspaceStatus)()
+  } catch (error) {
+    return failNotAdmitted(IpcErrorCode.Conflict, formatUserFacingExecutionError(error, '无法核对当前工作区状态。'))
+  }
+  if (workspaceStatus.state === 'access-revoked') {
+    return failNotAdmitted(IpcErrorCode.Denied, '当前团队工作区权限已失效，请重新连接核对。')
+  }
+  if (session.workspaceKey !== 'local' && workspaceStatus.state !== 'connected') {
+    return failNotAdmitted(IpcErrorCode.Denied, '团队连接已断开，请重新连接后操作。')
+  }
+  const authority = panelSessionAuthority(session, workspaceStatus.key)
+  if (!authority.resumable) {
+    return failNotAdmitted(IpcErrorCode.Denied, authority.viewOnlyReason ?? '当前任务会话不支持此操作。')
+  }
+
   const writableImplement = session.workspace.isolation !== 'readonly' && session.intent === 'implement'
   if (command.type === 'thread.runtime-mode.set') {
+    if (session.stopIntent || session.status === 'stopping' || session.status === 'reconciling') {
+      return failNotAdmitted(IpcErrorCode.Conflict, '请先核对原回合和工具的执行结果。')
+    }
     if (!writableImplement) {
       return failNotAdmitted(IpcErrorCode.Denied, '只读或非实施会话不支持切换执行权限。')
     }
@@ -135,9 +161,11 @@ export async function prepareTaskExecutionCommand(
   }
 
   if (command.type === 'provider.switch') {
-    const crossInstance = command.instanceId !== session.engine.instanceId
-    if (crossInstance && !writableImplement) {
-      return failNotAdmitted(IpcErrorCode.Denied, '只读或非实施会话不支持跨引擎切换。')
+    if (session.stopIntent || session.status === 'stopping' || session.status === 'reconciling') {
+      return failNotAdmitted(IpcErrorCode.Conflict, '请先核对原回合和工具的执行结果。')
+    }
+    if (!writableImplement) {
+      return failNotAdmitted(IpcErrorCode.Denied, '只读或非实施会话不支持切换引擎或模型。')
     }
     return { ok: true, sessionId: session.id, executionCwd, body, isCurrent: checkDirectoryCurrent }
   }

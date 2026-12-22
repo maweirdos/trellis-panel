@@ -45,6 +45,10 @@ import {
 const MAX_HISTORY_AGE_MS = 60 * 60 * 1000
 const MAX_HISTORY_POINTS = 3600
 const MIN_OS_SCAN_INTERVAL_MS = 5_000
+const MIN_CPU_SAMPLE_INTERVAL_MS = 850
+const MIN_CPU_TOTAL_DELTA_MS = 100
+const MIN_CPU_DELTA_PER_CORE_MS = 200
+const SNAPSHOT_CACHE_TTL_MS = 750
 const STORAGE_CACHE_MS = 15_000
 
 interface CpuTimesSnapshot {
@@ -60,8 +64,10 @@ interface SubscriberState {
 }
 
 let prevCpuTimes: CpuTimesSnapshot[] | null = null
+let lastCpuSampledAtMs = 0
 let lastCpuPercent = 0
 let lastCorePercents: number[] = []
+let lastSnapshot: ResourceMonitorSnapshot | null = null
 
 let lastOsSnapshot: OsScanSnapshot | null = null
 let lastOsScanAtMs = 0
@@ -87,6 +93,7 @@ let paused = false
 const history: ResourceMonitorPoint[] = []
 const subscribers = new Map<number, SubscriberState>()
 let sampleTimer: ReturnType<typeof setInterval> | null = null
+let currentTimerIntervalMs: number | null = null
 let samplingTickInFlight = false
 let unsubscribeSettings: (() => void) | null = null
 let samplePublisher: ((wc: WebContents, snapshot: ResourceMonitorSnapshot) => void) | null = null
@@ -102,11 +109,18 @@ function measureEventLoopLag(): void {
   })
 }
 
-function sampleCpuMetrics(): { model: string; cores: number; speedMhz: number; percent: number; corePercents: number[] } {
+function sampleCpuMetrics(nowMs: number): { model: string; cores: number; speedMhz: number; percent: number; corePercents: number[] } {
   const cpus = os.cpus()
   const model = cpus[0]?.model?.trim() || 'Unknown CPU'
   const cores = cpus.length || logicalCpuCores()
   const speedMhz = cpus[0]?.speed || 0
+
+  // Guard against sub-second double-sampling (e.g. rapid popover open/close or hydrate+subscribe),
+  // which hits Windows 15.6ms OS tick quantization and produces bogus 0% / 100% spikes.
+  if (prevCpuTimes && nowMs - lastCpuSampledAtMs < MIN_CPU_SAMPLE_INTERVAL_MS) {
+    return { model, cores, speedMhz, percent: lastCpuPercent, corePercents: lastCorePercents }
+  }
+
   const currentTimes: CpuTimesSnapshot[] = cpus.map((cpu) => {
     const t = cpu.times
     const total = t.user + t.nice + t.sys + t.idle + t.irq
@@ -128,14 +142,17 @@ function sampleCpuMetrics(): { model: string; cores: number; speedMhz: number; p
         corePcts.push(lastCorePercents[i] ?? 0)
       }
     }
-    if (totalDelta > 0) {
-      lastCpuPercent = Math.max(0, Math.min(100, Math.round(((totalDelta - idleDelta) / totalDelta) * 1000) / 10))
+    const minTotalDelta = Math.max(MIN_CPU_TOTAL_DELTA_MS, cores * MIN_CPU_DELTA_PER_CORE_MS)
+    if (totalDelta < minTotalDelta) {
+      return { model, cores, speedMhz, percent: lastCpuPercent, corePercents: lastCorePercents }
     }
+    lastCpuPercent = Math.max(0, Math.min(100, Math.round(((totalDelta - idleDelta) / totalDelta) * 1000) / 10))
     lastCorePercents = corePcts
   } else {
     lastCorePercents = currentTimes.map(() => 0)
   }
   prevCpuTimes = currentTimes
+  lastCpuSampledAtMs = nowMs
   return { model, cores, speedMhz, percent: lastCpuPercent, corePercents: lastCorePercents }
 }
 
@@ -499,7 +516,7 @@ function collectSnapshot(windowMinutes: ResourceMonitorWindowMinutes, recordPoin
   triggerOsScanIfNeeded()
   const nowMs = Date.now()
   const settings = readResourceMonitorSettings()
-  const cpu = sampleCpuMetrics()
+  const cpu = sampleCpuMetrics(nowMs)
   const totalBytes = os.totalmem()
   const freeBytes = os.freemem()
   const usedBytes = Math.max(0, totalBytes - freeBytes)
@@ -535,7 +552,7 @@ function collectSnapshot(windowMinutes: ResourceMonitorWindowMinutes, recordPoin
     pruneHistory(nowMs)
   }
 
-  return {
+  const snapshot: ResourceMonitorSnapshot = {
     capturedAtMs: nowMs,
     paused,
     platform: process.platform,
@@ -579,17 +596,52 @@ function collectSnapshot(windowMinutes: ResourceMonitorWindowMinutes, recordPoin
     entries: procSummary.entries,
     history: sliceHistory(windowMinutes, nowMs)
   }
+  lastSnapshot = snapshot
+  return snapshot
+}
+
+function getFreshOrCollectSnapshot(
+  windowMinutes: ResourceMonitorWindowMinutes,
+  recordIfEmpty: boolean
+): ResourceMonitorSnapshot {
+  triggerOsScanIfNeeded()
+  const nowMs = Date.now()
+  const cacheTtlMs = sampleTimer && currentTimerIntervalMs
+    ? currentTimerIntervalMs + 500
+    : SNAPSHOT_CACHE_TTL_MS
+  if (
+    lastSnapshot &&
+    lastSnapshot.paused === paused &&
+    nowMs - lastSnapshot.capturedAtMs < cacheTtlMs &&
+    (!recordIfEmpty || history.length > 0)
+  ) {
+    return {
+      ...lastSnapshot,
+      history: sliceHistory(windowMinutes, lastSnapshot.capturedAtMs)
+    }
+  }
+  return collectSnapshot(windowMinutes, recordIfEmpty && history.length === 0)
 }
 
 function restartTimer(): void {
+  if (subscribers.size === 0 || paused) {
+    if (sampleTimer) {
+      clearInterval(sampleTimer)
+      sampleTimer = null
+      currentTimerIntervalMs = null
+    }
+    return
+  }
+  const settings = readResourceMonitorSettings()
+  const anyDetailed = [...subscribers.values()].some((sub) => sub.includeProcessScan)
+  const intervalMs = anyDetailed ? settings.sampleIntervalMs : Math.max(2000, settings.sampleIntervalMs)
+  // Preserve existing steady sampling cadence when popover opens/closes without changing interval.
+  if (sampleTimer && currentTimerIntervalMs === intervalMs) return
   if (sampleTimer) {
     clearInterval(sampleTimer)
     sampleTimer = null
   }
-  if (subscribers.size === 0 || paused) return
-  const settings = readResourceMonitorSettings()
-  const anyDetailed = [...subscribers.values()].some((sub) => sub.includeProcessScan)
-  const intervalMs = anyDetailed ? settings.sampleIntervalMs : Math.max(2000, settings.sampleIntervalMs)
+  currentTimerIntervalMs = intervalMs
   sampleTimer = setInterval(() => {
     void publishTick()
   }, intervalMs)
@@ -660,8 +712,8 @@ export function subscribeResourceMonitor(
   }
   restartTimer()
   if (!paused) {
-    // Immediate frame so opening the popover or page shows live data without waiting a full tick.
-    const snapshot = collectSnapshot(options?.windowMinutes ?? settings.historyWindowMinutes, history.length === 0)
+    // Immediate frame reusing fresh cached sample so opening popover never causes sub-second CPU spikes.
+    const snapshot = getFreshOrCollectSnapshot(options?.windowMinutes ?? settings.historyWindowMinutes, true)
     try { samplePublisher?.(wc, snapshot) } catch { /* ignore */ }
   }
 }
@@ -678,7 +730,7 @@ export function unsubscribeResourceMonitor(wc: WebContents): void {
 
 export function getResourceMonitorSnapshot(windowMinutes?: ResourceMonitorWindowMinutes): ResourceMonitorSnapshot {
   const settings = readResourceMonitorSettings()
-  return collectSnapshot(windowMinutes ?? settings.historyWindowMinutes, history.length === 0)
+  return getFreshOrCollectSnapshot(windowMinutes ?? settings.historyWindowMinutes, true)
 }
 
 export function setResourceMonitorPaused(nextPaused: boolean): boolean {
@@ -702,6 +754,7 @@ export async function reclaimResourceMonitorMemory(): Promise<ResourceMonitorRec
     clearedCache = false
   }
   const after = app.getAppMetrics().reduce((sum, m) => sum + Math.max(0, (m.memory?.workingSetSize ?? 0) * 1024), 0)
+  lastSnapshot = null
   return {
     ok: true,
     clearedCache,
@@ -774,6 +827,7 @@ export function terminateOwnedAgentProcess(
   }
 
   lastOsScanAtMs = 0
+  lastSnapshot = null
   return { ok: true, pid: target.pid, kind }
 }
 
@@ -781,7 +835,9 @@ export function stopResourceMonitorCollector(): void {
   if (sampleTimer) {
     clearInterval(sampleTimer)
     sampleTimer = null
+    currentTimerIntervalMs = null
   }
+  lastSnapshot = null
   unsubscribeSettings?.()
   unsubscribeSettings = null
   for (const sub of [...subscribers.values()]) {

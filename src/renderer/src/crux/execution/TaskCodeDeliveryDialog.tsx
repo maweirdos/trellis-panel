@@ -6,10 +6,11 @@ import {
   GitCommitHorizontal, GitFork, GitMerge, Link2, Loader2, Play, RefreshCw, Upload, X,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
-import { api } from '@/api'
+import { api, hasIpc } from '@/api'
 import { TaskMemberApplications } from '@/applications/TaskMemberApplications'
 import { Select } from '@/components/Select'
-import { Button, Checkbox, DisclosureGrid, LazyStage, Modal, Segmented, SummaryDisclosure } from '@/my/ui'
+import { splitDisplayFilePath } from '@/conversation-workbench/turnChangedFiles'
+import { Button, Checkbox, DisclosureGrid, LazyStage, Modal, Segmented, SummaryDisclosure, Tooltip } from '@/my/ui'
 import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
 import type { TaskAdoptionMember, TaskAdoptionPreview } from '@shared/task-adoption'
 import type {
@@ -71,9 +72,19 @@ interface BatchProgress {
 const BATCH_ACTION_PRIORITY: readonly BatchableAction[] = ['commit', 'integrate', 'push', 'sync']
 
 function isAdoptionSelectable(adoptMember?: TaskAdoptionMember): boolean {
+  if (
+    !adoptMember
+    || adoptMember.state === 'conflict'
+    || adoptMember.state === 'unverified'
+    || adoptMember.state === 'error'
+    || adoptMember.state === 'branch_mismatch'
+    || adoptMember.state === 'applied'
+    || adoptMember.state === 'no_changes'
+  ) {
+    return false
+  }
   return Boolean(
-    adoptMember
-    && !adoptMember.applied
+    !adoptMember.applied
     && !adoptMember.problem
     && adoptMember.target
     && adoptMember.branch === adoptMember.target
@@ -208,12 +219,43 @@ function resolveGraphPhase(params: {
   return 'hover-commit-local'
 }
 
+function AdoptFilePathList({
+  title,
+  paths,
+  tone,
+}: {
+  title: string
+  paths: readonly string[]
+  tone?: 'danger'
+}): JSX.Element {
+  return (
+    <div className="min-w-0">
+      <span className={tone === 'danger' ? 'te-apply-section-title text-my-danger-text' : 'te-apply-section-title'}>
+        {title}
+      </span>
+      <ul className="te-apply-files my-scrollbar">
+        {paths.map(path => {
+          const { fileName, compactDirectory } = splitDisplayFilePath(path)
+          return (
+            <li key={path} className="te-apply-file-row" data-tone={tone} title={path}>
+              <span className="te-apply-file-name">{fileName}</span>
+              {compactDirectory && <span className="te-apply-file-dir">{compactDirectory}</span>}
+            </li>
+          )
+        })}
+      </ul>
+    </div>
+  )
+}
+
 function DeliveryRoute({
   session,
   member,
   isAdoptTab,
   adoptProblem,
   adoptFileCount,
+  adoptConflictFiles,
+  adoptLocalFiles,
   disabled,
   graphPhase,
   loopPreview,
@@ -225,6 +267,8 @@ function DeliveryRoute({
   isAdoptTab: boolean
   adoptProblem?: string
   adoptFileCount?: number
+  adoptConflictFiles?: readonly string[]
+  adoptLocalFiles?: readonly string[]
   disabled: boolean
   graphPhase: GitDeliveryGraphPhase
   loopPreview: boolean
@@ -321,8 +365,8 @@ function DeliveryRoute({
       <GitCommitHorizontal size={14} />选择移植提交 · {choice.fixCommits?.length ?? 0}
     </>}>
       <div className="te-code-history my-scrollbar">
-        {member.fixCommits.map(item => <label className="te-dev-bar py-1" key={item.head}>
-          {item.applied ? <Check size={14} className="text-my-success-text" aria-label="已移植" /> :
+        {member.fixCommits.map(item => <label className="te-dev-bar cursor-pointer py-1" key={item.head}>
+          {item.applied ? <Check size={14} className="shrink-0 text-my-success-text" aria-label="已移植" /> :
             <Checkbox checked={!!choice.fixCommits?.includes(item.head)} disabled={disabled} ariaLabel={`移植 ${item.head}`}
               onChange={checked => {
                 const chosen = new Set(choice.fixCommits)
@@ -331,16 +375,27 @@ function DeliveryRoute({
                 const fixCommits = member.fixCommits?.filter(commit => chosen.has(commit.head) && !commit.applied).map(commit => commit.head)
                 choose({ ...choice, fixCommits })
               }} />}
-          <code title={item.head}>{item.head.slice(0, 8)}</code>
+          <code className="shrink-0 font-mono text-my-2xs text-my-tertiary" title={item.head}>{item.head.slice(0, 8)}</code>
           <span className="min-w-0 flex-1 truncate" title={item.subject}>{item.subject}</span>
         </label>)}
       </div>
     </SummaryDisclosure>}
 
-    {activeWarning && <div className="my-decision-enter flex items-start gap-1.5 break-all text-my-warning-text" role="status">
-      <CircleAlert size={14} className="shrink-0" />
-      <span>{activeWarning}</span>
+    {activeWarning && <div className="my-decision-enter flex items-start gap-1.5 break-words text-my-warning-text" role="status">
+      <CircleAlert size={14} className="mt-0.5 shrink-0" />
+      <span className="min-w-0 flex-1">{activeWarning}</span>
     </div>}
+
+    {isAdoptTab && Boolean(adoptConflictFiles?.length || adoptLocalFiles?.length) && (
+      <div className="flex min-w-0 flex-col gap-2">
+        {adoptConflictFiles && adoptConflictFiles.length > 0 && (
+          <AdoptFilePathList title="冲突文件" paths={adoptConflictFiles} tone="danger" />
+        )}
+        {adoptLocalFiles && adoptLocalFiles.length > 0 && (
+          <AdoptFilePathList title="原项目未提交" paths={adoptLocalFiles} />
+        )}
+      </div>
+    )}
   </>
 }
 
@@ -357,7 +412,7 @@ function VerificationForm({ disabled, submit, cancel }: {
       { value: 'unneeded', label: '无需核对请求' },
     ]} />
     <textarea className="my-input my-scrollbar w-full resize-none" aria-label="验证说明" disabled={disabled}
-      value={note} rows={2} maxLength={500} placeholder="测试步骤或问题（选填）" onChange={event => setNote(event.target.value)} />
+      value={note} rows={2} maxLength={500} placeholder="测试说明（选填）" onChange={event => setNote(event.target.value)} />
     <div className="flex flex-wrap items-center justify-end gap-2">
       <Button size="sm" variant="ghost" className="mr-auto" disabled={disabled} onClick={cancel}>取消</Button>
       <Button size="sm" variant="outline" disabled={disabled} onClick={() => submit({ route, note, result: 'failed' })}>未通过</Button>
@@ -455,6 +510,10 @@ function DeliveryActions({
         onMouseLeave={() => onHoverPhase(null)}
         onClick={() => {
           setLinkError('')
+          if (!hasIpc || typeof api?.openExternal !== 'function') {
+            setLinkError('当前环境无法打开外部链接。')
+            return
+          }
           void api.openExternal(page).catch(() => setLinkError('无法打开审核平台，请核对链接。'))
         }}
       ><ExternalLink size={13} />{reviewUrl ? '查看审核' : '打开审核平台'}</Button>
@@ -486,8 +545,8 @@ function DeliveryActions({
             {member.verified && <><CircleCheck size={14} className="shrink-0 text-my-success-text" />验证通过</>}
             {!member.verified && actions.includes('verify') && '待验证'}
             {actions.includes('commit') && !member.verified && currentBranch &&
-              <span className="truncate" title={currentBranch}>提交到 {currentBranch}</span>}
-            {actions.includes('push') && <span className="truncate">{choice.remote}/{reviewing ? currentBranch : member.target}</span>}
+              <span className="min-w-0 truncate" title={currentBranch}>提交到 {currentBranch}</span>}
+            {actions.includes('push') && <span className="min-w-0 truncate" title={`${choice.remote}/${reviewing ? currentBranch : member.target}`}>{choice.remote}/{reviewing ? currentBranch : member.target}</span>}
           </span>
           {button('sync', '同步远端', <Cloud size={14} />)}
           {button('prepare', '准备隔离目录', <GitFork size={14} />)}
@@ -620,12 +679,18 @@ function resolveRepoRowMeta(params: {
   const { item, activeTab, adoptMember, adoptionLoading, adoptedKeys, eligibleSet } = params
   if (activeTab === 'adopt') {
     const fileCount = adoptMember ? adoptMember.files.length : (item.files.length || item.availablePaths.length)
-    const adopted = Boolean(adoptMember?.applied || adoptedKeys.has(item.key) || (!adoptMember && item.location === 'original' && !item.needsSource))
-    const mismatch = Boolean(adoptMember
+    const unverified = adoptMember?.state === 'unverified' || Boolean(adoptMember?.pendingRecordAt)
+    const conflict = adoptMember?.state === 'conflict' || Boolean(adoptMember?.conflictFiles?.length)
+    const drifted = adoptMember?.state === 'target_drifted' || Boolean(adoptMember?.targetDrifted)
+    const adopted = !unverified && Boolean(adoptMember?.applied || adoptedKeys.has(item.key) || (!adoptMember && item.location === 'original' && !item.needsSource))
+    const mismatch = adoptMember?.state === 'branch_mismatch' || Boolean(adoptMember
       ? (adoptMember.branch && adoptMember.target && adoptMember.branch !== adoptMember.target)
       : (item.originalBranch && item.target && item.originalBranch !== item.target))
+    if (unverified) return { lead: 'warning', label: '合回待核对', tone: 'warning', fileCount }
+    if (conflict) return { lead: 'warning', label: '存在冲突', tone: 'warning', fileCount }
     if (adopted) return { lead: 'success', label: '已合回', tone: 'success', fileCount }
     if (mismatch) return { lead: 'warning', label: '分支不符', tone: 'warning', fileCount }
+    if (drifted) return { lead: 'warning', label: '目标已前进', tone: 'warning', fileCount }
     if (adoptMember?.problem) return { lead: 'warning', label: '待核对', tone: 'warning', fileCount }
     if (eligibleSet.has(item.key)) return { lead: 'checkbox', label: '待合回', tone: 'default', fileCount }
     if (adoptionLoading && !adoptMember) return { lead: 'idle', label: '', tone: 'muted', fileCount }
@@ -1249,9 +1314,28 @@ export function TaskCodeDeliveryDialog({
             setSelectedVersion(value)
           }} />}
         <div className="flex items-center gap-1">
-          <Button size="sm" variant="ghost" title="刷新本地状态" aria-label="刷新本地状态" disabled={loading || !!pending || adopting}
-            onClick={reload}><RefreshCw size={14} className={loading || adoptionLoading ? 'motion-safe:animate-spin' : undefined} /></Button>
-          <Button size="sm" variant="ghost" aria-label="关闭" disabled={!!pending || adopting} onClick={close}><X size={16} /></Button>
+          <Tooltip label="刷新本地状态">
+            <button
+              type="button"
+              className="my-icon-control"
+              aria-label="刷新本地状态"
+              disabled={loading || !!pending || adopting}
+              onClick={reload}
+            >
+              <RefreshCw size={14} className={loading || adoptionLoading ? 'motion-safe:animate-spin' : undefined} />
+            </button>
+          </Tooltip>
+          <Tooltip label="关闭">
+            <button
+              type="button"
+              className="my-icon-control"
+              aria-label="关闭"
+              disabled={!!pending || adopting}
+              onClick={close}
+            >
+              <X size={15} />
+            </button>
+          </Tooltip>
         </div>
       </header>
       <div className="te-dev-content my-scrollbar" aria-busy={loading || !!pending || adopting}>
@@ -1376,13 +1460,15 @@ export function TaskCodeDeliveryDialog({
                 })}
               </div>
             )}
-            <div key={JSON.stringify([versionId, member.key])} className="grid min-w-0 gap-3 pb-3">
+            <div key={JSON.stringify([versionId, member.key])} className="te-dialog-pane-enter grid min-w-0 gap-3 pb-3">
               <DeliveryRoute
                 session={session}
                 member={member}
                 isAdoptTab={activeTab === 'adopt'}
                 adoptProblem={adoptProblem}
                 adoptFileCount={adoptFileCount}
+                adoptConflictFiles={focusedAdopt?.conflictFiles}
+                adoptLocalFiles={focusedAdopt?.localFiles}
                 disabled={disabled || !!recovery}
                 graphPhase={graphPhase}
                 loopPreview={Boolean(hoverPhase)}
@@ -1408,9 +1494,9 @@ export function TaskCodeDeliveryDialog({
                 )}
                 select={selectPaths}
               />
-              {activeTab !== 'adopt' && (counted || publication || showEffect) && <div className="flex flex-wrap items-center gap-2" role="status">
+              {activeTab !== 'adopt' && (counted || publication || showEffect) && <div className="flex flex-wrap items-center gap-2 text-my-xs tabular-nums text-my-secondary" role="status">
                 {counted && <span>远端回执 {published}/{affected.length}</span>}
-                {publication && <span className="inline-flex items-center gap-1"><Check size={14} className="my-check-draw text-my-success-text" />{publication}</span>}
+                {publication && <span className="inline-flex items-center gap-1 text-my-primary"><Check size={14} className="my-check-draw text-my-success-text" />{publication}</span>}
                 {showEffect && <span>{effects[member.effect]}</span>}
               </div>}
               {activeTab !== 'adopt' && push && <TaskRelease key={push.id} session={session} push={push} disabled={disabled || !!recovery} />}
@@ -1419,11 +1505,13 @@ export function TaskCodeDeliveryDialog({
           </>}
         </LazyStage>
       </div>
-      {(visibleError || visibleFeedback) && <div className="te-code-error my-decision-enter my-scrollbar" role="alert">
-        {visibleFeedback && <p>{visibleFeedback}</p>}
-        {visibleError && <div className="flex items-center justify-between gap-2"><p>{visibleError}</p>
-          <Button size="sm" variant="outline" onClick={reload}>重试</Button></div>}
-      </div>}
+      <DisclosureGrid mode="flow" open={Boolean(visibleError || visibleFeedback)}>
+        <div className="te-code-error my-scrollbar" role="alert">
+          {visibleFeedback && <p>{visibleFeedback}</p>}
+          {visibleError && <div className="flex items-center justify-between gap-2"><p>{visibleError}</p>
+            <Button size="sm" variant="outline" onClick={reload}>重试</Button></div>}
+        </div>
+      </DisclosureGrid>
       {member && (activeTab === 'adopt' ? (
         <div className="te-code-actions">
           <div className="flex flex-wrap items-center justify-end gap-1.5">

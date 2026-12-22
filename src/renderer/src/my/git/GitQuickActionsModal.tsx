@@ -232,7 +232,7 @@ export function GitQuickActionsModal({
                     创建后立即切换到新分支
                   </label>
                   {!snapshot.clean && (
-                    <p className="text-my-xs text-my-tertiary">当前工作区有未提交更改，先创建分支，处理更改后再切换。</p>
+                    <p className="text-my-xs text-my-tertiary">工作区存在未提交更改，暂不支持创建后立即切换。</p>
                   )}
                 </>
               )}
@@ -317,7 +317,7 @@ export function GitQuickActionsModal({
                         />
                       </label>
                       <p className="text-my-xs text-my-tertiary">
-                        采用安全快进模式（<code className="font-mono">--ff-only</code>），若与远端分叉不会自动产生合并提交或覆盖本地改动。
+                        仅快进拉取（<code className="font-mono">--ff-only</code>），存在分叉时自动中止。
                       </p>
                       {!snapshot.clean && (
                         <p role="alert" className="text-my-xs text-my-warning-text">工作区存在未提交更改，请先提交或清理后再更新项目。</p>

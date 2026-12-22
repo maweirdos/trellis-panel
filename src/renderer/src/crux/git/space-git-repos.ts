@@ -9,7 +9,10 @@ import type { GitRepoChoice } from '@/my/git/types'
 import { projectNameFromPath, projectRootKey } from '@/my/navigation'
 import { useApp } from '@/store'
 import type { CruxTask } from '@shared/crux'
-import type { TaskExecutionSession } from '@shared/task-execution-session'
+import {
+  matchesExternalPanelIdentity,
+  type TaskExecutionSession,
+} from '@shared/task-execution-session'
 import { resolveAgentBoundRepo } from '@workspace/collaboration/execution/agent-config'
 
 const PINNED_KEY = 'crux:space-git-pinned-repos:v1'
@@ -42,9 +45,10 @@ export function resolveTaskExecutionCwd(session: TaskExecutionSession): string {
 
 /** Find the best Git directory & metadata for a specific task (preferring its latest execution worktree/repo). */
 export function resolveTaskGitChoices(
-  task: Pick<CruxTask, 'id' | 'spaceId' | 'title'>,
+  task: Pick<CruxTask, 'id' | 'spaceId' | 'title'> & Partial<Pick<CruxTask, 'createdAt' | 'externalRef'>>,
   sessions: readonly TaskExecutionSession[],
-  spaceDefaultRepo?: string
+  spaceDefaultRepo?: string,
+  workspaceKey?: string
 ): GitRepoChoice[] {
   const seen = new Set<string>()
   const list: GitRepoChoice[] = []
@@ -56,27 +60,81 @@ export function resolveTaskGitChoices(
   }
 
   const taskSessions = sessions
-    .filter((s) => s.taskId === task.id)
+    .filter((s) =>
+      ((!workspaceKey || s.workspaceKey === workspaceKey) && s.taskId === task.id && s.spaceId === task.spaceId)
+      || matchesExternalPanelIdentity(s, {
+        workspaceKey: workspaceKey ?? s.workspaceKey,
+        taskId: task.id,
+        taskCreatedAt: task.createdAt,
+        spaceId: task.spaceId,
+        externalRef: task.externalRef
+      }).matched
+    )
     .sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0))
 
   for (const session of taskSessions) {
+    const files = session.delivery?.files ?? []
+    const children = session.workspace.childWorktrees ?? []
+    const rootHasDirectChanges = files.some((file) => {
+      const normalized = file.path.replace(/\\/g, '/')
+      return !children.some((child) => {
+        const prefix = child.relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+        return normalized === prefix || normalized.startsWith(`${prefix}/`)
+      })
+    })
+    const changedChildren = children.filter((child) => {
+      const prefix = child.relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+      return files.some((file) => {
+        const normalized = file.path.replace(/\\/g, '/')
+        return normalized === prefix || normalized.startsWith(`${prefix}/`)
+      })
+    })
+
+    // 若多仓工程仅子仓有改动，优先把有改动的子仓工作树排在首位，打开即见本任务差异
+    if (!rootHasDirectChanges && changedChildren.length > 0) {
+      for (const child of changedChildren) {
+        push({
+          path: child.worktreePath,
+          name: child.relPath,
+          kind: 'worktree',
+          sourceLabel: '任务改动子仓',
+          branchHint: child.worktreeBranch,
+          taskId: task.id,
+          taskTitle: task.title
+        })
+      }
+    }
+
     if (session.workspace.isolation === 'worktree' && session.workspace.worktreePath) {
       push({
         path: session.workspace.worktreePath,
         name: session.workspace.repoName || projectNameFromPath(session.workspace.worktreePath),
         kind: 'worktree',
-        sourceLabel: '任务独立工作树',
+        sourceLabel: '任务隔离副本',
         branchHint: session.workspace.worktreeBranch,
         taskId: task.id,
         taskTitle: task.title
       })
     }
+
+    for (const child of children) {
+      push({
+        path: child.worktreePath,
+        name: child.relPath,
+        kind: 'worktree',
+        sourceLabel: '任务子仓副本',
+        branchHint: child.worktreeBranch,
+        taskId: task.id,
+        taskTitle: task.title
+      })
+    }
+
     if (session.workspace.repoRoot) {
       push({
         path: session.workspace.repoRoot,
         name: session.workspace.repoName || projectNameFromPath(session.workspace.repoRoot),
         kind: 'space-repo',
-        sourceLabel: '任务主仓库',
+        sourceLabel: '主仓库',
         branchHint: session.workspace.baseBranch,
         taskId: task.id,
         taskTitle: task.title

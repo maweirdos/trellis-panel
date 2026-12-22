@@ -1,22 +1,25 @@
 import './task-execution.css'
 import { clsx } from 'clsx'
-import { ChevronDown, FolderGit2, Loader2, Plus, Settings2, SlidersHorizontal, Users } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type MouseEvent, type ReactNode } from 'react'
+import { ChevronDown, FolderGit2, Loader2, Plus, SlidersHorizontal, Users } from 'lucide-react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '@/acp/useRuntimeInventoryRefresh'
 import { AgentAvatar } from '@/crux/AgentAvatar'
 import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
 import { resolveRuntimeDisplayName, useLocalExecutionSlot } from '@/crux/local-execution-slot'
-import { CreateAgentModal } from '@/crux/pages/AgentModals'
 import { useCrux } from '@/crux/store'
+import { MOTION_LOADING_DELAY_MS } from '@/my/motion'
 import {
   Button,
   Dropdown,
   DropdownDivider,
   DropdownHeader,
   DropdownItem,
+  ModalPresence,
   SearchInput,
-  Tooltip,
+  useGlideHighlight,
 } from '@/my/ui'
+import { useApp } from '@/store'
+import { useInteractionGuard } from '@/utils/interaction-scope'
 import type { CruxAgent, CruxCrew, CruxSnapshot, CruxTask } from '@shared/crux'
 import { personalCollaborationId } from '@shared/personal-workflow'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
@@ -24,8 +27,14 @@ import { selectedFixVersion } from '@shared/task-launch-branches'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { useTaskCollaboration } from './TaskCollaboration'
-import { TaskLaunchModal } from './TaskLaunchModal'
-import { useInteractionGuard } from '@/utils/interaction-scope'
+import type { LaunchFocusMode } from './TaskLaunchModal'
+
+const CreateAgentModal = lazy(() =>
+  import('@/crux/pages/AgentModals').then((m) => ({ default: m.CreateAgentModal })),
+)
+const TaskLaunchModal = lazy(() =>
+  import('./TaskLaunchModal').then((m) => ({ default: m.TaskLaunchModal })),
+)
 import {
   compactBasename,
   countActiveForChoice,
@@ -41,6 +50,7 @@ import {
   resolveLaunchSubject,
   resolvePolicyAgent,
   type ExecutorChoice,
+  type LaunchBlockerCode,
 } from './launch-helpers'
 import { useTaskExecutions } from './useTaskExecutions'
 
@@ -50,6 +60,7 @@ interface ModalLaunchState {
   open: boolean
   choiceKey?: string
   error?: string | null
+  focusMode?: LaunchFocusMode
   autoPickRepo?: boolean
 }
 
@@ -73,21 +84,27 @@ export function useInlineAgentCreator(
       ? '本机工作台'
       : workspaceContext.projectName ?? '团队机器'
 
-  const createModalNode = modalOpts ? (
-    <CreateAgentModal
-      open={Boolean(modalOpts)}
-      defaultSpaceId={modalOpts.spaceId || fallbackSpaceId}
-      initialRepoPath={modalOpts.initialRepoPath}
-      detectedRuntimes={getRuntimeInventorySnapshot()}
-      machineName={machineName}
-      onClose={() => setModalOpts(null)}
-      onCreated={(agentId) => {
-        setNewlyCreatedAgentId(agentId)
-        setModalOpts(null)
-        onCreatedCallback?.(agentId)
-      }}
-    />
-  ) : null
+  const createModalNode = (
+    <ModalPresence value={modalOpts}>
+      {(retained) => (
+        <Suspense fallback={null}>
+          <CreateAgentModal
+            open={Boolean(modalOpts)}
+            defaultSpaceId={retained.spaceId || fallbackSpaceId}
+            initialRepoPath={retained.initialRepoPath}
+            detectedRuntimes={getRuntimeInventorySnapshot()}
+            machineName={machineName}
+            onClose={() => setModalOpts(null)}
+            onCreated={(agentId) => {
+              setNewlyCreatedAgentId(agentId)
+              setModalOpts(null)
+              onCreatedCallback?.(agentId)
+            }}
+          />
+        </Suspense>
+      )}
+    </ModalPresence>
+  )
 
   return {
     newlyCreatedAgentId,
@@ -213,11 +230,27 @@ function ExecutorPopover({
   const recommendationLabel = recommendation.reason ? `推荐 · ${recommendation.reason}` : '推荐'
 
   const [search, setSearch] = useState('')
+  const [menuOpen, setMenuOpen] = useState(false)
   const [launchingKey, setLaunchingKey] = useState<string | null>(null)
+  const [showLaunchingSpinner, setShowLaunchingSpinner] = useState(false)
   const launchingRef = useRef<string | null>(null)
+  const quickListRef = useRef<HTMLDivElement | null>(null)
+  const activeRowRef = useRef<HTMLDivElement | null>(null)
+  const [hoveredChoiceKey, setHoveredChoiceKey] = useState<string | null>(null)
   const collaboration = useTaskCollaboration(taskProp, undefined, disabled || Boolean(launchingKey))
   const canInteract = useInteractionGuard()
   const [modalState, setModalState] = useState<ModalLaunchState>({ open: false })
+
+  useEffect(() => {
+    if (!launchingKey) {
+      setShowLaunchingSpinner(false)
+      return
+    }
+    const timer = window.setTimeout(() => setShowLaunchingSpinner(true), MOTION_LOADING_DELAY_MS)
+    return () => window.clearTimeout(timer)
+  }, [launchingKey])
+
+  const glide = useGlideHighlight(quickListRef, activeRowRef, hoveredChoiceKey, { insetX: 0 })
 
   const { openCreateAgent, createModalNode } = useInlineAgentCreator((agentId) => {
     setModalState({
@@ -244,7 +277,6 @@ function ExecutorPopover({
     repoLabel: string
     repoReady: boolean
     activeText: string | null
-    isolationTag: string | null
     permissionTag: { label: string; tone: 'neutral' | 'warning' } | null
     fullTooltip: string
   } => {
@@ -273,9 +305,6 @@ function ExecutorPopover({
     const activeText = active > 0 ? `${active}/${meta?.concurrency ?? 2}` : null
 
     const showExecDetails = subject.defaultIntent === 'implement' && Boolean(candidateRepo) && Boolean(slot?.runtimeId)
-    const isolationTag = showExecDetails
-      ? (meta?.isolationMode === 'in_place' ? '原地' : '工作树')
-      : null
     const runtimeMode = showExecDetails ? panelRuntimeMode(policyAgent?.id, slot) : null
     const permissionTag = runtimeMode
       ? runtimeMode === 'full-access'
@@ -290,7 +319,7 @@ function ExecutorPopover({
     tooltipParts.push(candidateRepo ? `仓库 ${compactBasename(candidateRepo)}` : '待选目录')
     if (activeText) tooltipParts.push(`工作中 ${activeText}`)
     if (showExecDetails && runtimeMode) {
-      tooltipParts.push(meta?.isolationMode === 'in_place' ? '原地执行' : '独立工作树')
+      tooltipParts.push(meta?.isolationMode === 'in_place' ? '当前目录' : '隔离副本')
       tooltipParts.push(panelPermissionLabel(runtimeMode))
     }
 
@@ -299,7 +328,6 @@ function ExecutorPopover({
       repoLabel,
       repoReady,
       activeText,
-      isolationTag,
       permissionTag,
       fullTooltip: tooltipParts.join(' · '),
     }
@@ -307,12 +335,13 @@ function ExecutorPopover({
 
   const openConfigModal = (
     choiceKey?: string,
-    options?: { error?: string | null; autoPickRepo?: boolean },
+    options?: { error?: string | null; focusMode?: LaunchFocusMode; autoPickRepo?: boolean },
   ): void => {
     setModalState({
       open: true,
       choiceKey: choiceKey ?? preferredChoice?.key,
       error: options?.error ?? null,
+      focusMode: options?.focusMode ?? (options?.autoPickRepo ? 'repo' : 'full'),
       autoPickRepo: Boolean(options?.autoPickRepo),
     })
   }
@@ -323,9 +352,25 @@ function ExecutorPopover({
     setLaunchingKey(choice.key)
     try {
       const result = await launchQuickPanel(subject, resolvedSnapshot, choice, canInteract)
+      if (!canInteract()) return
       closeMenu()
       if (!result.ok) {
-        openConfigModal(choice.key, { error: result.error, autoPickRepo: result.code === 'REPO_REQUIRED' })
+        const code = result.code as LaunchBlockerCode | undefined
+        if (code === 'REPO_REQUIRED') {
+          openConfigModal(choice.key, { error: result.error, focusMode: 'repo', autoPickRepo: true })
+        } else if (code === 'BRANCH_DECISION') {
+          openConfigModal(choice.key, { error: result.error, focusMode: 'branch' })
+        } else if (code === 'ENGINE_REQUIRED') {
+          openConfigModal(choice.key, { error: result.error, focusMode: 'engine' })
+        } else if (code === 'WORKTREE_UNSAFE') {
+          openConfigModal(choice.key, { error: result.error, focusMode: 'worktree' })
+        } else {
+          useApp.getState().pushToast({
+            kind: 'error',
+            title: '未能启动工作区',
+            body: result.error,
+          })
+        }
         return
       }
       companion?.openTaskExecution({
@@ -349,7 +394,7 @@ function ExecutorPopover({
         <div className="te-quick-empty-actions">
           <Button
             size="sm"
-            variant="primary"
+            variant="soft"
             onClick={() => {
               close()
               openCreateAgent({ spaceId: createSpaceId })
@@ -372,7 +417,7 @@ function ExecutorPopover({
       </div>
     ) : (
       <div className="te-quick-menu">
-        {previous && (companion || onOpenSession) && (
+        {smartStart && previous && (companion || onOpenSession) && (
           <>
             <DropdownItem icon={<FolderGit2 size={13} aria-hidden="true" />}
               description={[previous.workspace.repoName, previousTarget].filter(Boolean).join(' · ')}
@@ -381,7 +426,7 @@ function ExecutorPopover({
                 if (onOpenSession) onOpenSession(previous)
                 else companion?.openTaskExecution({ sessionId: previous.id, taskId: subject.taskId, title: subject.taskTitle })
               }}>
-              继续原工作树
+              继续上次会话
             </DropdownItem>
             <DropdownDivider />
           </>
@@ -399,15 +444,43 @@ function ExecutorPopover({
           </div>
         ) : null}
 
-        <DropdownHeader>{subject.defaultIntent === 'implement' ? '本地开始' : '选择工作区 Agent'}{version ? ` · ${version.name}` : ''}</DropdownHeader>
+        <DropdownHeader>
+          <span className="flex items-center justify-between gap-2">
+            <span>选择 Agent</span>
+            {version ? <span className="font-mono text-my-2xs text-my-tertiary">{version.name}</span> : null}
+          </span>
+        </DropdownHeader>
 
         {filteredChoices.length > 0 ? (
-          <div className="te-quick-list">
+          <div
+            ref={quickListRef}
+            className="te-quick-list relative"
+            onMouseLeave={() => setHoveredChoiceKey(null)}
+            onBlur={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setHoveredChoiceKey(null)
+              }
+            }}
+          >
+            <div
+              className="my-glide-pill"
+              data-visible={glide.visible ? 'true' : undefined}
+              data-instant={glide.instant ? 'true' : undefined}
+              style={glide.style}
+              aria-hidden="true"
+            />
             {filteredChoices.map((choice) => {
               const isLaunching = launchingKey === choice.key
+              const isHighlighted = hoveredChoiceKey === choice.key
               const meta = buildChoiceMeta(choice)
               return (
-                <div key={choice.key} className="te-quick-row">
+                <div
+                  key={choice.key}
+                  ref={isHighlighted ? activeRowRef : undefined}
+                  className="te-quick-row te-quick-row--glide"
+                  onMouseEnter={() => setHoveredChoiceKey(choice.key)}
+                  onFocus={() => setHoveredChoiceKey(choice.key)}
+                >
                   <button
                     type="button"
                     className="te-quick-row-main"
@@ -428,15 +501,13 @@ function ExecutorPopover({
                       )}
                     </span>
                     <span className="te-quick-row-text">
-                      <span className="te-quick-row-head">
-                        <span className="te-quick-row-name">{choiceDisplayName(choice)}</span>
+                      <span className="te-quick-row-head overflow-hidden">
+                        <span className="te-quick-row-name min-w-0 flex-1">{choiceDisplayName(choice)}</span>
                         {choice === preferredChoice ? (
-                          <span className="shrink-0 whitespace-nowrap text-my-2xs text-my-secondary">{recommendationLabel}</span>
-                        ) : (
-                          <span className="te-quick-engine-tag">{meta.engineBadge}</span>
-                        )}
+                          <span className="shrink-0 whitespace-nowrap text-my-2xs text-my-tertiary" title={recommendationLabel}>推荐</span>
+                        ) : null}
                         {meta.activeText && (
-                          <span className="te-quick-active-tag">工作中 {meta.activeText}</span>
+                          <span className="te-quick-active-tag">{meta.activeText}</span>
                         )}
                       </span>
                       <span className="te-quick-row-meta">
@@ -444,41 +515,22 @@ function ExecutorPopover({
                         <span className={clsx('min-w-0 truncate', !meta.repoReady && 'text-my-warning-text')}>
                           {meta.repoLabel}
                         </span>
-                        {meta.isolationTag && (
+                        <span className="te-quick-dot" aria-hidden="true">·</span>
+                        <span className="max-w-[116px] shrink-0 truncate">{meta.engineBadge}</span>
+                        {meta.permissionTag && meta.permissionTag.tone === 'warning' && (
                           <>
                             <span className="te-quick-dot" aria-hidden="true">·</span>
-                            <span className="shrink-0">{meta.isolationTag}</span>
-                          </>
-                        )}
-                        {meta.permissionTag && (
-                          <>
-                            <span className="te-quick-dot" aria-hidden="true">·</span>
-                            <span className={clsx('shrink-0', meta.permissionTag.tone === 'warning' && 'text-my-warning-text')}>
+                            <span className="shrink-0 text-my-warning-text">
                               {meta.permissionTag.label}
                             </span>
                           </>
                         )}
                       </span>
                     </span>
-                    {isLaunching ? (
-                      <Loader2 size={13} className="animate-spin te-quick-spinner" aria-hidden="true" />
+                    {isLaunching && showLaunchingSpinner ? (
+                      <Loader2 size={13} className="motion-safe:animate-spin te-quick-spinner" aria-hidden="true" />
                     ) : null}
                   </button>
-                  <Tooltip label="配置仓库、模型或权限…">
-                    <button
-                      type="button"
-                      className="my-icon-control te-quick-row-gear"
-                      aria-label={`配置 ${choiceDisplayName(choice)} 的工作区参数`}
-                      disabled={Boolean(launchingKey)}
-                      onClick={(event: MouseEvent<HTMLButtonElement>) => {
-                        event.stopPropagation()
-                        close()
-                        openConfigModal(choice.key)
-                      }}
-                    >
-                      <Settings2 size={13} aria-hidden="true" />
-                    </button>
-                  </Tooltip>
                 </div>
               )
             })}
@@ -496,7 +548,7 @@ function ExecutorPopover({
             openConfigModal()
           }}
         >
-          自定义工作区参数…
+          自定义启动参数…
         </DropdownItem>
         <DropdownItem
           icon={<Plus size={13} aria-hidden="true" />}
@@ -516,24 +568,28 @@ function ExecutorPopover({
       align={align}
       placement={placement}
       gap={6}
-      width={288}
+      width={328}
       layoutKey={filteredChoices.length}
       disabled={disabled}
-      className={quickChoice ? undefined : className}
+      className={quickChoice ? 'flex shrink-0 items-stretch' : className}
       onOpenChange={(open) => {
-        if (!open) setSearch('')
+        setMenuOpen(open)
+        if (!open) {
+          setSearch('')
+          setHoveredChoiceKey(null)
+        }
       }}
       trigger={({ open, toggle }) => quickChoice ? (
         <button
           type="button"
-          className="my-icon-control te-launch-trigger te-smart-launch-more"
+          className="te-split-launch-caret te-launch-trigger h-full"
           aria-label="选择 Agent 或小队"
           disabled={disabled}
           aria-expanded={open}
           aria-haspopup="menu"
           onClick={toggle}
         >
-          <ChevronDown size={15} className={clsx('te-trigger-chevron', open && 'is-open')} aria-hidden="true" />
+          <ChevronDown size={14} className={clsx('te-trigger-chevron', open && 'is-open')} aria-hidden="true" />
         </button>
       ) : trigger({ open, toggle, hasExecutors })}
     >
@@ -544,46 +600,57 @@ function ExecutorPopover({
   return (
     <>
       {quickChoice ? (
-        <div className="te-smart-launch min-w-0">
-          <Button
-            size="sm"
-            variant="soft"
-            className={className}
+        <div
+          className={clsx('te-split-launch min-w-0', className)}
+          data-open={menuOpen ? 'true' : undefined}
+          data-disabled={disabled ? 'true' : undefined}
+        >
+          <button
+            type="button"
+            className="te-split-launch-main"
             disabled={disabled || Boolean(launchingKey)}
             aria-label={`启动工作区，${choiceDisplayName(quickChoice)}，${recommendationLabel}`}
             onClick={() => void handleQuickLaunch(quickChoice, () => undefined)}
           >
-            {launchingKey === quickChoice.key ? (
-              <Loader2 size={13} className="animate-spin motion-reduce:animate-none" />
+            {launchingKey === quickChoice.key && showLaunchingSpinner ? (
+              <Loader2 size={13} className="motion-safe:animate-spin shrink-0" aria-hidden="true" />
             ) : quickChoice.kind === 'defined_agent' ? (
               <AgentAvatar avatarId={quickChoice.agent.avatarId} size={16} />
             ) : (
               <span className="te-smart-launch-dot" aria-hidden="true" />
             )}
-            <span>启动工作区</span>
-          </Button>
+            <span className="truncate">启动工作区</span>
+          </button>
+          <span className="te-split-launch-divider" aria-hidden="true" />
           {menu}
         </div>
       ) : menu}
 
       {collaboration.dialog}
-      <TaskLaunchModal
-        open={modalState.open}
-        onClose={() => setModalState((prev) => ({ ...prev, open: false, error: null, autoPickRepo: false }))}
-        subject={subjectProp}
-        snapshot={snapshotProp}
-        task={taskProp}
-        initialChoiceKey={modalState.choiceKey}
-        initialError={modalState.error}
-        autoPickRepoOnMissing={modalState.autoPickRepo}
-        companion={companion}
-        onOpenSession={onOpenSession}
-        onSessionLaunched={onSessionLaunched}
-        onOpenCreateAgent={(opts) => {
-          setModalState((prev) => ({ ...prev, open: false }))
-          openCreateAgent(opts)
-        }}
-      />
+      <ModalPresence value={modalState.open}>
+        {() => (
+          <Suspense fallback={null}>
+            <TaskLaunchModal
+              open={modalState.open}
+              onClose={() => setModalState((prev) => ({ ...prev, open: false, error: null, focusMode: 'full', autoPickRepo: false }))}
+              subject={subjectProp}
+              snapshot={snapshotProp}
+              task={taskProp}
+              initialChoiceKey={modalState.choiceKey}
+              initialError={modalState.error}
+              focusMode={modalState.focusMode}
+              autoPickRepoOnMissing={modalState.autoPickRepo}
+              companion={companion}
+              onOpenSession={onOpenSession}
+              onSessionLaunched={onSessionLaunched}
+              onOpenCreateAgent={(opts) => {
+                setModalState((prev) => ({ ...prev, open: false }))
+                openCreateAgent(opts)
+              }}
+            />
+          </Suspense>
+        )}
+      </ModalPresence>
 
       {createModalNode}
     </>

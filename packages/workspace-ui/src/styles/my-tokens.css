@@ -187,7 +187,7 @@
   --my-run-dock-max-height: 55dvh;
   --my-run-dock-occupied-height: 0px;
   --my-git-workspace-width: var(--my-inspector-width-wide);
-  --my-git-history-row-height: 36px;
+  --my-git-history-row-height: 42px;
   --my-floating-gutter: var(--my-space-6);
   --my-floating-header-height: var(--my-space-44);
   --my-floating-editor-min-height: var(--my-space-80);
@@ -292,7 +292,7 @@
   --my-header-control-height: 28px;
   --my-header-segment-height: 26px;
   --my-header-search-width: 208px;
-  --my-git-history-row-height: 32px;
+  --my-git-history-row-height: 36px;
 }
 .my-root[data-my-font-size='large'] {
   --my-font-step: 1px;
@@ -331,7 +331,7 @@
   --my-switch-width: 34px;
   --my-switch-height: 22px;
   --my-switch-thumb-size: 16px;
-  --my-git-history-row-height: 40px;
+  --my-git-history-row-height: 46px;
 }
 
 [data-my-font='system'] {

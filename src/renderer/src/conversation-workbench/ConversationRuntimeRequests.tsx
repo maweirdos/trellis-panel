@@ -1,7 +1,7 @@
-import { AlertTriangle, Check, ChevronLeft, CircleHelp, Copy, FilePenLine, Paperclip, PenLine, ShieldAlert, ShieldOff, Terminal, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, CircleHelp, FilePenLine, Paperclip, PenLine, ShieldAlert, ShieldOff, Terminal, X } from 'lucide-react'
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
-import { Button, Tooltip } from '@/my/ui'
+import { Button, CopyMorphIcon, DisclosureGrid, Tooltip } from '@/my/ui'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import type { StagedConversationAttachment } from '@shared/conversation/attachments'
 import type { ConversationRuntimeRequest } from '@shared/conversation/command-runtime'
@@ -327,6 +327,11 @@ function ApprovalRequest({
         ? FilePenLine
         : ShieldAlert
   const hasBody = Boolean(detailText || fileLines?.length || noteText || (isHighRisk && risk.summary))
+  const showUpgradeFullAccess = Boolean(canUpgradeFullAccess && !isHighRisk && onUpgradeFullAccess)
+  // 当快捷升级「允许并本会话自动执行」已覆盖同会话范围且存在单次允许时，收敛重复的「本会话允许」按钮
+  const visibleConfirm = showUpgradeFullAccess && confirm.some((option) => option.decision === 'accept')
+    ? confirm.filter((option) => option.decision !== 'acceptForSession')
+    : confirm
 
   return (
     <div
@@ -343,9 +348,11 @@ function ApprovalRequest({
             <KindIcon size={13} />
           </span>
           <span id={headingId} className="conversation-request-approval-headline">{headline}</span>
-          <span className={isHighRisk ? 'conversation-request-risk-tag' : 'conversation-request-status-tag'}>
-            {isHighRisk ? (risk.categoryLabel ? `高危 · ${risk.categoryLabel}` : '高危审批') : '等待批准'}
-          </span>
+          {isHighRisk && (
+            <span className="conversation-request-risk-tag">
+              {risk.categoryLabel ? `高危 · ${risk.categoryLabel}` : '高危审批'}
+            </span>
+          )}
         </div>
         <div className="conversation-request-header-actions">
           {pendingCount > 1 && (
@@ -359,7 +366,7 @@ function ApprovalRequest({
                 aria-label={copyStatus === 'copied' ? '已复制审批内容' : '复制审批内容'}
                 onClick={() => void copy(copySource)}
               >
-                {copyStatus === 'copied' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
+                <CopyMorphIcon copied={copyStatus === 'copied'} error={copyStatus === 'error'} size={13} />
               </button>
             </Tooltip>
           )}
@@ -451,7 +458,7 @@ function ApprovalRequest({
               ))}
             </div>
             <div className="conversation-request-actions-group">
-              {canUpgradeFullAccess && !isHighRisk && onUpgradeFullAccess && (
+              {showUpgradeFullAccess && onUpgradeFullAccess && (
                 <Tooltip label="切换本会话为完全访问，立即批准当前并自动放行后续操作">
                   <Button
                     size="sm"
@@ -464,11 +471,11 @@ function ApprovalRequest({
                   </Button>
                 </Tooltip>
               )}
-              {confirm.map((option) => (
+              {visibleConfirm.map((option) => (
                 <Button
                   key={JSON.stringify([option.decision, option.optionId])}
                   size="sm"
-                  variant={approvalButtonVariant(option.decision, isHighRisk, confirm)}
+                  variant={approvalButtonVariant(option.decision, isHighRisk, visibleConfirm)}
                   disabled={disabled}
                   onClick={() => {
                     if (isHighRisk) {
@@ -644,37 +651,36 @@ function UserInputRequest({
     }
   }
 
-  if (collapsed) {
-    return (
-      <div className="conversation-request-collapsed" role="group" aria-label={question.prompt}>
-        <button
-          type="button"
-          className="conversation-request-collapsed-btn"
-          onClick={() => setCollapsed(false)}
-        >
-          <CircleHelp size={14} className="conversation-request-eyebrow-icon" aria-hidden="true" />
-          <span id={headingId} className="conversation-request-collapsed-tag">{headerLabel}</span>
-          <span className="conversation-request-collapsed-text">{question.prompt}</span>
-          {questions.length > 1 && (
-            <span className="conversation-request-count">{position + 1}/{questions.length}</span>
-          )}
-          <span className="conversation-request-collapsed-action">展开</span>
-        </button>
-      </div>
-    )
-  }
-
   const hasChoices = Boolean(question.choices && question.choices.length > 0)
 
   return (
-    <div className="conversation-request-card" role="group" aria-label={question.prompt}>
+    <div className="conversation-request-card" style={{ gap: 0 }} role="group" aria-label={question.prompt}>
       <div className="conversation-request-header">
-        <span className="conversation-request-eyebrow">
-          <CircleHelp size={14} className="conversation-request-eyebrow-icon" aria-hidden="true" />
-          <span id={headingId}>{headerLabel}</span>
-        </span>
+        {isDismissible ? (
+          <span className="conversation-request-eyebrow">
+            <CircleHelp size={14} className="conversation-request-eyebrow-icon" aria-hidden="true" />
+            <span id={headingId}>{headerLabel}</span>
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-left"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((value) => !value)}
+          >
+            <span className="conversation-request-eyebrow shrink-0">
+              <CircleHelp size={14} className="conversation-request-eyebrow-icon" aria-hidden="true" />
+              <span id={headingId}>{headerLabel}</span>
+            </span>
+            {collapsed && (
+              <span className="conversation-request-collapsed-text ml-1 text-my-xs text-my-primary">
+                {question.prompt}
+              </span>
+            )}
+          </button>
+        )}
         <div className="conversation-request-header-actions">
-          {position > 0 && (
+          {!collapsed && position > 0 && (
             <button
               type="button"
               className="conversation-request-icon-btn"
@@ -697,16 +703,23 @@ function UserInputRequest({
           <button
             type="button"
             className="conversation-request-icon-btn"
-            title={isDismissible ? '关闭问题卡片' : '收起问题卡片'}
-            aria-label={isDismissible ? '关闭问题卡片' : '收起问题卡片'}
-            disabled={disabled}
+            title={isDismissible ? '关闭问题卡片' : collapsed ? '展开问题卡片' : '收起问题卡片'}
+            aria-label={isDismissible ? '关闭问题卡片' : collapsed ? '展开问题卡片' : '收起问题卡片'}
+            aria-expanded={isDismissible ? undefined : !collapsed}
+            disabled={isDismissible && disabled}
             onClick={dismissOrCollapse}
           >
-            <X size={14} aria-hidden="true" />
+            {isDismissible ? (
+              <X size={14} aria-hidden="true" />
+            ) : (
+              <ChevronRight size={14} className="my-disclosure-chevron" data-open={!collapsed || undefined} aria-hidden="true" />
+            )}
           </button>
         </div>
       </div>
 
+      <DisclosureGrid mode="flow" open={!collapsed} innerClassName="pt-2">
+        <div className="flex min-w-0 flex-col gap-2">
       <fieldset className="conversation-request-question" disabled={disabled}>
         <legend className="conversation-request-prompt">{question.prompt}</legend>
         {hasChoices ? (
@@ -837,6 +850,8 @@ function UserInputRequest({
         </div>
       )}
       {attachmentError && <p className="conversation-request-failure" role="alert">{attachmentError}</p>}
+        </div>
+      </DisclosureGrid>
     </div>
   )
 }

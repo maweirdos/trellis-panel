@@ -7,9 +7,9 @@
  */
 import type { GitHistoryCommit, GitHistoryRef, GitHistoryUncommitted } from '@shared/git-readonly'
 
-export const DEFAULT_ROW_HEIGHT = 36
-export const LANE_START_X = 16
-export const LANE_STEP_X = 18
+export const DEFAULT_ROW_HEIGHT = 42
+export const LANE_START_X = 18
+export const LANE_STEP_X = 20
 
 export const LANE_COLORS = [
   'var(--my-git-lane-0)',
@@ -128,12 +128,12 @@ export function laneColor(colorIndex: number): string {
 }
 
 export function nodeGapForRow(row: HistoryRow): number {
-  if (row.kind === 'uncommitted') return 8.5
-  if (row.kind === 'collapsed') return 11
+  if (row.kind === 'uncommitted') return 9
+  if (row.kind === 'collapsed') return 11.5
   if (row.kind === 'earlier') return 0
-  if (row.role === 'head') return 8.5
-  if (row.lane === 0) return 9
-  return 6.5
+  if (row.role === 'head') return 9
+  if (row.lane === 0) return 9.5
+  return 7
 }
 
 export function extractMergedBranchName(subject: string): string | null {
@@ -671,12 +671,12 @@ export function layoutGraph(options: BuildGraphOptions): CommitGraph {
       if (edgeLane > activeLanePerRow[i]) activeLanePerRow[i] = edgeLane
     }
   }
-  const baseIndent = maxLane === 0 ? LANE_START_X + 24 : LANE_START_X + LANE_STEP_X + 20
+  const baseIndent = maxLane === 0 ? LANE_START_X + 26 : LANE_START_X + LANE_STEP_X + 24
   const rowIndents = Array.from(activeLanePerRow, (lane) =>
-    Math.max(baseIndent, LANE_START_X + lane * LANE_STEP_X + 18)
+    Math.max(baseIndent, LANE_START_X + lane * LANE_STEP_X + 24)
   )
 
-  const width = Math.max(40, LANE_START_X * 2 + maxLane * LANE_STEP_X)
+  const width = Math.max(44, LANE_START_X * 2 + maxLane * LANE_STEP_X)
   return {
     rows,
     positions,
