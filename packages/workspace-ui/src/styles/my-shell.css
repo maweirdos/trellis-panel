@@ -46,6 +46,7 @@
   padding-top: var(--my-space-3);
   scrollbar-gutter: auto;
   scrollbar-width: none;
+  --my-scrollbar: none;
 }
 .my-root .my-module-rail > nav::-webkit-scrollbar { display: none; }
 .my-root .my-module-footer { gap: var(--my-module-gap); padding-bottom: var(--my-space-2); }
@@ -428,7 +429,7 @@
 .my-root .my-page-layout--centered > .my-page-header,
 .my-root .my-page-layout--centered > .my-page-notice { overflow-y: hidden; scrollbar-gutter: stable both-edges; }
 .my-root .my-page-layout--centered > .my-page-header::-webkit-scrollbar,
-.my-root .my-page-layout--centered > .my-page-notice::-webkit-scrollbar { width: var(--my-space-10); }
+.my-root .my-page-layout--centered > .my-page-notice::-webkit-scrollbar { width: var(--my-scrollbar-fallback-size); }
 .my-root .my-page-content { padding-top: var(--my-page-block-inset); padding-bottom: var(--my-page-bottom-inset); }
 .my-root .my-page-with-bottom-actions { --my-page-bottom-inset: var(--my-space-80); }
 /* Viewport-locked framed pages (team, analytics, tools): fixed bands above one

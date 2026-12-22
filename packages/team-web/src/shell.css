@@ -46,6 +46,7 @@
   overscroll-behavior: contain;
   padding: var(--my-module-rail-padding);
   scrollbar-width: none;
+  --my-scrollbar: none;
 }
 .team-module-navigation::-webkit-scrollbar { display: none; }
 .team-module-button {

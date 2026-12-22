@@ -1,0 +1,195 @@
+/* Crux unified overlay scrollbar layer + slim fallback.
+ * All colors, radii and motion values come exclusively from my-tokens.css. */
+
+@property --my-scrollbar {
+  syntax: '*';
+  inherits: false;
+  initial-value: auto;
+}
+
+/* ---------------- 1. Slim fallback when overlay scrollbars are not active ---------------- */
+.my-root .my-scrollbar {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+:root:not([data-my-overlay-scrollbars='true']) *::-webkit-scrollbar {
+  width: var(--my-scrollbar-fallback-size);
+  height: var(--my-scrollbar-fallback-size);
+}
+
+:root:not([data-my-overlay-scrollbars='true']) *::-webkit-scrollbar-track,
+:root:not([data-my-overlay-scrollbars='true']) *::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+:root:not([data-my-overlay-scrollbars='true']) *::-webkit-scrollbar-thumb {
+  background: transparent;
+  background-clip: padding-box;
+  border: var(--my-space-1) solid transparent;
+  border-radius: var(--my-radius-full);
+}
+
+:root:not([data-my-overlay-scrollbars='true']) *:hover::-webkit-scrollbar-thumb {
+  background-color: var(--my-scrollbar-thumb);
+}
+
+:root:not([data-my-overlay-scrollbars='true']) *::-webkit-scrollbar-thumb:hover {
+  background-color: var(--my-scrollbar-thumb-hover);
+}
+
+:root:not([data-my-overlay-scrollbars='true']) *::-webkit-scrollbar-thumb:active {
+  background-color: var(--my-scrollbar-thumb-active);
+}
+
+/* ---------------- 2. Hide native scrollbars globally when overlay engine is active ---------------- */
+:root[data-my-overlay-scrollbars='true']::-webkit-scrollbar,
+:root[data-my-overlay-scrollbars='true'] *:not([data-my-scrollbar-ignore])::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  :root[data-my-overlay-scrollbars='true'],
+  :root[data-my-overlay-scrollbars='true'] *:not([data-my-scrollbar-ignore]) {
+    scrollbar-width: none !important;
+  }
+}
+
+:root[data-my-scrollbar-dragging='true'],
+:root[data-my-scrollbar-dragging='true'] * {
+  user-select: none !important;
+  -webkit-user-select: none !important;
+}
+
+/* ---------------- 3. Floating overlay scrollbar portal & tracks ---------------- */
+.my-osb-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+  contain: style;
+}
+
+.my-osb-track {
+  position: fixed;
+  pointer-events: none;
+  opacity: 0;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+  box-sizing: border-box;
+  contain: layout style;
+  transition: opacity var(--my-motion-clamp) var(--my-ease-out);
+}
+
+.my-osb-track[data-visible='true'],
+.my-osb-track[data-dragging='true'] {
+  opacity: 1;
+  pointer-events: auto;
+  transition: opacity var(--my-dur-micro) var(--my-ease-out);
+}
+
+.my-osb-track::before {
+  content: '';
+  position: absolute;
+  border-radius: var(--my-radius-full);
+  background: var(--my-scrollbar-track-hover);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-osb-track[data-axis='y']::before {
+  top: 0;
+  bottom: 0;
+  right: var(--my-scrollbar-inset);
+  width: var(--my-scrollbar-thumb-hover-size);
+}
+
+.my-osb-track[data-axis='x']::before {
+  left: 0;
+  right: 0;
+  bottom: var(--my-scrollbar-inset);
+  height: var(--my-scrollbar-thumb-hover-size);
+}
+
+.my-osb-track[data-engaged='true']::before,
+.my-osb-track[data-dragging='true']::before {
+  opacity: 1;
+}
+
+.my-osb-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  cursor: default;
+  will-change: transform;
+}
+
+.my-osb-track[data-axis='y'] > .my-osb-thumb {
+  width: 100%;
+}
+
+.my-osb-track[data-axis='x'] > .my-osb-thumb {
+  height: 100%;
+}
+
+.my-osb-thumb::after {
+  content: '';
+  position: absolute;
+  border-radius: var(--my-radius-full);
+  background: var(--my-scrollbar-thumb);
+  box-shadow: 0 0 0 0.5px var(--my-scrollbar-thumb-rim);
+  transition:
+    width var(--my-motion-fast) var(--my-ease-out),
+    height var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-osb-track[data-axis='y'] > .my-osb-thumb::after {
+  top: 0;
+  bottom: 0;
+  right: var(--my-scrollbar-inset);
+  width: var(--my-scrollbar-thumb-size);
+}
+
+.my-osb-track[data-axis='x'] > .my-osb-thumb::after {
+  left: 0;
+  right: 0;
+  bottom: var(--my-scrollbar-inset);
+  height: var(--my-scrollbar-thumb-size);
+}
+
+.my-osb-track[data-engaged='true'][data-axis='y'] > .my-osb-thumb::after,
+.my-osb-track[data-dragging='true'][data-axis='y'] > .my-osb-thumb::after {
+  width: var(--my-scrollbar-thumb-hover-size);
+  background: var(--my-scrollbar-thumb-hover);
+}
+
+.my-osb-track[data-engaged='true'][data-axis='x'] > .my-osb-thumb::after,
+.my-osb-track[data-dragging='true'][data-axis='x'] > .my-osb-thumb::after {
+  height: var(--my-scrollbar-thumb-hover-size);
+  background: var(--my-scrollbar-thumb-hover);
+}
+
+.my-osb-track[data-dragging='true'] > .my-osb-thumb::after {
+  background: var(--my-scrollbar-thumb-active);
+  transition-duration: var(--my-motion-press);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-osb-track,
+  .my-osb-track::before,
+  .my-osb-thumb::after {
+    transition: none !important;
+  }
+}
+
+@media print {
+  .my-osb-layer {
+    display: none !important;
+  }
+}

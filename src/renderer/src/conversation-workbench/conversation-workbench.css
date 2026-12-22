@@ -1990,15 +1990,6 @@
 
 .my-root .conversation-workbench .acp-navigation-scroll.my-scrollbar {
   padding: 0 var(--my-space-8) var(--my-space-16);
-  scrollbar-width: auto;
-}
-
-.my-root .conversation-workbench .acp-navigation-scroll.my-scrollbar::-webkit-scrollbar {
-  width: var(--my-space-6);
-}
-
-.my-root .conversation-workbench .acp-navigation-scroll.my-scrollbar::-webkit-scrollbar-thumb {
-  border-width: var(--my-space-1);
 }
 
 .conversation-sidebar-groups {

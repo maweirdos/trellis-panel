@@ -34,26 +34,6 @@ body {
   -webkit-app-region: no-drag;
 }
 
-/* Scrollbars */
-*::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-}
-*::-webkit-scrollbar-thumb {
-  background: var(--my-scrollbar-thumb);
-  border-radius: var(--my-radius-full);
-  transition: background var(--my-motion-normal) var(--my-ease-out);
-}
-*::-webkit-scrollbar-thumb:hover {
-  background: var(--my-scrollbar-thumb-hover);
-}
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
-*::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
 input,
 textarea,
 select {

@@ -283,6 +283,7 @@
   padding: var(--my-space-4) 0;
   overflow-x: auto;
   scrollbar-width: none;
+  --my-scrollbar: none;
 }
 
 .conversation-right-tabs::-webkit-scrollbar {

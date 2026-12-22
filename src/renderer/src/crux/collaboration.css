@@ -915,30 +915,11 @@
   }
 }
 
-/* 零抖动细滚动条：scrollbar-gutter: stable 锁定恒定内容宽度（切 Tab / 展开手风琴 / 悬停均 0px 跳动） */
+/* 零抖动滚动容器：外观统一由 my-scrollbar.css 悬浮滚动条接管 */
 .collab-scroll {
   overflow-y: auto;
   scrollbar-gutter: stable;
   overscroll-behavior: contain;
-}
-.collab-scroll::-webkit-scrollbar {
-  width: var(--my-space-6);
-  height: var(--my-space-6);
-}
-.collab-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-.collab-scroll::-webkit-scrollbar-thumb {
-  background: transparent;
-  border: 1px solid transparent;
-  background-clip: padding-box;
-  border-radius: var(--my-radius-full);
-}
-.collab-scroll:hover::-webkit-scrollbar-thumb {
-  background: var(--my-scrollbar-thumb);
-}
-.collab-scroll::-webkit-scrollbar-thumb:hover {
-  background: var(--my-scrollbar-thumb-hover);
 }
 
 /* crux 表单统一排印与缩进标准（主次分明：标题 15px > 正文 13px > 标签 12px 次色 > 说明 11px 弱色） */
@@ -1265,6 +1246,7 @@ button.collab-agent-meta-item:active {
   gap: var(--my-space-2);
   overflow-x: auto;
   scrollbar-width: none;
+  --my-scrollbar: none;
 }
 .collab-drawer-sticky-tabs::-webkit-scrollbar {
   display: none;

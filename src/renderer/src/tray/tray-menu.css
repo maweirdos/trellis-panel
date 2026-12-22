@@ -24,8 +24,6 @@
 .tray-slot .my-menu > .my-scrollbar {
   overflow-x: hidden;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: var(--my-scrollbar-thumb) transparent;
 }
 .tray-slot .tray-detail[data-short] { overflow-y: auto; overscroll-behavior: contain; }
 .tray-slot .tray-detail[data-short] > .my-scrollbar { display: contents; }

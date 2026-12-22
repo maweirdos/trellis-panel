@@ -240,6 +240,7 @@
   gap: var(--my-space-2);
   overflow-x: auto;
   scrollbar-width: none;
+  --my-scrollbar: none;
 }
 
 .companion-tab-strip::-webkit-scrollbar {

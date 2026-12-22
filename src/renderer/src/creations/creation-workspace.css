@@ -110,6 +110,7 @@
   align-items: center;
   overflow-x: auto;
   scrollbar-width: none;
+  --my-scrollbar: none;
 }
 
 .creation-toolbar-tabs::-webkit-scrollbar {
@@ -138,6 +139,7 @@
   margin: var(--my-space-12) 0 var(--my-space-16);
   overflow-x: auto;
   scrollbar-width: none;
+  --my-scrollbar: none;
 }
 
 .creation-category-pills::-webkit-scrollbar {

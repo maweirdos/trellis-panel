@@ -135,6 +135,7 @@
   flex-shrink: 0;
   overflow-y: auto;
   scrollbar-width: none;
+  --my-scrollbar: none;
 }
 
 .acp-unified-picker-rail::-webkit-scrollbar { display: none; }
@@ -182,30 +183,6 @@
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: var(--my-space-2) var(--my-space-6) var(--my-space-8);
-}
-
-.acp-unified-picker-content::-webkit-scrollbar {
-  width: var(--my-space-6);
-  height: var(--my-space-6);
-}
-
-.acp-unified-picker-content::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.acp-unified-picker-content::-webkit-scrollbar-thumb {
-  background: transparent;
-  background-clip: padding-box;
-  border: var(--my-space-1) solid transparent;
-  border-radius: var(--my-radius-full);
-}
-
-.acp-unified-picker-content:hover::-webkit-scrollbar-thumb {
-  background-color: color-mix(in oklab, var(--my-txt-primary) 18%, transparent);
-}
-
-.acp-unified-picker-content::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(in oklab, var(--my-txt-primary) 34%, transparent);
 }
 
 .acp-unified-content-header {

@@ -259,6 +259,7 @@
   overflow-x: auto;
   padding-bottom: var(--my-space-2);
   scrollbar-width: none;
+  --my-scrollbar: none;
 }
 
 .my-root .usage-cycle-vendor-strip::-webkit-scrollbar {

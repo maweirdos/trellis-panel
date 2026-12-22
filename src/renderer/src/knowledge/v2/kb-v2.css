@@ -267,6 +267,7 @@
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  --my-scrollbar: none;
 }
 
 .kb2-header-left::-webkit-scrollbar {

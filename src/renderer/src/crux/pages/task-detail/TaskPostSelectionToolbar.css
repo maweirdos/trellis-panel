@@ -90,7 +90,6 @@
   .my-root .task-post-selection-row {
     overflow-x: auto;
     overscroll-behavior-inline: contain;
-    scrollbar-width: thin;
     padding-block-end: var(--my-space-2);
   }
 

@@ -44,6 +44,7 @@ assert.doesNotMatch(sources, /(?:text-\[\d+(?:\.\d+)?px\]|rounded-\[\d+(?:\.\d+)
 for (const sheet of [
   root + 'acp/workspace.css',
   workspaceRoot + 'styles/my-components.css',
+  workspaceRoot + 'styles/my-scrollbar.css',
   workspaceRoot + 'styles/my-feedback.css',
   workspaceRoot + 'styles/my-motion.css',
   root + 'my/my-motion.css',
