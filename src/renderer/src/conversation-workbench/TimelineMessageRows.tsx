@@ -36,7 +36,7 @@ import { formatCompactDuration, formatDayAwareTimestamp, formatDuration } from '
 import { userMessageText } from './threadProjectionModel'
 import { CONVERSATION_TEXT_LIMIT } from './useComposerDraft'
 import type { ConversationMessage, ConversationTimelineRow } from './useConversationThread'
-import { extractUserMessageSnippets, type ExtractedUserSnippet } from './userMessageSnippets'
+import { parseUserMessageSegments, type ExtractedUserSnippet } from './userMessageSnippets'
 
 export { formatCompactDuration, formatDuration }
 
@@ -155,22 +155,101 @@ function MessageActions({ children }: { children: ReactNode }) {
   return <div className="conversation-message-actions">{children}</div>
 }
 
-function UserMessageBodyContent({ text, onOpenCitation }: { readonly text: string; readonly onOpenCitation?: OpenAssistantCitation }) {
+function SnippetKindIcon({ kind }: { readonly kind: ExtractedUserSnippet['kind'] }): JSX.Element {
+  if (kind === 'log') return <Terminal size={13} aria-hidden="true" />
+  if (kind === 'code') return <Code2 size={13} aria-hidden="true" />
+  return <FileText size={13} aria-hidden="true" />
+}
+
+function UserMessageMarkdownWithSnippets({
+  text,
+  onOpenSnippet,
+  highlighted = false,
+}: {
+  readonly text: string
+  readonly onOpenSnippet?: (snippet: ExtractedUserSnippet) => void
+  readonly highlighted?: boolean
+}): JSX.Element {
+  const parsed = useMemo(() => parseUserMessageSegments(text), [text])
+  if (parsed.snippets.length === 0) {
+    return <ChatMarkdown text={text} user />
+  }
+  return (
+    <div className="conversation-user-flow">
+      {parsed.segments.map((segment, idx) => (
+        segment.kind === 'markdown' ? (
+          <ChatMarkdown key={`md-${idx}`} text={segment.text} user />
+        ) : (
+          <button
+            key={segment.snippet.id}
+            type="button"
+            className="conversation-user-snippet-chip"
+            data-highlighted={highlighted ? 'true' : undefined}
+            title={`${segment.snippet.title} · ${segment.snippet.lineCount} 行`}
+            onClick={() => onOpenSnippet?.(segment.snippet)}
+          >
+            <span className="conversation-user-snippet-row">
+              <span className="conversation-user-snippet-icon" aria-hidden="true">
+                <SnippetKindIcon kind={segment.snippet.kind} />
+              </span>
+              <span className="conversation-user-snippet-title">{segment.snippet.title}</span>
+              <span className="conversation-user-snippet-tail">
+                <span className="conversation-user-snippet-count tabular-nums">{segment.snippet.lineCount} 行</span>
+                <ArrowUpRight size={12} className="conversation-user-snippet-arrow" aria-hidden="true" />
+              </span>
+            </span>
+            {segment.snippet.preview && (
+              <span className="conversation-user-snippet-preview">{segment.snippet.preview}</span>
+            )}
+          </button>
+        )
+      ))}
+    </div>
+  )
+}
+
+function UserMessageBodyContent({
+  text,
+  onOpenCitation,
+  onOpenSnippet,
+  highlighted = false,
+}: {
+  readonly text: string
+  readonly onOpenCitation?: OpenAssistantCitation
+  readonly onOpenSnippet?: (snippet: ExtractedUserSnippet) => void
+  readonly highlighted?: boolean
+}) {
   const matches = collectAssistantCitations(text)
-  if (!matches.length) return <ChatMarkdown text={text} user />
+  if (!matches.length) {
+    return <UserMessageMarkdownWithSnippets text={text} onOpenSnippet={onOpenSnippet} highlighted={highlighted} />
+  }
   const segments: ReactNode[] = []
   let offset = 0
   for (const match of matches) {
     const previous = text.slice(offset, match.start)
     if (previous.trim()) {
-      segments.push(<ChatMarkdown key={`text-${offset}`} text={previous} user />)
+      segments.push(
+        <UserMessageMarkdownWithSnippets
+          key={`text-${offset}`}
+          text={previous}
+          onOpenSnippet={onOpenSnippet}
+          highlighted={highlighted}
+        />,
+      )
     }
     segments.push(<AssistantCitationChip key={`cite-${match.start}`} citation={match.citation} sent onOpenSource={onOpenCitation} />)
     offset = match.end
   }
   const tail = text.slice(offset)
   if (tail.trim()) {
-    segments.push(<ChatMarkdown key={`text-${offset}`} text={tail} user />)
+    segments.push(
+      <UserMessageMarkdownWithSnippets
+        key={`text-${offset}`}
+        text={tail}
+        onOpenSnippet={onOpenSnippet}
+        highlighted={highlighted}
+      />,
+    )
   }
   return <div className="conversation-cited-message">{segments}</div>
 }
@@ -182,13 +261,39 @@ function isInlineSlashBody(body: string): boolean {
   return !/^(?:#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```|~~~|\|)/.test(trimmed)
 }
 
-function UserMessageContextChips({ text, onOpenCitation }: { readonly text: string; readonly onOpenCitation?: OpenAssistantCitation }) {
+function UserMessageContextChips({
+  text,
+  onOpenCitation,
+  onOpenSnippet,
+  highlighted = false,
+}: {
+  readonly text: string
+  readonly onOpenCitation?: OpenAssistantCitation
+  readonly onOpenSnippet?: (snippet: ExtractedUserSnippet) => void
+  readonly highlighted?: boolean
+}) {
   const command = parseLeadingSlashCommand(text)
-  if (!command) return <UserMessageBodyContent text={text} onOpenCitation={onOpenCitation} />
+  if (!command) {
+    return (
+      <UserMessageBodyContent
+        text={text}
+        onOpenCitation={onOpenCitation}
+        onOpenSnippet={onOpenSnippet}
+        highlighted={highlighted}
+      />
+    )
+  }
   const inline = Boolean(command.body && isInlineSlashBody(command.body))
   return <div className="conversation-slash-message" data-inline={inline ? 'true' : undefined}>
     <SlashCommandChip command={command} />
-    {command.body && <UserMessageBodyContent text={command.body} onOpenCitation={onOpenCitation} />}
+    {command.body && (
+      <UserMessageBodyContent
+        text={command.body}
+        onOpenCitation={onOpenCitation}
+        onOpenSnippet={onOpenSnippet}
+        highlighted={highlighted}
+      />
+    )}
   </div>
 }
 
@@ -354,10 +459,12 @@ function TaskLaunchPrompt({
   card,
   note,
   onOpenCitation,
+  onOpenSnippet,
 }: {
   readonly card: TaskLaunchCardMeta
   readonly note?: string
   readonly onOpenCitation?: OpenAssistantCitation
+  readonly onOpenSnippet?: (snippet: ExtractedUserSnippet) => void
 }): JSX.Element {
   const sourceIcon = card.isExternal && card.providerId
     ? (
@@ -433,7 +540,7 @@ function TaskLaunchPrompt({
         <div className="conversation-task-prompt-note">
           <span className="conversation-task-prompt-note-label">补充要求</span>
           <MessageBody>
-            <UserMessageContextChips text={note} onOpenCitation={onOpenCitation} />
+            <UserMessageContextChips text={note} onOpenCitation={onOpenCitation} onOpenSnippet={onOpenSnippet} />
           </MessageBody>
         </div>
       )}
@@ -441,125 +548,89 @@ function TaskLaunchPrompt({
   )
 }
 
-function SnippetKindIcon({ kind }: { readonly kind: ExtractedUserSnippet['kind'] }): JSX.Element {
-  if (kind === 'log') return <Terminal size={13} aria-hidden="true" />
-  if (kind === 'code') return <Code2 size={13} aria-hidden="true" />
-  return <FileText size={13} aria-hidden="true" />
-}
-
-function UserSnippetAttachments({
-  snippets,
-  highlighted = false,
+function UserSnippetModal({
+  snippet,
+  onClose,
 }: {
-  readonly snippets: readonly ExtractedUserSnippet[]
-  readonly highlighted?: boolean
+  readonly snippet: ExtractedUserSnippet | null
+  readonly onClose: () => void
 }): JSX.Element {
-  const [activeSnippet, setActiveSnippet] = useState<ExtractedUserSnippet | null>(null)
   const [wrapped, setWrapped] = useState(true)
-  const retained = useRetainedValue(activeSnippet)
+  const retained = useRetainedValue(snippet)
   const copy = useCopyFeedback(retained?.code ?? '')
   const wrapLabel = wrapped ? '关闭自动换行' : '自动换行'
   const copyLabel = copy.status === 'error' ? '重试复制内容' : '复制全部内容'
 
   return (
-    <>
-      <div className="conversation-user-snippets" role="list" aria-label="附带代码与日志片段">
-        {snippets.map((snippet) => (
-          <button
-            key={snippet.id}
-            type="button"
-            role="listitem"
-            className="conversation-user-snippet-chip"
-            data-highlighted={highlighted ? 'true' : undefined}
-            title={`${snippet.title} · ${snippet.lineCount} 行`}
-            onClick={() => setActiveSnippet(snippet)}
-          >
-            <span className="conversation-user-snippet-icon" aria-hidden="true">
-              <SnippetKindIcon kind={snippet.kind} />
-            </span>
-            <span className="conversation-user-snippet-meta">
-              <span className="conversation-user-snippet-head">
-                <span className="conversation-user-snippet-title">{snippet.title}</span>
-                <span className="conversation-user-snippet-count tabular-nums">{snippet.lineCount} 行</span>
+    <Modal
+      open={Boolean(snippet)}
+      onClose={onClose}
+      width={760}
+      placement="center"
+      ariaLabel={retained ? `${retained.title}，共 ${retained.lineCount} 行` : '查看片段内容'}
+    >
+      {retained && (
+        <div className="conversation-snippet-modal">
+          <div className="conversation-snippet-modal-head">
+            <div className="conversation-snippet-modal-identity">
+              <span className="conversation-snippet-modal-icon" aria-hidden="true">
+                <SnippetKindIcon kind={retained.kind} />
               </span>
-              {snippet.preview && (
-                <span className="conversation-user-snippet-preview">{snippet.preview}</span>
-              )}
-            </span>
-          </button>
-        ))}
-      </div>
-
-      <Modal
-        open={Boolean(activeSnippet)}
-        onClose={() => setActiveSnippet(null)}
-        width={760}
-        placement="center"
-        ariaLabel={retained ? `${retained.title}，共 ${retained.lineCount} 行` : '查看片段内容'}
-      >
-        {retained && (
-          <div className="conversation-snippet-modal">
-            <div className="conversation-snippet-modal-head">
-              <div className="conversation-snippet-modal-identity">
-                <span className="conversation-user-snippet-icon" aria-hidden="true">
-                  <SnippetKindIcon kind={retained.kind} />
-                </span>
-                <span className="conversation-snippet-modal-title" title={retained.title}>
-                  {retained.title}
-                </span>
-                <span className="conversation-snippet-modal-count tabular-nums">
-                  {retained.lineCount} 行
-                </span>
-              </div>
-              <div className="conversation-snippet-modal-actions">
-                <button
-                  type="button"
-                  className="my-icon-control"
-                  aria-pressed={wrapped}
-                  aria-label={wrapLabel}
-                  title={wrapLabel}
-                  onClick={() => setWrapped((value) => !value)}
-                >
-                  <WrapText size={13} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  className="my-icon-control"
-                  aria-label={copyLabel}
-                  title={copyLabel}
-                  aria-disabled={copy.status === 'copying'}
-                  onClick={() => { if (copy.status !== 'copying') void copy.copy(retained.code) }}
-                >
-                  <CopyMorphIcon copied={copy.status === 'copied'} error={copy.status === 'error'} size={13} />
-                </button>
-                <button
-                  type="button"
-                  className="my-icon-control"
-                  aria-label="关闭"
-                  title="关闭"
-                  onClick={() => setActiveSnippet(null)}
-                >
-                  <X size={14} aria-hidden="true" />
-                </button>
-              </div>
+              <span className="conversation-snippet-modal-title" title={retained.title}>
+                {retained.title}
+              </span>
+              <span className="conversation-snippet-modal-count tabular-nums">
+                {retained.lineCount} 行
+              </span>
             </div>
-            <pre
-              className="conversation-snippet-modal-pre my-scrollbar"
-              tabIndex={0}
-              data-wrap={wrapped ? 'true' : 'false'}
-              aria-label={`${retained.title} 内容`}
-            >
-              <ChatCodeText code={retained.code} language={retained.language}>
-                {retained.code}
-              </ChatCodeText>
-            </pre>
-            <span role="status" className="conversation-sr-only">
-              {copy.status === 'error' ? '复制失败，请重试' : copy.status === 'copied' ? '已复制' : ''}
-            </span>
+            <div className="conversation-snippet-modal-actions">
+              <button
+                type="button"
+                className="my-icon-control"
+                aria-pressed={wrapped}
+                aria-label={wrapLabel}
+                title={wrapLabel}
+                onClick={() => setWrapped((value) => !value)}
+              >
+                <WrapText size={13} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                className="my-icon-control"
+                aria-label={copyLabel}
+                title={copyLabel}
+                aria-disabled={copy.status === 'copying'}
+                onClick={() => { if (copy.status !== 'copying') void copy.copy(retained.code) }}
+              >
+                <CopyMorphIcon copied={copy.status === 'copied'} error={copy.status === 'error'} size={13} />
+              </button>
+              <button
+                type="button"
+                className="my-icon-control"
+                aria-label="关闭"
+                title="关闭"
+                onClick={onClose}
+              >
+                <X size={14} aria-hidden="true" />
+              </button>
+            </div>
           </div>
-        )}
-      </Modal>
-    </>
+          <pre
+            className="conversation-snippet-modal-pre my-scrollbar"
+            tabIndex={0}
+            data-wrap={wrapped ? 'true' : 'false'}
+            aria-label={`${retained.title} 内容`}
+          >
+            <ChatCodeText code={retained.code} language={retained.language}>
+              {retained.code}
+            </ChatCodeText>
+          </pre>
+          <span role="status" className="conversation-sr-only">
+            {copy.status === 'error' ? '复制失败，请重试' : copy.status === 'copied' ? '已复制' : ''}
+          </span>
+        </div>
+      )}
+    </Modal>
   )
 }
 
@@ -578,18 +649,12 @@ export const UserMessageRow = memo(function UserMessageRow({
   forceExpand = false,
 }: MessageRowProps) {
   const { message } = row
+  const [activeSnippet, setActiveSnippet] = useState<ExtractedUserSnippet | null>(null)
   const displayText = userMessageText(message.text)
-  const taskCardMatch = taskLaunchCard ? parseTaskLaunchUserNote(displayText, taskLaunchCard) : null
-  const showTaskRefCard = Boolean(taskLaunchCard && taskCardMatch?.matched)
-  const extracted = useMemo(
-    () => (showTaskRefCard ? null : extractUserMessageSnippets(displayText)),
-    [displayText, showTaskRefCard],
-  )
-  const bubbleText = extracted && extracted.snippets.length > 0 ? extracted.bodyText : displayText
   const expandLabel = useMemo(() => {
-    const lines = bubbleText.trim() ? bubbleText.trim().split(/\r?\n/).length : 0
+    const lines = displayText.trim() ? displayText.trim().split(/\r?\n/).length : 0
     return lines >= 8 ? `展开全部 · ${lines} 行` : '展开全部'
-  }, [bubbleText])
+  }, [displayText])
   if (inlineEdit && inlineEdit.messageId === message.id) {
     return <InlineUserMessageEditor edit={inlineEdit} />
   }
@@ -602,8 +667,8 @@ export const UserMessageRow = memo(function UserMessageRow({
     </article>
   )
   const isFailedMessage = Boolean(failedMessageId && failedMessageId === message.id)
-  const snippets = extracted?.snippets ?? []
-  const quoteDisplayText = snippets.length > 0 && bubbleText ? bubbleText : displayText
+  const taskCardMatch = taskLaunchCard ? parseTaskLaunchUserNote(displayText, taskLaunchCard) : null
+  const showTaskRefCard = Boolean(taskLaunchCard && taskCardMatch?.matched)
   return (
     <article
       className="conversation-message conversation-message-user"
@@ -614,33 +679,32 @@ export const UserMessageRow = memo(function UserMessageRow({
       {showTaskRefCard && taskLaunchCard ? (
         <div className="conversation-message-bubble conversation-task-prompt" data-user-message-bubble>
           <MessageAuthorHeading>任务启动</MessageAuthorHeading>
-          <TaskLaunchPrompt card={taskLaunchCard} note={taskCardMatch?.note} onOpenCitation={onOpenCitation} />
+          <TaskLaunchPrompt card={taskLaunchCard} note={taskCardMatch?.note} onOpenCitation={onOpenCitation} onOpenSnippet={setActiveSnippet} />
         </div>
       ) : (
-        <>
-          {snippets.length > 0 && (
-            <UserSnippetAttachments snippets={snippets} highlighted={forceExpand} />
-          )}
-          {bubbleText && (
-            <div className="conversation-message-bubble" data-user-message-bubble>
-              <MessageAuthorHeading>你的消息</MessageAuthorHeading>
-              <MessageBody>
-                <ContentClamp
-                  collapsedHeight={240}
-                  overflowTolerance={48}
-                  collapsible
-                  expandLabel={expandLabel}
-                  collapseLabel="收起"
-                  forceExpanded={forceExpand}
-                  className="conversation-user-message-clamp"
-                >
-                  <UserMessageContextChips text={bubbleText} onOpenCitation={onOpenCitation} />
-                </ContentClamp>
-              </MessageBody>
-            </div>
-          )}
-        </>
+        <div className="conversation-message-bubble" data-user-message-bubble>
+          <MessageAuthorHeading>你的消息</MessageAuthorHeading>
+          <MessageBody>
+            <ContentClamp
+              collapsedHeight={260}
+              overflowTolerance={48}
+              collapsible
+              expandLabel={expandLabel}
+              collapseLabel="收起"
+              forceExpanded={forceExpand}
+              className="conversation-user-message-clamp"
+            >
+              <UserMessageContextChips
+                text={displayText}
+                onOpenCitation={onOpenCitation}
+                onOpenSnippet={setActiveSnippet}
+                highlighted={forceExpand}
+              />
+            </ContentClamp>
+          </MessageBody>
+        </div>
       )}
+      <UserSnippetModal snippet={activeSnippet} onClose={() => setActiveSnippet(null)} />
       <MessageActions>
         <TimelineRowTimestamp createdAt={message.createdAt} />
         <span className="conversation-action-group">
@@ -659,7 +723,7 @@ export const UserMessageRow = memo(function UserMessageRow({
             </button>
           )}
           <MessageCopyButton message={message} user copyText={displayText} />
-          {onQuote && <MessageReplyButton message={message} onQuote={onQuote} label="引用这条消息" displayText={quoteDisplayText} />}
+          {onQuote && <MessageReplyButton message={message} onQuote={onQuote} label="引用这条消息" displayText={displayText} />}
           {onEditAndRerun && message.runId ? (
             <button type="button" className="my-icon-control" title="编辑消息" aria-label="编辑消息"
               onClick={() => onEditAndRerun(message)}><Pencil size={12} aria-hidden="true" /></button>

@@ -8,8 +8,12 @@ export interface ExtractedUserSnippet {
   readonly preview?: string
 }
 
-export interface ExtractedUserMessage {
-  readonly bodyText: string
+export type UserMessageSegment =
+  | { readonly kind: 'markdown'; readonly text: string }
+  | { readonly kind: 'snippet'; readonly snippet: ExtractedUserSnippet }
+
+export interface ParsedUserMessage {
+  readonly segments: readonly UserMessageSegment[]
   readonly snippets: readonly ExtractedUserSnippet[]
 }
 
@@ -88,15 +92,15 @@ function formatSnippetTitle(rawTitle: string): string {
  * Only absorbs a directly attached list-item or heading label on the immediately preceding
  * line (zero blank lines in between), never swallowing ordinary user conversational sentences.
  */
-function popAdjacentBlockCaption(keptLines: string[]): string | undefined {
-  if (keptLines.length === 0) return undefined
-  const prev = keptLines[keptLines.length - 1]
+function popAdjacentBlockCaption(buffer: string[]): string | undefined {
+  if (buffer.length === 0) return undefined
+  const prev = buffer[buffer.length - 1]
   if (!prev || !prev.trim()) return undefined
   const match = ADJACENT_LIST_CAPTION_RE.exec(prev) ?? ADJACENT_HEADING_CAPTION_RE.exec(prev)
   if (!match) return undefined
   const candidate = match[1].trim()
   if (!candidate || candidate.length > MAX_CAPTION_LENGTH) return undefined
-  keptLines.pop()
+  buffer.pop()
   return formatSnippetTitle(candidate)
 }
 
@@ -162,25 +166,35 @@ function classifySnippet(
 }
 
 /**
- * Universally lifts tall fenced code/log blocks (> 5 lines or > 320 chars) out of any
- * user message into clean attachment chips displayed above the user bubble, while leaving
- * short inline snippets and surrounding user prose untouched.
+ * Splits a user message into ordered prose and tall fenced-snippet (> 5 lines or > 320 chars)
+ * segments, preserving exact reading order while replacing bulky blocks with compact in-place
+ * summary triggers that open a dedicated modal reader.
  */
-export function extractUserMessageSnippets(text: string): ExtractedUserMessage {
+export function parseUserMessageSegments(text: string): ParsedUserMessage {
   if (!text || (!text.includes('```') && !text.includes('~~~'))) {
-    return { bodyText: text, snippets: [] }
+    return { segments: text ? [{ kind: 'markdown', text }] : [], snippets: [] }
   }
 
   const lines = text.split(/\r?\n/)
-  const keptLines: string[] = []
+  const segments: UserMessageSegment[] = []
   const snippets: ExtractedUserSnippet[] = []
+  let proseBuffer: string[] = []
   let index = 0
+
+  const flushProse = (): void => {
+    const chunk = proseBuffer
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+    proseBuffer = []
+    if (chunk) segments.push({ kind: 'markdown', text: chunk })
+  }
 
   while (index < lines.length) {
     const line = lines[index]
     const openMatch = FENCE_OPEN_RE.exec(line)
     if (!openMatch) {
-      keptLines.push(line)
+      proseBuffer.push(line)
       index += 1
       continue
     }
@@ -190,7 +204,7 @@ export function extractUserMessageSnippets(text: string): ExtractedUserMessage {
     const fenceLen = fence.length
     const info = openMatch[2] ?? ''
     if (fenceChar === '`' && info.includes('`')) {
-      keptLines.push(line)
+      proseBuffer.push(line)
       index += 1
       continue
     }
@@ -210,16 +224,17 @@ export function extractUserMessageSnippets(text: string): ExtractedUserMessage {
     }
 
     if (!closed) {
-      keptLines.push(...lines.slice(index))
+      proseBuffer.push(...lines.slice(index))
       break
     }
 
     const code = bodyLines.join('\n').replace(ANSI_ESCAPE_RE, '').replace(/^\n+|\n+$/g, '')
     const lineCount = countLines(code)
     if (lineCount > SNIPPET_LINE_THRESHOLD || code.length > SNIPPET_CHAR_THRESHOLD) {
-      const adjacentCaption = popAdjacentBlockCaption(keptLines)
+      const adjacentCaption = popAdjacentBlockCaption(proseBuffer)
+      flushProse()
       const { kind, language, title } = classifySnippet(info, code, adjacentCaption)
-      snippets.push({
+      const snippet: ExtractedUserSnippet = {
         id: `snippet-${snippets.length}`,
         kind,
         title,
@@ -227,21 +242,33 @@ export function extractUserMessageSnippets(text: string): ExtractedUserMessage {
         code,
         lineCount,
         preview: extractPreview(code, kind),
-      })
+      }
+      snippets.push(snippet)
+      segments.push({ kind: 'snippet', snippet })
     } else {
-      keptLines.push(...lines.slice(index, cursor))
+      proseBuffer.push(...lines.slice(index, cursor))
     }
     index = cursor
   }
 
+  flushProse()
   if (snippets.length === 0) {
-    return { bodyText: text, snippets: [] }
+    return { segments: [{ kind: 'markdown', text }], snippets: [] }
   }
+  return { segments, snippets }
+}
 
-  const bodyText = keptLines
-    .join('\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim()
-
-  return { bodyText, snippets }
+/** Single-line summary helper for queue previews and compact labels. */
+export function compactUserMessagePreview(text: string): string {
+  const { segments } = parseUserMessageSegments(text)
+  const parts: string[] = []
+  for (const segment of segments) {
+    if (segment.kind === 'markdown') {
+      const cleaned = segment.text.replace(/\s+/g, ' ').trim()
+      if (cleaned) parts.push(cleaned)
+    } else {
+      parts.push(`[${segment.snippet.title} · ${segment.snippet.lineCount} 行]`)
+    }
+  }
+  return parts.join(' ').trim() || text.replace(/\s+/g, ' ').trim()
 }

@@ -8,7 +8,7 @@ import { SlashCommandChip } from './SlashCommandChip'
 import { userMessageText } from './threadProjectionModel'
 import { CONVERSATION_TEXT_LIMIT } from './useComposerDraft'
 import type { ConversationApplyResult, ConversationRun, ConversationThreadController } from './useConversationThread'
-import { extractUserMessageSnippets } from './userMessageSnippets'
+import { compactUserMessagePreview } from './userMessageSnippets'
 
 export interface ConversationQueueProps {
   readonly controller: ConversationThreadController
@@ -29,15 +29,7 @@ type QueueDrag = { order: string[]; from: number; over?: number }
 const queueDragType = 'application/x-crux-queue'
 
 function compactQueuePreviewText(text: string): string {
-  const readable = formatAssistantCitationsForPreview(text)
-  const { bodyText, snippets } = extractUserMessageSnippets(readable)
-  const parts: string[] = []
-  const cleanedBody = bodyText.replace(/\s+/g, ' ').trim()
-  if (cleanedBody) parts.push(cleanedBody)
-  for (const snippet of snippets) {
-    parts.push(`[${snippet.title} · ${snippet.lineCount} 行]`)
-  }
-  return parts.join(' ').trim() || readable.replace(/\s+/g, ' ').trim()
+  return compactUserMessagePreview(formatAssistantCitationsForPreview(text))
 }
 
 function QueuePreview({ text, onEdit, locked }: {
