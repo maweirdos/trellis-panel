@@ -15,6 +15,7 @@ import type {
   ConversationTurnUsage,
   ConversationUsageLimitRecovery,
 } from '@shared/conversation/command-runtime'
+import { stripShellWrapper } from '@shared/conversation/command-summary'
 import type { ConversationFailureClass } from '@shared/conversation/failure-taxonomy'
 import type {
   OrchestrationV2AppThread,
@@ -701,9 +702,10 @@ export function deriveTimelineRows(
             ...(typeof item.completedAt === 'string' ? { at: item.completedAt } : {}),
           }, item.startedAt)
         } else if (item.type === 'command_execution') {
+          const normalizedCommand = stripShellWrapper(item.input) ?? item.input.trim()
           const noMatch = item.status === 'completed' && item.exitCode === 1 && !item.outputIndicatesFailure
             && !item.outputOmitted && !item.output?.trim()
-            && /^(?:rg|ripgrep|grep|egrep|fgrep|git-grep)\s+[^|;&\r\n]+$/iu.test(item.input.trim())
+            && /^(?:rg|ripgrep|grep|egrep|fgrep|git-grep|select-string)\s+[^|;&\r\n]+$/iu.test(normalizedCommand)
           const state = noMatch ? 'done' : workState(run, item)
           append({
             kind: 'work',

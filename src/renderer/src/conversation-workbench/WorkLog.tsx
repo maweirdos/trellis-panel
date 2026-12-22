@@ -305,7 +305,6 @@ export function workEntryIcon(
   if (effectiveState === 'running') {
     return <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
   }
-  if (effectiveState === 'failed') return <CircleAlert size={13} aria-hidden="true" />
   if (effectiveState === 'unknown') return <CircleHelp size={13} aria-hidden="true" />
   if (effectiveState === 'waiting' || effectiveState === 'stopping') return <PauseCircle size={13} aria-hidden="true" />
   if (effectiveState === 'cancelled') return <CircleMinus size={13} aria-hidden="true" />
@@ -703,24 +702,19 @@ function WorkCommandTaskRow({
   const preparedMarkdown = renderAsProse ? (preparedMarkdownLive ?? lastPreparedMarkdown) : undefined
   const code = wrapped && formatted && !rawMatch ? formatted : output
 
-  const badgeTone: 'neutral' | 'danger' | 'muted' = presented.isSearchNoMatch
-    ? 'muted'
-    : entry.state === 'failed'
-      ? 'danger'
-      : 'neutral'
+  const badgeTone: 'neutral' | 'muted' = presented.isSearchNoMatch ? 'muted' : 'neutral'
 
   const durationText = entry.durationMs ? formatCompactDuration(entry.durationMs) : ''
 
   const isRunning = presented.effectiveState === 'running'
   const statusBadge = presented.isSearchNoMatch
     ? '无匹配'
-    : entry.state === 'failed' && entry.exitCode !== undefined && entry.exitCode !== 0
-      ? `退出码 ${entry.exitCode}`
-      : entry.state !== 'done'
-        ? (standalone && isRunning ? undefined : STATE_LABELS[entry.state])
-        : entry.outputOmitted ? '输出已省略'
-          : hasOutput && !renderAsProse && !durationText ? `${trimmedOutput.split(/\r?\n/).length} 行`
-            : undefined
+    : entry.state !== 'done' && entry.state !== 'failed'
+      ? (standalone && isRunning ? undefined : STATE_LABELS[entry.state])
+      : entry.outputOmitted ? '输出已省略'
+        : entry.state === 'done' && hasOutput && !renderAsProse && !durationText ? `${trimmedOutput.split(/\r?\n/).length} 行`
+          : undefined
+  const showExpandedExitCode = !presented.isSearchNoMatch && entry.exitCode !== undefined && entry.exitCode !== 0
   const command = entry.detail
   const showCommand = presented.category === 'command' && Boolean(chipText) && !standalone
   const inlineCommand = Boolean(showCommand && command && command === chipText && command.length <= 80 && !command.includes('\n'))
@@ -796,6 +790,11 @@ function WorkCommandTaskRow({
                 <strong><span>{fileName.slice(0, fileName.length - extension.length)}</span>{extension}</strong>
               </> : chipText}
             </span>}
+            {presented.effectiveState === 'failed' && (
+              <span className="sr-only">
+                {showExpandedExitCode ? `，退出码 ${entry.exitCode}` : '，执行失败'}
+              </span>
+            )}
             <span className="conversation-work-cmd-right">
               {!renderAsProse && presentation && <span className="conversation-work-cmd-language">{presentation.name}</span>}
               {statusBadge && !presentation?.formatted && <span className="conversation-work-cmd-badge" data-tone={badgeTone}
@@ -867,7 +866,7 @@ function WorkCommandTaskRow({
             {entry.state === 'running' ? '等待输出…' : '无输出记录'}
           </p>}
           {entry.outputOmitted && <p className="my-item-description p-3">记录中已省略输出</p>}
-          {entry.exitCode !== undefined && entry.exitCode !== 0 && badgeTone !== 'danger' &&
+          {showExpandedExitCode &&
             <span className="conversation-work-terminal-exit">退出码 {entry.exitCode}</span>}
           {commandName && command ? (
             <CommandDetails command={command} name={commandName} query={query} leading={collapseButton} />
@@ -944,7 +943,7 @@ function WorkTaskItems({
             label={presented.label}
             chip={chipText}
             chipMono={presented.isMono}
-            meta={entry.state === 'done' || entry.state === 'running' ? undefined : STATE_LABELS[entry.state]}
+            meta={entry.state === 'done' || entry.state === 'running' || entry.state === 'failed' ? undefined : STATE_LABELS[entry.state]}
             duration={durationText}
             icon={workEntryIcon(entry, { category: presented.category, state: presented.effectiveState })}
           />
@@ -1241,7 +1240,6 @@ export function WorkLogGroup({
     [workEntries],
   )
   const hasFailure = workSummary?.hasFailure ?? false
-  const failureCount = workSummary?.failureCount ?? 0
 
   useEffect(() => {
     const finishedCleanly = wasRunningRef.current && !isRunning && !hasFailure
@@ -1298,7 +1296,7 @@ export function WorkLogGroup({
               label={isRunning ? `正在${singlePresented.label}` : singlePresented.label}
               chip={singleChipText}
               chipMono={singlePresented.isMono}
-              meta={singleEntry.state === 'done' || singleEntry.state === 'running' ? undefined : STATE_LABELS[singleEntry.state]}
+              meta={singleEntry.state === 'done' || singleEntry.state === 'running' || singleEntry.state === 'failed' ? undefined : STATE_LABELS[singleEntry.state]}
               duration={durationText || undefined}
               icon={workEntryIcon(singleEntry, { category: singlePresented.category, state: singlePresented.effectiveState })}
             />
@@ -1382,12 +1380,6 @@ export function WorkLogGroup({
               <span className="conversation-work-trigger-meta tabular-nums">
                 {hasHiddenSteps && !open ? `共 ${workEntries.length} 步` : `${workEntries.length} 步`}
               </span>
-            </>
-          )}
-          {failureCount > 0 && (
-            <>
-              <span className="conversation-work-dot" aria-hidden="true">·</span>
-              <span className="conversation-work-failure-inline tabular-nums">{failureCount} 项失败</span>
             </>
           )}
           {durationText && (
@@ -1581,7 +1573,7 @@ export function WorkLogDisclosure({
           type="button"
           className="conversation-work-trigger"
           data-transcript-disclosure
-          aria-label={`${primaryLabel}${summaryHint ? ` ${summaryHint}` : ''}${durationText ? `，${durationText}` : ''}，${activeView === 'all' ? '收起' : '查看'}完整过程`}
+          aria-label={`${primaryLabel}${summaryHint ? ` ${summaryHint}` : ''}${durationText ? `，${durationText}` : ''}${outcomes.failed.length > 0 ? `，含 ${outcomes.failed.length} 项异常步骤` : ''}，${activeView === 'all' ? '收起' : '查看'}完整过程`}
           aria-expanded={activeView === 'all'}
           aria-controls={activeView === 'all' ? entriesId : undefined}
           onClick={() => toggle('all')}
@@ -1612,11 +1604,11 @@ export function WorkLogDisclosure({
           <ChevronRight className="conversation-work-chevron conversation-work-chevron-end" size={12} aria-hidden="true" />
         </button>
         {outcomeStates.map(state => {
-          if (state === 'unknown') return null
+          if (state === 'unknown' || state === 'failed') return null
           const count = outcomes[state].length
           if (!count) return null
           const expanded = activeView === state
-          const label = state === 'failed' ? `${count} 项失败` : `${count} 项${STATE_LABELS[state]}`
+          const label = `${count} 项${STATE_LABELS[state]}`
           const description = `${expanded ? '收起' : '查看'} ${label}的操作`
           return (
             <Fragment key={state}>

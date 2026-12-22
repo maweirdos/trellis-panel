@@ -689,17 +689,6 @@
   padding-inline-start: var(--my-space-2);
 }
 
-.conversation-work-failure-inline {
-  flex: none;
-  color: var(--my-txt-danger-primary);
-  font-weight: var(--my-weight-medium);
-  white-space: nowrap;
-}
-
-.conversation-work-failed-icon {
-  color: var(--my-txt-danger-primary);
-}
-
 .conversation-work-summary-text {
   min-width: 0;
   flex: 0 0 auto;
@@ -744,15 +733,6 @@
 
 .conversation-work-outcome[data-quiet='true']:is(:hover, :focus-visible, [aria-expanded='true']) {
   opacity: 1;
-}
-
-.conversation-work-outcome[data-state='failed'] {
-  color: var(--my-txt-danger-primary);
-  font-weight: var(--my-weight-medium);
-}
-
-.conversation-work-outcome[data-state='failed']:is(:hover, :focus-visible, [aria-expanded='true']) {
-  color: var(--my-txt-danger-primary);
 }
 
 .conversation-work-trigger-meta {
@@ -1010,13 +990,13 @@
     0 0 0 3px var(--conversation-canvas, var(--my-bg-canvas));
 }
 
+.conversation-work-step[data-state='failed']::before {
+  background: color-mix(in oklab, var(--my-txt-danger-primary) 42%, var(--my-border-strong));
+}
+
 .conversation-work-step:has([data-open='true'])::before,
 .conversation-work-step[data-state='running']::before {
   background: var(--my-txt-info-primary);
-}
-
-.conversation-work-step[data-state='failed']::before {
-  background: var(--my-txt-danger-primary);
 }
 
 .conversation-work-trace .conversation-message-assistant {
@@ -1359,8 +1339,8 @@
   font-variant-numeric: tabular-nums;
 }
 
-.conversation-work-row[data-state='failed'] :is(.conversation-work-icon, .conversation-work-meta) {
-  color: var(--my-txt-danger-primary);
+.conversation-work-row[data-state='failed'] .conversation-work-icon {
+  color: color-mix(in oklab, var(--my-txt-danger-primary) 48%, var(--my-txt-tertiary));
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1793,12 +1773,7 @@
 }
 
 .conversation-work-cmd-trigger .conversation-work-icon[data-state='failed'] {
-  color: var(--my-txt-danger-primary);
-}
-
-.conversation-work-cmd-badge[data-tone='danger'] {
-  color: var(--my-txt-danger-primary);
-  font-weight: var(--my-weight-medium);
+  color: color-mix(in oklab, var(--my-txt-danger-primary) 48%, var(--my-txt-tertiary));
 }
 
 .conversation-work-cmd-chevron {
@@ -1901,9 +1876,11 @@
 
 .conversation-work-terminal-exit {
   display: block;
-  padding: 0 var(--my-space-12) var(--my-space-6);
-  font-size: var(--my-text-xs);
-  color: var(--my-txt-secondary);
+  padding: var(--my-space-4) var(--my-space-12) var(--my-space-6);
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: color-mix(in oklab, var(--my-txt-danger-primary) 82%, var(--my-txt-secondary));
 }
 
 .conversation-work-terminal-actions {
