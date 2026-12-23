@@ -1,4 +1,4 @@
-import { Bell, Bug, Check, ChevronRight, Code2, FileText, GitBranch, MessageSquare, MoreHorizontal, Star, Trash2, X } from 'lucide-react'
+import { Bell, Bug, Check, ChevronRight, Code2, FileText, GitBranch, MessageSquare, MoreHorizontal, PanelRight, Star, Trash2, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { api, hasIpc } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
@@ -9,23 +9,25 @@ import { TaskLaunchAction } from '@/crux/execution/TaskLaunchAction'
 import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import { resolveTaskGitChoices, useSpaceGitRepos } from '@/crux/git/space-git-repos'
 import type { TaskInputPreparation } from '@/crux/governance/TaskInputPanel'
-import { memberOf, useCrux } from '@/crux/store'
+import { availableExecutionTargets, memberOf, useCrux } from '@/crux/store'
 import { openOrdinaryTaskConversation } from '@/crux/task-conversation'
 import { TaskDocumentScope, useTaskDocuments } from '@/crux/task-materials/task-document-scope'
 import { formatCollaborationTime } from '@/crux/ui'
 import { PageContent, PageLayout } from '@/my/layout/PageLayout'
-import { prefersReducedMotion } from '@/my/motion'
-import { Button, Checkbox, DisclosureGrid, Dropdown, DropdownItem, LazyStage, Tabs, Tooltip } from '@/my/ui'
+import { MOTION_EXIT_MS, prefersReducedMotion, usePresence } from '@/my/motion'
+import { Button, Checkbox, CopyMorphIcon, DisclosureGrid, Dropdown, DropdownItem, LazyStage, Tooltip } from '@/my/ui'
 import { InteractionScope } from '@/utils/interaction-scope'
+import { useEscLayer } from '@/utils/use-esc-layer'
 import { isOrdinaryConversationTask } from '@shared/conversation/task-scope'
 import { type CruxSnapshot, type CruxTask, currentPostInput, fixedPostInput } from '@shared/crux'
 import { getCruxLightweightTaskCapabilities } from '@shared/crux-domain/lightweight'
 import { canStartAssignedTaskPlan, currentTaskTestPass, currentTaskTestSubmission, getCruxTaskStageMetadata } from '@shared/crux-domain/workflow'
-import { matchesExternalPanelIdentity } from '@shared/task-execution-session'
+import { matchesExternalPanelIdentity, type TaskExecutionSession } from '@shared/task-execution-session'
 import { taskInputCanonical } from '@shared/team-canonical'
 import { requiresWorkflowCodeDelivery, type TaskInputRead, type TeamTaskStatusView } from '@shared/team-task-inputs'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
 import { isSessionActive } from '@workspace/collaboration/execution/helpers'
+import { MiniMemberAvatar } from './task-detail/TaskAllocationPicker'
 import { TaskConversationResults } from './task-detail/TaskConversationResults'
 import { TaskDiscussion } from './task-detail/TaskDiscussion'
 import { TaskExternalSourcePanel } from './task-detail/TaskExternalSourcePanel'
@@ -361,6 +363,7 @@ function TaskDetails({
   const source = useTaskSource({ spaceId: task.spaceId, taskId: task.id, embedded })
   const { mutate, error, pending } = useTaskMutation(source)
   const detailRootRef = useRef<HTMLDivElement>(null)
+  const propertiesToggleRef = useRef<HTMLButtonElement>(null)
   const [narrow, setNarrow] = useState(false)
   const isCompanionSplit = Boolean(companion?.isSplit)
   const defaultPropertiesOpen = companion ? !isCompanionSplit : !embedded
@@ -374,6 +377,22 @@ function TaskDetails({
       return { split: isCompanionSplit, open: resolved }
     })
   }
+  const overlayProperties = isCompanionSplit
+  const overlayPropsPresence = usePresence(overlayProperties && propertiesOpen, MOTION_EXIT_MS)
+  const showPropertiesAside = overlayProperties ? overlayPropsPresence.mounted : propertiesOpen
+  const propertiesAsideState = overlayProperties ? overlayPropsPresence.state : undefined
+  const [propertiesReveal, setPropertiesReveal] = useState(false)
+  const prevDockedPropsRef = useRef<boolean | null>(null)
+  useLayoutEffect(() => {
+    const dockedOpen = !isCompanionSplit && propertiesOpen
+    const prev = prevDockedPropsRef.current
+    prevDockedPropsRef.current = dockedOpen
+    if (prev === false && dockedOpen) {
+      setPropertiesReveal(true)
+    } else if (!dockedOpen) {
+      setPropertiesReveal(false)
+    }
+  }, [isCompanionSplit, propertiesOpen])
 
   const spaceExists = Boolean(snapshot.spaces.some((candidate) => candidate.id === task.spaceId))
   useLayoutEffect(() => {
@@ -397,10 +416,26 @@ function TaskDetails({
   const [manualWorkflowOpen, setManualWorkflowOpen] = useState(false)
   const [commentTarget, setCommentTarget] = useState<{ id: string }>()
   const [discussionFilter, setDiscussionFilter] = useState<'all' | 'comments'>('all')
+  const [titleScrolled, setTitleScrolled] = useState(false)
+  const [copiedId, setCopiedId] = useState(false)
+  const copyTimerRef = useRef<number | undefined>(undefined)
   useEffect(() => {
     setDiscussionFilter('all')
     setManualWorkflowOpen(false)
+    setPropertiesOverride(null)
+    setTitleScrolled(false)
+    setCopiedId(false)
   }, [task.id])
+  useEffect(() => () => {
+    if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current)
+  }, [])
+  const copyTaskId = (): void => {
+    void navigator.clipboard?.writeText(task.id).then(() => {
+      setCopiedId(true)
+      if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(() => setCopiedId(false), 1600)
+    }).catch(() => undefined)
+  }
   const taskHasSystemActivities = useMemo(
     () => snapshot.activities.some((activity) => activity.taskId === task.id),
     [snapshot.activities, task.id]
@@ -410,6 +445,13 @@ function TaskDetails({
     [snapshot.comments, task.id]
   )
   const sectionId = useId()
+  useEscLayer(overlayProperties && propertiesOpen, {
+    kind: 'overlay',
+    id: `task-properties-overlay-${sectionId}`,
+    returnFocusRef: propertiesToggleRef,
+    deferWhenInputFocused: true,
+    onClose: () => setPropertiesOpen(false),
+  })
   const tabBar = useRef<HTMLDivElement>(null)
   const [resourceRefresh, setResourceRefresh] = useState(0)
   const [materialRefresh, setMaterialRefresh] = useState(0)
@@ -607,6 +649,38 @@ function TaskDetails({
       switchSection('runs', true)
     }
   }
+  const hasPendingReview = taskSessions.some(
+    (session) => session.status === 'awaiting_review' || session.status === 'awaiting_approval'
+  )
+  const creatorMember = memberOf(snapshot, task.creatorId)
+  // 手动召唤 Agent 正式开工时同步挂入任务执行归属（负责人 └─ Agent），与未来全自动派发共用同一模型
+  const syncLaunchedExecutor = (session: TaskExecutionSession): void => {
+    if (disabled || task.workflow || !source.canWrite()) return
+    const { agents, crews } = availableExecutionTargets(snapshot, task.spaceId)
+    const launchedExecutor = session.executor
+    let nextExecutor: { kind: 'agent' | 'crew'; id: string; name: string } | null = null
+    if (launchedExecutor.kind === 'defined_agent') {
+      const found = agents.find((agent) => agent.id === launchedExecutor.agentId)
+      if (found) nextExecutor = { kind: 'agent', id: found.id, name: found.name }
+    } else if (launchedExecutor.kind === 'crew') {
+      const found = crews.find((crew) => crew.id === launchedExecutor.crewId)
+      if (found) nextExecutor = { kind: 'crew', id: found.id, name: found.name }
+    }
+    const executorChanged = Boolean(
+      nextExecutor && (task.executor?.kind !== nextExecutor.kind || task.executor?.id !== nextExecutor.id)
+    )
+    const needsAssignee = Boolean(
+      !task.triagePending && task.assigneeIds.length === 0 && actorId && space.memberIds.includes(actorId)
+    )
+    if (!executorChanged && !needsAssignee) return
+    void mutate('更新执行归属', () => api.crux.updateTask({
+      id: task.id,
+      patch: {
+        ...(executorChanged && nextExecutor ? { executor: nextExecutor } : {}),
+        ...(needsAssignee && actorId ? { assigneeIds: [actorId] } : {}),
+      }
+    }))
+  }
   const workLabel = task.workflow?.stage === 'testing' ? '查看测试交付' : task.workflow?.stage === 'acceptance' ? '查看验收' : '查看当前工作'
   const done = flow.statusOptions.find((item) => item.category === 'done')
   const reopenStatus = flow.statusOptions.find((item) => item.category === 'in_progress' || item.category === 'todo')
@@ -663,7 +737,8 @@ function TaskDetails({
     }
   }
 
-  const showInlineMetaRow = !propertiesOpen || narrow
+  // 伴随工作台（抽屉/分栏）严禁向正文注入两排胶囊条，避免顶偏标题高度；仅在无伴随壳的内嵌/窄栏场景保留回退
+  const showInlineMetaRow = !companion && (!propertiesOpen || narrow)
   // 轻量/accepted/Jira 关联空间任务均直接呈现统一的工作区启动入口，不再隐藏或逼回旧工作流表单。
   const showLaunch = !closed || taskSessions.length > 0
   const postBody = <TaskPostBody task={task} draft={draft} disabled={disabled || !actorId} mutate={mutate}
@@ -766,10 +841,22 @@ function TaskDetails({
             </Tooltip>
           )}
           {headerLeading}
-          <div className="collab-task-breadcrumb" data-linked={jiraTask || undefined}>
+          <div className="collab-task-breadcrumb" data-linked={jiraTask || undefined} data-scrolled={titleScrolled || undefined}>
             <span className="shrink-0 truncate">{space.name}</span>
             <span className="collab-task-breadcrumb-sep" aria-hidden="true">/</span>
-            <span className="shrink-0 font-mono text-my-primary">{task.id}</span>
+            <Tooltip label={copiedId ? '已复制编号' : '点击复制编号'}>
+              <button
+                type="button"
+                className="collab-task-id-copy"
+                aria-label={`复制任务编号 ${task.id}`}
+                onClick={copyTaskId}
+              >
+                <span className="font-mono">{task.id}</span>
+                <span className="collab-task-id-copy-icon" data-copied={copiedId || undefined}>
+                  <CopyMorphIcon copied={copiedId} size={11} />
+                </span>
+              </button>
+            </Tooltip>
             {task.title && (
               <>
                 <span className="collab-task-breadcrumb-sep collab-task-breadcrumb-title-sep" aria-hidden="true">·</span>
@@ -831,6 +918,18 @@ function TaskDetails({
                 <Bell size={15} className={following ? 'fill-current' : ''} />
               </Button>
             </Tooltip>
+            <Tooltip label={propertiesOpen ? '收起属性栏' : '任务属性'}>
+              <button
+                ref={propertiesToggleRef}
+                type="button"
+                className={`my-control my-control-sm my-button-ghost${propertiesOpen ? ' text-my-primary' : ''}`}
+                aria-label={propertiesOpen ? '收起任务属性' : '打开任务属性'}
+                aria-pressed={propertiesOpen}
+                onClick={() => setPropertiesOpen((prev) => !prev)}
+              >
+                <PanelRight size={15} aria-hidden="true" />
+              </button>
+            </Tooltip>
             <Dropdown
               align="right"
               width={170}
@@ -881,97 +980,114 @@ function TaskDetails({
         </header>
 
         <PageContent variant="full" className="collab-task-detail-frame" style={{ padding: 0 }}>
-          <div className="collab-task-detail-body my-scrollbar" data-properties={propertiesOpen || undefined}>
+          <div
+            className="collab-task-detail-body my-scrollbar"
+            data-properties={(!overlayProperties && propertiesOpen) || undefined}
+            data-properties-overlay={overlayProperties || undefined}
+          >
             <div className="collab-task-detail-content">
               {space.archived && <p role="status" className="border-b border-my-line px-4 py-2 text-my-xs text-my-tertiary">空间已停用 · 只读</p>}
               {headerBanner}
               {conversationError && <p role="alert" className="collab-inline-error mx-4 mt-3">{conversationError}</p>}
               {error && <p role="alert" className="collab-inline-error mx-4 mt-3">{error}</p>}
-              <div className="collab-task-detail-scroll my-scrollbar min-h-0 flex-1 overflow-y-auto">
+              <div
+                className="collab-task-detail-scroll my-scrollbar min-h-0 flex-1 overflow-y-auto"
+                onScroll={(event) => {
+                  const next = event.currentTarget.scrollTop > 52
+                  setTitleScrolled((prev) => (prev === next ? prev : next))
+                }}
+              >
                 <article className="collab-task-story flex min-w-0 flex-col gap-5" aria-label="任务详情">
-                  <div className="flex min-w-0 flex-col gap-2.5">
-                    {/* 分栏态或属性栏收起时，在标题上方呈现「召唤 Agent + 当前会话芯片」轻盈顶条 */}
-                    {showInlineMetaRow && showLaunch && (
-                      <div className="collab-inline-agent-bar">
-                        <TaskLaunchAction
-                          snapshot={snapshot}
-                          task={task}
-                          disabled={disabled}
-                          variant="inline"
-                          companion={companion}
-                          onOpenWorkflow={openWorkflow}
-                          workflowVisible={section === 'workflow'}
-                          usesCollaboration={usesCollaboration}
-                          resourceRefresh={resourceRefresh}
-                          onOpenSession={!companion ? () => switchSection('runs', true) : undefined}
-                        />
-                      </div>
+                  <div className="flex min-w-0 flex-col">
+                    {/* 仅无伴随工作台（如收件箱内嵌）收起属性栏时在标题上方展开轻盈顶条；伴随分栏保持零高度变化 */}
+                    {!companion && showLaunch && (
+                      <DisclosureGrid open={Boolean(showInlineMetaRow)}>
+                        <div className="collab-inline-agent-bar pb-2.5">
+                          <TaskLaunchAction
+                            snapshot={snapshot}
+                            task={task}
+                            disabled={disabled}
+                            variant="inline"
+                            companion={companion}
+                            onOpenWorkflow={openWorkflow}
+                            workflowVisible={section === 'workflow'}
+                            usesCollaboration={usesCollaboration}
+                            resourceRefresh={resourceRefresh}
+                            onSessionLaunched={syncLaunchedExecutor}
+                            onOpenSession={!companion ? () => switchSection('runs', true) : undefined}
+                          />
+                        </div>
+                      </DisclosureGrid>
                     )}
 
-                    <div className="collab-task-title-row">
+                    <div className="collab-task-title-stack">
                       {currentTaskType && (
-                        <Dropdown
-                          width={176}
-                          disabled={disabled}
-                          trigger={({ toggle, open }) => (
-                            <button
-                              type="button"
-                              disabled={disabled}
-                              aria-label={`任务类型：${currentTaskType.name}`}
-                              aria-expanded={open}
-                              aria-haspopup="true"
-                              onClick={toggle}
-                              className="collab-task-type-pill"
-                              data-kind={isBugType ? 'bug' : 'story'}
-                            >
-                              {isBugType ? (
-                                <Bug size={12} aria-hidden="true" />
-                              ) : (
-                                <FileText size={12} aria-hidden="true" />
-                              )}
-                              <span>{currentTaskType.name}</span>
-                            </button>
-                          )}
-                        >
-                          {(dismiss) => (
-                            <div className="my-scrollbar max-h-60 overflow-y-auto">
-                              {spaceTaskTypes.map((typeItem) => (
-                                <DropdownItem
-                                  key={typeItem.id}
-                                  selected={typeItem.id === currentTaskType.id}
-                                  onClick={() => {
-                                    dismiss()
-                                    if (typeItem.id !== task.typeId) {
-                                      void mutate('更新任务类型', () => api.crux.updateTask({ id: task.id, patch: { typeId: typeItem.id } }))
-                                    }
-                                  }}
-                                >
-                                  {typeItem.name}
-                                </DropdownItem>
-                              ))}
-                            </div>
-                          )}
-                        </Dropdown>
+                        <div className="collab-task-eyebrow">
+                          <Dropdown
+                            width={176}
+                            disabled={disabled}
+                            trigger={({ toggle, open }) => (
+                              <button
+                                type="button"
+                                disabled={disabled}
+                                aria-label={`任务类型：${currentTaskType.name}`}
+                                aria-expanded={open}
+                                aria-haspopup="true"
+                                onClick={toggle}
+                                className="collab-task-type-pill"
+                                data-kind={isBugType ? 'bug' : 'story'}
+                              >
+                                {isBugType ? (
+                                  <Bug size={11} aria-hidden="true" />
+                                ) : (
+                                  <FileText size={11} aria-hidden="true" />
+                                )}
+                                <span>{currentTaskType.name}</span>
+                              </button>
+                            )}
+                          >
+                            {(dismiss) => (
+                              <div className="my-scrollbar max-h-60 overflow-y-auto">
+                                {spaceTaskTypes.map((typeItem) => (
+                                  <DropdownItem
+                                    key={typeItem.id}
+                                    selected={typeItem.id === currentTaskType.id}
+                                    onClick={() => {
+                                      dismiss()
+                                      if (typeItem.id !== task.typeId) {
+                                        void mutate('更新任务类型', () => api.crux.updateTask({ id: task.id, patch: { typeId: typeItem.id } }))
+                                      }
+                                    }}
+                                  >
+                                    {typeItem.name}
+                                  </DropdownItem>
+                                ))}
+                              </div>
+                            )}
+                          </Dropdown>
+                        </div>
                       )}
-                      <div className="min-w-0 flex-1">
+                      <div className="min-w-0">
                         <TaskPostTitle task={task} draft={draft} disabled={disabled || !actorId} mutate={mutate} />
                       </div>
                     </div>
 
-                    {/* 属性栏收起或窄屏单栏折叠时，在标题下方呈现一行紧凑属性芯片流（人→Agent / 状态 / 优先级 / 专项 / 迭代） */}
-                    {showInlineMetaRow && (
-                      <div className="collab-inline-meta-bar">
-                        <TaskPostControls
-                          task={task}
-                          snapshot={snapshot}
-                          actor={actorId}
-                          disabled={disabled}
-                          mutate={mutate}
-                          activeSession={preferredSession}
-                          onProperties={() => setPropertiesOpen((prev) => !prev)}
-                          onWorkflow={openWorkflow ?? (() => { setManualWorkflowOpen(true); switchSection('workflow', true) })}
-                        />
-                      </div>
+                    {/* 仅无伴随工作台（如收件箱内嵌）收起属性栏时在标题下方展示紧凑属性芯片；伴随分栏通过顶栏按钮按需展开浮层 */}
+                    {!companion && (
+                      <DisclosureGrid open={Boolean(showInlineMetaRow)}>
+                        <div className="collab-inline-meta-bar pt-2.5">
+                          <TaskPostControls
+                            task={task}
+                            snapshot={snapshot}
+                            actor={actorId}
+                            disabled={disabled}
+                            mutate={mutate}
+                            activeSession={preferredSession}
+                            onProperties={() => setPropertiesOpen((prev) => !prev)}
+                            onWorkflow={openWorkflow ?? (() => { setManualWorkflowOpen(true); switchSection('workflow', true) })}
+                          />
+                        </div>
+                      </DisclosureGrid>
                     )}
                   </div>
 
@@ -982,6 +1098,7 @@ function TaskDetails({
                       task={task}
                       snapshot={snapshot}
                       disabled={disabled}
+                      hasPendingReview={hasPendingReview}
                       onOpenSession={(sessionId) => {
                         if (companion) {
                           companion.openTaskExecution({
@@ -1145,16 +1262,24 @@ function TaskDetails({
 
                   <section className="task-post-updates">
                     <div ref={tabBar} className="task-post-updates-bar shrink-0">
-                      <Tabs
-                        tabs={availableTabs.map((t) => ({
-                          id: t,
-                          label: postTabs[t],
-                          ...(t === 'runs' && taskSessions.length > 0 ? { count: taskSessions.length } : {})
-                        }))}
-                        active={section}
-                        onChange={(next) => switchSection(next)}
-                        ariaLabel="任务记录"
-                      />
+                      <div className="task-post-tabs" role="tablist" aria-label="任务记录">
+                        {availableTabs.map((t) => (
+                          <button
+                            key={t}
+                            id={`${sectionId}-${t}`}
+                            type="button"
+                            role="tab"
+                            aria-selected={section === t}
+                            aria-controls={t === 'workflow' ? undefined : `${sectionId}-panel`}
+                            onClick={() => switchSection(t)}
+                          >
+                            <span>{postTabs[t]}</span>
+                            {t === 'runs' && taskSessions.length > 0 && (
+                              <span className="task-post-tab-count tabular-nums">{taskSessions.length}</span>
+                            )}
+                          </button>
+                        ))}
+                      </div>
                       {section === 'activity' && (taskHasSystemActivities || taskSessions.length > 0) && (
                         <div className="task-discussion-filter" role="group" aria-label="动态筛选">
                           <button
@@ -1262,36 +1387,26 @@ function TaskDetails({
               </div>
             </div>
 
-            {propertiesOpen && (
-              <aside className="collab-task-detail-properties my-scrollbar" aria-label="任务属性区域">
-                {showLaunch && !showInlineMetaRow && (
-                  <div className="collab-rail-workspace-slot">
-                    <TaskLaunchAction
-                      snapshot={snapshot}
-                      task={task}
-                      disabled={disabled}
-                      variant="rail"
-                      companion={companion}
-                      onOpenWorkflow={openWorkflow}
-                      usesCollaboration={usesCollaboration}
-                      resourceRefresh={resourceRefresh}
-                      onOpenSession={!companion ? () => switchSection('runs', true) : undefined}
-                    />
-                  </div>
-                )}
+            {overlayProperties && overlayPropsPresence.mounted && (
+              <div
+                className="collab-task-properties-scrim"
+                data-state={overlayPropsPresence.state}
+                aria-hidden="true"
+                onMouseDown={() => setPropertiesOpen(false)}
+              />
+            )}
+
+            {showPropertiesAside && (
+              <aside
+                className="collab-task-detail-properties my-scrollbar"
+                data-overlay={overlayProperties || undefined}
+                data-state={propertiesAsideState}
+                data-reveal={(!overlayProperties && propertiesReveal) || undefined}
+                aria-label="任务属性区域"
+              >
                 <section className="collab-rail-group" aria-label="属性">
                   <div className="collab-rail-group-head">
                     <h3 className="collab-rail-heading">属性</h3>
-                    <Tooltip label="收起属性栏">
-                      <button
-                        type="button"
-                        className="my-icon-control collab-rail-icon-btn"
-                        aria-label="收起任务属性"
-                        onClick={() => setPropertiesOpen(false)}
-                      >
-                        <X size={13} aria-hidden="true" />
-                      </button>
-                    </Tooltip>
                   </div>
                   <TaskProperties
                     snapshot={snapshot}
@@ -1302,12 +1417,55 @@ function TaskDetails({
                     source={source}
                     mutate={mutate}
                     hideTypeRow={Boolean(currentTaskType)}
+                    hasLocalExecution={taskSessions.length > 0}
+                    hideCreatorFooter
                     onOpenTask={embedded ? (targetTaskId) => { onClose(); useCrux.getState().openTask(targetTaskId) } : undefined}
                   />
                 </section>
+                {showLaunch && !showInlineMetaRow && (
+                  <div className="collab-rail-group collab-rail-workspace-slot">
+                    <TaskLaunchAction
+                      snapshot={snapshot}
+                      task={task}
+                      disabled={disabled}
+                      variant="rail"
+                      companion={companion}
+                      onOpenWorkflow={openWorkflow}
+                      usesCollaboration={usesCollaboration}
+                      resourceRefresh={resourceRefresh}
+                      onSessionLaunched={syncLaunchedExecutor}
+                      onOpenSession={
+                        isCompanionSplit
+                          ? () => setPropertiesOpen(false)
+                          : !companion
+                            ? () => switchSection('runs', true)
+                            : undefined
+                      }
+                    />
+                  </div>
+                )}
                 <div className="collab-rail-group">
                   <TaskLinks snapshot={snapshot} task={task} disabled={disabled} source={source} mutate={mutate} onNewSubtask={() => setSubtaskOpen(true)} />
                 </div>
+                <footer className="collab-rail-meta-footer" aria-label="任务元信息">
+                  <div className="collab-prop-creator">
+                    <span className="collab-prop-creator-label">创建人</span>
+                    {creatorMember ? (
+                      <span className="collab-prop-creator-value">
+                        <MiniMemberAvatar member={creatorMember} />
+                        <span className="truncate">{creatorMember.name}</span>
+                      </span>
+                    ) : (
+                      <span className="text-my-tertiary">—</span>
+                    )}
+                  </div>
+                  <div className="collab-prop-creator">
+                    <span className="collab-prop-creator-label">创建于</span>
+                    <time className="tabular-nums text-my-tertiary" dateTime={task.createdAt}>
+                      {formatCollaborationTime(task.createdAt)}
+                    </time>
+                  </div>
+                </footer>
               </aside>
             )}
           </div>

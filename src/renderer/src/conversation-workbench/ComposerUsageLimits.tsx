@@ -113,6 +113,7 @@ export interface ComposerUsageLimitsState {
   readonly refresh: (force?: boolean) => Promise<void>
   readonly highestPercent: number | null
   readonly tone: UsageTone
+  readonly providerId?: string
   readonly providerLabel?: string
   readonly primaryWindow: ComposerPrimaryQuotaWindow | null
 }
@@ -188,6 +189,7 @@ export function useComposerUsageLimits(activeProvider?: string): ComposerUsageLi
     refresh,
     highestPercent,
     tone: usageTone(highestPercent),
+    providerId: summary?.provider.provider,
     providerLabel: summary?.provider.label,
     primaryWindow: summary?.primaryWindow ?? null,
   }

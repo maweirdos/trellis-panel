@@ -1,25 +1,27 @@
 import './conversation-enhancements.css'
 import { WorkerPoolContextProvider } from '@pierre/diffs/react'
 import {
+  ArrowLeft,
   ChevronDown,
-  ChevronsDownUp,
-  ChevronsUpDown,
+  ChevronLeft,
+  ChevronRight,
   Columns2,
   GitBranch,
   Layers,
   ListTree,
   Loader2,
-  RefreshCw,
-  RotateCcw,
+  Maximize2,
+  Minimize2,
+  Plus,
   Rows3,
-  WrapText,
+  Search,
+  X,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
 import { Select } from '@/components/Select'
-import type { DeliveryTabMode } from '@/crux/execution/TaskCodeDeliveryDialog'
 import { FeedbackNotice } from '@/my/FeedbackNotice'
-import { Button, DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Tooltip } from '@/my/ui'
+import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Segmented, Tooltip } from '@/my/ui'
 import { useInteractionGuard } from '@/utils/interaction-scope'
 import type {
   ConversationCheckpointSummary,
@@ -31,15 +33,17 @@ import type {
 } from '@shared/conversation/desktop'
 import type { ProjectWorkbenchProject } from '@shared/conversation/project-workbench'
 import type { ConversationTaskLocator } from '@shared/conversation/task-scope'
-import type { TaskExecutionSession } from '@shared/task-execution-session'
 import type { GitReadonlyFileDiff } from '@shared/types'
-import { ChangesDeliveryDock } from './ChangesDeliveryDock'
+import { ChangedFileRow } from './ChangedFileRow'
+import { CodeLoadingSkeleton } from './CodeLoadingSkeleton'
 import { DiffCodeCard, type DiffFileStatusKind, type DiffViewLayout } from './DiffCodeCard'
+import { SourceCodePreview } from './SourceCodePreview'
 import { conversationError } from './conversation-error'
 import {
   conversationChangesSurface,
   type ConversationChangesScope,
   type ConversationChangesSurface,
+  type ConversationChangesViewMode,
 } from './conversationRightPanelStore'
 import { PIERRE_WORKER_HIGHLIGHTER_OPTIONS, PIERRE_WORKER_POOL_OPTIONS } from './readableDiffTheme'
 import {
@@ -51,9 +55,9 @@ import {
 import type { ConversationMessage, ConversationRun } from './useConversationThread'
 
 const LAYOUT_STORAGE_KEY = 'crux.conversation.changes.layout.v1'
-const WRAP_STORAGE_KEY = 'crux.conversation.changes.wrap.v1'
-const AUTO_EXPAND_LIMIT = 3
-const WIDE_RAIL_BREAKPOINT = 740
+const WIDE_RAIL_BREAKPOINT = 640
+const FILE_SEARCH_THRESHOLD = 6
+const RAIL_SEARCH_THRESHOLD = 8
 const RESTART_CONTINUATION_RE = /^Continue where you left off\.\s+Your (?:last|previous) turn was (?:cut short|stopped before finishing)\./i
 
 const STATUS_LETTER: Record<DiffFileStatusKind, string> = {
@@ -77,19 +81,8 @@ function saveLayout(layout: DiffViewLayout): void {
   } catch { /* ignore */ }
 }
 
-function readSavedWrap(): boolean {
-  try {
-    const raw = window.localStorage.getItem(WRAP_STORAGE_KEY)
-    return raw === null ? true : raw === '1'
-  } catch {
-    return true
-  }
-}
-
-function saveWrap(wrap: boolean): void {
-  try {
-    window.localStorage.setItem(WRAP_STORAGE_KEY, wrap ? '1' : '0')
-  } catch { /* ignore */ }
+function normalizeComparePath(raw: string): string {
+  return raw.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').trim()
 }
 
 function unquoteGitPath(raw: string): string {
@@ -195,16 +188,16 @@ export interface ConversationChangesPanelProps {
   readonly selected: boolean
   readonly projectAvailable: boolean
   readonly canRollback: boolean
-  readonly linkedSession?: TaskExecutionSession | null
-  readonly canDeliverSession?: boolean
+  readonly expanded?: boolean
+  readonly ownsPanelHeader?: boolean
   readonly onUpdateSurface: (surface: ConversationChangesSurface) => void
+  readonly onOpenLauncher?: () => void
+  readonly onToggleExpand?: () => void
+  readonly onBackToWorkspace?: () => void
+  readonly onClose?: () => void
   readonly onOpenFile?: (path: string) => void
   readonly onOpenArtifact?: (artifactId: string, title?: string) => void
   readonly onRollbackRun?: (runId: string, boundary: 'before' | 'after') => void
-  readonly onOpenDeliveryDialog?: (
-    preferredMode?: DeliveryTabMode,
-    repoKey?: string,
-  ) => void
 }
 
 function ConversationChangesPanelInner({
@@ -218,27 +211,27 @@ function ConversationChangesPanelInner({
   surface,
   selected,
   projectAvailable,
-  canRollback,
-  linkedSession,
-  canDeliverSession,
+  expanded = false,
+  ownsPanelHeader = false,
   onUpdateSurface,
-  onOpenFile,
+  onOpenLauncher,
+  onToggleExpand,
+  onBackToWorkspace,
+  onClose,
   onOpenArtifact,
-  onRollbackRun,
-  onOpenDeliveryDialog,
 }: ConversationChangesPanelProps): JSX.Element {
   const canInteract = useInteractionGuard()
   const changedSelectorRef = useRef(createChangedFilesSelector())
   const panelRef = useRef<HTMLDivElement | null>(null)
   const scrollRootRef = useRef<HTMLDivElement | null>(null)
-  const cardRefs = useRef(new Map<string, HTMLElement>())
+  const railRefs = useRef(new Map<string, HTMLDivElement>())
   const [layout, setLayout] = useState<DiffViewLayout>(() => readSavedLayout())
-  const [wrapLines, setWrapLines] = useState<boolean>(() => readSavedWrap())
+  const [viewMode, setViewMode] = useState<ConversationChangesViewMode>(() => surface.viewMode ?? 'diff')
+  const [activeFocusLine, setActiveFocusLine] = useState<number | undefined>(() => surface.focusLine)
+  const [fileQuery, setFileQuery] = useState('')
   const [isWide, setIsWide] = useState(false)
-  const [narrowIndexOpen, setNarrowIndexOpen] = useState(false)
   const [wideRailOpen, setWideRailOpen] = useState(true)
   const [refreshNonce, setRefreshNonce] = useState(0)
-  const [expandedKeys, setExpandedKeys] = useState<ReadonlySet<string>>(() => new Set())
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
   const [selectedBaseBranch, setSelectedBaseBranch] = useState('')
   const aliveRef = useRef(false)
@@ -253,7 +246,9 @@ function ConversationChangesPanelInner({
     const node = panelRef.current
     if (!node) return
     const updateWidth = (): void => {
-      const nextWide = node.getBoundingClientRect().width >= WIDE_RAIL_BREAKPOINT
+      const width = node.clientWidth
+      if (width <= 0) return
+      const nextWide = width >= WIDE_RAIL_BREAKPOINT
       setIsWide(prev => (prev === nextWide ? prev : nextWide))
     }
     updateWidth()
@@ -348,7 +343,7 @@ function ConversationChangesPanelInner({
   useEffect(() => {
     if (!needsInspect || !canInteract()) return
     let cancelled = false
-    setInspectState(prev => (prev.key === inspectKey ? prev : { ...prev, key: inspectKey, loading: true, error: undefined }))
+    setInspectState(prev => (prev.key === inspectKey ? prev : { key: inspectKey, loading: true }))
     void api.conversationProjectWorkbench({
       ...target,
       action: { kind: 'inspect', ...(activeRepoPath !== undefined ? { repoPath: activeRepoPath } : {}) },
@@ -376,9 +371,14 @@ function ConversationChangesPanelInner({
     if (!selected || surface.scope || surface.runId) return
     if (inspectState.loading) return
     if (project && !project.git.available && turnOptions.length > 0) {
-      onUpdateSurface(conversationChangesSurface({ scope: 'turn', runId: turnOptions[0].runId }))
+      onUpdateSurface(conversationChangesSurface({
+        scope: 'turn',
+        runId: turnOptions[0].runId,
+        viewMode,
+        ...(surface.inspectCode ? { inspectCode: true } : {}),
+      }))
     }
-  }, [inspectState.loading, onUpdateSurface, project, selected, surface.runId, surface.scope, turnOptions])
+  }, [inspectState.loading, onUpdateSurface, project, selected, surface.inspectCode, surface.runId, surface.scope, turnOptions, viewMode])
 
   // 3. Turn diff read (checkpoint diff + turnItems fallback).
   const [turnDiffState, setTurnDiffState] = useState<{
@@ -570,20 +570,72 @@ function ConversationChangesPanelInner({
     return () => { cancelled = true }
   }, [branchDiffKey, effectiveBaseBranch, effectiveRepoPath, project?.git.available, requestedScope, selected, target])
 
-  // Lazy per-file diff cache for workspace & branch items (generation-fenced against stale responses).
+  // Scope-keyed per-file diff & source caches (immune to child-before-parent effect ordering).
+  const cacheScopeKey = `${cwd}|${threadId}|${effectiveRepoPath ?? ''}|${refreshNonce}`
+  const scopedCacheKey = useCallback(
+    (entryKey: string): string => `${cacheScopeKey}::${entryKey}`,
+    [cacheScopeKey],
+  )
   const [fileDiffCache, setFileDiffCache] = useState<
     Readonly<Record<string, { readonly loading: boolean; readonly data?: GitReadonlyFileDiff; readonly error?: string }>>
   >({})
   const fileDiffCacheRef = useRef(fileDiffCache)
   fileDiffCacheRef.current = fileDiffCache
   const fileDiffInFlightRef = useRef(new Set<string>())
-  const cacheGenerationRef = useRef(0)
+  const [fileSourceCache, setFileSourceCache] = useState<
+    Readonly<Record<string, { readonly loading: boolean; readonly text?: string; readonly error?: string }>>
+  >({})
+  const fileSourceCacheRef = useRef(fileSourceCache)
+  fileSourceCacheRef.current = fileSourceCache
+  const fileSourceInFlightRef = useRef(new Set<string>())
 
   useEffect(() => {
-    cacheGenerationRef.current += 1
-    setFileDiffCache({})
-    fileDiffInFlightRef.current.clear()
-  }, [cwd, threadId, effectiveRepoPath, refreshNonce])
+    const prefix = `${cacheScopeKey}::`
+    setFileDiffCache(prev => {
+      const keys = Object.keys(prev)
+      if (keys.every(key => key.startsWith(prefix))) return prev
+      const kept: Record<string, { readonly loading: boolean; readonly data?: GitReadonlyFileDiff; readonly error?: string }> = {}
+      for (const key of keys) {
+        if (key.startsWith(prefix)) kept[key] = prev[key]
+      }
+      return kept
+    })
+    setFileSourceCache(prev => {
+      const keys = Object.keys(prev)
+      if (keys.every(key => key.startsWith(prefix))) return prev
+      const kept: Record<string, { readonly loading: boolean; readonly text?: string; readonly error?: string }> = {}
+      for (const key of keys) {
+        if (key.startsWith(prefix)) kept[key] = prev[key]
+      }
+      return kept
+    })
+  }, [cacheScopeKey])
+
+  const loadSourceFile = useCallback((sourcePath: string, force = false): void => {
+    if (!projectAvailable) return
+    const cacheKey = scopedCacheKey(sourcePath)
+    if (!force && (fileSourceInFlightRef.current.has(cacheKey) || fileSourceCacheRef.current[cacheKey]?.text !== undefined)) return
+    fileSourceInFlightRef.current.add(cacheKey)
+    setFileSourceCache(prev => ({ ...prev, [cacheKey]: { loading: true } }))
+    void api.conversationProjectWorkbench({
+      ...target,
+      action: { kind: 'file', path: sourcePath },
+    }).then(result => {
+      fileSourceInFlightRef.current.delete(cacheKey)
+      if (!aliveRef.current) return
+      if (!result.ok) {
+        setFileSourceCache(prev => ({ ...prev, [cacheKey]: { loading: false, error: result.error } }))
+        return
+      }
+      if (result.kind === 'file') {
+        setFileSourceCache(prev => ({ ...prev, [cacheKey]: { loading: false, text: result.text } }))
+      }
+    }).catch(error => {
+      fileSourceInFlightRef.current.delete(cacheKey)
+      if (!aliveRef.current) return
+      setFileSourceCache(prev => ({ ...prev, [cacheKey]: { loading: false, error: conversationError(error) } }))
+    })
+  }, [projectAvailable, scopedCacheKey, target])
 
   const loadGitFileDiff = useCallback((
     key: string,
@@ -592,10 +644,10 @@ function ConversationChangesPanelInner({
     baseBranch?: string,
     force = false,
   ): void => {
-    if (!force && (fileDiffInFlightRef.current.has(key) || fileDiffCacheRef.current[key]?.data)) return
-    const generation = cacheGenerationRef.current
-    fileDiffInFlightRef.current.add(key)
-    setFileDiffCache(prev => ({ ...prev, [key]: { loading: true } }))
+    const cacheKey = scopedCacheKey(key)
+    if (!force && (fileDiffInFlightRef.current.has(cacheKey) || fileDiffCacheRef.current[cacheKey]?.data)) return
+    fileDiffInFlightRef.current.add(cacheKey)
+    setFileDiffCache(prev => ({ ...prev, [cacheKey]: { loading: true } }))
     void api.conversationProjectWorkbench({
       ...target,
       action: {
@@ -606,23 +658,21 @@ function ConversationChangesPanelInner({
         ...(effectiveRepoPath ? { repoPath: effectiveRepoPath } : {}),
       },
     }).then(result => {
-      if (cacheGenerationRef.current !== generation) return
-      fileDiffInFlightRef.current.delete(key)
+      fileDiffInFlightRef.current.delete(cacheKey)
       if (!aliveRef.current) return
       if (!result.ok) {
-        setFileDiffCache(prev => ({ ...prev, [key]: { loading: false, error: result.error } }))
+        setFileDiffCache(prev => ({ ...prev, [cacheKey]: { loading: false, error: result.error } }))
         return
       }
       if (result.kind === 'diff') {
-        setFileDiffCache(prev => ({ ...prev, [key]: { loading: false, data: result } }))
+        setFileDiffCache(prev => ({ ...prev, [cacheKey]: { loading: false, data: result } }))
       }
     }).catch(error => {
-      if (cacheGenerationRef.current !== generation) return
-      fileDiffInFlightRef.current.delete(key)
+      fileDiffInFlightRef.current.delete(cacheKey)
       if (!aliveRef.current) return
-      setFileDiffCache(prev => ({ ...prev, [key]: { loading: false, error: conversationError(error) } }))
+      setFileDiffCache(prev => ({ ...prev, [cacheKey]: { loading: false, error: conversationError(error) } }))
     })
-  }, [effectiveRepoPath, target])
+  }, [effectiveRepoPath, scopedCacheKey, target])
 
   const workspaceItemByKey = useMemo(
     () => new Map(workspaceItems.map(item => [item.key, item])),
@@ -642,7 +692,7 @@ function ConversationChangesPanelInner({
       const item = branchItemByKey.get(fileKey)
       if (item) loadGitFileDiff(item.key, item.path, 'branch', effectiveBaseBranch)
     }
-  }, [branchItemByKey, effectiveBaseBranch, loadGitFileDiff, refreshNonce, requestedScope, selected, workspaceItemByKey])
+  }, [branchItemByKey, effectiveBaseBranch, loadGitFileDiff, requestedScope, selected, workspaceItemByKey])
 
   const retryFileDiff = useCallback((fileKey: string) => {
     if (requestedScope === 'workspace') {
@@ -654,11 +704,6 @@ function ConversationChangesPanelInner({
     }
   }, [branchItemByKey, effectiveBaseBranch, loadGitFileDiff, requestedScope, workspaceItemByKey])
 
-  const registerCardEl = useCallback((fileKey: string, el: HTMLElement | null) => {
-    if (el) cardRefs.current.set(fileKey, el)
-    else cardRefs.current.delete(fileKey)
-  }, [])
-
   // Current visible file keys across whichever scope is active.
   const activeFileList = useMemo(() => {
     if (requestedScope === 'turn') {
@@ -668,6 +713,8 @@ function ConversationChangesPanelInner({
         status: f.status,
         additions: f.additions,
         deletions: f.deletions,
+        isArtifact: f.isArtifact,
+        badge: f.badge,
       }))
     }
     if (requestedScope === 'branch') {
@@ -677,6 +724,8 @@ function ConversationChangesPanelInner({
         status: f.status,
         additions: f.additions,
         deletions: f.deletions,
+        isArtifact: false,
+        badge: undefined,
       }))
     }
     return workspaceItems.map(f => ({
@@ -685,8 +734,10 @@ function ConversationChangesPanelInner({
       status: f.status,
       additions: f.additions,
       deletions: f.deletions,
+      isArtifact: false,
+      badge: hasMixedStaging && f.staged ? '已暂存' : undefined,
     }))
-  }, [branchDiffState.items, requestedScope, turnDiffFiles, workspaceItems])
+  }, [branchDiffState.items, hasMixedStaging, requestedScope, turnDiffFiles, workspaceItems])
 
   const totals = useMemo(() => ({
     files: activeFileList.length,
@@ -694,62 +745,137 @@ function ConversationChangesPanelInner({
     deletions: activeFileList.reduce((sum, item) => sum + item.deletions, 0),
   }), [activeFileList])
 
-  // Auto-expand initial files & scroll to focusPath when scope/data changes.
-  const scopeSignature = `${requestedScope}|${activeTurn?.runId ?? ''}|${effectiveRepoPath ?? ''}|${effectiveBaseBranch}|${surface.focusPath ?? ''}`
+  // Sync selected file, view mode, and focused line whenever surface navigation updates.
+  const isScopeDataReady = requestedScope === 'turn'
+    ? !turnDiffState.loading
+    : requestedScope === 'workspace'
+      ? inspectState.key === inspectKey && !inspectState.loading
+      : inspectState.key === inspectKey && !inspectState.loading && branchDiffState.key === branchDiffKey && !branchDiffState.loading
+  const scopeSignature = `${requestedScope}|${activeTurn?.runId ?? ''}|${effectiveRepoPath ?? ''}|${effectiveBaseBranch}|${surface.focusPath ?? ''}|${surface.focusLine ?? ''}|${surface.viewMode ?? ''}`
   const lastAppliedSigRef = useRef('')
 
   useEffect(() => {
-    if (activeFileList.length === 0) return
-    const focusPath = surface.focusPath
+    if (!isScopeDataReady || activeFileList.length === 0) return
+    const focusPath = surface.focusPath ? normalizeComparePath(surface.focusPath) : undefined
     const matchedFocus = focusPath
-      ? activeFileList.find(item => item.path === focusPath || item.path.endsWith(`/${focusPath}`))
+      ? activeFileList.find(item => {
+          const itemPath = normalizeComparePath(item.path)
+          return itemPath === focusPath || itemPath.endsWith(`/${focusPath}`) || focusPath.endsWith(`/${itemPath}`)
+        })
       : undefined
-    if (lastAppliedSigRef.current === scopeSignature && !matchedFocus) return
+    if (lastAppliedSigRef.current === scopeSignature) return
     lastAppliedSigRef.current = scopeSignature
 
-    if (matchedFocus) {
-      setExpandedKeys(new Set([matchedFocus.key]))
-      setFocusedKey(matchedFocus.key)
+    if (surface.viewMode) {
+      setViewMode(surface.viewMode)
+    }
+    setActiveFocusLine(surface.focusLine)
+
+    const targetItem = matchedFocus ?? activeFileList[0]
+    setFocusedKey(targetItem?.key ?? null)
+    setFileQuery('')
+    scrollRootRef.current?.scrollTo({ top: 0 })
+    if (targetItem) {
       requestAnimationFrame(() => {
-        cardRefs.current.get(matchedFocus.key)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+        railRefs.current.get(targetItem.key)?.scrollIntoView({ block: 'nearest' })
       })
-      return
     }
-    const defaultKeys = new Set(activeFileList.slice(0, AUTO_EXPAND_LIMIT).map(item => item.key))
-    setExpandedKeys(defaultKeys)
-    setFocusedKey(null)
-  }, [activeFileList, scopeSignature, surface.focusPath])
+  }, [activeFileList, isScopeDataReady, scopeSignature, surface.focusLine, surface.focusPath, surface.viewMode])
 
-  const toggleFileExpanded = useCallback((key: string) => {
-    setExpandedKeys(prev => {
-      const next = new Set(prev)
-      if (next.has(key)) next.delete(key)
-      else next.add(key)
-      return next
-    })
-  }, [])
+  const selectedFileKey = useMemo(() => {
+    if (activeFileList.length === 0) return null
+    if (focusedKey && activeFileList.some(item => item.key === focusedKey)) return focusedKey
+    return activeFileList[0]?.key ?? null
+  }, [activeFileList, focusedKey])
 
-  const allExpanded = activeFileList.length > 0 && activeFileList.every(item => expandedKeys.has(item.key))
-  const toggleExpandAll = useCallback(() => {
-    if (allExpanded) {
-      setExpandedKeys(new Set())
-    } else {
-      setExpandedKeys(new Set(activeFileList.map(item => item.key)))
+  const selectedFileIndex = useMemo(
+    () => (selectedFileKey ? activeFileList.findIndex(item => item.key === selectedFileKey) : -1),
+    [activeFileList, selectedFileKey],
+  )
+
+  const selectedFileItem = useMemo(
+    () => (selectedFileKey ? activeFileList.find(item => item.key === selectedFileKey) ?? null : null),
+    [activeFileList, selectedFileKey],
+  )
+
+  const canViewSelectedSource = Boolean(
+    projectAvailable && selectedFileItem && selectedFileItem.status !== 'deleted' && !selectedFileItem.isArtifact,
+  )
+
+  const selectedSourcePath = useMemo(() => {
+    if (!selectedFileItem || selectedFileItem.isArtifact) return null
+    if (requestedScope !== 'turn' && effectiveRepoPath) {
+      return `${effectiveRepoPath}/${selectedFileItem.path}`
     }
-  }, [activeFileList, allExpanded])
+    return selectedFileItem.path
+  }, [effectiveRepoPath, requestedScope, selectedFileItem])
 
-  const jumpToFile = useCallback((key: string) => {
-    setExpandedKeys(prev => {
-      if (prev.has(key)) return prev
-      const next = new Set(prev)
-      next.add(key)
-      return next
-    })
+  useEffect(() => {
+    if (!selected || viewMode !== 'source' || !canViewSelectedSource || !selectedSourcePath) return
+    loadSourceFile(selectedSourcePath)
+  }, [canViewSelectedSource, loadSourceFile, selected, selectedSourcePath, viewMode])
+
+  // Drive active diff load directly from parent and softly prefetch immediate neighbors so < / > stepping feels instant.
+  useEffect(() => {
+    if (!selected || !selectedFileKey) return
+    if (viewMode === 'diff' && (requestedScope === 'workspace' || requestedScope === 'branch')) {
+      ensureFileDiffLoaded(selectedFileKey)
+    }
+    if (activeFileList.length <= 1 || selectedFileIndex < 0) return
+    const timer = window.setTimeout(() => {
+      const neighborIndices = [
+        (selectedFileIndex + 1) % activeFileList.length,
+        (selectedFileIndex - 1 + activeFileList.length) % activeFileList.length,
+      ]
+      for (const idx of neighborIndices) {
+        const neighbor = activeFileList[idx]
+        if (!neighbor || neighbor.key === selectedFileKey) continue
+        if (viewMode === 'diff' && (requestedScope === 'workspace' || requestedScope === 'branch')) {
+          ensureFileDiffLoaded(neighbor.key)
+        } else if (viewMode === 'source' && projectAvailable && neighbor.status !== 'deleted' && !neighbor.isArtifact) {
+          const neighborPath = requestedScope !== 'turn' && effectiveRepoPath
+            ? `${effectiveRepoPath}/${neighbor.path}`
+            : neighbor.path
+          loadSourceFile(neighborPath)
+        }
+      }
+    }, 90)
+    return () => window.clearTimeout(timer)
+  }, [
+    activeFileList,
+    effectiveRepoPath,
+    ensureFileDiffLoaded,
+    loadSourceFile,
+    projectAvailable,
+    requestedScope,
+    selected,
+    selectedFileIndex,
+    selectedFileKey,
+    viewMode,
+  ])
+
+  const selectFile = useCallback((key: string) => {
     setFocusedKey(key)
+    setActiveFocusLine(undefined)
+    scrollRootRef.current?.scrollTo({ top: 0 })
     requestAnimationFrame(() => {
-      cardRefs.current.get(key)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      railRefs.current.get(key)?.scrollIntoView({ block: 'nearest' })
     })
   }, [])
+
+  const filteredFileList = useMemo(() => {
+    const keyword = fileQuery.trim().toLowerCase()
+    if (!keyword) return activeFileList
+    return activeFileList.filter(item => item.path.toLowerCase().includes(keyword))
+  }, [activeFileList, fileQuery])
+
+  const stepSelectedFile = useCallback((delta: -1 | 1) => {
+    if (activeFileList.length <= 1) return
+    const current = selectedFileIndex >= 0 ? selectedFileIndex : 0
+    const next = (current + delta + activeFileList.length) % activeFileList.length
+    const targetItem = activeFileList[next]
+    if (targetItem) selectFile(targetItem.key)
+  }, [activeFileList, selectFile, selectedFileIndex])
 
   const toggleLayout = useCallback(() => {
     setLayout(prev => {
@@ -759,29 +885,23 @@ function ConversationChangesPanelInner({
     })
   }, [])
 
-  const toggleWrapLines = useCallback(() => {
-    setWrapLines(prev => {
-      const next = !prev
-      saveWrap(next)
-      return next
-    })
+  const toggleFileList = useCallback(() => {
+    setWideRailOpen(v => !v)
   }, [])
 
-  const toggleFileList = useCallback(() => {
-    if (isWide) setWideRailOpen(v => !v)
-    else setNarrowIndexOpen(v => !v)
-  }, [isWide])
+  const updateScopeSurface = useCallback((next: {
+    readonly scope: ConversationChangesScope
+    readonly runId?: string
+    readonly repoPath?: string
+  }) => {
+    onUpdateSurface(conversationChangesSurface({
+      ...next,
+      viewMode,
+      ...(surface.inspectCode ? { inspectCode: true } : {}),
+    }))
+  }, [onUpdateSurface, surface.inspectCode, viewMode])
 
-  const openFileWithRepo = useCallback((relPath: string) => {
-    if (!onOpenFile) return
-    if (requestedScope !== 'turn' && effectiveRepoPath) {
-      onOpenFile(`${effectiveRepoPath}/${relPath}`)
-      return
-    }
-    onOpenFile(relPath)
-  }, [effectiveRepoPath, onOpenFile, requestedScope])
-
-  const stableOpenFile = onOpenFile ? openFileWithRepo : undefined
+  const noopToggle = useCallback(() => {}, [])
 
   const scopeLabel = requestedScope === 'workspace'
     ? '未提交改动'
@@ -793,7 +913,7 @@ function ConversationChangesPanelInner({
 
   const gitSnapshot = project?.git.available ? project.git.snapshot : undefined
   const effectiveLayout: DiffViewLayout = isWide ? layout : 'unified'
-  const fileListActive = isWide ? wideRailOpen : narrowIndexOpen
+  const fileListActive = wideRailOpen
 
   const isLoading = (requestedScope === 'turn' && turnDiffState.loading)
     || ((requestedScope === 'workspace' || requestedScope === 'branch') && inspectState.loading && !project)
@@ -807,20 +927,49 @@ function ConversationChangesPanelInner({
 
   const showRepoSwitcher = (requestedScope === 'workspace' || requestedScope === 'branch')
     && Boolean(project?.gitRepos && project.gitRepos.length > 1)
-  const refreshChanges = useCallback(() => setRefreshNonce(v => v + 1), [])
-  const showDeliveryDock = Boolean(
-    canDeliverSession
-    && linkedSession
-    && onOpenDeliveryDialog
-    && requestedScope === 'workspace'
-    && project?.git.available,
+
+  const selectedSourceEntry = selectedSourcePath ? fileSourceCache[scopedCacheKey(selectedSourcePath)] : undefined
+  const selectedFileDisplay = useMemo(
+    () => (selectedFileItem ? splitDisplayFilePath(selectedFileItem.path) : null),
+    [selectedFileItem],
   )
+  const showTrailingChrome = Boolean(onToggleExpand || onClose)
 
   return (
-    <div ref={panelRef} className="conversation-changes-panel" aria-label="代码变更审查">
+    <div
+      ref={panelRef}
+      className="conversation-changes-panel"
+      data-modal={onClose && !ownsPanelHeader ? 'true' : undefined}
+      data-owns-header={ownsPanelHeader ? 'true' : undefined}
+      aria-label="代码变更审查"
+    >
       {/* Pinned single-row toolbar (opaque, no backdrop-filter) */}
       <div className="conversation-changes-toolbar">
         <div className="conversation-changes-toolbar-left">
+          {ownsPanelHeader && onOpenLauncher && (
+            <Tooltip label="打开面板" side="bottom">
+              <button
+                type="button"
+                className="my-icon-control conversation-changes-icon-btn"
+                aria-label="打开面板"
+                onClick={onOpenLauncher}
+              >
+                <Plus size={14} aria-hidden="true" />
+              </button>
+            </Tooltip>
+          )}
+          {onBackToWorkspace && (
+            <Tooltip label="返回工作区" side="bottom">
+              <button
+                type="button"
+                className="my-icon-control conversation-changes-icon-btn"
+                aria-label="返回工作区"
+                onClick={onBackToWorkspace}
+              >
+                <ArrowLeft size={13} aria-hidden="true" />
+              </button>
+            </Tooltip>
+          )}
           <Dropdown
             align="left"
             width={248}
@@ -845,7 +994,7 @@ function ConversationChangesPanelInner({
                       selected={requestedScope === 'workspace'}
                       onClick={() => {
                         dismiss()
-                        onUpdateSurface(conversationChangesSurface({ scope: 'workspace', repoPath: activeRepoPath }))
+                        updateScopeSurface({ scope: 'workspace', repoPath: activeRepoPath })
                       }}
                     >
                       未提交改动
@@ -854,7 +1003,7 @@ function ConversationChangesPanelInner({
                       selected={requestedScope === 'branch'}
                       onClick={() => {
                         dismiss()
-                        onUpdateSurface(conversationChangesSurface({ scope: 'branch', repoPath: activeRepoPath }))
+                        updateScopeSurface({ scope: 'branch', repoPath: activeRepoPath })
                       }}
                     >
                       分支比较
@@ -871,7 +1020,7 @@ function ConversationChangesPanelInner({
                         selected={requestedScope === 'turn' && activeTurn?.runId === opt.runId}
                         onClick={() => {
                           dismiss()
-                          onUpdateSurface(conversationChangesSurface({ scope: 'turn', runId: opt.runId }))
+                          updateScopeSurface({ scope: 'turn', runId: opt.runId })
                         }}
                       >
                         <span className="conversation-changes-turn-opt">
@@ -920,10 +1069,10 @@ function ConversationChangesPanelInner({
                         selected={(effectiveRepoPath ?? '') === repo}
                         onClick={() => {
                           dismiss()
-                          onUpdateSurface(conversationChangesSurface({
+                          updateScopeSurface({
                             scope: requestedScope,
                             repoPath: repo,
-                          }))
+                          })
                         }}
                       >
                         {repo || '主目录'}
@@ -946,18 +1095,56 @@ function ConversationChangesPanelInner({
         <div className="conversation-changes-toolbar-right">
           {activeFileList.length > 0 && (
             <>
-              <Tooltip label={wrapLines ? '取消自动换行' : '自动换行'} side="bottom">
+              {isWide && activeFileList.length > 1 && (
+                <div className="conversation-changes-stepper" role="group" aria-label="切换文件">
+                  <Tooltip label="上一个文件" side="bottom">
+                    <button
+                      type="button"
+                      className="my-icon-control conversation-changes-icon-btn"
+                      aria-label="上一个文件"
+                      onClick={() => stepSelectedFile(-1)}
+                    >
+                      <ChevronLeft size={13} aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                  <span className="conversation-changes-step-count tabular-nums">
+                    {selectedFileIndex >= 0 ? selectedFileIndex + 1 : 1}/{activeFileList.length}
+                  </span>
+                  <Tooltip label="下一个文件" side="bottom">
+                    <button
+                      type="button"
+                      className="my-icon-control conversation-changes-icon-btn"
+                      aria-label="下一个文件"
+                      onClick={() => stepSelectedFile(1)}
+                    >
+                      <ChevronRight size={13} aria-hidden="true" />
+                    </button>
+                  </Tooltip>
+                </div>
+              )}
+
+              <Segmented size="sm" value={viewMode} ariaLabel="切换视图" className="conversation-changes-view-switch">
                 <button
                   type="button"
-                  className="my-icon-control conversation-changes-icon-btn"
-                  aria-label={wrapLines ? '取消自动换行' : '自动换行'}
-                  aria-pressed={wrapLines}
-                  onClick={toggleWrapLines}
+                  className="my-segment my-segment-label"
+                  aria-pressed={viewMode === 'diff'}
+                  onClick={() => setViewMode('diff')}
                 >
-                  <WrapText size={13} aria-hidden="true" />
+                  Diff
                 </button>
-              </Tooltip>
-              {isWide && (
+                <button
+                  type="button"
+                  className="my-segment my-segment-label"
+                  aria-pressed={viewMode === 'source'}
+                  disabled={!canViewSelectedSource}
+                  title={!canViewSelectedSource ? (selectedFileItem?.status === 'deleted' ? '已删除文件无源码' : '当前条目不支持源码视图') : '查看完整源码'}
+                  onClick={() => setViewMode('source')}
+                >
+                  源码
+                </button>
+              </Segmented>
+
+              {isWide && viewMode === 'diff' && (
                 <Tooltip label={layout === 'unified' ? '切换分栏对比' : '切换统一视图'} side="bottom">
                   <button
                     type="button"
@@ -970,17 +1157,7 @@ function ConversationChangesPanelInner({
                   </button>
                 </Tooltip>
               )}
-              <Tooltip label={allExpanded ? '全部折叠' : '全部展开'} side="bottom">
-                <button
-                  type="button"
-                  className="my-icon-control conversation-changes-icon-btn"
-                  aria-label={allExpanded ? '全部折叠' : '全部展开'}
-                  onClick={toggleExpandAll}
-                >
-                  {allExpanded ? <ChevronsDownUp size={13} aria-hidden="true" /> : <ChevronsUpDown size={13} aria-hidden="true" />}
-                </button>
-              </Tooltip>
-              {activeFileList.length > 1 && (
+              {isWide && activeFileList.length > 1 && (
                 <Tooltip label={fileListActive ? '隐藏文件目录' : `文件目录 (${activeFileList.length})`} side="bottom">
                   <button
                     type="button"
@@ -996,27 +1173,45 @@ function ConversationChangesPanelInner({
             </>
           )}
 
-          <Tooltip label="刷新" side="bottom">
-            <button
-              type="button"
-              className="my-icon-control conversation-changes-icon-btn"
-              aria-label="刷新变更"
-              disabled={isLoading}
-              onClick={() => setRefreshNonce(v => v + 1)}
-            >
-              {isLoading ? <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" /> : <RefreshCw size={13} aria-hidden="true" />}
-            </button>
-          </Tooltip>
-
-          {requestedScope === 'turn' && canRollback && onRollbackRun && activeTurn?.rollbackTarget && (
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => onRollbackRun(activeTurn.rollbackTarget!.runId, activeTurn.rollbackTarget!.boundary)}
-            >
-              <RotateCcw size={12} aria-hidden="true" />
-              <span>撤销</span>
-            </Button>
+          {showTrailingChrome && (
+            <>
+              <span className="conversation-changes-toolbar-divider" aria-hidden="true" />
+              {onToggleExpand && (expanded ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="conversation-changes-exit-fullscreen-btn"
+                  onClick={onToggleExpand}
+                >
+                  <Minimize2 size={12} aria-hidden="true" />
+                  <span>退出全屏</span>
+                </Button>
+              ) : (
+                <Tooltip label="全屏视图" side="bottom">
+                  <button
+                    type="button"
+                    className="my-icon-control conversation-changes-icon-btn"
+                    aria-label="全屏视图"
+                    aria-pressed={false}
+                    onClick={onToggleExpand}
+                  >
+                    <Maximize2 size={13} aria-hidden="true" />
+                  </button>
+                </Tooltip>
+              ))}
+              {onClose && (
+                <Tooltip label={ownsPanelHeader ? (expanded ? '关闭变更' : '关闭差异面板') : '关闭 (Esc)'} side="bottom">
+                  <button
+                    type="button"
+                    className="my-icon-control conversation-changes-icon-btn"
+                    aria-label={ownsPanelHeader ? (expanded ? '关闭变更' : '关闭差异面板') : '关闭代码变更审查'}
+                    onClick={onClose}
+                  >
+                    <X size={14} aria-hidden="true" />
+                  </button>
+                </Tooltip>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -1045,42 +1240,209 @@ function ConversationChangesPanelInner({
         </div>
       )}
 
-      {/* Narrow-mode collapsible file jump list */}
-      {!isWide && activeFileList.length > 1 && (
-        <DisclosureGrid mode="flow" open={narrowIndexOpen}>
-          <ul className="conversation-changes-index my-scrollbar" aria-label="变更文件目录">
-            {activeFileList.map(item => {
-              const { fileName, compactDirectory } = splitDisplayFilePath(item.path)
-              return (
-                <li key={item.key}>
-                  <button
-                    type="button"
-                    className="conversation-changes-index-row"
-                    data-active={focusedKey === item.key ? 'true' : undefined}
-                    title={item.path}
-                    onClick={() => jumpToFile(item.key)}
-                  >
-                    <span className="conversation-diff-status-code" data-kind={item.status} aria-hidden="true">
-                      {STATUS_LETTER[item.status]}
+      {/* Side-panel single-row active file picker + prev/next stepper (scales cleanly from 1 to 100+ files) */}
+      {!isWide && activeFileList.length > 0 && selectedFileItem && selectedFileDisplay && (
+        <div className="conversation-changes-filebar">
+          {activeFileList.length > 1 ? (
+            <Dropdown
+              align="left"
+              width={340}
+              className="min-w-0 flex-1"
+              trigger={({ open, toggle }) => (
+                <button
+                  type="button"
+                  className="conversation-changes-filebar-trigger"
+                  aria-expanded={open}
+                  aria-haspopup="menu"
+                  title={selectedFileItem.path}
+                  onClick={toggle}
+                >
+                  {selectedFileItem.isArtifact ? (
+                    <Layers size={12} className="conversation-changed-file-icon" aria-hidden="true" />
+                  ) : (
+                    <span className="conversation-changed-file-status" data-kind={selectedFileItem.status} aria-hidden="true">
+                      {STATUS_LETTER[selectedFileItem.status]}
                     </span>
-                    <span className="conversation-changes-index-name">{fileName}</span>
-                    {compactDirectory && <span className="conversation-changes-index-dir">{compactDirectory}</span>}
-                    {(item.additions > 0 || item.deletions > 0) && (
-                      <span className="conversation-changed-flat-stats tabular-nums">
-                        {item.additions > 0 && <span className="is-added">+{item.additions}</span>}
-                        {item.deletions > 0 && <span className="is-removed">−{item.deletions}</span>}
-                      </span>
+                  )}
+                  <span className="conversation-changes-filebar-name">{selectedFileDisplay.fileName}</span>
+                  {selectedFileDisplay.compactDirectory && (
+                    <span className="conversation-changes-filebar-dir">{selectedFileDisplay.compactDirectory}</span>
+                  )}
+                  {selectedFileItem.badge && (
+                    <span className="conversation-diff-section-badge">{selectedFileItem.badge}</span>
+                  )}
+                  {viewMode === 'source' && activeFocusLine !== undefined ? (
+                    <span className="conversation-changes-line-badge tabular-nums">L{activeFocusLine}</span>
+                  ) : (selectedFileItem.additions > 0 || selectedFileItem.deletions > 0) && (
+                    <span className="conversation-changed-flat-stats tabular-nums">
+                      {selectedFileItem.additions > 0 && <span className="is-added">+{selectedFileItem.additions}</span>}
+                      {selectedFileItem.deletions > 0 && <span className="is-removed">−{selectedFileItem.deletions}</span>}
+                    </span>
+                  )}
+                  <ChevronDown size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                </button>
+              )}
+            >
+              {(dismiss) => (
+                <>
+                  {activeFileList.length >= FILE_SEARCH_THRESHOLD && (
+                    <div className="conversation-changes-picker-search" onClick={e => e.stopPropagation()}>
+                      <Search size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                      <input
+                        type="text"
+                        className="conversation-changes-picker-input"
+                        value={fileQuery}
+                        placeholder={`筛选 ${activeFileList.length} 个文件…`}
+                        aria-label="筛选变更文件"
+                        onChange={e => setFileQuery(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  <div className="conversation-changes-picker-list my-scrollbar">
+                    {filteredFileList.length === 0 ? (
+                      <div className="conversation-changes-picker-empty">无匹配文件</div>
+                    ) : (
+                      filteredFileList.map(item => {
+                        const { fileName, compactDirectory } = splitDisplayFilePath(item.path)
+                        return (
+                          <DropdownItem
+                            key={item.key}
+                            selected={selectedFileKey === item.key}
+                            onClick={() => {
+                              dismiss()
+                              setFileQuery('')
+                              selectFile(item.key)
+                            }}
+                          >
+                            <span className="conversation-changes-picker-opt" title={item.path}>
+                              {item.isArtifact ? (
+                                <Layers size={12} className="conversation-changed-file-icon" aria-hidden="true" />
+                              ) : (
+                                <span className="conversation-changed-file-status" data-kind={item.status} aria-hidden="true">
+                                  {STATUS_LETTER[item.status]}
+                                </span>
+                              )}
+                              <span className="conversation-changes-picker-name">{fileName}</span>
+                              {compactDirectory && (
+                                <span className="conversation-changes-picker-dir">{compactDirectory}</span>
+                              )}
+                              {(item.additions > 0 || item.deletions > 0) && (
+                                <span className="conversation-changed-flat-stats tabular-nums">
+                                  {item.additions > 0 && <span className="is-added">+{item.additions}</span>}
+                                  {item.deletions > 0 && <span className="is-removed">−{item.deletions}</span>}
+                                </span>
+                              )}
+                            </span>
+                          </DropdownItem>
+                        )
+                      })
                     )}
-                  </button>
-                </li>
-              )
-            })}
-          </ul>
-        </DisclosureGrid>
+                  </div>
+                </>
+              )}
+            </Dropdown>
+          ) : (
+            <div className="conversation-changes-filebar-static" title={selectedFileItem.path}>
+              {selectedFileItem.isArtifact ? (
+                <Layers size={12} className="conversation-changed-file-icon" aria-hidden="true" />
+              ) : (
+                <span className="conversation-changed-file-status" data-kind={selectedFileItem.status} aria-hidden="true">
+                  {STATUS_LETTER[selectedFileItem.status]}
+                </span>
+              )}
+              <span className="conversation-changes-filebar-name">{selectedFileDisplay.fileName}</span>
+              {selectedFileDisplay.compactDirectory && (
+                <span className="conversation-changes-filebar-dir">{selectedFileDisplay.compactDirectory}</span>
+              )}
+              {selectedFileItem.badge && (
+                <span className="conversation-diff-section-badge">{selectedFileItem.badge}</span>
+              )}
+              {viewMode === 'source' && activeFocusLine !== undefined ? (
+                <span className="conversation-changes-line-badge tabular-nums">L{activeFocusLine}</span>
+              ) : (selectedFileItem.additions > 0 || selectedFileItem.deletions > 0) && (
+                <span className="conversation-changed-flat-stats tabular-nums">
+                  {selectedFileItem.additions > 0 && <span className="is-added">+{selectedFileItem.additions}</span>}
+                  {selectedFileItem.deletions > 0 && <span className="is-removed">−{selectedFileItem.deletions}</span>}
+                </span>
+              )}
+            </div>
+          )}
+
+          {activeFileList.length > 1 && (
+            <div className="conversation-changes-filebar-stepper" role="group" aria-label="切换文件">
+              <Tooltip label="上一个文件" side="bottom">
+                <button
+                  type="button"
+                  className="my-icon-control conversation-changes-icon-btn"
+                  aria-label="上一个文件"
+                  onClick={() => stepSelectedFile(-1)}
+                >
+                  <ChevronLeft size={13} aria-hidden="true" />
+                </button>
+              </Tooltip>
+              <span className="conversation-changes-step-count tabular-nums">
+                {selectedFileIndex >= 0 ? selectedFileIndex + 1 : 1}/{activeFileList.length}
+              </span>
+              <Tooltip label="下一个文件" side="bottom">
+                <button
+                  type="button"
+                  className="my-icon-control conversation-changes-icon-btn"
+                  aria-label="下一个文件"
+                  onClick={() => stepSelectedFile(1)}
+                >
+                  <ChevronRight size={13} aria-hidden="true" />
+                </button>
+              </Tooltip>
+            </div>
+          )}
+        </div>
       )}
 
-      {/* Main split workspace: scrollable diff stream + wide-mode right file rail */}
+      {/* Main split workspace: wide master-detail (left rail + single-file); side panel (single-row file switcher + single-file) */}
       <div className="conversation-changes-workspace">
+        {isWide && wideRailOpen && activeFileList.length > 1 && (
+          <aside className="conversation-changes-rail my-scrollbar" aria-label="变更文件列表">
+            <div className="conversation-changes-rail-head">
+              <span>更改文件</span>
+              <span className="tabular-nums">{activeFileList.length}</span>
+            </div>
+            {activeFileList.length >= RAIL_SEARCH_THRESHOLD && (
+              <div className="conversation-changes-rail-search">
+                <Search size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                <input
+                  type="text"
+                  className="conversation-changes-picker-input"
+                  value={fileQuery}
+                  placeholder="筛选文件…"
+                  aria-label="筛选变更文件"
+                  onChange={e => setFileQuery(e.target.value)}
+                />
+              </div>
+            )}
+            <ul className="conversation-changes-rail-list">
+              {filteredFileList.map(item => {
+                const active = selectedFileKey === item.key
+                return (
+                  <li key={item.key}>
+                    <ChangedFileRow
+                      path={item.path}
+                      status={item.status}
+                      additions={item.additions}
+                      deletions={item.deletions}
+                      active={active}
+                      onSelect={() => selectFile(item.key)}
+                      rowRef={(el) => {
+                        if (el) railRefs.current.set(item.key, el)
+                        else railRefs.current.delete(item.key)
+                      }}
+                    />
+                  </li>
+                )
+              })}
+            </ul>
+          </aside>
+        )}
+
         <div ref={scrollRootRef} className="conversation-changes-scroll my-scrollbar">
           {requestedScope === 'turn' && turnArtifacts.length > 0 && (
             <div className="conversation-changes-artifacts" aria-label="关联产物">
@@ -1113,7 +1475,7 @@ function ConversationChangesPanelInner({
                 actions={<Button size="sm" variant="outline" onClick={() => setRefreshNonce(v => v + 1)}>重试</Button>}
               />
             </div>
-          ) : activeFileList.length === 0 ? (
+          ) : activeFileList.length === 0 || !selectedFileItem ? (
             <div className="conversation-changes-empty">
               <span>
                 {requestedScope === 'workspace'
@@ -1123,9 +1485,77 @@ function ConversationChangesPanelInner({
                     : '本轮无文件变更'}
               </span>
             </div>
+          ) : viewMode === 'source' ? (
+            <article className="conversation-diff-section" data-single="true" data-headless={!isWide ? 'true' : undefined}>
+              {isWide && selectedFileDisplay && (
+                <header className="conversation-diff-section-head">
+                  <div className="conversation-diff-section-static" title={selectedFileItem.path}>
+                    <span className="conversation-diff-status-code" data-kind={selectedFileItem.status} aria-hidden="true">
+                      {STATUS_LETTER[selectedFileItem.status]}
+                    </span>
+                    <span className="conversation-diff-section-name">{selectedFileDisplay.fileName}</span>
+                    {selectedFileDisplay.compactDirectory && (
+                      <span className="conversation-diff-section-dir">{selectedFileDisplay.compactDirectory}</span>
+                    )}
+                    {selectedFileItem.badge && <span className="conversation-diff-section-badge">{selectedFileItem.badge}</span>}
+                  </div>
+                  <div className="conversation-diff-section-right">
+                    {activeFocusLine !== undefined && (
+                      <span className="conversation-changes-line-badge tabular-nums">L{activeFocusLine}</span>
+                    )}
+                  </div>
+                </header>
+              )}
+
+              <div className="conversation-diff-section-body">
+                {!canViewSelectedSource ? (
+                  <div className="conversation-diff-card-state">
+                    <span>
+                      {selectedFileItem.isArtifact
+                        ? '当前为交互产物，请切回 Diff 视图'
+                        : selectedFileItem.status === 'deleted'
+                          ? '该文件在本次变更中已删除'
+                          : '当前环境不可读取完整源码'}
+                    </span>
+                    <button
+                      type="button"
+                      className="conversation-diff-card-retry"
+                      onClick={() => setViewMode('diff')}
+                    >
+                      切换 Diff
+                    </button>
+                  </div>
+                ) : !selectedSourceEntry || selectedSourceEntry.loading ? (
+                  <CodeLoadingSkeleton label="正在读取文件源码" />
+                ) : selectedSourceEntry.error ? (
+                  <div className="conversation-diff-card-state is-error" role="alert">
+                    <span>{selectedSourceEntry.error}</span>
+                    {selectedSourcePath && (
+                      <button
+                        type="button"
+                        className="conversation-diff-card-retry"
+                        onClick={() => loadSourceFile(selectedSourcePath, true)}
+                      >
+                        重试
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <SourceCodePreview
+                    key={selectedSourcePath ?? selectedFileItem.path}
+                    path={selectedFileItem.path}
+                    contents={selectedSourceEntry.text ?? ''}
+                    wrapLines
+                    focusLine={activeFocusLine}
+                    selected={selected}
+                    cachePrefix={`changes-src:${threadId}`}
+                  />
+                )}
+              </div>
+            </article>
           ) : (
             <div className="conversation-changes-list">
-              {requestedScope === 'turn' && turnDiffFiles.map(file => (
+              {requestedScope === 'turn' && turnDiffFiles.filter(f => f.key === selectedFileKey).map(file => (
                 <DiffCodeCard
                   key={file.key}
                   fileKey={file.key}
@@ -1137,19 +1567,19 @@ function ConversationChangesPanelInner({
                   truncated={file.truncated}
                   isArtifact={file.isArtifact}
                   badge={file.badge}
-                  expanded={expandedKeys.has(file.key)}
-                  focused={focusedKey === file.key}
+                  collapsible={false}
+                  hideHeader={!isWide}
+                  expanded
+                  focused
                   layout={effectiveLayout}
-                  wrapLines={wrapLines}
+                  wrapLines
                   scrollRootRef={scrollRootRef}
-                  onToggle={toggleFileExpanded}
-                  onOpenFile={!file.isArtifact ? stableOpenFile : undefined}
-                  onRegisterEl={registerCardEl}
+                  onToggle={noopToggle}
                 />
               ))}
 
-              {requestedScope === 'workspace' && workspaceItems.map(item => {
-                const entry = fileDiffCache[item.key]
+              {requestedScope === 'workspace' && workspaceItems.filter(i => i.key === selectedFileKey).map(item => {
+                const entry = fileDiffCache[scopedCacheKey(item.key)]
                 return (
                   <DiffCodeCard
                     key={item.key}
@@ -1164,22 +1594,22 @@ function ConversationChangesPanelInner({
                     loading={!entry || Boolean(entry.loading)}
                     error={entry?.error}
                     badge={hasMixedStaging && item.staged ? '已暂存' : undefined}
-                    expanded={expandedKeys.has(item.key)}
-                    focused={focusedKey === item.key}
+                    collapsible={false}
+                    hideHeader={!isWide}
+                    expanded
+                    focused
                     layout={effectiveLayout}
-                    wrapLines={wrapLines}
+                    wrapLines
                     scrollRootRef={scrollRootRef}
-                    onToggle={toggleFileExpanded}
+                    onToggle={noopToggle}
                     onEnsureLoaded={ensureFileDiffLoaded}
-                    onOpenFile={stableOpenFile}
                     onRetry={retryFileDiff}
-                    onRegisterEl={registerCardEl}
                   />
                 )
               })}
 
-              {requestedScope === 'branch' && branchDiffState.items.map(item => {
-                const entry = fileDiffCache[item.key]
+              {requestedScope === 'branch' && branchDiffState.items.filter(i => i.key === selectedFileKey).map(item => {
+                const entry = fileDiffCache[scopedCacheKey(item.key)]
                 return (
                   <DiffCodeCard
                     key={item.key}
@@ -1193,66 +1623,23 @@ function ConversationChangesPanelInner({
                     truncated={entry?.data?.truncated}
                     loading={!entry || Boolean(entry.loading)}
                     error={entry?.error}
-                    expanded={expandedKeys.has(item.key)}
-                    focused={focusedKey === item.key}
+                    collapsible={false}
+                    hideHeader={!isWide}
+                    expanded
+                    focused
                     layout={effectiveLayout}
-                    wrapLines={wrapLines}
+                    wrapLines
                     scrollRootRef={scrollRootRef}
-                    onToggle={toggleFileExpanded}
+                    onToggle={noopToggle}
                     onEnsureLoaded={ensureFileDiffLoaded}
-                    onOpenFile={stableOpenFile}
                     onRetry={retryFileDiff}
-                    onRegisterEl={registerCardEl}
                   />
                 )
               })}
             </div>
           )}
         </div>
-
-        {/* Wide/fullscreen right-side file rail (Antigravity-style quick jump) */}
-        {isWide && wideRailOpen && activeFileList.length > 1 && (
-          <aside className="conversation-changes-rail my-scrollbar" aria-label="变更文件列表">
-            <div className="conversation-changes-rail-head">
-              <span>更改</span>
-              <span className="tabular-nums">{activeFileList.length}</span>
-            </div>
-            <ul className="conversation-changes-rail-list">
-              {activeFileList.map(item => {
-                const { fileName, compactDirectory } = splitDisplayFilePath(item.path)
-                return (
-                  <li key={item.key}>
-                    <button
-                      type="button"
-                      className="conversation-changes-rail-row"
-                      data-active={focusedKey === item.key ? 'true' : undefined}
-                      title={item.path}
-                      onClick={() => jumpToFile(item.key)}
-                    >
-                      <span className="conversation-changes-index-name">{fileName}</span>
-                      {compactDirectory && <span className="conversation-changes-index-dir">{compactDirectory}</span>}
-                      <span className="conversation-diff-status-code" data-kind={item.status} aria-hidden="true">
-                        {STATUS_LETTER[item.status]}
-                      </span>
-                    </button>
-                  </li>
-                )
-              })}
-            </ul>
-          </aside>
-        )}
       </div>
-
-      {showDeliveryDock && linkedSession && onOpenDeliveryDialog && (
-        <ChangesDeliveryDock
-          session={linkedSession}
-          repoPath={effectiveRepoPath}
-          currentBranch={gitSnapshot?.branch}
-          fileCount={workspaceItems.length}
-          onRefreshChanges={refreshChanges}
-          onOpenDelivery={onOpenDeliveryDialog}
-        />
-      )}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import '@/my/resource-monitor/resource-monitor.css'
 import { clsx } from 'clsx'
-import { ChevronRight, Gauge, Pause, Play, Settings2, X } from 'lucide-react'
+import { Bot, ChevronRight, Cpu, Gauge, MemoryStick, Pause, Play, Settings2, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 import { api, hasIpc } from '@/api'
@@ -208,20 +208,33 @@ export function ResourceMonitorButton(): JSX.Element | null {
         title={label}
         onClick={() => open ? closePopover(true) : setOpen(true)}
       >
-        <Gauge size={14} strokeWidth={1.7} aria-hidden="true" />
-        {!compact && snapshot && (
+        {(compact || !snapshot) ? (
+          <Gauge size={14} strokeWidth={1.7} aria-hidden="true" />
+        ) : (
           <span className="my-rm-trigger-metric">
             {metricMode === 'agent-load' ? (
               <>
-                <span>{snapshot.runtime.agentProcessCount}</span>
-                <span className="my-rm-trigger-sep">·</span>
-                <span>{Math.round(memPct)}%</span>
+                <span className="my-rm-trigger-pair">
+                  <Bot size={13} strokeWidth={1.7} className="my-rm-trigger-icon" aria-hidden="true" />
+                  <span className="my-rm-trigger-num is-count">{snapshot.runtime.agentProcessCount}</span>
+                </span>
+                <span className="my-rm-trigger-sep" aria-hidden="true">·</span>
+                <span className="my-rm-trigger-pair">
+                  <MemoryStick size={13} strokeWidth={1.7} className="my-rm-trigger-icon" aria-hidden="true" />
+                  <span className="my-rm-trigger-num">{Math.round(memPct)}%</span>
+                </span>
               </>
             ) : (
               <>
-                <span>{Math.round(cpuPct)}%</span>
-                <span className="my-rm-trigger-sep">·</span>
-                <span>{Math.round(memPct)}%</span>
+                <span className="my-rm-trigger-pair">
+                  <Cpu size={13} strokeWidth={1.7} className="my-rm-trigger-icon" aria-hidden="true" />
+                  <span className="my-rm-trigger-num">{Math.round(cpuPct)}%</span>
+                </span>
+                <span className="my-rm-trigger-sep" aria-hidden="true">·</span>
+                <span className="my-rm-trigger-pair">
+                  <MemoryStick size={13} strokeWidth={1.7} className="my-rm-trigger-icon" aria-hidden="true" />
+                  <span className="my-rm-trigger-num">{Math.round(memPct)}%</span>
+                </span>
               </>
             )}
           </span>

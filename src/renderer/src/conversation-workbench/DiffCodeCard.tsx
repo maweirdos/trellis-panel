@@ -1,12 +1,13 @@
 import { parsePatchFiles, processFile, type FileDiffMetadata } from '@pierre/diffs'
 import { FileDiff, type FileDiffOptions } from '@pierre/diffs/react'
-import { ChevronRight, ExternalLink, Layers, Loader2 } from 'lucide-react'
+import { ChevronRight, ExternalLink, Layers } from 'lucide-react'
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { UnifiedDiff } from '@/my/git/UnifiedDiff'
 import { MOTION_DISCLOSURE_MS, usePresence } from '@/my/motion'
 import { useMy } from '@/my/store'
 import { DisclosureGrid } from '@/my/ui'
 import { themeColorScheme } from '@shared/theme'
+import { CodeLoadingSkeleton } from './CodeLoadingSkeleton'
 import { READABLE_CODE_DARK_THEME, READABLE_DIFF_THEME } from './readableDiffTheme'
 import { splitDisplayFilePath } from './turnChangedFiles'
 
@@ -24,10 +25,10 @@ const PIERRE_SURFACE_CSS = `
   :host {
     --diffs-bg: var(--my-bg-canvas);
     --diffs-font-size: var(--my-text-xs);
-    --diffs-line-height: 1.5;
+    --diffs-line-height: 1.55;
     --diffs-font-family: var(--my-font-mono);
-    --diffs-gap-inline: 6px;
-    --diffs-gap-block: 4px;
+    --diffs-gap-inline: 10px;
+    --diffs-gap-block: 6px;
   }
 `
 
@@ -73,6 +74,8 @@ export interface DiffCodeCardProps {
   readonly error?: string
   readonly badge?: string
   readonly isArtifact?: boolean
+  readonly collapsible?: boolean
+  readonly hideHeader?: boolean
   readonly expanded: boolean
   readonly focused?: boolean
   readonly layout: DiffViewLayout
@@ -99,6 +102,8 @@ export const DiffCodeCard = memo(function DiffCodeCard({
   error,
   badge,
   isArtifact = false,
+  collapsible = true,
+  hideHeader = false,
   expanded,
   focused = false,
   layout,
@@ -183,35 +188,55 @@ export const DiffCodeCard = memo(function DiffCodeCard({
       data-diff-file-key={fileKey}
       data-expanded={expanded ? 'true' : 'false'}
       data-focused={focused ? 'true' : undefined}
+      data-single={!collapsible ? 'true' : undefined}
+      data-headless={hideHeader ? 'true' : undefined}
       className="conversation-diff-section"
     >
+      {!hideHeader && (
       <header className="conversation-diff-section-head">
-        <button
-          type="button"
-          className="conversation-diff-section-toggle"
-          aria-expanded={expanded}
-          title={path}
-          onClick={() => onToggle(fileKey)}
-        >
-          <ChevronRight
-            size={12}
-            className="conversation-diff-card-chevron"
-            data-open={expanded ? 'true' : 'false'}
-            aria-hidden="true"
-          />
-          {isArtifact ? (
-            <Layers size={12} className="conversation-changed-file-icon" aria-hidden="true" />
-          ) : (
-            <span className="conversation-diff-status-code" data-kind={status} aria-hidden="true">
-              {STATUS_BADGE[status]}
-            </span>
-          )}
-          <span className="conversation-diff-section-name">{fileName}</span>
-          {compactDirectory && (
-            <span className="conversation-diff-section-dir">{compactDirectory}</span>
-          )}
-          {badge && <span className="conversation-diff-section-badge">{badge}</span>}
-        </button>
+        {collapsible ? (
+          <button
+            type="button"
+            className="conversation-diff-section-toggle"
+            aria-expanded={expanded}
+            title={path}
+            onClick={() => onToggle(fileKey)}
+          >
+            <ChevronRight
+              size={12}
+              className="conversation-diff-card-chevron"
+              data-open={expanded ? 'true' : 'false'}
+              aria-hidden="true"
+            />
+            {isArtifact ? (
+              <Layers size={12} className="conversation-changed-file-icon" aria-hidden="true" />
+            ) : (
+              <span className="conversation-diff-status-code" data-kind={status} aria-hidden="true">
+                {STATUS_BADGE[status]}
+              </span>
+            )}
+            <span className="conversation-diff-section-name">{fileName}</span>
+            {compactDirectory && (
+              <span className="conversation-diff-section-dir">{compactDirectory}</span>
+            )}
+            {badge && <span className="conversation-diff-section-badge">{badge}</span>}
+          </button>
+        ) : (
+          <div className="conversation-diff-section-static" title={path}>
+            {isArtifact ? (
+              <Layers size={12} className="conversation-changed-file-icon" aria-hidden="true" />
+            ) : (
+              <span className="conversation-diff-status-code" data-kind={status} aria-hidden="true">
+                {STATUS_BADGE[status]}
+              </span>
+            )}
+            <span className="conversation-diff-section-name">{fileName}</span>
+            {compactDirectory && (
+              <span className="conversation-diff-section-dir">{compactDirectory}</span>
+            )}
+            {badge && <span className="conversation-diff-section-badge">{badge}</span>}
+          </div>
+        )}
 
         <div className="conversation-diff-section-right">
           {(additions > 0 || deletions > 0) && (
@@ -234,15 +259,13 @@ export const DiffCodeCard = memo(function DiffCodeCard({
           )}
         </div>
       </header>
+      )}
 
       <DisclosureGrid mode="flow" open={expanded} animated={shouldAnimateDisclosure}>
         {bodyPresence.mounted && (
           <div className="conversation-diff-section-body">
             {!nearViewport || loading ? (
-              <div className="conversation-diff-card-state" role="status">
-                <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                <span>读取差异…</span>
-              </div>
+              <CodeLoadingSkeleton label="正在读取代码差异" />
             ) : error ? (
               <div className="conversation-diff-card-state is-error" role="alert">
                 <span>{error}</span>

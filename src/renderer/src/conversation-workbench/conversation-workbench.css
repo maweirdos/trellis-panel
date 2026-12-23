@@ -821,11 +821,20 @@
   display: none;
 }
 
-/* 当操作顶冠或胶囊停靠在编写器上方时，将回到底部按钮移至正文右侧外槽并保留底部呼吸留白，杜绝遮挡末行正文或卡片右上角按钮 */
+/* 当操作顶冠或胶囊停靠在编写器上方时，将回到底部按钮居中锚定在编写器正上方并保留底部留白，避免外槽孤立或遮挡卡片右侧按钮 */
 .acp-content:has(.conversation-top-dock-slot[data-visible='true']) > .conversation-timeline-viewport > .conversation-return-anchor,
 .acp-content:has(> .conversation-composer-dock-shell:not([data-open='false'])) > .conversation-timeline-viewport > .conversation-return-anchor {
   inset-block-end: var(--my-space-12);
-  inset-inline-end: max(var(--my-space-10), calc((100% - var(--my-conversation-width)) / 2 - var(--my-space-44)));
+  inset-inline: 0;
+  margin-inline: auto;
+  justify-content: center;
+  width: fit-content;
+  pointer-events: none;
+}
+
+.acp-content:has(.conversation-top-dock-slot[data-visible='true']) > .conversation-timeline-viewport > .conversation-return-anchor .conversation-return-latest,
+.acp-content:has(> .conversation-composer-dock-shell:not([data-open='false'])) > .conversation-timeline-viewport > .conversation-return-anchor .conversation-return-latest {
+  pointer-events: auto;
 }
 
 .acp-content:has(.conversation-top-dock-slot[data-visible='true']) .conversation-timeline-list-end,
@@ -1982,36 +1991,9 @@
   font-weight: var(--my-weight-medium);
 }
 
-.conversation-engineering-actions {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  gap: var(--my-space-2);
-  padding-inline: var(--my-space-4);
-  border-radius: var(--my-radius-base);
-  background: color-mix(in oklab, var(--my-bg-layer-3) 65%, var(--my-bg-canvas));
-}
-
-.conversation-engineering-actions > .my-run-toolbar {
-  position: relative;
-  padding-inline-start: var(--my-space-4);
-}
-
-.conversation-engineering-actions > .my-run-toolbar::before {
-  content: '';
-  position: absolute;
-  inset-inline-start: 0;
-  height: var(--my-space-14);
-  border-inline-start: 1px solid var(--my-border-strong);
-}
-
 .conversation-workbench .acp-header-actions > button[aria-pressed='true'] {
   color: var(--my-txt-primary);
   background: var(--my-bg-layer-transparent-active);
-}
-
-.my-root .conversation-engineering-actions :is(.my-git-branch-control, .my-run-config-trigger) {
-  max-width: min(16cqw, var(--my-space-160));
 }
 
 @container (max-width: 800px) {
@@ -2020,19 +2002,8 @@
     gap: var(--my-space-4);
   }
 
-  .conversation-workbench .acp-header-actions,
-  .conversation-engineering-actions {
+  .conversation-workbench .acp-header-actions {
     gap: var(--my-space-2);
-  }
-
-  .my-root .conversation-engineering-actions :is(.my-git-branch-trigger, .my-run-config-trigger) {
-    width: var(--my-icon-control-size);
-    justify-content: center;
-    padding-inline: 0;
-  }
-
-  .conversation-engineering-actions :is(.my-git-branch-trigger, .my-run-config-trigger) > :not(:first-child) {
-    display: none;
   }
 }
 

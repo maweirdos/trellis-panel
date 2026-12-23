@@ -1,8 +1,9 @@
 import { clsx } from 'clsx'
-import { ArrowUpCircle, Check, RefreshCw, X } from 'lucide-react'
+import { ArrowUpCircle, Check, Clock, EyeOff, RefreshCw, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 import {
+  AGENT_UPDATE_SNOOZE_PRESETS,
   checkForAgentUpdates,
   cycleSelectedUpdateCandidate,
   dismissAgentUpdate,
@@ -11,6 +12,7 @@ import {
   requestFocusRuntimeInConsole,
   retryAgentUpdate,
   setAgentUpdatePopoverOpen,
+  snoozeAgentUpdate,
   startAgentUpdate,
   useAgentUpdateCenter,
   type AgentUpdateCandidate,
@@ -19,6 +21,7 @@ import {
 import { hasIpc } from '@/api'
 import { ToolBrandIcon } from '@/components/ToolBrandIcon'
 import { MOTION_PAGE_MS, prefersReducedMotion, usePresence } from '@/my/motion'
+import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '@/my/ui'
 import { useApp } from '@/store'
 
 interface RgbColor {
@@ -487,15 +490,54 @@ function UpdateCandidateCard({
         </div>
       </div>
 
-      <button
-        type="button"
-        className="my-runtime-update-dismiss"
-        aria-label={`暂不提醒 ${candidate.name} ${candidate.latestVersion}`}
-        title="暂不提醒此版本"
-        onClick={() => dismissAgentUpdate(candidate)}
+      <Dropdown
+        placement="top"
+        align="right"
+        gap={6}
+        width={184}
+        className="my-runtime-update-dismiss-anchor"
+        trigger={({ open, toggle }) => (
+          <button
+            type="button"
+            className="my-runtime-update-dismiss is-nested"
+            aria-label={`关闭或暂缓 ${candidate.name} ${candidate.latestVersion} 更新提示`}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            title="暂缓或跳过更新提醒"
+            onClick={toggle}
+          >
+            <X size={10} aria-hidden="true" />
+          </button>
+        )}
       >
-        <X size={10} aria-hidden="true" />
-      </button>
+        {(close) => (
+          <>
+            <DropdownHeader>暂缓提醒</DropdownHeader>
+            {AGENT_UPDATE_SNOOZE_PRESETS.map((preset) => (
+              <DropdownItem
+                key={preset.id}
+                icon={<Clock size={13} aria-hidden="true" />}
+                onClick={() => {
+                  close()
+                  snoozeAgentUpdate(candidate.targetId, preset.durationMs)
+                }}
+              >
+                {preset.label}
+              </DropdownItem>
+            ))}
+            <DropdownDivider />
+            <DropdownItem
+              icon={<EyeOff size={13} aria-hidden="true" />}
+              onClick={() => {
+                close()
+                dismissAgentUpdate(candidate)
+              }}
+            >
+              跳过 {candidate.latestVersion}
+            </DropdownItem>
+          </>
+        )}
+      </Dropdown>
     </div>
   )
 }
@@ -618,6 +660,7 @@ export function RuntimeUpdateRailButton({ active }: RuntimeUpdateRailButtonProps
       const target = event.target as Node | null
       if (!target) return
       if (triggerRef.current?.contains(target) || popoverRef.current?.contains(target)) return
+      if (target instanceof Element && target.closest('.my-menu')) return
       closePopover()
     }
     const onKeyDown = (event: KeyboardEvent): void => {

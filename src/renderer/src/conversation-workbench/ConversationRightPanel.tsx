@@ -3,12 +3,14 @@ import { clsx } from 'clsx'
 import {
   FileCode,
   FileDiff,
+  FolderTree,
   Layers,
   LoaderCircle,
   Maximize2,
   MessageSquare,
   Minimize2,
   PanelRightClose,
+  Plus,
   X,
 } from 'lucide-react'
 import {
@@ -72,8 +74,9 @@ function clampPanelWidth(candidate: number, containerWidth: number): number {
 
 const surfaceTypes = {
   file: { label: '文件', icon: FileCode },
-  changes: { label: '变更', icon: FileDiff },
-  thread: { label: '子会话', icon: MessageSquare },
+  files: { label: '文件', icon: FolderTree },
+  changes: { label: '差异', icon: FileDiff },
+  thread: { label: '侧聊', icon: MessageSquare },
   artifact: { label: '产物', icon: Layers },
 }
 
@@ -86,12 +89,27 @@ export function useNarrowConversationPanel(): boolean {
 function resolveSurfaceTitle(
   surface: ConversationRightPanelSurface,
   threadTitle: (threadId: string) => string | undefined,
+  changesLabel?: string,
 ): string {
   const { label } = surfaceTypes[surface.kind]
-  if (surface.kind === 'file') return surface.path
+  if (surface.kind === 'changes' && changesLabel) return changesLabel
+  if (surface.kind === 'file') {
+    const parts = surface.path.replace(/\\/g, '/').split('/').filter(Boolean)
+    return parts.at(-1) ?? surface.path
+  }
+  if (surface.kind === 'files') return label
   if (surface.kind === 'artifact') return surface.title
   if (surface.kind === 'thread') return threadTitle(surface.threadId) ?? label
   return label
+}
+
+function resolveSurfaceTooltip(
+  surface: ConversationRightPanelSurface,
+  threadTitle: (threadId: string) => string | undefined,
+  changesLabel?: string,
+): string {
+  if (surface.kind === 'file') return surface.path
+  return resolveSurfaceTitle(surface, threadTitle, changesLabel)
 }
 
 export interface ConversationFullscreenToolbarProps {
@@ -209,6 +227,7 @@ export function ConversationFullscreenToolbar({
         {surfaces.map((surface, index) => {
           const { icon: Icon } = surfaceTypes[surface.kind]
           const title = resolveSurfaceTitle(surface, threadTitle)
+          const tooltip = resolveSurfaceTooltip(surface, threadTitle)
           const selected = activeTab === 'panel' && surface.id === activeSurface?.id
           return (
             <div
@@ -234,7 +253,7 @@ export function ConversationFullscreenToolbar({
               <button
                 type="button"
                 role="tab"
-                title={title}
+                title={tooltip}
                 aria-selected={selected}
                 tabIndex={selected ? 0 : -1}
                 ref={(button) => {
@@ -287,6 +306,9 @@ export function ConversationRightPanel({
   narrow,
   expanded = false,
   hideToolbar = false,
+  changesLabel,
+  surfaceMode,
+  launcher,
   onToggleExpand,
   onHide,
   onCloseTab,
@@ -298,6 +320,9 @@ export function ConversationRightPanel({
   narrow: boolean
   expanded?: boolean
   hideToolbar?: boolean
+  changesLabel?: string
+  surfaceMode?: 'inspector'
+  launcher?: ReactNode
   onToggleExpand?(): void
   onHide(): void
   onCloseTab?(surface: ConversationRightPanelSurface): void
@@ -320,12 +345,12 @@ export function ConversationRightPanel({
   customWidthRef.current = customWidth
 
   const { state, active } = panel
-  const isOpen = Boolean(active)
+  const isOpen = state.isOpen
   const presence = usePresence(isOpen)
-  const lastSnapshotRef = useRef<{ active: ConversationRightPanelSurface; surfaces: readonly ConversationRightPanelSurface[] } | null>(null)
-  if (active) lastSnapshotRef.current = { active, surfaces: state.surfaces }
-  const renderedActive = active ?? lastSnapshotRef.current?.active
-  const renderedSurfaces = active ? state.surfaces : (lastSnapshotRef.current?.surfaces ?? state.surfaces)
+  const lastSnapshotRef = useRef<{ active: ConversationRightPanelSurface | undefined; surfaces: readonly ConversationRightPanelSurface[] } | null>(null)
+  if (isOpen) lastSnapshotRef.current = { active, surfaces: state.surfaces }
+  const renderedActive = isOpen ? active : lastSnapshotRef.current?.active
+  const renderedSurfaces = isOpen ? state.surfaces : (lastSnapshotRef.current?.surfaces ?? state.surfaces)
 
   useEffect(() => () => {
     dragCleanupRef.current?.()
@@ -515,8 +540,7 @@ export function ConversationRightPanel({
     panel.activate(surfaceId)
   }
   const close = (surface: ConversationRightPanelSurface): void => {
-    if (state.surfaces.length === 1) onHide()
-    else if (surface.id === active?.id) focusTabs.current = true
+    if (surface.id === active?.id) focusTabs.current = true
     panel.close(surface.id)
     positions.current.delete(surface.id)
     onCloseTab?.(surface)
@@ -540,51 +564,65 @@ export function ConversationRightPanel({
 
   const hasMultipleTabs = renderedSurfaces.length > 1
   const activeSurfaceActions = renderedActive ? surfaceActions?.(renderedActive) : null
+  const showLauncher = !renderedActive
+  const toolbarHidden = hideToolbar && !showLauncher
 
-  const content = renderedActive ? <div className="conversation-right-surface">
-    {!hideToolbar && (
+  const content = (renderedActive || launcher) ? <div className="conversation-right-surface">
+    {!toolbarHidden && (
       <div className="conversation-right-toolbar">
-        {hasMultipleTabs ? (
-          <div className="conversation-right-tabs" role="tablist" aria-label="工作台标签">
-            {renderedSurfaces.map((surface, index) => {
-              const { icon: Icon } = surfaceTypes[surface.kind]
-              const title = resolveSurfaceTitle(surface, threadTitle)
-              const selected = surface.id === renderedActive.id
-              return <div key={surface.id} role="presentation" className="conversation-right-tab" data-selected={selected} draggable
-                onDragStart={event => {
-                  movingTab.current = surface.id
-                  event.dataTransfer.setData('application/x-crux-workbench-tab', surface.id)
-                  event.dataTransfer.effectAllowed = 'move'
-                }}
-                onDragEnd={() => { movingTab.current = undefined }}
-                onDragOver={event => { if (movingTab.current) event.preventDefault() }}
-                onDrop={event => {
-                  if (!movingTab.current) return
-                  event.preventDefault()
-                  panel.move(movingTab.current, index)
-                  movingTab.current = undefined
-                }}>
-                <button type="button" role="tab" id={tabId(surface)} title={title} aria-selected={selected}
-                  aria-controls={`${tabId(surface)}-body`} tabIndex={selected ? 0 : -1}
-                  ref={button => { if (button) tabs.current.set(surface.id, button); else tabs.current.delete(surface.id) }}
-                  onClick={() => panel.activate(surface.id)} onKeyDown={event => onKey(event, surface, index)}>
-                  <Icon size={14} aria-hidden="true" /><span>{title}</span>
-                </button>
-                <button type="button" className="my-icon-control conversation-right-tab-close" tabIndex={selected ? 0 : -1}
-                  aria-label={`关闭标签：${title}`} onClick={() => close(surface)}><X size={13} aria-hidden="true" /></button>
-              </div>
-            })}
-          </div>
-        ) : (() => {
-          const { icon: Icon } = surfaceTypes[renderedActive.kind]
-          const title = resolveSurfaceTitle(renderedActive, threadTitle)
-          return (
-            <div className="conversation-right-heading" id={tabId(renderedActive)} title={title}>
-              <Icon size={14} aria-hidden="true" />
-              <span>{title}</span>
+        <div className="conversation-right-toolbar-leading">
+          {launcher && (
+            <button
+              type="button"
+              className="my-icon-control conversation-right-add-btn"
+              title="打开面板"
+              aria-label="打开面板"
+              aria-pressed={showLauncher}
+              onClick={() => {
+                if (showLauncher && renderedSurfaces.length > 0) {
+                  panel.activate(renderedSurfaces[0].id)
+                } else {
+                  panel.openLauncher()
+                }
+              }}
+            >
+              <Plus size={15} aria-hidden="true" />
+            </button>
+          )}
+          {renderedSurfaces.length > 0 && (
+            <div className="conversation-right-tabs" role="tablist" aria-label="工作区面板标签">
+              {renderedSurfaces.map((surface, index) => {
+                const { icon: Icon } = surfaceTypes[surface.kind]
+                const title = resolveSurfaceTitle(surface, threadTitle, changesLabel)
+                const tooltip = resolveSurfaceTooltip(surface, threadTitle, changesLabel)
+                const selected = surface.id === renderedActive?.id
+                return <div key={surface.id} role="presentation" className="conversation-right-tab" data-selected={selected} draggable
+                  onDragStart={event => {
+                    movingTab.current = surface.id
+                    event.dataTransfer.setData('application/x-crux-workbench-tab', surface.id)
+                    event.dataTransfer.effectAllowed = 'move'
+                  }}
+                  onDragEnd={() => { movingTab.current = undefined }}
+                  onDragOver={event => { if (movingTab.current) event.preventDefault() }}
+                  onDrop={event => {
+                    if (!movingTab.current) return
+                    event.preventDefault()
+                    panel.move(movingTab.current, index)
+                    movingTab.current = undefined
+                  }}>
+                  <button type="button" role="tab" id={tabId(surface)} title={tooltip} aria-selected={selected}
+                    aria-controls={`${tabId(surface)}-body`} tabIndex={selected ? 0 : -1}
+                    ref={button => { if (button) tabs.current.set(surface.id, button); else tabs.current.delete(surface.id) }}
+                    onClick={() => panel.activate(surface.id)} onKeyDown={event => onKey(event, surface, index)}>
+                    <Icon size={14} aria-hidden="true" /><span>{title}</span>
+                  </button>
+                  <button type="button" className="my-icon-control conversation-right-tab-close" tabIndex={selected ? 0 : -1}
+                    aria-label={`关闭标签：${title}`} onClick={() => close(surface)}><X size={13} aria-hidden="true" /></button>
+                </div>
+              })}
             </div>
-          )
-        })()}
+          )}
+        </div>
         <div className="conversation-right-toolbar-actions">
           {activeSurfaceActions && (
             <>
@@ -592,23 +630,23 @@ export function ConversationRightPanel({
               <span className="conversation-right-toolbar-divider" aria-hidden="true" />
             </>
           )}
-          {onToggleExpand && !narrow && <button type="button" className="my-icon-control"
+          {onToggleExpand && renderedActive && !narrow && <button type="button" className="my-icon-control"
             title={expanded ? '退出全屏视图' : '全屏视图'}
             aria-label={expanded ? '退出全屏视图' : '全屏视图'}
             aria-pressed={expanded}
             onClick={onToggleExpand}>
             {expanded ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
           </button>}
-          <button type="button" className="my-icon-control" title="收起侧栏" aria-label="收起侧栏" onClick={onHide}>
+          <button type="button" className="my-icon-control" title="收起工作区" aria-label="收起工作区" onClick={onHide}>
             <PanelRightClose size={16} aria-hidden="true" />
           </button>
         </div>
       </div>
     )}
-    {renderedSurfaces.map(surface => {
+    {showLauncher ? (
+      <div className="conversation-right-body my-scrollbar">{launcher}</div>
+    ) : renderedSurfaces.map(surface => {
       const selected = surface.id === renderedActive.id
-      // 仅挂载当前激活的 Tab（以及最近活跃的 1 个交互产物 iframe，避免相邻切换重刷），
-      // 彻底消灭最多 24 个重型文件/Diff/产物 DOM 与 iframe 同时隐藏保活导致的内存暴涨。
       const keepMounted = selected || (
         surface.kind === 'artifact'
         && renderedActive.kind === 'artifact'
@@ -625,6 +663,7 @@ export function ConversationRightPanel({
   if (narrow) {
     const wideSurface = renderedActive?.kind === 'changes'
       || renderedActive?.kind === 'file'
+      || renderedActive?.kind === 'files'
       || renderedActive?.kind === 'artifact'
     return (
       <Modal
@@ -648,6 +687,7 @@ export function ConversationRightPanel({
       ref={regionRef}
       style={regionStyle}
       data-expanded={expanded ? 'true' : undefined}
+      data-surface-mode={surfaceMode}
       data-resizing={resizing ? 'true' : undefined}
       aria-hidden={!isOpen || undefined}
       className={clsx('conversation-right-region', !isOpen && 'is-collapsed', resizing && 'is-resizing')}

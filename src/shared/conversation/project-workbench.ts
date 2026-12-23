@@ -19,7 +19,12 @@ export const projectWorkbenchActionSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('diff'), path: text, mode: z.enum(['staged', 'unstaged', 'untracked', 'branch']), baseBranch: gitName.optional(), repoPath }),
   z.strictObject({ kind: z.literal('branch.diff'), baseBranch: gitName, repoPath }),
   z.strictObject({ kind: z.literal('open.directory') }),
-  z.strictObject({ kind: z.literal('open.ide'), ideId: z.literal('vscode') }),
+  z.strictObject({
+    kind: z.literal('open.ide'),
+    ideId: z.string().min(1).max(120).optional(),
+    executable: text.optional(),
+    setDefault: z.boolean().optional(),
+  }),
   z.strictObject({ kind: z.literal('terminal.open') }),
   z.strictObject({ kind: z.literal('script.start'), appId: applicationIdSchema, revision: text.max(100) }),
   z.strictObject({ kind: z.literal('script.logs'), ...run, after: z.number().int().nonnegative().safe().optional() }),
@@ -66,6 +71,13 @@ export type ProjectWorkbenchScript = Pick<ApplicationSummary, 'processState' | '
   revision: string
   runId: string | null
 }
+export interface ProjectWorkbenchIde {
+  readonly id: string
+  readonly label: string
+  readonly executable?: string
+  readonly iconDataUrl?: string
+  readonly saved?: boolean
+}
 export interface ProjectWorkbenchProject {
   cwd: string
   threadId: string
@@ -75,7 +87,7 @@ export interface ProjectWorkbenchProject {
   activeRepo?: string | null
   gitWrite: ProjectWorkbenchAvailability
   scripts: { available: true; items: readonly ProjectWorkbenchScript[] } | { available: false; reason: string }
-  ides: readonly { id: 'vscode'; label: string }[]
+  ides: readonly ProjectWorkbenchIde[]
   terminal: ProjectWorkbenchAvailability
   restore: ProjectWorkbenchAvailability
 }

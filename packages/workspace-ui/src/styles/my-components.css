@@ -202,6 +202,7 @@
 .my-root :where(.my-icon-control):not(:where(.my-button-primary, .my-button-soft, .my-button-surface, .my-button-neutral, .my-button-outline, .my-button-ghost, .my-button-danger)) { color: var(--my-txt-secondary); }
 .my-root :where(.my-icon-control):not(:where(.my-button-primary, .my-button-soft, .my-button-surface, .my-button-neutral, .my-button-outline, .my-button-ghost, .my-button-danger)):hover:not(:disabled):not([aria-disabled='true']) { background: var(--my-bg-layer-transparent-hover); color: var(--my-txt-primary); }
 .my-root :where(.my-icon-control):not(:where(.my-button-primary, .my-button-soft, .my-button-surface, .my-button-neutral, .my-button-outline, .my-button-ghost, .my-button-danger)):is(:active, [aria-expanded='true']):not(:disabled):not([aria-disabled='true']) { background: var(--my-bg-layer-transparent-active); color: var(--my-txt-primary); }
+.my-root :where(.my-icon-control):not(:where(.my-button-primary, .my-button-soft, .my-button-surface, .my-button-neutral, .my-button-outline, .my-button-ghost, .my-button-danger))[aria-pressed='true']:not(:disabled):not([aria-disabled='true']) { background: var(--my-bg-navigation-selected); color: var(--my-txt-primary); box-shadow: inset 0 0 0 1px var(--my-border-subtle-1); }
 .my-root :is(.my-control, .my-icon-control, .my-composer-control):is(:disabled, [aria-disabled='true']) { color: var(--my-txt-disabled); }
 .my-root .my-composer-control {
   border-radius: var(--my-control-radius);
@@ -217,12 +218,12 @@
 .my-root .my-composer-control[aria-expanded='true']:not(:disabled):not([aria-disabled='true']) { background: var(--my-bg-layer-transparent-hover); color: var(--my-txt-primary); }
 .my-root .my-composer-control:active:not(:disabled):not([aria-disabled='true']) { background: var(--my-bg-layer-transparent-active); }
 .my-root .my-composer-control:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: var(--my-space-2); }
-.my-root .my-segmented { display: inline-flex; align-items: center; gap: var(--my-space-2); padding: var(--my-space-2); border-radius: var(--my-radius-lg); background: var(--my-bg-navigation-hover); box-shadow: inset 0 0 0 1px var(--my-border-subtle); }
-.my-root .my-segment { display: inline-flex; align-items: center; justify-content: center; width: var(--my-icon-control-size); height: var(--my-icon-control-size); border-radius: var(--my-control-radius); transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out); }
+.my-root .my-segmented { display: inline-flex; align-items: center; gap: var(--my-space-2); padding: var(--my-space-2); border-radius: var(--my-radius-lg); background: var(--my-segment-track-bg); box-shadow: inset 0 0 0 1px var(--my-border-subtle-1); }
+.my-root .my-segment { display: inline-flex; align-items: center; justify-content: center; width: var(--my-icon-control-size); height: var(--my-icon-control-size); border-radius: var(--my-control-radius); color: var(--my-txt-tertiary); transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out); }
 .my-root .my-segmented-sm .my-segment { width: calc(var(--my-control-height-sm) - var(--my-space-4)); height: calc(var(--my-control-height-sm) - var(--my-space-4)); }
 .my-root .my-segmented .my-segment.my-segment-label { width: auto; padding-inline: var(--my-space-8); gap: var(--my-space-4); font-size: var(--my-text-xs); }
-.my-root .my-segment:hover:not(:disabled):not([aria-disabled='true']):not([aria-pressed='true']):not([aria-selected='true']) { background: var(--my-bg-layer-transparent-active); color: var(--my-txt-primary); }
-.my-root .my-segment:active:not(:disabled):not([aria-disabled='true']):not([aria-pressed='true']):not([aria-selected='true']) { background: var(--my-bg-layer-2-active); }
+.my-root .my-segment:hover:not(:disabled):not([aria-disabled='true']):not([aria-pressed='true']):not([aria-selected='true']) { background: var(--my-bg-layer-transparent-hover); color: var(--my-txt-primary); }
+.my-root .my-segment:active:not(:disabled):not([aria-disabled='true']):not([aria-pressed='true']):not([aria-selected='true']) { background: var(--my-bg-layer-transparent-active); }
 .my-root .my-segment:is([aria-pressed='true'], [aria-selected='true']) { background: var(--my-segment-active-bg); box-shadow: var(--my-segment-active-shadow); color: var(--my-txt-primary); }
 .my-root .my-segment:is(:disabled, [aria-disabled='true']) { color: var(--my-txt-disabled); box-shadow: none; }
 .my-root .my-switch { display: inline-flex; flex-shrink: 0; align-items: center; width: var(--my-switch-width); height: var(--my-switch-height); padding: var(--my-switch-inset); border-radius: var(--my-radius-full); background: var(--my-bg-input); box-shadow: inset 0 0 0 1px var(--my-border-input); transition: background-color var(--my-motion-fast) var(--my-ease-out), box-shadow var(--my-motion-fast) var(--my-ease-out); }
@@ -635,7 +636,8 @@
   --my-row-surface: var(--my-bg-layer-1-hover);
   background: var(--my-row-surface);
 }
-.my-root .my-row[data-focused='true'] {
+.my-root .my-row[data-focused='true'],
+.my-root .my-row[data-active='true'] {
   --my-row-surface: var(--my-bg-layer-1-selected);
   background: var(--my-row-surface);
 }

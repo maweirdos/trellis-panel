@@ -1,6 +1,6 @@
 import '@/acp/workspace.css'
 import './conversation-workbench.css'
-import { Archive, ArrowLeft, ArrowUpRight, Check, ChevronDown, Clock, CodeXml, Copy, Cpu, ExternalLink, FileDiff, FolderOpen, GitCommitHorizontal, History, ListFilter, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquarePen, Tag, Trash2, X } from 'lucide-react'
+import { Archive, ArrowLeft, ArrowUpRight, Check, ChevronDown, Clock, CodeXml, Copy, Cpu, ExternalLink, FileDiff, FolderOpen, FolderTree, GitCommitHorizontal, GitPullRequest, Globe, History, Link2, ListFilter, MessageSquare, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquareMenu, SquarePen, Tag, Terminal, Trash2, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ConversationListRow } from '@/acp/ConversationListRow'
 import { ConversationSidebar } from '@/acp/ConversationSidebar'
@@ -87,12 +87,10 @@ import type { ComposerPromptEditorHandle } from './ComposerPromptEditorTiptap'
 import { ComposerTelemetryBar } from './ComposerTelemetryBar'
 import { ConversationActivityControls } from './ConversationActivityControls'
 import { ConversationComposer } from './ConversationComposer'
-import { ConversationEngineeringActions } from './ConversationEngineeringActions'
 import type { FloatingDockMode } from './ConversationFullscreenFloatingDock'
 import { ConversationHistoryControls } from './ConversationHistoryControls'
 import { ConversationBotOwnerChip, ConversationOriginChip, openWorkOrigin, resolveThreadOriginMeta } from './ConversationOriginChip'
 import { ConversationHeaderPlanMenu, selectHeaderPlan } from './ConversationPlanProgress'
-import { ConversationProjectSurfaces } from './ConversationProjectSurfaces'
 import { ConversationQueue } from './ConversationQueue'
 import { ConversationSubagentBar } from './ConversationRelations'
 import { ConversationFullscreenToolbar, ConversationRightPanel, useNarrowConversationPanel } from './ConversationRightPanel'
@@ -101,6 +99,8 @@ import { ConversationSideThreadComposer, sideThreadDraftScope } from './Conversa
 import { ConversationSidebarList, isThreadUnread, visibleThreadTags, type ConversationSidebarStatusFilter } from './ConversationSidebarList'
 import type { ConversationCitationNavigation } from './ConversationTimeline'
 import { ConversationTranscript } from './ConversationTranscript'
+import { ConversationWorkspaceLauncher, type WorkspacePanelOption } from './ConversationWorkspaceLauncher'
+import { ConversationWorkspacePopover, prewarmConversationWorkspace } from './ConversationWorkspacePopover'
 import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from './SessionDeleteConfirmModal'
 import { SideThreadPane } from './SideThreadPane'
 import { ThreadFindBar } from './ThreadFindBar'
@@ -112,7 +112,7 @@ import { ChatProjectFileLinks, type ChatProjectFile } from './chatProjectFileLin
 import { conversationError } from './conversation-error'
 import { useConversationNavigation } from './conversation-navigation-store'
 import { savedWorkRoot } from './conversation-storage'
-import { conversationArtifactSurface, conversationChangesSurface, conversationFileSurface, conversationPanelKey, conversationPanelScope, conversationThreadSurface, useConversationRightPanel, type ConversationArtifactSurface, type ConversationRightPanelSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
+import { conversationArtifactSurface, conversationChangesSurface, conversationFilesSurface, conversationFileSurface, conversationPanelKey, conversationPanelScope, conversationThreadSurface, useConversationRightPanel, type ConversationArtifactSurface, type ConversationChangesSurface, type ConversationRightPanelSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
 import { modelSettingsOwner } from './model-settings-navigation'
 import { modelPickerKey, readModelPickerPreferences } from './modelPickerPreferences'
 import { openChatProject, selectChatDirectory } from './open-chat-project'
@@ -127,6 +127,7 @@ import { selectActiveRunHasVisibleActivity } from './threadControlState'
 import { findThreadMatches } from './threadFindHighlights'
 import { userMessageText } from './threadProjectionModel'
 import { deriveThreadSessionMachine } from './threadSessionMachine'
+import { createChangedFilesSelector } from './turnChangedFiles'
 import { useCodeTaskActions } from './useCodeTaskActions'
 import { CONVERSATION_TEXT_LIMIT, composerDraftKey, readComposerDraft, hasComposerDraftContent, updateComposerDraft, useComposerDraftInMemory } from './useComposerDraft'
 import {
@@ -159,6 +160,7 @@ const ConversationFullscreenFloatingDock = lazy(() => import('./ConversationFull
 const AssistantCompanionDrawer = lazy(() => import('@/bot-assistant/AssistantCompanionDrawer').then((m) => ({ default: m.AssistantCompanionDrawer })))
 const OpenArtifactFrame = lazy(() => import('@/open-artifact/OpenArtifactFrame').then((m) => ({ default: m.OpenArtifactFrame })))
 const ConversationChangesPanel = lazy(() => import('./ConversationChangesPanel').then((m) => ({ default: m.ConversationChangesPanel })))
+const ConversationProjectSurfaces = lazy(() => import('./ConversationProjectSurfaces').then((m) => ({ default: m.ConversationProjectSurfaces })))
 const ConversationQuickSearchModal = lazy(() => import('./ConversationQuickSearchModal').then((m) => ({ default: m.ConversationQuickSearchModal })))
 const PersonalPreferencesPanel = lazy(() => import('./PersonalPreferencesPanel').then((m) => ({ default: m.PersonalPreferencesPanel })))
 const CollaborationWorkbench = lazy(() => import('@/model-collaboration/Workbench').then(module => ({ default: module.CollaborationWorkbench })))
@@ -287,6 +289,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }))
   }, [cruxSnapshot])
   const lockedThread = embeddedCrux?.lockedThread
+  const isCompactExecutionStage = Boolean(lockedThread?.compactHeader)
   const supportsAgent = (source === 'work' || source === 'code') && !taskScope && !compact
   const effectiveAgentId = !supportsAgent ? null : lockedThread ? (lockedThread.agentId ?? null) : selectedAgentId
   const agentContext = useCruxAgentContext(cruxSnapshot, effectiveAgentId)
@@ -407,10 +410,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const panelReturnFocus = useRef<HTMLElement | null>(null)
   const assistantDrawerTriggerRef = useRef<HTMLButtonElement>(null)
   const [assistantDrawerOpen, setAssistantDrawerOpen] = useState(false)
+  const [workspaceCardOpen, setWorkspaceCardOpen] = useState(false)
   const assistantDrawerMountedRef = useRef(false)
   if (assistantDrawerOpen) assistantDrawerMountedRef.current = true
   const workbenchRootRef = useRef<HTMLDivElement>(null)
-  const [containerNarrow, setContainerNarrow] = useState(() => Boolean(embeddedCrux))
+  const [containerNarrow, setContainerNarrow] = useState(() => isCompactExecutionStage)
   const lastHandledChangesNonceRef = useRef<number | undefined>(undefined)
   const [assistantDrawerTab, setAssistantDrawerTab] = useState<AssistantDrawerTab>('activity')
   const [hoveredSuggestionPrompt, setHoveredSuggestionPrompt] = useState<string | null>(null)
@@ -421,6 +425,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const panelId = useId()
   const mounted = useRef(false)
   const [panelExpanded, setPanelExpanded] = useState(false)
+  const [diffModalSurface, setDiffModalSurface] = useState<ConversationChangesSurface | null>(null)
+  const retainedDiffModalSurface = useRetainedValue(diffModalSurface)
   const [fullscreenTab, setFullscreenTab] = useState<'conversation' | 'panel'>('panel')
   const [floatingDockMode, setFloatingDockMode] = useState<FloatingDockMode>('compact')
   const [artifactHandles, setArtifactHandles] = useState<Readonly<Record<string, OpenArtifactFrameHandle>>>({})
@@ -509,7 +515,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     return set
   }, [read?.error, projection?.thread.id, projection?.relations.children, hostThreadId])
   const panel = useConversationRightPanel(panelKey, hostThreadId ?? null, relatedThreads, {
-    restoreOpen: !embeddedCrux,
+    restoreOpen: !isCompactExecutionStage,
   })
   const narrowWindow = useNarrowConversationPanel()
   useLayoutEffect(() => {
@@ -618,14 +624,51 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }, [artifactHandles])
   const projectAvailable = hasIpc && typeof api.conversationProjectWorkbench === 'function'
   const openPanel = panel.open
+  const panelRef = useRef(panel)
+  panelRef.current = panel
+  const changedFilesLookupRef = useRef(createChangedFilesSelector())
   const fileLinkRoot = projectAvailable && projection ? projection.thread.worktreePath ?? root : undefined
   const openProjectFile = useCallback((file: ChatProjectFile): void => {
     if (!interactive || !canInteract() || !hostThreadId || targetRef.current?.threadId !== hostThreadId) return
     if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('.conversation-right-surface')) {
       panelReturnFocus.current = document.activeElement
     }
+    setDiffModalSurface(null)
+    if (projection && projection.runs.length > 0) {
+      const normalizedTarget = file.path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').trim()
+      const changedMap = changedFilesLookupRef.current(projection.turnItems ?? [], projection.runs)
+      const sortedRuns = [...projection.runs].sort((a, b) => b.ordinal - a.ordinal)
+      for (const candidateRun of sortedRuns) {
+        const files = changedMap.get(candidateRun.id)
+        if (!files || files.length === 0) continue
+        const hit = files.find((item) => {
+          const itemPath = item.path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').trim()
+          return itemPath === normalizedTarget || itemPath.endsWith(`/${normalizedTarget}`) || normalizedTarget.endsWith(`/${itemPath}`)
+        })
+        if (hit) {
+          setAssistantDrawerOpen(false)
+          const latestPanel = panelRef.current
+          for (const existingSurface of latestPanel.state.surfaces) {
+            if (existingSurface.kind !== 'file') continue
+            const existingPath = existingSurface.path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').trim()
+            if (existingPath === normalizedTarget || existingPath.endsWith(`/${normalizedTarget}`) || normalizedTarget.endsWith(`/${existingPath}`)) {
+              latestPanel.close(existingSurface.id)
+            }
+          }
+          openPanel(conversationChangesSurface({
+            scope: 'turn',
+            runId: candidateRun.id,
+            focusPath: hit.path,
+            focusLine: file.line,
+            viewMode: 'source',
+            inspectCode: true,
+          }))
+          return
+        }
+      }
+    }
     openPanel(conversationFileSurface(file.path, file.line))
-  }, [canInteract, hostThreadId, interactive, openPanel])
+  }, [canInteract, hostThreadId, interactive, openPanel, projection])
   const fileLinks = useMemo(() => fileLinkRoot ? { root: fileLinkRoot, open: openProjectFile } : null, [fileLinkRoot, openProjectFile])
   const run = target?.runId
     ? projection?.runs.find((item) => item.id === target.runId)
@@ -912,21 +955,24 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     } else if (pendingOpen.openChanges && panelKey) {
       pendingOpenChangesRef.current = null
       setAssistantDrawerOpen(false)
-      panel.open(conversationChangesSurface())
+      if (narrowPanel) setDiffModalSurface(conversationChangesSurface({ viewMode: 'diff', inspectCode: true }))
+      else panel.open(conversationChangesSurface({ viewMode: 'diff', inspectCode: true }))
     }
-  }, [aggregatedMode, panel, panelKey, pendingOpen, root, source])
+  }, [aggregatedMode, narrowPanel, panel, panelKey, pendingOpen, root, source])
 
   useEffect(() => {
     const pendingThreadId = pendingOpenChangesRef.current
     if (!pendingThreadId || !panelKey || projection?.thread.id !== pendingThreadId) return
     pendingOpenChangesRef.current = null
     setAssistantDrawerOpen(false)
-    panel.open(conversationChangesSurface())
-  }, [panel, panelKey, projection?.thread.id])
+    if (narrowPanel) setDiffModalSurface(conversationChangesSurface({ viewMode: 'diff', inspectCode: true }))
+    else panel.open(conversationChangesSurface({ viewMode: 'diff', inspectCode: true }))
+  }, [narrowPanel, panel, panelKey, projection?.thread.id])
 
   useEffect(() => {
     setWorkflowRecoveryOpen(false)
     setDeliveryDialog(null)
+    setDiffModalSurface(null)
   }, [rootKey, target?.threadId])
 
   useEffect(() => {
@@ -935,7 +981,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     if (!panelKey || !projection || projection.thread.id !== lockedThread.threadId) return
     lastHandledChangesNonceRef.current = req.nonce
     setAssistantDrawerOpen(false)
-    panel.open(conversationChangesSurface({ scope: req.scope ?? 'workspace' }))
+    setDiffModalSurface(null)
+    panel.open(conversationChangesSurface({
+      scope: req.scope ?? 'workspace',
+      viewMode: 'diff',
+      inspectCode: true,
+    }))
   }, [lockedThread?.openChangesRequest, lockedThread?.threadId, panel, panelKey, projection])
 
   useEffect(() => {
@@ -2229,14 +2280,14 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     linkedSession?.turnDelivery?.commandId,
     triggerDeliveryPrewarm,
   ])
-  const openSessionDirectory = useCallback(async (action: { kind: 'open.directory' } | { kind: 'open.ide'; ideId: 'vscode' }): Promise<void> => {
+  const openSessionDirectory = useCallback(async (action: { kind: 'open.directory' } | { kind: 'open.ide'; ideId?: string; executable?: string }): Promise<void> => {
     if (!hostThreadId || !canInteract()) return
     try {
       const result = await api.conversationProjectWorkbench({ cwd: root, threadId: hostThreadId, action })
       if (!result.ok && canInteract()) {
         useApp.getState().pushToast({
           kind: 'warn',
-          title: action.kind === 'open.ide' ? '未能打开 VS Code' : '未能打开目录',
+          title: action.kind === 'open.ide' ? '未能打开 IDE' : '未能打开目录',
           body: result.error,
         })
       }
@@ -2244,7 +2295,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       if (canInteract()) {
         useApp.getState().pushToast({
           kind: 'warn',
-          title: action.kind === 'open.ide' ? '未能打开 VS Code' : '未能打开目录',
+          title: action.kind === 'open.ide' ? '未能打开 IDE' : '未能打开目录',
           body: conversationError(error),
         })
       }
@@ -2926,14 +2977,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     topDockVisible={Boolean(lockedThread && showComposerDock)}
     topDockKey={lockedThread?.threadId}
     queueTray={queueTray}
-    footerTray={
+    footerTray={showFloatingComposer ? undefined : (
       <ComposerTelemetryBar
         root={root}
         source={source}
         projection={projection}
         activeProvider={instance?.driverKind ?? selectedModel?.instanceId}
+        hideDirectory={isCompactExecutionStage}
       />
-    }
+    )}
     collapsed={Boolean(inlineMessageEdit)}
     quietDisabled={isChassisUnavailable}
     suppressModelStatusHint={isChassisUnavailable}
@@ -3033,7 +3085,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     composer,
     focusComposer,
     openRelatedThread,
-    panelActive: Boolean(panel.active),
   })
   timelineHandlersRef.current = {
     canInteract,
@@ -3046,14 +3097,58 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     composer,
     focusComposer,
     openRelatedThread,
-    panelActive: Boolean(panel.active),
   }
+  const closeMatchingFileTabs = useCallback((candidatePaths: readonly (string | undefined)[]): void => {
+    const normalized = candidatePaths
+      .filter((item): item is string => Boolean(item))
+      .map((item) => item.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').trim())
+      .filter(Boolean)
+    if (normalized.length === 0) return
+    const latestPanel = panelRef.current
+    for (const existingSurface of latestPanel.state.surfaces) {
+      if (existingSurface.kind !== 'file') continue
+      const existingPath = existingSurface.path.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').trim()
+      if (normalized.some((targetPath) => existingPath === targetPath || existingPath.endsWith(`/${targetPath}`) || targetPath.endsWith(`/${existingPath}`))) {
+        latestPanel.close(existingSurface.id)
+      }
+    }
+  }, [])
+  const openFullChangesDiff = useCallback((options?: {
+    readonly scope?: 'turn' | 'workspace' | 'branch'
+    readonly runId?: string
+    readonly focusPath?: string
+    readonly repoPath?: string
+  }) => {
+    if (!canInteract()) return
+    setAssistantDrawerOpen(false)
+    setDiffModalSurface(null)
+    closeMatchingFileTabs([options?.focusPath])
+    openPanel(conversationChangesSurface({
+      ...options,
+      viewMode: 'diff',
+      inspectCode: true,
+    }))
+  }, [canInteract, closeMatchingFileTabs, openPanel])
   const stableOpenTurnDiff = useCallback((runId: string, filePath?: string) => {
     const cur = timelineHandlersRef.current
     if (!cur.canInteract()) return
-    if (!cur.panelActive && document.activeElement instanceof HTMLElement) panelReturnFocus.current = document.activeElement
-    cur.openPanel(conversationChangesSurface({ scope: 'turn', runId, focusPath: filePath }))
-  }, [])
+    if (document.activeElement instanceof HTMLElement && !document.activeElement.closest('.conversation-right-surface')) {
+      panelReturnFocus.current = document.activeElement
+    }
+    setAssistantDrawerOpen(false)
+    setDiffModalSurface(null)
+    const runFiles = cur.projection
+      ? (changedFilesLookupRef.current(cur.projection.turnItems ?? [], cur.projection.runs).get(runId) ?? []).map((item) => item.path)
+      : []
+    closeMatchingFileTabs([filePath, ...runFiles])
+    cur.openPanel(conversationChangesSurface({
+      scope: 'turn',
+      runId,
+      focusPath: filePath,
+      viewMode: 'diff',
+      inspectCode: true,
+    }))
+  }, [closeMatchingFileTabs])
   const stableOpenChangedFile = useCallback((path: string) => {
     timelineHandlersRef.current.openProjectFile({ path })
   }, [])
@@ -3178,46 +3273,186 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     panelKey && projection && !taskScope && !compact && (projectAvailable || projection.checkpoints.length > 0),
   )
   const canToggleRightPanel = Boolean(
-    panelKey && projection && (canOpenChanges || panel.state.surfaces.length > 0),
+    panelKey && projection && !compact && !taskScope,
   )
+  const canShowWorkspacePopover = Boolean(
+    interactive && !compact && !taskScope && projectAvailable && hostThreadId && projection,
+  )
+  const activeChangesRepoPath = panel.active?.kind === 'changes' ? panel.active.repoPath : undefined
+  const changesOwnsFullscreenHeader = Boolean(
+    showFullscreenChrome
+    && fullscreenTab === 'panel'
+    && panel.active?.kind === 'changes'
+    && panel.state.surfaces.length === 1,
+  )
+  const changesOwnsRightHeader = Boolean(
+    panel.active?.kind === 'changes'
+    && (!showFullscreenChrome || changesOwnsFullscreenHeader)
+    && panel.state.surfaces.length === 1,
+  )
+  const workspacePopoverButton = canShowWorkspacePopover && hostThreadId ? (
+    <Tooltip label={workspaceCardOpen ? '收起工作区卡片' : '工作区卡片'} side="bottom">
+      <button
+        type="button"
+        className="my-icon-control"
+        aria-label={workspaceCardOpen ? '收起工作区卡片' : '工作区卡片'}
+        aria-expanded={workspaceCardOpen}
+        aria-pressed={workspaceCardOpen}
+        onPointerEnter={() => prewarmConversationWorkspace({ cwd: root, threadId: hostThreadId, task, repoPath: activeChangesRepoPath })}
+        onFocus={() => prewarmConversationWorkspace({ cwd: root, threadId: hostThreadId, task, repoPath: activeChangesRepoPath })}
+        onClick={() => setWorkspaceCardOpen(value => !value)}
+      >
+        <SquareMenu size={15} aria-hidden="true" />
+      </button>
+    </Tooltip>
+  ) : null
+  const workspaceFloatingCard = canShowWorkspacePopover && hostThreadId ? (
+    <ConversationWorkspacePopover
+      open={workspaceCardOpen}
+      cwd={root}
+      threadId={hostThreadId}
+      task={task}
+      activeRepoPath={activeChangesRepoPath}
+      linkedSession={linkedSession}
+      canDeliverSession={canDeliverLinkedSession}
+      canManageWorktree={Boolean(lockedThread?.workspacePopoverExtras?.onOpenWorktree || canManageLinkedWorktree)}
+      onSelectRepoPath={(repoPath) => {
+        if (panel.active?.kind === 'changes') {
+          panel.open(conversationChangesSurface({
+            ...panel.active,
+            repoPath,
+            inspectCode: true,
+          }))
+        }
+      }}
+      onOpenChanges={(options) => {
+        openFullChangesDiff({
+          scope: options?.scope ?? 'workspace',
+          ...(options?.repoPath !== undefined ? { repoPath: options.repoPath } : {}),
+        })
+      }}
+      onOpenDeliveryDialog={(mode, repoKey) => {
+        setDeliveryDialog({ mode, repoKey })
+      }}
+      onOpenWorktree={
+        lockedThread?.workspacePopoverExtras?.onOpenWorktree
+        ?? (canManageLinkedWorktree ? () => setWorktreeResourcesOpen(true) : undefined)
+      }
+      onOpenGitHistory={lockedThread?.workspacePopoverExtras?.onOpenGitHistory}
+      onOpenParentSession={lockedThread?.workspacePopoverExtras?.onOpenParentSession}
+      extraFooter={lockedThread?.workspacePopoverExtras?.extraFooter}
+      onRequestClose={() => setWorkspaceCardOpen(false)}
+    />
+  ) : null
+  const rightPanelVisible = Boolean(panel.state.isOpen || diffModalSurface)
   const panelButton = canToggleRightPanel && (
     <Tooltip
-      label={canOpenChanges
-        ? (panel.active?.kind === 'changes' ? '收起变更' : '查看变更')
-        : (panel.active ? '收起侧栏' : '展开侧栏')}
+      label={rightPanelVisible ? '收起工作区' : '打开工作区'}
       side="bottom"
     >
       <button
         type="button"
         ref={panelTrigger}
         className="my-icon-control"
-        aria-label={canOpenChanges ? '查看变更' : '侧栏视图'}
-        aria-expanded={Boolean(panel.active)}
-        aria-pressed={canOpenChanges ? panel.active?.kind === 'changes' : Boolean(panel.active)}
+        aria-label={rightPanelVisible ? '收起工作区' : '打开工作区'}
+        aria-expanded={rightPanelVisible}
+        aria-pressed={rightPanelVisible}
         {...guideAnchorProps(GUIDE_ANCHORS.chatRightPanel)}
         onClick={() => {
           if (!canInteract()) return
-          if (canOpenChanges) {
-            if (panel.active?.kind === 'changes') hidePanel()
-            else {
-              setAssistantDrawerOpen(false)
-              panelReturnFocus.current = panelTrigger.current
-              panel.open(conversationChangesSurface())
-            }
+          if (panel.state.isOpen) {
+            hidePanel()
             return
           }
-          if (panel.active) hidePanel()
-          else {
-            setAssistantDrawerOpen(false)
-            panelReturnFocus.current = panelTrigger.current
-            panel.show()
+          if (diffModalSurface) {
+            setDiffModalSurface(null)
+            return
           }
+          setAssistantDrawerOpen(false)
+          panelReturnFocus.current = panelTrigger.current
+          panel.show()
         }}
       >
-        {canOpenChanges ? <FileDiff size={15} aria-hidden="true" /> : <PanelRight size={16} aria-hidden="true" />}
+        <PanelRight size={15} aria-hidden="true" />
       </button>
     </Tooltip>
   )
+  const workspaceLauncherOptions: readonly WorkspacePanelOption[] = [
+    {
+      id: 'browser',
+      label: '浏览器',
+      icon: <Globe size={15} />,
+      shortcut: 'B',
+      disabled: true,
+      onSelect: () => {},
+    },
+    {
+      id: 'terminal',
+      label: '终端',
+      icon: <Terminal size={15} />,
+      shortcut: 'T',
+      disabled: !projectAvailable || !hostThreadId,
+      onSelect: () => {
+        if (!hostThreadId) return
+        void api.conversationProjectWorkbench({
+          cwd: root,
+          threadId: hostThreadId,
+          ...(task ? { task } : {}),
+          action: { kind: 'terminal.open' },
+        }).then(res => {
+          if (!res.ok) useApp.getState().pushToast({ kind: 'warn', title: '未能打开终端', body: res.error })
+        }).catch(() => {
+          useApp.getState().pushToast({ kind: 'warn', title: '未能打开终端', body: '请检查本机终端环境后重试。' })
+        })
+      },
+    },
+    {
+      id: 'files',
+      label: '文件',
+      icon: <FolderTree size={15} />,
+      shortcut: 'F',
+      disabled: !projectAvailable,
+      onSelect: () => panel.open(conversationFilesSurface()),
+    },
+    {
+      id: 'changes',
+      label: '差异',
+      icon: <FileDiff size={15} />,
+      shortcut: 'D',
+      disabled: !canOpenChanges,
+      onSelect: () => panel.open(conversationChangesSurface({ viewMode: 'diff', inspectCode: true })),
+    },
+    {
+      id: 'pr',
+      label: 'PR',
+      icon: <GitPullRequest size={15} />,
+      shortcut: 'P',
+      disabled: !(canDeliverLinkedSession || lockedThread?.workspacePopoverExtras?.onOpenGitHistory),
+      onSelect: () => {
+        if (canDeliverLinkedSession && linkedSession) {
+          setDeliveryDialog({})
+        } else if (lockedThread?.workspacePopoverExtras?.onOpenGitHistory) {
+          lockedThread.workspacePopoverExtras.onOpenGitHistory(root, 'history')
+        }
+      },
+    },
+    {
+      id: 'linked',
+      label: '已关联项',
+      icon: <Link2 size={15} />,
+      shortcut: 'L',
+      disabled: !taskLaunchCard?.onOpenOrigin,
+      onSelect: () => taskLaunchCard?.onOpenOrigin?.(),
+    },
+    {
+      id: 'sidechat',
+      label: '侧聊',
+      icon: <MessageSquare size={15} />,
+      shortcut: 'S',
+      disabled: !openSideChatFromPanel,
+      onSelect: () => openSideChatFromPanel?.(),
+    },
+  ]
 
   return <ChatProjectFileLinks.Provider value={chatLinks}><div ref={workbenchRootRef} className="acp-workspace conversation-workbench" style={sidebarWidth}>
     {workTask.dialog}
@@ -3467,6 +3702,50 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         />
       </Suspense>
     )}
+    <Modal
+      open={Boolean(diffModalSurface && canRenderRightPanel && projection && hostThreadId)}
+      placement="center"
+      onClose={() => setDiffModalSurface(null)}
+      ariaLabel="代码变更审查"
+      width="min(1120px, calc(100vw - 48px))"
+    >
+      {retainedDiffModalSurface && projection && hostThreadId && (
+        <div className="conversation-changes-modal-shell">
+          <Suspense fallback={null}>
+            <ConversationChangesPanel
+              cwd={root}
+              threadId={hostThreadId}
+              task={task}
+              runs={projection.runs}
+              messages={projection.messages}
+              turnItems={projection.turnItems ?? []}
+              checkpoints={projection.checkpoints}
+              surface={retainedDiffModalSurface}
+              selected={Boolean(diffModalSurface)}
+              projectAvailable={projectAvailable}
+              canRollback={supportsPersonalModes && !activeRun && writable && !read?.error}
+              onUpdateSurface={setDiffModalSurface}
+              onClose={() => setDiffModalSurface(null)}
+              onOpenFile={projectAvailable ? (path) => {
+                setDiffModalSurface(null)
+                openProjectFile({ path })
+              } : undefined}
+              onOpenArtifact={(artifactId, title) => {
+                setDiffModalSurface(null)
+                void openArtifact.openArtifactUrl(`open-artifact://artifact/${artifactId}`, title)
+              }}
+              onRollbackRun={(runId, boundary) => {
+                setDiffModalSurface(null)
+                const hasCaptured = projection.checkpoints.some(
+                  item => item.runId === runId && item.phase === boundary && item.status === 'captured',
+                )
+                setRollbackDialog({ threadId: projection.thread.id, targetRunId: runId, boundary, restoreFiles: hasCaptured, pending: false })
+              }}
+            />
+          </Suspense>
+        </div>
+      )}
+    </Modal>
     <SessionDeleteConfirmModal
       target={deleteConfirmTarget?.scope === readScopeKey ? deleteConfirmTarget : null}
       busy={deleteConfirmBusy}
@@ -3668,7 +3947,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       data-fullscreen={showFullscreenChrome ? 'true' : undefined}
       data-fullscreen-tab={showFullscreenChrome ? fullscreenTab : undefined}
     >
-      {showFullscreenChrome && projection && (
+      {showFullscreenChrome && !changesOwnsFullscreenHeader && projection && (
         <ConversationFullscreenToolbar
           panel={panel}
           conversationTitle={fullscreenConversationTitle}
@@ -3692,6 +3971,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       )}
       <div className="conversation-workbench-panes">
     <ChatView label={workspaceLabel} draftHero={draftIsEmpty}
+      floatingOverlay={showFullscreenChrome ? null : workspaceFloatingCard}
+      floatingOverlayOpen={Boolean(!showFullscreenChrome && workspaceCardOpen && canShowWorkspacePopover && hostThreadId)}
       header={showFullscreenChrome ? null : embeddedCrux ? <ConversationWorkspaceHeader
         leading={lockedThread?.headerLeading ?? (embeddedCrux.hideCloseButton ? undefined : <>
           <button type="button" className="my-icon-control" title="关闭对话" aria-label="关闭对话" onClick={embeddedCrux.onClose}>
@@ -3712,12 +3993,29 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               : agentBadge
           })()}
           {lockedThread?.headerInlineMeta}
-          {selectedThreadTitle && !lockedThread?.hideDuplicateTitle && (
-            <>
-              <span className="shrink-0 text-my-tertiary" aria-hidden="true">/</span>
-              <span className="min-w-0 flex-1 truncate text-my-sm text-my-secondary" title={selectedThreadTitle}>{selectedThreadTitle}</span>
-            </>
-          )}
+          {(() => {
+            const resolvedHeaderTitle = lockedThread?.headerTitle?.trim() || selectedThreadTitle
+            const resolvedTaskKey = lockedThread?.headerTaskKey?.trim()
+            if (lockedThread?.hideDuplicateTitle || (!resolvedHeaderTitle && !resolvedTaskKey)) return null
+            const fullTitle = resolvedTaskKey && resolvedHeaderTitle && !resolvedHeaderTitle.startsWith(resolvedTaskKey)
+              ? `${resolvedTaskKey} ${resolvedHeaderTitle}`
+              : (resolvedHeaderTitle || resolvedTaskKey)
+            return (
+              <>
+                <span className="shrink-0 text-my-tertiary" aria-hidden="true">/</span>
+                {resolvedTaskKey && (!resolvedHeaderTitle || !resolvedHeaderTitle.startsWith(resolvedTaskKey)) && (
+                  <span className="shrink-0 font-mono text-my-xs text-my-secondary" title={fullTitle}>
+                    {resolvedTaskKey}
+                  </span>
+                )}
+                {resolvedHeaderTitle && (
+                  <span className="min-w-0 flex-1 truncate text-my-sm text-my-secondary" title={fullTitle}>
+                    {resolvedHeaderTitle}
+                  </span>
+                )}
+              </>
+            )
+          })()}
           {selectedThread && !lockedThread?.compactHeader && (
             <>
               {!embeddedCrux.hideCloseButton && (
@@ -3750,7 +4048,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               />
             )}
             {lockedThread.headerTrailingActions}
-            {lockedThread.headerTrailingActions && (projection || (!lockedThread.hidePanelButton && panelButton)) && (
+            {lockedThread.headerTrailingActions && (projection || workspacePopoverButton || (!lockedThread.hidePanelButton && panelButton)) && (
               <span className="my-toolbar-divider" aria-hidden="true" />
             )}
             {projection && (
@@ -3766,6 +4064,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                 </button>
               </Tooltip>
             )}
+            {workspacePopoverButton}
             {!lockedThread.hidePanelButton && panelButton}
             {(Boolean(lockedThread.overflowActions)
               || Boolean(activeAgentContext && embeddedCrux.onOpenSettings)
@@ -3951,6 +4250,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               </button>
             </>
           )}
+          {workspacePopoverButton}
           {panelButton}
         </>} />
       : <ConversationWorkspaceHeader leading={<>
@@ -3995,8 +4295,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                   const archived = Boolean(projection.thread.archivedAt)
                   const recordCwd = activeThreadRecord?.cwd ?? root
                   const canOpenOrigin = Boolean(threadOrigin && threadOrigin.kind !== 'direct')
-                  const canOpenDir = Boolean(interactive && code && projectAvailable && hostThreadId)
-                  const hasLocationSection = canOpenOrigin || canOpenDir || Boolean(projection.thread.worktreePath || root)
+                  // 顶栏已有工作区浮层时，不再在标题下拉里重复堆目录/IDE 入口；无浮层时保留回退入口
+                  const canOpenDir = Boolean(!canShowWorkspacePopover && interactive && code && projectAvailable && hostThreadId)
+                  const canCopyDir = Boolean(!canShowWorkspacePopover && (projection.thread.worktreePath || root))
+                  const hasLocationSection = canOpenOrigin || canOpenDir || canCopyDir
                   return (
                     <>
                       {writable && (
@@ -4103,14 +4405,14 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                             icon={<CodeXml size={14} aria-hidden="true" />}
                             onClick={() => {
                               close()
-                              void openSessionDirectory({ kind: 'open.ide', ideId: 'vscode' })
+                              void openSessionDirectory({ kind: 'open.ide' })
                             }}
                           >
-                            在 VS Code 中打开
+                            在 IDE 中打开
                           </DropdownItem>
                         </>
                       )}
-                      {(projection.thread.worktreePath || root) && (
+                      {canCopyDir && (
                         <DropdownItem
                           icon={<Copy size={14} aria-hidden="true" />}
                           onClick={() => {
@@ -4175,7 +4477,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               onQuote={writable && projection && !archivedThread && !read?.error && !inlineMessageEdit ? quotePlanStep : undefined}
             />
           )}
-          {canDeliverLinkedSession && linkedSession && (
+          {canDeliverLinkedSession && linkedSession && !canShowWorkspacePopover && (
             <Button
               size="sm"
               variant={linkedSession.status === 'awaiting_review' && !linkedSession.delivery?.adoptedAt ? 'soft' : 'ghost'}
@@ -4187,9 +4489,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               <span>交付</span>
             </Button>
           )}
-          {interactive && code && !compact && !taskScope && (!target || projection?.thread.id === hostThreadId) &&
-            <ConversationEngineeringActions root={root} worktreePath={projection?.thread.worktreePath}
-              terminalThreadId={projectAvailable && writable && !archivedThread && !read?.error ? hostThreadId : undefined} />}
           {compact && projection && writable && !archivedThread && <button type="button" className="my-icon-control"
             title="标签与置后提醒" aria-label="标签与置后提醒"
             onClick={() => setTagsSnoozeOpen(true)}><Tag size={15} aria-hidden="true" /></button>}
@@ -4235,6 +4534,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               </button>
             </>
           )}
+          {workspacePopoverButton}
           {panelButton}
         </>} />}
       projectIntake={projectIntake && <ProjectConversationIntake root={root} enabled={writable}
@@ -4487,7 +4787,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         panel={panel}
         narrow={narrowPanel}
         expanded={showFullscreenChrome}
-        hideToolbar={showFullscreenChrome}
+        hideToolbar={showFullscreenChrome || (narrowPanel && panel.active?.kind === 'changes') || changesOwnsRightHeader}
+        changesLabel="差异"
+        launcher={<ConversationWorkspaceLauncher options={workspaceLauncherOptions} />}
         onToggleExpand={togglePanelFullscreen}
         onHide={hidePanel}
         onCloseTab={closePanelTab}
@@ -4495,35 +4797,46 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         threadTitle={threadId => projection.relations.children.find(item => item.childThreadId === threadId)?.title}
       >
         {(surface, selected) => surface.kind === 'changes' ? (
-          selected && <Suspense fallback={null}><ConversationChangesPanel
-            cwd={root}
-            threadId={hostThreadId}
-            task={task}
-            runs={projection.runs}
-            messages={projection.messages}
-            turnItems={projection.turnItems ?? []}
-            checkpoints={projection.checkpoints}
-            surface={surface}
-            selected={selected}
-            projectAvailable={projectAvailable}
-            canRollback={supportsPersonalModes && !activeRun && writable && !read?.error}
-            linkedSession={linkedSession}
-            canDeliverSession={canDeliverLinkedSession && !lockedThread}
-            onUpdateSurface={panel.open}
-            onOpenFile={projectAvailable ? path => openProjectFile({ path }) : undefined}
-            onOpenArtifact={(artifactId, title) => {
-              void openArtifact.openArtifactUrl(`open-artifact://artifact/${artifactId}`, title)
-            }}
-            onRollbackRun={(runId, boundary) => {
-              const hasCaptured = projection.checkpoints.some(
-                item => item.runId === runId && item.phase === boundary && item.status === 'captured',
-              )
-              setRollbackDialog({ threadId: projection.thread.id, targetRunId: runId, boundary, restoreFiles: hasCaptured, pending: false })
-            }}
-            onOpenDeliveryDialog={(mode, repoKey) => {
-              setDeliveryDialog({ mode, repoKey })
-            }}
-          /></Suspense>
+          selected && (
+            <Suspense fallback={null}><ConversationChangesPanel
+              cwd={root}
+              threadId={hostThreadId}
+              task={task}
+              runs={projection.runs}
+              messages={projection.messages}
+              turnItems={projection.turnItems ?? []}
+              checkpoints={projection.checkpoints}
+              surface={surface}
+              selected={selected}
+              projectAvailable={projectAvailable}
+              canRollback={supportsPersonalModes && !activeRun && writable && !read?.error}
+              expanded={showFullscreenChrome}
+              ownsPanelHeader={changesOwnsRightHeader}
+              onUpdateSurface={panel.open}
+              onOpenLauncher={() => panel.openLauncher()}
+              onToggleExpand={!narrowPanel && changesOwnsRightHeader ? togglePanelFullscreen : undefined}
+              onClose={narrowPanel
+                ? () => hidePanel()
+                : changesOwnsFullscreenHeader
+                  ? () => setPanelExpanded(false)
+                  : changesOwnsRightHeader
+                    ? () => {
+                        panel.close(surface.id)
+                        closePanelTab(surface)
+                      }
+                    : undefined}
+              onOpenFile={projectAvailable ? path => openProjectFile({ path }) : undefined}
+              onOpenArtifact={(artifactId, title) => {
+                void openArtifact.openArtifactUrl(`open-artifact://artifact/${artifactId}`, title)
+              }}
+              onRollbackRun={(runId, boundary) => {
+                const hasCaptured = projection.checkpoints.some(
+                  item => item.runId === runId && item.phase === boundary && item.status === 'captured',
+                )
+                setRollbackDialog({ threadId: projection.thread.id, targetRunId: runId, boundary, restoreFiles: hasCaptured, pending: false })
+              }}
+            /></Suspense>
+          )
         ) : surface.kind === 'artifact' ? <Suspense fallback={null}><OpenArtifactFrame
           artifactId={surface.artifactId}
           title={surface.title}
@@ -4567,8 +4880,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             task={task} threadId={threadId}
             citationDraftRef={sideCitationDraftRef} onOpenCitation={openAssistantCitation}
             controller={childController} catalog={catalog} writable={writable} />} />
-          : surface.kind === 'file' && projectAvailable ? <ConversationProjectSurfaces selected={selected}
-            target={{ cwd: root, threadId: hostThreadId, ...(task && { task }) }} surface={surface} />
+          : (surface.kind === 'file' || surface.kind === 'files') && projectAvailable ? <Suspense fallback={null}><ConversationProjectSurfaces
+            selected={selected}
+            target={{ cwd: root, threadId: hostThreadId, ...(task && { task }) }}
+            surface={surface}
+            onSelectDirectory={dir => panel.open(conversationFilesSurface(dir))}
+            onOpenFile={path => openProjectFile({ path })}
+          /></Suspense>
             : null}
       </ConversationRightPanel>}
     {isPersonalBriefHost && assistantDrawerMountedRef.current && (
@@ -4628,7 +4946,14 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               runtimeRequestsNode={floatingRuntimeRequestsNode}
               annotationBarNode={annotationBarNode}
               composerNode={composerNode}
-              onSwitchToConversationTab={() => setFullscreenTab('conversation')}
+              onSwitchToConversationTab={() => {
+                if (changesOwnsFullscreenHeader) {
+                  setPanelExpanded(false)
+                  setFullscreenTab('panel')
+                } else {
+                  setFullscreenTab('conversation')
+                }
+              }}
               onOpenSideChat={openSideChatFromPanel}
               onRename={writable && currentAppThread ? () => setManagement({ thread: currentAppThread, cwd: root, title: fullscreenConversationTitle }) : undefined}
               onTogglePin={writable ? () => void changeThread({ type: 'thread.pin', threadId: projection.thread.id, pinned: !isThreadPinned }) : undefined}

@@ -440,8 +440,9 @@
   --my-button-soft-border-hover: color-mix(in oklab, #ffffff 24%, transparent);
   --my-button-soft-shadow: 0 1px 3px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.09);
   --my-button-soft-text: var(--my-txt-primary);
-  --my-segment-active-bg: #323232;
-  --my-segment-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --my-segment-track-bg: #151515;
+  --my-segment-active-bg: #3b3b3b;
+  --my-segment-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px color-mix(in oklab, #ffffff 14%, transparent);
   --my-button-surface-bg: #262626;
   --my-button-surface-hover: #2d2d2d;
   --my-button-surface-active: #343434;
@@ -841,8 +842,9 @@
   --my-button-soft-border-hover: color-mix(in oklab, #eef2ff 24%, transparent);
   --my-button-soft-shadow: 0 1px 2px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   --my-button-soft-text: var(--my-txt-primary);
-  --my-segment-active-bg: #363a47;
-  --my-segment-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.11);
+  --my-segment-track-bg: #14161c;
+  --my-segment-active-bg: #3d4252;
+  --my-segment-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 0 0 1px color-mix(in oklab, #eef2ff 16%, transparent);
   --my-button-surface-bg: #2a2e38;
   --my-button-surface-hover: #323743;
   --my-button-surface-active: #3a404e;
@@ -1242,8 +1244,9 @@
   --my-button-soft-border-hover: color-mix(in oklab, #141414 22%, transparent);
   --my-button-soft-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --my-button-soft-text: var(--my-txt-primary);
+  --my-segment-track-bg: color-mix(in oklab, #141414 6%, transparent);
   --my-segment-active-bg: var(--my-bg-panel);
-  --my-segment-active-shadow: var(--my-shadow-raised-100);
+  --my-segment-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 0 0 0.5px color-mix(in oklab, #141414 10%, transparent);
   --my-button-surface-bg: #ffffff;
   --my-button-surface-hover: #fafafa;
   --my-button-surface-active: #f3f3f3;

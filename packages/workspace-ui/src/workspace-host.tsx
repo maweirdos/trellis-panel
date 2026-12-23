@@ -25,6 +25,8 @@ export interface EmbeddedCruxChatConfig {
     readonly hideDuplicateTitle?: boolean
     readonly hidePanelButton?: boolean
     readonly headerLeading?: ReactNode
+    readonly headerTaskKey?: string
+    readonly headerTitle?: string
     readonly headerInlineMeta?: ReactNode
     readonly headerTrailingActions?: ReactNode
     readonly headerStageControls?: ReactNode
@@ -34,6 +36,13 @@ export interface EmbeddedCruxChatConfig {
     readonly composerDock?: ReactNode
     readonly taskResult?: ReactNode
     readonly headerActions?: ReactNode
+    /** 统一顶栏工作区浮层的任务执行扩展钩子（隔离副本清理、提交历史、协作动作等） */
+    readonly workspacePopoverExtras?: {
+      readonly onOpenGitHistory?: (targetRoot?: string, initialTab?: 'workspace' | 'history') => void
+      readonly onOpenWorktree?: () => void
+      readonly onOpenParentSession?: () => void
+      readonly extraFooter?: (close: () => void) => ReactNode
+    }
     /** 外部按需请求打开统一代码变更面板（nonce 递增时触发） */
     readonly openChangesRequest?: { readonly nonce: number; readonly scope?: 'turn' | 'workspace' | 'branch' }
   }

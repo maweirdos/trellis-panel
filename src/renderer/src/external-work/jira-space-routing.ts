@@ -340,6 +340,42 @@ export interface PromoteExternalItemResult {
   error?: string
 }
 
+/** Jira 纳入正式空间时解析默认负责人：优先按 Jira 经办人匹配空间成员，否则回退为当前操作人或本机 Owner。 */
+export function resolveDefaultJiraAssigneeIds(
+  snapshot: CruxSnapshot,
+  spaceId: string,
+  item: Pick<ExternalWorkItem, 'assigneeName'>,
+  context: { key: string; state: string; actorId?: string | null },
+  explicitAssigneeIds?: readonly string[],
+): string[] {
+  const space = snapshot.spaces.find((candidate) => candidate.id === spaceId)
+  if (!space) return []
+  const memberSet = new Set(space.memberIds)
+  const validExplicit = (explicitAssigneeIds ?? []).filter((id) => memberSet.has(id))
+  if (validExplicit.length > 0) return [...new Set(validExplicit)]
+
+  const rawAssignee = item.assigneeName?.trim() ?? ''
+  const normalized = rawAssignee.toLowerCase()
+  if (normalized && !['未分配', 'unassigned', 'none', '-', '—'].includes(normalized)) {
+    const spaceMembers = snapshot.members.filter((member) => memberSet.has(member.id))
+    const matched = spaceMembers.filter((member) => {
+      const name = member.name.trim().toLowerCase()
+      const email = member.email?.trim().toLowerCase() ?? ''
+      const emailLocal = email.includes('@') ? email.slice(0, email.indexOf('@')) : ''
+      return name === normalized || (email && email === normalized) || (emailLocal && emailLocal === normalized)
+    })
+    if (matched.length === 1) return [matched[0].id]
+  }
+
+  if (context.actorId && memberSet.has(context.actorId)) return [context.actorId]
+  if (context.key === 'local') {
+    const localOwner = snapshot.members.find((member) => member.role === 'owner' && memberSet.has(member.id))
+    if (localOwner) return [localOwner.id]
+  }
+  if (space.ownerId && memberSet.has(space.ownerId)) return [space.ownerId]
+  return []
+}
+
 /** 同一工单在当前项目只有一个归属。版本拉单仍按 Jira 状态入库，研发开工由工作流决定初始状态。 */
 export async function promoteExternalItemToSpace(
   options: PromoteExternalItemOptions
@@ -390,12 +426,19 @@ export async function promoteExternalItemToSpace(
       return api.crux.updateTask({ id: existing.id, patch: { iterationIds: [...existing.iterationIds, iterationId] } })
     }
     created = true
+    const resolvedAssignees = resolveDefaultJiraAssigneeIds(
+      current,
+      spaceId,
+      detail?.item ?? options.item,
+      workspaceContext,
+      options.assigneeIds,
+    )
     return api.crux.createTask({
       spaceId,
       title: options.item.title,
       ...(descriptionText ? { description: descriptionText } : {}),
       ...(startWorkflow ? { workKind: 'code' as const } : { statusId }),
-      ...(options.assigneeIds && options.assigneeIds.length > 0 ? { assigneeIds: options.assigneeIds } : {}),
+      ...(resolvedAssignees.length > 0 ? { assigneeIds: resolvedAssignees } : {}),
       ...(options.iterationId ? { iterationIds: [options.iterationId] } : {}),
       priority: options.item.priority,
       externalRef: options.item.ref

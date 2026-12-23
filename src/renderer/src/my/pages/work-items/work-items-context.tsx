@@ -66,6 +66,8 @@ export interface WorkItemsSource {
     assigneeIds?: (issue: Issue) => readonly string[]
     assigneeOptions?: (issueId: string) => Member[]
     multiAssignee?: (issueId: string) => boolean
+    /** 是否允许清空该条目的负责人；默认 true，协作空间非待分拣任务返回 false */
+    allowClearAssignee?: (issueId: string) => boolean
     stateIds?: (issueId: string) => readonly string[]
     labelColor?: (label: Label) => string
     renderLabel?: (label: Label) => ReactNode
@@ -87,6 +89,8 @@ export interface WorkItemsSource {
     hideGenericStateGroupFilter?: boolean
     additionalFilterCount?: number
     detailOpen?: boolean
+    /** 当前在右侧抽屉打开的任务 ID，用于在背景列表中保持选中锚点高亮 */
+    activeIssueId?: string | null
     startDateLabel?: string
     dueDateLabel?: string
     /** 筛选前的基准任务列表（用于计算隐藏条数、看板隐藏列 0/total 以及洞察侧栏分布） */

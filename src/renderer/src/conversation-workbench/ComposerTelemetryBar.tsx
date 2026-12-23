@@ -2,6 +2,7 @@ import './conversation-enhancements.css'
 import { Folder, Gauge } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
+import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '@/crux/local-execution-slot'
 import { projectRootKey } from '@/my/navigation'
 import { useMy } from '@/my/store'
 import { Dropdown, NumberTicker, Tooltip, useSmoothValue } from '@/my/ui'
@@ -14,6 +15,17 @@ export interface ComposerTelemetryBarProps {
   readonly source?: 'code' | 'native' | 'work' | 'task'
   readonly projection?: ConversationThreadProjection
   readonly activeProvider?: string
+  /** 任务执行顶栏已展示当前仓库时隐藏底栏重复目录项。 */
+  readonly hideDirectory?: boolean
+}
+
+function mapPrimaryRuntimeToQuotaId(runtimeId: string | undefined): string | null {
+  if (!runtimeId) return null
+  const normalized = runtimeId.trim().toLowerCase()
+  if (normalized === 'codex') return 'codex'
+  if (normalized === 'claude' || normalized === 'claude-code') return 'claude'
+  if (normalized === 'antigravity') return 'antigravity'
+  return null
 }
 
 interface SpeedSample {
@@ -139,9 +151,14 @@ export function ComposerTelemetryBar({
   source,
   projection,
   activeProvider,
+  hideDirectory = false,
 }: ComposerTelemetryBarProps): JSX.Element | null {
   const usageLimits = useComposerUsageLimits(activeProvider)
   const taskSessions = useTaskExecutions((state) => state.sessions)
+  const defaultSlot = useLocalExecutionSlot((state) => state.defaultSlot)
+  const railQuotaProviderId = mapPrimaryRuntimeToQuotaId(
+    resolveRuntimeInstanceId(defaultSlot.runtimeKind, defaultSlot.runtimeId),
+  )
   const timingsRef = useRef<Map<string, LiveRunTiming>>(new Map())
   const [sampleRevision, setSampleRevision] = useState(0)
   const [liveNowMs, setLiveNowMs] = useState<number>(() => Date.now())
@@ -291,13 +308,20 @@ export function ComposerTelemetryBar({
   }, [activeRun, activeStreamInfo, liveNowMs, sampleRevision])
 
   const folderInfo = useMemo(
-    () => resolveFriendlyDirectory(root, source, matchedRepoRoot),
-    [root, source, matchedRepoRoot],
+    () => (hideDirectory ? null : resolveFriendlyDirectory(root, source, matchedRepoRoot)),
+    [hideDirectory, root, source, matchedRepoRoot],
   )
   const primaryWin = usageLimits.primaryWindow
   const primaryRemPct = primaryWin?.remainingPercent ?? null
-  const smoothPrimaryPct = useSmoothValue(primaryRemPct ?? 0, { disabled: primaryRemPct === null })
-  const hasAnyMetric = Boolean(liveSpeed || primaryRemPct !== null)
+  // 左侧一级栏已展示主力订阅配额时，健康态不再在底栏重复占一行；进入预警/告急或切换至非主力渠道时就地提示
+  const redundantHealthyQuota = Boolean(
+    railQuotaProviderId
+    && usageLimits.providerId === railQuotaProviderId
+    && usageLimits.tone === 'steady',
+  )
+  const showQuota = Boolean(primaryWin && primaryRemPct !== null && !redundantHealthyQuota)
+  const smoothPrimaryPct = useSmoothValue(primaryRemPct ?? 0, { disabled: !showQuota })
+  const hasAnyMetric = Boolean(liveSpeed || showQuota)
   if (!hasAnyMetric && !folderInfo) return null
 
   return (
@@ -371,7 +395,7 @@ export function ComposerTelemetryBar({
         )}
 
         {/* 2. 官方剩余配额胶囊（与左侧栏圆环及配额页 100% 同口径、同四档语义色） */}
-        {primaryWin && primaryRemPct !== null && (
+        {showQuota && primaryWin && primaryRemPct !== null && (
           <Dropdown
             placement="top"
             align="right"

@@ -1,15 +1,25 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { hostname } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { DaemonError } from '@main/platform/errors'
+import { fileVersion } from '@main/platform/files'
 import { appRuntime } from '@main/services/app-runtime'
+import {
+  desktopEditorPreferenceFile,
+  detectDesktopEditorCandidates,
+  detectDesktopEditorsWithIcons,
+  isPathInsideRoots,
+  persistDesktopEditorPreference,
+  resolveSavedDesktopEditor,
+  validateDesktopEditorProgram,
+} from '@main/services/desktop-editors'
 import { clearGitCache } from '@main/services/git'
 import { GitReadError } from '@main/services/git-readonly-reader'
 import { gitWorkspace, type GitWorkspaceOperationOptions } from '@main/services/git-workspace'
 import { FileSizeLimitError, checkedDirectory, directoryIdentity, pathKey } from '@main/services/private-conversations/files'
 import type { ApplicationLaunchPreview } from '@shared/app-runtime'
 import type { ConversationThreadSnapshot } from '@shared/conversation/command-runtime'
-import type { ProjectWorkbenchGit, ProjectWorkbenchInput, ProjectWorkbenchProject, ProjectWorkbenchResult } from '@shared/conversation/project-workbench'
+import type { ProjectWorkbenchGit, ProjectWorkbenchIde, ProjectWorkbenchInput, ProjectWorkbenchProject, ProjectWorkbenchResult } from '@shared/conversation/project-workbench'
 import type { GitWorkspaceMutationResult, GitWorkspaceReview } from '@shared/git-workspace'
 import { IpcErrorCode, ipcFail, type IpcFail } from '@shared/ipc-errors'
 import { assertWorkbenchCheckpointRestore, boundWorkbenchRoot } from './checkpoint'
@@ -161,7 +171,12 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
       const gitRepos = nestedRepos.length > 0
         ? (rootHasGit ? ['', ...nestedRepos] : nestedRepos)
         : undefined
-      let [observed, scripts] = await Promise.all([inspectGitAt(targetCwd), appRuntime.list(cwd)])
+      const excludedRoots = [ports.root, cwd]
+      let [observed, scripts, detectedEditors] = await Promise.all([
+        inspectGitAt(targetCwd),
+        appRuntime.list(cwd),
+        detectDesktopEditorsWithIcons(excludedRoots, cwd).catch(() => ({ saved: null, candidates: [] })),
+      ])
       if (requestedRepo === undefined && nestedRepos.length > 0 && !hasUncommittedChanges(observed)) {
         const candidates = rootHasGit ? nestedRepos : nestedRepos.slice(1)
         for (const repo of candidates) {
@@ -176,7 +191,23 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
           }
         }
       }
-      const editor = workbenchEditor()
+      const savedKey = detectedEditors.saved ? pathKey(detectedEditors.saved.executable) : null
+      const ideList: ProjectWorkbenchIde[] = detectedEditors.candidates.map(item => ({
+        id: item.name.toLowerCase().replace(/\s+/g, '-'),
+        label: item.name,
+        executable: item.executable,
+        ...(item.iconDataUrl ? { iconDataUrl: item.iconDataUrl } : {}),
+        ...(savedKey && pathKey(item.executable) === savedKey ? { saved: true } : {}),
+      }))
+      if (savedKey) {
+        ideList.sort((a, b) => Number(Boolean(b.saved)) - Number(Boolean(a.saved)))
+      }
+      if (ideList.length === 0) {
+        const fallbackVsCode = workbenchEditor()
+        if (fallbackVsCode) {
+          ideList.push({ id: 'vscode', label: 'VS Code', executable: fallbackVsCode })
+        }
+      }
       const terminal = workbenchTerminal()
       const writable = writeCurrent() && !initial.thread.archivedAt
       const project: ProjectWorkbenchProject = {
@@ -188,7 +219,7 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
           appId: app.definition.id, name: app.definition.name, revision: app.definition.revision, runId: app.run?.id ?? null,
           processState: app.processState, canStart: writable && app.canStart, canStop: writable && app.canStop,
         })) } : { available: false, reason: scripts.error },
-        ides: editor ? [{ id: 'vscode', label: 'Visual Studio Code' }] : [],
+        ides: ideList,
         terminal: !writable ? { available: false, reason: readOnly } :
           terminal ? { available: true } : { available: false, reason: '未找到可启动的本机终端。' },
         restore: { available: false, reason: initial.thread.worktreePath ? noCheckpoint : '主工程只能回看对话和差异。' },
@@ -222,9 +253,55 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
     }
     case 'open.ide': {
       await revalidate()
-      const editor = workbenchEditor()
-      if (!editor || action.ideId !== 'vscode') throw new DaemonError('E_UNAVAILABLE', '未找到 Visual Studio Code。')
-      await workbenchLaunch(editor, ['--', cwd], cwd, current, true)
+      const excludedRoots = [ports.root, cwd]
+      const prefFile = desktopEditorPreferenceFile()
+      const canPersistPref = !isPathInsideRoots(prefFile, excludedRoots)
+      let program: { executable: string; version: string; name: string } | null = null
+      if (action.executable) {
+        try {
+          program = validateDesktopEditorProgram(action.executable, excludedRoots)
+        } catch {
+          throw new DaemonError('E_DENIED', '请选择工程目录外的本机 IDE 程序。')
+        }
+        if (action.setDefault && canPersistPref) {
+          persistDesktopEditorPreference(program, prefFile)
+        }
+      } else {
+        if (action.ideId === 'vscode') {
+          const fallbackVsCode = workbenchEditor()
+          if (fallbackVsCode) {
+            try {
+              program = validateDesktopEditorProgram(fallbackVsCode, excludedRoots)
+            } catch {
+              program = null
+            }
+          }
+        }
+        if (!program && canPersistPref) {
+          program = await resolveSavedDesktopEditor(excludedRoots, cwd, prefFile)
+        }
+        if (!program) {
+          const candidates = await detectDesktopEditorCandidates(excludedRoots, cwd)
+          const matched = action.ideId
+            ? candidates.find(item => item.name.toLowerCase().replace(/\s+/g, '-') === action.ideId)
+            : candidates[0]
+          const picked = matched ?? candidates[0]
+          if (picked) {
+            try {
+              program = validateDesktopEditorProgram(picked.executable, excludedRoots)
+            } catch {
+              program = null
+            }
+          }
+        }
+      }
+      if (!program) throw new DaemonError('E_UNAVAILABLE', '未找到可启动的本机 IDE。')
+      await workbenchLaunch(program.executable, [cwd], dirname(program.executable), () => {
+        current()
+        if (fileVersion(program.executable) !== program.version) {
+          throw new DaemonError('E_CONFLICT', 'IDE 程序已变化。')
+        }
+      }, true)
       return { ok: true, kind }
     }
     case 'terminal.open': {

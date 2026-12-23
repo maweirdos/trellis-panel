@@ -531,11 +531,17 @@ export function triage(input: Omit<CruxTriageDecision, 'at'> & { assigneeIds?: C
     } else if (input.disposition === 'iterate') {
       if (!input.iterationId) fail('处置为放入版本时需选择版本')
       const iteration = draft.iterations.find((it) => it.id === input.iterationId && it.spaceId === space.id) ?? fail('版本不属于该空间')
+      if (task.assigneeIds.length === 0 && input.actorId && space.memberIds.includes(input.actorId)) {
+        task.assigneeIds = [input.actorId]
+      }
       task.statusId = taskStatusForCategory(draft, task, 'todo')
       task.triagePending = undefined
       setTaskIterations(draft, task, [...task.iterationIds, iteration.id])
       pushActivity(draft, task.id, 'triage', `分拣：放入版本「${iteration.name}」`)
     } else if (input.disposition === 'park') {
+      if (task.assigneeIds.length === 0 && input.actorId && space.memberIds.includes(input.actorId)) {
+        task.assigneeIds = [input.actorId]
+      }
       task.statusId = taskStatusForCategory(draft, task, 'backlog')
       pushActivity(draft, task.id, 'triage', `分拣：保留在 Backlog 待定${input.note ? `（${input.note}）` : ''}`)
     } else if (input.disposition === 'close') {

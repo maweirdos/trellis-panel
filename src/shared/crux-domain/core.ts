@@ -77,7 +77,7 @@ function seedSpaceStarterTask(draft: CruxSnapshot, space: CruxSpace): void {
     typeId: defaultType?.id,
     statusId: todoStatus.id,
     priority: 'medium',
-    assigneeIds: [],
+    assigneeIds: space.memberIds.includes(creatorId) ? [creatorId] : [],
     creatorId,
     labelIds: [],
     iterationIds: [],
@@ -578,7 +578,11 @@ export function createTaskMutation(input: CruxTaskInput): (draft: CruxSnapshot) 
     if (usesWorkflow && input.statusId !== undefined && statusCategoryOf(draft, statusId) !== 'backlog') fail('新交接任务必须从待分拣或已接受阶段开始')
     if (!draft.taskStatuses.some((s) => s.id === statusId && s.spaceId === space.id)) fail('给定状态不属于该空间')
     if (!allowed.has(statusId)) fail('该状态不在当前任务类型的可用状态里（PRD 4.4）')
-    const assigneeIds = validateAssignees(draft, space, input.assigneeIds ?? [])
+    const requestedAssignees = validateAssignees(draft, space, input.assigneeIds ?? [])
+    // 正式任务（非待分拣）在创建那一刻即落责到人；未显式传人时默认归属空间内的创建人
+    const assigneeIds = !input.triagePending && requestedAssignees.length === 0 && space.memberIds.includes(creator.id)
+      ? [creator.id]
+      : requestedAssignees
     validatePriority(input.priority ?? 'none')
     validateProject(draft, space.id, input.projectId)
     const task: CruxTask = {
@@ -796,7 +800,11 @@ export function updateTask(input: { id: CruxID; patch: CruxTaskPatchInput }, act
     }
     if (patch.assigneeIds !== undefined) {
       const previous = new Set(task.assigneeIds)
-      task.assigneeIds = validateAssignees(draft, space, patch.assigneeIds, task.assigneeIds)
+      const nextAssignees = validateAssignees(draft, space, patch.assigneeIds, task.assigneeIds)
+      if (!task.triagePending && task.assigneeIds.length > 0 && nextAssignees.length === 0) {
+        fail('正式任务需保留至少一名负责人')
+      }
+      task.assigneeIds = nextAssignees
       changes.push('处理人')
       // 被指派 → 重要（过滤自指派噪音）
       for (const id of task.assigneeIds) {

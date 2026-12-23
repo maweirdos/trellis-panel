@@ -1,12 +1,16 @@
-import { RefreshCw } from 'lucide-react'
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { WorkerPoolContextProvider } from '@pierre/diffs/react'
+import { ChevronRight, FileCode, Folder, RefreshCw } from 'lucide-react'
+import { createContext, useContext, useEffect, useMemo, useState, type JSX, type ReactNode } from 'react'
 import { api } from '@/api'
 import { FeedbackNotice } from '@/my/FeedbackNotice'
 import { Button } from '@/my/ui'
 import { useInteractionGuard } from '@/utils/interaction-scope'
 import type { ProjectWorkbenchAction, ProjectWorkbenchInput, ProjectWorkbenchResult } from '@shared/conversation/project-workbench'
+import { CodeLoadingSkeleton } from './CodeLoadingSkeleton'
+import { SourceCodePreview } from './SourceCodePreview'
 import { conversationError } from './conversation-error'
-import type { ConversationRightPanelSurface } from './conversationRightPanelStore'
+import type { ConversationFilesSurface, ConversationRightPanelSurface } from './conversationRightPanelStore'
+import { PIERRE_WORKER_HIGHLIGHTER_OPTIONS, PIERRE_WORKER_POOL_OPTIONS } from './readableDiffTheme'
 
 type ProjectTarget = Omit<ProjectWorkbenchInput, 'action'>
 type ReadState = { result?: ProjectWorkbenchResult; error?: string; refreshing?: boolean }
@@ -36,7 +40,7 @@ function ProjectReadStatus({ read, retry }: { read: ReadState; retry(): void }):
   const error = read.error ?? (read.result && !read.result.ok ? read.result.error : undefined)
   return error ? <FeedbackNotice variant="bar-compact" tone="error" title="读取失败" description={error}
     actions={<Button size="sm" variant="outline" onClick={retry}>重试</Button>} />
-    : <p className="my-item-description" role="status">正在读取…</p>
+    : <CodeLoadingSkeleton label="正在读取" />
 }
 
 function ProjectToolbar({ title, children }: { title: string; children?: ReactNode }): JSX.Element {
@@ -49,35 +53,174 @@ function ProjectFile({ target, path, line, selected }: { target: ProjectTarget; 
   const [refresh, reload] = useState(0)
   const read = useProjectRead(target, { kind: 'file', path }, refresh)
   const result = read.result
-  const focusedLine = useRef<HTMLSpanElement>(null)
   const text = result?.ok && result.kind === 'file' ? result.text : undefined
-  useLayoutEffect(() => {
-    if (selected) focusedLine.current?.scrollIntoView({ block: 'center', inline: 'nearest' })
-  }, [line, text, selected])
-  const lines = line === undefined ? undefined : text?.split('\n')
-  const foundLine = line !== undefined && lines && line <= lines.length
   return <>
-    <ProjectToolbar title={path}><button type="button" className="my-icon-control" aria-label="刷新文件"
-      onClick={() => reload(value => value + 1)}><RefreshCw size={14} aria-hidden="true" /></button></ProjectToolbar>
-    {text !== undefined ? <pre className="conversation-project-code my-scrollbar" tabIndex={0} aria-label={foundLine ? `${path}，第 ${line} 行` : path}>
-      {foundLine ? <>{lines.slice(0, line - 1).join('\n')}{line > 1 && '\n'}
-        <span ref={focusedLine} className="conversation-project-code-line">{lines[line - 1]}</span>
-        {line < lines.length && '\n'}{lines.slice(line).join('\n')}</> : text}
-    </pre>
-      : <ProjectReadStatus read={read} retry={() => reload(value => value + 1)} />}
+    <ProjectToolbar title={path}>
+      {line !== undefined && <span className="conversation-changes-line-badge tabular-nums">L{line}</span>}
+      <button type="button" className="my-icon-control" aria-label="刷新文件"
+        onClick={() => reload(value => value + 1)}><RefreshCw size={14} aria-hidden="true" /></button>
+    </ProjectToolbar>
+    {text !== undefined ? (
+      <SourceCodePreview
+        key={`${path}:${refresh}`}
+        path={path}
+        contents={text}
+        wrapLines
+        focusLine={line}
+        selected={selected}
+        cachePrefix={`project-file:${target.threadId}`}
+      />
+    ) : <ProjectReadStatus read={read} retry={() => reload(value => value + 1)} />}
   </>
 }
 
-export function ConversationProjectSurfaces({ target, surface, selected }: {
-  target: ProjectTarget
-  surface: Extract<ConversationRightPanelSurface, { kind: 'file' }>
-  selected: boolean
+function ProjectFilesBrowser({
+  target,
+  directory,
+  onSelectDirectory,
+  onOpenFile,
+}: {
+  readonly target: ProjectTarget
+  readonly directory?: string
+  readonly onSelectDirectory: (directory?: string) => void
+  readonly onOpenFile: (path: string) => void
 }): JSX.Element {
+  const [refresh, reload] = useState(0)
+  const action = useMemo<ProjectWorkbenchAction>(
+    () => (directory ? { kind: 'files', directory } : { kind: 'files' }),
+    [directory],
+  )
+  const read = useProjectRead(target, action, refresh)
+  const result = read.result
+  const entries = result?.ok && result.kind === 'files' ? result.entries : undefined
+  const sortedEntries = useMemo(() => {
+    if (!entries) return undefined
+    return [...entries].sort((a, b) => {
+      if (a.kind !== b.kind) return a.kind === 'directory' ? -1 : 1
+      return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' })
+    })
+  }, [entries])
+
+  const segments = useMemo(
+    () => (directory ? directory.split('/').filter(Boolean) : []),
+    [directory],
+  )
+
+  return (
+    <div className="conversation-files-browser">
+      <div className="conversation-files-bar">
+        <nav className="conversation-files-crumbs" aria-label="目录路径">
+          <button
+            type="button"
+            className="conversation-files-crumb"
+            aria-current={segments.length === 0 ? 'location' : undefined}
+            onClick={() => onSelectDirectory(undefined)}
+          >
+            根目录
+          </button>
+          {segments.map((segment, index) => {
+            const nextDir = segments.slice(0, index + 1).join('/')
+            const isCurrent = index === segments.length - 1
+            return (
+              <span key={nextDir} className="conversation-files-crumb-node">
+                <ChevronRight size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                <button
+                  type="button"
+                  className="conversation-files-crumb"
+                  aria-current={isCurrent ? 'location' : undefined}
+                  onClick={() => onSelectDirectory(nextDir)}
+                >
+                  {segment}
+                </button>
+              </span>
+            )
+          })}
+        </nav>
+        <button
+          type="button"
+          className="my-icon-control shrink-0"
+          aria-label="刷新目录"
+          onClick={() => reload(value => value + 1)}
+        >
+          <RefreshCw size={13} aria-hidden="true" />
+        </button>
+      </div>
+
+      {sortedEntries ? (
+        sortedEntries.length === 0 ? (
+          <div className="conversation-files-empty">空目录</div>
+        ) : (
+          <ul className="conversation-files-list my-scrollbar" role="list" aria-label="项目文件列表">
+            {sortedEntries.map(entry => (
+              <li key={entry.path}>
+                <button
+                  type="button"
+                  className="conversation-files-row"
+                  title={entry.path}
+                  onClick={() => {
+                    if (entry.kind === 'directory') onSelectDirectory(entry.path)
+                    else onOpenFile(entry.path)
+                  }}
+                >
+                  {entry.kind === 'directory' ? (
+                    <Folder size={14} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                  ) : (
+                    <FileCode size={14} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+                  {entry.kind === 'directory' && (
+                    <ChevronRight size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : (
+        <ProjectReadStatus read={read} retry={() => reload(value => value + 1)} />
+      )}
+    </div>
+  )
+}
+
+export function ConversationProjectSurfaces({
+  target,
+  surface,
+  selected,
+  onSelectDirectory,
+  onOpenFile,
+}: {
+  readonly target: ProjectTarget
+  readonly surface: Extract<ConversationRightPanelSurface, { kind: 'file' }> | ConversationFilesSurface
+  readonly selected: boolean
+  readonly onSelectDirectory?: (directory?: string) => void
+  readonly onOpenFile?: (path: string) => void
+}): JSX.Element {
+  if (surface.kind === 'files') {
+    return (
+      <ProjectTabActive.Provider value={selected}>
+        <div className="conversation-project-content">
+          <ProjectFilesBrowser
+            target={target}
+            directory={surface.directory}
+            onSelectDirectory={(dir) => onSelectDirectory?.(dir)}
+            onOpenFile={(path) => onOpenFile?.(path)}
+          />
+        </div>
+      </ProjectTabActive.Provider>
+    )
+  }
+
   return (
     <ProjectTabActive.Provider value={selected}>
-      <div className="conversation-project-content">
-        <ProjectFile key={surface.path} target={target} path={surface.path} line={surface.line} selected={selected} />
-      </div>
+      <WorkerPoolContextProvider
+        poolOptions={PIERRE_WORKER_POOL_OPTIONS}
+        highlighterOptions={PIERRE_WORKER_HIGHLIGHTER_OPTIONS}
+      >
+        <div className="conversation-project-content">
+          <ProjectFile key={surface.path} target={target} path={surface.path} line={surface.line} selected={selected} />
+        </div>
+      </WorkerPoolContextProvider>
     </ProjectTabActive.Provider>
   )
 }

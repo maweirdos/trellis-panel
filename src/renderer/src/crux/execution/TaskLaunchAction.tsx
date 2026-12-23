@@ -1,10 +1,9 @@
 import '@/crux/collaboration.css'
 import './task-execution.css'
 import { clsx } from 'clsx'
-import { Bot, Check, ChevronDown, Plus, Users } from 'lucide-react'
+import { Bot, Check, ChevronDown, ChevronRight, Plus, Users } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
-import { formatRelativeTime } from '@/acp/conversation-selection'
 import { AgentAvatar } from '@/crux/AgentAvatar'
 import { ProductTaskEntry } from '@/crux/development/ProductTaskEntry'
 import { productTaskApi } from '@/crux/development/product-task-api'
@@ -188,17 +187,7 @@ function WorkspaceRailRow({
   const suffix = intentBadgeSuffix(session.intent)
   const titleText = suffix ? `${agentName} · ${suffix}` : agentName
   const actionLabel = railCardActionLabel(session, resumable)
-  const latestTs = Date.parse(session.updatedAt) || Date.parse(session.createdAt) || undefined
-  const latestRelTime = formatRelativeTime(latestTs)
-  const changesCount = session.delivery?.files.length ?? 0
-  const failedChecks = (session.delivery?.checks ?? []).filter((item) => !item.passed).length
-  const livePreview = working || session.status === 'failed' ? sessionPreviewLine(session) : ''
-  const summaryFact = livePreview
-    || (failedChecks > 0
-      ? `${failedChecks} 项检查未通过`
-      : changesCount > 0
-        ? `${changesCount} 改动`
-        : session.workspace.repoName)
+  const failurePreview = session.status === 'failed' ? sessionPreviewLine(session) : ''
 
   return (
     <button
@@ -241,19 +230,14 @@ function WorkspaceRailRow({
             {working ? <ShimmerText active>{tone.label}</ShimmerText> : tone.label}
           </span>
         </span>
+        <ChevronRight size={12} className="collab-ws-row-chevron" aria-hidden="true" />
       </span>
 
-      {(summaryFact || latestRelTime) && (
+      {failurePreview && (
         <span className="collab-ws-row-sub">
-          <span
-            className={clsx('collab-ws-row-fact', (session.status === 'failed' || failedChecks > 0) && 'is-error')}
-            title={summaryFact}
-          >
-            {summaryFact}
+          <span className="collab-ws-row-fact is-error" title={failurePreview}>
+            {failurePreview}
           </span>
-          {latestRelTime ? (
-            <time className="collab-ws-row-time">{latestRelTime}</time>
-          ) : null}
         </span>
       )}
     </button>
@@ -636,7 +620,7 @@ function PanelLaunchAction({
     return isRail ? (
       <div className="collab-ws-section">
         <div className="collab-rail-group-head">
-          <h3 className="collab-rail-heading">Agent</h3>
+          <h3 className="collab-rail-heading">Agent 对话</h3>
         </div>
         {summonPopover}
       </div>
@@ -706,7 +690,7 @@ function PanelLaunchAction({
   return (
     <div className="collab-ws-section">
       <div className="collab-rail-group-head">
-        <h3 className="collab-rail-heading">Agent</h3>
+        <h3 className="collab-rail-heading">Agent 对话</h3>
         {summonPopover}
       </div>
       <div className="collab-ws-row-list">

@@ -68,10 +68,39 @@
 .my-root .my-rm-trigger-metric {
   display: inline-flex;
   align-items: center;
-  gap: var(--my-space-4);
+  gap: var(--my-space-6);
   font-family: var(--my-font-mono);
   font-size: var(--my-text-2xs);
   color: inherit;
+}
+
+.my-root .my-rm-trigger-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-3);
+}
+
+.my-root .my-rm-trigger-icon {
+  flex-shrink: 0;
+  color: var(--my-txt-icon-tertiary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-trigger:hover .my-rm-trigger-icon,
+.my-root .my-rm-trigger[aria-expanded='true'] .my-rm-trigger-icon,
+.my-root .my-rm-trigger[data-alert] .my-rm-trigger-icon {
+  color: currentColor;
+}
+
+.my-root .my-rm-trigger-num {
+  display: inline-block;
+  min-width: 3.1ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.my-root .my-rm-trigger-num.is-count {
+  min-width: 1.6ch;
 }
 
 .my-root .my-rm-trigger-sep {

@@ -12,18 +12,28 @@ export type ConversationArtifactSurface = {
   readonly artifactType?: string
 }
 export type ConversationChangesScope = 'turn' | 'workspace' | 'branch'
+export type ConversationChangesViewMode = 'diff' | 'source'
 export type ConversationChangesSurface = {
   readonly id: 'changes'
   readonly kind: 'changes'
   readonly scope?: ConversationChangesScope
   readonly runId?: string
   readonly focusPath?: string
+  readonly focusLine?: number
+  readonly viewMode?: ConversationChangesViewMode
   readonly repoPath?: string
+  readonly inspectCode?: boolean
+}
+export type ConversationFilesSurface = {
+  readonly id: 'files'
+  readonly kind: 'files'
+  readonly directory?: string
 }
 export type ConversationRightPanelSurface =
   | ConversationThreadSurface
   | ConversationArtifactSurface
   | ConversationChangesSurface
+  | ConversationFilesSurface
   | { readonly id: `file:${string}`; readonly kind: 'file'; readonly path: string; readonly line?: number }
 
 export interface ConversationRightPanelState {
@@ -34,7 +44,7 @@ export interface ConversationRightPanelState {
 
 const EMPTY_PANEL: ConversationRightPanelState = { isOpen: false, surfaces: [], activeSurfaceId: null }
 const MAX_SURFACES = 24
-const STORAGE_PREFIX = 'crux.conversation.right-panel.v2:'
+const STORAGE_PREFIX = 'crux.conversation.right-panel.v3:'
 const panels = new Map<string, ConversationRightPanelState>()
 const listeners = new Map<string, Set<() => void>>()
 
@@ -59,19 +69,33 @@ export function conversationFileSurface(path: string, line?: number): Extract<Co
   return { id: `file:${path}`, kind: 'file', path, ...(line !== undefined && { line }) }
 }
 
+export function conversationFilesSurface(directory?: string): ConversationFilesSurface {
+  const cleaned = directory?.trim()
+  return { id: 'files', kind: 'files', ...(cleaned ? { directory: cleaned } : {}) }
+}
+
 export function conversationChangesSurface(options?: {
   readonly scope?: ConversationChangesScope
   readonly runId?: string
   readonly focusPath?: string
+  readonly focusLine?: number
+  readonly viewMode?: ConversationChangesViewMode
   readonly repoPath?: string
+  readonly inspectCode?: boolean
 }): ConversationChangesSurface {
+  const focusLine = options?.focusLine !== undefined && Number.isSafeInteger(options.focusLine) && options.focusLine > 0
+    ? options.focusLine
+    : undefined
   return {
     id: 'changes',
     kind: 'changes',
     ...(options?.scope ? { scope: options.scope } : {}),
     ...(options?.runId ? { runId: options.runId } : {}),
     ...(options?.focusPath ? { focusPath: options.focusPath } : {}),
+    ...(focusLine !== undefined ? { focusLine } : {}),
+    ...(options?.viewMode ? { viewMode: options.viewMode } : {}),
     ...(options?.repoPath !== undefined ? { repoPath: options.repoPath } : {}),
+    ...(options?.inspectCode ? { inspectCode: true } : {}),
   }
 }
 
@@ -103,9 +127,20 @@ function decodeSurface(value: unknown): ConversationRightPanelSurface | undefine
         ? value.runId : undefined
       const focusPath = 'focusPath' in value && typeof value.focusPath === 'string' && value.focusPath.length > 0 && value.focusPath.length <= 4096
         ? value.focusPath : undefined
+      const focusLine = 'focusLine' in value && typeof value.focusLine === 'number' && Number.isSafeInteger(value.focusLine) && value.focusLine > 0
+        ? value.focusLine : undefined
+      const viewMode = 'viewMode' in value && (value.viewMode === 'diff' || value.viewMode === 'source')
+        ? value.viewMode : undefined
       const repoPath = 'repoPath' in value && typeof value.repoPath === 'string' && value.repoPath.length <= 250
         ? value.repoPath : undefined
-      return conversationChangesSurface({ scope, runId, focusPath, repoPath })
+      const inspectCode = 'inspectCode' in value && value.inspectCode === true ? true : undefined
+      return conversationChangesSurface({ scope, runId, focusPath, focusLine, viewMode, repoPath, inspectCode })
+    }
+    case 'files': {
+      const directory = 'directory' in value && typeof value.directory === 'string' && value.directory.length <= 4096
+        && !/[\0:]/u.test(value.directory) && value.directory.split(/[\\/]/u).every(part => part && part !== '.' && part !== '..')
+        ? value.directory : undefined
+      return conversationFilesSurface(directory)
     }
     case 'diff':
       return conversationChangesSurface({ scope: 'branch' })
@@ -149,8 +184,14 @@ function read(ownerKey: string | null): ConversationRightPanelState {
       const parsed: { surfaces?: unknown; activeSurfaceId?: unknown; isOpen?: unknown } = JSON.parse(saved)
       const entries = Array.isArray(parsed?.surfaces) ? parsed.surfaces.slice(0, MAX_SURFACES).map(decodeSurface) : []
       const surfaces = Array.from(new Map(entries.flatMap(surface => surface ? [[surface.id, surface] as const] : [])).values())
-      const activeSurface = surfaces.find(surface => surface.id === parsed.activeSurfaceId)
-      result = { surfaces, activeSurfaceId: activeSurface?.id ?? surfaces[0]?.id ?? null, isOpen: Boolean(activeSurface && parsed.isOpen === true) }
+      const activeSurface = parsed.activeSurfaceId === null
+        ? undefined
+        : surfaces.find(surface => surface.id === parsed.activeSurfaceId)
+      result = {
+        surfaces,
+        activeSurfaceId: parsed.activeSurfaceId === null ? null : (activeSurface?.id ?? surfaces[0]?.id ?? null),
+        isOpen: parsed.isOpen === true,
+      }
     }
   } catch {}
   panels.set(ownerKey, result)
@@ -170,11 +211,15 @@ export function openConversationSurface(state: ConversationRightPanelState, surf
   const existing = state.surfaces.find(item => item.id === surface.id)
   const shouldReplace = Boolean(existing && (
     (surface.kind === 'file' && existing.kind === 'file' && existing.line !== surface.line)
+    || (surface.kind === 'files' && existing.kind === 'files' && existing.directory !== surface.directory)
     || (surface.kind === 'changes' && existing.kind === 'changes' && (
       existing.scope !== surface.scope
       || existing.runId !== surface.runId
       || existing.focusPath !== surface.focusPath
+      || existing.focusLine !== surface.focusLine
+      || existing.viewMode !== surface.viewMode
       || existing.repoPath !== surface.repoPath
+      || existing.inspectCode !== surface.inspectCode
     ))
     || (surface.kind === 'artifact' && existing.kind === 'artifact' && (
       existing.viewUrl !== surface.viewUrl
@@ -195,15 +240,24 @@ export function closeConversationSurface(state: ConversationRightPanelState, sur
   if (index < 0) return state
   const surfaces = state.surfaces.filter(surface => surface.id !== surfaceId)
   const fallback = surfaces[Math.min(index, surfaces.length - 1)]
-  return { surfaces, isOpen: surfaces.length > 0 && state.isOpen,
-    activeSurfaceId: state.activeSurfaceId === surfaceId ? fallback?.id ?? null : state.activeSurfaceId }
+  return {
+    surfaces,
+    isOpen: state.isOpen,
+    activeSurfaceId: state.activeSurfaceId === surfaceId ? (fallback?.id ?? null) : state.activeSurfaceId,
+  }
 }
 
 function visiblePanel(state: ConversationRightPanelState, relatedThreads: ReadonlySet<string>): ConversationRightPanelState {
   const surfaces = state.surfaces.filter(surface => surface.kind !== 'thread' || relatedThreads.has(surface.threadId))
   if (surfaces.length === state.surfaces.length) return state
-  const selected = surfaces.find(surface => surface.id === state.activeSurfaceId) ?? surfaces[0]
-  return { surfaces, activeSurfaceId: selected?.id ?? null, isOpen: Boolean(selected && state.isOpen) }
+  const selected = state.activeSurfaceId === null
+    ? undefined
+    : (surfaces.find(surface => surface.id === state.activeSurfaceId) ?? surfaces[0])
+  return {
+    surfaces,
+    activeSurfaceId: state.activeSurfaceId === null ? null : (selected?.id ?? null),
+    isOpen: state.isOpen,
+  }
 }
 
 export function useConversationRightPanel(
@@ -259,9 +313,17 @@ export function useConversationRightPanel(
   }
   const show = (): void => {
     if (!restoreOpen && ownerKey !== null) setAllowedOwner(ownerKey)
-    update(current => visiblePanel(current, relatedThreads).surfaces.length
-      ? { ...current, isOpen: true }
-      : openConversationSurface(current, conversationChangesSurface()))
+    update(current => {
+      const visible = visiblePanel(current, relatedThreads)
+      const keepActive = current.activeSurfaceId !== null && visible.surfaces.some(s => s.id === current.activeSurfaceId)
+        ? current.activeSurfaceId
+        : (visible.surfaces[0]?.id ?? null)
+      return { ...current, isOpen: true, activeSurfaceId: keepActive }
+    })
+  }
+  const openLauncher = (): void => {
+    if (!restoreOpen && ownerKey !== null) setAllowedOwner(ownerKey)
+    update(current => ({ ...current, isOpen: true, activeSurfaceId: null }))
   }
   const move = (surfaceId: string, toIndex: number): void => update(current => {
     const target = visiblePanel(current, relatedThreads).surfaces[toIndex]
@@ -272,6 +334,8 @@ export function useConversationRightPanel(
     surfaces.splice(targetIndex, 0, ...surfaces.splice(fromIndex, 1))
     return { ...current, surfaces }
   })
-  const active = state.isOpen ? state.surfaces.find(surface => surface.id === state.activeSurfaceId) : undefined
-  return { state, active, open, activate, close, hide, show, move }
+  const active = state.isOpen && state.activeSurfaceId !== null
+    ? state.surfaces.find(surface => surface.id === state.activeSurfaceId)
+    : undefined
+  return { state, active, open, activate, close, hide, show, openLauncher, move }
 }

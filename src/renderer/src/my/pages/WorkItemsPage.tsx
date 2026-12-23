@@ -662,37 +662,53 @@ function AssigneeSelect({
         </button>
       )}
     >
-      {(close) => (
-        <>
-          <DropdownItem
-            disabled={!canEditWorkItem(source, 'assigneeId', issueId)}
-            selected={ids.length === 0}
-            onClick={() => {
-              if (issueId && source.setAssignees) void source.setAssignees(issueId, [])
-              else onChange(null)
-              close()
-            }}
-          >
-            未分配
-          </DropdownItem>
-          {options.map((m) => (
-            <DropdownItem
-              key={m.id}
-              disabled={!canEditWorkItem(source, 'assigneeId', issueId)}
-              selected={ids.includes(m.id)}
-              icon={<Avatar name={m.name} color={m.avatarColor} size={16} />}
-              onClick={() => {
-                if (issueId && source.setAssignees) {
-                  void source.setAssignees(issueId, multiple ? ids.includes(m.id) ? ids.filter((id) => id !== m.id) : [...ids, m.id] : [m.id])
-                } else onChange(m.id)
-                if (!multiple) close()
-              }}
-            >
-              {m.name}
-            </DropdownItem>
-          ))}
-        </>
-      )}
+      {(close) => {
+        const allowClear = issueId && source.presentation?.allowClearAssignee
+          ? source.presentation.allowClearAssignee(issueId)
+          : true
+        return (
+          <>
+            {(allowClear || ids.length === 0) && (
+              <DropdownItem
+                disabled={!canEditWorkItem(source, 'assigneeId', issueId) || (!allowClear && ids.length > 0)}
+                selected={ids.length === 0}
+                onClick={() => {
+                  if (!allowClear) {
+                    close()
+                    return
+                  }
+                  if (issueId && source.setAssignees) void source.setAssignees(issueId, [])
+                  else onChange(null)
+                  close()
+                }}
+              >
+                未分配
+              </DropdownItem>
+            )}
+            {options.map((m) => (
+              <DropdownItem
+                key={m.id}
+                disabled={!canEditWorkItem(source, 'assigneeId', issueId)}
+                selected={ids.includes(m.id)}
+                icon={<Avatar name={m.name} color={m.avatarColor} size={16} />}
+                onClick={() => {
+                  if (issueId && source.setAssignees) {
+                    const isSelected = ids.includes(m.id)
+                    if (isSelected && !allowClear && ids.length <= 1) {
+                      close()
+                      return
+                    }
+                    void source.setAssignees(issueId, multiple ? isSelected ? ids.filter((id) => id !== m.id) : [...ids, m.id] : [m.id])
+                  } else onChange(m.id)
+                  if (!multiple) close()
+                }}
+              >
+                {m.name}
+              </DropdownItem>
+            ))}
+          </>
+        )
+      }}
     </Dropdown>
   )
 }
@@ -789,6 +805,7 @@ function ListRow({
   const sub = subProgress(issue, data.issues, data.states)
   const displayLabels = (labels.length > 0 ? labels : [pkgLabel(issue.pkg)].filter((l): l is Label => Boolean(l))).slice(0, 3)
   const quickAction = source.presentation?.renderRowQuickAction?.(issue)
+  const isActive = source.presentation?.activeIssueId === issue.id
   return (
     <div
       role="button"
@@ -796,6 +813,7 @@ function ListRow({
       data-flip-id={issue.id}
       data-row-idx={rowIdx}
       data-focused={focused ? 'true' : undefined}
+      data-active={isActive ? 'true' : undefined}
       onClick={() => openIssue(issue.id)}
       onContextMenu={(e) => {
         e.preventDefault()

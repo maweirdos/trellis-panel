@@ -981,6 +981,9 @@ export function ConversationComposer({
             onChange={onModelChange} onCurrentModelSelected={onCurrentModelSelected} onOpenModelSettings={onOpenModelSettings}
             disabled={!interactive} suppressStatusHint={suppressModelStatusHint} />
           {contextControl}
+          {(speech.available || speechBusy || recording || showSend || showForceStop || showStop || showResume || (running && canSteerDraft && send.hasSendableContent)) && (
+            <span className="my-toolbar-divider" aria-hidden="true" />
+          )}
           {speech.available && <button type="button" className="my-icon-control shrink-0"
             title={recording ? `停止录音（${dictationShortcutLabel}）` : `语音输入（${dictationShortcutLabel}）`}
             aria-label={recording ? '停止录音' : '语音输入'}

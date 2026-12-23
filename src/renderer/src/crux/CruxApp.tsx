@@ -263,6 +263,9 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
     && !['tasks', 'board', 'my-tasks', 'iterations', 'inbox'].includes(module)
   )
   const separateTask = separateReader ? snapshot.tasks.find((candidate) => candidate.id === openTaskId) : undefined
+  const lastSeparateTaskRef = useRef(separateTask)
+  if (separateTask) lastSeparateTaskRef.current = separateTask
+  const renderedSeparateTask = separateTask ?? lastSeparateTaskRef.current
   const needsSpaceInit = Boolean(space && space.initialized === false && !space.archived && workspaceContext.canManage && workspaceContext.state !== 'access-revoked')
 
   return (
@@ -331,20 +334,20 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
             {module === 'git' && <SpaceGitPage host={host} />}
             {host === 'desktop' && <StartupContentCommit active={isVisible} />}
           </LazyStage>
-          {separateTask && (
+          {renderedSeparateTask && (
             <Suspense fallback={null}>
               <WorkspaceCompanionShell
                 open={Boolean(separateTask)}
                 ownerKey={separateTask ? `${workspaceContext.key}:${separateTask.id}:${separateTask.createdAt}` : null}
-                primaryLabel={separateTask?.id ?? '任务'}
+                primaryLabel={renderedSeparateTask.title || renderedSeparateTask.id}
                 onClose={() => useCrux.getState().openTask(null)}
-                renderPrimary={(companion) => separateTask ? (
+                renderPrimary={(companion) => (
                   <EmbeddedTaskPost
-                    taskId={separateTask.id}
+                    taskId={renderedSeparateTask.id}
                     companion={companion}
                     onClose={() => useCrux.getState().openTask(null)}
                   />
-                ) : null}
+                )}
               />
             </Suspense>
           )}

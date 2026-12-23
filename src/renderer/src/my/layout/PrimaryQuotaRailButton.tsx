@@ -190,10 +190,11 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
   const isDual = Boolean(inner)
 
   const outerRem = resolveRemainingPercent(outer) ?? 0
+  const outerTone = resolveQuotaMeterTone(resolveRemainingPercent(outer))
   const outerR = 9.4
   const outerCirc = 2 * Math.PI * outerR
   const outerOffset = outerCirc * (1 - outerRem / 100)
-  const outerStroke = ringColor(resolveRemainingPercent(outer))
+  const outerStroke = quotaMeterFillVar(outerTone)
 
   const innerRem = inner ? resolveRemainingPercent(inner) ?? 0 : 0
   const innerR = 5.5
@@ -211,7 +212,8 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
   })
   const tooltipLabel = `主力 ${snapshot.label}：${tooltipLines.join(' / ')}（点击查看配额）`
 
-  const outerPctText = String(Math.round(outerRem))
+  const outerRounded = Math.round(outerRem)
+  const outerPctText = outerRounded >= 100 ? '100' : `${outerRounded}%`
 
   return (
     <Tooltip label={tooltipLabel} wrap side="top">
@@ -219,6 +221,7 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
         type="button"
         aria-label={tooltipLabel}
         data-viewing-usage={viewingUsage ? 'true' : undefined}
+        data-tone={outerTone}
         onPointerEnter={() => preloadPage('settings')}
         onFocus={() => preloadPage('settings')}
         onClick={() => {
@@ -288,8 +291,8 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
               y="12.35"
               textAnchor="middle"
               dominantBaseline="central"
-              fontSize={outerPctText.length >= 3 ? '6.6' : '7.8'}
-              letterSpacing="-0.03em"
+              fontSize={outerPctText.length >= 3 ? '6.2' : '7.1'}
+              letterSpacing="-0.04em"
               className="my-primary-quota-value"
             >
               {outerPctText}

@@ -1,8 +1,7 @@
 import './task-discussion.css'
-import { ArrowRight, Bot, Check, ChevronDown, ChevronRight, CircleDot, CornerUpLeft, FileCode2, MoreHorizontal, Plus, RotateCcw, Send, UserRound, Users } from 'lucide-react'
+import { ArrowRight, Bot, Check, ChevronDown, CircleDot, CornerUpLeft, FileCode2, MoreHorizontal, Plus, RotateCcw, Send, UserRound, Users } from 'lucide-react'
 import { Fragment, useId, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
-import { formatRelativeTime } from '@/acp/conversation-selection'
 import { api } from '@/api'
 import { promptDialog } from '@/components/Dialogs'
 import { AgentAvatar } from '@/crux/AgentAvatar'
@@ -187,6 +186,14 @@ function ActivityNodeIcon({ activity }: { activity: CruxActivity }): JSX.Element
   return <CircleDot size={10} aria-hidden="true" />
 }
 
+function executionCardActionLabel(session: TaskExecutionSession): string {
+  if (session.status === 'awaiting_review') return '验收改动'
+  if (session.status === 'awaiting_approval') return '处理审批'
+  if (session.status === 'reconciling') return '核对结果'
+  if (isSessionActive(session)) return '查看进度'
+  return '查看会话'
+}
+
 function renderCommentBody(body: string, memberNames: readonly string[]): ReactNode {
   if (!body.includes('@')) return body
   const known = new Set(memberNames.map((name) => name.trim()).filter(Boolean))
@@ -273,6 +280,10 @@ export function TaskDiscussion({
       .filter((member) => member.name.toLowerCase().includes(query))
       .map((member) => ({ id: member.id, name: member.name, color: `hsl(${member.avatarHue} 26% 38%)` }))
   }, [members, mentionQuery])
+  const actorAuthor = useMemo(
+    () => (actorId ? authorOf(snapshot, actorId) : null),
+    [snapshot, actorId]
+  )
   const authorName = (id: string): string => authorOf(snapshot, id).name
 
   const startReply = (commentId: string): void => {
@@ -407,29 +418,31 @@ export function TaskDiscussion({
             const additions = files.reduce((sum, file) => sum + file.additions, 0)
             const deletions = files.reduce((sum, file) => sum + file.deletions, 0)
             const failedChecks = (session.delivery?.checks ?? []).filter((check) => !check.passed).length
-            const ts = Date.parse(session.updatedAt || session.createdAt) || undefined
-            const relTime = formatRelativeTime(ts)
-            const hasStats = files.length > 0 || failedChecks > 0
+            const timeSource = session.updatedAt || session.createdAt
+            const formattedTime = timeSource ? formatCollaborationTime(timeSource) : ''
+            const actionLabel = executionCardActionLabel(session)
+            const isPriorityAction = session.status === 'awaiting_review' || session.status === 'awaiting_approval' || session.status === 'reconciling'
             return (
               <article key={block.key} className="task-discussion-exec-item">
                 <span className="task-discussion-exec-node" aria-hidden="true">
                   {working ? (
                     <AgentActivityMark size={13} active />
                   ) : session.executor.kind === 'defined_agent' ? (
-                    <AgentAvatar avatarId={toAvatarId(session.executor.avatarId)} size={19} />
+                    <AgentAvatar avatarId={toAvatarId(session.executor.avatarId)} size={20} />
                   ) : (
                     <Users size={11} className="text-my-icon-secondary" />
                   )}
                 </span>
 
-                <button
-                  type="button"
-                  className="task-discussion-exec-row"
+                <div
+                  className="task-discussion-exec-card"
                   data-tone={tone.tone}
-                  onClick={() => onOpenSession?.(session)}
-                  aria-label={`打开与 ${agentName} 的执行工作区 · ${tone.label}`}
+                  onClick={(event) => {
+                    if ((event.target as HTMLElement).closest('button')) return
+                    onOpenSession?.(session)
+                  }}
                 >
-                  <span className="task-discussion-exec-head">
+                  <div className="task-discussion-exec-head">
                     <span className="task-discussion-exec-identity">
                       <span className="my-item-title task-discussion-exec-agent">{agentName}</span>
                       <span className="task-discussion-exec-verb">{intentVerb}</span>
@@ -452,42 +465,53 @@ export function TaskDiscussion({
                         )}
                         <span>{working ? <ShimmerText active>{tone.label}</ShimmerText> : tone.label}</span>
                       </span>
-                      {relTime && <time className="task-discussion-exec-time">{relTime}</time>}
-                      <ChevronRight size={13} className="task-discussion-exec-arrow" aria-hidden="true" />
+                      {formattedTime && (
+                        <time className="task-discussion-exec-time" dateTime={timeSource} title={timeSource}>
+                          {formattedTime}
+                        </time>
+                      )}
                     </span>
-                  </span>
+                  </div>
 
-                  {(preview || hasStats) && (
-                    <span className="task-discussion-exec-sub">
-                      {preview && (
-                        <span className={`task-discussion-exec-summary ${session.status === 'failed' ? 'is-error' : ''}`}>
-                          {preview}
-                        </span>
-                      )}
-                      {(files.length > 0 || failedChecks > 0) && (
-                        <span className="task-discussion-exec-stats">
-                          {files.length > 0 && (
-                            <>
-                              <FileCode2 size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                              <span className="tabular-nums">{files.length} 改动</span>
-                              {(additions > 0 || deletions > 0) && (
-                                <span className="task-discussion-exec-diff tabular-nums">
-                                  {additions > 0 && <span className="text-my-success-text">+{additions}</span>}
-                                  {deletions > 0 && <span className="text-my-danger-text">-{deletions}</span>}
-                                </span>
-                              )}
-                            </>
-                          )}
-                          {failedChecks > 0 && (
-                            <span className="text-my-danger-text tabular-nums">
-                              {files.length > 0 ? '· ' : ''}{failedChecks} 项检查未通过
-                            </span>
-                          )}
-                        </span>
-                      )}
-                    </span>
-                  )}
-                </button>
+                  <div className="task-discussion-exec-body">
+                    {preview && (
+                      <p className={`task-discussion-exec-summary ${session.status === 'failed' ? 'is-error' : ''}`}>
+                        {preview}
+                      </p>
+                    )}
+                    <div className="task-discussion-exec-footer">
+                      <span className="task-discussion-exec-stats">
+                        {files.length > 0 && (
+                          <>
+                            <FileCode2 size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                            <span className="tabular-nums">{files.length} 改动</span>
+                            {(additions > 0 || deletions > 0) && (
+                              <span className="task-discussion-exec-diff tabular-nums">
+                                {additions > 0 && <span className="text-my-success-text">+{additions}</span>}
+                                {deletions > 0 && <span className="text-my-danger-text">-{deletions}</span>}
+                              </span>
+                            )}
+                          </>
+                        )}
+                        {failedChecks > 0 && (
+                          <span className="text-my-danger-text tabular-nums">
+                            {files.length > 0 ? '· ' : ''}{failedChecks} 项检查未通过
+                          </span>
+                        )}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant={isPriorityAction ? 'soft' : 'ghost'}
+                        className="task-discussion-exec-cta"
+                        aria-label={`${actionLabel} · ${agentName}`}
+                        onClick={() => onOpenSession?.(session)}
+                      >
+                        <span>{actionLabel}</span>
+                        <ArrowRight size={12} aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </div>
+                </div>
               </article>
             )
           }
@@ -574,87 +598,98 @@ export function TaskDiscussion({
         })}
       </div>
 
-      <div className="task-discussion-composer-wrap">
-        {replying && (
-          <div className="task-discussion-reply-target mb-2">
-            <RotateCcw size={13} aria-hidden="true" />
-            <span>回复 {authorName(replying.authorId)}</span>
-            <span className="task-discussion-reply-preview">{replying.body}</span>
-            <Button size="sm" variant="ghost" aria-label="取消回复" disabled={disabled} onClick={() => setReplyToId(null)}>取消</Button>
-          </div>
-        )}
-        {mention && mentionOptions.length > 0 && (
-          <div id={mentionListId} className="task-discussion-mentions" role="listbox" aria-label="提及成员">
-            {mentionOptions.map((member, index) => (
+      <div className="task-discussion-composer-row">
+        <span className="task-discussion-composer-avatar" aria-hidden="true">
+          {actorAuthor ? (
+            <Avatar name={actorAuthor.name} color={actorAuthor.color} size={20} />
+          ) : (
+            <span className="task-discussion-event-node">
+              <UserRound size={11} aria-hidden="true" />
+            </span>
+          )}
+        </span>
+        <div className="task-discussion-composer-wrap">
+          {replying && (
+            <div className="task-discussion-reply-target mb-2">
+              <RotateCcw size={13} aria-hidden="true" />
+              <span>回复 {authorName(replying.authorId)}</span>
+              <span className="task-discussion-reply-preview">{replying.body}</span>
+              <Button size="sm" variant="ghost" aria-label="取消回复" disabled={disabled} onClick={() => setReplyToId(null)}>取消</Button>
+            </div>
+          )}
+          {mention && mentionOptions.length > 0 && (
+            <div id={mentionListId} className="task-discussion-mentions" role="listbox" aria-label="提及成员">
+              {mentionOptions.map((member, index) => (
+                <button
+                  key={member.id}
+                  id={`${mentionListId}-${index}`}
+                  type="button"
+                  role="option"
+                  aria-selected={index === renderedMentionIndex}
+                  className={`task-discussion-mention ${index === renderedMentionIndex ? 'is-active' : ''}`}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => chooseMention(member)}
+                >
+                  <Avatar name={member.name} color={member.color} size={18} />
+                  {member.name}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="task-discussion-composer">
+            <textarea
+              id={`task-comment-input-${task.id}`}
+              ref={input}
+              className="task-discussion-input"
+              aria-label={replying ? `回复 ${authorName(replying.authorId)}` : '发表评论'}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={Boolean(mention && mentionOptions.length)}
+              aria-controls={mentionListId}
+              aria-activedescendant={mention && mentionOptions.length ? `${mentionListId}-${renderedMentionIndex}` : undefined}
+              placeholder={replying ? `回复 ${authorName(replying.authorId)}…` : '写下评论或 @成员…'}
+              disabled={disabled || !actorId}
+              rows={2}
+              value={draft}
+              onChange={(event) => { setDraft(event.target.value); syncCaret() }}
+              onClick={syncCaret}
+              onFocus={syncCaret}
+              onKeyDown={(event) => {
+                if (mention && mentionOptions.length > 0) {
+                  if (event.key === 'ArrowDown' && !event.nativeEvent.isComposing) {
+                    event.preventDefault(); setMentionIndex((renderedMentionIndex + 1) % mentionOptions.length); return
+                  }
+                  if (event.key === 'ArrowUp' && !event.nativeEvent.isComposing) {
+                    event.preventDefault(); setMentionIndex((renderedMentionIndex - 1 + mentionOptions.length) % mentionOptions.length); return
+                  }
+                  if ((event.key === 'Enter' || event.key === 'Tab') && !event.nativeEvent.isComposing) {
+                    event.preventDefault(); chooseMention(mentionOptions[renderedMentionIndex]); return
+                  }
+                  if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                    event.preventDefault(); setDismissedMention(activeQuery ? `${activeQuery.start}:${activeQuery.query}` : ''); return
+                  }
+                }
+                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
+                  event.preventDefault(); void send()
+                }
+              }}
+            />
+            <div className="task-discussion-composer-actions">
+              <span className="task-discussion-shortcut" aria-hidden="true">Ctrl ↵</span>
               <button
-                key={member.id}
-                id={`${mentionListId}-${index}`}
                 type="button"
-                role="option"
-                aria-selected={index === renderedMentionIndex}
-                className={`task-discussion-mention ${index === renderedMentionIndex ? 'is-active' : ''}`}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => chooseMention(member)}
+                className="my-icon-control task-discussion-send"
+                data-ready={Boolean(draft.trim()) && !disabled && Boolean(actorId) ? 'true' : undefined}
+                aria-label="发送评论"
+                disabled={disabled || !actorId || !draft.trim()}
+                onClick={() => void send()}
               >
-                <Avatar name={member.name} color={member.color} size={18} />
-                {member.name}
+                <Send size={14} aria-hidden="true" />
               </button>
-            ))}
+            </div>
           </div>
-        )}
-        <div className="task-discussion-composer">
-          <textarea
-            id={`task-comment-input-${task.id}`}
-            ref={input}
-            className="task-discussion-input"
-            aria-label={replying ? `回复 ${authorName(replying.authorId)}` : '发表评论'}
-            role="combobox"
-            aria-autocomplete="list"
-            aria-expanded={Boolean(mention && mentionOptions.length)}
-            aria-controls={mentionListId}
-            aria-activedescendant={mention && mentionOptions.length ? `${mentionListId}-${renderedMentionIndex}` : undefined}
-            placeholder={replying ? `回复 ${authorName(replying.authorId)}…` : '写下评论或 @成员…'}
-            disabled={disabled || !actorId}
-            rows={2}
-            value={draft}
-            onChange={(event) => { setDraft(event.target.value); syncCaret() }}
-            onClick={syncCaret}
-            onFocus={syncCaret}
-            onKeyDown={(event) => {
-              if (mention && mentionOptions.length > 0) {
-                if (event.key === 'ArrowDown' && !event.nativeEvent.isComposing) {
-                  event.preventDefault(); setMentionIndex((renderedMentionIndex + 1) % mentionOptions.length); return
-                }
-                if (event.key === 'ArrowUp' && !event.nativeEvent.isComposing) {
-                  event.preventDefault(); setMentionIndex((renderedMentionIndex - 1 + mentionOptions.length) % mentionOptions.length); return
-                }
-                if ((event.key === 'Enter' || event.key === 'Tab') && !event.nativeEvent.isComposing) {
-                  event.preventDefault(); chooseMention(mentionOptions[renderedMentionIndex]); return
-                }
-                if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
-                  event.preventDefault(); setDismissedMention(activeQuery ? `${activeQuery.start}:${activeQuery.query}` : ''); return
-                }
-              }
-              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.nativeEvent.isComposing) {
-                event.preventDefault(); void send()
-              }
-            }}
-          />
-          <div className="task-discussion-composer-actions">
-            <span className="task-discussion-shortcut" aria-hidden="true">Ctrl↵</span>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="task-discussion-send"
-              aria-label="发送评论"
-              disabled={disabled || !actorId || !draft.trim()}
-              onClick={() => void send()}
-            >
-              <Send size={14} aria-hidden="true" />
-            </Button>
-          </div>
+          {!actorId && <p role="status" className="task-discussion-unavailable">当前身份无法发表评论。</p>}
         </div>
-        {!actorId && <p role="status" className="task-discussion-unavailable">当前身份无法发表评论。</p>}
       </div>
     </section>
   )

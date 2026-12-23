@@ -14,7 +14,7 @@ export interface TimelineMinimapItem {
   readonly assistantText: string | null
 }
 
-export const TIMELINE_MINIMAP_MIN_ITEMS = 2
+export const TIMELINE_MINIMAP_MIN_ITEMS = 4
 export const TIMELINE_MINIMAP_TARGET_OFFSET = 24
 const ITEM_SPACING = 8
 const MAX_HEIGHT_CSS = 'max(4rem, calc(100% - 14.75rem))'

@@ -39,6 +39,7 @@ export interface AgentUpdateCenterSnapshot {
   readonly visibleCandidates: readonly AgentUpdateCandidate[]
   readonly activeTasks: readonly AgentUpdateTaskEntry[]
   readonly dismissedKeys: Readonly<Record<string, true>>
+  readonly snoozedTargets: Readonly<Record<string, number>>
   readonly checking: boolean
   readonly lastCheckedAt: number | null
   readonly popoverOpen: boolean
@@ -46,7 +47,21 @@ export interface AgentUpdateCenterSnapshot {
   readonly focusRuntimeRequest: { runtimeId: string; nonce: number } | null
 }
 
+export interface AgentUpdateSnoozePreset {
+  readonly id: '1d' | '3d' | '7d'
+  readonly label: string
+  readonly durationMs: number
+}
+
+export const AGENT_UPDATE_SNOOZE_PRESETS: readonly AgentUpdateSnoozePreset[] = [
+  { id: '1d', label: '1 天内不再提示', durationMs: 24 * 60 * 60_000 },
+  { id: '3d', label: '3 天内不再提示', durationMs: 3 * 24 * 60 * 60_000 },
+  { id: '7d', label: '7 天内不再提示', durationMs: 7 * 24 * 60 * 60_000 },
+]
+
 const DISMISSED_STORAGE_KEY = 'crux.dismissedAgentUpdates.v1'
+const SNOOZED_STORAGE_KEY = 'crux.snoozedAgentUpdates.v1'
+const MAX_TIMEOUT_MS = 2_147_000_000
 const STARTUP_CHECK_DELAY_MS = 3_500
 const AUTO_CHECK_INTERVAL_MS = 60 * 60_000
 const STATUS_POLL_INTERVAL_MS = 450
@@ -167,6 +182,35 @@ function persistDismissedKeys(keys: Record<string, true>): void {
   } catch { /* Ignore storage quota/availability issues. */ }
 }
 
+function readSnoozedTargets(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(SNOOZED_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed: unknown = JSON.parse(raw)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const now = Date.now()
+    const result: Record<string, number> = {}
+    for (const [key, value] of Object.entries(parsed)) {
+      if (typeof value === 'number' && Number.isFinite(value) && value > now) {
+        result[key] = value
+      }
+    }
+    return result
+  } catch {
+    return {}
+  }
+}
+
+function persistSnoozedTargets(targets: Record<string, number>): void {
+  try {
+    if (Object.keys(targets).length === 0) {
+      window.localStorage.removeItem(SNOOZED_STORAGE_KEY)
+    } else {
+      window.localStorage.setItem(SNOOZED_STORAGE_KEY, JSON.stringify(targets))
+    }
+  } catch { /* Ignore storage quota/availability issues. */ }
+}
+
 function metadataForTargetId(
   targetId: string,
   agents: readonly AcpAgentStatus[],
@@ -204,6 +248,7 @@ const dismissedCompletedRuns = new Set<string>()
 
 let agentsCache: AcpAgentStatus[] = getRuntimeInventorySnapshot()
 let dismissedKeys: Record<string, true> = readDismissedKeys()
+let snoozedTargets: Record<string, number> = readSnoozedTargets()
 let checking = false
 let lastCheckedAt: number | null = null
 let lastFocusSyncAt = 0
@@ -215,14 +260,56 @@ let refreshInFlight: Promise<void> | null = null
 let pollTimer: number | null = null
 let startupTimer: number | null = null
 let periodicTimer: number | null = null
+let snoozeExpiryTimer: number | null = null
 let hostSubscribers = 0
 let unsubscribeInventory: (() => void) | null = null
 let visibilityHandler: (() => void) | null = null
 let focusHandler: (() => void) | null = null
 
+function pruneExpiredSnoozes(): boolean {
+  const now = Date.now()
+  let changed = false
+  const next: Record<string, number> = {}
+  for (const [targetId, until] of Object.entries(snoozedTargets)) {
+    if (until > now) {
+      next[targetId] = until
+    } else {
+      changed = true
+    }
+  }
+  if (changed) {
+    snoozedTargets = next
+    persistSnoozedTargets(snoozedTargets)
+  }
+  return changed
+}
+
+function scheduleSnoozeExpiry(): void {
+  if (snoozeExpiryTimer !== null) {
+    window.clearTimeout(snoozeExpiryTimer)
+    snoozeExpiryTimer = null
+  }
+  if (hostSubscribers <= 0) return
+  const now = Date.now()
+  let earliest: number | null = null
+  for (const until of Object.values(snoozedTargets)) {
+    if (until > now && (earliest === null || until < earliest)) {
+      earliest = until
+    }
+  }
+  if (earliest === null) return
+  const delay = Math.max(1_000, Math.min(MAX_TIMEOUT_MS, earliest - now + 250))
+  snoozeExpiryTimer = window.setTimeout(() => {
+    snoozeExpiryTimer = null
+    if (pruneExpiredSnoozes()) emit()
+    scheduleSnoozeExpiry()
+  }, delay)
+}
+
 let snapshot: AgentUpdateCenterSnapshot = buildSnapshot()
 
 function buildSnapshot(): AgentUpdateCenterSnapshot {
+  const now = Date.now()
   const candidates = extractAgentUpdates(agentsCache)
   const activeTasks = [...taskMap.values()].sort((left, right) => {
     const leftRunning = left.state === 'running' ? 0 : left.state === 'failed' ? 1 : 2
@@ -233,7 +320,10 @@ function buildSnapshot(): AgentUpdateCenterSnapshot {
   const activeIds = new Set(activeTasks.map((task) => task.targetId))
   const visibleCandidates = candidates.filter((candidate) => {
     if (activeIds.has(candidate.targetId)) return false
-    return !dismissedKeys[candidateDismissKey(candidate)]
+    if (dismissedKeys[candidateDismissKey(candidate)]) return false
+    const snoozeUntil = snoozedTargets[candidate.targetId]
+    if (snoozeUntil !== undefined && snoozeUntil > now) return false
+    return true
   })
   const clampedIndex = visibleCandidates.length > 0
     ? Math.min(selectedIndex, visibleCandidates.length - 1)
@@ -243,6 +333,7 @@ function buildSnapshot(): AgentUpdateCenterSnapshot {
     visibleCandidates,
     activeTasks,
     dismissedKeys,
+    snoozedTargets,
     checking,
     lastCheckedAt,
     popoverOpen,
@@ -522,6 +613,13 @@ export async function startAgentUpdate(candidate: AgentUpdateCandidate): Promise
     dismissedKeys = nextDismissed
     persistDismissedKeys(dismissedKeys)
   }
+  if (snoozedTargets[candidate.targetId] !== undefined) {
+    const nextSnoozed = { ...snoozedTargets }
+    delete nextSnoozed[candidate.targetId]
+    snoozedTargets = nextSnoozed
+    persistSnoozedTargets(snoozedTargets)
+    scheduleSnoozeExpiry()
+  }
 
   clearAutoDismiss(candidate.targetId)
   activeCalls.add(candidate.targetId)
@@ -719,6 +817,14 @@ export function dismissAgentUpdate(candidate: Pick<AgentUpdateCandidate, 'target
   emit()
 }
 
+export function snoozeAgentUpdate(targetId: string, durationMs: number): void {
+  if (!Number.isFinite(durationMs) || durationMs <= 0) return
+  snoozedTargets = { ...snoozedTargets, [targetId]: Date.now() + durationMs }
+  persistSnoozedTargets(snoozedTargets)
+  scheduleSnoozeExpiry()
+  emit()
+}
+
 export function dismissAgentUpdateTask(targetId: string): void {
   clearAutoDismiss(targetId)
   pausedDismissTargets.delete(targetId)
@@ -791,6 +897,10 @@ export function retainAgentUpdateCenter(): () => void {
 
     const resumeActiveReturn = (fromFocus: boolean): void => {
       pruneStaleSucceededTasks()
+      if (pruneExpiredSnoozes()) {
+        emit()
+      }
+      scheduleSnoozeExpiry()
       for (const targetId of [...dismissStates.keys()]) {
         resumeDismissTimer(targetId)
       }
@@ -820,6 +930,8 @@ export function retainAgentUpdateCenter(): () => void {
     }
     document.addEventListener('visibilitychange', visibilityHandler)
     window.addEventListener('focus', focusHandler)
+    pruneExpiredSnoozes()
+    scheduleSnoozeExpiry()
     emit()
   }
 
@@ -851,6 +963,10 @@ export function retainAgentUpdateCenter(): () => void {
     if (pollTimer !== null) {
       window.clearInterval(pollTimer)
       pollTimer = null
+    }
+    if (snoozeExpiryTimer !== null) {
+      window.clearTimeout(snoozeExpiryTimer)
+      snoozeExpiryTimer = null
     }
   }
 }

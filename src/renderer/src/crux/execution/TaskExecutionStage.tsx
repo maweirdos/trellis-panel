@@ -4,13 +4,9 @@ import {
   Check,
   ChevronDown,
   ExternalLink,
-  FolderGit2,
-  GitBranch,
-  HardDrive,
   History,
   Send,
   ShieldAlert,
-  ShieldCheck,
   Square,
   X,
   XCircle,
@@ -26,10 +22,8 @@ import type { GitRepoChoice } from '@/my/git/types'
 import {
   BrandLoader,
   Button,
-  CopyMorphIcon,
   DisclosureGrid,
   Dropdown,
-  DropdownDivider,
   DropdownHeader,
   DropdownItem,
   EmptyState,
@@ -39,9 +33,7 @@ import {
   ShimmerText,
   Tooltip,
 } from '@/my/ui'
-import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import type { CruxTask } from '@shared/crux'
-import { projectExecutionEvidence } from '@shared/task-execution-evidence'
 import {
   TASK_EXECUTION_INTENT_META,
   isExternalPanelTask,
@@ -72,6 +64,7 @@ export interface TaskExecutionStageProps {
   verificationRequest?: number
   task?: CruxTask
   hideCloseButton?: boolean
+  hideDuplicateTitle?: boolean
   headerLeading?: ReactNode
   headerStageControls?: ReactNode
   onClose?: () => void
@@ -105,227 +98,13 @@ function safeBacktickFence(content: string): string {
   return '`'.repeat(maxRun + 1)
 }
 
-function WorkspacePopover({
-  session,
-  executionCwd,
-  liveTask,
-  actionBusy,
-  canOpenGit,
-  canManageWorktree,
-  onOpenGit,
-  onOpenWorktree,
-  onOpenParent,
-}: {
-  session: TaskExecutionSession
-  executionCwd: string
-  liveTask?: CruxTask
-  actionBusy: boolean
-  canOpenGit: boolean
-  canManageWorktree: boolean
-  onOpenGit: (targetRoot?: string, initialTab?: 'workspace' | 'history') => void
-  onOpenWorktree: () => void
-  onOpenParent?: () => void
-}): JSX.Element {
-  const copy = useCopyFeedback(session.id)
-  const childWorktrees = session.workspace.childWorktrees ?? []
-  const directMembers = session.workspace.directMembers ?? []
-  const evidence = useMemo(() => projectExecutionEvidence(session), [session])
-  const isWorktree = session.workspace.isolation === 'worktree'
-  const isReadOnly = session.workspace.isolation === 'readonly'
-  const baseBranch = shortBranchName(session.workspace.targetBranches?.['.'] ?? session.workspace.baseBranch)
-  const branch = shortBranchName(session.workspace.worktreeBranch ?? session.workspace.baseBranch)
-  const triggerText = session.workspace.repoName
-  const extraRepoCount = childWorktrees.length || directMembers.length
-
-  const repoPathMap = useMemo(() => {
-    const map = new Map<string, string>()
-    map.set('.', executionCwd || session.workspace.repoRoot)
-    for (const child of childWorktrees) {
-      map.set(child.relPath, child.worktreePath)
-    }
-    for (const member of directMembers) {
-      if (!map.has(member.relPath)) map.set(member.relPath, member.repoRoot)
-    }
-    return map
-  }, [childWorktrees, directMembers, executionCwd, session.workspace.repoRoot])
-
-  const repoRows = useMemo(() => {
-    return evidence.services.map((svc) => ({
-      ...svc,
-      targetPath: repoPathMap.get(svc.key) ?? (executionCwd || session.workspace.repoRoot),
-    }))
-  }, [evidence.services, executionCwd, repoPathMap, session.workspace.repoRoot])
-
-  const defaultChangedRepo = repoRows.find((row) => row.fileCount > 0) ?? repoRows[0]
-
-  return (
-    <Dropdown
-      align="left"
-      width={320}
-      className="te-workspace-dropdown"
-      trigger={({ open, toggle }) => (
-        <button
-          type="button"
-          className="te-workspace-chip"
-          data-active={open ? 'true' : undefined}
-          aria-expanded={open}
-          aria-haspopup="menu"
-          title={baseBranch ? `${session.workspace.repoName} · 基于 ${baseBranch}` : session.workspace.repoName}
-          onClick={toggle}
-        >
-          {isWorktree ? (
-            <GitBranch size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-          ) : (
-            <FolderGit2 size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-          )}
-          <span className="truncate">{triggerText}</span>
-          {extraRepoCount > 0 && (
-            <span className="te-workspace-count font-mono tabular-nums">+{extraRepoCount}</span>
-          )}
-          <ChevronDown
-            size={11}
-            className={clsx('te-workspace-chevron shrink-0', open && 'is-open')}
-            aria-hidden="true"
-          />
-        </button>
-      )}
-    >
-      {(close) => (
-        <div className="te-workspace-popover">
-          <div className="te-workspace-isolation-bar">
-            <div className="flex min-w-0 flex-1 items-center gap-1.5">
-              {isWorktree ? (
-                <ShieldCheck size={13} className="shrink-0 text-my-success-text" aria-hidden="true" />
-              ) : (
-                <FolderGit2 size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-              )}
-              <span className="shrink-0 text-my-xs font-medium text-my-primary">
-                {isWorktree ? '隔离副本' : isReadOnly ? '只读记录' : '当前目录'}
-              </span>
-              {(baseBranch || branch) && (
-                <>
-                  <span className="text-my-tertiary" aria-hidden="true">·</span>
-                  <span
-                    className="min-w-0 truncate font-mono text-my-2xs text-my-secondary"
-                    title={branch && baseBranch && branch !== baseBranch ? `基于 ${baseBranch}（${branch}）` : (baseBranch ?? branch)}
-                  >
-                    {isWorktree && baseBranch ? `基于 ${baseBranch}` : (baseBranch ?? branch)}
-                  </span>
-                </>
-              )}
-            </div>
-            {executionCwd && (
-              <Tooltip label={copy.status === 'copied' ? '已复制目录路径' : `复制路径：${executionCwd}`}>
-                <button
-                  type="button"
-                  className="my-icon-control te-workspace-copy-btn"
-                  aria-label="复制工作目录路径"
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    void copy.copy(executionCwd)
-                  }}
-                >
-                  <CopyMorphIcon copied={copy.status === 'copied'} error={copy.status === 'error'} size={12} />
-                </button>
-              </Tooltip>
-            )}
-          </div>
-
-          <div className="te-workspace-repo-list" role="list" aria-label="执行工作区仓库">
-            {repoRows.map((row) => {
-              const hasChanges = row.fileCount > 0
-              const hasFailure = row.status === 'failed'
-              const clickable = canOpenGit && Boolean(row.targetPath)
-              return (
-                <button
-                  key={row.key}
-                  type="button"
-                  role="listitem"
-                  disabled={!clickable}
-                  className="te-workspace-repo-row"
-                  data-changed={hasChanges ? 'true' : undefined}
-                  data-failed={hasFailure ? 'true' : undefined}
-                  title={row.targetPath}
-                  onClick={() => {
-                    if (!clickable) return
-                    close()
-                    onOpenGit(row.targetPath, 'history')
-                  }}
-                >
-                  <span
-                    className="te-workspace-repo-dot"
-                    data-state={hasFailure ? 'failed' : hasChanges ? 'changed' : 'idle'}
-                    aria-hidden="true"
-                  />
-                  <span className="min-w-0 flex-1 truncate font-mono text-my-xs text-my-primary">
-                    {row.name}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1.5 text-my-2xs tabular-nums">
-                    {hasFailure ? (
-                      <span className="text-my-danger-text">检查未通过</span>
-                    ) : hasChanges ? (
-                      <span className="text-my-secondary">已修改</span>
-                    ) : (
-                      <span className="text-my-tertiary">未修改</span>
-                    )}
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-
-          {(canOpenGit || canManageWorktree || onOpenParent) && <DropdownDivider />}
-
-          {canOpenGit && (
-            <DropdownItem
-              icon={<GitBranch size={14} aria-hidden="true" />}
-              onClick={() => {
-                close()
-                onOpenGit(defaultChangedRepo?.targetPath, 'history')
-              }}
-            >
-              Git 提交历史
-            </DropdownItem>
-          )}
-          {canManageWorktree && (
-            <DropdownItem
-              icon={<HardDrive size={14} aria-hidden="true" />}
-              onClick={() => {
-                close()
-                onOpenWorktree()
-              }}
-            >
-              清理隔离副本…
-            </DropdownItem>
-          )}
-          {onOpenParent && (
-            <DropdownItem
-              icon={<History size={14} aria-hidden="true" />}
-              onClick={() => {
-                close()
-                onOpenParent()
-              }}
-            >
-              返回主执行
-            </DropdownItem>
-          )}
-          {liveTask && (
-            <div className="px-1.5 pt-1">
-              <TaskCollaborationActions task={liveTask} session={session} disabled={actionBusy} />
-            </div>
-          )}
-        </div>
-      )}
-    </Dropdown>
-  )
-}
-
 /** 精简执行对话舞台：单行轻顶栏 + 消息流首端上下文感知节点 + 编写器上方非遮挡操作胶囊。 */
 export function TaskExecutionStage({
   sessionId,
   verificationRequest,
   task: taskProp,
   hideCloseButton = false,
+  hideDuplicateTitle,
   headerLeading,
   headerStageControls,
   onClose,
@@ -848,25 +627,15 @@ export function TaskExecutionStage({
     </Tooltip>
   )
 
-  const headerInlineMeta = (
+  const headerInlineMeta = sessionSwitcher ? (
     <div className="te-inline-meta">
       {sessionSwitcher}
-      <WorkspacePopover
-        session={session}
-        executionCwd={executionCwd}
-        liveTask={liveTask}
-        actionBusy={actionBusy}
-        canOpenGit={canOpenGit}
-        canManageWorktree={canManageWorktree}
-        onOpenGit={(targetRoot, initialTab) => {
-          setGitModalTarget({ root: targetRoot, tab: initialTab })
-          setGitModalOpen(true)
-        }}
-        onOpenWorktree={() => setWorktreeModalOpen(true)}
-        onOpenParent={session.parentSessionId && onOpenSession ? () => onOpenSession(session.parentSessionId!) : undefined}
-      />
     </div>
-  )
+  ) : undefined
+
+  const resolvedTaskKey = session.externalRef?.displayKey || session.taskId
+  const resolvedTaskTitle = session.brief.taskTitle || resolvedTaskKey
+  const resolvedHideDuplicateTitle = hideDuplicateTitle ?? hideCloseButton
 
   const showDevelopment = !active && !!session.threadId && !historyReason && hasIpc
 
@@ -1114,10 +883,24 @@ export function TaskExecutionStage({
     <header className="te-stage-header">
       <div className="te-stage-identity">
         {headerLeading}
+        {session.executor.kind === 'defined_agent' && (
+          <AgentAvatar avatarId={toAvatarId(session.executor.avatarId)} size={18} />
+        )}
         <span className="te-stage-executor-name">
           {executorDisplayName(session.executor)}
         </span>
         {headerInlineMeta}
+        {!resolvedHideDuplicateTitle && resolvedTaskTitle && (
+          <>
+            <span className="shrink-0 text-my-tertiary" aria-hidden="true">/</span>
+            {resolvedTaskKey && !resolvedTaskTitle.startsWith(resolvedTaskKey) && (
+              <span className="shrink-0 font-mono text-my-xs text-my-secondary">{resolvedTaskKey}</span>
+            )}
+            <span className="min-w-0 flex-1 truncate text-my-sm text-my-secondary" title={resolvedTaskTitle}>
+              {resolvedTaskTitle}
+            </span>
+          </>
+        )}
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         {headerStatusPill}
@@ -1349,6 +1132,8 @@ export function TaskExecutionStage({
         threadId={session.threadId}
         lockedAgentId={lockedAgentId}
         headerLeading={headerLeading}
+        headerTaskKey={resolvedTaskKey}
+        headerTitle={resolvedTaskTitle}
         headerInlineMeta={headerInlineMeta}
         headerTrailingActions={headerStatusPill}
         headerStageControls={headerStageControls}
@@ -1358,7 +1143,16 @@ export function TaskExecutionStage({
         composerDock={composerDock}
         openChangesRequest={openChangesRequest}
         hideCloseButton={hideCloseButton}
-        hidePanelButton={showDevelopment}
+        hideDuplicateTitle={resolvedHideDuplicateTitle}
+        onOpenGitHistory={canOpenGit ? (targetRoot, initialTab) => {
+          setGitModalTarget({ root: targetRoot, tab: initialTab })
+          setGitModalOpen(true)
+        } : undefined}
+        onOpenWorktree={canManageWorktree ? () => setWorktreeModalOpen(true) : undefined}
+        onOpenParentSession={session.parentSessionId && onOpenSession ? () => onOpenSession(session.parentSessionId!) : undefined}
+        workspacePopoverFooter={liveTask ? () => (
+          <TaskCollaborationActions task={liveTask} session={session} disabled={actionBusy} />
+        ) : undefined}
         onClose={handleClose}
         onOpenSettings={handleOpenSettings}
       />
@@ -1372,6 +1166,8 @@ function PreConfiguredLockedChat({
   threadId,
   lockedAgentId,
   headerLeading,
+  headerTaskKey,
+  headerTitle,
   headerInlineMeta,
   headerTrailingActions,
   headerStageControls,
@@ -1381,7 +1177,11 @@ function PreConfiguredLockedChat({
   composerDock,
   openChangesRequest,
   hideCloseButton,
-  hidePanelButton,
+  hideDuplicateTitle,
+  onOpenGitHistory,
+  onOpenWorktree,
+  onOpenParentSession,
+  workspacePopoverFooter,
   onClose,
   onOpenSettings,
 }: {
@@ -1389,7 +1189,9 @@ function PreConfiguredLockedChat({
   threadId: string
   lockedAgentId?: string
   headerLeading?: ReactNode
-  headerInlineMeta: JSX.Element
+  headerTaskKey?: string
+  headerTitle?: string
+  headerInlineMeta?: JSX.Element
   headerTrailingActions?: ReactNode
   headerStageControls?: ReactNode
   overflowActions?: (close: () => void) => JSX.Element
@@ -1398,7 +1200,11 @@ function PreConfiguredLockedChat({
   composerDock?: JSX.Element
   openChangesRequest?: { readonly nonce: number; readonly scope?: 'turn' | 'workspace' | 'branch' }
   hideCloseButton: boolean
-  hidePanelButton: boolean
+  hideDuplicateTitle: boolean
+  onOpenGitHistory?: (targetRoot?: string, initialTab?: 'workspace' | 'history') => void
+  onOpenWorktree?: () => void
+  onOpenParentSession?: () => void
+  workspacePopoverFooter?: (close: () => void) => ReactNode
   onClose: () => void
   onOpenSettings: (agentId: string) => void
 }): JSX.Element {
@@ -1412,9 +1218,10 @@ function PreConfiguredLockedChat({
         threadId,
         agentId: lockedAgentId,
         compactHeader: true,
-        hideDuplicateTitle: hideCloseButton,
-        hidePanelButton,
+        hideDuplicateTitle,
         headerLeading,
+        headerTaskKey,
+        headerTitle,
         headerInlineMeta,
         headerTrailingActions,
         headerStageControls,
@@ -1422,6 +1229,12 @@ function PreConfiguredLockedChat({
         headerExtra,
         transcriptHeader,
         composerDock,
+        workspacePopoverExtras: {
+          onOpenGitHistory,
+          onOpenWorktree,
+          onOpenParentSession,
+          extraFooter: workspacePopoverFooter,
+        },
         openChangesRequest,
       },
     }),
@@ -1432,16 +1245,22 @@ function PreConfiguredLockedChat({
       headerInlineMeta,
       headerLeading,
       headerStageControls,
+      headerTaskKey,
+      headerTitle,
       headerTrailingActions,
       hideCloseButton,
-      hidePanelButton,
+      hideDuplicateTitle,
       lockedAgentId,
       onClose,
+      onOpenGitHistory,
+      onOpenParentSession,
       onOpenSettings,
+      onOpenWorktree,
       openChangesRequest,
       overflowActions,
       threadId,
       transcriptHeader,
+      workspacePopoverFooter,
     ],
   )
 

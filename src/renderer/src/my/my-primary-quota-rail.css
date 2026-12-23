@@ -31,7 +31,7 @@
 }
 
 .my-root .my-primary-quota-track {
-  stroke: color-mix(in oklab, currentColor 16%, transparent);
+  stroke: color-mix(in oklab, currentColor 24%, transparent);
 }
 
 .my-root .my-primary-quota-arc {
@@ -41,10 +41,18 @@
 }
 
 .my-root .my-primary-quota-value {
-  fill: currentColor;
+  fill: var(--my-txt-secondary);
   font-family: var(--my-font-sans);
   font-weight: var(--my-weight-semibold);
   font-variant-numeric: tabular-nums;
+}
+
+.my-root .my-primary-quota-btn[data-tone='caution'] .my-primary-quota-value {
+  fill: var(--my-txt-meter-caution);
+}
+
+.my-root .my-primary-quota-btn[data-tone='critical'] .my-primary-quota-value {
+  fill: var(--my-txt-meter-critical);
 }
 
 @media (prefers-reduced-motion: reduce) {

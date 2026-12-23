@@ -16,10 +16,10 @@
   color: var(--my-txt-primary);
   caret-color: var(--my-txt-primary);
   font-family: var(--my-font-sans);
-  font-size: var(--my-text-display);
-  font-weight: var(--my-weight-semibold);
-  line-height: var(--my-line-heading);
-  letter-spacing: -0.02em;
+  font-size: var(--my-text-xl);
+  font-weight: var(--my-weight-medium);
+  line-height: 1.38;
+  letter-spacing: -0.015em;
   overflow-wrap: anywhere;
   resize: none;
   field-sizing: content;

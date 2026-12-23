@@ -45,7 +45,13 @@
 
   .conversation-timeline-viewport::after {
     inset-block-end: 0;
-    rotate: 180deg;
+    height: var(--my-space-28);
+    background: linear-gradient(
+      to top,
+      var(--conversation-canvas, var(--my-bg-canvas)) 0%,
+      color-mix(in oklab, var(--conversation-canvas, var(--my-bg-canvas)) 72%, transparent) 44%,
+      transparent 100%
+    );
   }
 
   .conversation-timeline-viewport:has(> .conversation-timeline[data-fade-top='true'])::before,

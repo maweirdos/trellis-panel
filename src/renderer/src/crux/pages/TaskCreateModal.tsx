@@ -175,6 +175,12 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
   const source = useTaskSource({ spaceId, taskId: initialParent, creating: true })
   const { mutate, error, pending } = useTaskMutation(source)
   const types = snapshot.taskTypes.filter((type) => type.spaceId === spaceId)
+  const initialSpace = snapshot.spaces.find((candidate) => candidate.id === spaceId)
+  const initialActorId = taskActorId(snapshot, context)
+  const initialTriage = (retained ? retained.input.triagePending : explicitTriage) === true
+  const defaultFormalAssignees = !initialTriage && initialActorId && initialSpace?.memberIds.includes(initialActorId)
+    ? [initialActorId]
+    : []
   const draft = useTaskDraft(snapshot, context, { kind: 'create', spaceId, task: snapshot.tasks.find((task) => task.id === initialParent), creationContext: [initialParent, initialProject, initialIteration, explicitTriage, handoff?.id] })
   const unsent = retained ? undefined : cachedUnsent
   const selectedMaterial = retained?.material ?? handoff?.material
@@ -192,7 +198,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
   const [staged] = useTaskDraftField(draft, 'staged', unsent?.staged ?? Boolean(retained?.input.workKind))
   const [typeId, setTypeId] = useTaskDraftField(draft, 'typeId', unsent?.typeId ?? (retained ? retained.input.typeId ?? '' : types.find((type) => type.isDefault)?.id ?? types[0]?.id ?? ''))
   const [priority, setPriority] = useTaskDraftField<CruxPriority>(draft, 'priority', unsent?.priority ?? (retained?.input.priority ?? 'none'))
-  const [allocation, setAllocation] = useTaskDraftField<TaskAllocation>(draft, 'allocation', unsent?.allocation ?? ({ assigneeIds: retained?.input.assigneeIds ?? [], executor: retained?.input.executor ?? null }))
+  const [allocation, setAllocation] = useTaskDraftField<TaskAllocation>(draft, 'allocation', unsent?.allocation ?? ({ assigneeIds: retained ? (retained.input.assigneeIds ?? []) : defaultFormalAssignees, executor: retained?.input.executor ?? null }))
   const [labelIds, setLabelIds] = useTaskDraftField<string[]>(draft, 'labelIds', unsent?.labelIds ?? (retained?.input.labelIds ?? []))
   const [projectId, setProjectId] = useTaskDraftField(draft, 'projectId', unsent?.projectId ?? (retained ? retained.input.projectId ?? '' : initialProject ?? ''))
   const [iterationId, setIterationId] = useTaskDraftField(draft, 'iterationId', unsent?.iterationId ?? (retained ? retained.input.iterationIds?.[0] ?? '' : explicitTriage === true ? '' : initialIteration ?? ''))
@@ -237,7 +243,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
   const heading = handoff ? '创建团队任务' : initialParent ? '新建子任务' : '新建任务'
   const originalTask = handoff && snapshot.tasks.find(task => task.creatorId === actorId && task.handoff?.id === handoff.id && task.spaceId === spaceId)
   const locked = Boolean(submitted || retained || originalTask || reconciliationRequired)
-  const requiresAssignee = Boolean(handoff && !triagePending && !allocation.assigneeIds.length)
+  const requiresAssignee = Boolean(!triagePending && !allocation.assigneeIds.some((id) => space.memberIds.includes(id)))
   const canChooseIntent = !initialParent && explicitTriage === undefined
   const submitBlockedReason =
     space.archived ? '空间已停用，恢复后才能创建任务'
@@ -257,7 +263,11 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
   const chooseIntent = (intent: TaskCreationIntent): void => {
     if (!canChooseIntent || source.owns() === false) return
     setCreationIntent(intent)
-    if (intent === 'triage') setIterationId('')
+    if (intent === 'triage') {
+      setIterationId('')
+    } else if (!allocation.assigneeIds.some((id) => space.memberIds.includes(id)) && actorId && space.memberIds.includes(actorId)) {
+      setAllocation({ ...allocation, assigneeIds: [actorId] })
+    }
   }
   const close = (): void => { if (open && source.owns()) onClose() }
   const discard = async (): Promise<void> => {
@@ -573,11 +583,11 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
           <Field label={handoff ? '共享的任务描述' : '描述'}><textarea className={textareaClass} rows={handoff ? 6 : 3} value={description} onChange={event => setDescription(event.target.value)} /></Field>
           {handoff && <PostFilePicker source={handoff} selected={selectedFileIds} onChange={setSelectedFileIds} />}
           {selectedMaterial && <div className="rounded-my-base border border-my-line bg-my-layer-1 p-3"><p className="text-my-sm text-my-primary">首次正文 · {selectedMaterial.versionLabel}</p><TaskCreateDisclosure label="查看共享正文" className="mt-2 text-my-sm text-my-secondary"><p className="mt-2 whitespace-pre-wrap break-words">{selectedMaterial.body}</p></TaskCreateDisclosure></div>}
-          {handoff && !triagePending && <Field label="负责人"><TaskAllocationPicker snapshot={snapshot} spaceId={spaceId} value={allocation} onChange={setAllocation} fallbackActorId={actorId} disabled={disabled || locked} /></Field>}
+          {handoff && !triagePending && <Field label="负责人"><TaskAllocationPicker snapshot={snapshot} spaceId={spaceId} value={allocation} onChange={setAllocation} fallbackActorId={actorId} allowClearAssignee={false} disabled={disabled || locked} /></Field>}
           {!handoff && (
-            <Field label="负责人 / 执行者">
+            <Field label="处理人">
               <div className="flex min-w-0 flex-col gap-2">
-                <TaskAllocationPicker snapshot={snapshot} spaceId={spaceId} value={allocation} onChange={setAllocation} fallbackActorId={actorId} disabled={disabled} />
+                <TaskAllocationPicker snapshot={snapshot} spaceId={spaceId} value={allocation} onChange={setAllocation} fallbackActorId={actorId} allowClearAssignee={triagePending} disabled={disabled} />
                 {allocation.executor && !triagePending && canAutoLaunch && taskExecutionApi() && (
                   <div className="flex items-center gap-2 pl-0.5 text-my-xs text-my-secondary">
                     <Checkbox

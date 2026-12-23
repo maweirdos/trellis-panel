@@ -46,6 +46,8 @@ export interface TaskExternalSourcePanelProps {
   task: CruxTask
   snapshot: CruxSnapshot
   disabled?: boolean
+  /** 存在待验收或待审批的 Agent 交付时，提测按钮退位为次级描边，避免与当前验收焦点抢戏 */
+  hasPendingReview?: boolean
   onOpenSession?: (sessionId: string) => void
 }
 
@@ -58,6 +60,7 @@ export function TaskExternalSourcePanel({
   task,
   snapshot,
   disabled = false,
+  hasPendingReview = false,
   onOpenSession
 }: TaskExternalSourcePanelProps): JSX.Element | null {
   const ref = task.externalRef
@@ -165,7 +168,7 @@ export function TaskExternalSourcePanel({
   return (
     <section
       aria-label={`${providerLabel} 原工单融合信息`}
-      className="rounded-my-base border border-my-line bg-my-layer-1 p-3.5"
+      className="rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2"
     >
       {/* 测试打回醒目提醒（遵守 DESIGN.md：无左侧彩条，使用克制的语义柔底 + 语义图标） */}
       {activeBounce && (
@@ -215,6 +218,7 @@ export function TaskExternalSourcePanel({
           <span className="inline-flex shrink-0 items-center">
             <IntegrationProductIcon provider={ref.providerId} size="sm" />
           </span>
+          <span className="shrink-0 text-my-xs text-my-tertiary">{providerLabel}</span>
           <span
             className="max-w-[14ch] shrink-0 truncate whitespace-nowrap font-mono text-my-xs font-medium text-my-primary"
             title={ref.displayKey}
@@ -255,7 +259,12 @@ export function TaskExternalSourcePanel({
             </button>
           </Tooltip>
           {scope && detail && plugin && (
-            <Button size="sm" variant="soft" disabled={disabled} onClick={() => setDeliveryOpen(true)}>
+            <Button
+              size="sm"
+              variant={hasPendingReview && !activeBounce ? 'outline' : 'soft'}
+              disabled={disabled}
+              onClick={() => setDeliveryOpen(true)}
+            >
               <Send size={12} aria-hidden="true" />
               <span className="whitespace-nowrap">{activeBounce ? '继续修复' : '提测'}</span>
             </Button>

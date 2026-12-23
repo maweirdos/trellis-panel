@@ -1,10 +1,10 @@
 import { clsx } from 'clsx'
-import { ArrowUpRight, Bot, Calendar, Folder, GitFork, Plus, Tag, User, Users } from 'lucide-react'
+import { ArrowUpRight, Calendar, Folder, GitFork, Plus, Tag, User, Users } from 'lucide-react'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
 import { AgentAvatar } from '@/crux/AgentAvatar'
 import { resolveAllowedTargetStatusIds, useCollaborationPlatform } from '@/crux/collaboration-platform-store'
-import { availableExecutionTargets, memberOf, PRIORITY_ICON_CLASS, PRIORITY_LABEL, statusDisplayName, useCrux, visibleLabels } from '@/crux/store'
+import { memberOf, PRIORITY_ICON_CLASS, PRIORITY_LABEL, statusDisplayName, useCrux, visibleLabels } from '@/crux/store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from '@/crux/task-workspace-adapter'
 import { LabelChip } from '@/crux/ui'
 import { PriorityIcon, StateGroupIcon } from '@/my/icons'
@@ -26,6 +26,10 @@ interface TaskPropertiesProps {
   mutate: TaskMutation
   /** 标题左侧已展示内联类型标签时隐藏属性区重复的类型行 */
   hideTypeRow?: boolean
+  /** 当前任务是否已有本机执行会话（有真实会话时不再在属性区显示「待运行环境」占位尾标） */
+  hasLocalExecution?: boolean
+  /** 将创建人/创建时间沉至整个右侧栏最底部时隐藏属性区内部底栏 */
+  hideCreatorFooter?: boolean
   onOpenTask?(taskId: string): void
 }
 
@@ -45,6 +49,8 @@ export function TaskProperties({
   source,
   mutate,
   hideTypeRow = false,
+  hasLocalExecution = false,
+  hideCreatorFooter = false,
   onOpenTask,
 }: TaskPropertiesProps): JSX.Element {
   const [draft, setDraft] = useState<CruxTaskPatchInput>({})
@@ -186,8 +192,9 @@ export function TaskProperties({
   const assignedAgent = currentExecutor?.kind === 'agent'
     ? snapshot.agents.find((agent) => agent.id === currentExecutor.id)
     : undefined
-  const { agents: availableAgents, crews: availableCrews } = availableExecutionTargets(snapshot, task.spaceId)
-  const showExecutorSlot = Boolean(currentExecutor || availableAgents.length > 0 || availableCrews.length > 0)
+  const dispatchCue = currentExecutor && !hasLocalExecution && task.dispatch?.status === 'queued'
+    ? '待规划'
+    : null
   const hasDraft = Object.keys(draft).length > 0
 
   const typeSet = Boolean(currentType)
@@ -496,28 +503,41 @@ export function TaskProperties({
 
   return (
     <div className="flex min-w-0 flex-col gap-2" aria-label="任务属性">
-      {/* 人与 Agent 严格分槽（PRD 3.2）：上行人员负责人，下行执行 Agent，绝不混用或用执行会话顶替负责人 */}
+      {/* 统一处理人入口：建单即定人类负责人（默认单行），开工指派 Agent 后自然长出「负责人 └─ Agent」主从委派行 */}
       <div className="collab-prop-stack">
         <div className="collab-prop-item">
           {managed ? (
             <Tooltip label="由流程阶段交接决定负责人" wrap>
-              <div className="collab-prop-static">
-                {handler ? (
-                  <>
-                    <MiniMemberAvatar member={handler} />
-                    <span className="min-w-0 flex-1 truncate text-my-primary">{handler.name}</span>
-                  </>
-                ) : (
-                  <>
-                    <User size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                    <span className="truncate text-my-tertiary">{handlerId ? '成员不可用' : '未指派负责人'}</span>
-                  </>
+              <div className={clsx('collab-prop-static', currentExecutor && 'is-delegated')}>
+                <span className="collab-prop-owner-row">
+                  {handler ? (
+                    <>
+                      <MiniMemberAvatar member={handler} />
+                      <span className="min-w-0 flex-1 truncate text-my-primary">{handler.name}</span>
+                    </>
+                  ) : (
+                    <>
+                      <User size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                      <span className="truncate text-my-tertiary">{handlerId ? '成员不可用' : '未指派负责人'}</span>
+                    </>
+                  )}
+                </span>
+                {currentExecutor && (
+                  <span className={clsx('collab-prop-delegate-row', !handler && 'is-flat')}>
+                    {handler && <span className="collab-prop-delegate-branch" aria-hidden="true" />}
+                    {currentExecutor.kind === 'agent' ? (
+                      <AgentAvatar avatarId={toAvatarId(assignedAgent?.avatarId)} size={15} />
+                    ) : (
+                      <Users size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                    )}
+                    <span className="min-w-0 flex-1 truncate text-my-secondary">{currentExecutor.name}</span>
+                  </span>
                 )}
               </div>
             </Tooltip>
           ) : (
             <TaskAllocationPicker
-              mode="assignee"
+              mode="unified"
               variant="inline"
               snapshot={snapshot}
               spaceId={task.spaceId}
@@ -527,48 +547,12 @@ export function TaskProperties({
               }}
               onChange={(value) => change(value)}
               fallbackActorId={actorId}
+              allowClearAssignee={Boolean(task.triagePending)}
+              dispatchCue={dispatchCue}
               disabled={disabled}
             />
           )}
         </div>
-
-        {showExecutorSlot && (
-          <div className="collab-prop-item">
-            {managed ? (
-              <div className="collab-prop-static">
-                {currentExecutor ? (
-                  <>
-                    {currentExecutor.kind === 'agent' ? (
-                      <AgentAvatar avatarId={toAvatarId(assignedAgent?.avatarId)} size={16} />
-                    ) : (
-                      <Users size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-                    )}
-                    <span className="min-w-0 flex-1 truncate text-my-primary">{currentExecutor.name}</span>
-                  </>
-                ) : (
-                  <>
-                    <Bot size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                    <span className="truncate text-my-tertiary">未指派 Agent</span>
-                  </>
-                )}
-              </div>
-            ) : (
-              <TaskAllocationPicker
-                mode="executor"
-                variant="inline"
-                snapshot={snapshot}
-                spaceId={task.spaceId}
-                value={{
-                  assigneeIds: draft.assigneeIds ?? task.assigneeIds,
-                  executor: currentExecutor
-                }}
-                onChange={(value) => change(value)}
-                fallbackActorId={actorId}
-                disabled={disabled}
-              />
-            )}
-          </div>
-        )}
 
         <div className="collab-prop-item">
           {managed ? (
@@ -710,19 +694,21 @@ export function TaskProperties({
         </div>
       )}
 
-      <div className="collab-prop-footer">
-        <div className="collab-prop-creator">
-          <span className="collab-prop-creator-label">创建人</span>
-          {creator ? (
-            <span className="collab-prop-creator-value">
-              <MiniMemberAvatar member={creator} />
-              <span className="truncate">{creator.name}</span>
-            </span>
-          ) : (
-            <span className="text-my-tertiary">—</span>
-          )}
+      {!hideCreatorFooter && (
+        <div className="collab-prop-footer">
+          <div className="collab-prop-creator">
+            <span className="collab-prop-creator-label">创建人</span>
+            {creator ? (
+              <span className="collab-prop-creator-value">
+                <MiniMemberAvatar member={creator} />
+                <span className="truncate">{creator.name}</span>
+              </span>
+            ) : (
+              <span className="text-my-tertiary">—</span>
+            )}
+          </div>
         </div>
-      </div>
+      )}
     </div>
   )
 }

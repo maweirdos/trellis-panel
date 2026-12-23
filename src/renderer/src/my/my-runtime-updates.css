@@ -315,6 +315,14 @@
   color: var(--my-txt-primary);
 }
 
+.my-root .my-runtime-update-slot > .my-runtime-update-dismiss-anchor {
+  position: absolute;
+  top: calc(var(--my-space-6) * -1);
+  right: calc(var(--my-space-6) * -1);
+  z-index: 3;
+  display: inline-flex;
+}
+
 .my-runtime-update-dismiss {
   position: absolute;
   top: calc(var(--my-space-6) * -1);
@@ -330,7 +338,7 @@
   background: var(--my-bg-elevated);
   color: var(--my-txt-icon-tertiary);
   box-shadow: var(--my-shadow-raised-100);
-  opacity: 0;
+  opacity: 0.52;
   cursor: pointer;
   transition:
     opacity var(--my-motion-fast) var(--my-ease-out),
@@ -338,8 +346,13 @@
     color var(--my-motion-fast) var(--my-ease-out);
 }
 
+.my-runtime-update-dismiss.is-nested {
+  position: static;
+}
+
 .my-runtime-update-slot:hover .my-runtime-update-dismiss,
 .my-runtime-update-slot:focus-within .my-runtime-update-dismiss,
+.my-runtime-update-dismiss[aria-expanded='true'],
 .my-runtime-update-dismiss:focus-visible {
   opacity: 1;
 }

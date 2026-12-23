@@ -5,12 +5,17 @@ import type {
 
 type FileChangeItem = Extract<ConversationProjectedWorkItem, { readonly type: 'file_change' }>
 type PatchCounts = { readonly added: number; readonly removed: number }
+type ItemFileSlice = {
+  readonly path: string
+  readonly kind: TurnChangedFileEntry['kind']
+  readonly patch: string
+  readonly added: number
+  readonly removed: number
+}
 const patchCounts = new WeakMap<FileChangeItem, PatchCounts>()
+const itemFileSlicesCache = new WeakMap<FileChangeItem, readonly ItemFileSlice[]>()
 
-export function countTurnPatch(item: FileChangeItem): PatchCounts {
-  const cached = patchCounts.get(item)
-  if (cached) return cached
-  const patch = item.diffStr ?? ''
+function countUnifiedPatch(patch: string): PatchCounts {
   const hunk = /@@ -[0-9]+(?:,[0-9]+)? \+[0-9]+(?:,[0-9]+)? @@/y
   let inHunk = false
   let added = 0
@@ -31,9 +36,166 @@ export function countTurnPatch(item: FileChangeItem): PatchCounts {
     if (end === -1) break
     start = end + 1
   }
-  const counts = { added, removed }
+  return { added, removed }
+}
+
+export function countTurnPatch(item: FileChangeItem): PatchCounts {
+  const cached = patchCounts.get(item)
+  if (cached) return cached
+  const counts = countUnifiedPatch(item.diffStr ?? '')
   patchCounts.set(item, counts)
   return counts
+}
+
+function unquoteGitPath(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+  }
+  return trimmed
+}
+
+function extractPatchSectionPath(section: string): string | null {
+  const lines = section.split(/\r?\n/)
+  for (let i = 1; i < Math.min(lines.length, 8); i += 1) {
+    const line = lines[i]
+    if (line.startsWith('+++ b/')) return normalizePath(unquoteGitPath(line.slice(6)))
+    if (line.startsWith('+++ "b/')) return normalizePath(unquoteGitPath(`"${line.slice(7)}`))
+  }
+  for (let i = 1; i < Math.min(lines.length, 8); i += 1) {
+    const line = lines[i]
+    if (line.startsWith('--- a/')) return normalizePath(unquoteGitPath(line.slice(6)))
+    if (line.startsWith('--- "a/')) return normalizePath(unquoteGitPath(`"${line.slice(7)}`))
+  }
+  const first = lines[0] ?? ''
+  const quoted = /^diff --git "a\/(.+?)" "b\/(.+)"$/.exec(first)
+  if (quoted?.[2]) return normalizePath(unquoteGitPath(`"${quoted[2]}"`))
+  if (first.startsWith('diff --git a/')) {
+    const rest = first.slice('diff --git '.length)
+    if (rest.length >= 5 && (rest.length - 5) % 2 === 0) {
+      const halfLen = (rest.length - 5) / 2
+      const left = rest.slice(2, 2 + halfLen)
+      const mid = rest.slice(2 + halfLen, 5 + halfLen)
+      const right = rest.slice(5 + halfLen)
+      if (mid === ' b/' && left === right) return normalizePath(left)
+    }
+  }
+  const unquoted = /^diff --git a\/(.+?) b\/(.+)$/.exec(first)
+  if (unquoted?.[2]) return normalizePath(unquoted[2])
+  return null
+}
+
+function splitRawPatchSections(rawPatch: string): readonly { readonly key: string; readonly chunk: string }[] {
+  const trimmed = rawPatch.trim()
+  if (!trimmed) return []
+  const chunks = trimmed.split(/(?=^diff --git )/m).filter(chunk => chunk.startsWith('diff --git '))
+  return chunks.map(chunk => ({
+    key: extractPatchSectionPath(chunk) ?? '',
+    chunk: chunk.trimEnd(),
+  }))
+}
+
+function ensureUnifiedHeaders(
+  section: string,
+  cleanedPath: string,
+  kind: TurnChangedFileEntry['kind'],
+): string {
+  const trimmed = section.trimEnd()
+  if (!trimmed) return ''
+  const oldHeader = kind === 'added' ? '--- /dev/null' : `--- a/${cleanedPath}`
+  const newHeader = kind === 'deleted' ? '+++ /dev/null' : `+++ b/${cleanedPath}`
+  if (trimmed.startsWith('diff --git ')) {
+    const lines = trimmed.split(/\r?\n/)
+    const hasFileHeaders = lines.slice(1, 7).some(line => line.startsWith('--- ') || line.startsWith('+++ '))
+    if (hasFileHeaders) return trimmed
+    return [lines[0], oldHeader, newHeader, ...lines.slice(1)].join('\n')
+  }
+  return `diff --git a/${cleanedPath} b/${cleanedPath}\n${oldHeader}\n${newHeader}\n${trimmed}`
+}
+
+function pathMatchesSection(sectionKey: string, cleanedPath: string): 'exact' | 'suffix' | null {
+  if (!sectionKey) return null
+  if (sectionKey === cleanedPath) return 'exact'
+  if (sectionKey.endsWith(`/${cleanedPath}`) || cleanedPath.endsWith(`/${sectionKey}`)) return 'suffix'
+  return null
+}
+
+/**
+ * 将单条 file_change 的 diffStr 按真实文件路径拆分为逐文件切片与行数统计，
+ * 避免多文件补丁合并串文件或丢失 +/- 行数。
+ */
+function resolveItemFileSlices(item: FileChangeItem): readonly ItemFileSlice[] {
+  const cached = itemFileSlicesCache.get(item)
+  if (cached) return cached
+  const changes = item.changes?.length
+    ? item.changes
+    : item.fileName
+      ? [{ path: item.fileName, operation: 'modified' }]
+      : []
+  const rawPatch = (item.diffStr ?? '').trim()
+  const sections = splitRawPatchSections(rawPatch)
+  const consumed = new Set<number>()
+  const slices: ItemFileSlice[] = []
+
+  for (let index = 0; index < changes.length; index += 1) {
+    const change = changes[index]
+    const cleaned = normalizePath(change.path)
+    if (!cleaned) continue
+    const kind = normalizeChangeKind(change.operation)
+    let matchedChunks: string[] = []
+
+    if (sections.length > 0) {
+      if (sections.length === 1 && changes.length === 1 && !consumed.has(0)) {
+        consumed.add(0)
+        matchedChunks = [sections[0].chunk]
+      } else if (
+        sections.length === changes.length
+        && !consumed.has(index)
+        && pathMatchesSection(sections[index].key, cleaned) !== null
+      ) {
+        consumed.add(index)
+        matchedChunks = [sections[index].chunk]
+      } else {
+        const exactIndices: number[] = []
+        for (let i = 0; i < sections.length; i += 1) {
+          if (!consumed.has(i) && sections[i].key === cleaned) exactIndices.push(i)
+        }
+        if (exactIndices.length > 0) {
+          for (const i of exactIndices) consumed.add(i)
+          matchedChunks = exactIndices.map(i => sections[i].chunk)
+        } else {
+          const suffixIndices: number[] = []
+          for (let i = 0; i < sections.length; i += 1) {
+            if (!consumed.has(i) && pathMatchesSection(sections[i].key, cleaned) === 'suffix') {
+              suffixIndices.push(i)
+            }
+          }
+          if (suffixIndices.length === 1) {
+            consumed.add(suffixIndices[0])
+            matchedChunks = [sections[suffixIndices[0]].chunk]
+          }
+        }
+      }
+    } else if (rawPatch && changes.length === 1) {
+      matchedChunks = [rawPatch]
+    }
+
+    const patch = matchedChunks
+      .map(chunk => ensureUnifiedHeaders(chunk, cleaned, kind))
+      .filter(Boolean)
+      .join('\n')
+    const counts = patch ? countUnifiedPatch(patch) : { added: 0, removed: 0 }
+    slices.push({
+      path: cleaned,
+      kind,
+      patch,
+      added: counts.added,
+      removed: counts.removed,
+    })
+  }
+
+  itemFileSlicesCache.set(item, slices)
+  return slices
 }
 
 export type TurnChangedFileEntry = ConversationRunChangedFile
@@ -82,25 +244,14 @@ export function extractRunChangedFiles(
   for (const item of turnItems) {
     if (item.type !== 'file_change') continue
     if (includedRunIds ? !item.runId || !includedRunIds.has(item.runId) : item.runId !== runId) continue
-    const changes = item.changes?.length
-      ? item.changes
-      : item.fileName
-        ? [{ path: item.fileName, operation: 'modified' }]
-        : []
-    const counts = changes.length === 1 ? countTurnPatch(item) : undefined
-    const shareAdded = counts?.added ?? 0
-    const shareRemoved = counts?.removed ?? 0
-    for (const change of changes) {
-      const cleaned = normalizePath(change.path)
-      if (!cleaned) continue
-      const existing = byPath.get(cleaned)
-      const nextKind = normalizeChangeKind(change.operation)
+    for (const slice of resolveItemFileSlices(item)) {
+      const existing = byPath.get(slice.path)
       if (existing) {
-        existing.additions += shareAdded
-        existing.deletions += shareRemoved
-        if (nextKind === 'deleted' || existing.kind !== 'added') existing.kind = nextKind
+        existing.additions += slice.added
+        existing.deletions += slice.removed
+        if (slice.kind === 'deleted' || existing.kind !== 'added') existing.kind = slice.kind
       } else {
-        byPath.set(cleaned, { kind: nextKind, additions: shareAdded, deletions: shareRemoved })
+        byPath.set(slice.path, { kind: slice.kind, additions: slice.added, deletions: slice.removed })
       }
     }
   }
@@ -197,34 +348,19 @@ export function extractRunFilePatches(
   for (const item of turnItems) {
     if (item.type !== 'file_change') continue
     if (includedRunIds ? !item.runId || !includedRunIds.has(item.runId) : item.runId !== runId) continue
-    const changes = item.changes?.length
-      ? item.changes
-      : item.fileName
-        ? [{ path: item.fileName, operation: 'modified' }]
-        : []
-    const counts = changes.length === 1 ? countTurnPatch(item) : undefined
-    const rawPatch = (item.diffStr ?? '').trim()
-    for (const change of changes) {
-      const cleaned = normalizePath(change.path)
-      if (!cleaned) continue
-      const nextKind = normalizeChangeKind(change.operation)
-      const normalizedPatch = rawPatch
-        ? (rawPatch.startsWith('diff --git ')
-            ? rawPatch
-            : `diff --git a/${cleaned} b/${cleaned}\n--- a/${cleaned}\n+++ b/${cleaned}\n${rawPatch}`)
-        : ''
-      const existing = byPath.get(cleaned)
+    for (const slice of resolveItemFileSlices(item)) {
+      const existing = byPath.get(slice.path)
       if (existing) {
-        existing.additions += counts?.added ?? 0
-        existing.deletions += counts?.removed ?? 0
-        if (nextKind === 'deleted' || existing.status !== 'added') existing.status = nextKind
-        if (normalizedPatch) existing.patches.push(normalizedPatch)
+        existing.additions += slice.added
+        existing.deletions += slice.removed
+        if (slice.kind === 'deleted' || existing.status !== 'added') existing.status = slice.kind
+        if (slice.patch) existing.patches.push(slice.patch)
       } else {
-        byPath.set(cleaned, {
-          status: nextKind,
-          additions: counts?.added ?? 0,
-          deletions: counts?.removed ?? 0,
-          patches: normalizedPatch ? [normalizedPatch] : [],
+        byPath.set(slice.path, {
+          status: slice.kind,
+          additions: slice.added,
+          deletions: slice.removed,
+          patches: slice.patch ? [slice.patch] : [],
         })
       }
     }

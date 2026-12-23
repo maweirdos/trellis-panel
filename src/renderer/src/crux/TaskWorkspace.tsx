@@ -1321,6 +1321,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
       assigneeIds: (issue) => taskById.get(issue.id)?.assigneeIds ?? [],
       assigneeOptions: (id) => data.members.filter((member) => snapshot.spaces.find((item) => item.id === taskById.get(id)?.spaceId)?.memberIds.includes(member.id)),
       multiAssignee: (id) => Boolean(snapshot.spaces.find((item) => item.id === taskById.get(id)?.spaceId)?.multiAssignee || (taskById.get(id)?.assigneeIds.length ?? 0) > 1),
+      allowClearAssignee: (id) => Boolean(taskById.get(id)?.triagePending),
       labelColor: (label) => snapshot.taskLabels.find((item) => item.id === label.id)?.color ?? `var(--my-label-${label.color}-icon)`,
       renderLabel: (label) => {
         const item = snapshot.taskLabels.find((candidate) => candidate.id === label.id)
@@ -1336,6 +1337,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
       } : scope === 'mine' ? { tabs: [{ id: 'all' as const, label: '全部' }], matchesTab: () => true } : {}),
       additionalFilterCount,
       detailOpen,
+      activeIssueId: detailOpen ? state.openTaskId : null,
       hideGenericStateGroupFilter: true,
       keywordFilter: {
         value: filter.keyword ?? '',

@@ -57,6 +57,7 @@ import { ThreadSearchService, type ThreadInlineMatch } from '@main/services/conv
 import { decideThreadResume, THREAD_RESUME_MAX_REPLAY_EVENTS } from '@main/services/conversation/orchestration/ThreadStream'
 import { ThreadTitleService, type ThreadTitleGenerator } from '@main/services/conversation/orchestration/ThreadTitleService'
 import { UsageLimitRecoveryWorker } from '@main/services/conversation/orchestration/UsageLimitRecoveryWorker'
+import { CRUX_HOST_REPLY_GUIDANCE } from '@main/services/conversation/orchestration/hostReplyGuidance'
 import { ConversationProjectionStore } from '@main/services/conversation/persistence/ProjectionStore'
 import { ConversationSearchIndex } from '@main/services/conversation/persistence/SearchIndex'
 import { openConversationDatabase } from '@main/services/conversation/persistence/database'
@@ -1724,7 +1725,9 @@ export class ConversationRuntime {
       const roleInstructions = compaction || completion ? undefined : this.intake.readRoleInstructions(threadId)
       const standingInstructions = compaction || completion ? undefined : this.intake.readStandingInstructions(threadId)
       const initialHiddenContext = compaction || completion ? undefined : this.intake.readInitialHiddenContext(threadId)?.trim()
+      const hostReplyGuidance = compaction || completion || (restricted && !worktree) ? undefined : CRUX_HOST_REPLY_GUIDANCE
       const developerInstructions = [
+        ...(hostReplyGuidance ? [hostReplyGuidance] : []),
         ...(standingInstructions?.trim() ? [standingInstructions.trim()] : []),
         ...(roleInstructions?.trim() ? [`当前工程中用户选定的角色指令（crux）\n${roleInstructions.trim()}`] : []),
         ...(initialHiddenContext ? [initialHiddenContext] : []),
@@ -1809,8 +1812,13 @@ export class ConversationRuntime {
               ? initialHiddenContext
               : undefined))
       fence()
+      const inlineHostReplyGuidance = !driver.supportsDeveloperInstructions && hostReplyGuidance
+        && (!hadExistingNativeBinding || Boolean(opened.recoveredFrom) || Boolean(intent.handoff))
+        ? hostReplyGuidance
+        : undefined
       const prompt = [
         ...(run.ordinal === 1 && ordinaryTask && authority.taskContext ? [`以下是原团队任务的固定材料摘要。\n\n${authority.taskContext}`] : []),
+        ...(inlineHostReplyGuidance ? [inlineHostReplyGuidance] : []),
         ...(!driver.supportsDeveloperInstructions && standingInstructions?.trim() ? [standingInstructions.trim()] : []),
         ...(!driver.supportsDeveloperInstructions && roleInstructions?.trim() ? [`当前工程中用户选定的角色指令（crux）\n${roleInstructions}`] : []),
         ...(turnHiddenContext ? [turnHiddenContext] : []),
