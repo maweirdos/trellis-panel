@@ -210,14 +210,14 @@ export class ProviderSessionManager {
   assertDriverFingerprint(instanceId: string, expected: string, cwd: string): void {
     const registration = this.ports.driverRegistry.get(instanceId)
     if (!registration || this.configurationFingerprint(registration, cwd) !== expected) {
-      throw new DaemonError('E_CONFLICT', '对话引擎的原配置已变化。', 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
+      throw new DaemonError('E_CONFLICT', '对话引擎的原配置已变化。', 'not-admitted')
     }
   }
 
   assertBindingFingerprint(instanceId: string, expected: string, cwd: string): void {
     const registration = this.ports.driverRegistry.get(instanceId)
     if (!registration || !this.bindingFingerprintMatches(expected, this.bindingFingerprint(registration, cwd))) {
-      throw new DaemonError('E_CONFLICT', '对话引擎的原配置已变化。', 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
+      throw new DaemonError('E_CONFLICT', '对话引擎的原配置已变化。', 'not-admitted')
     }
   }
 
@@ -264,7 +264,7 @@ export class ProviderSessionManager {
       const current = this.ports.driverRegistry.get(registration.instanceId)
       if (!current || current.driverKind !== registration.driverKind
         || !this.bindingFingerprintMatches(bindingFingerprint, this.bindingFingerprint(current, cwd))) {
-        throw new DaemonError('E_CONFLICT', '对话引擎的原配置已变化，请重新选择已授权的配置。', 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
+        throw new DaemonError('E_CONFLICT', '对话引擎的原配置已变化，请重试。', 'not-admitted')
       }
     }
     assertCurrent()

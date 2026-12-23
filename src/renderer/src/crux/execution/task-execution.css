@@ -1760,8 +1760,8 @@
   border-color: var(--my-border-strong);
 }
 
-/* 停靠于编写器藏底槽时：化作退一阶的 16px 同心圆角顶冠，无缝藏入编写器上缘背后 */
-.conversation-top-dock-slot .te-dock-wrap {
+/* 停靠于编写器单一顶部槽位时：化作退一阶的 16px 同心圆角顶冠，无缝藏入编写器上缘背后 */
+.conversation-dock-slot[data-slot-kind='custom'] .te-dock-wrap {
   gap: 0;
   border: 1px solid var(--my-border-subtle);
   border-bottom: 0;
@@ -1772,14 +1772,14 @@
   transition: border-color var(--my-motion-fast) var(--my-ease-out);
 }
 
-.conversation-top-dock-slot .te-dock-error {
+.conversation-dock-slot[data-slot-kind='custom'] .te-dock-error {
   border: 0;
   border-bottom: 1px solid var(--my-border-danger-subtle);
   border-radius: 0;
   padding: var(--my-space-5) var(--my-space-10) var(--my-space-5) var(--my-space-14);
 }
 
-.conversation-top-dock-slot .te-action-capsule {
+.conversation-dock-slot[data-slot-kind='custom'] .te-action-capsule {
   min-height: var(--my-space-36);
   padding: 0 var(--my-space-8) 0 var(--my-space-14);
   border: 0;
@@ -1788,22 +1788,22 @@
   box-shadow: none;
 }
 
-.conversation-top-dock-slot .te-action-capsule-actions .my-control {
+.conversation-dock-slot[data-slot-kind='custom'] .te-action-capsule-actions .my-control {
   height: var(--my-space-24);
   min-height: var(--my-space-24);
   padding-inline: var(--my-space-8);
   font-size: var(--my-text-xs);
 }
 
-.conversation-top-dock-slot .te-action-capsule-actions .te-capsule-detail-btn {
+.conversation-dock-slot[data-slot-kind='custom'] .te-action-capsule-actions .te-capsule-detail-btn {
   color: var(--my-txt-secondary);
 }
 
-.conversation-top-dock-slot .te-action-capsule-actions .te-capsule-detail-btn:hover:not(:disabled) {
+.conversation-dock-slot[data-slot-kind='custom'] .te-action-capsule-actions .te-capsule-detail-btn:hover:not(:disabled) {
   color: var(--my-txt-primary);
 }
 
-.conversation-top-dock-slot .te-capsule-more-btn {
+.conversation-dock-slot[data-slot-kind='custom'] .te-capsule-more-btn {
   width: var(--my-space-24);
   height: var(--my-space-24);
   min-width: var(--my-space-24);
@@ -1820,7 +1820,7 @@
     padding-inline: var(--my-space-8) var(--my-space-4);
   }
 
-  .conversation-top-dock-slot .te-action-capsule {
+  .conversation-dock-slot[data-slot-kind='custom'] .te-action-capsule {
     padding-inline: var(--my-space-12) var(--my-space-6);
   }
 }

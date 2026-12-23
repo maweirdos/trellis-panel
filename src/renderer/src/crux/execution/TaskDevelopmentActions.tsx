@@ -14,8 +14,9 @@ import { TaskMemberApplications } from '@/applications/TaskMemberApplications'
 import { TaskRuntimeGroup, supportsRuntimeGroup } from '@/applications/TaskRuntimeGroup'
 import { Select } from '@/components/Select'
 import { Button, Dropdown, DropdownItem, LazyStage, Modal, Segmented, SummaryDisclosure, useGlideHighlight } from '@/my/ui'
-import type { TaskExecutionSession } from '@shared/task-execution-session'
+import type { TaskExecutionResult, TaskExecutionSession } from '@shared/task-execution-session'
 import type { TaskVerificationRecord, TaskVerificationSnapshot } from '@shared/task-verification'
+import { TaskAdoptionDialog, type AdoptionConflictMember } from './TaskAdoptionDialog'
 import { TaskCodeDeliveryDialog } from './TaskCodeDeliveryDialog'
 import { TaskEditorActions } from './TaskEditorActions'
 import { taskExecutionApi } from './api'
@@ -222,13 +223,14 @@ function DevOverflowMenu({
   )
 }
 
-export function TaskDevelopmentActions({ session, expanded, toggle, inline = false, headless = false, onOpenGit, requestedDialog }: {
+export function TaskDevelopmentActions({ session, expanded, toggle, inline = false, headless = false, onOpenGit, onResolveConflict, requestedDialog }: {
   session: TaskExecutionSession
   expanded: boolean
   toggle: () => void
   inline?: boolean
   headless?: boolean
   onOpenGit?: () => void
+  onResolveConflict?: (members: readonly AdoptionConflictMember[]) => Promise<TaskExecutionResult<TaskExecutionSession>>
   requestedDialog?: { kind: 'apply' | 'code' | 'test'; nonce: number }
 }): JSX.Element {
   const { workspace, delivery } = session
@@ -340,9 +342,15 @@ export function TaskDevelopmentActions({ session, expanded, toggle, inline = fal
 
   return <div className={headless ? undefined : inline ? 'te-dev-tools te-dev-tools--inline' : 'te-dev-tools'}>
     {controls}
+    <TaskAdoptionDialog
+      open={dialog === 'apply'}
+      session={session}
+      close={close}
+      onOpenCodeDelivery={() => setDialog('code')}
+      onResolveConflict={onResolveConflict}
+    />
     <TaskCodeDeliveryDialog
-      open={dialog === 'code' || dialog === 'apply'}
-      initialMode={dialog === 'apply' ? 'adopt' : undefined}
+      open={dialog === 'code'}
       session={session}
       close={close}
     />

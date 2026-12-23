@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { TaskJiraVersionMismatch } from './task-adoption'
 import type { TaskExecutionDiffFile } from './task-execution-session'
 
 const key = z.string().min(1).max(4096).refine(value => value === '.' ||
@@ -132,6 +133,7 @@ export interface CodeDeliveryMember {
   /** integrate may align the local branch with the fetched target or bring in the task commit. */
   integration?: 'update' | 'merge' | 'pick'
   problem?: string
+  jiraMismatch?: TaskJiraVersionMismatch
   records: CodeDeliveryRecord[]
 }
 export interface CodeDeliveryPreview {

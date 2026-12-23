@@ -187,10 +187,6 @@
   margin-bottom: calc(-1 * var(--my-radius-composer));
 }
 
-.conversation-top-dock-anchor[data-stacked='true'] > .conversation-top-dock-slot {
-  z-index: 0;
-}
-
 .conversation-dock-surface {
   background: var(--my-bg-layer-3);
   border: 1px solid var(--my-border-subtle);
@@ -821,8 +817,8 @@
   display: none;
 }
 
-/* 当操作顶冠或胶囊停靠在编写器上方时，将回到底部按钮居中锚定在编写器正上方并保留底部留白，避免外槽孤立或遮挡卡片右侧按钮 */
-.acp-content:has(.conversation-top-dock-slot[data-visible='true']) > .conversation-timeline-viewport > .conversation-return-anchor,
+/* 当顶部单一槽位（提示条或任务交付胶囊）停靠在编写器上方时，将回到底部按钮居中锚定在编写器正上方并保留底部留白，避免遮挡右侧按钮 */
+.acp-content:has(.conversation-dock-slot[data-visible='true']) > .conversation-timeline-viewport > .conversation-return-anchor,
 .acp-content:has(> .conversation-composer-dock-shell:not([data-open='false'])) > .conversation-timeline-viewport > .conversation-return-anchor {
   inset-block-end: var(--my-space-12);
   inset-inline: 0;
@@ -832,12 +828,12 @@
   pointer-events: none;
 }
 
-.acp-content:has(.conversation-top-dock-slot[data-visible='true']) > .conversation-timeline-viewport > .conversation-return-anchor .conversation-return-latest,
+.acp-content:has(.conversation-dock-slot[data-visible='true']) > .conversation-timeline-viewport > .conversation-return-anchor .conversation-return-latest,
 .acp-content:has(> .conversation-composer-dock-shell:not([data-open='false'])) > .conversation-timeline-viewport > .conversation-return-anchor .conversation-return-latest {
   pointer-events: auto;
 }
 
-.acp-content:has(.conversation-top-dock-slot[data-visible='true']) .conversation-timeline-list-end,
+.acp-content:has(.conversation-dock-slot[data-visible='true']) .conversation-timeline-list-end,
 .acp-content:has(> .conversation-composer-dock-shell:not([data-open='false'])) .conversation-timeline-list-end {
   padding-block-end: var(--my-space-24);
 }

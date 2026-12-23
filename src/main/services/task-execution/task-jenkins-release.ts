@@ -9,7 +9,7 @@ import {
   currentPush, pendingPlatformRecords, sameBinding,
   type TaskReleaseRecord, type TaskReleaseRequest, type TaskReleaseResult,
 } from '@shared/task-release'
-import { recheckJiraTargets } from './jira-targets'
+import { checkJiraDeliveryTargets } from './jira-targets'
 
 interface JenkinsRelease {
   session: TaskExecutionSession
@@ -100,26 +100,29 @@ export async function runJenkinsRelease(options: JenkinsRelease): Promise<TaskRe
       !sameBinding(binding, latest.binding) || latest.jenkinsBranch !== branch ||
       !latest.jenkins?.canTrigger || latest.jenkins.status !== 'idle') throw new Error('请重新核对 Jenkins 作业。')
   check(latest.jenkins)
-  const validate = async () => {
-    const targets = await recheckJiraTargets(session, push.versionId)
-    if (targets && targets[push.key] !== push.target) throw new Error('工单目标已变化。')
+  const validate = async (): Promise<string | undefined> => {
+    const checked = await checkJiraDeliveryTargets(session, push.versionId, { memberKey: push.key, plannedTarget: push.target })
     const preflight = await jenkinsDelivery({ ...context, action: 'read' }, current)
     check(preflight)
     if (!preflight.canTrigger || preflight.status !== 'idle' || preflight.url !== latest.jenkins?.url) {
       throw new Error('作业状态或权限已变化，请重新核对。')
     }
     await verifyTip(branch, sha)
+    return checked.warning
   }
-  await validate()
+  const jiraWarning = await validate()
   const action = config.mode === 'deploy' ? '触发部署' : '触发构建'
   const answer = await dialog.showMessageBox(options.window, {
-    type: 'question', title: `Jenkins · ${action}`, message: `${action} · ${config.environment}`,
-    detail: [latest.jenkins.url, config.repository, branch, sha,
-      ...Object.entries(config.parameters ?? {}).map(([key, value]) => `${key} = ${value}`)].join('\n'),
-    buttons: ['取消', action], defaultId: 0, cancelId: 0, noLink: true,
+    type: jiraWarning ? 'warning' : 'question', title: `Jenkins · ${action}`, message: `${action} · ${config.environment}`,
+    detail: [jiraWarning && `注意：${jiraWarning}`, latest.jenkins.url, config.repository, branch, sha,
+      ...Object.entries(config.parameters ?? {}).map(([key, value]) => `${key} = ${value}`)].filter(Boolean).join('\n'),
+    buttons: ['取消', jiraWarning ? `仍${action}` : action], defaultId: 0, cancelId: 0, noLink: true,
   })
   if (answer.response !== 1) return {}
-  await validate()
+  const postWarning = await validate()
+  if (postWarning !== jiraWarning) {
+    throw new Error(postWarning ? `确认期间 Jira 修复版本已变化：${postWarning}` : '确认期间 Jira 工单目标已变化，请重新核对。')
+  }
   const commandId = randomUUID()
   const intent = { ...fields, commandId, jenkins: { ...latest.jenkins, commandId, canTrigger: false, status: 'unknown' as const } }
   store({ ...intent, pending: true })

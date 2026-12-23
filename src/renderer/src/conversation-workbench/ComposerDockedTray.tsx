@@ -1,5 +1,5 @@
 import { ChevronRight, LoaderCircle, X } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type JSX } from 'react'
+import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
 import { normalizeFeedbackDiagnostic, summarizeFeedbackMessage } from '@/my/FeedbackNotice'
 import { CopyMorphIcon, DisclosureGrid, Tooltip } from '@/my/ui'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
@@ -86,29 +86,22 @@ function buildExpandableTooltipLabel(
   return `${compact}（${hint}）`
 }
 
-export function ComposerDockedTray({
+function DockedNoticeSurface({
   notice,
-  diagnosticId,
+  visible,
 }: {
-  readonly notice: ComposerDockedNotice | null
-  readonly diagnosticId?: string
+  readonly notice: ComposerDockedNotice
+  readonly visible: boolean
 }): JSX.Element {
   const detailRegionId = useId()
   const [detailOpen, setDetailOpen] = useState(false)
   const [titleTruncated, setTitleTruncated] = useState(false)
   const titleRef = useRef<HTMLSpanElement>(null)
-  const retainedRef = useRef<ComposerDockedNotice | null>(null)
   const lastIdRef = useRef<string | null>(null)
 
-  if (notice) {
-    retainedRef.current = notice
-  }
-
-  const activeNotice = notice ?? retainedRef.current
-  const visible = Boolean(notice)
-  const currentId = notice?.id ?? null
-  const { humanText, technicalText } = resolveNoticeDetail(activeNotice?.description, activeNotice?.diagnostic)
-  const normalizedTitle = activeNotice ? normalizeNoticeComparable(activeNotice.title) : ''
+  const currentId = visible ? notice.id : null
+  const { humanText, technicalText } = resolveNoticeDetail(notice.description, notice.diagnostic)
+  const normalizedTitle = normalizeNoticeComparable(notice.title)
   const effectiveHumanText = humanText && normalizeNoticeComparable(humanText) !== normalizedTitle
     ? humanText
     : undefined
@@ -137,29 +130,24 @@ export function ComposerDockedTray({
     const observer = new ResizeObserver(checkOverflow)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [visible, activeNotice?.title, hasDetail])
+  }, [visible, notice.title, hasDetail])
 
-  const copy = useCopyFeedback(activeNotice?.id ?? 'docked-diag')
-
-  if (!activeNotice) {
-    return <div className="conversation-dock-slot" data-visible="false" aria-hidden="true" />
-  }
-
-  const tone = activeNotice.tone ?? 'error'
-  const explicitTooltip = activeNotice.tooltip?.trim() || undefined
+  const copy = useCopyFeedback(notice.id)
+  const tone = notice.tone ?? 'error'
+  const explicitTooltip = notice.tooltip?.trim() || undefined
   const staticTooltipLabel = explicitTooltip && normalizeNoticeComparable(explicitTooltip) !== normalizedTitle
     ? explicitTooltip
     : titleTruncated
-      ? activeNotice.title
+      ? notice.title
       : undefined
   const triggerTooltipLabel = hasDetail && !detailOpen
-    ? buildExpandableTooltipLabel(activeNotice.title, explicitTooltip, effectiveHumanText, technicalText)
+    ? buildExpandableTooltipLabel(notice.title, explicitTooltip, effectiveHumanText, technicalText)
     : undefined
 
   const staticContent = (
     <span className="conversation-dock-static">
       <span className="conversation-dock-dot" aria-hidden="true" />
-      <span ref={titleRef} className="conversation-dock-title">{activeNotice.title}</span>
+      <span ref={titleRef} className="conversation-dock-title">{notice.title}</span>
     </span>
   )
 
@@ -174,7 +162,7 @@ export function ComposerDockedTray({
       onClick={() => setDetailOpen(open => !open)}
     >
       <span className="conversation-dock-dot" aria-hidden="true" />
-      <span ref={titleRef} className="conversation-dock-title">{activeNotice.title}</span>
+      <span ref={titleRef} className="conversation-dock-title">{notice.title}</span>
       <ChevronRight
         size={12}
         className="conversation-dock-chevron"
@@ -185,116 +173,179 @@ export function ComposerDockedTray({
   )
 
   return (
-    <div className="conversation-dock-anchor">
-      {/* 极简吸附式薄帽檐：单行 36px，仅当存在附加说明或技术诊断时提供原位折叠抽屉 */}
-      <div
-        id={visible ? diagnosticId : undefined}
-        className="conversation-dock-slot"
-        data-visible={visible ? 'true' : 'false'}
-        aria-hidden={visible ? undefined : true}
-        role={visible ? (tone === 'error' ? 'alert' : 'status') : undefined}
-      >
-        <div className="conversation-dock-clip">
-          <div className="conversation-dock-surface" data-tone={tone}>
-            <div className="conversation-dock-bar">
-              {hasDetail ? (
-                triggerTooltipLabel ? (
-                  <Tooltip side="top" wrap label={triggerTooltipLabel}>
-                    {triggerButton}
-                  </Tooltip>
-                ) : triggerButton
-              ) : staticTooltipLabel ? (
-                <Tooltip side="top" wrap label={staticTooltipLabel}>
-                  {staticContent}
-                </Tooltip>
-              ) : staticContent}
+    <div key={notice.id} className="conversation-dock-surface my-phase-swap" data-tone={tone}>
+      <div className="conversation-dock-bar">
+        {hasDetail ? (
+          triggerTooltipLabel ? (
+            <Tooltip side="top" wrap label={triggerTooltipLabel}>
+              {triggerButton}
+            </Tooltip>
+          ) : triggerButton
+        ) : staticTooltipLabel ? (
+          <Tooltip side="top" wrap label={staticTooltipLabel}>
+            {staticContent}
+          </Tooltip>
+        ) : staticContent}
 
-              <span className="conversation-dock-spacer" />
+        <span className="conversation-dock-spacer" />
 
-              {(activeNotice.secondaryAction || activeNotice.action || activeNotice.onDismiss) && (
-                <div className="conversation-dock-actions">
-                  {activeNotice.secondaryAction && (
-                    <button
-                      type="button"
-                      className="conversation-dock-action is-secondary"
-                      tabIndex={visible ? 0 : -1}
-                      disabled={!visible || activeNotice.secondaryAction.disabled || activeNotice.secondaryAction.loading}
-                      onClick={activeNotice.secondaryAction.onClick}
-                    >
-                      {activeNotice.secondaryAction.loading && (
-                        <LoaderCircle size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                      )}
-                      <span>{activeNotice.secondaryAction.label}</span>
-                    </button>
-                  )}
+        {(notice.secondaryAction || notice.action || notice.onDismiss) && (
+          <div className="conversation-dock-actions">
+            {notice.secondaryAction && (
+              <button
+                type="button"
+                className="conversation-dock-action is-secondary"
+                tabIndex={visible ? 0 : -1}
+                disabled={!visible || notice.secondaryAction.disabled || notice.secondaryAction.loading}
+                onClick={notice.secondaryAction.onClick}
+              >
+                {notice.secondaryAction.loading && (
+                  <LoaderCircle size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                )}
+                <span>{notice.secondaryAction.label}</span>
+              </button>
+            )}
 
-                  {activeNotice.action && (
-                    <button
-                      type="button"
-                      className="conversation-dock-action"
-                      tabIndex={visible ? 0 : -1}
-                      disabled={!visible || activeNotice.action.disabled || activeNotice.action.loading}
-                      onClick={activeNotice.action.onClick}
-                    >
-                      {activeNotice.action.loading && (
-                        <LoaderCircle size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-                      )}
-                      <span>{activeNotice.action.label}</span>
-                    </button>
-                  )}
+            {notice.action && (
+              <button
+                type="button"
+                className="conversation-dock-action"
+                tabIndex={visible ? 0 : -1}
+                disabled={!visible || notice.action.disabled || notice.action.loading}
+                onClick={notice.action.onClick}
+              >
+                {notice.action.loading && (
+                  <LoaderCircle size={12} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
+                )}
+                <span>{notice.action.label}</span>
+              </button>
+            )}
 
-                  {activeNotice.onDismiss && (
-                    <Tooltip side="top" label="收起">
-                      <button
-                        type="button"
-                        className="conversation-dock-close"
-                        tabIndex={visible ? 0 : -1}
-                        disabled={!visible}
-                        aria-label="收起提示"
-                        onClick={activeNotice.onDismiss}
-                      >
-                        <X size={13} aria-hidden="true" />
-                      </button>
-                    </Tooltip>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {hasDetail && (
-              <DisclosureGrid open={Boolean(visible && detailOpen)} mode="flow">
-                <div
-                  id={detailRegionId}
-                  className="conversation-dock-detail"
-                  role="region"
-                  aria-label={technicalText ? '诊断日志' : '提示详情'}
+            {notice.onDismiss && (
+              <Tooltip side="top" label="收起">
+                <button
+                  type="button"
+                  className="conversation-dock-close"
+                  tabIndex={visible ? 0 : -1}
+                  disabled={!visible}
+                  aria-label="收起提示"
+                  onClick={notice.onDismiss}
                 >
-                  {effectiveHumanText && (
-                    <p className="conversation-dock-detail-desc">{effectiveHumanText}</p>
-                  )}
-                  {technicalText && (
-                    <div className="conversation-dock-detail-log">
-                      <div className="conversation-dock-detail-log-head">
-                        <span className="conversation-dock-detail-log-label">诊断日志</span>
-                        <button
-                          type="button"
-                          className="conversation-dock-detail-copy"
-                          disabled={copy.status === 'copying'}
-                          onClick={() => void copy.copy(technicalText)}
-                        >
-                          <CopyMorphIcon copied={copy.status === 'copied'} error={copy.status === 'error'} size={12} />
-                          <span>{copy.status === 'copied' ? '已复制' : '复制'}</span>
-                        </button>
-                      </div>
-                      <pre className="conversation-dock-detail-pre my-scrollbar">{technicalText}</pre>
-                    </div>
-                  )}
-                </div>
-              </DisclosureGrid>
+                  <X size={13} aria-hidden="true" />
+                </button>
+              </Tooltip>
             )}
           </div>
+        )}
+      </div>
+
+      {hasDetail && (
+        <DisclosureGrid open={Boolean(visible && detailOpen)} mode="flow">
+          <div
+            id={detailRegionId}
+            className="conversation-dock-detail"
+            role="region"
+            aria-label={technicalText ? '诊断日志' : '提示详情'}
+          >
+            {effectiveHumanText && (
+              <p className="conversation-dock-detail-desc">{effectiveHumanText}</p>
+            )}
+            {technicalText && (
+              <div className="conversation-dock-detail-log">
+                <div className="conversation-dock-detail-log-head">
+                  <span className="conversation-dock-detail-log-label">诊断日志</span>
+                  <button
+                    type="button"
+                    className="conversation-dock-detail-copy"
+                    disabled={copy.status === 'copying'}
+                    onClick={() => void copy.copy(technicalText)}
+                  >
+                    <CopyMorphIcon copied={copy.status === 'copied'} error={copy.status === 'error'} size={12} />
+                    <span>{copy.status === 'copied' ? '已复制' : '复制'}</span>
+                  </button>
+                </div>
+                <pre className="conversation-dock-detail-pre my-scrollbar">{technicalText}</pre>
+              </div>
+            )}
+          </div>
+        </DisclosureGrid>
+      )}
+    </div>
+  )
+}
+
+export function ComposerDockSlot({
+  notice,
+  diagnosticId,
+  custom,
+  customVisible = false,
+  customKey,
+}: {
+  readonly notice: ComposerDockedNotice | null
+  readonly diagnosticId?: string
+  readonly custom?: ReactNode
+  readonly customVisible?: boolean
+  readonly customKey?: string
+}): JSX.Element {
+  const retainedNoticeRef = useRef<ComposerDockedNotice | null>(null)
+  const lastKindRef = useRef<'notice' | 'custom' | null>(null)
+
+  const showNotice = Boolean(notice)
+  const showCustom = Boolean(!showNotice && custom && customVisible)
+  const visible = showNotice || showCustom
+
+  if (notice) {
+    retainedNoticeRef.current = notice
+    lastKindRef.current = 'notice'
+  } else if (showCustom) {
+    lastKindRef.current = 'custom'
+  }
+
+  const activeKind = showNotice ? 'notice' : showCustom ? 'custom' : lastKindRef.current
+  const displayNotice = notice ?? (activeKind === 'notice' ? retainedNoticeRef.current : null)
+
+  if (!activeKind && !custom) {
+    return <div className="conversation-dock-slot" data-visible="false" aria-hidden="true" />
+  }
+
+  const noticeTone = displayNotice?.tone ?? 'error'
+  return (
+    <div className="conversation-dock-anchor">
+      <div
+        ref={(element) => { element?.toggleAttribute('inert', !visible) }}
+        id={showNotice ? diagnosticId : undefined}
+        className="conversation-dock-slot"
+        data-slot-kind={activeKind ?? undefined}
+        data-visible={visible ? 'true' : 'false'}
+        aria-hidden={visible ? undefined : true}
+        role={showNotice ? (noticeTone === 'error' ? 'alert' : 'status') : undefined}
+      >
+        <div className="conversation-dock-clip">
+          {displayNotice && (showNotice || (activeKind === 'notice' && !visible)) && (
+            <DockedNoticeSurface notice={displayNotice} visible={showNotice} />
+          )}
+          {custom && (
+            <div
+              key={customKey}
+              hidden={!showCustom}
+              aria-hidden={!showCustom || undefined}
+              className={showCustom ? 'my-phase-swap' : undefined}
+            >
+              {custom}
+            </div>
+          )}
         </div>
       </div>
     </div>
   )
+}
+
+export function ComposerDockedTray({
+  notice,
+  diagnosticId,
+}: {
+  readonly notice: ComposerDockedNotice | null
+  readonly diagnosticId?: string
+}): JSX.Element {
+  return <ComposerDockSlot notice={notice} diagnosticId={diagnosticId} />
 }

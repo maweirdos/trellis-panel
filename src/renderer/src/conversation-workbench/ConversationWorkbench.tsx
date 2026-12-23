@@ -123,9 +123,9 @@ import {
   type OptimisticUserMessage,
 } from './optimisticUserMessages'
 import { deriveNextPromptSuggestion } from './promptSuggestion'
-import { selectActiveRunHasVisibleActivity } from './threadControlState'
+import { hasBlockingRuntimeRequest, selectActiveRunHasVisibleActivity } from './threadControlState'
 import { findThreadMatches } from './threadFindHighlights'
-import { userMessageText } from './threadProjectionModel'
+import { userMessageText, type TimelineModelSwitchInfo } from './threadProjectionModel'
 import { deriveThreadSessionMachine } from './threadSessionMachine'
 import { createChangedFilesSelector } from './turnChangedFiles'
 import { useCodeTaskActions } from './useCodeTaskActions'
@@ -146,7 +146,6 @@ import { useMultipleModelSend } from './useMultipleModelSend'
 import { usePersonalPreferenceNotice } from './usePersonalPreferences'
 import { closeUnusedSideThread, useSideChat } from './useSideChat'
 import { deriveThreadDockedNotice } from './useThreadDockedNotice'
-import { useThreadHandoffController } from './useThreadHandoffController'
 import { useThreadNotifications } from './useThreadNotifications'
 import { useThreadRecoveryActions } from './useThreadRecoveryActions'
 import { useWorkTaskActions } from './useWorkTaskActions'
@@ -1720,9 +1719,73 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }, [projection])
   const rows = useMemo<readonly ConversationTimelineRow[]>(() => {
     const original = projection?.rows ?? []
-    if (!queued.length && !reconciled.messages.length && !draftMessage) return original
+    const formatModelSwitch = (info: TimelineModelSwitchInfo): string => {
+      const sameInstance = info.fromInstanceId === info.toInstanceId
+      const sameModel = sameInstance && info.fromModel === info.toModel
+      const optionChoiceLabel = (targetInstanceId: string, optionId: string, value: string | boolean | undefined): string | undefined => {
+        if (value === undefined) return undefined
+        const targetInstance = catalog.instances.find(item => item.instanceId === targetInstanceId)
+        const optionSpec = targetInstance?.read?.status === 'ready'
+          ? targetInstance.read.descriptor.options.find(item => item.id === optionId)
+          : undefined
+        const choice = optionSpec?.choices.find(item => item.value === value)
+        return choice?.label ?? (typeof value === 'boolean' ? (value ? '开' : '关') : String(value))
+      }
+      const changedOptionIds = (() => {
+        const ids = new Set<string>([
+          ...(info.fromOptions ?? []).map(item => item.id),
+          ...(info.toOptions ?? []).map(item => item.id),
+        ])
+        return [...ids].filter(id => {
+          const fromVal = info.fromOptions?.find(item => item.id === id)?.value
+          const toVal = info.toOptions?.find(item => item.id === id)?.value
+          return fromVal !== toVal
+        })
+      })()
+      const formatSide = (
+        targetInstanceId: string,
+        modelId: string,
+        options: TimelineModelSwitchInfo['fromOptions'],
+      ): string => {
+        const modelName = catalog.models.find(
+          item => item.instanceId === targetInstanceId && item.id === modelId,
+        )?.displayName ?? modelId
+        const optionSummary = changedOptionIds
+          .map(id => optionChoiceLabel(targetInstanceId, id, options?.find(item => item.id === id)?.value))
+          .filter((item): item is string => Boolean(item))
+          .join(' · ')
+        if (sameModel && optionSummary) {
+          return `${modelName} ${optionSummary}`
+        }
+        const runtimeName = !sameInstance
+          ? catalog.instances.find(item => item.instanceId === targetInstanceId)?.displayName
+          : undefined
+        const base = runtimeName && !modelName.toLowerCase().includes(runtimeName.toLowerCase())
+          ? `${modelName} · ${runtimeName}`
+          : modelName
+        return optionSummary ? `${base} ${optionSummary}` : base
+      }
+      return `${formatSide(info.fromInstanceId, info.fromModel, info.fromOptions)} → ${formatSide(info.toInstanceId, info.toModel, info.toOptions)}`
+    }
+    const formatRow = (row: ConversationTimelineRow): ConversationTimelineRow => {
+      if (row.kind !== 'notice' || row.variant !== 'model-switch' || !row.modelSwitch) return row
+      const formatted = formatModelSwitch(row.modelSwitch)
+      return formatted === row.title ? row : { ...row, title: formatted }
+    }
+    if (!queued.length && !reconciled.messages.length && !draftMessage) {
+      let changed = false
+      const mapped = original.map(row => {
+        const next = formatRow(row)
+        if (next !== row) changed = true
+        return next
+      })
+      return changed ? mapped : original
+    }
     const queuedMessageIds = new Set<string>(queued.map(({ run }) => run.userMessageId))
-    const visible = original.filter(row => !queuedMessageIds.has(row.id))
+    const queuedSwitchRowIds = new Set<string>(queued.map(({ run }) => `model-switch:${run.id}`))
+    const visible = original
+      .filter(row => !queuedMessageIds.has(row.id) && !queuedSwitchRowIds.has(row.id))
+      .map(formatRow)
     const optimisticMessages = [...reconciled.messages]
     if (draftMessage && !acknowledgedIds.has(draftMessage.id) && !optimisticMessages.some(message => message.id === draftMessage.id)) {
       optimisticMessages.push(draftMessage)
@@ -1731,7 +1794,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       visible.push({ kind: 'message', id: message.id, message: { ...message, runId: null, streaming: false } })
     }
     return visible
-  }, [acknowledgedIds, draftMessage, projection?.rows, queued, reconciled.messages])
+  }, [acknowledgedIds, catalog.instances, catalog.models, draftMessage, projection?.rows, queued, reconciled.messages])
   const headerPlan = useMemo(
     () => selectHeaderPlan(projection?.rows, projection?.runs),
     [projection?.rows, projection?.runs],
@@ -1772,7 +1835,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const loadingThread = Boolean(target && !projection && !read?.error)
   const draftIsEmpty = !target && !rows.length && composer.state.phase === 'idle'
 
-  const modelLabel = (id: string): string => catalog.models.find(model => model.instanceId === instanceId && model.id === id)?.displayName ?? id
+  const modelLabel = (id: string, targetInstanceId = instanceId): string =>
+    catalog.models.find(model => model.instanceId === targetInstanceId && model.id === id)?.displayName ?? id
 
   function openDraft(text = '', role?: ConversationProjectRole): void {
     if (aggregatedMode && useConversationNavigation.getState().activeCodeTarget) {
@@ -1818,7 +1882,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     return appended
   }
 
-  const runModel = run && modelLabel(run.modelSelection.model)
+  const runModel = run && modelLabel(run.modelSelection.model, run.modelSelection.instanceId)
   const previousPrompt = projection
     ? [...projection.messages].reverse().find((message) => message.role === 'user')
     : undefined
@@ -1930,41 +1994,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     onBumpListRevision: () => setListRevision(value => value + 1),
     onReload: reload,
     onOpenEngineSettings: () => useApp.getState().setPage('machines'),
-  })
-
-  const {
-    canCrossRuntimeHandoff,
-    crossRuntimeTarget,
-    handoffPending,
-    handoffStartedAt,
-    handoffConfirmHint,
-    setHandoffConfirmHint,
-    runtimeLabelFor,
-    handleCrossRuntimeHandoff,
-  } = useThreadHandoffController({
-    controller,
-    projection,
-    catalog,
-    selectedModel,
-    activeRun,
-    resumableRunId,
-    visibleThreadId,
-    writable,
-    archivedThread,
-    assignedDraft,
-    isTaskThread: Boolean(task),
-    supportsPersonalModes,
-    composerDraftKey: composer.draftKey,
-    composerContent: {
-      text: composer.draft,
-      attachments: composer.attachments,
-      references: composer.references,
-    },
-    mountedRef: mounted,
-    targetRef,
-    onControlFailure: setControlFailure,
-    onBumpListRevision: () => setListRevision(value => value + 1),
-    onReload: reload,
   })
 
   const threadChangeActions = (pendingChange || managementError) && <>
@@ -2647,6 +2676,19 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   })()
   const activeSidebarListError = Boolean(listError) && !listCascadeSuppressed && !listMatchesMainReadError
   const activeBackgroundManageError = !management && Boolean(managementError) && !shouldSuppressDaemonCascadeError(daemonHealth, managementError)
+  const canSwitchRuntime = Boolean(
+    writable
+    && projection
+    && !archivedThread
+    && !assignedDraft
+    && !task
+    && supportsPersonalModes
+    && (!linkedSession || (linkedSession.workspace.isolation !== 'readonly' && linkedSession.intent === 'implement'))
+    && projection.relations.parent?.access !== 'read-only'
+    && !activeRun
+    && !(projection.queuePaused && projection.queuedRuns.length > 0)
+    && !hasBlockingRuntimeRequest(projection.runtimeRequests),
+  )
   const sessionMachine = deriveThreadSessionMachine({
     projection,
     loadingThread,
@@ -2655,11 +2697,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     submitting,
     isResuming,
     resumingStartedAt,
-    handoffPending,
-    handoffStartedAt,
-    handoffConfirmHint,
-    canCrossRuntimeHandoff,
-    selectedModel,
+    canSwitchRuntime,
     pendingRun,
     activeRun,
     runningProvider,
@@ -2668,26 +2706,18 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     canResume,
     canSteer: canSteer && activeRun?.modelSelection.model === selectedModel?.id,
     hasSendableDraft: composer.hasSendableContent,
-    hasAttachments: composer.attachments.length > 0,
     controlFailure,
   })
   const composerDockedNotice: ComposerDockedNotice | null = deriveThreadDockedNotice({
     hasIpc,
-    sessionState: sessionMachine.state,
     readError: read?.error,
     suppressReadError: Boolean(read?.error && shouldSuppressDaemonCascadeError(daemonHealth, read.error)),
     composerDraftInMemory,
     composerHasDraftContent: composerDraftInMemory ? hasComposerDraftContent(readComposerDraft(composer.draftKey)) : false,
-    composerHasSendableContent: composer.hasSendableContent,
-    composerHasAttachments: composer.attachments.length > 0,
     controlFailure,
     suppressControlFailure: Boolean(controlFailure && shouldSuppressDaemonCascadeError(daemonHealth, controlFailure.reason)),
     pendingControlCheck: Boolean(controlFailure?.commandId && controller.pendingCommands.has(controlFailure.commandId)),
-    canCrossRuntimeHandoff,
-    handoffPending,
     selectedModel,
-    threadModel,
-    resumableRunId,
     projection,
     sideChatFailure: sideChat.failure,
     sideChatPending: sideChat.pending,
@@ -2713,16 +2743,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     hasTarget: Boolean(target),
     acpSelection,
     writable,
-    runtimeLabelFor,
     onReload: reload,
     onOpenMachines: () => useApp.getState().setPage('machines'),
     onCheckControlCommand: (commandId) => applyControl(controller.checkCommand(commandId)),
     onDismissControlFailure: () => setControlFailure(undefined),
-    onCrossRuntimeHandoff: handleCrossRuntimeHandoff,
-    onRevertRuntime: () => {
-      setHandoffConfirmHint(false)
-      if (threadModel) composer.setModel(threadModel)
-    },
     onCheckSideChat: () => void sideChat.check(),
     onClearSideChatFailure: sideChat.clearFailure,
     onDismissSideInputFailure: () => setSideInputFailure(undefined),
@@ -2992,35 +3016,47 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     onOpenModelSettings={aggregatedMode ? () => useApp.getState().openModelSettingsFromChat(composer.draftKey, code, modelSettingsOwner(code)) : undefined}
     onCurrentModelSelected={() => { if (primaryModel) composer.setModel(primaryModel) }}
     onModelChange={next => {
-      if (!assignedDraft) composer.setModel(next)
-      else if (assignedKey && next && next.instanceId === assignedModel?.instanceId && next.id === assignedModel.id) {
+      if (!assignedDraft) {
+        composer.setModel(next)
+        // 空闲已有会话选模后即时同步到线程真源（不销毁 native_bindings），
+        // 确保后续发送、任务快捷追问与重开会话读取完全一致的模型真源。
+        if (
+          next
+          && projection
+          && canSwitchRuntime
+          && !unavailableModelReason(catalog, next)
+          && (
+            next.instanceId !== projection.thread.modelSelection.instanceId
+            || next.id !== projection.thread.modelSelection.model
+            || JSON.stringify(next.options ?? []) !== JSON.stringify(projection.thread.modelSelection.options ?? [])
+          )
+        ) {
+          void controller.switchProvider({
+            instanceId: next.instanceId,
+            model: next.id,
+            ...(next.options?.length ? { options: next.options.map(option => ({ id: option.id, value: option.value })) } : {}),
+          })
+        }
+      } else if (assignedKey && next && next.instanceId === assignedModel?.instanceId && next.id === assignedModel.id) {
         setAssignedOverride({ key: assignedKey, model: next })
       }
-    }} lockedInstanceId={canCrossRuntimeHandoff ? undefined : (instanceId ?? assignedInstanceId)}
+    }} lockedInstanceId={canSwitchRuntime ? undefined : (instanceId ?? assignedInstanceId)}
     running={Boolean(activeRun)} activeRunId={activeRun?.id ?? null}
     canStop={Boolean(activeRun) && descriptor?.actions.cancel.state !== 'unsupported'}
     onStop={() => { if (activeRun) applyControl(stop(activeRun.id)) }}
     onForceStop={activeRun ? () => handleForceStop(activeRun.id) : undefined}
     forceStopping={isForceStopping}
     stopUnconfirmed={Boolean(activeRun?.lifecycle?.stopRequested)}
-    canResume={canResume} resuming={isResuming || handoffPending} resumeLabel={crossRuntimeTarget ? '接力继续' : resumeLabel}
-    onResume={resumableRunId !== null ? (crossRuntimeTarget ? () => setHandoffConfirmHint(true) : handleResume) : undefined}
-    onBeforeSend={crossRuntimeTarget ? () => { setHandoffConfirmHint(true); return true } : undefined}
+    canResume={canResume} resuming={isResuming} resumeLabel={resumeLabel}
+    onResume={resumableRunId !== null ? handleResume : undefined}
     queuePaused={Boolean(projection?.queuePaused)}
     canSteer={canSteer && activeRun?.modelSelection.model === selectedModel?.id}
     leadingControls={projection && !archivedThread && <button type="button" className="my-icon-control"
       aria-label="开启侧聊" title="开启侧聊" disabled={!writable || sideChat.pending || sideChat.failure?.uncertain}
       onClick={() => { setSideInputFailure(undefined); void sideChat.open() }}><MessageSquarePlus size={16} aria-hidden="true" /></button>}
     contextControl={projection ? <ConversationActivityControls controller={controller} projection={projection} disabled={!writable}
-      allowProviderChange={supportsPersonalModes && projection.relations.parent?.access !== 'read-only'}
       compactAvailable={descriptor?.actions.compact.state === 'verified' ||
         (instance?.driverKind === 'codex' || !instance && instanceId === 'codex') && descriptor?.actions.compact.state !== 'unsupported'}
-      catalog={catalog}
-      onHandoffAccepted={() => setListRevision(value => value + 1)}
-      onProviderSwitched={nextModel => {
-        composer.setModel(nextModel)
-        setListRevision(value => value + 1)
-      }}
       comparisonModels={comparisonModels} onLoadComparisonModels={loadComparisonModels}
       onCompareModels={sideChat.compare} /> : undefined}
     taskSection={code ? codeTask.taskSection : source === 'work' ? {

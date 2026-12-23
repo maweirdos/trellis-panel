@@ -29,6 +29,17 @@ export type TaskAdoptionMemberState =
   | 'unverified'
   | 'error'
 
+export interface TaskJiraVersionMismatch {
+  /** Jira 当前修复版本名称（如 V3.0.0B00024；多版本时以 、 拼接） */
+  jiraVersion: string
+  /** 当前本地/交付目标分支（如 release/V3.0.0B00020） */
+  targetBranch: string
+  /** 仓库内匹配该 Jira 修复版本的候选分支（如有） */
+  expectedBranches?: string[]
+  /** 简明直观的风险摘要 */
+  summary: string
+}
+
 export interface TaskAdoptionMember {
   key: string
   name: string
@@ -36,6 +47,7 @@ export interface TaskAdoptionMember {
   target: string | null
   files: string[]
   problem?: string
+  jiraMismatch?: TaskJiraVersionMismatch
   applied: boolean
   dirty: boolean
   localFiles?: string[]

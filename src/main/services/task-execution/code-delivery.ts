@@ -23,7 +23,7 @@ import { applyFixes, reconcilePatch } from './code-delivery-fixes'
 import { commitTree, contains, readGitWorkspaceRevision, remoteIdentity, type DeliveryCopy } from './code-delivery-git'
 import { inspectPlan, type DeliveryPlan } from './code-delivery-plan'
 import { localTarget, prepareIntegration, reconcileIntegration, releaseIntegration } from './code-delivery-worktree'
-import { recheckJiraTargets } from './jira-targets'
+import { checkJiraDeliveryTargets, inspectJiraTargetMismatches } from './jira-targets'
 import { memberDirectories } from './member-context'
 import { validateReviewUrl } from './review-links'
 import { inspectDeliveryVerification } from './verification'
@@ -33,10 +33,13 @@ export { previewCodeDelivery } from './code-delivery-plan'
 type DeliveryState = NonNullable<TaskExecutionSession['codeDelivery']>
 type ActionResult = Partial<CodeDeliveryRecord>
 
-async function checkIssue(session: TaskExecutionSession, plan: DeliveryPlan): Promise<void> {
-  const targets = await recheckJiraTargets(session, plan.member.versionId)
-  if (plan.additional && !targets) throw new Error('无法核对移植版本。')
-  if (targets && targets[plan.member.key] !== plan.target) throw new Error('工单目标已变化，请重新核对版本。')
+async function checkIssue(session: TaskExecutionSession, plan: DeliveryPlan): Promise<string | undefined> {
+  const checked = await checkJiraDeliveryTargets(session, plan.member.versionId, {
+    memberKey: plan.member.key,
+    plannedTarget: plan.target,
+  })
+  if (plan.additional && !checked.targets) throw new Error('无法核对移植版本。')
+  return checked.warning
 }
 
 function requireRemote(plan: DeliveryPlan): string {
@@ -54,12 +57,20 @@ async function observeRemote(plan: DeliveryPlan): Promise<Pick<CodeDeliveryRecor
   return { targetHead, remoteHead }
 }
 
-async function confirmAction(window: BrowserWindow, input: CodeDeliveryRequest, plan: DeliveryPlan, review: GitWorkspaceReview) {
+async function confirmAction(
+  window: BrowserWindow,
+  input: CodeDeliveryRequest,
+  plan: DeliveryPlan,
+  review: GitWorkspaceReview,
+  jiraWarning?: string,
+) {
   const push = input.action === 'push'
   const integrate = input.action === 'integrate'
   const verb = push ? '推送' : integrate ? '合入' : '提交'
+  const confirmLabel = jiraWarning ? `仍${verb}` : verb
   const destination = push ? `${review.remote}/${review.remoteBranch}` : review.branch
   const detail = [
+    jiraWarning && `注意：${jiraWarning}`,
     review.root, review.remoteUrl,
     plan.member.versionId && `修复版本 ${plan.member.versionId} · ${plan.target}`,
     plan.picks?.length && `请核对移植后的实际文件和冲突处理结果\n${plan.picks.join('\n')}`,
@@ -70,8 +81,8 @@ async function confirmAction(window: BrowserWindow, input: CodeDeliveryRequest, 
     review.message,
   ].filter(Boolean).join('\n')
   const result = await dialog.showMessageBox(window, {
-    type: 'question', title: `确认${verb}`, message: `${plan.member.name} · ${verb}到 ${destination}？`, detail,
-    buttons: ['取消', verb], defaultId: 0, cancelId: 0, noLink: true,
+    type: jiraWarning ? 'warning' : 'question', title: `确认${verb}`, message: `${plan.member.name} · ${verb}到 ${destination}？`, detail,
+    buttons: ['取消', confirmLabel], defaultId: 0, cancelId: 0, noLink: true,
   })
   return result.response === 1
 }
@@ -141,11 +152,14 @@ async function reconcile(plan: DeliveryPlan, pending: CodeDeliveryRecord, option
 
 async function confirmIsolated(
   session: TaskExecutionSession, window: BrowserWindow, request: CodeDeliveryRequest, plan: DeliveryPlan, guard: () => void,
+  jiraWarning?: string,
 ): Promise<boolean> {
   const { member, copy, targetTip, task } = plan
   const release = request.action === 'release'
   const verb = release ? '回收集成目录和临时分支' : request.action === 'prepare' ? '准备集成目录' : '移植所选修复'
+  const confirmLabel = !release && jiraWarning ? `仍${verb}` : verb
   const detail = [
+    !release && jiraWarning && `注意：${jiraWarning}`,
     copy?.root, copy?.branch, `${member.choice.remote ?? '本地'} / ${plan.target} · ${targetTip}`,
     release && plan.destination.state.head,
     request.action === 'integrate' && plan.picks?.join('\n'),
@@ -153,12 +167,17 @@ async function confirmIsolated(
     plan.remoteId && '将重新读取远端目标。',
   ].filter(Boolean).join('\n')
   const reply = await dialog.showMessageBox(window, {
-    type: release ? 'warning' : 'question', title: verb, message: `${member.name} · ${verb}？`, detail,
-    buttons: ['取消', verb], defaultId: 0, cancelId: 0, noLink: true,
+    type: release || jiraWarning ? 'warning' : 'question', title: verb, message: `${member.name} · ${verb}？`, detail,
+    buttons: ['取消', confirmLabel], defaultId: 0, cancelId: 0, noLink: true,
   })
   guard()
   if (reply.response !== 1) return false
-  if (!release) await checkIssue(session, plan)
+  if (!release) {
+    const latestWarning = await checkIssue(session, plan)
+    if (latestWarning !== jiraWarning) {
+      throw new Error(latestWarning ? `确认期间 Jira 修复版本已变化：${latestWarning}` : '确认期间 Jira 工单目标已变化，请重新审阅。')
+    }
+  }
   guard()
   const current = plan.remoteId ? (await observeRemote(plan)).targetHead : await localTarget(task.root, plan.target)
   if (!targetTip || current !== targetTip) throw new Error('目标分支已变化，请重新核对。')
@@ -171,10 +190,13 @@ async function perform(
   session: TaskExecutionSession, request: CodeDeliveryRequest, plan: DeliveryPlan,
   copy: DeliveryCopy, window: BrowserWindow, guard: () => void,
   reserve: (item: CodeDeliveryIntegrationCopy) => void, pending?: CodeDeliveryRecord,
+  jiraWarning?: string,
 ): Promise<ActionResult> {
   const { member, destination } = plan
   const { action, key } = request
   const { root, git } = copy
+  const needsRemoteJiraRecheck = action === 'push' || Boolean(plan.additional) ||
+    (member.choice.mode !== 'local' && (action === 'commit' || action === 'integrate'))
   const options: GitWorkspaceOperationOptions = {
     guard: () => { guard(); return true },
     validateContext: async () => {
@@ -187,9 +209,14 @@ async function perform(
     },
     review: async preview => {
       guard()
-      if (!await confirmAction(window, request, plan, preview)) return false
+      if (!await confirmAction(window, request, plan, preview, jiraWarning)) return false
       guard()
-      if (action === 'push' || action === 'integrate' || plan.additional || member.choice.mode !== 'local') await checkIssue(session, plan)
+      if (needsRemoteJiraRecheck) {
+        const latestWarning = await checkIssue(session, plan)
+        if (latestWarning !== jiraWarning) {
+          throw new Error(latestWarning ? `确认期间 Jira 修复版本已变化：${latestWarning}` : '确认期间 Jira 工单目标已变化，请重新审阅。')
+        }
+      }
       if (action === 'push') await preflightBatch(session, plan, guard)
       if (action === 'push' || action === 'integrate' && member.integration === 'merge' && member.choice.verifyBeforeIntegration) {
         const observed = await inspectDeliveryVerification(session.id, key, member.location, undefined,
@@ -289,12 +316,19 @@ export async function executeCodeDelivery(
   if (member.revision !== input.revision || !member.actions.includes(action)) throw new Error('交付范围已变化，请重新审阅。')
   if (action === 'commit' && !input.message) throw new Error('请填写提交说明。')
   const writesCode = action === 'commit' || action === 'integrate' || action === 'push'
-  if (action === 'sync' || action === 'integrate' || action === 'push' || action === 'commit' && (plan.additional || member.choice.mode !== 'local')) {
-    await checkIssue(session, plan)
+  const needsRemoteJiraCheck = action === 'push' || Boolean(plan.additional) ||
+    (member.choice.mode !== 'local' && (action === 'commit' || action === 'integrate' || action === 'prepare'))
+  let jiraWarning: string | undefined
+  if (needsRemoteJiraCheck) {
+    jiraWarning = await checkIssue(session, plan)
     guard()
+  } else if ((action === 'commit' || action === 'integrate') && session.externalRef?.providerId === 'jira') {
+    const advisory = await inspectJiraTargetMismatches(session, plan.member.versionId)
+    guard()
+    jiraWarning = advisory.get(key)?.summary
   }
   if (action === 'prepare' || action === 'release' || action === 'integrate' && member.integration === 'pick') {
-    if (!await confirmIsolated(session, window, input, plan, guard)) throw new Error('已取消操作。')
+    if (!await confirmIsolated(session, window, input, plan, guard, jiraWarning)) throw new Error('已取消操作。')
   }
   const previous = action === 'reconcile' ? member.records.findLast(item => item.status === 'unknown' || item.status === 'pending') : undefined
   const onDestination = action === 'integrate' || action === 'push' || action === 'sync' || action === 'release' ||
@@ -341,7 +375,7 @@ export async function executeCodeDelivery(
       record.branch = item.branch
       record.location = 'integration'
       store(record)
-    }, previous)
+    }, previous, jiraWarning)
   } catch (error) {
     const problem = error instanceof Error ? redactGitText(error.message).slice(0, 1500) : '请重新核对操作结果。'
     fields = { status: previous || writesCode || record.integrationCopy || action === 'release' ? 'unknown' : 'failed', problem }

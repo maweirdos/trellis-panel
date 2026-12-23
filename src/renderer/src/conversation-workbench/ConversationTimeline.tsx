@@ -972,6 +972,15 @@ function ConversationRow({
     onStopSubagent={onStopSubagent} stoppingChildThreadId={stoppingChildThreadId} />
   if (row.kind === 'reasoning') return <ReasoningDisclosureRow entryId={row.id} text={row.text} streaming={row.streaming} durationMs={row.durationMs} leadingIdentity={leadingIdentity} />
   if (row.kind === 'notice') {
+    if (row.variant === 'model-switch') {
+      return (
+        <div className="conversation-continuation-divider conversation-model-switch-divider" role="status">
+          <span className="conversation-continuation-line" aria-hidden="true" />
+          <span className="conversation-continuation-label">{row.title}</span>
+          <span className="conversation-continuation-line" aria-hidden="true" />
+        </div>
+      )
+    }
     if (row.variant === 'continuation') {
       return (
         <div className="conversation-continuation-divider" role="status">

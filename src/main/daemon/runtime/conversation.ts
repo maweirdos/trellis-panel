@@ -28,6 +28,7 @@ import {
 import {
   ProviderSessionManager, driverSlotKey, type DriverIdentity,
 } from '@main/services/conversation/orchestration/ProviderSessionManager'
+import { decideProviderSessionTransition } from '@main/services/conversation/orchestration/ProviderSessionTransitionPolicy'
 import { ProviderTurnControlService } from '@main/services/conversation/orchestration/ProviderTurnControlService'
 import { ProviderTurnStartService } from '@main/services/conversation/orchestration/ProviderTurnStartService'
 import {
@@ -1033,7 +1034,27 @@ export class ConversationRuntime {
       throw new DaemonError('E_UNAVAILABLE', '原引擎未提供可用的原生压缩。')
     }
     const configurationFingerprint = this.bindingFingerprint(registration, authority.cwd)
-    this.assertNativeBindingConfiguration(command.threadId, configurationFingerprint, modelSelection.instanceId)
+    const storedBinding = this.projections.readNativeBindingOrRunFallback(command.threadId)
+    if (storedBinding) {
+      const decision = decideProviderSessionTransition({
+        driverAvailable: true,
+        isHandoffCommand: false,
+        targetInstanceId: modelSelection.instanceId,
+        targetDriverKind: registration.driverKind,
+        targetBindingFingerprint: configurationFingerprint,
+        driverSupportsResume: true,
+        allowHandoff: false,
+        storedBinding: {
+          instanceId: storedBinding.instance_id,
+          nativeThreadId: storedBinding.native_thread_id,
+          configurationFingerprint: storedBinding.configuration_fingerprint,
+        },
+        fingerprintMatches: (prev, expected) => this.bindingFingerprintMatches(prev, expected),
+      })
+      if (decision.type === 'reject') {
+        throw new DaemonError(decision.code, decision.reason, 'not-admitted')
+      }
+    }
     const result = this.commands.compact(command, authority, { driverKind: registration.driverKind, modelSelection, configurationFingerprint },
       { trigger, ...(command.instructions && { instructions: command.instructions }) })
     this.authorizations.set(command.commandId, authority)
@@ -1537,10 +1558,6 @@ export class ConversationRuntime {
     return this.sessions.pinPreparation(driver)
   }
 
-  private assertNativeBindingConfiguration(threadId: string, fingerprint: string, instanceId: string): void {
-    this.turnStart.assertNativeBindingConfiguration(threadId, fingerprint, instanceId)
-  }
-
   private async waitForPiWorkcopy(commandId: string, root: string, instanceId: string): Promise<WorkcopyIdentity | undefined> {
     const dispatch = this.dispatches.get(commandId)
     if (!dispatch) throw new DaemonError('E_CONFLICT', '原派发已失效。')
@@ -1643,7 +1660,6 @@ export class ConversationRuntime {
       const fork = compaction ? undefined : this.relations.forkContext(threadId, run.ordinal)
       const histories: PortableHistory[] = [...(intent.portableHistory ?? []), ...(fork ? [fork] : [])]
       for (const history of histories) this.contextHandoff.assertSource(history.sourceThreadId, authority)
-      if (!intent.handoff) this.assertNativeBindingConfiguration(threadId, expectedFingerprint, selection.instanceId)
       const prepareFence = (): void => {
         this.assertSpawnAuthority(threadId, authority)
         this.assertBindingFingerprint(selection.instanceId, expectedFingerprint, cwd)
@@ -1688,8 +1704,13 @@ export class ConversationRuntime {
         if (worktree?.child) verifyDelegatedWorktree(worktree.child)
       }
       const originalBinding = intent.handoff ? undefined : this.projections.readNativeBindingOrRunFallback(threadId)
+      const compatibleBinding = originalBinding
+        && originalBinding.instance_id === selection.instanceId
+        && this.bindingFingerprintMatches(originalBinding.configuration_fingerprint, expectedFingerprint)
+        ? originalBinding
+        : undefined
       const reservation = await this.sessions.ensureDriver(cwd, projectId, registration, fence, restricted, ownerScope, managedExecution, worktreeWriter,
-        false, { model: intent.requireDefaultModel ? null : selection.model, nativeThreadId: originalBinding?.native_thread_id })
+        false, { model: intent.requireDefaultModel ? null : selection.model, nativeThreadId: compatibleBinding?.native_thread_id })
       const { driver } = reservation
       unpin = reservation.unpin
       await this.assertCurrent(threadId, authority)
@@ -1839,9 +1860,26 @@ export class ConversationRuntime {
         ...(managedPromptDigest && { managedPromptDigest }),
         ...(handoff && { handoff }) }
       const relation = compaction ? undefined : this.relations.childUpdate(threadId, 'running', runId, startedAt)
-      const metadata = effectiveHandoffSource ? this.projections.readThreadPayload(threadId) : undefined
-      const newThread = metadata && { ...JSON.parse(metadata.payload_json), providerInstanceId: selection.instanceId, modelSelection: selection, updatedAt: startedAt }
-      const recoveryNotice = opened.recoveredFrom
+      const metadata = !compaction ? this.projections.readThreadPayload(threadId) : undefined
+      const parsedThread = metadata ? JSON.parse(metadata.payload_json) as {
+        providerInstanceId?: string
+        modelSelection?: { instanceId?: string; model?: string; options?: readonly { id: string; value: string }[] }
+      } : undefined
+      const threadSelectionChanged = Boolean(
+        parsedThread
+        && (
+          effectiveHandoffSource
+          || opened.recoveredFrom
+          || parsedThread.providerInstanceId !== selection.instanceId
+          || parsedThread.modelSelection?.instanceId !== selection.instanceId
+          || parsedThread.modelSelection?.model !== selection.model
+          || JSON.stringify(parsedThread.modelSelection?.options ?? []) !== JSON.stringify(selection.options ?? [])
+        ),
+      )
+      const newThread = threadSelectionChanged && parsedThread
+        ? { ...parsedThread, providerInstanceId: selection.instanceId, modelSelection: selection, updatedAt: startedAt }
+        : undefined
+      const recoveryNotice = opened.recoveredFrom && opened.recoveredFrom.reason !== 'auto_handoff'
         ? this.ingestor.buildRecoveryNotice(threadId, runId, nativeThreadId, startedAt)
         : undefined
       this.worker.markDispatched(row, attemptId, nativeThreadId, () => {
@@ -1857,6 +1895,8 @@ export class ConversationRuntime {
             nextNativeThreadId: nativeThreadId,
             createdAt: startedAt,
           })
+        }
+        if (newThread) {
           this.projections.updateThreadProvider(threadId, selection.instanceId, startedAt, JSON.stringify(newThread))
         }
         if (recoveryNotice) this.projections.insertTurnItemIfAbsent(recoveryNotice, startedAt)
@@ -2977,23 +3017,6 @@ export class ConversationRuntime {
       goal: this.continuation.readGoal(threadId),
       usageLimitRecovery: this.usageLimitRecovery.readScheduled(threadId),
       checkpoints: this.projections.listCheckpoints(threadId),
-      bindingCompatibility: this.readBindingCompatibility(threadId, cwd),
-    }
-  }
-
-  private readBindingCompatibility(threadId: string, cwd: string | undefined): 'compatible' | 'legacy-upgradable' | 'mismatch' {
-    const stored = this.projections.readNativeBindingOrRunFallback(threadId)
-    if (!stored?.configuration_fingerprint) return 'compatible'
-    const registration = this.driverRegistry.get(stored.instance_id)
-    if (!registration) return 'compatible'
-    if (!stored.configuration_fingerprint.startsWith('v2:')) return 'legacy-upgradable'
-    try {
-      return this.bindingFingerprintMatches(stored.configuration_fingerprint, this.bindingFingerprint(registration, cwd))
-        ? 'compatible'
-        : 'mismatch'
-    } catch (error) {
-      if (registration.driverKind !== 'acp') throw error
-      return 'mismatch'
     }
   }
 

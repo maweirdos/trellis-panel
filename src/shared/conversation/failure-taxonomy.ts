@@ -127,7 +127,6 @@ export function presentFailedRunIssue(input: {
   readonly failure?: string
   readonly failureClass?: ConversationFailureClass
   readonly outcomeUnknown?: boolean
-  readonly bindingCompatibility?: 'compatible' | 'legacy-upgradable' | 'mismatch'
   readonly canHandoff: boolean
   readonly canRetry: boolean
 }): FailedRunIssuePresentation | undefined {
@@ -144,25 +143,9 @@ export function presentFailedRunIssue(input: {
   const failureClass = input.failureClass ?? classifyConversationFailure({ message: input.failure }).failureClass
   const rawReason = input.failure?.trim() || '引擎未能完成本轮执行。'
   if (failureClass === 'account_or_config_mismatch') {
-    if (input.bindingCompatibility === 'compatible' || input.bindingCompatibility === 'legacy-upgradable') {
-      // P3：历史配置校验已自动恢复兼容，不再弹出警告帽檐；消息气泡上的轻重试图标保持可用。
-      return undefined
-    }
-    if (input.canHandoff) {
-      return {
-        title: `${input.modelLabel} 账号或配置已变化`,
-        reason: '当前引擎账号或配置与原会话不同，可使用当前配置带入历史上下文原地继续。',
-        uncertain: false,
-        actionKind: 'handoff',
-        actionLabel: '用当前配置接力继续',
-      }
-    }
-    return {
-      title: `${input.modelLabel} 账号或配置已变化`,
-      reason: '此对话绑定了原引擎账号或配置，请恢复原配置后继续。',
-      uncertain: false,
-      actionKind: 'none',
-    }
+    // 历史遗留的配置/账号切换失败已由后端自动建链机制彻底取代，不再弹出阻塞式提示条；
+    // 原消息气泡上的重发按钮与正常发送均以当前配置自动恢复继续。
+    return undefined
   }
   if (failureClass === 'context_window_exceeded' && input.canHandoff) {
     return {

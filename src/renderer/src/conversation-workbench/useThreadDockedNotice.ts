@@ -2,7 +2,6 @@ import { isDaemonOutdatedError, summarizeFeedbackMessage } from '@/my/FeedbackNo
 import type { ConversationUsageLimitRecovery } from '@shared/conversation/command-runtime'
 import type { ComposerDockedNotice } from './ComposerDockedTray'
 import type { ConversationApplyResult, ConversationRun, ConversationThreadProjection } from './threadProjectionModel'
-import type { ThreadSessionState } from './threadSessionMachine'
 import type { ComposerModel } from './useComposerSend'
 import type { PendingThreadChangeRecord } from './workbench-persistence'
 
@@ -18,21 +17,14 @@ export interface FailedRunIssueSummary {
 
 export interface ThreadDockedNoticeInput {
   readonly hasIpc: boolean
-  readonly sessionState: ThreadSessionState
   readonly readError: string | undefined
   readonly suppressReadError: boolean
   readonly composerDraftInMemory: boolean
   readonly composerHasDraftContent: boolean
-  readonly composerHasSendableContent: boolean
-  readonly composerHasAttachments: boolean
   readonly controlFailure: Extract<ConversationApplyResult, { ok: false }> | undefined
   readonly suppressControlFailure: boolean
   readonly pendingControlCheck: boolean
-  readonly canCrossRuntimeHandoff: boolean
-  readonly handoffPending: boolean
   readonly selectedModel: ComposerModel | null
-  readonly threadModel: ComposerModel | null
-  readonly resumableRunId: string | null
   readonly projection: ConversationThreadProjection | undefined
   readonly sideChatFailure: { readonly commandId?: string; readonly reason: string; readonly uncertain?: boolean } | undefined
   readonly sideChatPending: boolean
@@ -58,13 +50,10 @@ export interface ThreadDockedNoticeInput {
   readonly hasTarget: boolean
   readonly acpSelection: boolean
   readonly writable: boolean
-  readonly runtimeLabelFor: (instanceId: string) => string
   readonly onReload: () => void
   readonly onOpenMachines: () => void
   readonly onCheckControlCommand: (commandId: string) => void
   readonly onDismissControlFailure: () => void
-  readonly onCrossRuntimeHandoff: (mode: 'send' | 'continue') => void
-  readonly onRevertRuntime: () => void
   readonly onCheckSideChat: () => void
   readonly onClearSideChatFailure: () => void
   readonly onDismissSideInputFailure: () => void
@@ -82,8 +71,8 @@ export interface ThreadDockedNoticeInput {
 }
 
 /**
- * 纯派生：按 P0（底座阻塞）→ P1（控制/接力/侧聊/回滚）→ P2（限流/回合失败/后台管理）→ P3（环境提示）
- * 将 `ThreadSessionState` 映射为单一底部帽檐通知，零散落正则、零隐式分支。
+ * 纯派生：按 P0（底座阻塞）→ P1（控制/侧聊/回滚）→ P2（限流/回合失败/后台管理）→ P3（环境提示）
+ * 收敛为单一输入框顶部提示模型，无手动接力确认态。
  */
 export function deriveThreadDockedNotice(input: ThreadDockedNoticeInput): ComposerDockedNotice | null {
   if (!input.hasIpc) {
@@ -138,15 +127,6 @@ export function deriveThreadDockedNotice(input: ThreadDockedNoticeInput): Compos
       && !/\n/.test(summarized.summary)
       ? summarized.summary
       : undefined
-    const canRecoverByHandoff = Boolean(
-      !controlFailure.uncertain
-      && input.canCrossRuntimeHandoff
-      && input.selectedModel
-      && !input.composerHasAttachments
-      && controlFailure.recovery?.kind === 'handoff'
-      && (input.resumableRunId !== null || input.composerHasSendableContent),
-    )
-    const handoffMode = input.resumableRunId !== null && !input.composerHasSendableContent ? 'continue' : 'send'
     return {
       id: `control:${controlFailure.commandId ?? controlFailure.reason}`,
       tone: controlFailure.uncertain ? 'warning' : 'error',
@@ -158,70 +138,9 @@ export function deriveThreadDockedNotice(input: ThreadDockedNoticeInput): Compos
           loading: input.pendingControlCheck,
           onClick: () => input.onCheckControlCommand(controlFailure.commandId!),
         },
-      } : canRecoverByHandoff ? {
-        action: {
-          label: input.handoffPending ? '正在接力…' : (handoffMode === 'continue' ? '接力继续' : '接力发送'),
-          loading: input.handoffPending,
-          onClick: () => input.onCrossRuntimeHandoff(handoffMode),
-        },
-        onDismiss: input.onDismissControlFailure,
       } : {
         onDismiss: input.onDismissControlFailure,
       }),
-    }
-  }
-
-  if (input.sessionState.phase === 'handoff_confirm') {
-    const { sourceInstanceId, targetInstanceId, targetModelId, mode, confirmHint } = input.sessionState
-    const sourceRuntimeLabel = input.runtimeLabelFor(sourceInstanceId)
-    const targetRuntimeLabel = input.runtimeLabelFor(targetInstanceId)
-    const revertAction = input.threadModel ? {
-      label: `切回 ${sourceRuntimeLabel}`,
-      disabled: input.handoffPending,
-      onClick: input.onRevertRuntime,
-    } : undefined
-    if (mode === 'blocked_attachments') {
-      return {
-        id: `cross-runtime-att:${targetInstanceId}`,
-        tone: 'warning',
-        title: '跨引擎接力暂不支持携带附件',
-        ...(revertAction ? { secondaryAction: revertAction } : {}),
-      }
-    }
-    if (mode === 'send') {
-      return {
-        id: `cross-runtime-send:${targetInstanceId}:${targetModelId}`,
-        tone: 'warning',
-        title: confirmHint ? `请确认切换至 ${targetRuntimeLabel} 接力发送` : `切换至 ${targetRuntimeLabel} 接力发送`,
-        tooltip: `将从 ${sourceRuntimeLabel} 切到 ${targetRuntimeLabel}，在同一工作区带入近期上下文新建原生会话（原会话缓存不共享）`,
-        action: {
-          label: input.handoffPending ? '正在接力…' : '接力并发送',
-          loading: input.handoffPending,
-          onClick: () => input.onCrossRuntimeHandoff('send'),
-        },
-        ...(revertAction ? { secondaryAction: revertAction } : {}),
-      }
-    }
-    if (mode === 'continue') {
-      return {
-        id: `cross-runtime-continue:${targetInstanceId}:${targetModelId}`,
-        tone: 'warning',
-        title: confirmHint ? `请确认切换至 ${targetRuntimeLabel} 接力继续` : `切换至 ${targetRuntimeLabel} 接力继续`,
-        tooltip: `将从 ${sourceRuntimeLabel} 切到 ${targetRuntimeLabel}，在同一工作区带入近期上下文从中断处继续`,
-        action: {
-          label: input.handoffPending ? '正在接力…' : '接力并继续',
-          loading: input.handoffPending,
-          onClick: () => input.onCrossRuntimeHandoff('continue'),
-        },
-        ...(revertAction ? { secondaryAction: revertAction } : {}),
-      }
-    }
-    return {
-      id: `cross-runtime-ready:${targetInstanceId}:${targetModelId}`,
-      tone: 'neutral',
-      title: `已选 ${targetRuntimeLabel} · 发送时将通过上下文接力切换`,
-      tooltip: `原会话属于 ${sourceRuntimeLabel}，输入内容后可一键带入近期上下文交接给 ${targetRuntimeLabel}`,
-      ...(revertAction ? { secondaryAction: revertAction } : {}),
     }
   }
 
@@ -308,7 +227,7 @@ export function deriveThreadDockedNotice(input: ThreadDockedNoticeInput): Compos
     const runId = input.latestRun.id
     const recovering = input.recoveringRunId === runId
     const actionLabel = recovering
-      ? (input.failedRunIssue.actionKind === 'handoff' ? '正在接力…' : '正在重试…')
+      ? (input.failedRunIssue.actionKind === 'handoff' ? '正在切换…' : '正在重试…')
       : input.failedRunIssue.actionLabel
     return {
       id: `failed-run:${runId}`,

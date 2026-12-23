@@ -103,6 +103,20 @@ export type ConversationTimelineReasoningEntry = {
   readonly durationMs?: number
 }
 
+export interface TimelineModelSwitchOption {
+  readonly id: string
+  readonly value: string | boolean
+}
+
+export interface TimelineModelSwitchInfo {
+  readonly fromInstanceId: string
+  readonly fromModel: string
+  readonly fromOptions?: readonly TimelineModelSwitchOption[]
+  readonly toInstanceId: string
+  readonly toModel: string
+  readonly toOptions?: readonly TimelineModelSwitchOption[]
+}
+
 type ConversationTimelineEntry =
   | { readonly kind: 'message'; readonly id: string; readonly message: ConversationMessage
       readonly section?: 'answer'
@@ -113,7 +127,8 @@ type ConversationTimelineEntry =
       readonly kind: 'notice'
       readonly id: string
       readonly title: string
-      readonly variant: 'recovery' | 'continuation'
+      readonly variant: 'recovery' | 'continuation' | 'model-switch'
+      readonly modelSwitch?: TimelineModelSwitchInfo
       readonly at?: string
     }
   | { readonly kind: 'plan'; readonly id: string; readonly run: ConversationRun; readonly item: Extract<ConversationProjectedWorkItem, { readonly type: 'proposed_plan' | 'todo_list' }> }
@@ -163,7 +178,6 @@ export interface ConversationThreadProjection {
   readonly goal: ConversationGoal | null
   readonly usageLimitRecovery: ConversationUsageLimitRecovery | null
   readonly checkpoints: readonly ConversationCheckpointSummary[]
-  readonly bindingCompatibility?: ConversationThreadSnapshot['bindingCompatibility']
 }
 
 export interface ThreadReadTarget {
@@ -643,6 +657,30 @@ function getStandaloneMessageRow(message: ConversationMessage): Extract<Conversa
   return cached
 }
 
+function sameSelectionOptions(
+  left?: readonly TimelineModelSwitchOption[],
+  right?: readonly TimelineModelSwitchOption[],
+): boolean {
+  const a = left ?? []
+  const b = right ?? []
+  if (a.length !== b.length) return false
+  if (a.length === 0) return true
+  const rightMap = new Map(b.map(item => [item.id, item.value]))
+  for (const item of a) {
+    if (!rightMap.has(item.id) || rightMap.get(item.id) !== item.value) return false
+  }
+  return true
+}
+
+function sameRunModelSelection(
+  left: ConversationRun['modelSelection'],
+  right: ConversationRun['modelSelection'],
+): boolean {
+  return left.instanceId === right.instanceId
+    && left.model === right.model
+    && sameSelectionOptions(left.options, right.options)
+}
+
 /** Projects snapshot + delta into rows; a repeated id replaces its own row instead of duplicating it. */
 export function deriveTimelineRows(
   messages: readonly ConversationMessage[],
@@ -690,7 +728,29 @@ export function deriveTimelineRows(
     else byParentRun.set(item.parentRunId, [item])
   }
 
+  let previousModelRun: ConversationRun | undefined
   for (const run of runs) {
+    const withdrawnRun = isWithdrawnQueuedRun(run)
+    if (!withdrawnRun && !run.compaction) {
+      if (previousModelRun && !sameRunModelSelection(previousModelRun.modelSelection, run.modelSelection)) {
+        place({
+          kind: 'notice',
+          id: `model-switch:${run.id}`,
+          title: `${previousModelRun.modelSelection.model} → ${run.modelSelection.model}`,
+          variant: 'model-switch',
+          modelSwitch: {
+            fromInstanceId: previousModelRun.modelSelection.instanceId,
+            fromModel: previousModelRun.modelSelection.model,
+            ...(previousModelRun.modelSelection.options?.length ? { fromOptions: previousModelRun.modelSelection.options } : {}),
+            toInstanceId: run.modelSelection.instanceId,
+            toModel: run.modelSelection.model,
+            ...(run.modelSelection.options?.length ? { toOptions: run.modelSelection.options } : {}),
+          },
+          ...(typeof run.requestedAt === 'string' ? { at: run.requestedAt } : {}),
+        })
+      }
+      previousModelRun = run
+    }
     const prompt = run.userMessageId ? messageById.get(run.userMessageId) : undefined
     const runTurnItems = turnItemsByRun.get(run.id)
     const parentRelations = byParentRun.get(run.id)
@@ -954,7 +1014,6 @@ export function snapshotProjection(snapshot: ConversationThreadSnapshot): Conver
     goal: snapshot.goal ?? null,
     usageLimitRecovery: snapshot.usageLimitRecovery ?? null,
     checkpoints: snapshot.checkpoints ?? [],
-    bindingCompatibility: snapshot.bindingCompatibility,
     queuePaused: snapshot.queuePaused,
     runtimeRequests: snapshot.runtimeRequests,
     queuedRuns: runs.filter((run) => isQueuedRun(run)),

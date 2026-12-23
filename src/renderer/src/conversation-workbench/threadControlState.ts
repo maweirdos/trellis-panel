@@ -57,8 +57,6 @@ export interface TimelineWorkingStateInput {
   readonly hasTarget: boolean
   readonly isResuming: boolean
   readonly resumingStartedAt: string | null
-  readonly handoffPending: boolean
-  readonly handoffStartedAt: string | null
   readonly readError: boolean
   readonly pendingRun: ConversationRun | undefined
   readonly activeRun: ConversationRun | undefined
@@ -80,33 +78,29 @@ export function selectTimelineWorkingState(input: TimelineWorkingStateInput): Ti
     input.submitting
     || input.loadingThread
     || input.isResuming
-    || input.handoffPending
     || (input.pendingRun && !input.readError),
   )
 
   const label = input.loadingThread
     ? '正在读取会话…'
-    : input.handoffPending && !input.activeRun
-      ? '正在交接上下文并切换引擎…'
-      : input.isResuming && !input.activeRun
-        ? '正在恢复原会话…'
-        : input.submitting && !input.hasTarget
-          ? '正在发送…'
-          : input.pendingRun?.lifecycle?.stopRequested
-            ? '正在停止'
-            : waitingForUser
-              ? '等待你确认后继续'
-              : input.pendingRun?.status === 'queued' || input.pendingRun?.status === 'preparing'
-                ? '已受理，准备执行…'
-                : input.activeRun?.nativeTurnId || input.activeRun?.engineAcceptedAt
-                  ? '模型已接收，正在思考…'
-                  : input.activeRun?.status === 'starting'
-                    ? (input.runningProvider === 'codex' ? '正在启动 Codex…' : '正在连接引擎…')
-                    : '正在连接模型…'
+    : input.isResuming && !input.activeRun
+      ? '正在恢复原会话…'
+      : input.submitting && !input.hasTarget
+        ? '正在发送…'
+        : input.pendingRun?.lifecycle?.stopRequested
+          ? '正在停止'
+          : waitingForUser
+            ? '等待你确认后继续'
+            : input.pendingRun?.status === 'queued' || input.pendingRun?.status === 'preparing'
+              ? '已受理，准备执行…'
+              : input.activeRun?.nativeTurnId || input.activeRun?.engineAcceptedAt
+                ? '模型已接收，正在思考…'
+                : input.activeRun?.status === 'starting'
+                  ? (input.runningProvider === 'codex' ? '正在启动 Codex…' : '正在连接引擎…')
+                  : '正在连接模型…'
 
   const startedAt =
     input.pendingRunStartedAt
-    ?? (input.handoffPending ? input.handoffStartedAt ?? undefined : undefined)
     ?? (input.isResuming ? input.resumingStartedAt ?? undefined : undefined)
 
   return { working, waitingForUser, label, startedAt }

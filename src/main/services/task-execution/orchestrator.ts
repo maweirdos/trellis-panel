@@ -101,7 +101,7 @@ import {
   markContextReceiptSettled,
   markContextReceiptUnverified,
 } from './context-receipt'
-import { recheckJiraTargets } from './jira-targets'
+import { inspectJiraTargetMismatches } from './jira-targets'
 import { checkLaunchMembers, fetchLaunchBranches, launchTargets } from './launch-members'
 import { OrphanReconciler } from './orphan-reconciler'
 import {
@@ -261,7 +261,7 @@ function summarizeMergeReadiness(
       checkedAt,
     }
   }
-  const mismatchMember = members.find((m) => m.state === 'branch_mismatch')
+  const mismatchMember = members.find((m) => m.state === 'branch_mismatch' && !m.applied && m.files.length > 0)
   if (mismatchMember) {
     return {
       state: 'branch_drifted',
@@ -619,6 +619,62 @@ export class TaskExecutionOrchestrator {
       : engineSummary(driver)))
     if (!current()) throw new Error('任务来源或工作目录已变化，请重新选择。')
     return choices
+  }
+
+  private async resolveLiveThreadModelSelection(
+    executionCwd: string,
+    threadId: string,
+    engine: TaskExecutionEngine,
+    current: () => boolean,
+  ): Promise<{ readonly instanceId: string; readonly model: string; readonly options?: TaskExecutionEngine['modelOptions'] }> {
+    // 单一真源：优先读取线程当前已落盘的 modelSelection（与底部选模器实时同步），
+    // 仅当该模型已从外部配置目录移除时回退至对应实例当前默认模型。
+    let targetInstanceId = engine.instanceId
+    let targetModel = engine.model
+    let targetOptions = engine.modelOptions
+    try {
+      const snap = await readConversationThread(executionCwd, threadId, current)
+      if (snap.ok && snap.thread.modelSelection?.instanceId && snap.thread.modelSelection?.model) {
+        targetInstanceId = snap.thread.modelSelection.instanceId
+        targetModel = snap.thread.modelSelection.model
+        targetOptions = snap.thread.modelSelection.options?.length
+          ? snap.thread.modelSelection.options.map(opt => ({ id: opt.id, value: opt.value }))
+          : undefined
+      }
+    } catch {
+      // 快照读取失败时沿用任务当前引擎选择
+    }
+    const base = {
+      instanceId: targetInstanceId,
+      model: targetModel,
+      ...(targetOptions?.length ? { options: [...targetOptions] } : {}),
+    }
+    try {
+      const expectedDriver = targetInstanceId === engine.instanceId
+        ? (!engine.configurationKey && engine.instanceId === 'claude' && engine.driverKind === 'claude' ? 'claudeCode' : engine.driverKind)
+        : undefined
+      const choices = await this.discoverEngineChoices(executionCwd, targetInstanceId, current, expectedDriver, false)
+      const chosen = choices.find(choice => choice.instanceId === targetInstanceId)
+      if (!chosen || chosen.unavailableReason || !chosen.models?.length) return base
+      if (!panelSelectionError(chosen, targetModel, targetOptions)) return base
+      const preferredModel = (chosen.selectedModel && chosen.models.some(item => item.id === chosen.selectedModel)
+        ? chosen.selectedModel
+        : undefined)
+        ?? chosen.models.find(item => item.isDefault)?.id
+        ?? chosen.models[0]?.id
+      if (!preferredModel) return base
+      const validOptions = targetOptions?.filter(opt => {
+        const spec = chosen.options?.find(item => item.id === opt.id)
+        return Boolean(spec && spec.choices.some(choice => choice.value === opt.value))
+      })
+      return {
+        instanceId: chosen.instanceId,
+        model: preferredModel,
+        ...(validOptions?.length ? { options: validOptions.map(opt => ({ id: opt.id, value: opt.value })) } : {}),
+      }
+    } catch {
+      return base
+    }
   }
 
   private async resolveEngine(
@@ -2343,6 +2399,59 @@ export class TaskExecutionOrchestrator {
       return
     }
 
+    if (command.type === 'message.edit-and-rerun') {
+      if (!result.ok && 'outcome' in result && result.outcome === 'not-admitted') {
+        return
+      }
+      const receipt = result.ok ? result.receipt : undefined
+      const matched = receipt?.commandId === command.commandId
+        && receipt.threadId === session.threadId
+        && Boolean(receipt.runId && receipt.messageId)
+      const unknown = !matched || receipt?.dispatch === 'pending-reconciliation'
+      const nextTurnDelivery: TaskTurnDelivery = {
+        commandId: command.commandId,
+        messageId: matched && receipt.messageId ? receipt.messageId : command.messageId,
+        digest: session.brief.contextDigest,
+        kind: 'next',
+        state: unknown ? 'unknown' : 'pending',
+        ...(matched && receipt.runId ? { runId: receipt.runId } : {}),
+      }
+      const nextContextReceipt = unknown
+        ? markContextReceiptUnverified(session.contextReceipt, now, { initialTurn: false })
+        : session.contextReceipt
+      this.saveAndEmit({
+        ...session,
+        status: unknown ? 'reconciling' : 'running',
+        activeRunId: matched && receipt.runId ? receipt.runId : session.activeRunId,
+        turnDelivery: nextTurnDelivery,
+        ...(nextContextReceipt ? { contextReceipt: nextContextReceipt } : {}),
+        engine: {
+          ...session.engine,
+          instanceId: command.instanceId,
+          model: command.model,
+          modelOptions: command.options?.length ? [...command.options] : undefined,
+        },
+        delivery: {
+          ...session.delivery,
+          files: session.delivery?.files ?? [],
+          artifacts: session.delivery?.artifacts ?? [],
+          ...updateProjectChecks(session.delivery, 'clear'),
+          mergeReadiness: undefined,
+          turnChanges: undefined,
+          lastTurnCheckpointSha: undefined,
+          childTurnCheckpointShas: undefined,
+          adoptedAt: undefined,
+          adoptTargetBranch: undefined,
+          syncedToTaskAt: undefined,
+        },
+        updatedAt: now,
+        finishedAt: undefined,
+        error: undefined,
+      })
+      this.startPoller(session.id)
+      return
+    }
+
     if (command.type === 'message.dispatch' || command.type === 'thread.handoff') {
       if (!result.ok && 'outcome' in result && result.outcome === 'not-admitted') {
         return
@@ -2447,6 +2556,9 @@ export class TaskExecutionOrchestrator {
         }
         if (session.threadId) {
           const executionRoot = this.executionCwdFor(session)
+          const steerSelection = input.targetRunId
+            ? { instanceId: session.engine.instanceId, model: session.engine.model }
+            : await this.resolveLiveThreadModelSelection(executionRoot, session.threadId, session.engine, current)
           const dispatchCommand: ConversationThreadCommand = {
             type: 'message.dispatch',
             threadId: session.threadId,
@@ -2454,12 +2566,12 @@ export class TaskExecutionOrchestrator {
             messageId: randomUUID(),
             text: input.text,
             ...(input.hiddenContext?.trim() ? { hiddenContext: input.hiddenContext.trim() } : {}),
-            instanceId: session.engine.instanceId,
-            model: session.engine.model,
+            instanceId: steerSelection.instanceId,
+            model: steerSelection.model,
             ...(input.targetRunId
               ? { deliveryIntent: 'steer', targetRunId: input.targetRunId }
-              : session.engine.modelOptions?.length
-                ? { options: [...session.engine.modelOptions] }
+              : steerSelection.options?.length
+                ? { options: [...steerSelection.options] }
                 : {}),
           }
           const prepared = await this.prepareTaskCommand(
@@ -2971,8 +3083,20 @@ export class TaskExecutionOrchestrator {
     if (!session) return fail('未找到任务会话。', IpcErrorCode.NotFound)
     const guard = await this.changeGuard(session, current)
     const { previewCodeDelivery } = await import('./code-delivery')
-    const preview = await previewCodeDelivery(session, input, guard)
+    const [preview, jiraMismatches] = await Promise.all([
+      previewCodeDelivery(session, input, guard),
+      inspectJiraTargetMismatches(session, input.versionId),
+    ])
     guard()
+    if (jiraMismatches.size > 0) {
+      return succeed({
+        ...preview,
+        members: preview.members.map(member => {
+          const mismatch = !member.published ? jiraMismatches.get(member.key) : undefined
+          return mismatch ? { ...member, jiraMismatch: mismatch } : member
+        }),
+      })
+    }
     return succeed(preview)
   }
 
@@ -3152,31 +3276,40 @@ export class TaskExecutionOrchestrator {
     const parsed = taskAdoptionPreviewRequestSchema.safeParse(input)
     if (!parsed.success) return fail('请选择任务和有效的目标分支。', 'INVALID_ARGS')
     return this.withAdoption(parsed.data.sessionId, current, async (session, guard, save) => {
-      const targets = await recheckJiraTargets(session)
-      guard()
       let persisted = session
-      const scope = targets ? { ...session, workspace: { ...session.workspace, targetBranches: targets } } : session
-      return previewAdoption(scope, parsed.data.targets, healedRecords => {
-        persisted = { ...persisted, adoptionRecords: healedRecords, updatedAt: new Date().toISOString() }
-        save(persisted)
-        return targets
-          ? { ...persisted, workspace: { ...persisted.workspace, targetBranches: targets } }
-          : persisted
-      }, (members) => {
-        if (!persisted.delivery) return undefined
-        const now = new Date().toISOString()
-        const nextReadiness = summarizeMergeReadiness(members, persisted, now)
-        if (sameMergeReadiness(persisted.delivery.mergeReadiness, nextReadiness)) return undefined
-        persisted = {
-          ...persisted,
-          delivery: { ...persisted.delivery, mergeReadiness: nextReadiness },
-          updatedAt: now,
+      const [preview, jiraMismatches] = await Promise.all([
+        previewAdoption(session, parsed.data.targets, healedRecords => {
+          persisted = { ...persisted, adoptionRecords: healedRecords, updatedAt: new Date().toISOString() }
+          save(persisted)
+          return persisted
+        }, (members) => {
+          if (!persisted.delivery) return undefined
+          const now = new Date().toISOString()
+          const nextReadiness = summarizeMergeReadiness(members, persisted, now)
+          if (sameMergeReadiness(persisted.delivery.mergeReadiness, nextReadiness)) return undefined
+          persisted = {
+            ...persisted,
+            delivery: { ...persisted.delivery, mergeReadiness: nextReadiness },
+            updatedAt: now,
+          }
+          save(persisted)
+          return persisted
+        }),
+        inspectJiraTargetMismatches(session),
+      ])
+      guard()
+      if (jiraMismatches.size > 0) {
+        return {
+          ...preview,
+          members: preview.members.map(member => {
+            const mismatch = !member.applied && member.state !== 'no_changes'
+              ? jiraMismatches.get(member.key)
+              : undefined
+            return mismatch ? { ...member, jiraMismatch: mismatch } : member
+          }),
         }
-        save(persisted)
-        return targets
-          ? { ...persisted, workspace: { ...persisted.workspace, targetBranches: targets } }
-          : persisted
-      })
+      }
+      return preview
     })
   }
 
@@ -3187,11 +3320,8 @@ export class TaskExecutionOrchestrator {
     if (!parsed.success) return fail('请重新预览并选择要应用的仓库。', 'INVALID_ARGS')
     const request = parsed.data
     return this.withAdoption(request.sessionId, current, async (session, guard, save) => {
-      const targets = await recheckJiraTargets(session)
-      guard()
-      const scope = targets ? { ...session, workspace: { ...session.workspace, targetBranches: targets } } : session
-      let latest = scope
-      await adoptWorktreeChanges(scope, request, guard, adoptionRecords => {
+      let latest = session
+      await adoptWorktreeChanges(session, request, guard, adoptionRecords => {
         latest = {
           ...latest, adoptionRecords, updatedAt: new Date().toISOString(),
           delivery: latest.delivery && { ...latest.delivery, adoptedAt: undefined, adoptTargetBranch: undefined },

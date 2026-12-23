@@ -7,9 +7,9 @@ import {
   Eye,
   FileCheck2,
   FileCode2,
-  FileDiff,
   FolderOpen,
   GitCommitHorizontal,
+  GitMerge,
   MessageSquare,
   MoreHorizontal,
   Play,
@@ -63,6 +63,7 @@ import type {
 } from '@shared/task-execution-session'
 import { deliveryRequirements } from '@shared/task-release'
 import { formatClockTime, formatDurationCompact } from '@workspace/collaboration/execution/helpers'
+import { type AdoptionConflictMember } from './TaskAdoptionDialog'
 import { TaskCheckEvidence } from './TaskCheckEvidence'
 import { LocalSessionReview, useTaskCollaboration } from './TaskCollaboration'
 import { TaskDevelopmentActions } from './TaskDevelopmentActions'
@@ -146,6 +147,7 @@ export interface DeliveryVerificationCardProps {
   onSyncOutputs: (input: TaskExecutionSyncOutputsInput) => Promise<TaskExecutionResult<TaskExecutionSession>>
   onContinueFix?: () => Promise<TaskExecutionResult<TaskExecutionSession>>
   onFixFailedChecks?: (failedChecks: readonly TaskExecutionCheckResult[]) => Promise<TaskExecutionResult<TaskExecutionSession>>
+  onResolveConflict?: (members: readonly AdoptionConflictMember[]) => Promise<TaskExecutionResult<TaskExecutionSession>>
   onLaunchImplementFromPlan?: (selected: TaskExecutionMessage) => Promise<void>
   onOpenSession?: (sessionId: string) => void
 }
@@ -493,6 +495,7 @@ export function DeliveryVerificationCard({
   onSyncOutputs,
   onContinueFix,
   onFixFailedChecks,
+  onResolveConflict,
   onLaunchImplementFromPlan,
   onOpenSession,
 }: DeliveryVerificationCardProps): JSX.Element {
@@ -568,7 +571,6 @@ export function DeliveryVerificationCard({
   const canCheck = !readOnly && session.intent === 'implement' && !session.worktreeReclamation && session.workspace.isolation !== 'readonly'
   const canSubmit = !readOnly && session.intent === 'implement' && Boolean(session.externalRef)
   const canSync = !readOnly && !delivery?.syncedToTaskAt && (files.length > 0 || hasAssistantOutput || nonCodeArtifacts.length > 0)
-  const canAdopt = !readOnly && session.workspace.isolation === 'worktree' && Boolean(onOpenGit)
   const canRevertTurn = !readOnly && Boolean(delivery?.turnChanges?.after?.length)
   const verification = canSubmit ? externalVerification(session) : undefined
   const readyToSubmit = verification === 'passed' && deliveryRequirements(session).every(item => item.ready)
@@ -732,8 +734,6 @@ export function DeliveryVerificationCard({
             </span>
           </>
         ),
-        onStatusClick: () => setFocusedModal('plan'),
-        statusTitle: '选择并查看方案',
         primary: (
           <Button size="sm" variant="soft" disabled={busy} onClick={() => setFocusedModal('plan')}>
             <Code2 size={12} aria-hidden="true" />
@@ -859,18 +859,37 @@ export function DeliveryVerificationCard({
     }
 
     if (recommended === 'recheck_target' && onOpenGit) {
+      const isBranchMismatch = !deliverySummary.hasConflict
+        && deliverySummary.driftCount === 0
+        && Boolean(deliverySummary.blockerReason?.includes('切换到'))
+      const statusText = deliverySummary.hasConflict
+        ? (deliverySummary.conflictFiles.length > 0
+            ? `${deliverySummary.conflictFiles.length} 个文件合回冲突`
+            : '合回存在冲突')
+        : isBranchMismatch
+          ? '原项目分支不符'
+          : (deliverySummary.driftCount > 0
+              ? `目标分支新增 ${deliverySummary.driftCount} 个提交`
+              : '目标分支已更新')
+      const actionLabel = deliverySummary.hasConflict
+        ? '处理冲突'
+        : isBranchMismatch
+          ? '合回核对'
+          : '合回改动'
       return {
         tone: 'warning' as const,
-        statusKey: deliverySummary.hasConflict ? 'conflict' : 'target-drifted',
+        statusKey: deliverySummary.hasConflict ? 'conflict' : isBranchMismatch ? 'branch-mismatch' : 'target-drifted',
         primaryKind: 'adopt' as const,
         icon: <AlertTriangle size={13} className="shrink-0 text-my-warning-text" aria-hidden="true" />,
-        label: <span className="text-my-warning-text">{deliverySummary.hasConflict ? '与目标分支存在冲突' : '目标分支已更新'}</span>,
-        onStatusClick: () => openDevDialog('apply'),
-        statusTitle: '打开合回核对',
+        label: <span className="text-my-warning-text">{statusText}</span>,
         primary: (
           <Button size="sm" variant="soft" disabled={busy} onClick={() => openDevDialog('apply')}>
-            <RefreshCw size={12} aria-hidden="true" />
-            <span>核对合回</span>
+            {deliverySummary.hasConflict
+              ? <GitMerge size={12} aria-hidden="true" />
+              : isBranchMismatch
+                ? <RefreshCw size={12} aria-hidden="true" />
+                : <SquareArrowOutUpRight size={12} aria-hidden="true" />}
+            <span>{actionLabel}</span>
           </Button>
         ),
       }
@@ -980,33 +999,27 @@ export function DeliveryVerificationCard({
       }
     }
 
-    const fallbackLabel: ReactNode = session.status === 'failed'
-      ? <span className="text-my-danger-text">执行失败</span>
-      : session.status === 'stopped'
-        ? <span>已停止</span>
-        : files.length > 0
-          ? <span><NumberTicker value={files.length} /> 个改动</span>
-          : checks.length > 0
-            ? <span className="text-my-success-text">检查通过 (<NumberTicker value={checks.length} />)</span>
-            : delivery?.comparison === 'compared'
-              ? <span>无文件改动</span>
-              : <span>已完成</span>
+    const fallbackLabel: ReactNode = files.length > 0
+      ? <span><NumberTicker value={files.length} /> 个改动</span>
+      : checks.length > 0
+        ? <span className="text-my-success-text">检查通过 (<NumberTicker value={checks.length} />)</span>
+        : session.status === 'stopped'
+          ? <span>已停止</span>
+          : delivery?.comparison === 'compared'
+            ? <span>无文件改动</span>
+            : <span>已完成</span>
 
     return {
-      tone: session.status === 'failed'
-        ? ('danger' as const)
-        : checks.length > 0 && failedChecks.length === 0
-          ? ('success' as const)
-          : ('neutral' as const),
+      tone: checks.length > 0 && failedChecks.length === 0
+        ? ('success' as const)
+        : ('neutral' as const),
       statusKey: `fallback:${session.status}:${files.length}:${checks.length}`,
       primaryKind: 'none' as const,
-      icon: session.status === 'failed'
-        ? <span className="te-status-dot" data-tone="danger" aria-hidden="true" />
-        : checks.length > 0
-          ? <Check size={13} className="my-check-draw shrink-0 text-my-success-text" aria-hidden="true" />
-          : <FileCheck2 size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />,
+      icon: checks.length > 0
+        ? <Check size={13} className="my-check-draw shrink-0 text-my-success-text" aria-hidden="true" />
+        : <FileCheck2 size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />,
       label: fallbackLabel,
-      diffStats: session.status !== 'failed' ? diffStats : undefined,
+      diffStats,
       onStatusClick: files.length > 0 && (onOpenChanges || onOpenGit)
         ? openUnifiedChanges
         : checks.length > 0
@@ -1017,16 +1030,8 @@ export function DeliveryVerificationCard({
     }
   })()
 
-  // 当左侧状态条本身已被警告/失败占满而未呈现改动数时，在右侧放一枚轻量「变更 N」直达统一 Diff 视图
-  const showChangesShortcut = Boolean(
-    files.length > 0
-    && (onOpenChanges || onOpenGit)
-    && !capsuleState.diffStats
-    && !isPlan,
-  )
   const showChecksShortcut = Boolean(
-    !showChangesShortcut
-    && !isPlan
+    !isPlan
     && failedChecks.length > 0
     && capsuleState.onStatusClick === undefined,
   )
@@ -1034,7 +1039,7 @@ export function DeliveryVerificationCard({
   const overflowShowRunChecks = canCheck && capsuleState.primaryKind !== 'run_checks'
   const overflowShowFixFailed = failedChecks.length > 0 && Boolean(onFixFailedChecks) && capsuleState.primaryKind !== 'fix'
   const overflowShowRetryFailed = canCheck && retryFailedCommands.length > 0 && capsuleState.primaryKind !== 'run_checks'
-  const overflowShowCodeDelivery = Boolean(onOpenGit) && capsuleState.primaryKind !== 'adopt' && capsuleState.primaryKind !== 'code'
+  const overflowShowCodeDelivery = Boolean(onOpenGit) && capsuleState.primaryKind !== 'code'
   const overflowShowVerification = Boolean(onOpenGit)
   const overflowShowSubmit = canSubmit && capsuleState.primaryKind !== 'submit'
   const overflowShowReview = Boolean(reviewSessionId && onOpenSession)
@@ -1142,12 +1147,6 @@ export function DeliveryVerificationCard({
           )}
 
           <div className="te-action-capsule-actions">
-            {showChangesShortcut && (
-              <Button size="sm" variant="ghost" className="te-capsule-detail-btn" disabled={busy} onClick={openUnifiedChanges}>
-                <FileDiff size={12} aria-hidden="true" />
-                <span className="tabular-nums">变更 ({files.length})</span>
-              </Button>
-            )}
             {showChecksShortcut && (
               <Button size="sm" variant="ghost" className="te-capsule-detail-btn" disabled={busy} onClick={() => setFocusedModal('checks')}>
                 <Terminal size={12} aria-hidden="true" />
@@ -1202,7 +1201,7 @@ export function DeliveryVerificationCard({
                     onRunChecks={handleRunAllChecks}
                     onRetryFailed={() => handleRetryFailedChecks()}
                     onFixFailed={handleFixFailed}
-                    onOpenCodeDelivery={() => openDevDialog(canAdopt ? 'apply' : 'code')}
+                    onOpenCodeDelivery={() => openDevDialog('code')}
                     onOpenTest={() => openDevDialog('test')}
                     onOpenSubmit={() => setDeliverySession(session.id)}
                     onOpenCommentPreview={openCommentPreview}
@@ -1442,6 +1441,7 @@ export function DeliveryVerificationCard({
           expanded={focusedModal !== null}
           toggle={() => setFocusedModal((current) => (current ? null : 'checks'))}
           onOpenGit={onOpenGit}
+          onResolveConflict={onResolveConflict}
           requestedDialog={requestedDialog}
         />
       )}

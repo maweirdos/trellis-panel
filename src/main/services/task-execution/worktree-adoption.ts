@@ -190,6 +190,13 @@ async function prepare(
       ? (source.tree === source.headTree ? [] : source.localFiles)
       : await changedFiles(repo.source, repo.base, source.tree, repo.exclude)
     member.files = cumulative
+    const hasPriorRecord = (session.adoptionRecords ?? []).some(
+      record => record.key === repo.key && record.state !== 'rolled-back',
+    )
+    if (!hasPriorRecord && !cumulative.length) {
+      member.state = 'no_changes'
+      return plan
+    }
     if (!member.target) throw new Error('请先确认原项目的目标分支。')
     if (requested && requested !== member.target) throw new Error(`任务目标为 ${member.target}，请核对所选分支。`)
     if (lightTarget.branch !== member.target) {
@@ -198,13 +205,6 @@ async function prepare(
     const drift = await targetDriftCount(repo.root, repo.base, lightTarget.head)
     member.targetDrifted = drift.drifted
     if (drift.count > 0) member.driftCount = drift.count
-    const hasPriorRecord = (session.adoptionRecords ?? []).some(
-      record => record.key === repo.key && record.target === lightTarget.branch && record.state !== 'rolled-back',
-    )
-    if (!hasPriorRecord && !cumulative.length) {
-      member.state = 'no_changes'
-      return plan
-    }
     const target = await materializeSnapshot(lightTarget)
     plan.target = target
     plan.targetRevision = target.revision

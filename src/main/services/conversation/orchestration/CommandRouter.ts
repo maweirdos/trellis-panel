@@ -241,7 +241,7 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
       case 'thread.merge_back':
         return this.handleMergeBack(command, authority, active, Boolean(restrictedRelation))
       case 'message.dispatch':
-        return this.handleMessageDispatch(command, authority, active)
+        return this.handleMessageDispatch(command, authority, active, Boolean(restrictedRelation))
       case 'queue.resume':
       case 'queued-run.start':
       case 'queued-run.edit':
@@ -326,8 +326,15 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
     if (authority.binding.kind !== 'personal' || restricted || this.p.commands.isArchived(command.threadId)) {
       throw new DaemonError('E_DENIED', '仅可在未归档的个人会话中切换模型或引擎。')
     }
+    const registration = this.p.requireDriver(command.instanceId, false)
+    if (command.options?.length && !registration.turnModelOptions) {
+      throw new DaemonError('E_UNAVAILABLE', '所选引擎不支持此模型参数。')
+    }
+    const currentThreadRow = this.p.database.prepare('SELECT default_provider FROM conversation_v2_projection_threads WHERE thread_id = ?')
+      .get(command.threadId) as { default_provider: string } | undefined
+    const instanceChanged = Boolean(currentThreadRow && currentThreadRow.default_provider !== registration.instanceId)
     const hasPendingWork = Boolean(active || this.p.activeTurns.has(command.threadId)
-      || this.p.projections.hasQueuedRuns(command.threadId)
+      || (instanceChanged && this.p.projections.hasQueuedRuns(command.threadId))
       || this.p.database.prepare(`SELECT 1 FROM conversation_v2_effect_outbox
         WHERE thread_id = ? AND status IN ('pending', 'running') AND effect_type <> 'provider-runtime.continue'
         UNION ALL SELECT 1 FROM conversation_v2_projection_runtime_requests
@@ -336,33 +343,15 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
     if (hasPendingWork) {
       throw new DaemonError('E_BUSY', '当前会话有运行中、排队中或待处理请求，无法切换模型或引擎。')
     }
-    const registration = this.p.requireDriver(command.instanceId, false)
-    if (command.options?.length && !registration.turnModelOptions) {
-      throw new DaemonError('E_UNAVAILABLE', '所选引擎不支持此模型参数。')
-    }
     const modelSelection = decodeModelSelection({ instanceId: registration.instanceId, model: command.model, options: command.options })
     this.p.usageLimitRecovery.cancel(command.threadId, '用户已手动切换引擎或模型。')
     this.p.idleCompaction.cancel(command.threadId)
-    this.p.runtimeRequests.clearSessionApprovals(command.threadId)
-    const existingBinding = this.p.projections.readNativeBindingOrRunFallback(command.threadId)
-    const targetFingerprint = this.p.bindingFingerprint(registration, authority.cwd)
-    const currentThreadRow = this.p.database.prepare('SELECT default_provider FROM conversation_v2_projection_threads WHERE thread_id = ?')
-      .get(command.threadId) as { default_provider: string } | undefined
-    const clearNativeBinding = Boolean(
-      (existingBinding && (existingBinding.instance_id !== registration.instanceId
-        || (existingBinding.configuration_fingerprint && !this.p.bindingFingerprintMatches(existingBinding.configuration_fingerprint, targetFingerprint))))
-      || (currentThreadRow && currentThreadRow.default_provider !== registration.instanceId),
-    )
-    const receipt = this.p.commands.switchProvider(
-      command,
-      authority,
-      { modelSelection, clearNativeBinding },
-      occurredAt => {
-        if (clearNativeBinding) this.p.projections.clearNativeBindingForSwitch(command.threadId, occurredAt)
-      },
-    )
-    if (clearNativeBinding) this.p.sessions.loadedThreads.delete(command.threadId)
-    return receipt
+    if (instanceChanged) {
+      this.p.runtimeRequests.clearSessionApprovals(command.threadId)
+    }
+    // 选模仅更新线程模型真源，不提前销毁 native_bindings；
+    // 若用户反悔切回原引擎仍可直接复用原生缓存，真正发消息时再由 ProviderSessionTransitionPolicy 统一裁决。
+    return this.p.commands.switchProvider(command, authority, { modelSelection })
   }
 
   private handleMergeBack(
@@ -399,6 +388,7 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
     command: Extract<ConversationThreadCommand, { type: 'message.dispatch' }>,
     authority: TAuthority,
     active: TTurn | undefined,
+    restricted: boolean,
   ): ConversationThreadCommandState {
     this.p.usageLimitRecovery.cancel(command.threadId, '用户已手动发送新消息。')
     this.p.idleCompaction.cancel(command.threadId)
@@ -411,7 +401,13 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
       modelSelection: decodeModelSelection({ instanceId: registration.instanceId, model: command.model, options: command.options }),
       configurationFingerprint: this.p.bindingFingerprint(registration, authority.cwd),
     }
+    const currentThreadRow = this.p.database.prepare('SELECT default_provider FROM conversation_v2_projection_threads WHERE thread_id = ?')
+      .get(command.threadId) as { default_provider: string } | undefined
+    const isProviderSwitch = Boolean(currentThreadRow && currentThreadRow.default_provider !== registration.instanceId)
     if (command.deliveryIntent === 'steer') {
+      if (isProviderSwitch) {
+        throw new DaemonError('E_CONFLICT', '运行中补充消息不能同时切换引擎，请等待当前回合结束。')
+      }
       if (command.references?.length) throw new DaemonError('E_UNAVAILABLE', '带历史引用的消息请正常发送或加入队列。')
       if (command.attachmentIds?.length) throw new DaemonError('E_UNAVAILABLE', '当前插话入口只支持文字，请把附件加入队列。')
       const turn = this.p.requireControlTurn(active, 'steerTurn', command.targetRunId)
@@ -419,7 +415,7 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
         throw new DaemonError('E_CONFLICT', '原回合已变化，请核对后再补充。')
       }
       if (!this.p.bindingFingerprintMatches(turn.configurationFingerprint, selection.configurationFingerprint)) {
-        throw new DaemonError('E_CONFLICT', '原回合使用的引擎配置已变化。', 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
+        throw new DaemonError('E_CONFLICT', '原回合使用的引擎配置已变化，请等待当前回合结束。', 'not-admitted')
       }
       const state = this.p.commands.appendMessage(command, authority, selection, {
         targetRunId: turn.runId, targetAttemptId: turn.attemptId,
@@ -427,6 +423,16 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
       this.p.resolvePendingAsyncUserInputs(command.threadId)
       this.p.scheduleControl(command, authority, turn, state.runId)
       return state
+    }
+    if (isProviderSwitch) {
+      if (authority.binding.kind !== 'personal' || restricted || this.p.commands.isArchived(command.threadId)) {
+        throw new DaemonError('E_DENIED', '当前会话不支持切换引擎。')
+      }
+      if (active || this.p.activeTurns.has(command.threadId) || this.p.projections.hasQueuedRuns(command.threadId)) {
+        throw new DaemonError('E_BUSY', '当前会话有运行中或排队中的回合，请等待结束后再切换引擎。')
+      }
+      // 跨引擎切换时清空旧引擎会话级审批记忆，避免误沿用
+      this.p.runtimeRequests.clearSessionApprovals(command.threadId)
     }
     if (command.manualContinuationOfRunId) {
       const manualContinuation = this.p.prepareManualContinuation(command)
@@ -439,7 +445,9 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
       return receipt
     }
     const portableHistory = command.references?.map(reference => this.p.contextHandoff.capture(reference, authority))
-    const receipt = this.p.commands.appendMessage(command, authority, selection, undefined, registration.promptAttachments, portableHistory, this.p.relations)
+    const receipt = this.p.commands.appendMessage(
+      command, authority, selection, undefined, registration.promptAttachments, portableHistory, this.p.relations,
+    )
     const threadTitle = this.p.projections.readThreadPayload(command.threadId)
     const decodedTitle = threadTitle ? String((JSON.parse(threadTitle.payload_json) as { title?: string }).title ?? '') : ''
     this.p.searchIndex.upsertMessage({

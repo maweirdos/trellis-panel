@@ -13,15 +13,6 @@ export type ThreadSessionState =
   | { readonly phase: 'submitting'; readonly label: string }
   | { readonly phase: 'resuming'; readonly label: string; readonly startedAt?: string }
   | {
-      readonly phase: 'handoff_confirm'
-      readonly sourceInstanceId: string
-      readonly targetInstanceId: string
-      readonly targetModelId: string
-      readonly mode: 'send' | 'continue' | 'ready' | 'blocked_attachments'
-      readonly confirmHint: boolean
-    }
-  | { readonly phase: 'handoffing'; readonly label: string; readonly startedAt?: string }
-  | {
       readonly phase: 'running'
       readonly runId: string
       readonly label: string
@@ -51,7 +42,7 @@ export type ThreadSessionState =
       readonly resumableRunId: string | null
     }
 
-export type ComposerPrimaryAction = 'send' | 'stop' | 'force_stop' | 'resume' | 'handoff_confirm'
+export type ComposerPrimaryAction = 'send' | 'stop' | 'force_stop' | 'resume'
 
 export interface ThreadSessionMachineInput {
   readonly projection: ConversationThreadProjection | undefined
@@ -61,11 +52,7 @@ export interface ThreadSessionMachineInput {
   readonly submitting: boolean
   readonly isResuming: boolean
   readonly resumingStartedAt: string | null
-  readonly handoffPending: boolean
-  readonly handoffStartedAt: string | null
-  readonly handoffConfirmHint: boolean
-  readonly canCrossRuntimeHandoff: boolean
-  readonly selectedModel: { readonly instanceId: string; readonly id: string } | null
+  readonly canSwitchRuntime: boolean
   readonly pendingRun: ConversationRun | undefined
   readonly activeRun: ConversationRun | undefined
   readonly runningProvider: string | undefined
@@ -74,7 +61,6 @@ export interface ThreadSessionMachineInput {
   readonly canResume: boolean
   readonly canSteer: boolean
   readonly hasSendableDraft: boolean
-  readonly hasAttachments: boolean
   readonly controlFailure: Extract<ConversationApplyResult, { readonly ok: false }> | undefined
 }
 
@@ -89,8 +75,8 @@ export interface ThreadSessionMachineView {
 
 /**
  * 对话工作台唯一互斥有限状态机（纯函数、零 React 依赖）：
- * 将 20+ 离散异步布尔位收敛为单一判别联合状态 `ThreadSessionState`，
- * 从类型与归约层杜绝“无弹窗却显示等待确认”“点击继续静止无反馈”“运行中同时允许跨引擎接力”等非法状态组合。
+ * 将离散异步布尔位收敛为单一判别联合状态 `ThreadSessionState`，
+ * 选模与跨引擎切换完全静默，不存在人工接力确认态。
  */
 export function deriveThreadSessionMachine(input: ThreadSessionMachineInput): ThreadSessionMachineView {
   const pendingRuntimeRequests = selectPendingRuntimeRequests(input.projection?.runtimeRequests)
@@ -100,8 +86,6 @@ export function deriveThreadSessionMachine(input: ThreadSessionMachineInput): Th
     hasTarget: input.hasTarget,
     isResuming: input.isResuming,
     resumingStartedAt: input.resumingStartedAt,
-    handoffPending: input.handoffPending,
-    handoffStartedAt: input.handoffStartedAt,
     readError: input.readError,
     pendingRun: input.pendingRun,
     activeRun: input.activeRun,
@@ -113,13 +97,6 @@ export function deriveThreadSessionMachine(input: ThreadSessionMachineInput): Th
   const state: ThreadSessionState = (() => {
     if (input.loadingThread) {
       return { phase: 'loading', label: timelineWorking.label }
-    }
-    if (input.handoffPending && !input.activeRun) {
-      return {
-        phase: 'handoffing',
-        label: timelineWorking.label,
-        ...(timelineWorking.startedAt ? { startedAt: timelineWorking.startedAt } : {}),
-      }
     }
     if (input.isResuming && !input.activeRun) {
       return {
@@ -177,28 +154,6 @@ export function deriveThreadSessionMachine(input: ThreadSessionMachineInput): Th
         resumableRunId: input.resumableRunId,
       }
     }
-    if (
-      input.canCrossRuntimeHandoff
-      && input.projection
-      && input.selectedModel
-      && input.selectedModel.instanceId !== input.projection.thread.modelSelection.instanceId
-    ) {
-      const mode: Extract<ThreadSessionState, { phase: 'handoff_confirm' }>['mode'] = input.hasAttachments
-        ? 'blocked_attachments'
-        : input.hasSendableDraft
-          ? 'send'
-          : input.resumableRunId !== null
-            ? 'continue'
-            : 'ready'
-      return {
-        phase: 'handoff_confirm',
-        sourceInstanceId: input.projection.thread.modelSelection.instanceId,
-        targetInstanceId: input.selectedModel.instanceId,
-        targetModelId: input.selectedModel.id,
-        mode,
-        confirmHint: input.handoffConfirmHint,
-      }
-    }
     return { phase: 'idle', resumableRunId: input.resumableRunId }
   })()
 
@@ -209,8 +164,6 @@ export function deriveThreadSessionMachine(input: ThreadSessionMachineInput): Th
       case 'running':
       case 'awaiting_user':
         return 'stop'
-      case 'handoff_confirm':
-        return 'handoff_confirm'
       case 'idle':
       case 'failed':
         return input.canResume && !input.hasSendableDraft ? 'resume' : 'send'
@@ -222,7 +175,6 @@ export function deriveThreadSessionMachine(input: ThreadSessionMachineInput): Th
   const busy = state.phase === 'loading'
     || state.phase === 'submitting'
     || state.phase === 'resuming'
-    || state.phase === 'handoffing'
     || state.phase === 'running'
     || state.phase === 'awaiting_user'
     || state.phase === 'stopping'
@@ -231,7 +183,7 @@ export function deriveThreadSessionMachine(input: ThreadSessionMachineInput): Th
     state,
     timelineWorking,
     composerPrimaryAction,
-    canSwitchRuntime: !busy && input.canCrossRuntimeHandoff,
+    canSwitchRuntime: !busy && input.canSwitchRuntime,
     canChangeModel: !busy,
     pendingRuntimeRequests,
   }

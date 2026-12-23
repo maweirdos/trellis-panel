@@ -17,7 +17,7 @@ import {
 } from '@shared/task-release'
 import { activeIntegrations, deliveryRecords, integrationIdentity } from './code-delivery-copies'
 import { commitTree, contains, deliveryEffect, remoteIdentity } from './code-delivery-git'
-import { recheckJiraTargets } from './jira-targets'
+import { checkJiraDeliveryTargets } from './jira-targets'
 import { memberDirectories } from './member-context'
 
 function matchesRepository(remote: string, base: string, scope: string): boolean {
@@ -255,15 +255,19 @@ export async function taskRelease(
   if (!canCreate || !last?.canCreate || !last.binding || !sameBinding(last.binding, binding) ||
       last.projectId !== data.projectId || last.targetHead !== data.targetSha) throw new Error('请同步代码并重新核对审核权限。')
   await assertSender()
+  const preCheck = await checkJiraDeliveryTargets(session, push.versionId, { memberKey: push.key, plannedTarget: push.target })
+  const jiraWarning = preCheck.warning
   const answer = await dialog.showMessageBox(window, {
-    type: 'question', title: '创建审核请求', message: input.title,
-    detail: [connection.name, projectPath, `${push.branch} → ${push.target}`, push.head].join('\n'),
-    buttons: ['取消', '创建合并请求'], defaultId: 0, cancelId: 0, noLink: true,
+    type: jiraWarning ? 'warning' : 'question', title: '创建审核请求', message: input.title,
+    detail: [jiraWarning && `注意：${jiraWarning}`, connection.name, projectPath, `${push.branch} → ${push.target}`, push.head].filter(Boolean).join('\n'),
+    buttons: ['取消', jiraWarning ? '仍创建合并请求' : '创建合并请求'], defaultId: 0, cancelId: 0, noLink: true,
   })
   if (answer.response !== 1) return {}
   guard()
-  const targets = await recheckJiraTargets(session, push.versionId)
-  if (targets && targets[push.key] !== push.target) throw new Error('工单目标已变化。')
+  const postCheck = await checkJiraDeliveryTargets(session, push.versionId, { memberKey: push.key, plannedTarget: push.target })
+  if (postCheck.warning !== jiraWarning) {
+    throw new Error(postCheck.warning ? `确认期间 Jira 修复版本已变化：${postCheck.warning}` : '确认期间 Jira 工单目标已变化，请重新核对。')
+  }
   await Promise.all([validBranch(root, push.branch), validBranch(root, push.target)])
   await assertSender()
   if (pushDirectory(session, push).id !== sender.id ||

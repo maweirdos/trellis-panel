@@ -12,7 +12,7 @@ import type { ConversationDriverSkill } from '@shared/conversation/driverCatalog
 import type { ProviderInteractionMode, RuntimeMode } from '@shared/conversation/providerPolicy'
 import { formatCompactQuoteText } from './AssistantCitationChip'
 import { ComposerAddMenu, type ComposerTaskSection } from './ComposerAddMenu'
-import { ComposerDockedTray, type ComposerDockedNotice } from './ComposerDockedTray'
+import { ComposerDockSlot, type ComposerDockedNotice } from './ComposerDockedTray'
 import { ComposerPromptEditorTiptap, type ComposerPromptEditorHandle, type ComposerPromptSnapshot } from './ComposerPromptEditorTiptap'
 import { ComposerStashMenu } from './ComposerStashMenu'
 import { ComposerSurface } from './ComposerSurface'
@@ -64,8 +64,6 @@ export interface ConversationComposerProps {
   readonly resuming?: boolean
   readonly resumeLabel?: string
   readonly onResume?: () => void
-  /** 返回 true 时拦截普通发送（例如跨 Runtime 切换需在上方确认条走上下文接力）。 */
-  readonly onBeforeSend?: () => boolean
   readonly queuePaused: boolean
   readonly canSteer: boolean
   readonly disabledReason?: string | null
@@ -180,7 +178,7 @@ function resolveComposerDispatchMode(running: boolean, canSteer: boolean, altern
 export function ConversationComposer({
   interactive, root, send, catalog, model, onModelChange, onCurrentModelSelected, lockedInstanceId, running, activeRunId = null, canStop, onStop,
   onForceStop, forceStopping = false, stopUnconfirmed = false,
-  canResume = false, resuming = false, resumeLabel = '继续对话', onResume, onBeforeSend, queuePaused,
+  canResume = false, resuming = false, resumeLabel = '继续对话', onResume, queuePaused,
   canSteer, disabledReason, placeholder, editorRef, leadingControls, contextControl, draftReferences, artifactBanner, queueTray, footerTray,
   topDock, topDockVisible = false, topDockKey,
   dockedNotice = null, collapsed = false, quietDisabled = false, suppressModelStatusHint = false, onOpenModelSettings, onPaste, onDrop, onDragOver, previousPrompt,
@@ -396,7 +394,6 @@ export function ConversationComposer({
       setSubmitPromptNotice({ key: send.draftKey, kind: 'wrong-instance' })
       return
     }
-    if (onBeforeSend?.()) return
     setSubmitPromptNotice(null)
     if (!running) lastSubmit.current = { key: send.draftKey, time: performance.now() }
     void send.send(model, { deliveryIntent: resolveComposerDispatchMode(running, canSteerDraft, alternate) })
@@ -606,27 +603,13 @@ export function ConversationComposer({
     <ComposerSurface.Host
       {...guideAnchorProps(GUIDE_ANCHORS.chatComposer)}
       dockedTray={
-        <>
-          {topDock && (
-            <div
-              key={topDockKey}
-              className="conversation-dock-anchor conversation-top-dock-anchor"
-              data-stacked={activeDockedNotice ? 'true' : undefined}
-            >
-              <div
-                ref={(element) => { element?.toggleAttribute('inert', !topDockVisible) }}
-                className="conversation-dock-slot conversation-top-dock-slot"
-                data-visible={topDockVisible ? 'true' : 'false'}
-                aria-hidden={topDockVisible ? undefined : true}
-              >
-                <div className="conversation-dock-clip">
-                  {topDock}
-                </div>
-              </div>
-            </div>
-          )}
-          <ComposerDockedTray notice={activeDockedNotice} diagnosticId={diagnosticId} />
-        </>
+        <ComposerDockSlot
+          notice={activeDockedNotice}
+          diagnosticId={diagnosticId}
+          custom={topDock}
+          customVisible={topDockVisible}
+          customKey={topDockKey}
+        />
       }
       queue={queueTray}
       footerTray={footerTray}

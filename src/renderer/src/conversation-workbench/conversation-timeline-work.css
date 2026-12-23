@@ -479,6 +479,25 @@
   white-space: nowrap;
 }
 
+.conversation-model-switch-divider {
+  gap: var(--my-space-12);
+  margin-block: 0;
+  padding-block: var(--my-space-2) var(--my-space-20);
+  padding-inline: var(--my-space-4);
+}
+
+.conversation-model-switch-divider > .conversation-continuation-line {
+  background: color-mix(in oklab, var(--my-border-subtle) 75%, transparent);
+}
+
+.conversation-model-switch-divider > .conversation-continuation-label {
+  max-width: min(100%, 42rem);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
 /* Borderless Thinking Disclosure & Progressive Work Summary rows */
 [data-timeline-row-kind='work-fold'],
 [data-timeline-row-kind='work'] {

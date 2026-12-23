@@ -36,6 +36,7 @@ export interface OpenedNativeThreadResult {
     readonly native_thread_id: string
     readonly configuration_fingerprint: string | null
     readonly previous_run_id: string | null
+    readonly reason?: 'auto_handoff' | 'resume_failed'
   }
 }
 
@@ -118,28 +119,6 @@ export class ProviderTurnStartService {
       error,
       isDeadlineError: error instanceof ConversationDeadlineError,
     }).canAutoRecoverResume
-  }
-
-  assertNativeBindingConfiguration(threadId: string, fingerprint: string, instanceId: string): void {
-    const stored = this.ports.projections.readNativeBindingOrRunFallback(threadId)
-    if (!stored) return
-    const decision = decideProviderSessionTransition({
-      driverAvailable: true,
-      isHandoffCommand: false,
-      targetInstanceId: instanceId,
-      targetBindingFingerprint: fingerprint,
-      driverSupportsResume: true,
-      allowResumeFallback: true,
-      storedBinding: {
-        instanceId: stored.instance_id,
-        nativeThreadId: stored.native_thread_id,
-        configurationFingerprint: stored.configuration_fingerprint,
-      },
-      fingerprintMatches: (prev, expected) => this.ports.bindingFingerprintMatches(prev, expected),
-    })
-    if (decision.type === 'require_handoff_confirm') {
-      throw new DaemonError('E_CONFLICT', decision.reason, 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
-    }
   }
 
   async openOrForkNativeThread(input: {
@@ -226,12 +205,11 @@ export class ProviderTurnStartService {
     const targetFingerprint = expectedBindingFingerprint ?? (registration ? this.ports.bindingFingerprint(registration, cwd) : '')
     if (existing && registration?.driverKind === 'acp') {
       const previousVersion = existing.acp_protocol_version ?? (existing.instance_id.startsWith('local-') ? 2 : undefined)
-      if (!previousVersion || previousVersion !== driver.protocolVersion || existing.configuration_fingerprint !== targetFingerprint) {
+      if (!previousVersion || previousVersion !== driver.protocolVersion) {
         throw new DaemonError(
           'E_CONFLICT',
-          '无法核对原 ACP 会话的协议版本或启动来源。请恢复原配置，或通过上下文接力继续。',
+          '无法核对原 ACP 会话的协议版本或启动来源。请恢复原配置或新建对话。',
           'not-admitted',
-          { kind: 'handoff', reason: 'binding_changed' },
         )
       }
     }
@@ -239,9 +217,10 @@ export class ProviderTurnStartService {
       driverAvailable: driver.isAvailable(),
       isHandoffCommand: fresh,
       targetInstanceId: instanceId,
+      targetDriverKind: registration?.driverKind,
       targetBindingFingerprint: targetFingerprint,
       driverSupportsResume: Boolean(driver.resumeThread),
-      allowResumeFallback: allowResumeFallback && registration?.driverKind !== 'acp',
+      allowHandoff: allowResumeFallback,
       ...(existing ? {
         storedBinding: {
           instanceId: existing.instance_id,
@@ -259,21 +238,34 @@ export class ProviderTurnStartService {
     })
 
     if (decision.type === 'reject') {
-      throw new DaemonError(decision.code, decision.reason)
-    }
-    if (decision.type === 'require_handoff_confirm') {
-      throw new DaemonError('E_CONFLICT', decision.reason, 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
+      throw new DaemonError(decision.code, decision.reason, 'not-admitted')
     }
     if (decision.type === 'reuse') {
       driver.assertBoundModel?.(decision.nativeThreadId, model)
       return { nativeThreadId: decision.nativeThreadId }
     }
 
-    const startRecoveredThread = async (reason: unknown): Promise<OpenedNativeThreadResult> => {
-      process.emitWarning(
-        `Recovering thread ${threadId} in a fresh native session after resume failure: ${failureMessage(reason)}`,
-        { code: 'CRUX_CONVERSATION_RECOVERY' },
-      )
+    const startRecoveredThread = async (
+      reason: unknown,
+      recoveryReason: 'auto_handoff' | 'resume_failed',
+    ): Promise<OpenedNativeThreadResult> => {
+      if (recoveryReason !== 'auto_handoff') {
+        process.emitWarning(
+          `Recovering thread ${threadId} in a fresh native session after resume failure: ${failureMessage(reason)}`,
+          { code: 'CRUX_CONVERSATION_RECOVERY' },
+        )
+      }
+      if (loaded?.driver.detachThread && !this.ports.hasActiveThread(threadId)) {
+        await runBounded(
+          loaded.driver.detachThread({
+            nativeThreadId: loaded.nativeThreadId,
+            assertCurrent: () => undefined,
+          }),
+          Math.min(this.ports.deadlines.control, 3_000),
+          '解除旧原生会话订阅',
+          this.ports.shutdownSignal,
+        ).catch(() => undefined)
+      }
       this.ports.sessions.loadedThreads.delete(threadId)
       const replacementId = await runBounded(
         driver.startThread(model, cwd, artifactMcp, runtimeMode, developerInstructions),
@@ -281,7 +273,7 @@ export class ProviderTurnStartService {
         '建立接力原生会话',
         this.ports.shutdownSignal,
       )
-      if (!replacementId || (existing && replacementId === existing.native_thread_id)) {
+      if (!replacementId || (existing && existing.instance_id === instanceId && replacementId === existing.native_thread_id)) {
         this.ports.sessions.uncertainDrivers.add(driver)
         throw new DaemonError('E_CONFLICT', '引擎未能为上下文恢复创建新的原生会话。')
       }
@@ -295,12 +287,17 @@ export class ProviderTurnStartService {
           native_thread_id: existing.native_thread_id,
           configuration_fingerprint: existing.configuration_fingerprint,
           previous_run_id: previousRunId,
+          reason: recoveryReason,
         } : undefined,
       }
     }
 
+    if (decision.type === 'create_with_handoff' && decision.mode === 'auto_handoff') {
+      return startRecoveredThread('Auto-handoff for provider or configuration transition.', 'auto_handoff')
+    }
+
     if (decision.type === 'create_with_handoff' && decision.mode === 'resume_unsupported_fallback') {
-      return startRecoveredThread(new Error('Driver does not support native resumeThread.'))
+      return startRecoveredThread(new Error('Driver does not support native resumeThread.'), 'resume_failed')
     }
 
     try {
@@ -332,7 +329,7 @@ export class ProviderTurnStartService {
       return started ?? { nativeThreadId }
     } catch (error) {
       if (decision.type === 'resume_existing' && decision.allowDeterministicFallback && this.canFallbackFromResumeFailure(error)) {
-        return startRecoveredThread(error)
+        return startRecoveredThread(error, 'resume_failed')
       }
       if (error instanceof ConversationDeadlineError) this.ports.sessions.uncertainDrivers.add(driver)
       throw error

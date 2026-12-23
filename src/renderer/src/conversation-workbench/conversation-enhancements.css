@@ -1048,6 +1048,12 @@
   line-height: var(--my-line-ui);
 }
 
+.conversation-changes-dock-alert[data-tone='warning'] {
+  border-color: var(--my-border-warning-subtle);
+  background: var(--my-bg-warning-subtle);
+  color: var(--my-txt-warning-primary);
+}
+
 .conversation-changes-dock-alert-actions {
   display: inline-flex;
   align-items: center;

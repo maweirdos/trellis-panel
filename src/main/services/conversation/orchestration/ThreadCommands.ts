@@ -305,8 +305,7 @@ export class ThreadCommands {
   switchProvider(
     input: Extract<ConversationThreadCommand, { type: 'provider.switch' }>,
     authority: ConversationAuthority,
-    selection: { readonly modelSelection: ModelSelection; readonly clearNativeBinding: boolean },
-    clearBinding: (occurredAt: string) => void,
+    selection: { readonly modelSelection: ModelSelection },
   ): ConversationThreadCommandState {
     const row = this.database.prepare(
       'SELECT payload_json, archived_at FROM conversation_v2_projection_threads WHERE thread_id = ? AND deleted_at IS NULL',
@@ -319,7 +318,6 @@ export class ThreadCommands {
       ...current,
       providerInstanceId: selection.modelSelection.instanceId,
       modelSelection: selection.modelSelection,
-      ...(selection.clearNativeBinding ? { activeProviderThreadId: null } : {}),
       updatedAt: occurredAt,
     }
     const event = decodeEvent({ type: 'thread.metadata-updated', id: randomUUID(), threadId: input.threadId, occurredAt, payload: next })
@@ -329,7 +327,6 @@ export class ThreadCommands {
         this.database.prepare(
           'UPDATE conversation_v2_projection_threads SET default_provider = ?, updated_at = ?, payload_json = ? WHERE thread_id = ?',
         ).run(selection.modelSelection.instanceId, occurredAt, JSON.stringify(next), input.threadId)
-        clearBinding(occurredAt)
       },
     })
   }
@@ -450,10 +447,8 @@ export class ThreadCommands {
   ): ConversationThreadCommandState {
     const first = this.database.prepare('SELECT default_provider FROM conversation_v2_projection_threads WHERE thread_id = ?')
       .get(input.threadId) as { default_provider: string } | undefined
-    if (input.type === 'thread.handoff') {
-      if (!first) throw new DaemonError('E_CONFLICT', '找不到要接力的原会话。')
-    } else if (first?.default_provider !== input.instanceId) {
-      throw new DaemonError('E_CONFLICT', '当前会话未连接所选引擎实例。', 'not-admitted', { kind: 'handoff', reason: 'binding_changed' })
+    if (!first) {
+      throw new DaemonError('E_CONFLICT', input.type === 'thread.handoff' ? '找不到要接力的原会话。' : '找不到目标会话。')
     }
     if (this.database.prepare(`SELECT 1 FROM conversation_v2_effect_outbox WHERE thread_id = ?
       AND status IN ('pending','running') AND json_extract(payload_json, '$.handoff') IS 1 LIMIT 1`).get(input.threadId)) {
@@ -568,6 +563,7 @@ export class ThreadCommands {
     const currentThreadPayload = JSON.parse(threadRow.payload_json) as Record<string, unknown>
     const nextThreadPayload = {
       ...currentThreadPayload,
+      providerInstanceId: input.instanceId,
       defaultProvider: input.instanceId,
       modelSelection: selection.modelSelection,
       updatedAt: requestedAt,

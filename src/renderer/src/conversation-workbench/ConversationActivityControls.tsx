@@ -1,36 +1,14 @@
 import './conversation-relations.css'
-import { ArrowRightLeft, ChevronRight, Columns2, Minimize2, Pause, Play, RefreshCw, Target, X } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
+import { ChevronRight, Columns2, Minimize2, Pause, Play, Target, X } from 'lucide-react'
+import { useEffect, useId, useRef, useState, type JSX } from 'react'
 import { Select } from '@/components/Select'
-import { Button, Checkbox, DisclosureGrid, Dropdown } from '@/my/ui'
+import { Button, Dropdown } from '@/my/ui'
 import type { ConversationThreadCommand, ConversationThreadCommandState, ConversationTurnUsage } from '@shared/conversation/command-runtime'
-import { ConversationModelPicker } from './ConversationModelPicker'
 import { hasBlockingRuntimeRequest } from './threadControlState'
 import type { ComposerModel } from './useComposerSend'
-import { unavailableModelReason, type ConversationModelCatalog } from './useConversationModelCatalog'
 import { isActiveRun, type ConversationApplyResult, type ConversationThreadController, type ConversationThreadProjection } from './useConversationThread'
 import type { CompareModelsInput } from './useSideChat'
 
-function HandoffHistoryDisclosure({ label, children }: { label: string; children: ReactNode }): JSX.Element {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="conversation-handoff-history">
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        className="my-item-title inline-flex cursor-pointer items-center gap-1.5 py-1 text-left"
-      >
-        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} aria-hidden="true" />
-        <span>{label}</span>
-      </button>
-      <DisclosureGrid open={open}>{children}</DisclosureGrid>
-    </div>
-  )
-}
-
-type Handoff = Extract<ConversationThreadCommand, { type: 'thread.handoff' }>
-type ProviderSwitch = Extract<ConversationThreadCommand, { type: 'provider.switch' }>
 type Failure = Extract<ConversationApplyResult, { ok: false }>
 type PendingActivity = { readonly command: ConversationThreadCommand; readonly failure?: Failure }
 const pendingActivities = new Map<string, PendingActivity>()
@@ -40,10 +18,6 @@ export interface ConversationActivityControlsProps {
   readonly projection?: ConversationThreadProjection
   readonly disabled: boolean
   readonly compactAvailable: boolean
-  readonly allowProviderChange: boolean
-  readonly catalog: ConversationModelCatalog
-  readonly onHandoffAccepted?: (receipt: ConversationThreadCommandState) => void
-  readonly onProviderSwitched?: (model: ComposerModel) => void
   readonly comparisonModels?: readonly ComposerModel[]
   readonly onLoadComparisonModels?: () => Promise<void>
   readonly onCompareModels?: (input: CompareModelsInput) => Promise<boolean>
@@ -138,16 +112,11 @@ export function ConversationActivityControls(props: ConversationActivityControls
 }
 
 function ScopedActivityControls({
-  controller, projection, disabled, compactAvailable, allowProviderChange, catalog, onHandoffAccepted, onProviderSwitched, comparisonModels = [],
+  controller, projection, disabled, compactAvailable, comparisonModels = [],
   onLoadComparisonModels, onCompareModels,
 }: ConversationActivityControlsProps & { projection: ConversationThreadProjection }): JSX.Element {
-  const [editor, setEditor] = useState<'goal' | 'handoff' | 'switch' | 'compare' | null>(null)
+  const [editor, setEditor] = useState<'goal' | 'compare' | null>(null)
   const [objective, setObjective] = useState('')
-  const pickerAnchor = useRef<HTMLDivElement>(null)
-  const [handoffModel, setHandoffModel] = useState<ComposerModel | null>(null)
-  const [switchModel, setSwitchModel] = useState<ComposerModel | null>(null)
-  const [handoffText, setHandoffText] = useState('')
-  const [selectedMessages, setSelectedMessages] = useState<ReadonlySet<string>>(new Set())
   const [compareText, setCompareText] = useState('')
   const [compareModels, setCompareModels] = useState<readonly [string, string]>(['', ''])
   const [loadingComparisonModels, setLoadingComparisonModels] = useState(false)
@@ -158,18 +127,12 @@ function ScopedActivityControls({
   const inFlight = useRef(false)
   const mounted = useRef(false)
   const objectiveId = useId()
-  const handoffId = useId()
   const compareId = useId()
   const threadId = projection.thread.id
   const goal = projection.goal
   const usage = projection.runs.filter(run => run.usage).at(-1)?.usage
   const summary = buildUsageSummary(usage)
   const compaction = projection.runs.filter(run => run.compaction).at(-1)
-  const handoffRun = projection.runs.filter(run => run.handoff).at(-1)
-  const handoffContext = handoffRun?.handoff
-  const handoffStatus = handoffRun?.outcomeUnknown ? '接力结果待核对'
-    : handoffContext?.state === 'accepted' ? '新线程已接收接力'
-      : handoffRun && isActiveRun(handoffRun) ? '等待新线程接收接力' : '接力未获引擎确认'
   const boundCompaction = compactReceipt && projection.runs.find(run => run.id === compactReceipt.runId)
   const compactPending = Boolean(compactReceipt && (!boundCompaction || isActiveRun(boundCompaction))) ||
     Boolean(compaction && isActiveRun(compaction))
@@ -177,15 +140,6 @@ function ScopedActivityControls({
   const hasBlockingRequest = hasBlockingRuntimeRequest(projection.runtimeRequests)
   const compactBlocked = !compactAvailable || compactPending || projection.queuePaused || Boolean(projection.activeRun) ||
     projection.runs.some(run => run.outcomeUnknown) || hasBlockingRequest
-  const eligible = (chosen: ComposerModel | null) => chosen && !unavailableModelReason(catalog, chosen)
-    && catalog.models.some(model => modelKey(model) === modelKey(chosen)) ? chosen : undefined
-  const selection = eligible(handoffModel)
-  const switchSelection = eligible(switchModel)
-  const switchBlocked = blocked || !allowProviderChange || Boolean(projection.activeRun) || projection.queuedRuns.length > 0 || hasBlockingRequest
-    || projection.runs.some(run => run.outcomeUnknown)
-  const handoffBlocked = blocked || !allowProviderChange || Boolean(projection.activeRun) || projection.queuePaused && projection.queuedRuns.length > 0
-  const handoffCandidates = projection.messages.filter(message => !message.streaming && message.role !== 'system').slice(-16)
-  const messageIds = handoffCandidates.filter(message => selectedMessages.has(message.id)).map(message => message.id)
   const source = projection.runs.filter(run => !run.outcomeUnknown && ['completed', 'cancelled', 'interrupted'].includes(run.status) && !run.compaction).at(-1)
   const modelsToCompare = comparisonModels.filter(model => compareModels.includes(modelKey(model)))
 
@@ -210,45 +164,12 @@ function ScopedActivityControls({
       setFailure(result.ok ? undefined : result)
       if (!result.ok) return
       if (command.type === 'thread.compact' && result.receipt.dispatch !== 'completed') setCompactReceipt(result.receipt)
-      if (command.type === 'thread.handoff') {
-        setHandoffText('')
-        setSelectedMessages(new Set())
-        onHandoffAccepted?.(result.receipt)
-      }
-      if (command.type === 'provider.switch') {
-        const applied = catalog.models.find(model => model.instanceId === command.instanceId && model.id === command.model)
-        if (applied) onProviderSwitched?.({ ...applied, options: command.options })
-      }
       setEditor(null)
       controller.reload()
     } finally {
       inFlight.current = false
       if (mounted.current) setBusy(false)
     }
-  }
-
-  function handoff(): void {
-    if (handoffBlocked || !selection || !handoffText.trim()) return
-    const command: Handoff = {
-      type: 'thread.handoff', commandId: crypto.randomUUID(), threadId, messageId: crypto.randomUUID(),
-      instanceId: selection.instanceId, model: selection.id, text: handoffText,
-      ...(selection.options?.length && { options: [...selection.options] }),
-      ...(messageIds.length > 0 && { references: [{ threadId, messageIds }] }),
-    }
-    void dispatch(command)
-  }
-
-  function switchEngine(): void {
-    if (!switchSelection || switchBlocked) return
-    const command: ProviderSwitch = {
-      type: 'provider.switch',
-      commandId: crypto.randomUUID(),
-      threadId,
-      instanceId: switchSelection.instanceId,
-      model: switchSelection.id,
-      ...(switchSelection.options?.length ? { options: [...switchSelection.options] } : {}),
-    }
-    void dispatch(command)
   }
 
   async function compare(): Promise<void> {
@@ -307,7 +228,7 @@ function ScopedActivityControls({
       )}
     >
       {() => (
-        <div className="conversation-context-popover" ref={pickerAnchor}>
+        <div className="conversation-context-popover">
           <div className="conversation-context-section">
             <div className="conversation-context-head">
               <span className="conversation-context-head-title">上下文窗口</span>
@@ -382,7 +303,7 @@ function ScopedActivityControls({
               </div>
             ) : (
               <p className="conversation-context-empty">
-                模型回复完成后将自动展示当前上下文窗口占用。
+                暂无用量记录
               </p>
             )}
           </div>
@@ -452,94 +373,6 @@ function ScopedActivityControls({
               </div>
             )}
 
-            {allowProviderChange && catalog.instances.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  className="my-menu-item"
-                  aria-expanded={editor === 'switch'}
-                  disabled={switchBlocked}
-                  onClick={() => {
-                    if (!switchModel) {
-                      const currentKey = JSON.stringify([projection.thread.modelSelection.instanceId, projection.thread.modelSelection.model])
-                      const current = catalog.models.find(model => modelKey(model) === currentKey)
-                      if (current) setSwitchModel({ ...current, options: projection.thread.modelSelection.options })
-                    }
-                    setEditor(editor === 'switch' ? null : 'switch')
-                  }}
-                >
-                  <span className="my-menu-icon"><RefreshCw size={14} aria-hidden="true" /></span>
-                  <span className="min-w-0 flex-1 truncate">切换模型/引擎</span>
-                  <ChevronRight size={13} className={editor === 'switch' ? 'my-menu-chevron conversation-context-chevron-open' : 'my-menu-chevron'} aria-hidden="true" />
-                </button>
-                {editor === 'switch' && (
-                  <div className="conversation-context-inline-panel">
-                    <form className="conversation-activity-form" onSubmit={event => {
-                      event.preventDefault()
-                      switchEngine()
-                    }}>
-                      <ConversationModelPicker catalog={catalog} value={switchModel} onChange={setSwitchModel}
-                        anchor={pickerAnchor} disabled={switchBlocked} />
-                      {switchModel && <p className="my-item-description">{catalog.instances.find(item => item.instanceId === switchModel.instanceId)?.displayName ?? switchModel.instanceId}</p>}
-                      <p className="my-item-description">切换后不立即发消息；跨引擎或配置变更时，下次发送将自动带入本会话历史。</p>
-                      <Button size="sm" variant="primary" type="submit" disabled={switchBlocked || !switchSelection}>
-                        确认切换
-                      </Button>
-                    </form>
-                  </div>
-                )}
-                <button
-                  type="button"
-                  className="my-menu-item"
-                  aria-expanded={editor === 'handoff'}
-                  disabled={handoffBlocked}
-                  onClick={() => setEditor(editor === 'handoff' ? null : 'handoff')}
-                >
-                  <span className="my-menu-icon"><ArrowRightLeft size={14} aria-hidden="true" /></span>
-                  <span className="min-w-0 flex-1 truncate">上下文接力</span>
-                  <ChevronRight size={13} className={editor === 'handoff' ? 'my-menu-chevron conversation-context-chevron-open' : 'my-menu-chevron'} aria-hidden="true" />
-                </button>
-                {editor === 'handoff' && (
-                  <div className="conversation-context-inline-panel">
-                    <form className="conversation-activity-form" onSubmit={event => {
-                      event.preventDefault()
-                      if (!blocked && !projection.activeRun) handoff()
-                    }}>
-                      <ConversationModelPicker catalog={catalog} value={handoffModel} onChange={setHandoffModel}
-                        anchor={pickerAnchor} disabled={blocked} />
-                      {handoffModel && <p className="my-item-description">{catalog.instances.find(item => item.instanceId === handoffModel.instanceId)?.displayName ?? handoffModel.instanceId}</p>}
-                      {handoffCandidates.length > 0 && <HandoffHistoryDisclosure label={messageIds.length ? `已选 ${messageIds.length} 条消息` : '带入原会话近期正文'}>
-                        <fieldset className="conversation-handoff-options" disabled={blocked} aria-label="选择要带入的消息">
-                          <ul className="conversation-related-list">
-                            {handoffCandidates.map(message => <li key={message.id}>
-                              <label title={message.text}>
-                                <Checkbox checked={selectedMessages.has(message.id)} onChange={checked => {
-                                  if (blocked) return
-                                  setSelectedMessages(current => {
-                                    const next = new Set(current)
-                                    if (checked) next.add(message.id)
-                                    else next.delete(message.id)
-                                    return next
-                                  })
-                                }} />
-                                <span>{message.role === 'user' ? '你的消息' : '模型回复'} · {message.text}</span>
-                              </label>
-                            </li>)}
-                          </ul>
-                        </fieldset>
-                      </HandoffHistoryDisclosure>}
-                      <label className="sr-only" htmlFor={handoffId}>接力后的第一条消息</label>
-                      <textarea className="my-input" id={handoffId} value={handoffText} maxLength={120_000} rows={3}
-                        placeholder="输入接力后的第一条消息…"
-                        disabled={blocked} onChange={event => setHandoffText(event.target.value)} />
-                      <Button size="sm" variant="primary" type="submit"
-                        disabled={handoffBlocked || !selection || !handoffText.trim()}>接力并发送</Button>
-                    </form>
-                  </div>
-                )}
-              </>
-            )}
-
             {onCompareModels && (comparisonModels.length >= 2 || onLoadComparisonModels) && (
               <>
                 <button
@@ -590,11 +423,6 @@ function ScopedActivityControls({
               </>
             )}
 
-            {handoffContext && (
-              <p className="conversation-context-footnote" role="status">
-                {handoffStatus} · 带入 {exactNumber.format(handoffContext.includedMessages)} 条消息
-              </p>
-            )}
             {failure && (
               <div className="conversation-context-inline-panel">
                 <p role="status" className="my-item-description">{failure.reason}</p>

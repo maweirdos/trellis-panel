@@ -127,8 +127,7 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
   )
   const canRetryFailedRun = Boolean(
     writable && projection && selectedModel && !archivedThread && !activeRun
-    && !submitting && !outcomeUnknown && !controlFailureUncertain && Boolean(failedPromptText)
-    && (selectedModel.instanceId === projection.thread.modelSelection.instanceId || canHandoffFailedRun),
+    && !submitting && !outcomeUnknown && !controlFailureUncertain && Boolean(failedPromptText),
   )
 
   const suppressFailedBannerForScheduledRecovery = Boolean(
@@ -142,7 +141,6 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
       failure: latestRun.failure,
       failureClass: latestRun.failureClass,
       outcomeUnknown: latestRun.outcomeUnknown,
-      bindingCompatibility: projection?.bindingCompatibility,
       canHandoff: canHandoffFailedRun,
       canRetry: canRetryFailedRun,
     })
@@ -282,10 +280,6 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
       }).finally(() => {
         setRecoveringRunId(current => current === runId ? null : current)
       }))
-      return
-    }
-    if (selectedModel.instanceId !== projection.thread.modelSelection.instanceId) {
-      handleHandoffFailedRun(runId)
       return
     }
     setRecoveringRunId(runId)

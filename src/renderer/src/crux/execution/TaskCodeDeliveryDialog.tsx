@@ -2,7 +2,7 @@ import './task-execution.css'
 import './task-development.css'
 import './TaskCodeDelivery.css'
 import {
-  ArrowRight, Check, CircleAlert, CircleCheck, ClipboardCheck, Cloud, ExternalLink, FileDiff, FolderGit2,
+  ArrowRight, Check, ChevronRight, CircleAlert, CircleCheck, ClipboardCheck, Cloud, ExternalLink, FileDiff, FolderGit2,
   GitCommitHorizontal, GitFork, GitMerge, Link2, Loader2, Play, RefreshCw, Upload, X,
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
@@ -291,18 +291,22 @@ function DeliveryRoute({
     ? adoptProblem
     : (member.problem || (needsSource ? '两处都有修改，请选择代码来源。' : undefined))
 
+  const hasAdoptConflicts = isAdoptTab && Boolean(adoptConflictFiles?.length)
+
   return <>
-    <GitDeliveryGraph
-      isolation={worktree ? 'worktree' : 'direct'}
-      sourceBranch={sourceBranch}
-      targetBranch={targetBranch}
-      remoteName={remoteName}
-      worktreeHint={worktreeFolderHint(session, member.key)}
-      fileCount={fileCount}
-      phase={graphPhase}
-      loopPreview={loopPreview}
-      statusText={isAdoptTab ? (adoptProblem ? '待核对' : undefined) : (member.problem ? '待核对' : undefined)}
-    />
+    {!hasAdoptConflicts && (
+      <GitDeliveryGraph
+        isolation={worktree ? 'worktree' : 'direct'}
+        sourceBranch={sourceBranch}
+        targetBranch={targetBranch}
+        remoteName={remoteName}
+        worktreeHint={worktreeFolderHint(session, member.key)}
+        fileCount={fileCount}
+        phase={graphPhase}
+        loopPreview={loopPreview}
+        statusText={isAdoptTab ? (adoptProblem ? '待核对' : undefined) : (member.problem ? '待核对' : undefined)}
+      />
+    )}
 
     {(needsSource && !isAdoptTab || (!local && remotes.length > 1)) && (
       <div className="te-code-inline-controls">
@@ -673,10 +677,11 @@ function resolveRepoRowMeta(params: {
   readonly activeTab: DeliveryTabMode
   readonly adoptMember?: TaskAdoptionMember
   readonly adoptionLoading: boolean
+  readonly adoptionError?: string
   readonly adoptedKeys: ReadonlySet<string>
   readonly eligibleSet: ReadonlySet<string>
 }): RepoRowMeta {
-  const { item, activeTab, adoptMember, adoptionLoading, adoptedKeys, eligibleSet } = params
+  const { item, activeTab, adoptMember, adoptionLoading, adoptionError, adoptedKeys, eligibleSet } = params
   if (activeTab === 'adopt') {
     const fileCount = adoptMember ? adoptMember.files.length : (item.files.length || item.availablePaths.length)
     const unverified = adoptMember?.state === 'unverified' || Boolean(adoptMember?.pendingRecordAt)
@@ -690,10 +695,15 @@ function resolveRepoRowMeta(params: {
     if (conflict) return { lead: 'warning', label: '存在冲突', tone: 'warning', fileCount }
     if (adopted) return { lead: 'success', label: '已合回', tone: 'success', fileCount }
     if (mismatch) return { lead: 'warning', label: '分支不符', tone: 'warning', fileCount }
-    if (drifted) return { lead: 'warning', label: '目标已前进', tone: 'warning', fileCount }
     if (adoptMember?.problem) return { lead: 'warning', label: '待核对', tone: 'warning', fileCount }
-    if (eligibleSet.has(item.key)) return { lead: 'checkbox', label: '待合回', tone: 'default', fileCount }
+    if (eligibleSet.has(item.key)) {
+      if (drifted) return { lead: 'checkbox', label: '目标已更新', tone: 'warning', fileCount }
+      if (adoptMember?.jiraMismatch) return { lead: 'checkbox', label: '版本不同', tone: 'warning', fileCount }
+      return { lead: 'checkbox', label: '待合回', tone: 'default', fileCount }
+    }
+    if (drifted) return { lead: 'warning', label: '目标已更新', tone: 'warning', fileCount }
     if (adoptionLoading && !adoptMember) return { lead: 'idle', label: '', tone: 'muted', fileCount }
+    if (adoptionError && !adoptMember && fileCount > 0) return { lead: 'warning', label: '核对失败', tone: 'warning', fileCount }
     return { lead: 'idle', label: fileCount > 0 ? '待核对' : '无改动', tone: fileCount > 0 ? 'warning' : 'muted', fileCount }
   }
 
@@ -781,6 +791,7 @@ export function TaskCodeDeliveryDialog({
   const [adopting, setAdopting] = useState(false)
   const [adoptedKeys, setAdoptedKeys] = useState<Set<string>>(() => new Set())
   const [excludedKeys, setExcludedKeys] = useState<Set<string>>(() => new Set())
+  const [showUnchangedRepos, setShowUnchangedRepos] = useState(false)
   const [hoverPhase, setHoverPhase] = useState<GitDeliveryGraphPhase | null>(null)
   const [error, setError] = useState('')
   const [feedback, setFeedback] = useState('')
@@ -830,6 +841,7 @@ export function TaskCodeDeliveryDialog({
       setHoverPhase(null)
       setAdoptedKeys(new Set())
       setExcludedKeys(new Set())
+      setShowUnchangedRepos(false)
       setBatchProgress(null)
       setAdoptionPreview(undefined)
       setAdoptionError('')
@@ -1291,6 +1303,121 @@ export function TaskCodeDeliveryDialog({
   const visibleError = error || (activeTab === 'adopt' ? adoptionError : '')
   const visibleFeedback = feedback && feedback !== (activeTab === 'adopt' ? adoptProblem : member?.problem) ? feedback : ''
 
+  const firstAdoptConflict = adoptionPreview?.members.find(item => item.state === 'conflict' || Boolean(item.conflictFiles?.length))
+  const firstAdoptUnverified = adoptionPreview?.members.find(item => item.state === 'unverified' || Boolean(item.pendingRecordAt))
+  const firstAdoptBranchMismatch = adoptionPreview?.members.find(
+    item => item.state === 'branch_mismatch' || Boolean(item.branch && item.target && item.branch !== item.target),
+  )
+  const firstAdoptProblem = adoptionPreview?.members.find(item => Boolean(item.problem))
+  const focusedJiraMismatch = activeTab === 'adopt'
+    ? (!adoptedInLocal ? (focusedAdopt?.jiraMismatch ?? member?.jiraMismatch) : undefined)
+    : (!member?.published ? member?.jiraMismatch : undefined)
+  const selectedAdoptJiraMismatchMember = activeTab === 'adopt' && multiRepo
+    ? selectedEligibleKeys
+      .map(key => adoptByKey.get(key))
+      .find(item => Boolean(item?.jiraMismatch))
+    : undefined
+  const activeJiraMismatch = focusedJiraMismatch ?? selectedAdoptJiraMismatchMember?.jiraMismatch
+  const activeJiraMismatchRepo = focusedJiraMismatch
+    ? (multiRepo ? member?.name : undefined)
+    : selectedAdoptJiraMismatchMember?.name
+  const hasSelectedAdoptJiraMismatch = activeTab === 'adopt' && (
+    multiRepo
+      ? selectedEligibleKeys.some(key => Boolean(adoptByKey.get(key)?.jiraMismatch))
+      : Boolean(focusedAdopt?.jiraMismatch)
+  )
+  const visibleJiraNotice = activeJiraMismatch
+    ? `${activeJiraMismatchRepo ? `${activeJiraMismatchRepo}：` : ''}Jira 修复版本 ${activeJiraMismatch.jiraVersion} ≠ 当前目标 ${activeJiraMismatch.targetBranch}${
+      activeJiraMismatch.expectedBranches?.length ? ` · 对应分支 ${activeJiraMismatch.expectedBranches.join(' / ')}` : ''
+    }`
+    : ''
+
+  const annotatedRepoRows = members.map(item => {
+    const rowAdopt = adoptByKey.get(item.key)
+    const meta = resolveRepoRowMeta({
+      item,
+      activeTab,
+      adoptMember: rowAdopt,
+      adoptionLoading,
+      adoptionError,
+      adoptedKeys,
+      eligibleSet,
+    })
+    return { item, rowAdopt, meta }
+  })
+  const primaryRepoRows = annotatedRepoRows.filter(
+    row => row.meta.label !== '无改动' || row.item.key === member?.key,
+  )
+  const unchangedRepoRows = primaryRepoRows.length > 0
+    ? annotatedRepoRows.filter(row => row.meta.label === '无改动' && row.item.key !== member?.key)
+    : []
+  const visiblePrimaryRows = primaryRepoRows.length > 0 ? primaryRepoRows : annotatedRepoRows
+
+  const renderRepoRow = ({ item, rowAdopt, meta }: (typeof annotatedRepoRows)[number]): JSX.Element => {
+    const isActive = item.key === member?.key
+    const branchText = (activeTab === 'adopt' ? (rowAdopt?.target ?? rowAdopt?.branch) : undefined)
+      ?? item.target
+      ?? item.originalBranch
+    return (
+      <div
+        key={item.key}
+        role="listitem"
+        className="te-code-repo-row"
+        data-active={isActive || undefined}
+      >
+        <div className="te-code-repo-lead">
+          {meta.lead === 'checkbox' ? (
+            <Checkbox
+              checked={!excludedKeys.has(item.key)}
+              disabled={browsingDisabled}
+              ariaLabel={`选择 ${item.name}`}
+              onChange={checked => toggleRepoChecked(item.key, checked)}
+            />
+          ) : meta.lead === 'success' ? (
+            <CircleCheck size={14} className="text-my-success-text" aria-label={meta.label} />
+          ) : meta.lead === 'warning' ? (
+            <CircleAlert size={14} className="text-my-warning-text" aria-label={meta.label} />
+          ) : (
+            <FolderGit2 size={14} className="text-my-icon-tertiary" aria-hidden="true" />
+          )}
+        </div>
+        <button
+          type="button"
+          className="te-code-repo-trigger"
+          aria-current={isActive ? 'true' : undefined}
+          disabled={browsingDisabled}
+          onClick={() => {
+            setSelected(item.key)
+            setFeedback('')
+            setHoverPhase(null)
+          }}
+        >
+          <span className="my-item-title truncate" title={item.name}>{item.name}</span>
+          {branchText && <span className="te-code-repo-branch" title={branchText}>{branchText}</span>}
+          <span className="te-code-repo-meta">
+            {meta.fileCount > 0 && (
+              <span className="te-code-repo-files" aria-label={`${meta.fileCount} 个文件`}>
+                <FileDiff size={12} aria-hidden="true" />
+                {meta.fileCount}
+              </span>
+            )}
+            {meta.label && (
+              <span
+                className="te-code-repo-state"
+                data-tone={meta.tone}
+                title={(activeTab === 'adopt'
+                  ? (rowAdopt?.problem ?? rowAdopt?.jiraMismatch?.summary)
+                  : (item.problem ?? item.jiraMismatch?.summary)) || undefined}
+              >
+                {meta.label}
+              </span>
+            )}
+          </span>
+        </button>
+      </div>
+    )
+  }
+
   return <Modal open={open} width={720} placement="top" ariaLabel="交付代码" onClose={() => { if (!writing.current) close() }}>
     <div className="te-launch-modal te-code-dialog">
       <header className="te-modal-header">
@@ -1349,7 +1476,9 @@ export function TaskCodeDeliveryDialog({
                   <span className="truncate">
                     {eligibleKeys.length > 1
                       ? `已选 ${selectedEligibleKeys.length}/${eligibleKeys.length} 个仓库`
-                      : `${members.length} 个仓库`}
+                      : unchangedRepoRows.length > 0
+                        ? `${visiblePrimaryRows.length} 个改动仓库`
+                        : `${members.length} 个仓库`}
                   </span>
                   {eligibleKeys.length > 1 && (
                     <Button
@@ -1387,77 +1516,26 @@ export function TaskCodeDeliveryDialog({
             </div>
             {multiRepo && (
               <div className="te-code-repos my-scrollbar mb-3" role="list" aria-label="交付仓库列表">
-                {members.map(item => {
-                  const rowAdopt = adoptByKey.get(item.key)
-                  const meta = resolveRepoRowMeta({
-                    item,
-                    activeTab,
-                    adoptMember: rowAdopt,
-                    adoptionLoading,
-                    adoptedKeys,
-                    eligibleSet,
-                  })
-                  const isActive = item.key === member.key
-                  const branchText = (activeTab === 'adopt' ? (rowAdopt?.target ?? rowAdopt?.branch) : undefined)
-                    ?? item.target
-                    ?? item.originalBranch
-                  return (
-                    <div
-                      key={item.key}
-                      role="listitem"
-                      className="te-code-repo-row"
-                      data-active={isActive || undefined}
+                {visiblePrimaryRows.map(renderRepoRow)}
+                {unchangedRepoRows.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="te-code-repos-toggle"
+                      aria-expanded={showUnchangedRepos}
+                      disabled={browsingDisabled}
+                      onClick={() => setShowUnchangedRepos(open => !open)}
                     >
-                      <div className="te-code-repo-lead">
-                        {meta.lead === 'checkbox' ? (
-                          <Checkbox
-                            checked={!excludedKeys.has(item.key)}
-                            disabled={browsingDisabled}
-                            ariaLabel={`选择 ${item.name}`}
-                            onChange={checked => toggleRepoChecked(item.key, checked)}
-                          />
-                        ) : meta.lead === 'success' ? (
-                          <CircleCheck size={14} className="text-my-success-text" aria-label={meta.label} />
-                        ) : meta.lead === 'warning' ? (
-                          <CircleAlert size={14} className="text-my-warning-text" aria-label={meta.label} />
-                        ) : (
-                          <FolderGit2 size={14} className="text-my-icon-tertiary" aria-hidden="true" />
-                        )}
+                      <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={showUnchangedRepos || undefined} aria-hidden="true" />
+                      <span>另有 {unchangedRepoRows.length} 个无改动仓库</span>
+                    </button>
+                    <DisclosureGrid mode="flow" open={showUnchangedRepos}>
+                      <div className="grid gap-0.5">
+                        {unchangedRepoRows.map(renderRepoRow)}
                       </div>
-                      <button
-                        type="button"
-                        className="te-code-repo-trigger"
-                        aria-current={isActive ? 'true' : undefined}
-                        disabled={browsingDisabled}
-                        onClick={() => {
-                          setSelected(item.key)
-                          setFeedback('')
-                          setHoverPhase(null)
-                        }}
-                      >
-                        <span className="my-item-title truncate" title={item.name}>{item.name}</span>
-                        {branchText && <span className="te-code-repo-branch" title={branchText}>{branchText}</span>}
-                        <span className="te-code-repo-meta">
-                          {meta.fileCount > 0 && (
-                            <span className="te-code-repo-files" aria-label={`${meta.fileCount} 个文件`}>
-                              <FileDiff size={12} aria-hidden="true" />
-                              {meta.fileCount}
-                            </span>
-                          )}
-                          {meta.label && (
-                            <span
-                              className="te-code-repo-state"
-                              data-tone={meta.tone}
-                              title={(activeTab === 'adopt' ? rowAdopt?.problem : item.problem) || undefined}
-                            >
-                              {meta.label}
-                            </span>
-                          )}
-                        </span>
-                      </button>
-                    </div>
-                  )
-                })}
+                    </DisclosureGrid>
+                  </>
+                )}
               </div>
             )}
             <div key={JSON.stringify([versionId, member.key])} className="te-dialog-pane-enter grid min-w-0 gap-3 pb-3">
@@ -1505,6 +1583,12 @@ export function TaskCodeDeliveryDialog({
           </>}
         </LazyStage>
       </div>
+      <DisclosureGrid mode="flow" open={Boolean(visibleJiraNotice && !visibleError)}>
+        <div className="te-code-notice my-scrollbar" role="status">
+          <CircleAlert size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">{visibleJiraNotice}</span>
+        </div>
+      </DisclosureGrid>
       <DisclosureGrid mode="flow" open={Boolean(visibleError || visibleFeedback)}>
         <div className="te-code-error my-scrollbar" role="alert">
           {visibleFeedback && <p>{visibleFeedback}</p>}
@@ -1525,20 +1609,40 @@ export function TaskCodeDeliveryDialog({
                       : `已合回至 ${focusedAdopt?.target ?? member.target ?? member.originalBranch}`}
                   </span>
                 </>
+              ) : adoptionLoading ? (
+                <span className="text-my-tertiary">核对原项目中…</span>
+              ) : (adoptionError || error) ? (
+                <>
+                  <CircleAlert size={14} className="shrink-0 text-my-danger-text" />
+                  <span className="truncate text-my-danger-text">原项目核对失败</span>
+                </>
               ) : multiRepo ? (
                 selectedEligibleKeys.length > 0 ? (
                   <span className="truncate">已选 {selectedEligibleKeys.length} 个仓库 · {selectedAdoptFileCount} 个文件</span>
                 ) : adoptEligibleKeys.length > 0 ? (
                   <span className="text-my-tertiary">未选择仓库</span>
-                ) : adoptBranchMismatch ? (
+                ) : firstAdoptConflict ? (
+                  <>
+                    <CircleAlert size={14} className="shrink-0 text-my-danger-text" />
+                    <span className="truncate text-my-danger-text">存在合并冲突</span>
+                  </>
+                ) : firstAdoptUnverified ? (
+                  <>
+                    <CircleAlert size={14} className="shrink-0 text-my-warning-text" />
+                    <span className="truncate text-my-warning-text">上次合回待核对</span>
+                  </>
+                ) : (adoptBranchMismatch || firstAdoptBranchMismatch) ? (
                   <>
                     <CircleAlert size={14} className="shrink-0 text-my-warning-text" />
                     <span className="truncate text-my-warning-text">
-                      原项目在 {focusedAdopt?.branch ?? member.originalBranch}，请切到 {focusedAdopt?.target ?? member.target}
+                      原项目在 {(adoptBranchMismatch ? (focusedAdopt?.branch ?? member.originalBranch) : firstAdoptBranchMismatch?.branch)}，请切到 {(adoptBranchMismatch ? (focusedAdopt?.target ?? member.target) : firstAdoptBranchMismatch?.target)}
                     </span>
                   </>
-                ) : adoptionLoading ? (
-                  <span className="text-my-tertiary">核对原项目中…</span>
+                ) : firstAdoptProblem ? (
+                  <>
+                    <CircleAlert size={14} className="shrink-0 text-my-warning-text" />
+                    <span className="truncate text-my-warning-text">存在待处理项</span>
+                  </>
                 ) : (
                   <span className="truncate text-my-tertiary">无可合回改动</span>
                 )
@@ -1602,8 +1706,8 @@ export function TaskCodeDeliveryDialog({
               >
                 {adopting ? <Loader2 size={14} className="motion-safe:animate-spin" /> : <GitMerge size={14} />}
                 {multiRepo && selectedEligibleKeys.length > 1
-                  ? `合回 ${selectedEligibleKeys.length} 个仓库`
-                  : '合回当前分支'}
+                  ? `${hasSelectedAdoptJiraMismatch ? '仍合回' : '合回'} ${selectedEligibleKeys.length} 个仓库`
+                  : (hasSelectedAdoptJiraMismatch ? '仍合回当前分支' : '合回当前分支')}
               </Button>
             )}
           </div>

@@ -49,6 +49,7 @@ import { executorDisplayName, isSessionActive, statusToneLabel, toAvatarId } fro
 import { EmbeddedChat, type EmbeddedCruxChatConfig } from '@workspace/workspace-host'
 import { ContextReceiptStrip } from './ContextReceiptStrip'
 import { DeliveryVerificationCard } from './DeliveryVerificationCard'
+import { type AdoptionConflictMember } from './TaskAdoptionDialog'
 import { TaskCollaborationActions } from './TaskCollaboration'
 import { TaskWorktreeResources, WorktreeRepair } from './TaskWorktreeResources'
 import { RUNTIME_MODE_OPTIONS, rerunPanelSession } from './launch-helpers'
@@ -276,6 +277,42 @@ export function TaskExecutionStage({
     }
     onOpenSession?.(launched.data.id)
   }, [onOpenSession, session])
+
+  const handleResolveConflict = useCallback(
+    async (members: readonly AdoptionConflictMember[]): Promise<TaskExecutionResult<TaskExecutionSession>> => {
+      if (!session || !session.threadId || members.length === 0) {
+        return { ok: false, error: '当前会话无法发送冲突处理指令。' }
+      }
+      const allConflictFiles = members.flatMap(member =>
+        member.conflictFiles.map(file => (member.key === '.' ? file : `${member.name}/${file}`)),
+      )
+      const summaryFiles = allConflictFiles.slice(0, 5).join('、')
+      const suffix = allConflictFiles.length > 5 ? ` 等 ${allConflictFiles.length} 个文件` : ''
+      const text = allConflictFiles.length > 0
+        ? `解决合回目标分支时的代码冲突：${summaryFiles}${suffix}`
+        : `解决 ${members.map(member => member.name).join('、')} 合回目标分支时的代码冲突`
+      const detailLines = members.map(member => {
+        const targetLabel = member.target ?? member.branch ?? '目标分支'
+        const filesLabel = member.conflictFiles.length > 0
+          ? member.conflictFiles.join('、')
+          : '请通过 git status / git diff 核对冲突文件'
+        return `- 仓库 ${member.name}（目标分支 ${targetLabel}）：${filesLabel}`
+      })
+      const hiddenContext = [
+        '任务工作树改动合回原项目目标分支时出现合并冲突，请按以下信息解决：',
+        ...detailLines,
+        '请检查目标分支上的最新代码改动与本任务改动，在当前任务工作树中合理合入并解决冲突（不要覆盖或丢弃目标分支的最新有效修改，也不要破坏本任务已完成的修复），完成后复核相关类型检查或单测。',
+      ].join('\n')
+      return steer({
+        sessionId: session.id,
+        text,
+        hiddenContext,
+        acceptanceCriteria: liveTask?.acceptanceCriteria?.filter(item => item.trim()) ?? [],
+        confirmedNotes: liveTask?.clarifications?.filter(item => !item.withdrawn && item.body.trim()).map(item => item.body.trim()) ?? [],
+      })
+    },
+    [liveTask, session, steer],
+  )
 
   const handleContinueFix = useCallback(async (): Promise<TaskExecutionResult<TaskExecutionSession>> => {
     if (!session || session.intent !== 'implement' || !session.threadId) {
@@ -654,7 +691,17 @@ export function TaskExecutionStage({
     : undefined
 
   // 仅保留真正紧急的实时状态提示条（静息时 0px，绝不堆叠常驻灰色盒子）
-  const hasPendingBanner = Boolean(!uncertain && !stopping && pending && pending.kind !== 'initial' && pending.state !== 'delivered')
+  const suppressRejectedPendingBanner = Boolean(
+    pending?.state === 'rejected' && session.threadId && session.status === 'failed',
+  )
+  const hasPendingBanner = Boolean(
+    !uncertain
+    && !stopping
+    && pending
+    && pending.kind !== 'initial'
+    && pending.state !== 'delivered'
+    && !suppressRejectedPendingBanner,
+  )
   const showInlineApprovalGate = Boolean(!session.threadId && !historyReason && awaitingApproval && unresolvedApprovals.length > 0)
   const hasUrgentNotice = Boolean(
     uncertain
@@ -853,7 +900,17 @@ export function TaskExecutionStage({
   )
 
   const isReadOnlyStage = Boolean(historyReason) || !hasIpc
-  const composerDock = !active && (session.threadId || (historyReason && session.messages.length > 0)) ? (
+  const hasEmptyFailedDelivery = Boolean(
+    session.status === 'failed'
+    && (session.delivery?.files?.length ?? 0) === 0
+    && (session.delivery?.checks?.length ?? 0) === 0
+    && (session.delivery?.artifacts?.length ?? 0) === 0
+    && !session.delivery?.mergeReadiness?.conflictFiles?.length
+    && !['conflict', 'branch_drifted', 'unknown'].includes(session.delivery?.mergeReadiness?.state ?? '')
+    && !session.adoptionRecords?.some(item => item.state === 'pending')
+    && !session.codeDelivery?.records.some(item => item.status === 'pending' || item.status === 'unknown'),
+  )
+  const composerDock = !active && !hasEmptyFailedDelivery && (session.threadId || (historyReason && session.messages.length > 0)) ? (
     <DeliveryVerificationCard
       key={JSON.stringify([session.id, session.turnDelivery?.commandId, session.finishedAt])}
       task={liveTask}
@@ -868,6 +925,7 @@ export function TaskExecutionStage({
       onSyncOutputs={syncOutputs}
       onContinueFix={!isReadOnlyStage ? handleContinueFix : undefined}
       onFixFailedChecks={!isReadOnlyStage && session.threadId ? handleFixFailedChecks : undefined}
+      onResolveConflict={!isReadOnlyStage && session.threadId ? handleResolveConflict : undefined}
       onContinueLatest={changes.length && !isReadOnlyStage ? () => steer({
         sessionId: session.id,
         text: '按最新要求继续，保留符合要求的修改，补做有变化的部分并复查。',

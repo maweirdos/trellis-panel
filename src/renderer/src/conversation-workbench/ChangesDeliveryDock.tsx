@@ -138,6 +138,7 @@ export function ChangesDeliveryDock({
   const [adopting, setAdopting] = useState(false)
   const [localAdopted, setLocalAdopted] = useState(false)
   const [conflictError, setConflictError] = useState('')
+  const [mismatchWarning, setMismatchWarning] = useState('')
 
   const resolved = useMemo(
     () => resolveMemberContext(session, repoPath, currentBranch),
@@ -148,6 +149,7 @@ export function ChangesDeliveryDock({
     setHoverPhase(null)
     setLocalAdopted(false)
     setConflictError('')
+    setMismatchWarning('')
   }, [resolved.memberKey, session.id])
 
   const effectiveFileCount = useMemo(() => {
@@ -189,7 +191,7 @@ export function ChangesDeliveryDock({
 
   const clearHover = useCallback(() => setHoverPhase(null), [])
 
-  const handleAdoptLocal = useCallback(async () => {
+  const handleAdoptLocal = useCallback(async (allowJiraMismatch = false) => {
     if (inFlightRef.current || !canInteract()) return
     if (!resolved.canDirectAdopt) {
       onOpenDelivery('adopt', resolved.memberKey)
@@ -203,6 +205,7 @@ export function ChangesDeliveryDock({
     inFlightRef.current = true
     setAdopting(true)
     setConflictError('')
+    setMismatchWarning('')
     try {
       const preview = await client.previewAdoption({ sessionId: session.id })
       if (!canInteract() || signal?.aborted) return
@@ -231,6 +234,10 @@ export function ChangesDeliveryDock({
       }
       if (!member.target || member.files.length === 0) {
         setConflictError('暂无可合回改动')
+        return
+      }
+      if (member.jiraMismatch && !allowJiraMismatch) {
+        setMismatchWarning(`Jira 修复版本 ${member.jiraMismatch.jiraVersion} ≠ 当前分支 ${member.jiraMismatch.targetBranch}`)
         return
       }
       const response = await adoptChanges({
@@ -267,6 +274,36 @@ export function ChangesDeliveryDock({
         fileCount={effectiveFileCount}
         phase={phase}
       />
+
+      {mismatchWarning && !conflictError && (
+        <div className="conversation-changes-dock-alert my-decision-enter" data-tone="warning" role="status">
+          <span className="min-w-0 flex-1 break-words">{mismatchWarning}</span>
+          <div className="conversation-changes-dock-alert-actions">
+            <Button
+              size="sm"
+              variant="soft"
+              disabled={adopting}
+              onClick={() => void handleAdoptLocal(true)}
+            >
+              仍合回
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => onOpenDelivery('adopt', resolved.memberKey)}
+            >
+              详情
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => setMismatchWarning('')}
+            >
+              关闭
+            </Button>
+          </div>
+        </div>
+      )}
 
       {conflictError && (
         <div className="conversation-changes-dock-alert my-decision-enter" role="alert">
