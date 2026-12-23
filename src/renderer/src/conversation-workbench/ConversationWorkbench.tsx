@@ -3046,7 +3046,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       runs: projection.runs,
       turnItems: projection.turnItems,
     }) : null}
-    onOpenCitation={openAssistantCitation}
     projectPaths={code && projectAvailable && projection ? { cwd: root, threadId: projection.thread.id, task } : undefined}
     artifactBanner={artifactBanner}
     mentionableThreads={embeddedFilteredThreads.filter(thread => thread.id !== visibleThreadId)
@@ -3196,16 +3195,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
     current.focusComposer()
   }, [canInteract, visibleThreadId, writable])
-  const stableQuoteMessage = useCallback((message: { readonly role: string }, text: string) => {
-    const cur = timelineHandlersRef.current
-    cur.composer.addReference({
-      id: crypto.randomUUID(),
-      label: message.role === 'user' ? '引用你的消息' : '引用会话回复',
-      text,
-      kind: 'quote',
-    })
-    cur.focusComposer()
-  }, [])
   const stableEditMessage = useCallback((message: { readonly id: string; readonly text: string }) => {
     const cur = timelineHandlersRef.current
     if (cur.composer.hasContent) {
@@ -4636,7 +4625,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           hasOlderHistory={Boolean(projection?.hasOlderHistory)} loadingEarlier={loadingEarlier}
           loadedHistoryPages={projection?.loadedHistory?.pages}
           onLoadEarlier={loadEarlier}
-          onQuote={writable && projection ? stableQuoteMessage : undefined}
           onQuotePlanStep={writable && projection && !archivedThread && !read?.error && !inlineMessageEdit ? quotePlanStep : undefined}
           onEdit={writable && projection ? stableEditMessage : undefined}
           emptyTitle={target ? '暂无消息' : activeAgentContext ? `与 ${activeAgentContext.name} 开始对话` : undefined}
@@ -4878,7 +4866,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             scopeKey={sideThreadDraftScope(draftScopeKey, root, hostThreadId)}
             previousScope={privateChat ? sideThreadDraftScope(panelScopeKey, root, hostThreadId) : undefined}
             task={task} threadId={threadId}
-            citationDraftRef={sideCitationDraftRef} onOpenCitation={openAssistantCitation}
+            citationDraftRef={sideCitationDraftRef}
             controller={childController} catalog={catalog} writable={writable} />} />
           : (surface.kind === 'file' || surface.kind === 'files') && projectAvailable ? <Suspense fallback={null}><ConversationProjectSurfaces
             selected={selected}

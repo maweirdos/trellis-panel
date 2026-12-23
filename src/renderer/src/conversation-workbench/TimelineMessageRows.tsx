@@ -24,12 +24,10 @@ import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProdu
 import { Checkbox, ContentClamp, CopyMorphIcon, Modal, ShimmerText, useRetainedValue } from '@/my/ui'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import { collectAssistantCitations } from '@shared/conversation/assistantCitationText'
-import type { AssistantCitation } from '@shared/conversation/assistantCitations'
 import { PROPOSED_PLAN_LIMIT } from '@shared/conversation/proposed-plan'
 import { parseLeadingSlashCommand } from '@shared/conversation/slashCommands'
 import type { ProviderId } from '@shared/integrations'
 import { AssistantCitationChip, type OpenAssistantCitation } from './AssistantCitationChip'
-import { captureAssistantCitation } from './AssistantCitationSource'
 import { ChatMarkdown } from './ChatMarkdown'
 import { SlashCommandChip } from './SlashCommandChip'
 import { formatCompactDuration, formatDayAwareTimestamp, formatDuration } from './chatTimestamp'
@@ -79,7 +77,6 @@ export interface TimelineMessageActions {
   readonly onRetryFailedMessage?: () => void
   readonly onRollbackRun?: (runId: string, boundary: 'before' | 'after') => void
   readonly onForkFromRun?: (runId: string) => void
-  readonly onCite?: (citation: AssistantCitation) => void
   readonly onOpenCitation?: OpenAssistantCitation
   readonly sourceThreadId?: string
   readonly taskLaunchCard?: TaskLaunchCardMeta | null
@@ -723,7 +720,7 @@ export const UserMessageRow = memo(function UserMessageRow({
             </button>
           )}
           <MessageCopyButton message={message} user copyText={displayText} />
-          {onQuote && <MessageReplyButton message={message} onQuote={onQuote} label="引用这条消息" displayText={displayText} />}
+          {onQuote && <MessageReplyButton message={message} onQuote={onQuote} label="引用到父会话" displayText={displayText} />}
           {onEditAndRerun && message.runId ? (
             <button type="button" className="my-icon-control" title="编辑消息" aria-label="编辑消息"
               onClick={() => onEditAndRerun(message)}><Pencil size={12} aria-hidden="true" /></button>
@@ -741,10 +738,9 @@ export const UserMessageRow = memo(function UserMessageRow({
   )
 })
 
-export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, onQuote, onForkFromRun, onRollbackRun, onCite, sourceThreadId, onCollaboratePlan, footerSlot }: MessageRowProps) {
+export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, onQuote, onForkFromRun, onRollbackRun, sourceThreadId, onCollaboratePlan, footerSlot }: MessageRowProps) {
   const { message, forkRunId, showAssistantMeta = !message.streaming } = row
   const isCitationSource = message.role === 'assistant' && !message.streaming && Boolean(sourceThreadId)
-  const canCite = isCitationSource && Boolean(onCite)
   return (
     <article className="conversation-message conversation-message-assistant" data-assistant-message-row
       data-compact={showAssistantMeta ? undefined : ''}>
@@ -774,20 +770,7 @@ export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, on
           aria-label="从此回合创建分支" onClick={() => onForkFromRun(forkRunId)}>
           <GitFork size={12} aria-hidden="true" />
         </button>}
-        {message.text && canCite && sourceThreadId && onCite ? (
-          <button type="button" className="my-icon-control" title="引用这段回复" aria-label="引用这段回复"
-            onMouseDown={event => { if (selectedTextWithin(event.currentTarget)) event.preventDefault() }}
-            onClick={event => {
-              const source = event.currentTarget.closest('article')?.querySelector<HTMLElement>('[data-assistant-citation-source]')
-              if (!source) return
-              const selection = window.getSelection()
-              const range = selection?.rangeCount && !selection.isCollapsed &&
-                source.contains(selection.anchorNode) && source.contains(selection.focusNode) ? selection.getRangeAt(0) : document.createRange()
-              if (!source.contains(range.startContainer) || range.collapsed) range.selectNodeContents(source)
-              const citation = captureAssistantCitation(source, sourceThreadId, range)
-              if (citation) { onCite(citation); selection?.removeAllRanges() }
-            }}><Reply size={13} aria-hidden="true" /></button>
-        ) : message.text && onQuote && <MessageReplyButton message={message} onQuote={onQuote} label="引用这段回复" />}
+        {message.text && onQuote && <MessageReplyButton message={message} onQuote={onQuote} label="引用到父会话" />}
         {!message.streaming && <TimelineRowTimestamp createdAt={message.updatedAt ?? message.createdAt} />}
       </MessageActions>}
     </article>

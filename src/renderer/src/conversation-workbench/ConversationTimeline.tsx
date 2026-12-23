@@ -80,6 +80,7 @@ export interface ConversationTimelineProps extends TimelineMessageActions {
   readonly messages?: readonly import('./useConversationThread').ConversationMessage[]
   readonly onOpenTurnDiff?: (runId: string, filePath?: string) => void
   readonly onOpenChangedFile?: (path: string) => void
+  readonly onCite?: (citation: AssistantCitation) => void
   readonly onSideChatQuote?: (citation: AssistantCitation) => void
 }
 
@@ -863,7 +864,7 @@ export const ConversationTimeline = memo(function ConversationTimeline({
                 onRetryFailedMessage={onRetryFailedMessage} onRollbackRun={onRollbackRun}
                 onOpenRelatedThread={onOpenRelatedThread} onStopSubagent={onStopSubagent}
                 stoppingChildThreadId={stoppingChildThreadId} onForkFromRun={onForkFromRun}
-                onCite={onCite} sourceThreadId={sourceThreadId} onOpenCitation={sourceThreadId ? openCitationLink : undefined}
+                sourceThreadId={sourceThreadId} onOpenCitation={sourceThreadId ? openCitationLink : undefined}
                 forceExpandPlan={highlightedRowId === item.id} onQuotePlanStep={onQuotePlanStep}
                 onImplementPlan={onImplementPlan} onCollaboratePlan={onCollaboratePlan} implementingPlan={implementingPlan}
                 changedFilesByRun={changedFilesByRun} onOpenTurnDiff={onOpenTurnDiff} onOpenChangedFile={onOpenChangedFile}
@@ -929,7 +930,6 @@ function ConversationRow({
   onStopSubagent,
   stoppingChildThreadId,
   onForkFromRun,
-  onCite,
   onOpenCitation,
   sourceThreadId,
   forceExpandPlan,
@@ -956,7 +956,6 @@ function ConversationRow({
   readonly onStopSubagent?: ConversationTimelineProps['onStopSubagent']
   readonly stoppingChildThreadId?: string | null
   readonly onForkFromRun?: ConversationTimelineProps['onForkFromRun']
-  readonly onCite?: ConversationTimelineProps['onCite']
   readonly onOpenCitation?: ConversationTimelineProps['onOpenCitation']
   readonly sourceThreadId?: string
   readonly forceExpandPlan?: boolean
@@ -1033,7 +1032,6 @@ function ConversationRow({
     <AssistantTimelineRow
       row={row}
       onQuote={onQuote}
-      onCite={onCite}
       sourceThreadId={sourceThreadId}
       onCollaboratePlan={onCollaboratePlan}
       onForkFromRun={onForkFromRun}

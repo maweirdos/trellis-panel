@@ -14,13 +14,14 @@ interface TextChunk {
   readonly end: number
 }
 
-function readAssistantText(root: HTMLElement) {
+function readAssistantText(root: HTMLElement, preserveInterBlockWhitespace = false) {
   const parts: string[] = []
   const chunks: TextChunk[] = []
   let length = 0
   let separator = false
-  const visit = (node: globalThis.Node): void => {
+  const visit = (node: globalThis.Node, inPre: boolean): void => {
     if (node instanceof Text && node.length > 0) {
+      if (!preserveInterBlockWhitespace && !inPre && separator && !/\S/u.test(node.data)) return
       if (separator && length > 0) { parts.push('\n'); length++ }
       separator = false
       chunks.push({ node, start: length, end: length + node.length })
@@ -30,11 +31,12 @@ function readAssistantText(root: HTMLElement) {
     }
     if (!(node instanceof Element) || node.matches(EXCLUDED_SELECTOR)) return
     const block = node.matches(BLOCK_SELECTOR)
+    const nextInPre = inPre || node.tagName === 'PRE'
     if (block || node.tagName === 'BR') separator = true
-    for (const child of node.childNodes) visit(child)
+    for (const child of node.childNodes) visit(child, nextInPre)
     if (block) separator = true
   }
-  visit(root)
+  visit(root, false)
   return { text: parts.join(''), chunks }
 }
 
@@ -79,8 +81,12 @@ export function captureAssistantTextSelection(viewport: HTMLElement, threadId: s
   return citation ? { citation, range } : null
 }
 
-export function resolveAssistantCitationRange(source: HTMLElement, citation: AssistantCitation): Range | null {
-  const { text, chunks } = readAssistantText(source)
+function findCitationRangeInText(
+  source: HTMLElement,
+  citation: AssistantCitation,
+  preserveInterBlockWhitespace: boolean,
+): Range | null {
+  const { text, chunks } = readAssistantText(source, preserveInterBlockWhitespace)
   let start = citation.start
   if (text.slice(start, citation.end) !== citation.text) {
     let match = text.indexOf(citation.text)
@@ -103,4 +109,9 @@ export function resolveAssistantCitationRange(source: HTMLElement, citation: Ass
   range.setStart(first.node, start - first.start)
   range.setEnd(last.node, end - last.start)
   return range
+}
+
+export function resolveAssistantCitationRange(source: HTMLElement, citation: AssistantCitation): Range | null {
+  return findCitationRangeInText(source, citation, false)
+    ?? findCitationRangeInText(source, citation, true)
 }

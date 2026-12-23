@@ -1,7 +1,6 @@
 import { useImperativeHandle, useRef, useState, type JSX, type RefObject } from 'react'
 import { useInteractionGuard } from '@/utils/interaction-scope'
 import type { ConversationTaskLocator } from '@shared/conversation/task-scope'
-import type { OpenAssistantCitation } from './AssistantCitationChip'
 import type { ComposerDockedNotice } from './ComposerDockedTray'
 import type { ComposerPromptEditorHandle } from './ComposerPromptEditorTiptap'
 import { ConversationComposer } from './ConversationComposer'
@@ -14,11 +13,10 @@ export function sideThreadDraftScope(scopeKey: string, root: string, hostThreadI
   return JSON.stringify([scopeKey, root, hostThreadId])
 }
 
-export function ConversationSideThreadComposer({ root, task, scopeKey, previousScope, threadId, controller, catalog, writable, citationDraftRef, onOpenCitation }: {
+export function ConversationSideThreadComposer({ root, task, scopeKey, previousScope, threadId, controller, catalog, writable, citationDraftRef }: {
   root: string; task?: ConversationTaskLocator; scopeKey: string; previousScope?: string; threadId: string
   controller: ConversationThreadController; catalog: ConversationModelCatalog; writable: boolean
   citationDraftRef?: RefObject<CitationDraftHandle | null>
-  onOpenCitation?: OpenAssistantCitation
 }): JSX.Element {
   const projection = controller.active?.projection
   const activeRun = projection?.runs.slice().reverse().find(item => item.status !== 'queued' && isActiveRun(item))
@@ -78,7 +76,7 @@ export function ConversationSideThreadComposer({ root, task, scopeKey, previousS
   } : null
   return (
     <ConversationComposer interactive={writable} root={root} send={send} catalog={catalog} model={selected}
-      editorRef={editorRef} onOpenCitation={onOpenCitation} dockedNotice={dockedNotice}
+      editorRef={editorRef} dockedNotice={dockedNotice}
       onModelChange={send.setModel} lockedInstanceId={selection?.instanceId} running={running} activeRunId={activeRun?.id ?? null}
       canStop={running && descriptor?.actions.cancel.state !== 'unsupported' && !issue?.uncertain}
       onStop={() => { if (activeRun) void controller.stop(activeRun.id).then(settle) }}

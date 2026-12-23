@@ -230,7 +230,7 @@
 .composer-tiptap > .node-composer-citation {
   display: block;
   width: 100%;
-  margin-block: var(--my-space-2) var(--my-space-10);
+  margin-block: var(--my-space-2) var(--my-space-8);
   user-select: none;
 }
 
@@ -239,11 +239,11 @@
 }
 
 .composer-tiptap > .node-composer-citation + .node-composer-citation {
-  margin-block-start: calc(-1 * var(--my-space-4));
+  margin-block-start: calc(-1 * var(--my-space-2));
 }
 
 .composer-tiptap > p + .node-composer-citation {
-  margin-block-start: var(--my-space-8);
+  margin-block-start: var(--my-space-6);
 }
 
 .composer-tiptap > .node-composer-citation:last-child {
@@ -256,15 +256,11 @@
   outline: none;
 }
 
-.composer-tiptap > .node-composer-citation.ProseMirror-selectednode .conversation-citation-chip,
-.composer-tiptap .conversation-citation-node[data-selected='true'] .conversation-citation-chip {
-  background: var(--quote-hover-bg);
+.composer-tiptap > .node-composer-citation.ProseMirror-selectednode .conversation-quote-block.is-composer,
+.composer-tiptap .conversation-citation-node[data-selected='true'] .conversation-quote-block.is-composer {
+  border-color: var(--my-border-strong-1);
+  background: color-mix(in oklab, var(--my-txt-primary) 6%, var(--my-bg-panel));
   color: var(--my-txt-primary);
-}
-
-.composer-tiptap > .node-composer-citation.ProseMirror-selectednode .conversation-citation-chip::before,
-.composer-tiptap .conversation-citation-node[data-selected='true'] .conversation-citation-chip::before {
-  background: var(--my-txt-primary);
 }
 
 .conversation-composer-file-chip {

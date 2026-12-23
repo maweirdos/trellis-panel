@@ -10,7 +10,7 @@ import { scheduleIntentPrewarm } from '@/utils/intent-prewarm'
 import { formatArtifactCommentsTextForDisplay } from '@shared/conversation/artifactCommentMessage'
 import type { ConversationDriverSkill } from '@shared/conversation/driverCatalog'
 import type { ProviderInteractionMode, RuntimeMode } from '@shared/conversation/providerPolicy'
-import type { OpenAssistantCitation } from './AssistantCitationChip'
+import { formatCompactQuoteText } from './AssistantCitationChip'
 import { ComposerAddMenu, type ComposerTaskSection } from './ComposerAddMenu'
 import { ComposerDockedTray, type ComposerDockedNotice } from './ComposerDockedTray'
 import { ComposerPromptEditorTiptap, type ComposerPromptEditorHandle, type ComposerPromptSnapshot } from './ComposerPromptEditorTiptap'
@@ -94,7 +94,6 @@ export interface ConversationComposerProps {
   readonly promptHistoryMessages?: readonly ComposerPromptHistoryMessage[]
   readonly promptSuggestion?: PromptSuggestion | null
   readonly mentionableThreads?: readonly ComposerMentionableThread[]
-  readonly onOpenCitation?: OpenAssistantCitation
   readonly projectPaths?: ComposerProjectPathTarget
   readonly runtimeMode?: RuntimeMode
   readonly interactionMode?: ProviderInteractionMode
@@ -186,7 +185,7 @@ export function ConversationComposer({
   topDock, topDockVisible = false, topDockKey,
   dockedNotice = null, collapsed = false, quietDisabled = false, suppressModelStatusHint = false, onOpenModelSettings, onPaste, onDrop, onDragOver, previousPrompt,
   promptHistoryMessages, promptSuggestion,
-  taskSection, mentionableThreads = noThreads, onOpenCitation, projectPaths,
+  taskSection, mentionableThreads = noThreads, projectPaths,
   runtimeMode = 'approval-required', interactionMode = 'default', onRuntimeModeChange, onInteractionModeChange, modesDisabled = false,
   multiModel,
   onCollaborate,
@@ -688,23 +687,22 @@ export function ConversationComposer({
           {hasQuoteTray && <div className="conversation-composer-quotes" role="list" aria-label="引用内容">
             {quoteReferences.map(reference => (
               <div className="conversation-quote-block is-composer" role="listitem" key={reference.id}>
-                <div className="conversation-quote-static">
-                  <span className="conversation-quote-content">
-                    <span className="conversation-quote-text" dir="auto">{reference.text}</span>
+                <Quote size={12} className="conversation-quote-icon" aria-hidden="true" />
+                <span className="conversation-quote-content">
+                  <span className="conversation-quote-text" dir="auto">
+                    {formatCompactQuoteText(reference.text ?? '') || reference.text?.trim() || reference.label}
                   </span>
-                </div>
-                <span className="conversation-quote-actions">
-                  <button
-                    type="button"
-                    className="conversation-quote-action-btn"
-                    title="移除引用"
-                    aria-label={`移除引用：${reference.label}`}
-                    disabled={!interactive}
-                    onClick={() => send.removeReference(reference.id)}
-                  >
-                    <X size={13} aria-hidden="true" />
-                  </button>
                 </span>
+                <button
+                  type="button"
+                  className="conversation-quote-action-btn"
+                  title="移除引用"
+                  aria-label={`移除引用：${reference.label}`}
+                  disabled={!interactive}
+                  onClick={() => send.removeReference(reference.id)}
+                >
+                  <X size={13} aria-hidden="true" />
+                </button>
               </div>
             ))}
           </div>}
@@ -729,7 +727,6 @@ export function ConversationComposer({
           </button>
         ) : undefined}
         describedBy={activeDockedNotice ? diagnosticId : undefined} invalid={overLimit}
-        onOpenCitation={onOpenCitation}
         suggestionListId={menuOpen && menuItems.length ? menuId : undefined}
         activeSuggestionId={menuOpen && selectedMenuItem ? composerSuggestionOptionId(menuId, selectedMenuItem.id) : undefined}
         onChange={(snapshot, textChanged) => {

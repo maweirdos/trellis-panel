@@ -8,12 +8,12 @@ import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import { EditorContent, NodeViewWrapper, ReactNodeViewRenderer, useEditor, type NodeViewProps } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { FileText } from 'lucide-react'
-import { createContext, useContext, useImperativeHandle, useLayoutEffect, useRef, type ClipboardEventHandler, type ReactNode, type RefObject } from 'react'
-import { collectAssistantCitations, serializeAssistantCitation, withAssistantCitationComment } from '@shared/conversation/assistantCitationText'
+import { useContext, useImperativeHandle, useLayoutEffect, useRef, type ClipboardEventHandler, type ReactNode, type RefObject } from 'react'
+import { collectAssistantCitations } from '@shared/conversation/assistantCitationText'
 import type { AssistantCitation } from '@shared/conversation/assistantCitations'
 import type { ConversationDriverSkill } from '@shared/conversation/driverCatalog'
 import { parseLeadingSlashCommand } from '@shared/conversation/slashCommands'
-import { AssistantCitationChip, type OpenAssistantCitation } from './AssistantCitationChip'
+import { AssistantCitationChip } from './AssistantCitationChip'
 import { ChatProjectFileLinks, resolveChatProjectFile } from './chatProjectFileLinks'
 import { formatProviderSkillDisplayName } from './inlineSkills'
 
@@ -53,7 +53,6 @@ interface ComposerPromptEditorProps {
   readonly invalid?: boolean
   readonly suggestionListId?: string
   readonly activeSuggestionId?: string
-  readonly onOpenCitation?: OpenAssistantCitation
   readonly onChange: (snapshot: ComposerPromptSnapshot, textChanged: boolean) => void
   readonly onFocus: (snapshot: ComposerPromptSnapshot) => void
   readonly onBlur: () => void
@@ -123,8 +122,6 @@ const ComposerSkillExtension = Node.create({
   },
 })
 
-const CitationSourceContext = createContext<OpenAssistantCitation | undefined>(undefined)
-
 function selectionAfterCitationRemoved(doc: ProseMirrorNode, preferredPos: number): Selection {
   const clamped = Math.max(0, Math.min(preferredPos, doc.content.size))
   const direct = Selection.near(doc.resolve(clamped), 1)
@@ -154,22 +151,16 @@ function removeCitationNode(editor: Editor, pos: number, nodeSize: number): void
   view.dom.focus({ preventScroll: true })
 }
 
-function ComposerCitationNodeView({ node, updateAttributes, editor, getPos, selected }: NodeViewProps) {
-  const onOpenSource = useContext(CitationSourceContext)
+function ComposerCitationNodeView({ node, editor, getPos, selected }: NodeViewProps) {
   const citation = node.attrs.citation as AssistantCitation
   return (
     <NodeViewWrapper as="div" className="conversation-citation-node" contentEditable={false}
       data-slot="context-chip" data-kind="citation" data-selected={selected ? 'true' : undefined}>
       <AssistantCitationChip
         citation={citation}
-        onOpenSource={onOpenSource}
         onRemove={() => {
           const pos = getPos()
           if (typeof pos === 'number') removeCitationNode(editor, pos, node.nodeSize)
-        }}
-        onSave={comment => {
-          const updated = withAssistantCitationComment(citation, comment)
-          updateAttributes({ citation: updated, source: serializeAssistantCitation(updated) })
         }}
       />
     </NodeViewWrapper>
@@ -709,31 +700,29 @@ export function ComposerPromptEditorTiptap(props: ComposerPromptEditorProps) {
   } : null, [editor])
 
   return (
-    <CitationSourceContext.Provider value={props.onOpenCitation}>
-      <div
-        ref={props.anchorRef}
-        className="conversation-composer-prompt"
-        onMouseDown={event => {
-          if (!editor || editor.isDestroyed || props.disabled) return
-          if (event.target !== event.currentTarget && event.target !== editor.view.dom) return
-          const { doc, schema } = editor.state
-          if (doc.lastChild?.type.name !== 'composer-citation') return
-          event.preventDefault()
-          const endPos = doc.content.size
-          const tr = editor.state.tr.insert(endPos, schema.nodes.paragraph.create())
-          tr.setSelection(TextSelection.create(tr.doc, endPos + 1))
-          editor.view.dispatch(tr.scrollIntoView())
-          editor.view.dom.focus({ preventScroll: true })
-        }}
-      >
-        <EditorContent editor={editor} className="conversation-composer-editor" onPasteCapture={props.onPaste} />
-        {!props.value && (
-          <div className="conversation-composer-placeholder" aria-hidden="true">
-            <span>{props.placeholder}</span>
-            {props.placeholderSuffix}
-          </div>
-        )}
-      </div>
-    </CitationSourceContext.Provider>
+    <div
+      ref={props.anchorRef}
+      className="conversation-composer-prompt"
+      onMouseDown={event => {
+        if (!editor || editor.isDestroyed || props.disabled) return
+        if (event.target !== event.currentTarget && event.target !== editor.view.dom) return
+        const { doc, schema } = editor.state
+        if (doc.lastChild?.type.name !== 'composer-citation') return
+        event.preventDefault()
+        const endPos = doc.content.size
+        const tr = editor.state.tr.insert(endPos, schema.nodes.paragraph.create())
+        tr.setSelection(TextSelection.create(tr.doc, endPos + 1))
+        editor.view.dispatch(tr.scrollIntoView())
+        editor.view.dom.focus({ preventScroll: true })
+      }}
+    >
+      <EditorContent editor={editor} className="conversation-composer-editor" onPasteCapture={props.onPaste} />
+      {!props.value && (
+        <div className="conversation-composer-placeholder" aria-hidden="true">
+          <span>{props.placeholder}</span>
+          {props.placeholderSuffix}
+        </div>
+      )}
+    </div>
   )
 }
