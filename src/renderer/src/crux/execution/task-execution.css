@@ -966,10 +966,15 @@
   flex-wrap: nowrap;
   padding: 0 var(--my-space-14);
   gap: var(--my-space-8);
-  background: var(--my-bg-canvas);
-  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-chat-stage);
+  border-bottom: 1px solid transparent;
   font-size: var(--my-text-xs);
   color: var(--my-txt-secondary);
+  transition: border-bottom-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .te-stage:has(.conversation-timeline[data-fade-top='true']) .acp-workspace-header {
+  border-bottom-color: var(--my-border-subtle);
 }
 
 .my-root .te-stage .acp-workspace-header .acp-header-identity {
@@ -1036,12 +1041,22 @@
 }
 
 .te-stage-status-pill[data-tone='info'],
-.te-stage-status-pill[data-tone='warning'],
-.te-stage-status-pill[data-tone='success'],
-.te-stage-status-pill[data-tone='danger'] {
+.te-stage-status-pill[data-tone='success'] {
   border-color: var(--my-border-subtle);
   background: color-mix(in oklab, var(--my-txt-primary) 3%, transparent);
   color: var(--my-txt-secondary);
+}
+
+.te-stage-status-pill[data-tone='warning'] {
+  border-color: color-mix(in oklab, var(--my-border-warning-subtle) 72%, var(--my-border-subtle));
+  background: color-mix(in oklab, var(--my-bg-warning-subtle) 75%, transparent);
+  color: var(--my-txt-warning-primary);
+}
+
+.te-stage-status-pill[data-tone='danger'] {
+  border-color: color-mix(in oklab, var(--my-border-danger-subtle) 72%, var(--my-border-subtle));
+  background: color-mix(in oklab, var(--my-bg-danger-subtle) 75%, transparent);
+  color: var(--my-txt-danger-primary);
 }
 
 .te-stage-status-pill.is-interactive {
@@ -1781,10 +1796,22 @@
   border: 1px solid var(--my-border-subtle);
   border-bottom: 0;
   border-radius: var(--my-radius-composer) var(--my-radius-composer) 0 0;
-  background: var(--my-bg-layer-1);
+  background: color-mix(in oklab, var(--my-bg-layer-1) 86%, transparent);
   padding-bottom: var(--my-radius-composer);
   overflow: hidden;
-  transition: border-color var(--my-motion-fast) var(--my-ease-out);
+  transition:
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-dock-slot[data-slot-kind='custom'] .te-dock-wrap[data-tone='warning'] {
+  border-color: color-mix(in oklab, var(--my-border-warning-subtle) 78%, var(--my-border-subtle));
+  background: color-mix(in oklab, var(--my-bg-warning-subtle) 58%, var(--my-bg-panel));
+}
+
+.conversation-dock-slot[data-slot-kind='custom'] .te-dock-wrap[data-tone='danger'] {
+  border-color: color-mix(in oklab, var(--my-border-danger-subtle) 78%, var(--my-border-subtle));
+  background: color-mix(in oklab, var(--my-bg-danger-subtle) 52%, var(--my-bg-panel));
 }
 
 .conversation-dock-slot[data-slot-kind='custom'] .te-dock-error {

@@ -617,7 +617,7 @@ export function TaskExecutionStage({
                 selected={candidate.id === session.id}
                 icon={
                   candidate.executor.kind === 'defined_agent' ? (
-                    <AgentAvatar avatarId={toAvatarId(candidate.executor.avatarId)} size={16} />
+                    <AgentAvatar avatarId={toAvatarId(candidate.executor.avatarId)} size={18} />
                   ) : (
                     <History size={13} aria-hidden="true" />
                   )

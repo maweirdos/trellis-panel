@@ -1,11 +1,11 @@
 import {
-  AlertCircle, ArrowUpRight, ChevronRight, GitBranch, GitMerge, Loader2, MoreHorizontal, Plus, ShieldAlert, ShoppingBag, SlidersHorizontal, Sparkles, Star, Trash2, X, XCircle
+  ArrowUpRight, ChevronRight, GitBranch, Loader2, MoreHorizontal, Plus, ShieldAlert, ShoppingBag, SlidersHorizontal, Sparkles, Star, Trash2, X
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { formatRelativeTime } from '@/acp/conversation-selection'
 import { api, hasIpc } from '@/api'
-import { ActivityGlyph, ActivityHoverPeek, type ActivityPeekPayload, ElapsedClock } from '@/applications/ActivityPrimitives'
+import { ActivityGlyph, ActivityHoverPeek, type ActivityPeekPayload } from '@/applications/ActivityPrimitives'
 import { buildActivitySections, type ActivityKind } from '@/applications/activity-model'
 import { useAssistantAttentionCount } from '@/bot-assistant/usePersonalAssistant'
 import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '@/conversation-workbench/SessionDeleteConfirmModal'
@@ -79,6 +79,15 @@ function readTimestampMs(raw: unknown): number {
     return typeof ms === 'number' && Number.isFinite(ms) ? ms : 0
   }
   return 0
+}
+
+function splitLeadingBracketPrefix(title: string): { readonly prefix: string; readonly rest: string } | null {
+  const matched = /^【([^】]{1,18})】\s*(.+)$/u.exec(title)
+  if (!matched) return null
+  const prefix = matched[1]?.trim()
+  const rest = matched[2]?.trim()
+  if (!prefix || !rest) return null
+  return { prefix, rest }
 }
 
 function buildFocusConversations(
@@ -796,17 +805,25 @@ export function WorkspaceNavigation({
                       aria-current={selectedFocus ? 'page' : undefined}
                       className="collab-nav-conv-main"
                     >
-                      {entry.activityKind !== 'idle' ? (
-                        <ActivityGlyph kind={entry.activityKind} size="sm" />
-                      ) : entry.avatarId ? (
-                        <AgentAvatar avatarId={entry.avatarId} size={16} />
+                      {entry.avatarId ? (
+                        <AgentAvatar avatarId={entry.avatarId} size={18} />
                       ) : (
-                        <span className="grid h-4 w-4 shrink-0 place-items-center text-my-icon-secondary" aria-hidden="true">
+                        <span className="collab-nav-conv-avatar-fallback" aria-hidden="true">
                           <Sparkles size={13} />
                         </span>
                       )}
                       <span className="collab-nav-conv-title">
-                        {entry.title}
+                        {(() => {
+                          const parts = splitLeadingBracketPrefix(entry.title)
+                          if (!parts) return entry.title
+                          return (
+                            <>
+                              <span className="collab-nav-conv-prefix">{parts.prefix}</span>
+                              <span className="collab-nav-conv-sep" aria-hidden="true">·</span>
+                              <span>{parts.rest}</span>
+                            </>
+                          )
+                        })()}
                       </span>
                     </button>
                     <div
@@ -841,17 +858,10 @@ export function WorkspaceNavigation({
                                 entry.peek?.isHighRisk ? (
                                   <ShieldAlert size={13} className="text-my-danger-text" aria-hidden="true" />
                                 ) : (
-                                  <AlertCircle size={13} className="text-my-warning-text" aria-hidden="true" />
+                                  <ActivityGlyph kind="approval" size="sm" />
                                 )
-                              ) : entry.activityKind === 'failed' ? (
-                                <XCircle size={13} className="text-my-danger-text" aria-hidden="true" />
-                              ) : entry.activityKind === 'running' || entry.activityKind === 'queued' ? (
-                                <ElapsedClock
-                                  sinceMs={entry.startedAtMs}
-                                  className="font-mono text-my-2xs text-my-tertiary"
-                                />
-                              ) : entry.activityKind === 'review' ? (
-                                <GitMerge size={13} className="text-my-success-text" aria-hidden="true" />
+                              ) : entry.activityKind !== 'idle' ? (
+                                <ActivityGlyph kind={entry.activityKind} size="sm" />
                               ) : timeLabel ? (
                                 <span className="collab-nav-conv-time tabular-nums">{timeLabel}</span>
                               ) : null}
@@ -929,20 +939,38 @@ export function WorkspaceNavigation({
                                 title={[entry.title, entry.originKey, entry.agentName].filter(Boolean).join(' · ')}
                                 className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left"
                               >
-                                {entry.activityKind !== 'idle' ? (
-                                  <ActivityGlyph kind={entry.activityKind} size="sm" />
-                                ) : entry.avatarId ? (
-                                  <AgentAvatar avatarId={entry.avatarId} size={16} />
+                                {entry.avatarId ? (
+                                  <AgentAvatar avatarId={entry.avatarId} size={18} />
                                 ) : (
-                                  <span className="grid h-4 w-4 shrink-0 place-items-center text-my-icon-secondary" aria-hidden="true">
+                                  <span className="collab-nav-conv-avatar-fallback" aria-hidden="true">
                                     <Sparkles size={13} />
                                   </span>
                                 )}
                                 <span className="min-w-0 flex-1 truncate text-my-sm font-normal text-inherit">
-                                  {entry.title}
+                                  {(() => {
+                                    const parts = splitLeadingBracketPrefix(entry.title)
+                                    if (!parts) return entry.title
+                                    return (
+                                      <>
+                                        <span className="collab-nav-conv-prefix">{parts.prefix}</span>
+                                        <span className="collab-nav-conv-sep" aria-hidden="true">·</span>
+                                        <span>{parts.rest}</span>
+                                      </>
+                                    )
+                                  })()}
                                 </span>
-                                {timeLabel && !isConfirming && (
-                                  <span className="shrink-0 text-my-2xs tabular-nums text-my-tertiary group-hover:hidden">{timeLabel}</span>
+                                {!isConfirming && (
+                                  entry.activityKind !== 'idle' ? (
+                                    <span className="shrink-0 inline-flex items-center group-hover:hidden">
+                                      {entry.activityKind === 'approval' && entry.peek?.isHighRisk ? (
+                                        <ShieldAlert size={13} className="text-my-danger-text" aria-hidden="true" />
+                                      ) : (
+                                        <ActivityGlyph kind={entry.activityKind} size="sm" />
+                                      )}
+                                    </span>
+                                  ) : timeLabel ? (
+                                    <span className="shrink-0 text-my-2xs tabular-nums text-my-tertiary group-hover:hidden">{timeLabel}</span>
+                                  ) : null
                                 )}
                               </button>
                               {isConfirming ? (

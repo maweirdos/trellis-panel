@@ -286,7 +286,7 @@ export function ConversationSidebarList({
       showDirBadge ? item.projectName : undefined,
     ].filter(Boolean).join(' · ') || undefined
     const leading = options?.showAgentAvatar && binding ? (
-      <AgentAvatar avatarId={binding.avatarId} size={16} />
+      <AgentAvatar avatarId={binding.avatarId} size={18} />
     ) : (options?.isBranchChild || forkChild) ? (
       <GitBranch size={12} className="text-my-icon-tertiary" aria-hidden="true" />
     ) : undefined

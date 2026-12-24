@@ -17,7 +17,7 @@
   margin-block: var(--my-space-8);
   border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
-  background: var(--my-bg-panel);
+  background: var(--my-bg-float-card);
   box-shadow: var(--my-surface-rim), var(--my-shadow-float-subtle);
   overflow: hidden;
 }
@@ -1532,7 +1532,7 @@
   margin-block: var(--my-space-10) var(--my-space-4);
   border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
-  background: var(--my-bg-panel);
+  background: var(--my-bg-float-card);
   box-shadow: var(--my-surface-rim), var(--my-shadow-float-subtle);
   overflow: hidden;
 }

@@ -54,6 +54,7 @@ export function ChatView({
         data-floating-card-open={floatingOverlayOpen ? 'true' : undefined}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       >
+        <div className="conversation-stage-backdrop" aria-hidden="true" />
         <div ref={contentRef} className="acp-content" data-empty={draftHero || undefined}>
           {children}
         </div>

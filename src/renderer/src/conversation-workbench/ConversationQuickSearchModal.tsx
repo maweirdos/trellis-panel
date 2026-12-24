@@ -198,7 +198,7 @@ export function ConversationQuickSearchModal({
             id: `action:agent:${agent.id}`,
             section: '快捷操作',
             label: `与 ${agent.name} 开始新对话`,
-            icon: <AgentAvatar avatarId={agent.avatarId} size={16} />,
+            icon: <AgentAvatar avatarId={agent.avatarId} size={18} />,
             meta: agent.spaceName,
             keywords: `${agent.name} ${agent.spaceName ?? ''} agent 智能体 新建`,
             run: () => {
@@ -280,7 +280,7 @@ export function ConversationQuickSearchModal({
           label: cleanTitle,
           ...(contentMatch?.snippet ? { snippet: contentMatch.snippet } : {}),
           icon: agent ? (
-            <AgentAvatar avatarId={agent.avatarId} size={16} />
+            <AgentAvatar avatarId={agent.avatarId} size={18} />
           ) : (
             <MessageCircle size={14} aria-hidden="true" />
           ),

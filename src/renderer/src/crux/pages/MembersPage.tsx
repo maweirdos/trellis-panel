@@ -44,9 +44,9 @@ export function MembersPage({ webInvitation }: { webInvitation?: WebInvitationCa
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
-      <PageHeader title="同事" description={shared ? `已登录的团队成员 · ${snapshot.members.length} 人，当前空间 ${spaceMemberIds.size} 人` : `本机同事名册 · ${snapshot.members.length} 人，当前空间 ${spaceMemberIds.size} 人 · 添加不会发送邀请`}
-        actions={shared ? <Button variant="primary" size="sm" disabled={busy || !canInvite} onClick={() => { if (workspace.connectionId) setInviting(true); else webInvitation?.open() }}><Plus size={14} />邀请成员</Button> : <Button variant="primary" size="sm" disabled={busy} onClick={() => setEditing('new')}><Plus size={14} />添加同事</Button>} />
-      {shared ? (
+      <PageHeader title="同事" description={`${snapshot.members.length} 人 · 当前空间 ${spaceMemberIds.size} 人`}
+        actions={shared ? <Button variant="soft" size="sm" disabled={busy || !canInvite} onClick={() => { if (workspace.connectionId) setInviting(true); else webInvitation?.open() }}><Plus size={14} />邀请成员</Button> : <Button variant="soft" size="sm" disabled={busy} onClick={() => setEditing('new')}><Plus size={14} />添加同事</Button>} />
+      {shared && canInvite && (
         <section className="my-card flex flex-wrap items-center gap-3 px-4 py-3" aria-label="团队成员邀请">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <span className="collab-tone-avatar grid h-8 w-8 shrink-0 place-items-center rounded-my-base" data-tone="indigo" aria-hidden="true">
@@ -54,34 +54,17 @@ export function MembersPage({ webInvitation }: { webInvitation?: WebInvitationCa
             </span>
             <div className="min-w-0 flex-1">
               <div className="my-item-title">邀请链接</div>
-              <div className="my-item-description">
-                {canInvite
-                  ? '一键生成通用邀请链接发给同事，对方注册或登录后即可加入；也可指定用户名授予管理员权限。'
-                  : '仅团队管理员可创建或撤销成员邀请链接。'}
-              </div>
             </div>
           </div>
           <Button
             size="sm"
             variant="surface"
-            disabled={busy || !canInvite}
+            disabled={busy}
             onClick={() => { if (workspace.connectionId) setInviting(true); else webInvitation?.open() }}
           >
             <Plus size={13} />
             创建邀请链接
           </Button>
-        </section>
-      ) : (
-        <section className="my-card flex flex-wrap items-center gap-3 px-4 py-3" aria-label="本机同事名册说明">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
-            <span className="collab-tone-avatar grid h-8 w-8 shrink-0 place-items-center rounded-my-base" data-tone="emerald" aria-hidden="true">
-              <Link2 size={15} />
-            </span>
-            <div className="min-w-0 flex-1">
-              <div className="my-item-title">当前处于本机工作台</div>
-              <div className="my-item-description">本机名册仅用于离线分配与模拟协作；如需向真实同事发送邀请链接，请先登录团队账号并创建或加入团队。</div>
-            </div>
-          </div>
         </section>
       )}
       <div className="flex flex-wrap items-center gap-3">

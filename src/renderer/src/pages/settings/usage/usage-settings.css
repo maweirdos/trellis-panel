@@ -104,7 +104,7 @@
 
 .my-root .usage-cycle-trigger-pct {
   font-size: var(--my-text-2xs);
-  font-weight: var(--my-weight-semibold);
+  font-weight: var(--my-weight-medium);
   font-variant-numeric: tabular-nums;
   color: var(--my-txt-meter-healthy);
 }
@@ -427,7 +427,7 @@
 
 .my-root .usage-cycle-option-pct {
   font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-semibold);
+  font-weight: var(--my-weight-medium);
   font-variant-numeric: tabular-nums;
   color: var(--my-txt-meter-healthy);
 }
@@ -1946,7 +1946,7 @@
 .my-root .usage-tg-provider-name {
   margin: 0;
   font-size: var(--my-text-md);
-  font-weight: var(--my-weight-semibold);
+  font-weight: var(--my-weight-medium);
   color: var(--my-txt-primary);
 }
 
@@ -1961,7 +1961,7 @@
   background: var(--my-bg-layer-3);
   color: var(--my-txt-tertiary);
   font-size: var(--my-text-2xs);
-  font-weight: var(--my-weight-semibold);
+  font-weight: var(--my-weight-medium);
   font-variant-numeric: tabular-nums;
 }
 
@@ -2057,7 +2057,7 @@
 
 .my-root .usage-tg-row-title {
   font-size: var(--my-text-md);
-  font-weight: var(--my-weight-semibold);
+  font-weight: var(--my-weight-medium);
   letter-spacing: var(--my-tracking-tight);
   color: var(--my-txt-primary);
   max-width: 280px;
@@ -2124,7 +2124,7 @@
 
 .my-root .usage-tg-gauge-pct {
   font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-semibold);
+  font-weight: var(--my-weight-medium);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }

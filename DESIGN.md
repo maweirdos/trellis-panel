@@ -20,58 +20,60 @@ colors:
   light-bg-brand-plate: "#f4f4f4"
   light-txt-on-brand-plate: "#141414"
   light-txt-on-accent: "#ffffff"
-  light-bg-shell: "#f5f5f5"
-  light-bg-sidebar: "#f9f9f9"
-  light-bg-canvas: "#ffffff"
+  light-bg-shell: "#eceef3"
+  light-bg-sidebar: "#f2f4f7"
+  light-bg-canvas: "#fbfcfd"
+  light-bg-chat-stage: "#fbfcfd"
   light-bg-panel: "#ffffff"
-  light-bg-panel-header: "#fafafa"
+  light-bg-panel-header: "#f7f8fb"
   light-bg-input: "#ffffff"
   light-bg-elevated: "#ffffff"
-  light-bg-layer-1: "#fbfbfb"
-  light-bg-layer-2-active: "color-mix(in oklab, #141414 9%, #ffffff)"
-  light-bg-layer-3: "#f3f3f3"
-  light-bg-layer-3-hover: "color-mix(in oklab, #141414 5%, #f3f3f3)"
-  light-bg-layer-3-active: "color-mix(in oklab, #141414 9%, #f3f3f3)"
+  light-bg-layer-1: "#f4f6fa"
+  light-bg-layer-2-active: "color-mix(in oklab, #171717 8.5%, #ffffff)"
+  light-bg-layer-3: "#eef1f6"
+  light-bg-layer-3-hover: "color-mix(in oklab, #171717 4.5%, #eef1f6)"
+  light-bg-layer-3-active: "color-mix(in oklab, #171717 8.5%, #eef1f6)"
   light-bg-layer-transparent: "transparent"
   light-bg-layer-transparent-hover: "color-mix(in oklab, #141414 5%, transparent)"
   light-bg-layer-transparent-active: "color-mix(in oklab, #141414 9%, transparent)"
   light-bg-layer-disabled: "color-mix(in oklab, #141414 9%, transparent)"
-  light-bg-navigation-hover: "color-mix(in oklab, #141414 4%, transparent)"
-  light-bg-navigation-selected: "#ededed"
-  light-border-shell: "#e6e6e6"
-  light-border-input: "#e2e2e2"
-  light-border-subtle: "color-mix(in oklab, #141414 7.5%, transparent)"
-  light-border-subtle-1: "color-mix(in oklab, #141414 12%, transparent)"
-  light-border-strong: "color-mix(in oklab, #141414 15%, transparent)"
-  light-border-strong-1: "color-mix(in oklab, #141414 22%, transparent)"
+  light-bg-navigation-hover: "color-mix(in oklab, #171717 4%, transparent)"
+  light-bg-navigation-selected: "#e5e9f0"
+  light-border-shell: "#dfe3eb"
+  light-border-input: "#dde1ea"
+  light-border-subtle: "color-mix(in oklab, #171717 6.5%, transparent)"
+  light-border-subtle-1: "color-mix(in oklab, #171717 10.5%, transparent)"
+  light-border-strong: "color-mix(in oklab, #171717 14%, transparent)"
+  light-border-strong-1: "color-mix(in oklab, #171717 20%, transparent)"
   light-border-disabled: "color-mix(in oklab, #141414 5%, transparent)"
-  light-txt-primary: "#141414"
-  light-settings-label: "color-mix(in oklab, #141414 50%, color-mix(in oklab, #141414 72%, transparent))"
-  light-item-title: "color-mix(in oklab, #141414 50%, color-mix(in oklab, #141414 72%, transparent))"
-  light-item-description: "#666666"
-  light-txt-secondary: "color-mix(in oklab, #141414 72%, transparent)"
-  light-txt-tertiary: "#666666"
-  light-txt-placeholder: "color-mix(in oklab, #141414 40%, transparent)"
-  light-txt-disabled: "color-mix(in oklab, #141414 36%, transparent)"
-  light-txt-icon-primary: "#141414"
-  light-txt-icon-secondary: "color-mix(in oklab, #141414 70%, transparent)"
-  light-txt-icon-tertiary: "#666666"
+  light-txt-primary: "#171717"
+  light-txt-chat: "#222222"
+  light-settings-label: "#292929"
+  light-item-title: "#292929"
+  light-item-description: "#6e6e6e"
+  light-txt-secondary: "#4d4d4d"
+  light-txt-tertiary: "#6e6e6e"
+  light-txt-placeholder: "#949494"
+  light-txt-disabled: "color-mix(in oklab, #171717 34%, transparent)"
+  light-txt-icon-primary: "#1f1f1f"
+  light-txt-icon-secondary: "#5c6370"
+  light-txt-icon-tertiary: "#7a8290"
   light-focus-ring: "color-mix(in oklab, #141414 28%, transparent)"
   light-selection-bg: "color-mix(in oklab, #141414 16%, transparent)"
   light-bg-backdrop: "rgba(0, 0, 0, 0.16)"
   light-bg-danger-primary: "#bf2c22"
   light-bg-danger-primary-hover: "#a5261d"
   light-bg-danger-primary-active: "#8b2018"
-  light-bg-danger-subtle: "#fbeae9"
+  light-bg-danger-subtle: "color-mix(in oklab, #dc2626 9%, transparent)"
   light-border-danger-strong: "#bf2c22"
-  light-txt-danger-primary: "#a5261d"
+  light-txt-danger-primary: "#b42318"
   light-txt-on-color: "#ffffff"
-  light-bg-info-subtle: "#eff6ff"
+  light-bg-info-subtle: "color-mix(in oklab, #2563eb 8%, transparent)"
   light-txt-info-primary: "#1447e6"
-  light-bg-success-subtle: "#e4f6e9"
-  light-txt-success-primary: "#25743b"
-  light-bg-warning-subtle: "#fef3c6"
-  light-txt-warning-primary: "#973c00"
+  light-bg-success-subtle: "color-mix(in oklab, #16a34a 10%, transparent)"
+  light-txt-success-primary: "#1c6e35"
+  light-bg-warning-subtle: "color-mix(in oklab, #ea580c 10%, transparent)"
+  light-txt-warning-primary: "#a84300"
   dark-bg-accent-primary: "#d8d8d8"
   dark-bg-accent-primary-hover: "#e6e6e6"
   dark-bg-accent-primary-active: "#c4c4c4"
@@ -79,70 +81,71 @@ colors:
   dark-button-primary-hover: "#efefef"
   dark-button-primary-active: "#cfcfcf"
   dark-button-primary-text: "#141414"
-  dark-button-soft-bg: "#2c2c2c"
-  dark-button-soft-hover: "#343434"
-  dark-button-soft-active: "#3c3c3c"
-  dark-button-soft-text: "#e6e6e6"
+  dark-button-soft-bg: "#303030"
+  dark-button-soft-hover: "#3a3a3a"
+  dark-button-soft-active: "#434343"
+  dark-button-soft-text: "#ececec"
   dark-button-surface-bg: "#262626"
   dark-button-surface-hover: "#2d2d2d"
   dark-button-surface-active: "#343434"
   dark-txt-on-accent: "#121212"
-  dark-bg-shell: "#121212"
-  dark-bg-sidebar: "#161616"
-  dark-bg-canvas: "#1b1b1b"
-  dark-bg-panel: "#222222"
-  dark-bg-panel-header: "#262626"
-  dark-bg-input: "#161616"
-  dark-bg-elevated: "#2a2a2a"
+  dark-bg-shell: "#0c0c0d"
+  dark-bg-sidebar: "#151517"
+  dark-bg-canvas: "#131315"
+  dark-bg-chat-stage: "#0f0f10"
+  dark-bg-panel: "#1b1b1f"
+  dark-bg-panel-header: "#212126"
+  dark-bg-input: "#121215"
+  dark-bg-elevated: "#27272c"
   dark-bg-brand-badge: "#2c2c2c"
   dark-bg-brand-plate: "#ececec"
   dark-txt-on-brand-plate: "#181818"
-  dark-bg-layer-1: "#1f1f1f"
-  dark-bg-layer-2-active: "color-mix(in oklab, #ffffff 10%, #222222)"
-  dark-bg-layer-3: "#2a2a2a"
-  dark-bg-layer-3-hover: "color-mix(in oklab, #ffffff 6%, #2a2a2a)"
-  dark-bg-layer-3-active: "color-mix(in oklab, #ffffff 10%, #2a2a2a)"
+  dark-bg-layer-1: "#161619"
+  dark-bg-layer-2-active: "color-mix(in oklab, #ffffff 9.5%, #1b1b1f)"
+  dark-bg-layer-3: "#27272c"
+  dark-bg-layer-3-hover: "color-mix(in oklab, #ffffff 5.5%, #27272c)"
+  dark-bg-layer-3-active: "color-mix(in oklab, #ffffff 9.5%, #27272c)"
   dark-bg-layer-transparent: "transparent"
   dark-bg-layer-transparent-hover: "color-mix(in oklab, #ffffff 6%, transparent)"
   dark-bg-layer-transparent-active: "color-mix(in oklab, #ffffff 10%, transparent)"
   dark-bg-layer-disabled: "color-mix(in oklab, #ffffff 10%, transparent)"
-  dark-bg-navigation-hover: "color-mix(in oklab, #ffffff 5%, transparent)"
-  dark-bg-navigation-selected: "#282828"
-  dark-border-shell: "#262626"
-  dark-border-input: "#333333"
-  dark-border-subtle: "color-mix(in oklab, #ffffff 7%, transparent)"
-  dark-border-subtle-1: "color-mix(in oklab, #ffffff 11%, transparent)"
-  dark-border-strong: "color-mix(in oklab, #ffffff 14%, transparent)"
-  dark-border-strong-1: "color-mix(in oklab, #ffffff 21%, transparent)"
+  dark-bg-navigation-hover: "color-mix(in oklab, #ffffff 4.5%, transparent)"
+  dark-bg-navigation-selected: "#232327"
+  dark-border-shell: "#202024"
+  dark-border-input: "#2c2c32"
+  dark-border-subtle: "color-mix(in oklab, #ffffff 6.5%, transparent)"
+  dark-border-subtle-1: "color-mix(in oklab, #ffffff 10%, transparent)"
+  dark-border-strong: "color-mix(in oklab, #ffffff 13.5%, transparent)"
+  dark-border-strong-1: "color-mix(in oklab, #ffffff 20%, transparent)"
   dark-border-disabled: "color-mix(in oklab, #ffffff 5%, transparent)"
-  dark-txt-primary: "#e6e6e6"
-  dark-txt-chat: "#e2e2e2"
-  dark-settings-label: "color-mix(in oklab, #e6e6e6 72%, #b8b8b8)"
-  dark-item-title: "color-mix(in oklab, #e6e6e6 72%, #b8b8b8)"
-  dark-item-description: "#9e9e9e"
-  dark-txt-secondary: "#b8b8b8"
-  dark-txt-tertiary: "#9e9e9e"
-  dark-txt-placeholder: "color-mix(in oklab, #e6e6e6 46%, transparent)"
-  dark-txt-disabled: "color-mix(in oklab, #e6e6e6 38%, transparent)"
-  dark-txt-icon-primary: "#e6e6e6"
-  dark-txt-icon-secondary: "#b8b8b8"
-  dark-txt-icon-tertiary: "#9c9c9c"
+  dark-txt-primary: "#ececec"
+  dark-txt-chat: "#dfdfdf"
+  dark-settings-label: "#d8d8d8"
+  dark-item-title: "#d8d8d8"
+  dark-item-description: "#878787"
+  dark-txt-secondary: "#a8a8a8"
+  dark-txt-tertiary: "#878787"
+  dark-txt-placeholder: "color-mix(in oklab, #ececec 42%, transparent)"
+  dark-txt-disabled: "color-mix(in oklab, #ececec 34%, transparent)"
+  dark-txt-icon-primary: "#e4e4e4"
+  dark-txt-icon-secondary: "#9ca3af"
+  dark-txt-icon-tertiary: "#7f8591"
   dark-focus-ring: "color-mix(in oklab, #ffffff 34%, transparent)"
   dark-selection-bg: "color-mix(in oklab, #ffffff 18%, transparent)"
   dark-bg-backdrop: "rgba(0, 0, 0, 0.56)"
   dark-bg-danger-primary: "#bf2c22"
   dark-bg-danger-primary-hover: "#a5261d"
   dark-bg-danger-primary-active: "#8b2018"
-  dark-bg-danger-subtle: "#3c0e0b"
-  dark-border-danger-strong: "#e8847d"
-  dark-txt-danger-primary: "#eea5a0"
+  dark-bg-danger-subtle: "color-mix(in oklab, #ec6156 14%, transparent)"
+  dark-border-danger-strong: "#ec6156"
+  dark-txt-danger-primary: "#ea837a"
   dark-txt-on-color: "#f4f4f4"
-  dark-bg-info-subtle: "#0d1b44"
-  dark-txt-info-primary: "#8ec5ff"
-  dark-bg-success-subtle: "#11361c"
-  dark-txt-success-primary: "#6cd088"
-  dark-bg-warning-subtle: "#501d01"
-  dark-txt-warning-primary: "#fe9a00"
+  dark-bg-info-subtle: "color-mix(in oklab, #60a5fa 14%, transparent)"
+  dark-txt-info-primary: "#7eb5f7"
+  dark-bg-success-subtle: "color-mix(in oklab, #4ac479 14%, transparent)"
+  dark-txt-success-primary: "#63c780"
+  dark-bg-warning-subtle: "color-mix(in oklab, #f39b43 14%, transparent)"
+  dark-txt-warning-primary: "#e8a24a"
   midnight-bg-accent-primary: "#e4e7ef"
   midnight-bg-accent-primary-hover: "#f3f4f7"
   midnight-bg-accent-primary-active: "#cfd4e0"
@@ -153,52 +156,53 @@ colors:
   midnight-button-soft-bg: "#343844"
   midnight-button-soft-hover: "#3e4250"
   midnight-button-soft-active: "#474c5b"
-  midnight-button-soft-text: "#f3f4f7"
+  midnight-button-soft-text: "#eef1f7"
   midnight-button-surface-bg: "#2a2e38"
   midnight-button-surface-hover: "#323743"
   midnight-button-surface-active: "#3a404e"
   midnight-txt-on-accent: "#0a0b0d"
-  midnight-bg-shell: "#121317"
-  midnight-bg-sidebar: "#17191f"
-  midnight-bg-canvas: "#1c1e24"
-  midnight-bg-panel: "#24272f"
-  midnight-bg-panel-header: "#2a2d36"
-  midnight-bg-input: "#17191f"
-  midnight-bg-composer: "#21242c"
-  midnight-bg-elevated: "#2f323c"
+  midnight-bg-shell: "#0a0d14"
+  midnight-bg-sidebar: "#131823"
+  midnight-bg-canvas: "#10151f"
+  midnight-bg-chat-stage: "#0c1018"
+  midnight-bg-panel: "#18202e"
+  midnight-bg-panel-header: "#1f2838"
+  midnight-bg-input: "#111622"
+  midnight-bg-composer: "color-mix(in oklab, #1a2130 88%, transparent)"
+  midnight-bg-elevated: "#263042"
   midnight-bg-brand-badge: "#2e323c"
   midnight-bg-brand-plate: "#f3f4f7"
   midnight-txt-on-brand-plate: "#121317"
-  midnight-bg-layer-1: "#202229"
-  midnight-bg-layer-2-active: "color-mix(in oklab, #eef2ff 10%, #24272f)"
-  midnight-bg-layer-3: "#2f323c"
-  midnight-bg-layer-3-hover: "color-mix(in oklab, #eef2ff 6%, #2f323c)"
-  midnight-bg-layer-3-active: "color-mix(in oklab, #eef2ff 10%, #2f323c)"
+  midnight-bg-layer-1: "#141a26"
+  midnight-bg-layer-2-active: "color-mix(in oklab, #dce4ff 9.5%, #18202e)"
+  midnight-bg-layer-3: "#263042"
+  midnight-bg-layer-3-hover: "color-mix(in oklab, #dce4ff 5.5%, #263042)"
+  midnight-bg-layer-3-active: "color-mix(in oklab, #dce4ff 9.5%, #263042)"
   midnight-bg-layer-transparent: "transparent"
   midnight-bg-layer-transparent-hover: "color-mix(in oklab, #eef2ff 6%, transparent)"
   midnight-bg-layer-transparent-active: "color-mix(in oklab, #eef2ff 10%, transparent)"
   midnight-bg-layer-disabled: "color-mix(in oklab, #eef2ff 10%, transparent)"
-  midnight-bg-navigation-hover: "color-mix(in oklab, #eef2ff 5.5%, transparent)"
-  midnight-bg-navigation-selected: "#2d313b"
-  midnight-border-shell: "#262933"
-  midnight-border-input: "#343844"
-  midnight-border-subtle: "color-mix(in oklab, #eef2ff 8%, transparent)"
-  midnight-border-subtle-1: "color-mix(in oklab, #eef2ff 12%, transparent)"
-  midnight-border-strong: "color-mix(in oklab, #eef2ff 15%, transparent)"
-  midnight-border-strong-1: "color-mix(in oklab, #eef2ff 22%, transparent)"
+  midnight-bg-navigation-hover: "color-mix(in oklab, #dce4ff 5%, transparent)"
+  midnight-bg-navigation-selected: "#202736"
+  midnight-border-shell: "#1e2536"
+  midnight-border-input: "#2a3346"
+  midnight-border-subtle: "color-mix(in oklab, #dce4ff 6.8%, transparent)"
+  midnight-border-subtle-1: "color-mix(in oklab, #dce4ff 10.5%, transparent)"
+  midnight-border-strong: "color-mix(in oklab, #dce4ff 14.5%, transparent)"
+  midnight-border-strong-1: "color-mix(in oklab, #dce4ff 21%, transparent)"
   midnight-border-disabled: "color-mix(in oklab, #eef2ff 5%, transparent)"
-  midnight-txt-primary: "#f3f4f7"
-  midnight-txt-chat: "#eceef2"
-  midnight-settings-label: "color-mix(in oklab, #f3f4f7 72%, #b8bcc8)"
-  midnight-item-title: "color-mix(in oklab, #f3f4f7 72%, #b8bcc8)"
-  midnight-item-description: "#9a9fae"
-  midnight-txt-secondary: "#b8bcc8"
-  midnight-txt-tertiary: "#9a9fae"
-  midnight-txt-placeholder: "color-mix(in oklab, #f3f4f7 44%, transparent)"
-  midnight-txt-disabled: "color-mix(in oklab, #f3f4f7 38%, transparent)"
-  midnight-txt-icon-primary: "#f3f4f7"
-  midnight-txt-icon-secondary: "#b8bcc8"
-  midnight-txt-icon-tertiary: "#9a9fae"
+  midnight-txt-primary: "#eef1f7"
+  midnight-txt-chat: "#dfe4ef"
+  midnight-settings-label: "#d6dbe8"
+  midnight-item-title: "#d6dbe8"
+  midnight-item-description: "#858ea6"
+  midnight-txt-secondary: "#a5adc2"
+  midnight-txt-tertiary: "#858ea6"
+  midnight-txt-placeholder: "color-mix(in oklab, #eef1f7 42%, transparent)"
+  midnight-txt-disabled: "color-mix(in oklab, #eef1f7 34%, transparent)"
+  midnight-txt-icon-primary: "#e4e8f2"
+  midnight-txt-icon-secondary: "#98a3bc"
+  midnight-txt-icon-tertiary: "#7d89a6"
   midnight-focus-ring: "color-mix(in oklab, #fafafb 36%, transparent)"
   midnight-selection-bg: "color-mix(in oklab, #4da3ff 24%, transparent)"
   midnight-bg-backdrop: "rgba(10, 11, 13, 0.62)"
@@ -207,14 +211,14 @@ colors:
   midnight-bg-danger-primary-active: "#921d18"
   midnight-bg-danger-subtle: "color-mix(in oklab, #ff453a 15%, transparent)"
   midnight-border-danger-strong: "#ff453a"
-  midnight-txt-danger-primary: "#ff6961"
+  midnight-txt-danger-primary: "#ef7c75"
   midnight-txt-on-color: "#fafafb"
   midnight-bg-info-subtle: "color-mix(in oklab, #4da3ff 15%, transparent)"
-  midnight-txt-info-primary: "#6eb5ff"
+  midnight-txt-info-primary: "#72b4fa"
   midnight-bg-success-subtle: "color-mix(in oklab, #30d158 15%, transparent)"
-  midnight-txt-success-primary: "#4ad96d"
+  midnight-txt-success-primary: "#59cc7a"
   midnight-bg-warning-subtle: "color-mix(in oklab, #ff9f0a 15%, transparent)"
-  midnight-txt-warning-primary: "#ffb340"
+  midnight-txt-warning-primary: "#f0aa4c"
 typography:
   micro:
     fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
@@ -270,7 +274,7 @@ typography:
   settings-label:
     fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
     fontSize: "13px"
-    fontWeight: 500
+    fontWeight: 400
     lineHeight: 1.45
   item-title:
     fontFamily: "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui, sans-serif"
@@ -666,18 +670,22 @@ Crux 提供三套正式主题：清透纸白（`light`）、中性炭黑（`dark
   4. `bg-elevated`（弹出菜单、浮动抽屉、工具提示）。
 - **环境微阴影与高光内描边 (Ambient Shadow & Inset Border)**：
   - 卡片与面板禁用生硬的大面积模糊黑影。
-  - 浅色模式下采用双层微阴影配合半透明内微描边：`box-shadow: 0 1px 2px 0 rgba(0, 0, 0, 0.04), 0 1px 3px 0 rgba(0, 0, 0, 0.02); border: 1px solid rgba(0, 0, 0, 0.06);`。
-  - 深色模式（`dark`）通过舒展的多级中性石墨灰阶递进拉开空间，使用克制的细描边（`border: 1px solid color-mix(in oklab, #ffffff 7%, transparent)`）配合轻柔顶边微光（`--my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.06)`），**禁止**在卡片外缘叠加额外 `0.5px` 半透明白圈或高亮 `16%` 顶边，避免产生“亮线牢笼感”与边缘泛灰雾。
-  - 曜夜暗色模式（`midnight`，参考 Yokera 暗色体系）采用微冷蓝岩灰阶梯（`#121317 → #17191f → #1c1e24 → #24272f → #2f323c`），以 `8%` 冷白发丝边（`color-mix(in oklab, #eef2ff 8%, transparent)`）配合更通透的顶部折射微光（`--my-surface-rim: inset 0 1px 0 rgba(255, 255, 255, 0.11)`）和深景深分层阴影，呈现冷峻克制的类玻璃暗色质感，同时维持不透明实色浮层以保障 Windows ClearType 锐利中文渲染。
+  - 浅色模式（`light`）采用清晰的三级冷雾与纸白分层（`#eceef3` 外壳 → `#f2f4f7` 侧栏 → `#fbfcfd` 主画布与对话舞台 → `#ffffff` 卡片与浮层），彻底消除灰蒙发雾感；卡片采用克制的微阴影配合顶部微光与 1px 发丝边（`--my-surface-rim` + `--my-shadow-raised-100` + `color-mix(in oklab, #171717 6.5%, transparent)`）。
+  - 深色模式（`dark`）采用沉静深景深炭黑阶梯（`#0c0c0d` 外壳 → `#0f0f10` 对话舞台 / `#131315` 工作画布 → `#151517` 侧栏 → `#1b1b1f` 卡片面板 → `#212126` 卡片表头 → `#27272c` 浮层与槽位），配合 `6.5%` 发丝细边与 `6.5%` 轻柔顶边微光（`--my-surface-rim`），卡片稳定浮于画布之上，绝不平贴发糊。
+  - 曜夜暗色模式（`midnight`，参考 Yokera 暗色体系）采用深曜冷蓝岩灰阶梯（`#0a0d14` 外壳 → `#0c1018` 对话舞台 / `#10151f` 工作画布 → `#131823` 侧栏 → `#18202e` 卡片面板 → `#1f2838` 表头 → `#263042` 浮层），以 `6.8%` 冷白发丝边（`color-mix(in oklab, #dce4ff 6.8%, transparent)`）配合 `8%` 冷蓝折射微光（`--my-surface-rim`）和深景深阴影呈现克制通透的现代暗色质感。
+- **深景深浮空舞台与滚动感知顶栏 (Deep-Stage Canvas & Scroll-Aware Header)**：
+  - 对话舞台（`--my-bg-chat-stage`）在保留角落品牌点阵像素水印（`conversation-pixels.svg`）的基础上叠加极轻径向微点阵参照面（`--my-canvas-field-dot` / `--my-canvas-field-accent`）与柔光聚光（`--my-canvas-ambient-glow`），使正文阅读流、半透编写器（`--my-bg-composer`）与结果卡片自然离面悬浮。
+  - 对话顶栏在位于顶部时保持透明底边、与画布通天相连；一旦内容滚出首屏（`.conversation-timeline[data-fade-top='true']`），平滑显出 `1px solid var(--my-border-subtle)` 发丝分隔线，并取消覆盖于首行正文上的灰雾渐隐条，避免首行文字发虚。
 - **发丝级微描边 (Hairline Border)**：边框采用极低透明度（浅色 `rgba(0, 0, 0, 0.06)`，深色 `color-mix(in oklab, #ffffff 7%, transparent)`）的 1px 发丝微线，避免纯实色灰线或高亮度白线对背景的生硬割裂。
 - **边缘渐隐遮罩 (Edge Fade / Scrim)**：在横向滚动的标签栏、工作区顶栏工具条及长列表边缘，使用基于滚动位置动态感知的 CSS `mask-image`（配合 `.my-fade-scroll` / `.my-fade-scroll-x` 与全局 `installScrollEdgeFades()`）。**严禁静态常驻双向渐隐**——仅当某侧真实存在滚出可视区的内容时才在该侧启用 16px 边缘渐隐，处于顶部/底部/左侧/右侧尽头或未溢出时保持 100% 实色清晰，绝不淡化首尾可见条目。
 - **不透明浮层与 Windows 清晰字形守卫 (Opaque Elevated Surfaces & ClearType Guard)**：浮层（下拉菜单、模态弹窗、工具提示、通知提示条、底部浮动工具条与详情抽屉）统一使用不透明实色表面（`bg-elevated` / `bg-panel`）配合 `1px` 细描边与微阴影；全视口遮罩使用语义遮罩色 `--my-bg-backdrop`，表格 `sticky` 表头使用实色 `--my-bg-panel-header`，**禁止**在全视口遮罩或 `sticky` 表头上叠加 `backdrop-filter`（避免大面积 GPU 离屏合成与逐帧滤镜重绘）。同时，**所有进场动画终点收口为 `transform: none` 并使用 `animation-fill-mode: backwards`**（退场保留 `both`），动画结束立即释放 GPU 合成层（避免 `forwards` 锁留 `matrix(1,0,0,1,0,0)`）以保留 Windows ClearType 次像素锐利中文渲染。
 
 ### 2.2 微排版与字体灰度阶梯 (Micro-typography)
-- **严苛的明度阶梯**：严禁全页面使用同一种黑/白色文字，严格采用 `R = G = B` 纯中性灰度体系，避免偏蓝紫或发灰混浊，建立 3 层阶梯：
-  - **主要内容（Primary）**：清晰防眩光主字（浅色 `#141414` / 深色 `#e6e6e6`，暗色与画布/面板维持约 12.8:1~14:1 护眼对比区，规避纯白 `#fafafa` 带来的散光光晕），用于核心标题、激活导航与主操作名称；暗色聊天正文采用 `#e2e2e2`。
-  - **次要内容（Secondary）**：浅色约 72% 墨度；深色采用纯中性明灰 `#b8b8b8`（`txt-secondary`），图标次色使用实色 `#b8b8b8` 而非透明淡化白，避免暗底发糊。
-  - **辅助弱化（Tertiary / Hint）**：浅色 `#666666`；深色 `#9e9e9e`（`txt-tertiary` / `item-description`，图标弱色 `#9c9c9c`），用于元数据、时间戳、快捷键标签与分组说明，在深底及浮层上均满足 WCAG AA（≥ 4.5:1）可读性，消除 12px 中文发虚。
+- **严苛的明度阶梯**：严禁全页面使用同一种黑/白色文字，建立清晰可读的三层主次阶梯，并确保中性图标（`icon-secondary` / `icon-tertiary`）在三套主题下具备清晰的光学轮廓：
+  - **主要内容（Primary）**：清晰防眩光主字（浅色 `#171717` / 深色 `#ececec` / 曜夜 `#eef1f7`），用于核心标题、激活导航与主操作名称；聊天正文使用护眼柔化墨阶（浅色 `#222222` / 深色 `#dfdfdf` / 曜夜 `#dfe4ef`）。
+  - **次要内容（Secondary）**：浅色 `#4d4d4d`、深色 `#a8a8a8`、曜夜 `#a5adc2`；次级图标色分别校准为 `#5c6370` / `#9ca3af` / `#98a3bc`，确保清爽锐利不发糊。
+  - **辅助弱化（Tertiary / Hint）**：浅色 `#6e6e6e`、深色 `#878787`、曜夜 `#858ea6`（弱图标色 `#7a8290` / `#7f8591` / `#7d89a6`），用于元数据、时间戳、快捷键标签与分组头。
+- **全站统一 400 锐利导航与前缀排版**：工作台侧栏、本机对话侧栏、资料空间侧栏、机器与 Runtime 侧栏及设置导航均保持 **`400` 锐利常规字重**（含选中态与设置行标签），依靠选中底面与墨色明度差区分当前项，杜绝 Windows DirectWrite 下 `13px` 中文发粗；侧栏对话行中形如 `【模块】标题` 的方括号前缀自动拆分为同基线弱化前缀 + 细中点（`模块 · 标题`，完整原文保留于 `title`）。
 - **字重与字距韵律 (Weight & Tracking)**：
   - 核心标题与卡片指标采用中等字重（500/600），字距微收紧（`-0.01em ~ -0.02em`），呈现紧实有力的品质感。
   - 小字号辅助标签（11px/12px）及全大写分类标题（如 `NAVIGATION`、`WORKSPACE`）字距适度拉宽（`+0.04em ~ +0.06em`），增强可读性与高级感。
@@ -731,10 +739,11 @@ Crux 提供三套正式主题：清透纸白（`light`）、中性炭黑（`dark
 
 ## 3. 色彩系统 (Colors)
 
-主操作使用纯平反差中性色（无渐变、无拟物顶边）。蓝、绿、橙、红分别表达信息、成功、警告与危险状态。颜色来自 `packages/workspace-ui/src/styles/my-tokens.css`，保留源文件中的 `color-mix(in oklab, …)`，不另换近似色。全系中性表面与文字严格遵循 `R = G = B` 零蓝紫偏色原则。浅色以纯净纸白为主画布（`#ffffff`）配微浅冷雾外框与侧栏（`#f5f5f5` / `#f9f9f9`），彻底去掉传统灰蒙感。深色以舒展通透的中性石墨灰构建清晰五级层次（`#121212` 外框 → `#161616` 侧栏与抽屉托盘 → `#1b1b1b` 主画布 → `#222222` 卡片面板 → `#2a2a2a` 浮层与卡片内图标槽），避开逼近纯黑的死黑压抑，兼顾白天环境抗反光与长时读写护眼。
+主操作使用纯平反差中性色（无渐变、无拟物顶边）。蓝、绿、橙、红分别表达信息、成功、警告与危险状态。颜色来自 `packages/workspace-ui/src/styles/my-tokens.css`，保留源文件中的 `color-mix(in oklab, …)`，不另换近似色。浅色以纯净纸白为主画布与对话舞台（`#fbfcfd`）配清透冷雾外壳与侧栏（`#eceef3` / `#f2f4f7`）与纯白微浮面板（`#ffffff`），彻底消除灰蒙感。深色以沉静深景深炭黑构建清晰层次（`#0c0c0d` 外壳 → `#0f0f10` 对话舞台 / `#131315` 工作画布 → `#151517` 侧栏 → `#1b1b1f` 卡片面板 → `#212126` 卡片表头 → `#27272c` 浮层与槽位），兼顾专注沉浸感与清晰的面板分离度。
 
-- `bg-shell`、`bg-sidebar`、`bg-canvas` 区分外壳、上下文导航/抽屉托盘与主画布；`bg-panel` 承载内容卡片，`bg-panel-header`（深色 `#262626`）区分分组标题，`bg-layer-3`（深色 `#2a2a2a`）承载卡片内部图标槽与抬升微组件，**严禁在 `bg-panel` 卡片内部倒挂使用更暗的 `bg-layer-1`**。
-- `bg-input` 与 `border-input` 标记可编辑区域（浅色纯白 `#ffffff` + `#e2e2e2`，深色下沉 `#161616` + `#333333`）；`txt-primary`、`txt-secondary`、`txt-tertiary` 分别承担主要内容、说明和辅助信息。
+- `bg-shell`、`bg-sidebar`、`bg-canvas` / `bg-chat-stage` 区分外壳、上下文导航/抽屉托盘与主画布；`bg-panel` 承载内容卡片，`bg-panel-header`（浅色 `#f7f8fb` / 深色 `#212126` / 曜夜 `#1f2838`）区分分组标题，`bg-layer-3`（浅色 `#eef1f6` / 深色 `#27272c` / 曜夜 `#263042`）承载卡片内部图标槽与抬升微组件，**严禁在 `bg-panel` 卡片内部倒挂使用更暗的 `bg-layer-1`**。
+- **语义联动与柔和点睛组件**：任务交付冲突顶冠与顶栏状态徽章共享克制的暖琥珀/柔红微透色温（`--my-bg-warning-subtle` / `--my-bg-danger-subtle`）；左下角运行环境更新卡在存在版本跨度时精简标题为「名称 更新」（避免版本号重复）并采用细描边柔透钴蓝轻键帽；组织字母徽章（`.collab-tone-solid`）使用极轻顶缘高光与内发丝边呈现釉面缎感；侧栏验收态提示采用带微光晕的实心翡翠圆点。
+- `bg-input` 与 `border-input` 标记可编辑区域（浅色 `#ffffff` + `#dde1ea`，深色 `#121215` + `#2c2c32`，曜夜 `#111622` + `#2a3346`）；`txt-primary`、`txt-secondary`、`txt-tertiary` 分别承担主要内容、说明和辅助信息。
 - 主操作按钮分两档消费专用令牌：强决策终结点（W4）使用 `--my-button-primary-*`（浅色 `#141414` 底 + `#ffffff` 字；深色纯平柔雾白 `#e2e2e2` 底 + `#141414` 墨字，悬停 `#efefef`，禁用渐变），工作区顶栏常驻主动作（W3）使用 `--my-button-soft-*`（浅色纯白微浮键帽 `#ffffff` + `14%` 细边 + 微投影 + `#141414` 字；深色 `#2c2c2c` + `13%` 顶微光 + `#e6e6e6` 字），并遵守**单屏唯一主焦点原则**：当右侧详情抽屉打开并承载主操作时，背景列表顶部的主操作自动降级为 `outline`，防止浅色黑块压迫与深色多亮块眩光。开关开启态、进度条与微型角标消费柔和银灰 `--my-bg-accent-primary`（深色 `#d8d8d8`）。
 - 暗色语义标签与识别头像（`--my-label-*-bg/text/icon`）保持足够明度差并配同色系 `1px` 细内轮廓（`color-mix(in oklab, currentColor 22%, transparent)`），避免深彩底融进暗色卡片而发浑。
 - **扩展语义色、四档仪表色与数据可视化规范（三主题统一校准，全站复用）**：除基础 `info / success / warning / danger` 外，`my-tokens.css` 统一提供三组系统级语义令牌，后续新页面（监控、配额、用量、运行诊断、图表等）一律直接消费，不得在业务样式里自行发明色值：
@@ -750,31 +759,32 @@ Crux 提供三套正式主题：清透纸白（`light`）、中性炭黑（`dark
 
 | 分类 | 语义令牌（CSS 变量） | 标准色值 / 表达式 | 视觉职责与对比度保障 |
 | --- | --- | --- | --- |
-| **表面阶梯** | `--my-bg-shell` | `#121317` | 应用最外壳底色、顶栏与左侧模块栏（对应 Yokera `--bg`） |
-| **表面阶梯** | `--my-bg-sidebar` | `#17191f` | 上下文侧栏、抽屉托盘与设置页画布 |
-| **表面阶梯** | `--my-bg-canvas` / `--my-bg-surface-1` | `#1c1e24` | 主工作区画布与设置卡片主体 |
-| **表面阶梯** | `--my-bg-layer-1` | `#202229` | 轻凹分组区域与次级容器底色 |
-| **表面阶梯** | `--my-bg-composer` | `#21242c` | 主对话编写器浮空托盘（高于画布一档） |
-| **表面阶梯** | `--my-bg-panel` / `--my-bg-layer-2` | `#24272f` | 内容卡片、任务面板与交互容器（对应 Yokera 主卡片灰蓝） |
-| **表面阶梯** | `--my-bg-panel-header` / `--my-bg-surface-2` | `#2a2d36` | 分组标题栏与次级强调底面 |
-| **表面阶梯** | `--my-bg-elevated` / `--my-bg-layer-3` | `#2f323c` | 弹出菜单、模态浮层、工具提示与卡片内图标槽 |
-| **输入与导航** | `--my-bg-input` / `--my-border-input` | `#17191f` / `#343844` | 下沉式输入框与搜索条 |
-| **输入与导航** | `--my-bg-navigation-selected` | `#2d313b` | 侧栏当前选中项实底 |
-| **文字阶梯** | `--my-txt-primary` / `--my-txt-chat` | `#f3f4f7` / `#eceef2` | 冷白主文字与会话正文（相对画布对比度 `15.15:1` / `14.34:1`） |
-| **文字阶梯** | `--my-txt-secondary` | `#b8bcc8` | 次要说明与菜单选项（相对浮层 `6.74:1`，高于弱化文字 `≥ 1.9`） |
-| **文字阶梯** | `--my-txt-tertiary` | `#9a9fae` | 辅助元数据、时间戳与菜单分组头（相对浮层 `4.84:1 ≥ AA`） |
-| **文字阶梯** | `--my-txt-placeholder` | `color-mix(in oklab, #f3f4f7 44%, transparent)` | 输入占位提示（相对编写器 `3.91:1`，处于 `2.2:1–4.5:1` 护眼区间） |
-| **边线与微光** | `--my-border-subtle` / `--my-border-strong` | `color-mix(in oklab, #eef2ff 8% / 15%, transparent)` | 冷白发丝描边（源自 Yokera `--line` / `--line-heavy`） |
-| **边线与微光** | `--my-surface-rim` | `inset 0 1px 0 rgba(255, 255, 255, 0.11)` | 卡片与浮层顶边微光折痕（柔和克制版 Yokera `--edge-top`） |
-| **主次按钮** | `--my-button-primary-bg` / `-text` | `#fafafb` / `#0a0b0d` | W4 高反差冷白实心主按钮（对比度 `18.88:1`，源自 Yokera `--primary-bg/fg`） |
-| **主次按钮** | `--my-button-soft-bg` / `-hover` | `#343844` / `#3e4250` | W3 微浮键帽按钮与审批次按钮（配 `15%` 细边与 `12%` 顶微光） |
-| **景深阴影** | `--my-shadow-raised-100` | `0 0 0 0.5px rgba(0, 0, 0, 0.36), 0 1px 2px rgba(0, 0, 0, 0.38)` | 行级/分段控件微投影（源自 Yokera `--shadow-row`） |
-| **景深阴影** | `--my-shadow-overlay-200` | `0 0 0 0.5px rgba(0, 0, 0, 0.52), 0 10px 24px -8px rgba(0, 0, 0, 0.46), 0 28px 64px -20px rgba(0, 0, 0, 0.64)` | 弹窗与菜单深景深阴影（源自 Yokera `--shadow-pane`） |
-| **语义状态** | Info / Running（运行中） | `#4da3ff`（文字 `#6eb5ff`） | 源自 Yokera `--cdx-running`，相对面板 `6.91:1` |
-| **语义状态** | Success / Ready（已完成） | `#30d158`（文字 `#4ad96d`） | 源自 Yokera `--cdx-success`，相对面板 `8.13:1` |
-| **语义状态** | Warning / Decision（待决策） | `#ff9f0a`（文字 `#ffb340`） | 源自 Yokera `--cdx-warning`，相对面板 `8.37:1` |
-| **语义状态** | Danger / Error（高危/失败） | `#ff453a`（实心按钮 `#c82a23` / 文字 `#ff6961`） | 源自 Yokera `--cdx-danger`；实心危险按钮加深至 `#c82a23` 保障白字 `5.28:1 ≥ AA` |
-| **原生窗口** | Windows DWM `backgroundColor` / `accentColor` | `#121317` / `#2c303a` | 与 `src/main/services/window-appearance.ts` 同步，消除白边闪烁 |
+| **表面阶梯** | `--my-bg-shell` | `#0a0d14` | 应用最外壳底色、顶栏与左侧模块栏 |
+| **表面阶梯** | `--my-bg-chat-stage` | `#0c1018` | 深景深对话阅读舞台底色 |
+| **表面阶梯** | `--my-bg-canvas` / `--my-bg-surface-1` | `#10151f` | 全站工作区主画布底色 |
+| **表面阶梯** | `--my-bg-sidebar` | `#131823` | 上下文侧栏、抽屉托盘与设置页画布 |
+| **表面阶梯** | `--my-bg-layer-1` | `#141a26` | 轻凹分组区域、看板列托盘与次级容器底色 |
+| **表面阶梯** | `--my-bg-composer` | `color-mix(in oklab, #1a2130 88%, transparent)` | 主对话编写器微透浮空托盘 |
+| **表面阶梯** | `--my-bg-panel` / `--my-bg-layer-2` | `#18202e` | 内容卡片、任务面板、设置卡片与交互容器 |
+| **表面阶梯** | `--my-bg-panel-header` / `--my-bg-surface-2` | `#1f2838` | 分组标题栏与次级强调底面 |
+| **表面阶梯** | `--my-bg-elevated` / `--my-bg-layer-3` | `#263042` | 弹出菜单、模态浮层、工具提示与卡片内图标槽 |
+| **输入与导航** | `--my-bg-input` / `--my-border-input` | `#111622` / `#2a3346` | 下沉式输入框与搜索条 |
+| **输入与导航** | `--my-bg-navigation-selected` | `#202736` | 侧栏当前选中项实底 |
+| **文字阶梯** | `--my-txt-primary` / `--my-txt-chat` | `#eef1f7` / `#dfe4ef` | 冷白主文字与护眼会话正文 |
+| **文字阶梯** | `--my-txt-secondary` / `--my-txt-icon-secondary` | `#a5adc2` / `#98a3bc` | 次要信息、导航项与次级图标 |
+| **文字阶梯** | `--my-txt-tertiary` / `--my-txt-icon-tertiary` | `#858ea6` / `#7d89a6` | 辅助元数据、时间戳、分组头与弱化图标 |
+| **文字阶梯** | `--my-txt-placeholder` | `color-mix(in oklab, #eef1f7 42%, transparent)` | 输入占位提示 |
+| **边线与微光** | `--my-border-subtle` / `--my-border-strong` | `color-mix(in oklab, #dce4ff 6.8% / 14.5%, transparent)` | 冷白发丝描边 |
+| **边线与微光** | `--my-surface-rim` | `inset 0 1px 0 rgba(214, 226, 255, 0.08)` | 卡片与浮层顶边微光折痕 |
+| **主次按钮** | `--my-button-primary-bg` / `-text` | `#fafafb` / `#0a0b0d` | W4 高反差冷白实心主按钮 |
+| **主次按钮** | `--my-button-soft-bg` / `-hover` | `#343844` / `#3e4250` | W3 微浮键帽按钮与工作区常驻创建按钮 |
+| **景深阴影** | `--my-shadow-raised-100` | `0 1px 2px rgba(4, 6, 12, 0.34)` | 行级/卡片/分段控件微投影 |
+| **景深阴影** | `--my-shadow-overlay-200` | `0 10px 24px -8px rgba(4, 6, 12, 0.46), 0 24px 56px -18px rgba(4, 6, 12, 0.58)` | 弹窗与菜单深景深阴影 |
+| **语义状态** | Info / Running（运行中） | `#4da3ff`（文字 `#72b4fa`） | 运行态与链接信息色 |
+| **语义状态** | Success / Ready（已完成） | `#30d158`（文字 `#59cc7a`） | 完成、验收就绪与健康态 |
+| **语义状态** | Warning / Decision（待决策） | `#ff9f0a`（文字 `#f0aa4c`） | 冲突顶冠、状态徽章与待决策态 |
+| **语义状态** | Danger / Error（高危/失败） | `#ff453a`（实心按钮 `#c82a23` / 文字 `#ef7c75`） | 高危审批与失败态 |
+| **原生窗口** | Windows DWM `backgroundColor` / `accentColor` | `#0a0d14` / `#1e2536` | 与 `src/main/services/window-appearance.ts` 同步，消除启窗与缩放闪烁 |
 
 ## 4. 字体排印规范 (Typography)
 
@@ -846,7 +856,14 @@ UI 行高为 1.45，标题为 1.2，文档为 1.6，会话正文为 1.75。列�
 
 静态设置面板使用表面色、分组底色与一像素边界区分层次，不加投影。选中的分段控件使用 `shadow-raised-100`；工具提示使用 `shadow-raised-200`；菜单与模态面板使用 `shadow-overlay-200`。顶栏下拉菜单通过展开背景与焦点表达状态。遮罩使用 `bg-backdrop`；投影随深浅主题取值。
 
-设置画布与导航共用 `bg-sidebar`；`PreferenceSection` 面板使用 `bg-surface-1`，分组标题使用 `bg-surface-2`。浅色分别为 `#f9f9f9`、`#ffffff`、`#f7f7f7`；中性深色（`dark`）分别为 `#161616`、`#1b1b1b`、`#262626`；曜夜暗色（`midnight`）分别为 `#17191f`、`#1c1e24`、`#2a2d36`。
+设置画布与导航共用 `bg-sidebar`；`PreferenceSection` 与 `profile-hero-card` 面板使用 `bg-panel` 配合 `--my-surface-rim` 与 `--my-shadow-raised-100` 轻浮抬升，分组标题使用 `bg-panel-header`。浅色分别为 `#f2f4f7`、`#ffffff`、`#f7f8fb`；中性深色（`dark`）分别为 `#151517`、`#1b1b1f`、`#212126`；曜夜暗色（`midnight`）分别为 `#131823`、`#18202e`、`#1f2838`。
+
+### 6.1 统一头像美术宇宙（皮克斯柔光手绘 3D）
+
+Crux 底板、侧栏与正文坚持高度中性克制，因此头像承担界面的生命力与温度。全站真人用户头像与 16 枚官方 Agent 头像均遵循同一套「皮克斯柔光手绘 3D」美术体系（详见 `.agents/skills/crux-avatar-assets/SKILL.md` 与 `src/renderer/src/assets/avatars/README.md`）：
+- **用户头像**：温润自然色柔光手绘 3D 人物胸像，圆形裁切展示于账户菜单与个人资料页。
+- **Agent 头像**：同画风无外框迷你 AI 搭档（哑光编辑色柔涂壳体 + 奶油白饰边 + 深炭灰曲面视窗 + 暖白发光竖瞳 + 辨识度头饰），与真人头像同框零割裂，且拒绝写实 C4D 金属/玻璃反光、毛绒质地与方形硬框。
+- **全站尺寸规范**：侧栏对话行、快捷搜索与下拉菜单项统一使用 `18px`（92% 满画幅导出 + 轻微 RGB 光学锐化，杜绝小图浆糊感），紧凑内联微标允许 `15px`，顶栏与面板标题 `18–24px`，Agent 卡片与选择器 `36–52px`。
 
 ## 7. 几何形状与圆角规范 (Shapes & Radii)
 
@@ -868,7 +885,7 @@ UI 行高为 1.45，标题为 1.2，文档为 1.6，会话正文为 1.75。列�
 - 默认展示内容名称、简短状态与下一步操作。完整路径、哈希、命令身份和诊断记录按需查看；权限、数据损失风险与不可逆影响在决策前明确呈现。
 - 交互视觉验收遵守 `.trellis/spec/frontend/design-principles.md`；具体几何、五档动效曲线、防抖铁律（触发器零位移、文档流 `DisclosureGrid mode="flow"` 与虚拟列表 `mode="reveal"` 分治、`ContentClamp` 长内容平滑展开、退场保留渲染态、ClearType/Sticky 合成层安全）与减少动态效果规则统一遵守 `.trellis/spec/frontend/motion-system.md` 并沿用共享令牌与 `workspace-ui` 共享动效层。
 
-- **按钮：** `ghost`、`outline`、`surface`（兼容别名 `neutral`）、`soft`、`primary`、`danger` 共享控件几何，使用 `text-sm` 与左右 12px 内边距（小号左右为 8px，高度按密度表取值，圆角固定 10px），并按 W1–W4 分层匹配字重、表面与墨色：`ghost` 与 `outline` 使用 `400` 常规字重与次文字色（图标再退半档至 `icon-tertiary`，悬停共同提亮至主色）；`surface`/`neutral` 使用 `400` 字重、`--my-button-surface-*` 微底面、一像素发丝内描边与轻投影；`soft` 使用 `400` 锐利字重与 `--my-button-soft-*` 微浮键帽承接工作区顶栏常驻主动作；`primary` 消费 `--my-button-primary-*`（`500` 字重，深色纯平柔雾白 `#e2e2e2` + `#141414` 墨字，浅色 `#141414` + `#ffffff`），同屏仅在当前聚焦区保留 **1 枚** 实心主操作（抽屉展开时背景列表主操作自动退让为 `outline`）。所有按钮保持**纯平单色（禁止渐变与拟物高光顶边）**，悬停、按下与禁用分别使用状态 token。所有可操作按钮、图标按钮、分段器与可点击卡片在鼠标激活（`:active`）或按压时，自动触发微下沉与微缩放（`transform: translateY(1px) scale(0.988)`，依托 `--my-tactile-press-y` 与 `--my-tactile-press-scale`），配合 `--my-ease-snappy` 产生紧实的机械按键触感，且**基础态必须同步声明 `transform` 过渡**以保证松手平滑回弹；全宽左对齐导航项与下拉菜单行（`.my-nav-item`、`.collab-nav-item`、`.my-menu-item`、`.my-select-option`）仅通过背景色反馈按压，禁止叠加中心缩放避免图标/文字横向偏移抖动。
+- **按钮：** `ghost`、`outline`、`surface`（兼容别名 `neutral`）、`soft`、`primary`、`danger` 共享控件几何，使用 `text-sm` 与左右 12px 内边距（小号左右为 8px，高度按密度表取值，圆角固定 10px），并按 W1–W4 分层匹配字重、表面与墨色：`ghost` 与 `outline` 使用 `400` 常规字重与次文字色（图标再退半档至 `icon-tertiary`，悬停共同提亮至主色）；`surface`/`neutral` 使用 `400` 字重、`--my-button-surface-*` 微底面、一像素发丝内描边与轻投影；`soft` 使用 `400` 锐利字重与 `--my-button-soft-*` 微浮键帽承接工作区顶栏常驻主动作；`primary` 消费 `--my-button-primary-*`（`500` 字重，深色纯平柔雾白 `#e2e2e2` + `#141414` 墨字，浅色 `#141414` + `#ffffff`），同屏仅在当前聚焦区保留 **1 枚** 实心主操作（抽屉展开时背景列表主操作自动退让为 `outline`）。所有按钮保持**纯平单色（禁止渐变与拟物高光顶边）**，悬停、按下与禁用分别使用状态 token。所有标准按钮、图标按钮、分段器、导航项与可点击卡片严格遵守**零抖动按压契约**（`--my-tactile-press-y: 0px`、`--my-tactile-press-scale: 1`、`--my-icon-hover-scale: 1`），仅通过 `45ms` 底色沉降与 `--my-shadow-pressed` 阴影收平反馈按压，`160ms` 柔和回弹，绝不在 `:hover`/`:active` 上施加位移或缩放导致文字发虚或布局抖动。
 - **输入与选择器（三层分级聚焦体系）：** 输入使用 `text-ui`、上下 9px 与左右 11px 内边距；选择器使用 `text-sm`、左右 10px 内边距。字段高度随密度变化。错误状态替换边框与柔和警示微光，禁用保留可辨识的文字与边界。普通输入 placeholder 使用 `txt-placeholder`；设置搜索框局部使用 `txt-secondary`。
   - **L1 · 无框自承载输入（零聚焦框）**：对话编写器（Composer）、命令面板搜索条（`.my-command-search`）及行内文本编辑器本身已通过容器表面、图标或光标明确表达焦点，禁止套用黑色/粗线外框；自定义无框输入统一声明 `.my-focus-none` 或 `data-focus-ring="none"` 免疫全局聚焦环。
   - **L2 · 常规表单输入与选择器（柔和 1px 微边界）**：`.my-input:focus` 与 `.my-select-trigger` 严禁叠加 2px 粗线外框；统一使用 1px 边框微提亮/加深（`--my-border-strong-1`）配合克制的 1px `--my-focus-shadow` 微光过渡。

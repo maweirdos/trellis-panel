@@ -191,7 +191,7 @@
 }
 
 .kb2-nav-row.is-selected {
-  font-weight: var(--my-weight-medium);
+  font-weight: var(--my-weight-normal);
 }
 
 .kb2-nav-label {

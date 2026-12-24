@@ -68,8 +68,9 @@
   margin: 0 0 var(--my-space-4);
   padding-inline: var(--my-space-10);
   color: var(--my-txt-tertiary);
-  font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-medium);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-normal);
+  letter-spacing: 0.03em;
   line-height: var(--my-line-ui);
 }
 
@@ -99,7 +100,7 @@
 }
 
 .my-root .my-settings-navigation-item[aria-current='page'] {
-  font-weight: var(--my-weight-medium);
+  font-weight: var(--my-weight-normal);
 }
 
 .my-root .my-settings-navigation-item:active {
@@ -112,7 +113,12 @@
   place-items: center;
   width: var(--my-settings-nav-icon-size);
   height: var(--my-settings-nav-icon-size);
-  color: var(--my-txt-icon-secondary);
+  color: var(--my-txt-icon-tertiary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-settings-navigation-item:hover .my-settings-navigation-icon {
+  color: var(--my-txt-icon-primary);
 }
 
 .my-root .my-settings-navigation-icon > svg {

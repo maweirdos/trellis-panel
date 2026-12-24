@@ -25,7 +25,6 @@
 }
 
 @media (forced-colors: none) {
-  .conversation-timeline-viewport::before,
   .conversation-timeline-viewport::after {
     content: '';
     position: absolute;
@@ -33,24 +32,6 @@
     pointer-events: none;
     align-self: center;
     width: min(100%, calc(var(--my-conversation-width) + var(--my-space-32)));
-    height: var(--my-space-16);
-    background: linear-gradient(to bottom, var(--conversation-canvas, var(--my-bg-canvas)), transparent);
-    opacity: 0;
-    transition: opacity var(--my-motion-fast) var(--my-ease-out);
-  }
-
-  .conversation-timeline-viewport::before {
-    inset-block-start: 0;
-    height: var(--my-space-24);
-    background: linear-gradient(
-      to bottom,
-      var(--conversation-canvas, var(--my-bg-canvas)) 0%,
-      color-mix(in oklab, var(--conversation-canvas, var(--my-bg-canvas)) 62%, transparent) 48%,
-      transparent 100%
-    );
-  }
-
-  .conversation-timeline-viewport::after {
     inset-block-end: 0;
     height: var(--my-space-28);
     background: linear-gradient(
@@ -59,9 +40,10 @@
       color-mix(in oklab, var(--conversation-canvas, var(--my-bg-canvas)) 72%, transparent) 44%,
       transparent 100%
     );
+    opacity: 0;
+    transition: opacity var(--my-motion-fast) var(--my-ease-out);
   }
 
-  .conversation-timeline-viewport:has(> .conversation-timeline[data-fade-top='true'])::before,
   .conversation-timeline-viewport:has(> .conversation-timeline[data-fade-bottom='true'])::after {
     opacity: 1;
   }
@@ -324,7 +306,7 @@
   --conversation-user-bubble-bg: var(--my-bg-user-message);
   max-width: 80%;
   padding: 0.625rem 0.9375rem;
-  border: 1px solid var(--my-border-subtle);
+  border: 1px solid var(--my-border-user-message);
   border-radius: var(--my-radius-base);
   background: var(--conversation-user-bubble-bg);
   box-shadow: var(--my-surface-rim), var(--my-shadow-float-subtle);
@@ -1103,7 +1085,7 @@
   overflow: hidden;
   border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
-  background: var(--my-bg-panel);
+  background: var(--my-bg-float-card);
   box-shadow: var(--my-surface-rim), var(--my-shadow-float-subtle);
   text-align: start;
   line-height: 1.375;

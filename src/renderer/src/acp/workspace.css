@@ -30,10 +30,13 @@
 .acp-recent-approval-badge { display: inline-flex; align-items: center; gap: var(--my-space-3); padding: 1px var(--my-space-6); border-radius: var(--my-radius-base); background: var(--my-bg-warning-subtle); color: var(--my-txt-warning-primary); font-size: var(--my-text-2xs); font-weight: var(--my-weight-medium); font-variant-numeric: tabular-nums; line-height: 1.35; white-space: nowrap; flex-shrink: 0; }
 .my-root .acp-recent-item > .acp-recent-row:is(.my-nav-item, .is-selected, [aria-current='page']) { background: transparent; }
 .my-root .acp-recent-item[data-selected] > .acp-recent-row { color: var(--my-txt-primary); }
-.acp-recent-row { display: flex; flex: 1; min-width: 0; max-width: 100%; align-items: center; width: 100%; height: var(--my-session-row-height); gap: var(--my-space-4); padding: 0 var(--my-space-8); border-radius: var(--my-control-radius); text-align: left; color: var(--my-txt-secondary); font-size: var(--my-text-item-title); font-weight: var(--my-weight-normal); }
+.acp-recent-row { display: flex; flex: 1; min-width: 0; max-width: 100%; align-items: center; width: 100%; height: var(--my-session-row-height); gap: var(--my-space-6); padding: 0 var(--my-space-8); border-radius: var(--my-control-radius); text-align: left; color: var(--my-txt-secondary); font-size: var(--my-text-item-title); font-weight: var(--my-weight-normal); }
 .acp-recent-row svg { flex-shrink: 0; }
 .acp-recent-row > .acp-recent-title { flex: 1 1 0%; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.acp-recent-row > .acp-recent-leading { width: var(--my-space-16); height: var(--my-space-16); flex: 0 0 var(--my-space-16); }
+.acp-recent-prefix { color: var(--my-txt-tertiary); transition: color var(--my-motion-fast) var(--my-ease-out); }
+.acp-recent-sep { margin-inline: var(--my-space-4); color: var(--my-txt-tertiary); opacity: 0.55; user-select: none; }
+.my-root .acp-recent-item[data-selected] .acp-recent-prefix { color: var(--my-txt-secondary); }
+.acp-recent-row > .acp-recent-leading { display: inline-flex; align-items: center; justify-content: center; width: var(--my-space-18); height: var(--my-space-18); flex: 0 0 var(--my-space-18); }
 .my-root .acp-recent-row > .my-item-title { color: inherit; }
 .acp-recent-meta { display: inline-flex; align-items: center; gap: var(--my-space-4); color: var(--my-txt-secondary); }
 .acp-recent-meta:empty { display: none; }

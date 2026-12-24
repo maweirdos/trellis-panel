@@ -1040,7 +1040,7 @@ body[data-alt-held='true'] .my-secret-val {
   flex-shrink: 0;
   border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
-  background: color-mix(in oklab, var(--my-txt-primary) 2.4%, var(--my-bg-canvas));
+  background: var(--my-bg-layer-1);
   transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
 }
 .my-root .my-board-column[data-ephemeral='true'] {
@@ -1087,7 +1087,7 @@ body[data-alt-held='true'] .my-secret-val {
   padding: var(--my-space-10) var(--my-space-4);
   border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
-  background: color-mix(in oklab, var(--my-txt-primary) 2.4%, var(--my-bg-canvas));
+  background: var(--my-bg-layer-1);
   color: var(--my-txt-secondary);
   cursor: pointer;
   transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);

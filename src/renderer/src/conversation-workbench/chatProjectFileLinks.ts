@@ -71,7 +71,12 @@ export function resolveChatProjectFile(href: string, root: string, inline = fals
   const parts = path.split('/')
   if (parts.some(part => !part || part === '.' || part === '..' || /[\u0000-\u001f\u007f:<>|"*?%]/u.test(part))) return null
   const name = parts.at(-1) ?? ''
-  if (!/\.[\p{L}\d_-]+$/u.test(name) && !/^(?:Dockerfile|Makefile|LICENSE|README)$/iu.test(name)) return null
+  const lastDot = name.lastIndexOf('.')
+  const ext = lastDot > 0 ? name.slice(lastDot + 1) : ''
+  const hasKnownFilename = /^(?:Dockerfile|Makefile|LICENSE|README)$/iu.test(name)
+  const hasValidExt = /^[\p{L}_][\p{L}\d_-]{0,15}$/u.test(ext) || /^(?:7z|3ds|3gp)$/iu.test(ext)
+  if (!hasKnownFilename && !hasValidExt) return null
   if (inline && line === undefined && parts.length === 1) return null
+  if (inline && line === undefined && /^(?:origin|upstream)$/u.test(parts[0] ?? '') && parts.length === 2) return null
   return { path, ...(line !== undefined && { line }) }
 }

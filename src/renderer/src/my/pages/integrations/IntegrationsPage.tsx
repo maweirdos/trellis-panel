@@ -437,31 +437,15 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
                 </InteractionScope>
               </IntegrationProviderFrame>
             ) : (
-              <div className="preferences-page" data-integration-directory>
+              <div className="preferences-page" data-integration-directory {...guideAnchorProps(GUIDE_ANCHORS.integrationsOverview)}>
                 <header className="settings-page-heading">
                   <span className="settings-page-icon" aria-hidden="true">
                     <LayoutGrid size={18} strokeWidth={1.7} />
                   </span>
                   <div className="settings-page-copy">
                     <h2 className="my-text-balance">应用集成</h2>
-                    <p>连接外部应用，管理账号、同步与通知。</p>
                   </div>
                 </header>
-
-                <section aria-label="集成三层归属说明" className="integration-ownership-grid rounded-my-base border border-my-line bg-my-panel p-4" {...guideAnchorProps(GUIDE_ANCHORS.integrationsOverview)}>
-                  <div>
-                    <p className="text-my-xs font-medium text-my-primary">1 · 组织连接</p>
-                    <p className="mt-1 text-my-xs text-my-secondary">组织统一注册企业服务地址与连接器（Jira、GitLab、企业 WeKnora），供多个团队空间复用。</p>
-                  </div>
-                  <div>
-                    <p className="text-my-xs font-medium text-my-primary">2 · 空间绑定</p>
-                    <p className="mt-1 text-my-xs text-my-secondary">每个空间只关联对应的代码库、工作流项目或知识库范围，空间成员共享同一协作视图。</p>
-                  </div>
-                  <div>
-                    <p className="text-my-xs font-medium text-my-primary">3 · 个人授权</p>
-                    <p className="mt-1 text-my-xs text-my-secondary">个人 OAuth 身份、凭据令牌与本机通知只保存在当前用户与设备中，不会覆盖他人凭据。</p>
-                  </div>
-                </section>
 
                 {INTEGRATION_DIRECTORY_GROUPS.map((group) => (
                   <PreferenceSection key={group.id} id={`integration-group-${group.id}`} title={group.name}>

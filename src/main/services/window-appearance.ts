@@ -6,9 +6,9 @@ import type { Settings } from '@shared/types'
 // existing canvas / shell / border-subtle roles from my/my-tokens.css.
 // Keep this mapping together when those semantic tokens change.
 const MAIN_WINDOW_COLORS = {
-  light: { backgroundColor: '#ffffff', accentColor: '#e2e2e2' },
-  dark: { backgroundColor: '#121212', accentColor: '#2a2a2a' },
-  midnight: { backgroundColor: '#121317', accentColor: '#2c303a' }
+  light: { backgroundColor: '#eceef3', accentColor: '#dfe3eb' },
+  dark: { backgroundColor: '#0c0c0d', accentColor: '#202024' },
+  midnight: { backgroundColor: '#0a0d14', accentColor: '#1e2536' }
 } as const
 
 interface MainWindowAppearance {

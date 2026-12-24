@@ -195,7 +195,7 @@
 .mc-page .mc-engine[aria-pressed=true], .mc-page .mc-engine[aria-pressed=true]:hover {
   background: var(--my-bg-navigation-selected);
   color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
+  font-weight: var(--my-weight-normal);
 }
 .mc-engine > svg { justify-self: center; color: var(--my-txt-tertiary); }
 .mc-engine:not([aria-pressed=true],:hover,:focus-visible) > .is-ready { color: var(--my-txt-tertiary); }

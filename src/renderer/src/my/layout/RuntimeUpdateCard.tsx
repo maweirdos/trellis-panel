@@ -427,7 +427,9 @@ function UpdateCandidateCard({
   onOpenRuntime
 }: UpdateCandidateCardProps): JSX.Element {
   const versionLine = formatVersionTransition(candidate.currentVersion, candidate.latestVersion)
-  const heading = `${candidate.name} ${candidate.latestVersion}`
+  const heading = candidate.currentVersion && candidate.currentVersion !== candidate.latestVersion
+    ? `${candidate.name} 更新`
+    : `${candidate.name} ${candidate.latestVersion}`
   const detailTitle = candidate.canAutoUpdate
     ? `${heading}（${versionLine}），点击查看详情`
     : `${heading}（${candidate.blockedReason ?? '请前往 Runtime 中心查看更新方式'}）`

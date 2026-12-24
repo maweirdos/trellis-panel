@@ -40,11 +40,10 @@ export function OverviewPage(): JSX.Element | null {
   if (!space) {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-5">
-        <PageHeader title="概览" description="查看当前空间的推进进度、待处理入口与团队运行概况。" />
+        <PageHeader title="概览" />
         <EmptyState
           icon={<FlowIcon name="overview" size={28} />}
           title={canManage ? '还没有空间' : '还没有加入空间'}
-          description={canManage ? '创建一个协作空间来组织任务、迭代与 Agent 执行。' : '浏览并加入公开空间，或联系管理员为你开通权限。'}
           action={
             <div className="flex items-center gap-2" {...guideAnchorProps(GUIDE_ANCHORS.workspaceOverview)}>
               {canManage && <Button variant="primary" size="sm" onClick={() => setCreatingSpace(true)}>创建空间</Button>}
@@ -157,19 +156,21 @@ export function OverviewPage(): JSX.Element | null {
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-5">
       <PageHeader
-        title="概览"
-        description={`${space.name} · 空间推进态势与快速入口`}
+        title={space.name}
         actions={
           <div className="flex items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => setModule('runtimes')}>
+            <Button variant="ghost" size="sm" onClick={() => setModule('runtimes')}>
               <Cpu size={14} />
               <span>电脑与 Runtime</span>
             </Button>
             {canCreateTask && (
-              <Button variant="primary" size="sm" onClick={() => useCrux.getState().beginCreateTask({ spaceId: space.id })}>
-                <Plus size={14} />
-                <span>新建任务</span>
-              </Button>
+              <>
+                <span className="my-toolbar-divider" aria-hidden="true" />
+                <Button variant="soft" size="sm" onClick={() => useCrux.getState().beginCreateTask({ spaceId: space.id })}>
+                  <Plus size={14} />
+                  <span>新建任务</span>
+                </Button>
+              </>
             )}
           </div>
         }
@@ -182,7 +183,7 @@ export function OverviewPage(): JSX.Element | null {
             key={card.label}
             type="button"
             onClick={() => setModule(card.go)}
-            className="my-card flex min-w-0 flex-col gap-2 p-4 text-left transition-[transform,background-color,border-color] duration-150 ease-out hover:border-my-line-strong hover:bg-my-layer-1-hover active:translate-y-[var(--my-tactile-press-y)] active:scale-[var(--my-tactile-press-scale)]"
+            className="my-card flex min-w-0 flex-col gap-2 p-4 text-left"
           >
             <span className="flex items-center gap-2 text-my-xs text-my-secondary">
               <FlowIcon name={card.icon} size={15} />

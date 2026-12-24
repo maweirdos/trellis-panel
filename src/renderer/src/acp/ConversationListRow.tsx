@@ -55,6 +55,15 @@ export function ArchiveArrowDown({ size = 13, strokeWidth = 1.5, className }: { 
   )
 }
 
+function splitLeadingBracketPrefix(title: string): { readonly prefix: string; readonly rest: string } | null {
+  const matched = /^【([^】]{1,18})】\s*(.+)$/u.exec(title)
+  if (!matched) return null
+  const prefix = matched[1]?.trim()
+  const rest = matched[2]?.trim()
+  if (!prefix || !rest) return null
+  return { prefix, rest }
+}
+
 export function ConversationListRow({
   id,
   title,
@@ -126,7 +135,17 @@ export function ConversationListRow({
         {leading && <span className="acp-recent-leading">{leading}</span>}
         {unread && !selected && <span className="acp-recent-unread-dot" aria-label="未读" />}
         <span className="acp-recent-title my-item-title" title={onPreview ? undefined : [title, badge, ...tags ?? [], preciseTime].filter(Boolean).join(' · ')}>
-          {title}
+          {(() => {
+            const parts = splitLeadingBracketPrefix(title)
+            if (!parts) return title
+            return (
+              <>
+                <span className="acp-recent-prefix">{parts.prefix}</span>
+                <span className="acp-recent-sep" aria-hidden="true">·</span>
+                <span>{parts.rest}</span>
+              </>
+            )
+          })()}
         </span>
         <span className="acp-recent-meta">
           {deleting && <Loader2 size={13} className="animate-spin motion-reduce:animate-none" aria-label="正在检查删除影响" />}

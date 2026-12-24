@@ -9,26 +9,26 @@ import userAvatar from '@/assets/avatars/user/mint-bob.webp'
 
 ## Agent 头像
 
-在 Agent 新建表单或详情设置的「头像」中按缩略图选择。所选头像显示在 Agent 列表、侧栏对话入口、对话对象选择器、协作搜索和任务分工中。未选择时显示薄荷绿软壳。 [Open Bot Avatar 视觉参考](https://github.com/DominikScholz/open-bot-avatar/)
+在 Agent 新建表单或详情设置的「头像」中按缩略图选择。所选头像显示在 Agent 列表、侧栏对话入口、对话对象选择器、协作搜索和任务分工中。未选择时显示鼠尾草嫩芽。全套采用与用户头像同源的皮克斯柔光手绘 3D 迷你 AI 搭档画风。
 
 | 图形 | 文件 |
 | --- | --- |
-| 薄荷绿软壳 | [assistant.webp](agent/assistant.webp) |
-| 蓝色放大镜 | [research.webp](agent/research.webp) |
-| 淡紫叠片 | [design.webp](agent/design.webp) |
-| 红色积木 | [engineering.webp](agent/engineering.webp) |
-| 黄色三角 | [quality.webp](agent/quality.webp) |
-| 珊瑚色分叉 | [coordination.webp](agent/coordination.webp) |
-| 深蓝书本 | [documentation.webp](agent/documentation.webp) |
-| 浅蓝阶梯 | [data.webp](agent/data.webp) |
-| 橙色齿轮 | [automation.webp](agent/automation.webp) |
-| 紫色灯塔 | [operations.webp](agent/operations.webp) |
-| 天蓝云朵 | [sky-cloud.webp](agent/sky-cloud.webp) |
-| 星环 | [orbit-ring.webp](agent/orbit-ring.webp) |
-| 奶油芽盆 | [sprout-pot.webp](agent/sprout-pot.webp) |
+| 鼠尾草嫩芽 | [assistant.webp](agent/assistant.webp) |
+| 晴空护目镜 | [research.webp](agent/research.webp) |
+| 藕紫贝雷帽 | [design.webp](agent/design.webp) |
+| 丹宁天线 | [engineering.webp](agent/engineering.webp) |
+| 蜜杏暖盔 | [quality.webp](agent/quality.webp) |
+| 陶珊瑚耳麦 | [coordination.webp](agent/coordination.webp) |
+| 藏青圆框镜 | [documentation.webp](agent/documentation.webp) |
+| 冰湖信号冠 | [data.webp](agent/data.webp) |
+| 焦糖发条 | [automation.webp](agent/automation.webp) |
+| 烟紫灯塔 | [operations.webp](agent/operations.webp) |
+| 雾蓝云朵帽 | [sky-cloud.webp](agent/sky-cloud.webp) |
+| 雾紫星环 | [orbit-ring.webp](agent/orbit-ring.webp) |
+| 燕麦芽盆 | [sprout-pot.webp](agent/sprout-pot.webp) |
 | 靛蓝折翼 | [paper-plane.webp](agent/paper-plane.webp) |
 | 奶油磁带 | [cream-cassette.webp](agent/cream-cassette.webp) |
-| 玫红海螺 | [rose-shell.webp](agent/rose-shell.webp) |
+| 柔玫海螺 | [rose-shell.webp](agent/rose-shell.webp) |
 
 ## 用户头像
 

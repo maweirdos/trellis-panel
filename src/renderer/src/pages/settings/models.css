@@ -201,7 +201,7 @@
   align-items: center;
   gap: var(--my-space-8);
   font-size: var(--my-text-md);
-  font-weight: var(--my-weight-semibold);
+  font-weight: var(--my-weight-medium);
   color: var(--my-txt-primary);
   min-width: 0;
 }
@@ -294,7 +294,7 @@
 
 .my-root .model-toolbar-title {
   font-size: var(--my-text-sm);
-  font-weight: var(--my-weight-semibold);
+  font-weight: var(--my-weight-medium);
   color: var(--my-txt-primary);
 }
 
@@ -739,7 +739,7 @@
   background: var(--my-bg-panel);
   color: var(--my-txt-primary);
   box-shadow: var(--my-shadow-raised-100);
-  font-weight: var(--my-weight-semibold);
+  font-weight: var(--my-weight-medium);
 }
 
 .my-root .model-filter-bar .model-search-box {
@@ -833,7 +833,7 @@
 .my-root .model-group-name {
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  font-weight: var(--my-weight-semibold);
+  font-weight: var(--my-weight-medium);
 }
 
 .my-root .model-group-meta {

@@ -615,7 +615,7 @@ function ExecutorPopover({
             {launchingKey === quickChoice.key && showLaunchingSpinner ? (
               <Loader2 size={13} className="motion-safe:animate-spin shrink-0" aria-hidden="true" />
             ) : quickChoice.kind === 'defined_agent' ? (
-              <AgentAvatar avatarId={quickChoice.agent.avatarId} size={16} />
+              <AgentAvatar avatarId={quickChoice.agent.avatarId} size={18} />
             ) : (
               <span className="te-smart-launch-dot" aria-hidden="true" />
             )}

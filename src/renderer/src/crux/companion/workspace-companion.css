@@ -510,14 +510,31 @@
   height: 36px;
   min-height: 36px;
   padding: 0 var(--my-space-14);
-  background: var(--my-bg-canvas);
-  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-chat-stage);
+  border-bottom: 1px solid transparent;
   font-size: var(--my-text-xs);
   color: var(--my-txt-secondary);
+  transition: border-bottom-color var(--my-motion-fast) var(--my-ease-out);
 }
 
-/* 单执行页签融合为单层顶栏时，与左侧任务顶栏保持同一高度与基准纸面，形成一条连续横线 */
-.companion-stage-pane[data-unified-header='true'] .te-stage .acp-workspace-header,
+.companion-chat-host:has(.conversation-timeline[data-fade-top='true']) .acp-workspace-header {
+  border-bottom-color: var(--my-border-subtle);
+}
+
+/* 单执行页签融合为单层顶栏时，对话页头融入深景深无界画布，滚动后柔和浮现 1px 发丝线 */
+.companion-stage-pane[data-unified-header='true'] .te-stage .acp-workspace-header {
+  height: var(--my-workspace-header-height);
+  min-height: var(--my-workspace-header-height);
+  padding: 0 var(--my-space-14);
+  background: var(--my-bg-chat-stage);
+  border-bottom-color: transparent;
+  transition: border-bottom-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.companion-stage-pane[data-unified-header='true'] .te-stage:has(.conversation-timeline[data-fade-top='true']) .acp-workspace-header {
+  border-bottom-color: var(--my-border-subtle);
+}
+
 .companion-stage-pane[data-unified-header='true'] .te-stage .te-stage-header {
   height: var(--my-workspace-header-height);
   min-height: var(--my-workspace-header-height);

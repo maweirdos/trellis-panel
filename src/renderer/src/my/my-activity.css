@@ -194,11 +194,11 @@
 
 .my-root .my-activity-glyph.is-review::before {
   content: '';
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: var(--my-radius-full);
-  border: 1.75px solid var(--my-bg-success-primary);
-  background: transparent;
+  background: var(--my-bg-success-primary);
+  box-shadow: 0 0 0 2.5px var(--my-bg-success-subtle);
 }
 
 .my-root .my-activity-glyph.is-queued::before {

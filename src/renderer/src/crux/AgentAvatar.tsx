@@ -20,22 +20,22 @@ import { Dropdown, DropdownHeader, DropdownItem, Tooltip } from '@/my/ui'
 import type { CruxAgentAvatarId } from '@shared/crux'
 
 const AVATARS = {
-  assistant: { description: '薄荷绿软壳', src: assistant },
-  research: { description: '蓝色放大镜', src: research },
-  design: { description: '淡紫叠片', src: design },
-  engineering: { description: '红色积木', src: engineering },
-  quality: { description: '黄色三角', src: quality },
-  coordination: { description: '珊瑚色分叉', src: coordination },
-  documentation: { description: '深蓝书本', src: documentation },
-  data: { description: '浅蓝阶梯', src: data },
-  automation: { description: '橙色齿轮', src: automation },
-  operations: { description: '紫色灯塔', src: operations },
-  'sky-cloud': { description: '天蓝云朵', src: skyCloud },
-  'orbit-ring': { description: '星环', src: orbitRing },
-  'sprout-pot': { description: '奶油芽盆', src: sproutPot },
+  assistant: { description: '鼠尾草嫩芽', src: assistant },
+  research: { description: '晴空护目镜', src: research },
+  design: { description: '藕紫贝雷帽', src: design },
+  engineering: { description: '丹宁天线', src: engineering },
+  quality: { description: '蜜杏暖盔', src: quality },
+  coordination: { description: '陶珊瑚耳麦', src: coordination },
+  documentation: { description: '藏青圆框镜', src: documentation },
+  data: { description: '冰湖信号冠', src: data },
+  automation: { description: '焦糖发条', src: automation },
+  operations: { description: '烟紫灯塔', src: operations },
+  'sky-cloud': { description: '雾蓝云朵帽', src: skyCloud },
+  'orbit-ring': { description: '雾紫星环', src: orbitRing },
+  'sprout-pot': { description: '燕麦芽盆', src: sproutPot },
   'paper-plane': { description: '靛蓝折翼', src: paperPlane },
   'cream-cassette': { description: '奶油磁带', src: creamCassette },
-  'rose-shell': { description: '玫红海螺', src: roseShell }
+  'rose-shell': { description: '柔玫海螺', src: roseShell }
 } satisfies Record<CruxAgentAvatarId, { description: string; src: string }>
 
 export function getAgentAvatarLabel(avatarId: CruxAgentAvatarId = 'assistant'): string {
