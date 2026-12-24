@@ -48,7 +48,7 @@
     );
   }
 
-  .my-root [data-chat-canvas][data-floating-card-open='true'] .acp-content > .conversation-composer-shell:not([data-collapsed]) {
+  .my-root [data-chat-canvas][data-floating-card-open='true'] .acp-content .conversation-composer-shell:not([data-collapsed]) {
     width: min(
       calc(var(--my-conversation-width) + var(--my-space-48)),
       calc(100cqw - var(--cwp-card-reserve) - var(--my-conversation-gutter) * 2)

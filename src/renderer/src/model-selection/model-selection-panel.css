@@ -7,10 +7,10 @@
   padding: 0 var(--my-space-8);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-layer-transparent);
-  border: 1px solid var(--my-border-subtle);
+  border: 1px solid transparent;
   color: var(--my-txt-secondary);
   font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-medium);
+  font-weight: var(--my-weight-normal);
   cursor: pointer;
   transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
 }
@@ -18,7 +18,7 @@
 .acp-unified-picker-pill:hover:not(:disabled),
 .acp-unified-picker-pill[aria-expanded='true']:not(:disabled) {
   background: var(--my-bg-layer-transparent-hover);
-  border-color: var(--my-border-strong);
+  border-color: var(--my-border-subtle);
   color: var(--my-txt-primary);
 }
 
@@ -598,7 +598,7 @@
   padding: 0;
   border-radius: var(--my-radius-base);
   background: var(--my-bg-layer-transparent);
-  border: 1px solid var(--my-border-subtle);
+  border: 1px solid transparent;
   color: var(--my-txt-secondary);
   font-size: var(--my-text-xs);
   transition: background-color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
@@ -606,7 +606,7 @@
 
 .acp-split-trigger-pill:hover:not([data-disabled='true']),
 .acp-split-trigger-pill[aria-expanded='true']:not([data-disabled='true']) {
-  border-color: var(--my-border-strong);
+  border-color: var(--my-border-subtle);
   background: var(--my-bg-layer-transparent-hover);
 }
 
@@ -626,16 +626,17 @@
   padding: 0 var(--my-space-6) 0 var(--my-space-8);
   border: 0;
   background: transparent;
-  color: var(--my-txt-primary);
+  color: var(--my-txt-secondary);
   font-size: inherit;
-  font-weight: var(--my-weight-medium);
+  font-weight: var(--my-weight-normal);
   cursor: pointer;
   border-radius: var(--my-radius-base);
-  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+  transition: color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .acp-split-trigger-left:hover:not(:disabled),
 .acp-split-trigger-left[aria-expanded='true']:not(:disabled) {
+  color: var(--my-txt-primary);
   background: var(--my-bg-layer-transparent-hover);
 }
 
@@ -652,8 +653,8 @@
 
 .acp-split-trigger-divider {
   width: 1px;
-  height: 14px;
-  background: var(--my-border-subtle);
+  height: 12px;
+  background: color-mix(in oklab, var(--my-border-subtle) 85%, transparent);
   flex: none;
 }
 

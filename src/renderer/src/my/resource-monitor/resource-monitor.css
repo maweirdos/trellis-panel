@@ -15,7 +15,7 @@
   border: 1px solid transparent;
   border-radius: var(--my-control-radius);
   background: transparent;
-  color: var(--my-txt-icon-secondary);
+  color: var(--my-txt-tertiary);
   font-size: var(--my-text-xs);
   font-weight: var(--my-weight-normal);
   font-variant-numeric: tabular-nums;

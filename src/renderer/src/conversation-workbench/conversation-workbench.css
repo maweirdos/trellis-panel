@@ -4,7 +4,7 @@
 
 .conversation-workbench [data-chat-canvas],
 .conversation-workbench .acp-workspace-header {
-  --conversation-canvas: color-mix(in oklab, var(--my-bg-canvas) 74%, var(--my-bg-shell));
+  --conversation-canvas: var(--my-bg-canvas);
   background: var(--conversation-canvas);
 }
 
@@ -24,26 +24,134 @@
       inset-block-end: 0;
       width: min(40%, 35rem);
       height: min(72%, 30rem);
-      background: color-mix(in oklab, var(--my-txt-info-primary) 40%, var(--my-txt-secondary));
+      background: var(--my-canvas-pattern-color);
       mask: url('./conversation-pixels.svg') bottom left / contain no-repeat;
-      opacity: 0.21;
+      opacity: var(--my-canvas-pattern-opacity-primary);
     }
 
     [data-chat-canvas]::after {
       inset: 0 0 auto auto;
       transform: rotate(180deg);
-      opacity: 0.14;
+      opacity: var(--my-canvas-pattern-opacity-secondary);
     }
   }
 }
 
-.my-root [data-chat-canvas] .acp-content > .conversation-composer-shell:not([data-collapsed]) {
+.conversation-workbench .acp-workspace-header {
+  border-bottom-color: color-mix(in oklab, var(--my-border-subtle) 80%, transparent);
+}
+
+.my-root [data-chat-canvas] .acp-content {
+  position: relative;
+}
+
+.my-root [data-chat-canvas] .acp-content .conversation-composer-shell:not([data-collapsed]) {
   width: min(calc(var(--my-conversation-width) + var(--my-space-48)), calc(100cqw - var(--my-conversation-gutter) * 2));
   padding-block-end: var(--my-space-20);
 }
 
+.acp-content > .conversation-bottom-dock {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+}
+
+.acp-content[data-empty] > .conversation-bottom-dock {
+  flex-shrink: 0;
+  margin-block-end: 0;
+}
+
+/* 活跃对话时底部输入区真正悬浮在对话流上方，文字从其背后柔和渐隐穿过，左右点阵留白保持开放通透 */
+.acp-content:not([data-empty]) > .conversation-bottom-dock {
+  position: absolute;
+  inset-inline-start: 0;
+  inset-inline-end: var(--cwp-card-reserve, 0px);
+  inset-block-end: 0;
+  z-index: 6;
+  width: auto;
+  pointer-events: none;
+  transition: inset-inline-end var(--my-motion-normal) var(--my-ease-out);
+}
+
+.acp-content:not([data-empty]) > .conversation-bottom-dock > :not([data-collapsed='true']) {
+  pointer-events: auto;
+}
+
+.acp-content:not([data-empty]) > .conversation-bottom-dock::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  pointer-events: none;
+  inset-inline: 0;
+  margin-inline: auto;
+  width: min(calc(var(--my-conversation-width) + var(--my-space-80)), 100%);
+  inset-block-end: 0;
+  top: calc(-1 * var(--my-space-44));
+  background: linear-gradient(
+    to top,
+    var(--conversation-canvas, var(--my-bg-canvas)) 0%,
+    color-mix(in oklab, var(--conversation-canvas, var(--my-bg-canvas)) 95%, transparent) 42%,
+    color-mix(in oklab, var(--conversation-canvas, var(--my-bg-canvas)) 70%, transparent) 68%,
+    color-mix(in oklab, var(--conversation-canvas, var(--my-bg-canvas)) 26%, transparent) 86%,
+    transparent 100%
+  );
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.acp-content:not([data-empty])[data-bottom-dock-active='true'] > .conversation-bottom-dock::before {
+  opacity: 1;
+}
+
+@container (min-width: 960px) {
+  .acp-content:not([data-empty]) > .conversation-bottom-dock::before {
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, black 5%, black 95%, transparent 100%);
+    mask-image: linear-gradient(to right, transparent 0%, black 5%, black 95%, transparent 100%);
+  }
+}
+
+.acp-content:not([data-empty])[data-bottom-dock-active='true'] > .conversation-timeline-viewport::after {
+  opacity: 0;
+}
+
+.acp-content:not([data-empty])[data-bottom-dock-active='true'] .conversation-timeline-list-end {
+  padding-block-end: calc(var(--conversation-bottom-inset, 148px) + var(--my-space-24));
+}
+
+.acp-content:not([data-empty]) .conversation-timeline[data-inline-editing='true'] .conversation-timeline-list-end {
+  padding-block-end: max(5.5rem, calc(var(--conversation-bottom-inset, 0px) + var(--my-space-24)));
+}
+
+.acp-content:not([data-empty])[data-bottom-dock-active='true'] > .conversation-timeline-viewport > .conversation-return-anchor {
+  inset-block-end: calc(var(--conversation-bottom-inset, 148px) + var(--my-space-12));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .acp-content:not([data-empty]) > .conversation-bottom-dock,
+  .acp-content:not([data-empty]) > .conversation-bottom-dock::before {
+    transition: none;
+  }
+}
+
 .conversation-workbench .acp-header-identity strong {
-  font-weight: var(--my-weight-semibold);
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-normal);
+  color: var(--my-txt-primary);
+}
+
+.conversation-workbench .acp-header-identity > div:has(> span[aria-hidden='true']) > span:first-child strong {
+  color: var(--my-txt-secondary);
+}
+
+.conversation-workbench .acp-header-actions > .my-icon-control,
+.conversation-workbench .acp-header-actions > .my-tooltip-anchor > .my-icon-control {
+  color: var(--my-txt-icon-tertiary);
+}
+
+.conversation-workbench .acp-header-actions > .my-icon-control:hover:not(:disabled),
+.conversation-workbench .acp-header-actions > .my-tooltip-anchor > .my-icon-control:hover:not(:disabled) {
+  color: var(--my-txt-icon-primary);
 }
 
 .conversation-thread-identity {
@@ -101,11 +209,11 @@
 .my-root .acp-composer.conversation-composer:focus-within {
   position: relative;
   z-index: 2;
-  --my-composer-outline: var(--my-border-subtle);
+  --my-composer-outline: var(--my-border-subtle-1);
   border: 0;
   border-radius: var(--my-radius-composer);
-  background: var(--my-bg-panel);
-  box-shadow: 0 0 0 1px var(--my-composer-outline), var(--my-surface-rim), var(--my-shadow-raised-100), var(--my-shadow-composer);
+  background: var(--my-bg-composer);
+  box-shadow: 0 0 0 1px var(--my-composer-outline), var(--my-surface-rim), var(--my-shadow-composer);
   transition: background-color var(--my-motion-fast) var(--my-ease-out), box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
 
@@ -187,8 +295,15 @@
   margin-bottom: calc(-1 * var(--my-radius-composer));
 }
 
+/* Override .my-phase-swap inline-block so container-type: inline-size dock children never collapse to 0px width. */
+.my-root .conversation-dock-clip > .my-phase-swap,
+.my-root .conversation-dock-surface.my-phase-swap {
+  display: block;
+  width: 100%;
+}
+
 .conversation-dock-surface {
-  background: var(--my-bg-layer-3);
+  background: var(--my-bg-layer-1);
   border: 1px solid var(--my-border-subtle);
   border-bottom: 0;
   border-radius: var(--my-radius-composer) var(--my-radius-composer) 0 0;
@@ -245,11 +360,11 @@
 }
 
 .conversation-dock-dot {
-  width: var(--my-space-6);
-  height: var(--my-space-6);
+  width: var(--my-space-5);
+  height: var(--my-space-5);
   border-radius: var(--my-radius-full);
   flex: none;
-  background: var(--my-txt-danger-primary);
+  background: color-mix(in oklab, var(--my-txt-danger-primary) 86%, transparent);
 }
 
 .conversation-dock-surface[data-tone='warning'] .conversation-dock-dot {
@@ -301,11 +416,11 @@
   align-items: center;
   gap: var(--my-space-4);
   height: var(--my-space-24);
-  padding: 0 var(--my-space-10);
-  border: 1px solid var(--my-border-subtle-1);
+  padding: 0 var(--my-space-9);
+  border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
-  background: transparent;
-  color: var(--my-txt-primary);
+  background: color-mix(in oklab, var(--my-txt-primary) 3.5%, transparent);
+  color: var(--my-txt-secondary);
   font-size: var(--my-text-xs);
   font-weight: var(--my-weight-normal);
   white-space: nowrap;
@@ -476,7 +591,7 @@
 
 .my-root .acp-composer.conversation-composer:has(.composer-tiptap:focus, textarea:focus) {
   --my-composer-outline: var(--my-border-strong-1);
-  box-shadow: 0 0 0 1px var(--my-composer-outline), var(--my-surface-rim), var(--my-shadow-raised-200), var(--my-shadow-composer);
+  box-shadow: 0 0 0 1px var(--my-composer-outline), var(--my-surface-rim), var(--my-shadow-composer);
 }
 
 .conversation-composer-toolbar {
@@ -580,9 +695,11 @@
   }
 }
 
-.my-root .conversation-composer-toolbar .acp-mode-trigger[data-risk='high'] > svg:first-child,
-.my-root .conversation-composer-toolbar .acp-mode-trigger[data-risk='high']:hover:not(:disabled) > svg:first-child,
-.my-root .conversation-composer-toolbar .acp-mode-trigger[data-risk='high'][aria-expanded='true']:not(:disabled) > svg:first-child {
+.my-root .conversation-composer-toolbar .acp-mode-trigger[data-risk='high'] > svg:first-child {
+  color: color-mix(in oklab, var(--my-txt-warning-primary) 78%, var(--my-txt-icon-secondary));
+}
+
+.my-root .conversation-composer-toolbar .acp-mode-trigger[data-risk='high']:is(:hover, [aria-expanded='true']):not(:disabled) > svg:first-child {
   color: var(--my-txt-warning-primary);
 }
 
@@ -819,8 +936,8 @@
 
 /* 当顶部单一槽位（提示条或任务交付胶囊）停靠在编写器上方时，将回到底部按钮居中锚定在编写器正上方并保留底部留白，避免遮挡右侧按钮 */
 .acp-content:has(.conversation-dock-slot[data-visible='true']) > .conversation-timeline-viewport > .conversation-return-anchor,
-.acp-content:has(> .conversation-composer-dock-shell:not([data-open='false'])) > .conversation-timeline-viewport > .conversation-return-anchor {
-  inset-block-end: var(--my-space-12);
+.acp-content:has(.conversation-composer-dock-shell:not([data-open='false'])) > .conversation-timeline-viewport > .conversation-return-anchor {
+  inset-block-end: calc(var(--conversation-bottom-inset, 0px) + var(--my-space-12));
   inset-inline: 0;
   margin-inline: auto;
   justify-content: center;
@@ -829,13 +946,13 @@
 }
 
 .acp-content:has(.conversation-dock-slot[data-visible='true']) > .conversation-timeline-viewport > .conversation-return-anchor .conversation-return-latest,
-.acp-content:has(> .conversation-composer-dock-shell:not([data-open='false'])) > .conversation-timeline-viewport > .conversation-return-anchor .conversation-return-latest {
+.acp-content:has(.conversation-composer-dock-shell:not([data-open='false'])) > .conversation-timeline-viewport > .conversation-return-anchor .conversation-return-latest {
   pointer-events: auto;
 }
 
 .acp-content:has(.conversation-dock-slot[data-visible='true']) .conversation-timeline-list-end,
-.acp-content:has(> .conversation-composer-dock-shell:not([data-open='false'])) .conversation-timeline-list-end {
-  padding-block-end: var(--my-space-24);
+.acp-content:has(.conversation-composer-dock-shell:not([data-open='false'])) .conversation-timeline-list-end {
+  padding-block-end: calc(var(--conversation-bottom-inset, 0px) + var(--my-space-24));
 }
 
 .acp-composer-region > .my-feedback.is-bar {

@@ -2,7 +2,7 @@
 .collab-sidebar { position: relative; display: flex; width: min(var(--my-sidebar-width), max(220px, calc(100vw - 360px))); height: 100%; min-height: 0; min-width: 0; flex-direction: column; overflow: hidden; border-right: 1px solid var(--my-border-subtle); background: var(--my-bg-sidebar); }
 .collab-sidebar header { padding: var(--my-space-16) var(--my-space-12); }
 .collab-sidebar nav { scrollbar-gutter: auto; }
-.collab-navigation { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: var(--my-space-12); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 0 var(--my-space-8) var(--my-space-16); }
+.collab-navigation { display: flex; flex: 1; min-height: 0; flex-direction: column; gap: var(--my-space-14); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; padding: 0 var(--my-space-8) var(--my-space-16); }
 .collab-nav-section { flex-shrink: 0; display: flex; flex-direction: column; gap: var(--my-space-2); }
 .collab-nav-section-heading { display: flex; width: 100%; min-width: 0; align-items: center; justify-content: space-between; min-height: var(--my-space-24); padding: 0 var(--my-space-8); color: var(--my-txt-tertiary); font-size: var(--my-text-2xs); font-weight: var(--my-weight-normal); letter-spacing: 0.03em; }
 .collab-nav-section-heading.has-action { padding: 0; gap: var(--my-space-2); }
@@ -15,13 +15,17 @@
 .collab-nav-item > svg:first-child { color: var(--my-txt-icon-tertiary); transition: color var(--my-motion-fast) var(--my-ease-out); }
 .collab-nav-item:hover, .collab-nav-space-toggle:hover, .collab-nav-disclosure:hover { background: var(--my-bg-navigation-hover); color: var(--my-txt-primary); }
 .collab-nav-item:hover > svg:first-child, .collab-nav-item.is-selected > svg:first-child { color: var(--my-txt-icon-primary); }
-.collab-nav-item.is-selected { background: var(--my-bg-navigation-selected); color: var(--my-txt-primary); font-weight: var(--my-weight-medium); }
-.collab-nav-conv-row { position: relative; display: flex; width: 100%; min-width: 0; min-height: 34px; align-items: center; gap: var(--my-space-6); padding: var(--my-space-4) var(--my-space-8); border-radius: var(--my-control-radius); transition: background-color var(--my-motion-fast) var(--my-ease-out); }
+.collab-nav-item.is-selected { background: var(--my-bg-navigation-selected); color: var(--my-txt-primary); font-weight: var(--my-weight-normal); }
+.collab-nav-conv-row { position: relative; display: flex; width: 100%; min-width: 0; min-height: var(--my-space-30); align-items: center; gap: var(--my-space-6); padding: var(--my-space-4) var(--my-space-8); border-radius: var(--my-control-radius); transition: background-color var(--my-motion-fast) var(--my-ease-out); }
 .collab-nav-conv-row:hover, .collab-nav-conv-row.is-confirming { background: var(--my-bg-navigation-hover); }
 .collab-nav-conv-row.is-selected { background: var(--my-bg-navigation-selected); }
 .collab-nav-conv-main { display: flex; min-width: 0; flex: 1; align-items: center; gap: var(--my-space-8); border: 0; padding: 0; background: transparent; text-align: left; cursor: pointer; }
+.collab-nav-conv-title { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--my-text-sm); font-weight: var(--my-weight-normal); line-height: var(--my-line-ui); color: var(--my-txt-secondary); transition: color var(--my-motion-fast) var(--my-ease-out); }
+.collab-nav-conv-row:hover .collab-nav-conv-title,
+.collab-nav-conv-row.is-selected .collab-nav-conv-title,
+.collab-nav-conv-row:focus-within .collab-nav-conv-title { color: var(--my-txt-primary); }
 .collab-nav-conv-tail { display: inline-flex; flex: none; align-items: center; justify-content: flex-end; gap: var(--my-space-3); }
-.collab-nav-conv-time { font-size: var(--my-text-2xs); color: var(--my-txt-tertiary); white-space: nowrap; }
+.collab-nav-conv-time { font-size: var(--my-text-2xs); color: color-mix(in oklab, var(--my-txt-tertiary) 84%, transparent); white-space: nowrap; }
 .collab-nav-conv-cue { display: inline-flex; align-items: center; gap: var(--my-space-3); color: var(--my-txt-tertiary); transition: opacity var(--my-motion-fast) var(--my-ease-out); }
 .my-root .collab-nav-conv-del.my-icon-control { position: absolute; inset-block: 0; inset-inline-end: var(--my-space-6); margin-block: auto; flex: 0 0 var(--my-space-22); width: var(--my-space-22); height: var(--my-space-22); border-radius: var(--my-control-radius); background: color-mix(in oklab, var(--my-txt-primary) 5%, var(--my-bg-sidebar)); box-shadow: -6px 0 6px color-mix(in oklab, var(--my-txt-primary) 5%, var(--my-bg-sidebar)); color: var(--my-txt-tertiary); opacity: 0; pointer-events: none; transition: opacity var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out); }
 .my-root .collab-nav-conv-row.is-selected .collab-nav-conv-del.my-icon-control { background: var(--my-bg-navigation-selected); box-shadow: -6px 0 6px var(--my-bg-navigation-selected); }
@@ -45,9 +49,9 @@
 .collab-nav-parent > .collab-nav-item { flex: 1; }
 .collab-nav-disclosure { display: grid; flex-shrink: 0; width: var(--my-space-24); height: var(--my-space-24); place-items: center; border-radius: var(--my-control-radius); color: var(--my-txt-tertiary); transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out); }
 .collab-nav-children { display: flex; flex-direction: column; gap: var(--my-space-2); margin-block: var(--my-space-2); margin-left: var(--my-space-16); padding-left: var(--my-space-14); border-left: 1px solid var(--my-border-subtle); }
-.collab-nav-children .collab-nav-item { min-height: var(--my-space-26); padding: var(--my-space-3) var(--my-space-8); font-size: var(--my-text-xs); color: var(--my-txt-tertiary); }
-.collab-nav-children .collab-nav-item:hover { color: var(--my-txt-secondary); }
-.collab-nav-children .collab-nav-item.is-selected { color: var(--my-txt-primary); font-weight: var(--my-weight-medium); }
+.collab-nav-children .collab-nav-item { min-height: var(--my-space-26); padding: var(--my-space-3) var(--my-space-8); font-size: var(--my-text-xs); color: color-mix(in oklab, var(--my-txt-secondary) 76%, var(--my-txt-tertiary)); }
+.collab-nav-children .collab-nav-item:hover { color: var(--my-txt-primary); }
+.collab-nav-children .collab-nav-item.is-selected { color: var(--my-txt-primary); font-weight: var(--my-weight-normal); }
 .collab-sidebar button:focus-visible, .collab-workspace a:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: var(--my-space-2); }
 .collab-main { position: relative; display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; padding: var(--my-page-inset); }
 .collab-main-content { display: flex; flex: 1; flex-direction: column; min-width: 0; min-height: 0; }

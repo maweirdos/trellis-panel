@@ -805,7 +805,7 @@ export function WorkspaceNavigation({
                           <Sparkles size={13} />
                         </span>
                       )}
-                      <span className="min-w-0 flex-1 truncate text-my-xs font-medium text-my-primary">
+                      <span className="collab-nav-conv-title">
                         {entry.title}
                       </span>
                     </button>
@@ -938,7 +938,7 @@ export function WorkspaceNavigation({
                                     <Sparkles size={13} />
                                   </span>
                                 )}
-                                <span className="min-w-0 flex-1 truncate text-my-xs font-medium text-my-primary">
+                                <span className="min-w-0 flex-1 truncate text-my-sm font-normal text-inherit">
                                   {entry.title}
                                 </span>
                                 {timeLabel && !isConfirming && (

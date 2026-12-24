@@ -1035,28 +1035,37 @@
   white-space: nowrap;
 }
 
-.te-stage-status-pill[data-tone='info'] {
-  border-color: color-mix(in oklab, var(--my-txt-info-primary) 22%, transparent);
-  background: var(--my-bg-info-subtle);
-  color: var(--my-txt-info-primary);
-}
-
-.te-stage-status-pill[data-tone='warning'] {
-  border-color: color-mix(in oklab, var(--my-txt-warning-primary) 24%, transparent);
-  background: var(--my-bg-warning-subtle);
-  color: var(--my-txt-warning-primary);
-}
-
-.te-stage-status-pill[data-tone='success'] {
-  border-color: color-mix(in oklab, var(--my-txt-success-primary) 22%, transparent);
-  background: var(--my-bg-success-subtle);
-  color: var(--my-txt-success-primary);
-}
-
+.te-stage-status-pill[data-tone='info'],
+.te-stage-status-pill[data-tone='warning'],
+.te-stage-status-pill[data-tone='success'],
 .te-stage-status-pill[data-tone='danger'] {
-  border-color: color-mix(in oklab, var(--my-txt-danger-primary) 24%, transparent);
-  background: var(--my-bg-danger-subtle);
-  color: var(--my-txt-danger-primary);
+  border-color: var(--my-border-subtle);
+  background: color-mix(in oklab, var(--my-txt-primary) 3%, transparent);
+  color: var(--my-txt-secondary);
+}
+
+.te-stage-status-pill.is-interactive {
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.te-stage-status-pill.is-interactive:hover {
+  border-color: var(--my-border-strong);
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.te-stage-status-pill.is-interactive:active {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.te-stage-status-pill.is-interactive:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 1px;
 }
 
 .te-session-switcher-btn {
@@ -1125,9 +1134,14 @@
 }
 
 .te-stage .acp-workspace-header .acp-header-identity strong {
-  font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-medium);
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-normal);
   color: var(--my-txt-primary);
+}
+
+.te-stage .acp-workspace-header .acp-header-identity > div:has(> span[aria-hidden='true']) .te-header-agent strong,
+.te-stage .acp-workspace-header .acp-header-identity > div:has(> span[aria-hidden='true']) > span:first-child strong {
+  color: var(--my-txt-secondary);
 }
 
 .te-stage .acp-workspace-header .my-icon-control,
@@ -1681,7 +1695,8 @@
   .te-ctx-item,
   .te-action-capsule,
   .te-evidence-subtoggle,
-  .te-evidence-cmd-trigger {
+  .te-evidence-cmd-trigger,
+  .te-stage-status-pill.is-interactive {
     transition: none;
   }
 }
@@ -1766,7 +1781,7 @@
   border: 1px solid var(--my-border-subtle);
   border-bottom: 0;
   border-radius: var(--my-radius-composer) var(--my-radius-composer) 0 0;
-  background: var(--my-bg-layer-3);
+  background: var(--my-bg-layer-1);
   padding-bottom: var(--my-radius-composer);
   overflow: hidden;
   transition: border-color var(--my-motion-fast) var(--my-ease-out);
@@ -1793,6 +1808,18 @@
   min-height: var(--my-space-24);
   padding-inline: var(--my-space-8);
   font-size: var(--my-text-xs);
+}
+
+.conversation-dock-slot[data-slot-kind='custom'] .te-action-capsule-actions .my-control:not(.my-control-ghost) {
+  border-color: var(--my-border-subtle);
+  background: var(--my-bg-layer-2);
+  color: var(--my-txt-primary);
+  box-shadow: none;
+}
+
+.conversation-dock-slot[data-slot-kind='custom'] .te-action-capsule-actions .my-control:not(.my-control-ghost):hover:not(:disabled) {
+  border-color: var(--my-border-strong);
+  background: var(--my-bg-layer-3);
 }
 
 .conversation-dock-slot[data-slot-kind='custom'] .te-action-capsule-actions .te-capsule-detail-btn {

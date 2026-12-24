@@ -41,6 +41,57 @@ const REHYPE_PLUGINS: NonNullable<React.ComponentProps<typeof ReactMarkdown>['re
 }]]
 const REMARK_PLUGINS = [remarkGfm]
 
+function stripDuplicateFileLineSuffix(text: string, line: number): string {
+  const suffixPattern = new RegExp(`(?::|#L)${String(line)}$`, 'i')
+  return suffixPattern.test(text) ? text.replace(suffixPattern, '') : text
+}
+
+function ChatProjectFileContent({
+  file,
+  children,
+}: {
+  file: { path: string; line?: number }
+  children: React.ReactNode
+}): JSX.Element {
+  const nodes = React.Children.toArray(children)
+  const first = nodes[0]
+  if (typeof first === 'string') {
+    const isSingleText = nodes.length === 1
+    const cleaned = isSingleText && file.line ? stripDuplicateFileLineSuffix(first.trimEnd(), file.line) : first
+    const keepWhole = isSingleText && !cleaned.includes('/') && cleaned.length <= 28
+    if (keepWhole) {
+      return (
+        <span className="chat-project-file-leading">
+          <FileCode2 size={13} aria-hidden="true" />
+          {cleaned}
+          {file.line && <span className="chat-project-file-line"> · L{file.line}</span>}
+        </span>
+      )
+    }
+    const leading = Array.from(cleaned).slice(0, 2).join('')
+    return (
+      <>
+        <span className="chat-project-file-leading">
+          <FileCode2 size={13} aria-hidden="true" />
+          {leading}
+        </span>
+        {cleaned.slice(leading.length)}
+        {nodes.slice(1)}
+        {file.line && <span className="chat-project-file-line"> · L{file.line}</span>}
+      </>
+    )
+  }
+  return (
+    <>
+      <span className="chat-project-file-leading">
+        <FileCode2 size={13} aria-hidden="true" />
+      </span>
+      <span>{children}</span>
+      {file.line && <span className="chat-project-file-line"> · L{file.line}</span>}
+    </>
+  )
+}
+
 function ChatExternalLinkContent({ host, children }: { host: string; children: React.ReactNode }): JSX.Element {
   const Icon = host === 'github.com' || host === 'raw.githubusercontent.com' ? Github : Globe
   const nodes = React.Children.toArray(children)
@@ -193,8 +244,7 @@ export const MarkdownView = React.memo(function MarkdownView({ content, headingA
         event.preventDefault()
         if (canInteract()) openFile.current?.(file)
       }} onAuxClick={event => event.preventDefault()}>
-        <FileCode2 size={13} aria-hidden="true" /><span>{props.children}</span>
-        {file.line && <span className="chat-project-file-line"> · L{file.line}</span>}
+        <ChatProjectFileContent file={file}>{props.children}</ChatProjectFileContent>
       </a>
       if (surface === 'chat' && props.href && matchChatArtifact?.(props.href)) {
         return <a {...props} className="chat-artifact-link" title="在右侧交互产物面板中打开并编辑" onClick={forwardMarkdownLink} onAuxClick={forwardMarkdownLink}>
@@ -300,8 +350,8 @@ export const MarkdownView = React.memo(function MarkdownView({ content, headingA
       const file = !className && !source.includes('\n') ? resolveChatFile?.(text, true) : null
       if (file) return <button type="button" className="chat-project-file-link" title={file.path} onClick={() => {
         if (canInteract()) openFile.current?.(file)
-      }}><FileCode2 size={13} aria-hidden="true" /><span>{file.path.split('/').at(-1)}</span>
-        {file.line && <span className="chat-project-file-line"> · L{file.line}</span>}
+      }}>
+        <ChatProjectFileContent file={file}>{file.path.split('/').at(-1) ?? file.path}</ChatProjectFileContent>
       </button>
       if (className?.includes('language-mermaid')) {
         return <MermaidBlock chart={text} />

@@ -3913,14 +3913,14 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               : (resolvedHeaderTitle || resolvedTaskKey)
             return (
               <>
-                <span className="shrink-0 text-my-tertiary" aria-hidden="true">/</span>
+                <span className="shrink-0 text-my-tertiary opacity-60" aria-hidden="true">/</span>
                 {resolvedTaskKey && (!resolvedHeaderTitle || !resolvedHeaderTitle.startsWith(resolvedTaskKey)) && (
-                  <span className="shrink-0 font-mono text-my-xs text-my-secondary" title={fullTitle}>
+                  <span className="shrink-0 font-mono text-my-xs text-my-tertiary" title={fullTitle}>
                     {resolvedTaskKey}
                   </span>
                 )}
                 {resolvedHeaderTitle && (
-                  <span className="min-w-0 flex-1 truncate text-my-sm text-my-secondary" title={fullTitle}>
+                  <span className="min-w-0 flex-1 truncate text-my-sm font-normal text-my-primary" title={fullTitle}>
                     {resolvedHeaderTitle}
                   </span>
                 )}
@@ -4602,6 +4602,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               onOpenActivity={() => toggleAssistantDrawer('activity')}
             />
           ) : undefined))} />
+        <div className="conversation-bottom-dock">
         <div className="my-conversation-column conversation-controls">
           {projection && <>
             <ConversationSubagentBar

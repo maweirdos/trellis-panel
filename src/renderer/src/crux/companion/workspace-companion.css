@@ -526,9 +526,13 @@
 }
 
 .companion-chat-host .acp-workspace-header .acp-header-identity strong {
-  font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-medium);
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-normal);
   color: var(--my-txt-primary);
+}
+
+.companion-chat-host .acp-workspace-header .acp-header-identity > div:has(> span[aria-hidden='true']) > span:first-child strong {
+  color: var(--my-txt-secondary);
 }
 
 .companion-chat-host .acp-workspace-header .my-icon-control {
