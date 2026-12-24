@@ -1,6 +1,6 @@
 import '@/acp/workspace.css'
 import './conversation-workbench.css'
-import { Archive, ArrowLeft, ArrowUpRight, Check, ChevronDown, Clock, CodeXml, Copy, Cpu, ExternalLink, FileDiff, FolderOpen, FolderTree, GitCommitHorizontal, GitPullRequest, Globe, History, Link2, ListFilter, MessageSquare, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquareMenu, SquarePen, Tag, Terminal, Trash2, X } from 'lucide-react'
+import { Archive, ArrowLeft, ArrowUpRight, Check, ChevronDown, Clock, CodeXml, Copy, Cpu, ExternalLink, FileDiff, FolderOpen, FolderTree, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, History, Link2, ListFilter, MessageSquare, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquareMenu, SquarePen, Tag, Terminal, Trash2, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ConversationListRow } from '@/acp/ConversationListRow'
 import { ConversationSidebar } from '@/acp/ConversationSidebar'
@@ -50,7 +50,7 @@ import { ModuleLinks } from '@/my/layout/ModuleLinks'
 import { useSidebarWidthStyle } from '@/my/layout/SidebarResizeHandle'
 import { projectChoices, projectNameFromPath, projectRootKey } from '@/my/navigation'
 import { useMy, type ChatWorkdirMode } from '@/my/store'
-import { Button, Checkbox, DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Segmented, Tooltip, useRetainedValue } from '@/my/ui'
+import { Button, DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Tooltip, useRetainedValue } from '@/my/ui'
 import type { OpenArtifactAskSelection, OpenArtifactFrameHandle, OpenArtifactViewportInsets } from '@/open-artifact/frame-types'
 import { useApp } from '@/store'
 import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
@@ -69,7 +69,6 @@ import { buildArtifactCommentsReference } from '@shared/conversation/artifactCom
 import { LOCAL_ASSISTANT_CITATION_ENVIRONMENT } from '@shared/conversation/assistantCitationText'
 import type { AssistantCitation } from '@shared/conversation/assistantCitations'
 import type { ComposerCodeTaskSelection } from '@shared/conversation/code-task-action'
-import type { ConversationCheckpointSummary } from '@shared/conversation/command-runtime'
 import type { OrchestrationV2AppThread } from '@shared/conversation/contracts'
 import type { ConversationProjectRole } from '@shared/conversation/project-role'
 import type { ProviderInteractionMode, RuntimeMode } from '@shared/conversation/providerPolicy'
@@ -101,6 +100,7 @@ import type { ConversationCitationNavigation } from './ConversationTimeline'
 import { ConversationTranscript } from './ConversationTranscript'
 import { ConversationWorkspaceLauncher, type WorkspacePanelOption } from './ConversationWorkspaceLauncher'
 import { ConversationWorkspacePopover, prewarmConversationWorkspace } from './ConversationWorkspacePopover'
+import { ForkThreadModal, type ForkThreadRequest, type ForkThreadSubmitPayload } from './ForkThreadModal'
 import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from './SessionDeleteConfirmModal'
 import { SideThreadPane } from './SideThreadPane'
 import { ThreadFindBar } from './ThreadFindBar'
@@ -139,8 +139,8 @@ import {
 import { unavailableModelReason, useConversationModelCatalog } from './useConversationModelCatalog'
 import { useConversationOpenArtifact } from './useConversationOpenArtifact'
 import {
-  isActiveRun, partitionQueuedRuns, pendingApprovalCount, queuedRunsWithText, retainConversationProjection, runStartIso, useConversationThread,
-  type ConversationApplyResult, type ConversationRun, type ConversationTimelineRow, type ThreadReadTarget,
+  applyConversationCommand, isActiveRun, partitionQueuedRuns, pendingApprovalCount, queuedRunsWithText, retainConversationProjection, runStartIso, useConversationThread,
+  type ConversationApplyResult, type ConversationTimelineRow, type ThreadReadTarget,
 } from './useConversationThread'
 import { useMultipleModelSend } from './useMultipleModelSend'
 import { usePersonalPreferenceNotice } from './usePersonalPreferences'
@@ -167,63 +167,6 @@ const loadTaskCodeDeliveryDialog = () => import('@/crux/execution/TaskCodeDelive
 const TaskCodeDeliveryDialog = lazy(() => loadTaskCodeDeliveryDialog().then((m) => ({ default: m.TaskCodeDeliveryDialog })))
 const TaskWorktreeResources = lazy(() => import('@/crux/execution/TaskWorktreeResources').then((m) => ({ default: m.TaskWorktreeResources })))
 const EMPTY_RECENT_PROJECTS: string[] = []
-
-function summarizeRollbackArtifactImpact(
-  runs: readonly ConversationRun[],
-  checkpoints: readonly ConversationCheckpointSummary[],
-  targetRunId: string,
-  boundary: 'before' | 'after',
-): {
-  readonly restoreTitles: readonly string[]
-  readonly removeTitles: readonly string[]
-  readonly hasUserEdits: boolean
-} {
-  const targetRun = runs.find(item => item.id === targetRunId)
-  const matched = checkpoints.find(
-    item => item.runId === targetRunId && item.phase === boundary && item.status === 'captured',
-  )
-  if (!targetRun || !matched) return { restoreTitles: [], removeTitles: [], hasUserEdits: false }
-  const minOrdinal = boundary === 'before' ? targetRun.ordinal : targetRun.ordinal + 1
-  const removedRunIds = new Set<string>(runs.filter(item => item.ordinal >= minOrdinal).map(item => item.id))
-  const targetArtifacts = new Map((matched.artifacts ?? []).map(item => [item.artifactId, item]))
-  const laterArtifacts = new Map<string, {
-    readonly title: string
-    readonly ownedByThread: boolean
-    readonly gitTreeRef: string | null
-    readonly lastUserEditAt?: string | null
-  }>()
-  for (const ckpt of checkpoints) {
-    if (!removedRunIds.has(ckpt.runId)) continue
-    for (const art of ckpt.artifacts ?? []) {
-      laterArtifacts.set(art.artifactId, {
-        title: art.title,
-        ownedByThread: art.ownedByThread,
-        gitTreeRef: art.gitTreeRef,
-        lastUserEditAt: art.lastUserEditAt,
-      })
-    }
-  }
-  const restoreTitles: string[] = []
-  const removeTitles: string[] = []
-  let hasUserEdits = false
-  for (const [id, targetArt] of targetArtifacts) {
-    const later = laterArtifacts.get(id)
-    if (later && (later.gitTreeRef !== targetArt.gitTreeRef || targetArt.gitTreeRef === null)) {
-      restoreTitles.push(targetArt.title)
-    } else if (!later && targetArt.status === 'captured' && removedRunIds.size > 0) {
-      restoreTitles.push(targetArt.title)
-    }
-    if (later?.lastUserEditAt && later.lastUserEditAt !== targetArt.lastUserEditAt) {
-      hasUserEdits = true
-    }
-  }
-  for (const [id, later] of laterArtifacts) {
-    if (!targetArtifacts.has(id) && later.ownedByThread) {
-      removeTitles.push(later.title)
-    }
-  }
-  return { restoreTitles, removeTitles, hasUserEdits }
-}
 
 type ThreadChangeIntent = ThreadChange extends infer Change ? Change extends ThreadChange ? Omit<Change, 'commandId'> : never : never
 
@@ -343,17 +286,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const prevTaskSessionIdsKeyRef = useRef<string | null>(null)
   const [controlFailure, setControlFailure] = useState<Extract<ConversationApplyResult, { ok: false }>>()
   const [tagsSnoozeOpen, setTagsSnoozeOpen] = useState(false)
-  const [dismissedRollbackUnrestoredId, setDismissedRollbackUnrestoredId] = useState<string | null>(null)
   const [dismissedFailedRunId, setDismissedFailedRunId] = useState<string | null>(null)
   const [implementingPlan, setImplementingPlan] = useState(false)
   const [collaboration, setCollaboration] = useState<{
     owner: string; goal: string; source?: CollaborationSource; initialModel?: CollaborationTarget
   }>()
-  const [rollbackDialog, setRollbackDialog] = useState<{
-    readonly threadId: string
-    readonly targetRunId: string
-    readonly boundary: 'before' | 'after'
-    readonly restoreFiles: boolean
+  const [forkModal, setForkModal] = useState<{
+    readonly request: ForkThreadRequest
     readonly pending: boolean
     readonly error?: string
   }>()
@@ -362,7 +301,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     readonly targetRunId: string
     readonly messageId: string
     readonly text: string
-    readonly restoreFiles: boolean
+    readonly workspaceMode: 'shared' | 'worktree'
     readonly pending: boolean
     readonly error?: string
   }>()
@@ -721,6 +660,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
 
   function openRelatedThread(surface: ConversationThreadSurface): void {
     if (!interactive || !canInteract() || !hostThreadId || targetRef.current?.threadId !== hostThreadId) return
+    const relation = projection?.relations.children.find(item => item.childThreadId === surface.threadId)
+    if (relation?.kind === 'fork') {
+      select({ threadId: surface.threadId })
+      return
+    }
     if (!panel.active && document.activeElement instanceof HTMLElement) panelReturnFocus.current = document.activeElement
     panel.open(surface)
   }
@@ -924,10 +868,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     targetRef.current = next
     setTarget(next)
     setControlFailure(undefined)
-    setRollbackDialog(undefined)
+    setForkModal(undefined)
     setEditRerunDialog(undefined)
     setTagsSnoozeOpen(false)
-    setDismissedRollbackUnrestoredId(null)
     setDismissedFailedRunId(null)
     const pendingFind = pendingJumpFindRef.current
     if (pendingFind && next?.threadId === pendingFind.threadId) {
@@ -2148,7 +2091,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       const inEditor = Boolean(targetEl && (targetEl.isContentEditable || targetEl.closest('input, textarea, select, [role="textbox"]')))
       const key = event.key.toLowerCase()
       if (key === 'f' && !event.shiftKey) {
-        if (projection && !quickSearchOpen && !management && !rollbackDialog && !editRerunDialog) {
+        if (projection && !quickSearchOpen && !management && !forkModal && !editRerunDialog) {
           event.preventDefault()
           setThreadFindOpen(true)
           return
@@ -2178,7 +2121,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [aggregatedMode, canOpenLocalProject, editRerunDialog, interactive, management, openLocalDirectoryForNewChat, projection, quickSearchOpen, rollbackDialog, startNewConversation, writable])
+  }, [aggregatedMode, canOpenLocalProject, editRerunDialog, forkModal, interactive, management, openLocalDirectoryForNewChat, projection, quickSearchOpen, startNewConversation, writable])
 
   const selectedThreadAgent = useMemo(
     () => (selectedThread ? resolveConversationThreadAgent(selectedThread, knownAgents) : null),
@@ -2581,7 +2524,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       : null
   ), [fileLinks, openArtifact.artifactLinkHandler])
 
-  const retainedRollbackDialog = useRetainedValue(rollbackDialog)
   const retainedManagement = useRetainedValue(management)
 
   useEffect(() => {
@@ -2593,16 +2535,16 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
 
   const inlineMessageEdit: InlineMessageEditState | null = (() => {
     if (!editRerunDialog || !projection || editRerunDialog.threadId !== projection.thread.id || activeRun) return null
-    const matchedCheckpoint = projection.checkpoints.find(
-      item => item.runId === editRerunDialog.targetRunId && item.phase === 'before' && item.status === 'captured',
+    const canWorktree = Boolean(
+      supportsPersonalModes
+      && !task
+      && projectAvailable
+      && (
+        Boolean(projection.thread.worktreePath)
+        || projection.checkpoints.length === 0
+        || projection.checkpoints.some(item => item.status === 'captured' && Boolean(item.headRef))
+      ),
     )
-    const artifactImpact = summarizeRollbackArtifactImpact(projection.runs, projection.checkpoints, editRerunDialog.targetRunId, 'before')
-    const hasArtifactImpact = artifactImpact.restoreTitles.length > 0 || artifactImpact.removeTitles.length > 0
-    const restoreLabel = hasArtifactImpact ? '同时还原工作区文件与关联产物' : '同时还原工作区文件'
-    const artifactSummary = [
-      artifactImpact.restoreTitles.length > 0 ? `还原产物：${artifactImpact.restoreTitles.join('、')}` : '',
-      artifactImpact.removeTitles.length > 0 ? `移除此后新建产物：${artifactImpact.removeTitles.join('、')}` : '',
-    ].filter(Boolean).join('；') || undefined
     const targetModel = selectedModel ?? {
       instanceId: projection.thread.modelSelection.instanceId,
       id: projection.thread.modelSelection.model,
@@ -2614,34 +2556,53 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       text: editRerunDialog.text,
       pending: editRerunDialog.pending,
       error: editRerunDialog.error,
-      hasCheckpoint: Boolean(matchedCheckpoint),
-      restoreFiles: editRerunDialog.restoreFiles,
-      restoreLabel,
-      artifactSummary,
+      canWorktree,
+      workspaceMode: canWorktree ? editRerunDialog.workspaceMode : 'shared',
       onTextChange: text => setEditRerunDialog(current => current ? { ...current, text, error: undefined } : undefined),
-      onRestoreFilesChange: restoreFiles => setEditRerunDialog(current => current ? { ...current, restoreFiles } : undefined),
+      onWorkspaceModeChange: workspaceMode => setEditRerunDialog(current => current ? { ...current, workspaceMode, error: undefined } : undefined),
       onCancel: () => {
         if (!editRerunDialog.pending) setEditRerunDialog(undefined)
       },
       onSubmit: () => {
         if (editRerunDialog.pending || !editRerunDialog.text.trim() || !targetModel || targetRef.current?.threadId !== editRerunDialog.threadId) return
         const snapshotDialog = editRerunDialog
-        setEditRerunDialog(current => current ? { ...current, pending: true, error: undefined } : undefined)
-        void controller.editAndRerun({
-          targetRunId: snapshotDialog.targetRunId,
-          messageId: snapshotDialog.messageId,
-          text: snapshotDialog.text,
-          restoreFiles: Boolean(matchedCheckpoint && snapshotDialog.restoreFiles),
+        const targetThreadId = crypto.randomUUID()
+        const selection = {
           instanceId: targetModel.instanceId,
           model: targetModel.id,
-          ...(targetModel.options?.length ? { options: targetModel.options } : {}),
-        }).then(result => {
+          ...(targetModel.options?.length ? { options: [...targetModel.options] } : {}),
+        }
+        setEditRerunDialog(current => current ? { ...current, pending: true, error: undefined } : undefined)
+        void controller.forkThread({
+          targetThreadId,
+          sourcePoint: { type: 'run', runId: snapshotDialog.targetRunId, boundary: 'before' },
+          workspaceMode: canWorktree ? snapshotDialog.workspaceMode : 'shared',
+          selection,
+        }).then(async forkResult => {
           if (!mounted.current) return
-          if (result.ok) {
-            setEditRerunDialog(undefined)
-            setListRevision(value => value + 1)
-          } else {
-            setEditRerunDialog(current => current ? { ...current, pending: false, error: result.reason } : undefined)
+          if (!forkResult.ok) {
+            setEditRerunDialog(current => current ? { ...current, pending: false, error: forkResult.reason } : undefined)
+            return
+          }
+          const childThreadId = forkResult.receipt.childThreadId ?? targetThreadId
+          const dispatchResult = await applyConversationCommand(root, {
+            type: 'message.dispatch',
+            threadId: childThreadId,
+            commandId: crypto.randomUUID(),
+            messageId: crypto.randomUUID(),
+            text: snapshotDialog.text,
+            ...selection,
+          }, task)
+          if (!mounted.current) return
+          setEditRerunDialog(undefined)
+          setListRevision(value => value + 1)
+          select({ threadId: childThreadId })
+          if (!dispatchResult.ok) {
+            updateComposerDraft(composerDraftKey(root, childThreadId, draftScopeKey), draft => ({
+              ...draft,
+              text: snapshotDialog.text,
+            }))
+            setControlFailure(dispatchResult)
           }
         })
       },
@@ -2724,7 +2685,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     sideInputFailure,
     panelKey,
     currentCleanup,
-    dismissedRollbackUnrestoredId,
     usageLimitRecovery,
     usageLimitRemainingSeconds,
     usageLimitActionPending,
@@ -2751,7 +2711,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     onClearSideChatFailure: sideChat.clearFailure,
     onDismissSideInputFailure: () => setSideInputFailure(undefined),
     onCheckSideCleanup: (threadId, commandId) => void settleSideCleanup(threadId, commandId, true),
-    onDismissRollbackUnrestored: (requestId) => setDismissedRollbackUnrestoredId(requestId),
     onRetryUsageLimitNow: handleRetryUsageLimitRecoveryNow,
     onCancelUsageLimit: handleCancelUsageLimitRecovery,
     onFailedRunAction: handleFailedRunAction,
@@ -3120,6 +3079,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     composer,
     focusComposer,
     openRelatedThread,
+    openParentThread: (parentThreadId: string) => {
+      const matched = sidebarAggregatedItems.find(item => item.thread.id === parentThreadId)
+      if (matched) openAggregatedThread(matched)
+      else select({ threadId: parentThreadId })
+    },
   })
   timelineHandlersRef.current = {
     canInteract,
@@ -3132,6 +3096,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     composer,
     focusComposer,
     openRelatedThread,
+    openParentThread: (parentThreadId: string) => {
+      const matched = sidebarAggregatedItems.find(item => item.thread.id === parentThreadId)
+      if (matched) openAggregatedThread(matched)
+      else select({ threadId: parentThreadId })
+    },
   }
   const closeMatchingFileTabs = useCallback((candidatePaths: readonly (string | undefined)[]): void => {
     const normalized = candidatePaths
@@ -3193,28 +3162,68 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     void timelineHandlersRef.current.sideChat.open({ text: `${quoted}\n\n请进一步说明或分析上述内容。` })
   }, [])
   const stableForkFromRun = useCallback((runId: string) => {
-    void timelineHandlersRef.current.sideChat.open({ sourcePoint: { type: 'run', runId } })
-  }, [])
-  const stableRollbackRun = useCallback((runId: string, boundary: 'before' | 'after') => {
     const curProj = timelineHandlersRef.current.projection
     if (!curProj) return
-    const hasCaptured = curProj.checkpoints.some(
-      item => item.runId === runId && item.phase === boundary && item.status === 'captured',
+    const targetRun = curProj.runs.find(item => item.id === runId)
+    const hasCheckpoint = curProj.checkpoints.some(
+      item => item.runId === runId && item.phase === 'after' && item.status === 'captured',
     )
-    setRollbackDialog({ threadId: curProj.thread.id, targetRunId: runId, boundary, restoreFiles: hasCaptured, pending: false })
+    const initialGitCapable = curProj.checkpoints.some(
+      item => item.status === 'captured' && Boolean(item.headRef),
+    ) || Boolean(curProj.thread.worktreePath)
+    setForkModal({
+      request: {
+        threadId: curProj.thread.id,
+        parentTitle: curProj.thread.title,
+        runId,
+        ordinal: targetRun?.ordinal ?? 1,
+        hasCheckpoint,
+        initialGitCapable,
+      },
+      pending: false,
+    })
   }, [])
+  const stableOpenParentThread = useCallback((parentThreadId: string) => {
+    timelineHandlersRef.current.openParentThread(parentThreadId)
+  }, [])
+  const handleSubmitForkModal = (payload: ForkThreadSubmitPayload): void => {
+    if (!forkModal || forkModal.pending || targetRef.current?.threadId !== forkModal.request.threadId) return
+    const snapshotModal = forkModal
+    const targetThreadId = crypto.randomUUID()
+    setForkModal(current => current ? { ...current, pending: true, error: undefined } : undefined)
+    void controller.forkThread({
+      targetThreadId,
+      sourcePoint: { type: 'run', runId: snapshotModal.request.runId, boundary: 'after' },
+      workspaceMode: payload.workspaceMode,
+      title: payload.title,
+      ...(payload.model ? {
+        selection: {
+          instanceId: payload.model.instanceId,
+          model: payload.model.id,
+          ...(payload.model.options?.length ? { options: [...payload.model.options] } : {}),
+        },
+      } : {}),
+    }).then(result => {
+      if (!mounted.current) return
+      if (result.ok) {
+        const childId = result.receipt.childThreadId ?? targetThreadId
+        setForkModal(undefined)
+        setListRevision(value => value + 1)
+        select({ threadId: childId })
+      } else {
+        setForkModal(current => current ? { ...current, pending: false, error: result.reason } : undefined)
+      }
+    })
+  }
   const stableEditAndRerun = useCallback((message: { readonly id: string; readonly runId?: string | null; readonly text: string }) => {
     const curProj = timelineHandlersRef.current.projection
     if (!curProj || !message.runId) return
-    const hasCaptured = curProj.checkpoints.some(
-      item => item.runId === message.runId && item.phase === 'before' && item.status === 'captured',
-    )
     setEditRerunDialog({
       threadId: curProj.thread.id,
       targetRunId: message.runId,
       messageId: message.id,
       text: message.text,
-      restoreFiles: hasCaptured,
+      workspaceMode: 'shared',
       pending: false,
     })
   }, [])
@@ -3567,137 +3576,19 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         }}
       /></Suspense>
     )}
-    <Modal open={Boolean(rollbackDialog)} placement="center" onClose={() => { if (!rollbackDialog?.pending) setRollbackDialog(undefined) }}
-      ariaLabel="回滚会话到指定轮次" width={480}>
-      {retainedRollbackDialog && (() => {
-        const targetRun = projection?.runs.find(item => item.id === retainedRollbackDialog.targetRunId)
-        const maxOrdinal = projection?.runs.reduce((max, item) => Math.max(max, item.ordinal), 0) ?? 0
-        const isLatestRun = Boolean(targetRun && targetRun.ordinal >= maxOrdinal)
-        const hasAfterCaptured = Boolean(projection?.checkpoints.some(
-          item => item.runId === retainedRollbackDialog.targetRunId && item.phase === 'after' && item.status === 'captured',
-        ))
-        const canSwitchBoundary = !isLatestRun || hasAfterCaptured
-        const matchedCheckpoint = projection?.checkpoints.find(
-          item => item.runId === retainedRollbackDialog.targetRunId && item.phase === retainedRollbackDialog.boundary && item.status === 'captured',
-        )
-        const changeCount = (matchedCheckpoint?.dirtyFileCount ?? 0) + (matchedCheckpoint?.untrackedCount ?? 0)
-        const artifactImpact = projection
-          ? summarizeRollbackArtifactImpact(projection.runs, projection.checkpoints, retainedRollbackDialog.targetRunId, retainedRollbackDialog.boundary)
-          : { restoreTitles: [], removeTitles: [], hasUserEdits: false }
-        const hasArtifactImpact = artifactImpact.restoreTitles.length > 0 || artifactImpact.removeTitles.length > 0
-        const restoreLabel = hasArtifactImpact
-          ? '同时还原工作区文件与关联产物到此检查点'
-          : '同时还原工作区文件到此检查点'
-        const switchBoundary = (nextBoundary: 'before' | 'after'): void => {
-          if (retainedRollbackDialog.pending || retainedRollbackDialog.boundary === nextBoundary) return
-          const hasNextCaptured = Boolean(projection?.checkpoints.some(
-            item => item.runId === retainedRollbackDialog.targetRunId && item.phase === nextBoundary && item.status === 'captured',
-          ))
-          setRollbackDialog(current => current ? {
-            ...current,
-            boundary: nextBoundary,
-            restoreFiles: hasNextCaptured,
-            error: undefined,
-          } : undefined)
-        }
-        const ordinalText = targetRun ? `第 ${targetRun.ordinal} 轮` : '此回合'
-        const headingText = canSwitchBoundary
-          ? `回滚${ordinalText}`
-          : retainedRollbackDialog.boundary === 'before'
-            ? '回滚到此消息之前'
-            : '回滚到此回合结果'
-        const impactDescription = retainedRollbackDialog.boundary === 'before'
-          ? `将撤销${ordinalText}及其之后的所有对话轮次、工具记录与工作项，操作不可撤销。`
-          : isLatestRun
-            ? '保留当前对话内容，仅将工作区文件与关联产物还原到此轮结束时的快照状态。'
-            : `保留${ordinalText}的回复，移除其之后的所有对话轮次、工具记录与工作项，操作不可撤销。`
-        return <form className="space-y-4 p-4" onSubmit={event => {
-          event.preventDefault()
-          if (!rollbackDialog || rollbackDialog.pending || targetRef.current?.threadId !== rollbackDialog.threadId) return
-          const snapshotDialog = rollbackDialog
-          setRollbackDialog(current => current ? { ...current, pending: true, error: undefined } : undefined)
-          void controller.rollbackCheckpoint({
-            targetRunId: snapshotDialog.targetRunId,
-            boundary: snapshotDialog.boundary,
-            restoreFiles: Boolean(matchedCheckpoint && snapshotDialog.restoreFiles),
-          }).then(result => {
-            if (!mounted.current) return
-            if (result.ok) {
-              setRollbackDialog(undefined)
-              setListRevision(value => value + 1)
-            } else {
-              setRollbackDialog(current => current ? { ...current, pending: false, error: result.reason } : undefined)
-            }
-          })
-        }}>
-          <div className="space-y-3">
-            <h2 className="text-my-lg font-medium">{headingText}</h2>
-            {canSwitchBoundary && (
-              <Segmented value={retainedRollbackDialog.boundary} size="sm" ariaLabel="选择回滚范围" className="w-full">
-                <button
-                  type="button"
-                  className="my-segment my-segment-label flex-1"
-                  aria-pressed={retainedRollbackDialog.boundary === 'before'}
-                  disabled={retainedRollbackDialog.pending}
-                  onClick={() => switchBoundary('before')}
-                >
-                  回滚至此轮前
-                </button>
-                <button
-                  type="button"
-                  className="my-segment my-segment-label flex-1"
-                  aria-pressed={retainedRollbackDialog.boundary === 'after'}
-                  disabled={retainedRollbackDialog.pending}
-                  onClick={() => switchBoundary('after')}
-                >
-                  {isLatestRun ? '还原至此轮后' : '保留此轮结果'}
-                </button>
-              </Segmented>
-            )}
-            <p className="my-item-description">{impactDescription}</p>
-          </div>
-          {matchedCheckpoint ? (
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-my-base border border-my-line bg-my-panel p-3 text-my-sm text-my-primary">
-              <Checkbox checked={retainedRollbackDialog.restoreFiles} disabled={retainedRollbackDialog.pending}
-                ariaLabel={restoreLabel}
-                onChange={restoreFiles => setRollbackDialog(current => current ? { ...current, restoreFiles } : undefined)} />
-              <span className="min-w-0 flex-1 space-y-1">
-                <span className="block font-normal">{restoreLabel}</span>
-                <span className="block text-my-xs text-my-tertiary tabular-nums">
-                  {changeCount > 0 ? `快照当时记录 ${changeCount} 项工作区变更；还原会覆盖其后未提交修改。` : '快照当时工作区干净；还原将清除其后新建或修改的文件。'}
-                </span>
-                {artifactImpact.restoreTitles.length > 0 && (
-                  <span className="block text-my-xs text-my-secondary">
-                    还原产物内容：{artifactImpact.restoreTitles.join('、')}（画板将同步刷新）。
-                  </span>
-                )}
-                {artifactImpact.removeTitles.length > 0 && (
-                  <span className="block text-my-xs text-my-danger-text">
-                    移除此后新建产物：{artifactImpact.removeTitles.join('、')}（将关闭其工作台标签）。
-                  </span>
-                )}
-                {artifactImpact.hasUserEdits && (
-                  <span className="block text-my-xs text-my-warning-text">
-                    检测到画板内存在手动编辑，还原后将被此检查点版本覆盖。
-                  </span>
-                )}
-              </span>
-            </label>
-          ) : (
-            <p className="rounded-my-base border border-my-line bg-my-panel p-3 text-my-xs text-my-tertiary">
-              此边界未捕获可用的文件检查点，本次仅回退对话历史，不改动磁盘文件与产物。
-            </p>
-          )}
-          {retainedRollbackDialog.error && <FeedbackNotice variant="bar-compact" tone="error" title="无法完成回滚" description={retainedRollbackDialog.error} />}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" disabled={retainedRollbackDialog.pending} onClick={() => setRollbackDialog(undefined)}>取消</Button>
-            <Button type="submit" variant="danger" disabled={retainedRollbackDialog.pending}>
-              {retainedRollbackDialog.pending ? '正在回滚…' : '确认回滚'}
-            </Button>
-          </div>
-        </form>
-      })()}
-    </Modal>
+    <ForkThreadModal
+      request={forkModal?.request ?? null}
+      cwd={root}
+      task={task}
+      projectAvailable={projectAvailable}
+      supportsWorktree={supportsPersonalModes && !task}
+      models={catalog.models}
+      defaultModel={selectedModel}
+      pending={Boolean(forkModal?.pending)}
+      error={forkModal?.error}
+      onClose={() => { if (!forkModal?.pending) setForkModal(undefined) }}
+      onSubmit={handleSubmitForkModal}
+    />
     {canInspectWorkflowForRoot && !compact && (
       <ManagedWorkflowRecovery
         key={rootKey}
@@ -3748,7 +3639,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               surface={retainedDiffModalSurface}
               selected={Boolean(diffModalSurface)}
               projectAvailable={projectAvailable}
-              canRollback={supportsPersonalModes && !activeRun && writable && !read?.error}
               onUpdateSurface={setDiffModalSurface}
               onClose={() => setDiffModalSurface(null)}
               onOpenFile={projectAvailable ? (path) => {
@@ -3758,13 +3648,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               onOpenArtifact={(artifactId, title) => {
                 setDiffModalSurface(null)
                 void openArtifact.openArtifactUrl(`open-artifact://artifact/${artifactId}`, title)
-              }}
-              onRollbackRun={(runId, boundary) => {
-                setDiffModalSurface(null)
-                const hasCaptured = projection.checkpoints.some(
-                  item => item.runId === runId && item.phase === boundary && item.status === 'captured',
-                )
-                setRollbackDialog({ threadId: projection.thread.id, targetRunId: runId, boundary, restoreFiles: hasCaptured, pending: false })
               }}
             />
           </Suspense>
@@ -3944,7 +3827,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             const unread = isThreadUnread(thread)
             const tags = visibleThreadTags(thread.tags)
             const pendingCount = pendingApprovalCounts.get(thread.id) ?? 0
+            const isForkThread = (thread.lineage as { readonly relationshipToParent?: string | null; readonly sideChat?: boolean } | undefined)?.relationshipToParent === 'fork'
             return <ConversationListRow key={thread.id} id={thread.id} title={cleanTitle}
+            leading={isForkThread ? <GitBranch size={12} className="text-my-icon-tertiary" aria-hidden="true" /> : undefined}
+            badge={thread.worktreePath && thread.branch ? thread.branch : undefined}
             selected={thread.id === target?.threadId} pinned={Boolean(thread.pinnedAt)}
             archived={Boolean(thread.archivedAt)} unread={unread} tags={tags} time={threadUpdatedAt(thread.updatedAt)}
             busy={(thread.id === hostThreadId && Boolean(activeRun)) || runningThreadIds.has(thread.id)}
@@ -4463,6 +4349,35 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               <strong className="truncate" title={selectedThreadTitle ?? taskScope?.title}>{selectedThreadTitle ?? taskScope?.title ?? (target ? '会话' : draftRole?.name ?? '新建对话')}</strong>
             )
           )}
+          {projection?.forkOrigin && (
+            projection.relations.parent ? (
+              <button
+                type="button"
+                className="conversation-fork-header-chip"
+                title={`返回父会话：${projection.forkOrigin.parentTitle}`}
+                onClick={() => stableOpenParentThread(projection.forkOrigin!.parentThreadId)}
+              >
+                <GitBranch size={11} className="shrink-0" aria-hidden="true" />
+                <span className="truncate">{projection.forkOrigin.parentTitle}</span>
+              </button>
+            ) : (
+              <span
+                className="conversation-worktree-branch-chip"
+                title={`分叉自：${projection.forkOrigin.parentTitle}`}
+              >
+                <GitBranch size={11} className="shrink-0" aria-hidden="true" />
+                <span className="truncate">{projection.forkOrigin.parentTitle}</span>
+              </span>
+            )
+          )}
+          {projection?.thread.worktreePath && projection.thread.branch && (
+            <span
+              className="conversation-worktree-branch-chip"
+              title={projection.thread.worktreePath}
+            >
+              <span className="truncate">{projection.thread.branch}</span>
+            </span>
+          )}
           {selectedThread && (
             <ConversationBotOwnerChip
               thread={selectedThread}
@@ -4641,10 +4556,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           onOpenRelatedThread={stableOpenRelatedThread}
           onStopSubagent={writable ? handleStopSubagent : undefined}
           stoppingChildThreadId={stoppingSubagentId}
-          onForkFromRun={writable && projection && !archivedThread ? stableForkFromRun : undefined}
-          onRollbackRun={supportsPersonalModes && projection && !activeRun && writable && !read?.error
-            ? stableRollbackRun
-            : undefined}
+          onForkFromRun={writable && projection && !archivedThread && !read?.error ? stableForkFromRun : undefined}
+          onOpenParentThread={projection?.forkOrigin && projection.relations.parent ? stableOpenParentThread : undefined}
           onEditAndRerun={supportsPersonalModes && projection && !activeRun && writable && !read?.error
             ? stableEditAndRerun
             : undefined}
@@ -4804,6 +4717,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             }}
           />
         )}
+        </div>
     </ChatView>
     {canRenderRightPanel && projection && hostThreadId &&
       <ConversationRightPanel
@@ -4833,7 +4747,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               surface={surface}
               selected={selected}
               projectAvailable={projectAvailable}
-              canRollback={supportsPersonalModes && !activeRun && writable && !read?.error}
               expanded={showFullscreenChrome}
               ownsPanelHeader={changesOwnsRightHeader}
               onUpdateSurface={panel.open}
@@ -4852,12 +4765,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               onOpenFile={projectAvailable ? path => openProjectFile({ path }) : undefined}
               onOpenArtifact={(artifactId, title) => {
                 void openArtifact.openArtifactUrl(`open-artifact://artifact/${artifactId}`, title)
-              }}
-              onRollbackRun={(runId, boundary) => {
-                const hasCaptured = projection.checkpoints.some(
-                  item => item.runId === runId && item.phase === boundary && item.status === 'captured',
-                )
-                setRollbackDialog({ threadId: projection.thread.id, targetRunId: runId, boundary, restoreFiles: hasCaptured, pending: false })
               }}
             /></Suspense>
           )

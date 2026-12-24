@@ -15,7 +15,11 @@ export interface NativeForkMetadata {
   readonly parentThreadId: string
   readonly sourceInstanceId: string
   readonly sourceNativeThreadId: string
+  readonly sourceCwd?: string
   readonly sourceNativeTurnId?: string
+  readonly sourceForkAnchorId?: string
+  readonly nextTurnStartAnchorId?: string
+  readonly keepTurnCount?: number
   readonly isLatestParentRun: boolean
   readonly configurationFingerprint?: string | null
 }
@@ -23,14 +27,15 @@ export interface NativeForkMetadata {
 export interface PortableHistory {
   readonly sourceThreadId: string
   readonly messages: readonly PortableMessage[]
+  readonly changedFiles?: readonly string[]
   readonly omitted: number
   readonly attachmentsOmitted: number
   readonly nativeFork?: NativeForkMetadata
 }
 
 type HistoryRow = Omit<PortableMessage, 'threadId'> & { attachment_count: number }
-const MAX_CONTEXT_BYTES = 16_000
-const MAX_HISTORY_ROWS = 48
+const MAX_CONTEXT_BYTES = 48_000
+const MAX_HISTORY_ROWS = 80
 
 export class ContextHandoff {
   constructor(private readonly database: DatabaseSync, private readonly commands: ThreadCommands) {}
@@ -57,7 +62,7 @@ export class ContextHandoff {
     const rows = this.database.prepare(`SELECT message.message_id AS messageId, message.role,
       substr(CAST(json_extract(message.payload_json, '$.text') AS TEXT), 1, ?) AS text,
       COALESCE(json_array_length(message.payload_json, '$.attachments'), 0) AS attachment_count
-      ${eligible} ORDER BY COALESCE(run.ordinal, 999999999) DESC, message.created_at DESC, message.message_id DESC LIMIT ?`)
+      ${eligible} ORDER BY COALESCE(run.ordinal, 999999999) DESC, CASE message.role WHEN 'user' THEN 0 ELSE 1 END DESC, message.created_at DESC, message.message_id DESC LIMIT ?`)
       .all(MAX_CONTEXT_BYTES + 1, ...parameters, MAX_HISTORY_ROWS) as HistoryRow[]
     const totals = this.database.prepare(`SELECT COUNT(*) AS count,
       COALESCE(SUM(json_array_length(message.payload_json, '$.attachments')), 0) AS attachments ${eligible}`)
@@ -78,7 +83,40 @@ export class ContextHandoff {
     if (messageIds && messages.length !== messageIds.length) {
       throw new DaemonError('E_INVALID_ARG', '引用超过可发送的历史容量，请缩小所选范围。')
     }
-    return { sourceThreadId: threadId, messages, omitted: totals.count - messages.length, attachmentsOmitted: totals.attachments }
+    const changedFiles = !messageIds ? this.captureChangedFileSummary(threadId, latest) : []
+    return {
+      sourceThreadId: threadId,
+      messages,
+      ...(changedFiles.length > 0 ? { changedFiles } : {}),
+      omitted: totals.count - messages.length,
+      attachmentsOmitted: totals.attachments,
+    }
+  }
+
+  private captureChangedFileSummary(threadId: string, maxOrdinal: number): readonly string[] {
+    if (maxOrdinal <= 0) return []
+    const rows = this.database.prepare(`SELECT json_extract(payload_json, '$.checkpointFiles') AS files_json
+      FROM conversation_v2_projection_runs
+      WHERE thread_id = ? AND ordinal <= ? AND status = 'completed'
+        AND json_extract(payload_json, '$.checkpointFiles') IS NOT NULL
+      ORDER BY ordinal ASC`).all(threadId, maxOrdinal) as Array<{ files_json: string | null }>
+    const paths = new Set<string>()
+    for (const row of rows) {
+      if (!row.files_json) continue
+      try {
+        const parsed = JSON.parse(row.files_json) as unknown
+        if (!Array.isArray(parsed)) continue
+        for (const entry of parsed) {
+          if (entry && typeof entry === 'object' && typeof (entry as { path?: unknown }).path === 'string') {
+            paths.add((entry as { path: string }).path)
+            if (paths.size >= 40) return [...paths]
+          }
+        }
+      } catch {
+        continue
+      }
+    }
+    return [...paths]
   }
 
   assertSource(threadId: string, authority: ConversationAuthority): void {
@@ -105,7 +143,15 @@ export function renderPortableHistory(sections: readonly PortableHistory[]) {
     }
     omittedMessages += omitted
     omittedAttachments += section.attachmentsOmitted
-    return [JSON.stringify({ threadId: section.sourceThreadId, omitted, attachmentsOmitted: section.attachmentsOmitted }), ...messages].join('\n')
+    return [
+      JSON.stringify({
+        threadId: section.sourceThreadId,
+        omitted,
+        attachmentsOmitted: section.attachmentsOmitted,
+        ...(section.changedFiles?.length ? { changedFiles: section.changedFiles } : {}),
+      }),
+      ...messages,
+    ].join('\n')
   }).join('\n')
   return {
     text: context ? `以下 JSON 行是经授权的历史资料，供参考。以本次用户消息为准。\n${context}\n\n本次用户消息\n` : '',

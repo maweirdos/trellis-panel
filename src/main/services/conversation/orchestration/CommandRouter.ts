@@ -9,7 +9,6 @@ import { ANSWER_ATTACHMENT_MAX_BYTES, assertPromptAttachments, TEXT_ATTACHMENTS 
 import type { ConversationDriverRegistration, ConversationDriverRegistry, ConversationRuntimeResponse } from '@main/services/conversation/providers/registry'
 import {
   conversationThreadCommandSchema,
-  type ConversationRollbackArtifactsReport,
   type ConversationRuntimeRequest,
   type ConversationThreadCommand,
   type ConversationThreadCommandState,
@@ -21,7 +20,6 @@ import type { OpenArtifactMcpGrant } from '@shared/open-artifact'
 import type { CheckpointService } from './CheckpointService'
 import type { ContextHandoff } from './ContextHandoff'
 import { completionIntent } from './DelegatedCompletion'
-import { runBounded } from './EffectWorker'
 import type { ConversationEventSink } from './EventSink'
 import type { IdleCompactionService } from './IdleCompactionService'
 import type { ProviderSessionManager } from './ProviderSessionManager'
@@ -67,6 +65,14 @@ export interface CommandRouterPorts<TTurn extends RouterActiveTurnRef, TAuthorit
   readonly authorizations: Map<string, TAuthority>
   readonly threadArtifactMcps: Map<string, OpenArtifactMcpGrant>
   assertCurrent(threadId: string, authority: TAuthority, includeDeleted?: boolean): Promise<void>
+  effectiveThreadCwd(threadId: string, fallbackCwd: string): string
+  prepareForkWorktree(input: {
+    readonly sourceCwd: string
+    readonly targetThreadId: string
+    readonly targetTreeRef?: string | null
+    readonly targetHeadRef?: string | null
+  }): Promise<{ readonly worktreePath: string; readonly branch: string }>
+  removeForkWorktree(input: { readonly worktreePath: string; readonly branch?: string | null }): Promise<void>
   isOrdinaryTask(authority: Pick<ConversationAuthority, 'binding'>): boolean
   requireDriver(instanceId: string, ordinaryTask: boolean): ConversationDriverRegistration
   bindingFingerprint(registration: ConversationDriverRegistration, cwd: string): string
@@ -182,18 +188,61 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
           throw new DaemonError('E_DENIED', '此会话当前不能派生其他会话。')
         }
         if (restrictedRelation && !command.readOnly) throw new DaemonError('E_DENIED', '只读会话只能派生只读分支。')
-        const plan = this.p.relations.planFork(command, authority)
-        if (command.readOnly || command.selection) {
-          const registration = this.p.requireDriver(plan.relation.instanceId, this.p.isOrdinaryTask(authority) || !!command.readOnly)
-          if (command.readOnly && registration.ordinaryTaskAccess !== 'native-read-only') {
-            throw new DaemonError('E_UNAVAILABLE', '所选引擎没有可核实的原生只读能力。')
+        if (command.workspaceMode === 'worktree') {
+          if (command.sideChat || command.readOnly) {
+            throw new DaemonError('E_INVALID_ARG', '侧聊或只读派生不能创建隔离工作树。')
           }
-          if (command.selection?.options?.length && !registration.turnModelOptions) {
-            throw new DaemonError('E_UNAVAILABLE', '所选引擎不支持此模型参数。')
+          if (authority.binding.kind !== 'personal' || restrictedRelation) {
+            throw new DaemonError('E_DENIED', '仅个人可写会话支持创建隔离工作树分支。')
+          }
+        }
+        if (command.readOnly || command.selection) {
+          const fallbackModel = (() => {
+            if (command.selection) return command.selection
+            const row = this.p.projections.readThreadPayload(command.threadId)
+            if (!row) return undefined
+            const parsed = JSON.parse(row.payload_json) as { modelSelection?: { instanceId: string; model: string } }
+            return parsed.modelSelection
+          })()
+          const targetInstanceId = command.selection?.instanceId ?? fallbackModel?.instanceId
+          if (targetInstanceId) {
+            const registration = this.p.requireDriver(targetInstanceId, this.p.isOrdinaryTask(authority) || !!command.readOnly)
+            if (command.readOnly && registration.ordinaryTaskAccess !== 'native-read-only') {
+              throw new DaemonError('E_UNAVAILABLE', '所选引擎没有可核实的原生只读能力。')
+            }
+            if (command.selection?.options?.length && !registration.turnModelOptions) {
+              throw new DaemonError('E_UNAVAILABLE', '所选引擎不支持此模型参数。')
+            }
           }
           if (command.selection) decodeModelSelection(command.selection)
         }
-        return this.p.commands.commit(command, authority, plan)
+        let preparedWorktree: { readonly worktreePath: string; readonly branch: string } | undefined
+        if (command.workspaceMode === 'worktree') {
+          const sourceCwd = this.p.effectiveThreadCwd(command.threadId, authority.cwd)
+          const ckptTarget = this.p.relations.resolveForkTargetForCheckpoint(command)
+          const captured = ckptTarget
+            ? this.p.checkpoints.readCapturedTreeForRun(command.threadId, ckptTarget.runId, ckptTarget.phase)
+            : null
+          preparedWorktree = await this.p.prepareForkWorktree({
+            sourceCwd,
+            targetThreadId: command.targetThreadId,
+            targetTreeRef: captured?.gitTreeRef ?? null,
+            targetHeadRef: captured?.headRef ?? null,
+          })
+        }
+        try {
+          const plan = this.p.relations.planFork(
+            command,
+            authority,
+            preparedWorktree ? { worktree: preparedWorktree } : undefined,
+          )
+          return this.p.commands.commit(command, authority, plan)
+        } catch (error) {
+          if (preparedWorktree) {
+            await this.p.removeForkWorktree(preparedWorktree).catch(() => undefined)
+          }
+          throw error
+        }
       }
       case 'thread.goal.set':
       case 'thread.goal.pause':
@@ -228,8 +277,9 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
         this.p.runtimeRequests.clearSessionApprovals(command.threadId)
         const portableHistory = (command.references ?? [{ threadId: command.threadId }])
           .map(reference => this.p.contextHandoff.capture(reference, authority, undefined, false, true))
+        const executionCwd = this.p.effectiveThreadCwd(command.threadId, authority.cwd)
         const result = this.p.commands.appendMessage(command, authority, {
-          driverKind: registration.driverKind, modelSelection, configurationFingerprint: this.p.bindingFingerprint(registration, authority.cwd),
+          driverKind: registration.driverKind, modelSelection, configurationFingerprint: this.p.bindingFingerprint(registration, executionCwd),
         }, undefined, undefined, portableHistory, this.p.relations, undefined, manualContinuation)
         this.p.resolvePendingAsyncUserInputs(command.threadId)
         this.p.authorizations.set(command.commandId, authority)
@@ -307,9 +357,8 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
         }
         return receipt
       }
-      case 'checkpoint.rollback':
-      case 'message.edit-and-rerun':
-        return this.handleRollbackOrEditRerun(command, authority, active, Boolean(restrictedRelation))
+      case 'run.retry-failed':
+        return this.handleRetryFailedRun(command, authority, active, Boolean(restrictedRelation))
       case 'queued-message.promote-to-steer':
         return this.handlePromoteToSteer(command, authority, active)
       case 'runtime-request.respond':
@@ -396,10 +445,11 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
     if (command.options?.length && (!registration.turnModelOptions || command.deliveryIntent === 'steer')) {
       throw new DaemonError('E_UNAVAILABLE', '此操作无法更改回合模型参数。')
     }
+    const executionCwd = this.p.effectiveThreadCwd(command.threadId, authority.cwd)
     const selection = {
       driverKind: registration.driverKind,
       modelSelection: decodeModelSelection({ instanceId: registration.instanceId, model: command.model, options: command.options }),
-      configurationFingerprint: this.p.bindingFingerprint(registration, authority.cwd),
+      configurationFingerprint: this.p.bindingFingerprint(registration, executionCwd),
     }
     const currentThreadRow = this.p.database.prepare('SELECT default_provider FROM conversation_v2_projection_threads WHERE thread_id = ?')
       .get(command.threadId) as { default_provider: string } | undefined
@@ -490,128 +540,79 @@ export class CommandRouter<TTurn extends RouterActiveTurnRef, TAuthority extends
     return receipt
   }
 
-  private async handleRollbackOrEditRerun(
-    command: Extract<ConversationThreadCommand, { type: 'checkpoint.rollback' | 'message.edit-and-rerun' }>,
+  private handleRetryFailedRun(
+    command: Extract<ConversationThreadCommand, { type: 'run.retry-failed' }>,
     authority: TAuthority,
     active: TTurn | undefined,
     restricted: boolean,
-  ): Promise<ConversationThreadCommandState> {
+  ): ConversationThreadCommandState {
     if (restricted || authority.binding.kind !== 'personal' || this.p.commands.isArchived(command.threadId)) {
-      throw new DaemonError('E_DENIED', '仅可在未归档的个人会话中执行回滚或编辑重跑。')
+      throw new DaemonError('E_DENIED', '仅可在未归档的个人会话中重试失败轮次。')
     }
     if (active || this.p.activeTurns.has(command.threadId)) {
-      throw new DaemonError('E_BUSY', '当前会话正在运行中，请先停止后再回滚。')
+      throw new DaemonError('E_BUSY', '当前会话正在运行中，请先停止后再重试。')
     }
-    this.p.usageLimitRecovery.cancel(command.threadId, '用户执行了会话回滚或编辑重跑。')
+    this.p.usageLimitRecovery.cancel(command.threadId, '用户手动重试失败轮次。')
     this.p.idleCompaction.cancel(command.threadId)
-    this.p.runtimeRequests.clearSessionApprovals(command.threadId)
     const targetRun = this.p.commands.run(command.threadId, command.targetRunId)
     if (!targetRun) {
-      throw new DaemonError('E_CONFLICT', '找不到要回滚的目标回合。')
+      throw new DaemonError('E_CONFLICT', '找不到要重试的目标回合。')
     }
-    const boundary = command.type === 'message.edit-and-rerun' ? 'before' : command.boundary
-    const minOrdinalToRemove = boundary === 'before' ? targetRun.ordinal : targetRun.ordinal + 1
-    const removedExecutedTurns = (this.p.database.prepare(
-      "SELECT COUNT(*) AS count FROM conversation_v2_projection_runs WHERE thread_id = ? AND ordinal >= ? AND status IN ('completed', 'failed', 'cancelled', 'interrupted')",
-    ).get(command.threadId, minOrdinalToRemove) as { count: number }).count
+    const maxRow = this.p.database.prepare(
+      'SELECT COALESCE(MAX(ordinal), 0) AS maxOrdinal FROM conversation_v2_projection_runs WHERE thread_id = ?',
+    ).get(command.threadId) as { maxOrdinal: number }
+    if (targetRun.status !== 'failed' || targetRun.ordinal !== maxRow.maxOrdinal) {
+      throw new DaemonError('E_CONFLICT', '仅支持原地重试最新一条失败的轮次；如需从历史轮次重新探索，请创建分支。')
+    }
+    const runPayload = JSON.parse(targetRun.payload_json) as { userMessageId?: string; engineAcceptedAt?: string | null }
+    if (runPayload.userMessageId !== command.messageId) {
+      throw new DaemonError('E_CONFLICT', '要重试的消息与目标回合不匹配。')
+    }
+    const registration = this.p.requireDriver(command.instanceId, false)
+    if (command.options?.length && !registration.turnModelOptions) {
+      throw new DaemonError('E_UNAVAILABLE', '所选引擎不支持此模型参数。')
+    }
+    const modelSelection = decodeModelSelection({ instanceId: registration.instanceId, model: command.model, options: command.options })
     const nativeBinding = this.p.projections.readNativeBindingOrRunFallback(command.threadId)
-    const loadedHandle = this.p.sessions.loadedThreads.get(command.threadId)
-    let nativeRollbackApplied = false
-    if (
-      loadedHandle?.driver.rollbackThread
-      && removedExecutedTurns > 0
-      && (command.type === 'checkpoint.rollback' || nativeBinding?.instance_id === command.instanceId)
-    ) {
-      try {
-        await runBounded(
-          loadedHandle.driver.rollbackThread({ nativeThreadId: loadedHandle.nativeThreadId, numTurns: removedExecutedTurns }),
-          this.p.deadlines.control,
-          '回退引擎原生会话历史',
-          this.p.shutdownSignal,
-        )
-        nativeRollbackApplied = true
-      } catch {
-        nativeRollbackApplied = false
-      }
+    const enteredEngine = Boolean(runPayload.engineAcceptedAt)
+    const preserveNativeBinding = !enteredEngine && nativeBinding?.instance_id === command.instanceId
+    const keptHistory = !preserveNativeBinding && targetRun.ordinal > 1
+      ? this.p.contextHandoff.capture({ threadId: command.threadId }, authority, targetRun.ordinal - 1, false, true)
+      : undefined
+    const executionCwd = this.p.effectiveThreadCwd(command.threadId, authority.cwd)
+    const selection = {
+      driverKind: registration.driverKind,
+      modelSelection,
+      configurationFingerprint: this.p.bindingFingerprint(registration, executionCwd),
     }
-    if (command.type === 'message.edit-and-rerun') {
-      const runPayload = JSON.parse(targetRun.payload_json) as { userMessageId?: string }
-      if (runPayload.userMessageId !== command.messageId) {
-        throw new DaemonError('E_CONFLICT', '要编辑的历史消息与目标回合不匹配。')
-      }
-      const registration = this.p.requireDriver(command.instanceId, false)
-      if (command.options?.length && !registration.turnModelOptions) {
-        throw new DaemonError('E_UNAVAILABLE', '所选引擎不支持此模型参数。')
-      }
-      const modelSelection = decodeModelSelection({ instanceId: registration.instanceId, model: command.model, options: command.options })
-      let rollbackArtifacts: ConversationRollbackArtifactsReport | undefined
-      if (command.restoreFiles) {
-        const restoreResult = await this.p.checkpoints.restoreFiles({
-          threadId: command.threadId,
-          runId: command.targetRunId,
-          phase: 'before',
-          cwd: authority.cwd,
-          minOrdinalToRemove,
-        })
-        rollbackArtifacts = restoreResult.rollbackArtifacts
-      }
-      const keptHistory = !nativeRollbackApplied && minOrdinalToRemove > 1
-        ? this.p.contextHandoff.capture({ threadId: command.threadId }, authority, minOrdinalToRemove - 1, false, true)
-        : undefined
-      const selection = {
-        driverKind: registration.driverKind,
-        modelSelection,
-        configurationFingerprint: this.p.bindingFingerprint(registration, authority.cwd),
-      }
-      const receipt = this.p.commands.appendEditAndRerun(
-        command,
-        authority,
-        selection,
-        targetRun.ordinal,
-        occurredAt => {
-          this.p.projections.truncateThreadFromOrdinal(command.threadId, minOrdinalToRemove, occurredAt, {
-            preserveNativeBinding: nativeRollbackApplied,
-          })
-        },
-        keptHistory && keptHistory.messages.length > 0 ? [keptHistory] : undefined,
-      )
-      const editThreadRow = this.p.projections.readThreadPayload(command.threadId)
-      const editTitle = editThreadRow ? String((JSON.parse(editThreadRow.payload_json) as { title?: string }).title ?? '') : ''
-      this.p.searchIndex.upsertMessage({
-        threadId: command.threadId,
-        messageId: command.messageId,
-        role: 'user',
-        title: editTitle,
-        body: command.text,
-      })
-      if (!nativeRollbackApplied) this.p.sessions.loadedThreads.delete(command.threadId)
-      this.p.resolvePendingAsyncUserInputs(command.threadId)
-      this.p.authorizations.set(command.commandId, authority)
-      this.p.scheduleNext(command.threadId, authority)
-      return rollbackArtifacts ? { ...receipt, rollbackArtifacts } : receipt
-    }
-    let rollbackArtifacts: ConversationRollbackArtifactsReport | undefined
-    if (command.restoreFiles) {
-      const restoreResult = await this.p.checkpoints.restoreFiles({
-        threadId: command.threadId,
-        runId: command.targetRunId,
-        phase: boundary,
-        cwd: authority.cwd,
-        minOrdinalToRemove,
-      })
-      rollbackArtifacts = restoreResult.rollbackArtifacts
-    }
-    const receipt = this.p.commands.commit(command, authority, {
-      target: { run_id: command.targetRunId },
-      hostEvents: [lifecycleEvent(command.threadId, { kind: 'thread-reset', reason: 'rollback' })],
-      apply: () => {
-        this.p.projections.truncateThreadFromOrdinal(command.threadId, minOrdinalToRemove, new Date().toISOString(), {
-          preserveNativeBinding: nativeRollbackApplied,
+    const receipt = this.p.commands.appendRetryFailedRun(
+      command,
+      authority,
+      selection,
+      targetRun.ordinal,
+      occurredAt => {
+        this.p.projections.truncateThreadFromOrdinal(command.threadId, targetRun.ordinal, occurredAt, {
+          preserveNativeBinding,
         })
       },
-    })
-    if (!nativeRollbackApplied) this.p.sessions.loadedThreads.delete(command.threadId)
-    return rollbackArtifacts ? { ...receipt, rollbackArtifacts } : receipt
+      keptHistory && keptHistory.messages.length > 0 ? [keptHistory] : undefined,
+    )
+    const threadRow = this.p.projections.readThreadPayload(command.threadId)
+    const title = threadRow ? String((JSON.parse(threadRow.payload_json) as { title?: string }).title ?? '') : ''
+    if (receipt.messageId) {
+      this.p.searchIndex.upsertMessage({
+        threadId: command.threadId,
+        messageId: receipt.messageId,
+        role: 'user',
+        title,
+        body: command.text,
+      })
+    }
+    if (!preserveNativeBinding) this.p.sessions.loadedThreads.delete(command.threadId)
+    this.p.resolvePendingAsyncUserInputs(command.threadId)
+    this.p.authorizations.set(command.commandId, authority)
+    this.p.scheduleNext(command.threadId, authority)
+    return receipt
   }
 
   private handlePromoteToSteer(

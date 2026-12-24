@@ -1,15 +1,13 @@
 import { execFile } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
-import { DaemonError } from '@main/platform/errors'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { isAbsolute, join, relative, resolve } from 'node:path'
 import { temporaryRoot } from '@main/platform/temporary.mts'
 import type { ConversationProjectionStore, StoredCheckpointArtifact } from '@main/services/conversation/persistence/ProjectionStore'
 import { BoundedMap } from '@shared/collections/bounded-map'
 import { CHECKPOINT_DIFF_TRUNCATED_MARKER } from '@shared/conversation/checkpointDiff'
 import type {
   ConversationCheckpointSummary,
-  ConversationRollbackArtifactsReport,
   ConversationRunChangedFile,
 } from '@shared/conversation/command-runtime'
 import type {
@@ -20,13 +18,12 @@ import type {
 import type { ConversationEventSink } from './EventSink'
 import { lifecycleEvent } from './ThreadCommands'
 
-const GIT_TIMEOUT_MS = 15_000
+const GIT_TIMEOUT_MS = 30_000
 const GIT_MAX_BUFFER_BYTES = 16 * 1024 * 1024
 const CHECKPOINT_DIFF_MAX_CHARS = 256 * 1024
 const MAX_RUN_CHECKPOINT_FILES = 200
 const MAX_NESTED_GIT_REPOS = 16
 const NESTED_REPO_SKIP_DIRS = new Set(['node_modules', 'dist', 'out', 'build', 'target'])
-const CHECKOUT_BATCH_SIZE = 100
 const MAX_SCAN_ARTIFACT_RECORDS = 500
 const SAFE_ARTIFACT_ID_RE = /^[\w.-]{1,200}$/
 const SHADOW_REF_PREFIX = 'shadow:'
@@ -57,19 +54,6 @@ export interface CheckpointCaptureInput {
   readonly cwd: string
 }
 
-export interface CheckpointRestoreInput {
-  readonly threadId: string
-  readonly runId: string
-  readonly phase: 'before' | 'after'
-  readonly cwd: string
-  readonly minOrdinalToRemove?: number
-}
-
-export interface CheckpointRestoreResult {
-  readonly checkpoint: ConversationCheckpointSummary
-  readonly rollbackArtifacts?: ConversationRollbackArtifactsReport
-}
-
 interface OpenArtifactDiskRecord {
   readonly id: string
   readonly title: string
@@ -89,14 +73,6 @@ function normalizeCanonicalPath(inputPath: string): string | null {
   } catch {
     return null
   }
-}
-
-function pathsOverlap(leftCanonical: string, rightCanonical: string): boolean {
-  if (leftCanonical === rightCanonical) return true
-  const relA = relative(leftCanonical, rightCanonical)
-  if (relA === '' || (!relA.startsWith('..') && !isAbsolute(relA))) return true
-  const relB = relative(rightCanonical, leftCanonical)
-  return relB === '' || (!relB.startsWith('..') && !isAbsolute(relB))
 }
 
 function isWithinDirectory(rootCanonical: string, targetPath: string): boolean {
@@ -243,17 +219,16 @@ function parseDiffTreeNameStatus(stdout: string): ReadonlyArray<{ readonly statu
   return entries
 }
 
-function removeEmptyParentDirs(startDir: string, stopAtCanonicalRoot: string): void {
-  let current = startDir
-  while (isWithinDirectory(stopAtCanonicalRoot, current)) {
-    const base = current.split(/[\\/]/).at(-1)
-    if (base === '.git') break
-    try {
-      rmSync(current, { recursive: false })
-      current = dirname(current)
-    } catch {
-      break
-    }
+async function seedTemporaryIndexFromRepo(repoRoot: string, tempIndexFile: string, shadowDir: string | null): Promise<void> {
+  if (shadowDir) return
+  try {
+    const { stdout } = await execGit(['rev-parse', '--git-path', 'index'], repoRoot)
+    const raw = stdout.trim()
+    if (!raw) return
+    const indexPath = resolve(repoRoot, raw)
+    if (existsSync(indexPath)) copyFileSync(indexPath, tempIndexFile)
+  } catch {
+    // 索引复制失败时直接以空索引扫描，保证可用性。
   }
 }
 
@@ -298,13 +273,6 @@ function listOpenArtifactRecords(openArtifactHomeDir: string): readonly OpenArti
   } catch {
     return []
   }
-}
-
-function readOpenArtifactRecordById(openArtifactHomeDir: string, artifactId: string): OpenArtifactDiskRecord | null {
-  if (!SAFE_ARTIFACT_ID_RE.test(artifactId)) return null
-  const filePath = join(openArtifactHomeDir, 'artifacts', `${artifactId}.json`)
-  if (!existsSync(filePath)) return null
-  return parseArtifactRecordFile(filePath)
 }
 
 function readThreadArtifactLinks(openArtifactHomeDir: string, threadId: string): ReadonlySet<string> {
@@ -354,10 +322,10 @@ function buildDiffFilesFromGit(
 }
 
 /**
- * M7 检查点快照、安全闸门与安全文件/产物恢复服务：
- * 1. 基于一次性临时 `GIT_INDEX_FILE` 捕获含未跟踪（非忽略）文件的轻量树对象，不触碰用户 `.git/index` 与分支历史；
- * 2. 同步捕获当前会话关联的 Open Artifact 产物目录快照，支持差异预览与回滚联动还原/清理；
- * 3. 回滚前校验工作区归属，拦截多会话并发重叠目录写入冲突，并保留 `.gitignore` 忽略目录（如 `node_modules`）。
+ * 只读轮次检查点与 Diff 快照服务：
+ * 1. 基于复制自当前 `.git/index` 的一次性临时 `GIT_INDEX_FILE` 捕获含未跟踪（非忽略）文件的轻量树对象，
+ *    既保留 Git lstat 缓存避免大仓超时，又不触碰用户 `.git/index` 与分支历史；
+ * 2. 同步捕获当前会话关联的 Open Artifact 产物目录快照，供「查看变更」只读差异预览与 Fork 隔离工作树基线复现使用。
  */
 export class CheckpointService {
   private readonly shadowCaptureCounts = new BoundedMap<string, number>({ maxEntries: 256 })
@@ -365,7 +333,6 @@ export class CheckpointService {
   constructor(
     private readonly projections: ConversationProjectionStore,
     private readonly eventSink: ConversationEventSink,
-    private readonly listActiveExecutionCwds: () => readonly ActiveExecutionScope[],
     private readonly storageDirectory?: string,
     private readonly openArtifactHomeDir?: string,
   ) {}
@@ -440,7 +407,13 @@ export class CheckpointService {
     try {
       const repoEnv: NodeJS.ProcessEnv = shadowDir ? { GIT_DIR: shadowDir, GIT_WORK_TREE: repoRoot } : {}
       const indexEnv: NodeJS.ProcessEnv = { ...repoEnv, GIT_INDEX_FILE: tempIndex.indexFile }
-      await execGit(['add', '-A'], repoRoot, indexEnv)
+      await seedTemporaryIndexFromRepo(repoRoot, tempIndex.indexFile, shadowDir)
+      try {
+        await execGit(['add', '-A'], repoRoot, indexEnv)
+      } catch {
+        if (existsSync(tempIndex.indexFile)) rmSync(tempIndex.indexFile, { force: true })
+        await execGit(['add', '-A'], repoRoot, indexEnv)
+      }
       const { stdout: treeOut } = await execGit(['write-tree'], repoRoot, indexEnv)
       const gitTreeRef = treeOut.trim()
       if (!gitTreeRef) throw new Error('git write-tree 未返回有效树对象哈希。')
@@ -464,60 +437,6 @@ export class CheckpointService {
         // 即使 update-ref 因锁定失败，tree 对象仍可作为短周期引用使用。
       }
       return gitTreeRef
-    } finally {
-      removeTempDir(tempIndex.dir)
-    }
-  }
-
-  private async restoreDirectoryFromTree(
-    repoRoot: string,
-    gitCtx: { readonly execCwd: string; readonly env: NodeJS.ProcessEnv },
-    targetTree: string,
-  ): Promise<boolean> {
-    mkdirSync(repoRoot, { recursive: true })
-    const canonicalRepoRoot = normalizeCanonicalPath(repoRoot)
-    if (!canonicalRepoRoot) {
-      throw new DaemonError('E_CONFLICT', '无法解析检查点所属目录。')
-    }
-    await execGit(['rev-parse', '--verify', `${targetTree}^{tree}`], gitCtx.execCwd, gitCtx.env)
-    const tempIndex = createTemporaryIndexPath()
-    try {
-      const env = { ...gitCtx.env, GIT_INDEX_FILE: tempIndex.indexFile }
-      await execGit(['add', '-A'], gitCtx.execCwd, env)
-      const { stdout: currentTreeOut } = await execGit(['write-tree'], gitCtx.execCwd, env)
-      const currentTree = currentTreeOut.trim()
-      if (currentTree === targetTree) return false
-
-      const { stdout: diffOut } = await execGit(
-        ['diff-tree', '-r', '--name-status', '--no-renames', '-z', targetTree, currentTree],
-        gitCtx.execCwd,
-        gitCtx.env,
-      )
-      const changes = parseDiffTreeNameStatus(diffOut)
-      const toDelete = changes.filter(item => item.status === 'A').map(item => item.path)
-      const toCheckout = changes.filter(item => item.status !== 'A').map(item => item.path)
-
-      for (const relPath of toDelete) {
-        const absPath = join(repoRoot, relPath)
-        if (!isWithinDirectory(canonicalRepoRoot, absPath)) continue
-        try {
-          const stats = statSync(absPath)
-          if (stats.isDirectory()) rmSync(absPath, { recursive: true, force: true })
-          else unlinkSync(absPath)
-          removeEmptyParentDirs(dirname(absPath), canonicalRepoRoot)
-        } catch {
-          // 文件可能已在外部移除，继续处理其余变更。
-        }
-      }
-
-      if (toCheckout.length > 0) {
-        await execGit(['read-tree', targetTree], gitCtx.execCwd, env)
-        for (let offset = 0; offset < toCheckout.length; offset += CHECKOUT_BATCH_SIZE) {
-          const batch = toCheckout.slice(offset, offset + CHECKOUT_BATCH_SIZE)
-          await execGit(['checkout-index', '-f', '--', ...batch], gitCtx.execCwd, env)
-        }
-      }
-      return true
     } finally {
       removeTempDir(tempIndex.dir)
     }
@@ -777,153 +696,35 @@ export class CheckpointService {
     }
   }
 
-  checkRestoreSafety(input: CheckpointRestoreInput): {
-    readonly checkpoint: ConversationCheckpointSummary
-    readonly repoRoot: string
-    readonly gitRefName: string | null
-    readonly nestedRepos: Readonly<Record<string, string>>
-    readonly artifactSnapshots: readonly StoredCheckpointArtifact[]
-  } {
-    const canonicalCwd = normalizeCanonicalPath(input.cwd)
-    if (!canonicalCwd) {
-      throw new DaemonError('E_CONFLICT', '原工作目录当前不存在或不可访问，无法安全还原文件。')
+  readCapturedTreeForRun(
+    threadId: string,
+    runId: string,
+    phase: 'before' | 'after',
+  ): { readonly repoRoot: string; readonly gitTreeRef: string; readonly headRef: string | null } | null {
+    const stored = this.projections.readCheckpointWithScope(threadId, runId, phase)
+    if (
+      !stored
+      || stored.checkpoint.status !== 'captured'
+      || !stored.checkpoint.gitTreeRef
+      || !stored.scope?.repoRoot
+      || stored.scope.gitRefName?.startsWith(SHADOW_REF_PREFIX)
+    ) {
+      return null
     }
-    for (const active of this.listActiveExecutionCwds()) {
-      if (active.threadId === input.threadId) continue
-      const activeCanonical = normalizeCanonicalPath(active.cwd)
-      if (activeCanonical && pathsOverlap(canonicalCwd, activeCanonical)) {
-        throw new DaemonError(
-          'E_BUSY',
-          '当前工作目录正被其他运行中的会话占用，已阻止文件覆盖；可取消勾选「还原文件」以仅回退对话历史。',
-        )
-      }
-    }
-
-    const stored = this.projections.readCheckpointWithScope(input.threadId, input.runId, input.phase)
-    if (!stored || stored.checkpoint.status !== 'captured' || !stored.checkpoint.gitTreeRef || !stored.scope?.repoRoot) {
-      throw new DaemonError(
-        'E_CONFLICT',
-        stored?.checkpoint.detail ?? '所选轮次缺少可用的文件检查点，可取消勾选「还原文件」仅回退对话历史。',
-      )
-    }
-
-    const canonicalRepoRoot = normalizeCanonicalPath(stored.scope.repoRoot)
-    if (!canonicalRepoRoot || (!pathsOverlap(canonicalCwd, canonicalRepoRoot))) {
-      throw new DaemonError('E_CONFLICT', '检查点所属工作目录与当前目录不一致，已阻止还原。')
-    }
-
     return {
-      checkpoint: stored.checkpoint,
       repoRoot: stored.scope.repoRoot,
-      gitRefName: stored.scope.gitRefName,
-      nestedRepos: parseNestedReposFromManifest(stored.scope.untrackedManifestJson),
-      artifactSnapshots: stored.artifactSnapshots,
+      gitTreeRef: stored.checkpoint.gitTreeRef,
+      headRef: stored.checkpoint.headRef,
     }
   }
 
-  private async restoreCheckpointArtifacts(
-    input: CheckpointRestoreInput,
-    targetCheckpoint: ConversationCheckpointSummary,
-    targetArtifacts: readonly StoredCheckpointArtifact[],
-  ): Promise<ConversationRollbackArtifactsReport | undefined> {
-    const restoredIds: string[] = []
-    const removedIds: string[] = []
-    const skipped: Array<{ readonly id: string; readonly title: string; readonly reason: string }> = []
-    const targetIds = new Set<string>()
-
-    for (const entry of targetArtifacts) {
-      const { summary, shadowGitDir } = entry
-      targetIds.add(summary.artifactId)
-      if (summary.status !== 'captured') continue
-      if (!summary.gitTreeRef || !shadowGitDir) {
-        // 嵌套于工作区仓库的产物已随工作区一并恢复，仍需通知 Open Artifact 刷新画布。
-        restoredIds.push(summary.artifactId)
-        continue
-      }
-      try {
-        await this.restoreDirectoryFromTree(
-          summary.root,
-          { execCwd: summary.root, env: { GIT_DIR: shadowGitDir, GIT_WORK_TREE: summary.root } },
-          summary.gitTreeRef,
-        )
-        restoredIds.push(summary.artifactId)
-      } catch (error) {
-        skipped.push({
-          id: summary.artifactId,
-          title: summary.title,
-          reason: error instanceof Error ? error.message.slice(0, 200) : '产物快照不可用，未能还原目录。',
-        })
-      }
-    }
-
-    if (this.openArtifactHomeDir && input.minOrdinalToRemove !== undefined) {
-      const candidateIds = new Set<string>()
-      for (const item of this.projections.listArtifactsInRunsFromOrdinal(input.threadId, input.minOrdinalToRemove)) {
-        if (!targetIds.has(item.artifactId)) candidateIds.add(item.artifactId)
-      }
-      const targetTimeMs = Date.parse(targetCheckpoint.createdAt)
-      if (Number.isFinite(targetTimeMs)) {
-        for (const record of listOpenArtifactRecords(this.openArtifactHomeDir)) {
-          if (targetIds.has(record.id)) continue
-          const createdByThread = record.createdBySessionId === input.threadId || record.ownerSessionId === input.threadId
-          const createdMs = record.createdAt ? Date.parse(record.createdAt) : Number.NaN
-          if (createdByThread && Number.isFinite(createdMs) && createdMs >= targetTimeMs - 1000) {
-            candidateIds.add(record.id)
-          }
-        }
-      }
-      for (const id of candidateIds) {
-        const record = readOpenArtifactRecordById(this.openArtifactHomeDir, id)
-        if (!record) continue
-        if (record.ownerSessionId && record.ownerSessionId !== input.threadId) {
-          skipped.push({ id, title: record.title, reason: '产物当前归属其他会话，已跳过移除。' })
-          continue
-        }
-        if (record.createdBySessionId === input.threadId || record.ownerSessionId === input.threadId) {
-          removedIds.push(id)
-        } else {
-          skipped.push({ id, title: record.title, reason: '产物并非本会话创建，已跳过移除。' })
-        }
-      }
-    }
-
-    if (restoredIds.length === 0 && removedIds.length === 0 && skipped.length === 0) return undefined
-    return {
-      restoredIds,
-      removedIds,
-      ...(skipped.length > 0 ? { skipped } : {}),
-    }
-  }
-
-  async restoreFiles(input: CheckpointRestoreInput): Promise<CheckpointRestoreResult> {
-    const { checkpoint, repoRoot, gitRefName, nestedRepos, artifactSnapshots } = this.checkRestoreSafety(input)
-    const targetTree = checkpoint.gitTreeRef!
-    const gitCtx = this.resolveGitEnv(repoRoot, gitRefName)
-    try {
-      await execGit(['rev-parse', '--verify', `${targetTree}^{tree}`], gitCtx.execCwd, gitCtx.env)
-    } catch {
-      throw new DaemonError('E_CONFLICT', '原检查点树对象已失效或被清理，无法还原文件；请取消勾选「还原文件」仅回退对话历史。')
-    }
-
-    try {
-      await this.restoreDirectoryFromTree(repoRoot, gitCtx, targetTree)
-      for (const [name, nestedTree] of Object.entries(nestedRepos)) {
-        const childRoot = join(repoRoot, name)
-        if (!existsSync(childRoot)) continue
-        await this.restoreDirectoryFromTree(childRoot, { execCwd: childRoot, env: {} }, nestedTree)
-      }
-    } catch (error) {
-      if (error instanceof DaemonError) throw error
-      throw new DaemonError(
-        'E_UNKNOWN',
-        `还原工作区文件失败：${error instanceof Error ? error.message : String(error)}`,
-      )
-    }
-
-    const rollbackArtifacts = await this.restoreCheckpointArtifacts(input, checkpoint, artifactSnapshots)
-    return {
-      checkpoint,
-      ...(rollbackArtifacts ? { rollbackArtifacts } : {}),
+  async pruneCheckpointRefs(
+    entries: ReadonlyArray<{ readonly repoRoot: string; readonly gitRefName: string | null }>,
+  ): Promise<void> {
+    for (const entry of entries) {
+      if (!entry.gitRefName || !entry.gitRefName.startsWith('refs/crux/checkpoints/')) continue
+      if (!existsSync(entry.repoRoot)) continue
+      await execGit(['update-ref', '-d', entry.gitRefName], entry.repoRoot).catch(() => undefined)
     }
   }
 
@@ -1180,7 +981,13 @@ export class CheckpointService {
         if (toPhase === 'workspace') {
           tempIndex = createTemporaryIndexPath()
           const env = { ...gitCtx.env, GIT_INDEX_FILE: tempIndex.indexFile }
-          await execGit(['add', '-A'], gitCtx.execCwd, env)
+          await seedTemporaryIndexFromRepo(gitCtx.execCwd, tempIndex.indexFile, gitCtx.isShadow ? 'shadow' : null)
+          try {
+            await execGit(['add', '-A'], gitCtx.execCwd, env)
+          } catch {
+            if (existsSync(tempIndex.indexFile)) rmSync(tempIndex.indexFile, { force: true })
+            await execGit(['add', '-A'], gitCtx.execCwd, env)
+          }
           const { stdout } = await execGit(['write-tree'], gitCtx.execCwd, env)
           toTreeRef = stdout.trim() || null
         } else {
@@ -1206,7 +1013,13 @@ export class CheckpointService {
             if (toPhase === 'workspace') {
               childTempIndex = createTemporaryIndexPath()
               const env = { GIT_INDEX_FILE: childTempIndex.indexFile }
-              await execGit(['add', '-A'], childRoot, env)
+              await seedTemporaryIndexFromRepo(childRoot, childTempIndex.indexFile, null)
+              try {
+                await execGit(['add', '-A'], childRoot, env)
+              } catch {
+                if (existsSync(childTempIndex.indexFile)) rmSync(childTempIndex.indexFile, { force: true })
+                await execGit(['add', '-A'], childRoot, env)
+              }
               const { stdout } = await execGit(['write-tree'], childRoot, env)
               childToTree = stdout.trim() || null
             } else {

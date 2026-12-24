@@ -224,19 +224,22 @@ export interface ConversationThreadController {
   readonly retryUsageLimitRecoveryNow: () => Promise<ConversationApplyResult>
   readonly setRuntimeMode: (runtimeMode: RuntimeMode) => Promise<ConversationApplyResult>
   readonly setInteractionMode: (interactionMode: ProviderInteractionMode) => Promise<ConversationApplyResult>
-  readonly rollbackCheckpoint: (input: {
-    readonly targetRunId: string
-    readonly boundary: 'before' | 'after'
-    readonly restoreFiles: boolean
-  }) => Promise<ConversationApplyResult>
-  readonly editAndRerun: (input: {
+  readonly retryFailedRun: (input: {
     readonly targetRunId: string
     readonly messageId: string
     readonly text: string
-    readonly restoreFiles: boolean
     readonly instanceId: string
     readonly model: string
     readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>
+  }) => Promise<ConversationApplyResult>
+  readonly forkThread: (input: {
+    readonly targetThreadId: string
+    readonly sourcePoint: Extract<ConversationThreadCommand, { readonly type: 'thread.fork' }>['sourcePoint']
+    readonly workspaceMode?: 'shared' | 'worktree'
+    readonly title?: string
+    readonly selection?: Extract<ConversationThreadCommand, { readonly type: 'thread.fork' }>['selection']
+    readonly sideChat?: boolean
+    readonly readOnly?: boolean
   }) => Promise<ConversationApplyResult>
   readonly switchProvider: (input: {
     readonly instanceId: string
@@ -318,8 +321,8 @@ function commandAction(command: ConversationThreadCommand): string {
     case 'usage-limit-recovery.retry-now': return 'usage-limit-recovery.retry-now'
     case 'thread.runtime-mode.set': return 'runtime-mode'
     case 'thread.interaction-mode.set': return 'interaction-mode'
-    case 'checkpoint.rollback': return 'checkpoint.rollback'
-    case 'message.edit-and-rerun': return 'message.edit-and-rerun'
+    case 'run.retry-failed': return `run.retry-failed:${command.targetRunId}`
+    case 'thread.fork': return `thread.fork:${command.targetThreadId}`
     case 'provider.switch': return 'provider.switch'
     case 'thread.merge_back': return 'thread.merge_back'
     case 'thread.visit': return 'thread.visit'
@@ -895,19 +898,25 @@ export function useConversationThread(
     [applyRemembered, threadId],
   )
 
-  const rollbackCheckpoint = useCallback(
+  const retryFailedRun = useCallback(
     (input: {
       readonly targetRunId: string
-      readonly boundary: 'before' | 'after'
-      readonly restoreFiles: boolean
+      readonly messageId: string
+      readonly text: string
+      readonly instanceId: string
+      readonly model: string
+      readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>
     }) =>
       threadId
-        ? applyRemembered('checkpoint.rollback', () => ({
-          type: 'checkpoint.rollback',
+        ? applyRemembered(`run.retry-failed:${input.targetRunId}`, () => ({
+          type: 'run.retry-failed',
           threadId,
           targetRunId: input.targetRunId,
-          boundary: input.boundary,
-          restoreFiles: input.restoreFiles,
+          messageId: input.messageId,
+          text: input.text,
+          instanceId: input.instanceId,
+          model: input.model,
+          ...(input.options?.length ? { options: input.options.map(option => ({ id: option.id, value: option.value })) } : {}),
           commandId: crypto.randomUUID(),
         })).then(result => {
           if (result.ok) reload()
@@ -917,27 +926,27 @@ export function useConversationThread(
     [applyRemembered, reload, threadId],
   )
 
-  const editAndRerun = useCallback(
+  const forkThread = useCallback(
     (input: {
-      readonly targetRunId: string
-      readonly messageId: string
-      readonly text: string
-      readonly restoreFiles: boolean
-      readonly instanceId: string
-      readonly model: string
-      readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>
+      readonly targetThreadId: string
+      readonly sourcePoint: Extract<ConversationThreadCommand, { readonly type: 'thread.fork' }>['sourcePoint']
+      readonly workspaceMode?: 'shared' | 'worktree'
+      readonly title?: string
+      readonly selection?: Extract<ConversationThreadCommand, { readonly type: 'thread.fork' }>['selection']
+      readonly sideChat?: boolean
+      readonly readOnly?: boolean
     }) =>
       threadId
-        ? applyRemembered('message.edit-and-rerun', () => ({
-          type: 'message.edit-and-rerun',
+        ? applyRemembered(`thread.fork:${input.targetThreadId}`, () => ({
+          type: 'thread.fork',
           threadId,
-          targetRunId: input.targetRunId,
-          messageId: input.messageId,
-          text: input.text,
-          restoreFiles: input.restoreFiles,
-          instanceId: input.instanceId,
-          model: input.model,
-          ...(input.options?.length ? { options: input.options.map(option => ({ id: option.id, value: option.value })) } : {}),
+          targetThreadId: input.targetThreadId,
+          sourcePoint: input.sourcePoint,
+          ...(input.workspaceMode ? { workspaceMode: input.workspaceMode } : {}),
+          ...(input.title ? { title: input.title } : {}),
+          ...(input.selection ? { selection: input.selection } : {}),
+          ...(input.sideChat ? { sideChat: true } : {}),
+          ...(input.readOnly ? { readOnly: true } : {}),
           commandId: crypto.randomUUID(),
         })).then(result => {
           if (result.ok) reload()
@@ -1180,14 +1189,14 @@ export function useConversationThread(
     () => ({
       scope, active, reload, loadEarlier, loadingEarlier, apply, queue, stop, forceStop, stopSubagent,
       cancelUsageLimitRecovery, retryUsageLimitRecoveryNow, setRuntimeMode, setInteractionMode,
-      rollbackCheckpoint, editAndRerun, switchProvider, mergeBackThread,
+      retryFailedRun, forkThread, switchProvider, mergeBackThread,
       markVisited, markUnread, regenerateTitle, setTags, snoozeThread,
       resume, respond, reconcile, checkCommand, pendingCommands, commandFailure,
     }),
     [
       scope, active, reload, loadEarlier, loadingEarlier, apply, queue, stop, forceStop, stopSubagent,
       cancelUsageLimitRecovery, retryUsageLimitRecoveryNow, setRuntimeMode, setInteractionMode,
-      rollbackCheckpoint, editAndRerun, switchProvider, mergeBackThread,
+      retryFailedRun, forkThread, switchProvider, mergeBackThread,
       markVisited, markUnread, regenerateTitle, setTags, snoozeThread,
       resume, respond, reconcile, checkCommand, pendingCommands, commandFailure,
     ],

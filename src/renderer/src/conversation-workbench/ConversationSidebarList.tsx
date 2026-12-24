@@ -1,9 +1,9 @@
-import { ArchiveRestore, ChevronDown, ChevronRight, CircleDot, FolderOpen, MoreHorizontal, Pencil, Pin, PinOff, Plus, ShieldAlert, Sparkles, Trash2 } from 'lucide-react'
+import { ArchiveRestore, ChevronDown, ChevronRight, CircleDot, FolderOpen, GitBranch, MoreHorizontal, Pencil, Pin, PinOff, Plus, ShieldAlert, Sparkles, Trash2 } from 'lucide-react'
 import { useLayoutEffect, useMemo, useState, type JSX } from 'react'
 import { ArchiveArrowDown, ConversationListPreview, ConversationListRow, useConversationListPreview } from '@/acp/ConversationListRow'
 import { AgentAvatar } from '@/crux/AgentAvatar'
 import { projectRootKey } from '@/my/navigation'
-import { Dropdown, DropdownItem, Tooltip } from '@/my/ui'
+import { DisclosureGrid, Dropdown, DropdownItem, Tooltip } from '@/my/ui'
 import {
   displayConversationThreadTitle,
   isSystemConversationTag,
@@ -52,6 +52,76 @@ interface AgentSidebarGroup {
   readonly avatarId?: CruxAgentAvatarId
   readonly latestAt: number
   readonly entries: readonly ResolvedThreadEntry[]
+}
+
+interface SidebarTreeNode {
+  readonly entry: ResolvedThreadEntry
+  readonly children: readonly SidebarTreeNode[]
+  readonly subtreeLatestAt: number
+}
+
+function isFormalFork(thread: ConversationAggregatedThread['thread']): boolean {
+  const lineage = thread.lineage as { readonly parentThreadId?: string | null; readonly relationshipToParent?: string | null; readonly sideChat?: boolean } | undefined
+  return lineage?.relationshipToParent === 'fork' && !lineage?.sideChat
+}
+
+function formalForkParentId(thread: ConversationAggregatedThread['thread']): string | null {
+  const lineage = thread.lineage as { readonly parentThreadId?: string | null; readonly relationshipToParent?: string | null; readonly sideChat?: boolean } | undefined
+  if (lineage?.relationshipToParent !== 'fork' || lineage?.sideChat) return null
+  return lineage.parentThreadId ?? null
+}
+
+function buildSidebarBranchTree(entries: readonly ResolvedThreadEntry[]): readonly SidebarTreeNode[] {
+  const byId = new Map<string, ResolvedThreadEntry>(entries.map(entry => [entry.item.thread.id, entry]))
+  const childrenByParent = new Map<string, ResolvedThreadEntry[]>()
+  const attached = new Set<string>()
+
+  const createsCycle = (childId: string, parentId: string): boolean => {
+    let cursor: string | null = parentId
+    const seen = new Set<string>([childId])
+    while (cursor) {
+      if (seen.has(cursor)) return true
+      seen.add(cursor)
+      const parentEntry = byId.get(cursor)
+      cursor = parentEntry ? formalForkParentId(parentEntry.item.thread) : null
+    }
+    return false
+  }
+
+  for (const entry of entries) {
+    const parentId = formalForkParentId(entry.item.thread)
+    if (!parentId || !byId.has(parentId) || createsCycle(entry.item.thread.id, parentId)) continue
+    const list = childrenByParent.get(parentId)
+    if (list) list.push(entry)
+    else childrenByParent.set(parentId, [entry])
+    attached.add(entry.item.thread.id)
+  }
+
+  const buildNode = (entry: ResolvedThreadEntry): SidebarTreeNode => {
+    const rawChildren = childrenByParent.get(entry.item.thread.id) ?? []
+    const children = rawChildren.map(buildNode).sort((a, b) => b.subtreeLatestAt - a.subtreeLatestAt)
+    const subtreeLatestAt = children.reduce((max, child) => Math.max(max, child.subtreeLatestAt), entry.updatedAtMs)
+    return {
+      entry,
+      children,
+      subtreeLatestAt,
+    }
+  }
+
+  return entries
+    .filter(entry => !attached.has(entry.item.thread.id))
+    .map(buildNode)
+    .sort((a, b) => b.subtreeLatestAt - a.subtreeLatestAt)
+}
+
+function subtreeContainsThread(node: SidebarTreeNode, threadId: string | undefined): boolean {
+  if (!threadId) return false
+  if (node.entry.item.thread.id === threadId) return true
+  return node.children.some(child => subtreeContainsThread(child, threadId))
+}
+
+function countTreeDescendants(node: SidebarTreeNode): number {
+  return node.children.reduce((sum, child) => sum + 1 + countTreeDescendants(child), 0)
 }
 
 function threadTimestampMs(
@@ -115,6 +185,7 @@ export function ConversationSidebarList({
   onToggleUnread,
 }: ConversationSidebarListProps): JSX.Element {
   const [expandedLimits, setExpandedLimits] = useState<Record<string, boolean>>({})
+  const [branchExpandedOverrides, setBranchExpandedOverrides] = useState<Record<string, boolean>>({})
   const currentRootNormalized = projectRootKey(currentRoot) ?? currentRoot
   const preview = useConversationListPreview(JSON.stringify([currentRootNormalized, activeThreadId, scopeFilter, statusFilter, groupMode]), true)
   const [retained, setRetained] = useState<string>()
@@ -203,15 +274,21 @@ export function ConversationSidebarList({
     return [...bucket.values()].sort((a, b) => b.latestAt - a.latestAt)
   }, [regularEntries, useAgentGroups])
 
-  const renderEntryRow = (entry: ResolvedThreadEntry, options?: { showAgentAvatar?: boolean }): JSX.Element => {
+  const renderEntryRow = (entry: ResolvedThreadEntry, options?: { showAgentAvatar?: boolean; isBranchChild?: boolean }): JSX.Element => {
     const { item, binding, displayTitle, listTitle, originLabel, updatedAtMs } = entry
     const showDirBadge = hasMultipleWorkdirs && item.source === 'code'
+    const forkChild = isFormalFork(item.thread)
+    const worktreeBranch = item.thread.worktreePath && item.thread.branch ? item.thread.branch : undefined
     const titleHasOrigin = Boolean(originLabel && displayTitle.toUpperCase().includes(originLabel.toUpperCase()))
-    const rowBadge = [titleHasOrigin ? undefined : originLabel, showDirBadge ? item.projectName : undefined]
-      .filter(Boolean)
-      .join(' · ') || undefined
+    const rowBadge = [
+      titleHasOrigin ? undefined : originLabel,
+      worktreeBranch,
+      showDirBadge ? item.projectName : undefined,
+    ].filter(Boolean).join(' · ') || undefined
     const leading = options?.showAgentAvatar && binding ? (
       <AgentAvatar avatarId={binding.avatarId} size={16} />
+    ) : (options?.isBranchChild || forkChild) ? (
+      <GitBranch size={12} className="text-my-icon-tertiary" aria-hidden="true" />
     ) : undefined
     const isUnread = isThreadUnread(item.thread)
     const userTags = visibleThreadTags(item.thread.tags)
@@ -333,6 +410,52 @@ export function ConversationSidebarList({
     )
   }
 
+  const renderTreeNodes = (
+    nodes: readonly SidebarTreeNode[],
+    options?: { showAgentAvatar?: boolean; depth?: number },
+  ): JSX.Element[] => {
+    const depth = options?.depth ?? 0
+    return nodes.map(node => {
+      const parentId = node.entry.item.thread.id
+      if (node.children.length === 0) {
+        return renderEntryRow(node.entry, { showAgentAvatar: options?.showAgentAvatar, isBranchChild: depth > 0 })
+      }
+      const descendantCount = countTreeDescendants(node)
+      const containsActive = subtreeContainsThread(node, activeThreadId)
+      const override = branchExpandedOverrides[parentId]
+      const isExpanded = override !== undefined ? override : containsActive
+      const visualDepth = Math.min(depth + 1, 2)
+      return (
+        <div key={parentId} className="conversation-branch-node" data-depth={depth}>
+          {renderEntryRow(node.entry, { showAgentAvatar: options?.showAgentAvatar, isBranchChild: depth > 0 })}
+          <button
+            type="button"
+            className="conversation-branch-toggle"
+            aria-expanded={isExpanded}
+            aria-label={`${node.entry.displayTitle} 的 ${descendantCount} 个分支`}
+            onClick={() => setBranchExpandedOverrides(prev => ({ ...prev, [parentId]: !isExpanded }))}
+          >
+            <ChevronRight
+              size={11}
+              className="conversation-branch-toggle-chevron"
+              data-open={isExpanded ? 'true' : undefined}
+              aria-hidden="true"
+            />
+            <GitBranch size={11} className="shrink-0" aria-hidden="true" />
+            <span className="tabular-nums">{`${descendantCount} 个分支`}</span>
+          </button>
+          <DisclosureGrid open={isExpanded} mode="flow" animated={descendantCount <= 40}>
+            <div className="conversation-branch-children" data-depth={visualDepth}>
+              {renderTreeNodes(node.children, { showAgentAvatar: options?.showAgentAvatar, depth: depth + 1 })}
+            </div>
+          </DisclosureGrid>
+        </div>
+      )
+    })
+  }
+
+  const regularTreeNodes = useMemo(() => buildSidebarBranchTree(regularEntries), [regularEntries])
+
   const scopeBanner = scopeFilter === 'current' ? (
     <div className="conversation-sidebar-scope-bar" role="status">
       <span className="inline-flex min-w-0 items-center gap-1 truncate">
@@ -390,9 +513,11 @@ export function ConversationSidebarList({
         agentGroups.map((group) => {
           const isCollapsed = Boolean(collapsedGroups[group.key])
           const isExpandedAll = Boolean(expandedLimits[group.key])
-          const limit = Math.max(DEFAULT_GROUP_VISIBLE_LIMIT, group.entries.findIndex(entry => entry.item.thread.id === activeThreadId) + 1)
-          const visibleEntries = isExpandedAll ? group.entries : group.entries.slice(0, limit)
-          const hiddenCount = Math.max(0, group.entries.length - visibleEntries.length)
+          const groupTreeNodes = buildSidebarBranchTree(group.entries)
+          const activeTreeIndex = groupTreeNodes.findIndex(node => subtreeContainsThread(node, activeThreadId))
+          const limit = Math.max(DEFAULT_GROUP_VISIBLE_LIMIT, activeTreeIndex + 1)
+          const visibleNodes = isExpandedAll ? groupTreeNodes : groupTreeNodes.slice(0, limit)
+          const hiddenCount = Math.max(0, groupTreeNodes.length - visibleNodes.length)
           const groupPendingCount = group.entries.reduce(
             (total, entry) => total + (pendingApprovalCounts?.get(entry.item.thread.id) ?? 0),
             0,
@@ -450,7 +575,7 @@ export function ConversationSidebarList({
               </div>
               {!isCollapsed && (
                 <div className="conversation-agent-group-items">
-                  {visibleEntries.map((entry) => renderEntryRow(entry))}
+                  {renderTreeNodes(visibleNodes)}
                   {hiddenCount > 0 && (
                     <button
                       type="button"
@@ -460,7 +585,7 @@ export function ConversationSidebarList({
                       展开更多 ({hiddenCount})
                     </button>
                   )}
-                  {isExpandedAll && group.entries.length > limit && (
+                  {isExpandedAll && groupTreeNodes.length > limit && (
                     <button
                       type="button"
                       className="conversation-group-more"
@@ -480,7 +605,7 @@ export function ConversationSidebarList({
             <span>最近</span>
           </div>
           <div className="flex flex-col">
-            {regularEntries.map((entry) => renderEntryRow(entry, { showAgentAvatar: hasAgentConversations }))}
+            {renderTreeNodes(regularTreeNodes, { showAgentAvatar: hasAgentConversations })}
           </div>
         </section>
       )}

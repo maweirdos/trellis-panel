@@ -1,5 +1,5 @@
 import './conversation-enhancements.css'
-import { ChevronDown, Diff, ExternalLink, FileCode, Undo2 } from 'lucide-react'
+import { ChevronDown, Diff, ExternalLink } from 'lucide-react'
 import { useMemo, useState, type JSX } from 'react'
 import { DisclosureGrid } from '@/my/ui'
 import {
@@ -27,7 +27,6 @@ export interface ChangedFilesTreeProps {
   readonly files: readonly TurnChangedFileEntry[]
   readonly onOpenTurnDiff?: (runId: string, filePath?: string) => void
   readonly onOpenFile?: (path: string) => void
-  readonly onRollbackRun?: (runId: string, boundary: 'before' | 'after') => void
 }
 
 export function ChangedFilesTree({
@@ -35,7 +34,6 @@ export function ChangedFilesTree({
   files,
   onOpenTurnDiff,
   onOpenFile,
-  onRollbackRun,
 }: ChangedFilesTreeProps): JSX.Element | null {
   const [showAll, setShowAll] = useState(false)
   const totals = useMemo(
@@ -76,7 +74,6 @@ export function ChangedFilesTree({
           >
             {STATUS_BADGE[file.kind]}
           </span>
-          <FileCode size={13} className="conversation-changed-file-icon" aria-hidden="true" />
           <span className="conversation-changed-file-name">{fileName}</span>
           {compactDirectory && (
             <span className="conversation-changed-file-dir">{compactDirectory}</span>
@@ -125,16 +122,6 @@ export function ChangedFilesTree({
           </div>
         </div>
         <div className="conversation-changed-card-actions">
-          {onRollbackRun && (
-            <button
-              type="button"
-              className="conversation-changed-card-ghost-btn"
-              onClick={() => onRollbackRun(runId, 'before')}
-            >
-              <span>撤销</span>
-              <Undo2 size={12} aria-hidden="true" />
-            </button>
-          )}
           {onOpenTurnDiff && (
             <button
               type="button"

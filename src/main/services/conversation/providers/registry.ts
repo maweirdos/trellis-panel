@@ -43,10 +43,17 @@ export interface ConversationResumeThreadInput {
 
 export interface ConversationForkThreadInput {
   readonly sourceNativeThreadId: string
+  readonly sourceCwd?: string
   readonly cwd: string
   readonly model: string
   readonly runtimeMode?: RuntimeMode
+  readonly artifactMcp?: OpenArtifactMcpGrant
+  readonly developerInstructions?: string
   readonly lastTurnId?: string
+  readonly upToMessageId?: string
+  readonly beforeMessageId?: string
+  readonly keepTurnCount?: number
+  readonly isLatestParentRun?: boolean
 }
 
 export interface ConversationInterruptTurnInput {
@@ -140,9 +147,9 @@ export type ConversationDriverWorkItem =
 /** The callback is scoped to its native thread. Its first nonempty text event is the first response evidence. */
 export type ConversationDriverTurnEvent = { readonly turnId: string; readonly turnIdSource?: 'native' | 'host' } & (
   | { readonly type: 'turn-receipt' }
-  | { readonly type: 'turn-accepted'; readonly nativeStartedAt?: string }
+  | { readonly type: 'turn-accepted'; readonly nativeStartedAt?: string; readonly turnStartAnchorId?: string }
   | { readonly type: 'text-delta' | 'text-final'; readonly itemId: string; readonly text: string }
-  | { readonly type: 'turn-completed'; readonly status: ProviderTurnStatus; readonly error?: string }
+  | { readonly type: 'turn-completed'; readonly status: ProviderTurnStatus; readonly error?: string; readonly forkAnchorId?: string }
   | { readonly type: 'runtime-request'; readonly nativeRequestId: string; readonly request: ConversationDriverRuntimeRequest }
   | { readonly type: 'background-work'; readonly pending: boolean; readonly nativeWorkId?: string }
   | { readonly type: 'work-item'; readonly item: ConversationDriverWorkItem }
@@ -209,7 +216,6 @@ export interface ConversationDriverSession {
   resumeThread?(input: ConversationResumeThreadInput): Effect.Effect<string, Error>
   forkThread?(input: ConversationForkThreadInput): Effect.Effect<string, Error>
   detachThread?(input: { readonly nativeThreadId: string; assertCurrent(): void }): Effect.Effect<ConversationThreadDetachConfirmation, Error>
-  rollbackThread?(input: { readonly nativeThreadId: string; readonly numTurns: number }): Effect.Effect<void, Error>
   canConfirmWindowsJobClose?(nativeThreadId: string): boolean
   interruptTurn?(input: ConversationInterruptTurnInput): Effect.Effect<void, Error>
   steerTurn?(input: ConversationSteerTurnInput): Effect.Effect<void, Error>

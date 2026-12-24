@@ -2,7 +2,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import * as Schema from 'effect/Schema'
 import { DaemonError } from '@main/platform/errors'
-import type { ConversationThreadCommand } from '@shared/conversation/command-runtime'
+import type {
+  ConversationForkOrigin,
+  ConversationInheritedMessage,
+  ConversationThreadCommand,
+} from '@shared/conversation/command-runtime'
 import { OrchestrationV2DomainEventJson } from '@shared/conversation/contracts'
 import type { ConversationAuthority } from '@shared/conversation/desktop'
 import type { ConversationNativeSubagentEvent, ConversationThreadRelation, ConversationThreadRelations } from '@shared/conversation/thread-relations'
@@ -19,12 +23,19 @@ type ForkSourceRun = {
   provider_instance_id: string
   provider_thread_id: string | null
   native_turn_id: string | null
+  fork_anchor_id: string | null
+}
+type StoredInheritedHistory = {
+  readonly origin: ConversationForkOrigin
+  readonly messages: readonly ConversationInheritedMessage[]
 }
 type ThreadRow = { payload_json: string }
 type RelationRow = { payload_json: string }
 const decodeEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson)
 const stableStatuses = ['completed', 'failed', 'interrupted', 'cancelled']
 const maxChildren = 128
+const MAX_INHERITED_MESSAGES = 120
+const MAX_INHERITED_BYTES = 256 * 1024
 
 export class ThreadRelations {
   constructor(private readonly database: DatabaseSync, private readonly commands: ThreadCommands,
@@ -49,6 +60,11 @@ export class ThreadRelations {
     ) STRICT;
     CREATE INDEX IF NOT EXISTS conversation_v2_thread_merge_backs_pending
       ON conversation_v2_thread_merge_backs(parent_thread_id, delivered_by_run_id, created_at);`)
+    try {
+      database.exec('ALTER TABLE conversation_v2_thread_relations ADD COLUMN inherited_history_json TEXT')
+    } catch {
+      // 列已存在时忽略
+    }
   }
 
   read(threadId: string): ConversationThreadRelations {
@@ -73,7 +89,13 @@ export class ThreadRelations {
     return JSON.parse(row.payload_json) as ConversationThreadRelation
   }
 
-  planFork(command: ForkCommand, authority: ConversationAuthority) {
+  planFork(
+    command: ForkCommand,
+    authority: ConversationAuthority,
+    options?: {
+      readonly worktree?: { readonly worktreePath: string; readonly branch: string }
+    },
+  ) {
     const { threadId, targetThreadId } = command
     if (this.database.prepare('SELECT 1 FROM conversation_v2_projection_threads WHERE thread_id = ?').get(targetThreadId)) {
       throw new DaemonError('E_CONFLICT', '目标会话编号已使用。')
@@ -83,6 +105,7 @@ export class ThreadRelations {
     if (!row) throw new DaemonError('E_DENIED', '原会话不可用。')
     const source = JSON.parse(row.payload_json) as {
       title: string; providerInstanceId: string; runtimeMode: string; interactionMode: string
+      worktreePath?: string | null
       modelSelection: { instanceId: string; model: string }; delegatedFrom?: unknown
       lineage: { rootThreadId: string; sideChat?: boolean; relationshipToParent?: string }
     }
@@ -95,19 +118,63 @@ export class ThreadRelations {
       LIMIT 1 OFFSET ?`).get(threadId, maxChildren - 1)) {
       throw new DaemonError('E_BUSY', '原会话的关联项已达上限。')
     }
-    const sourceRun = this.forkRun(command)
-    const captured = this.context.capture({ threadId }, authority, sourceRun?.ordinal ?? 1, !sourceRun)
+    const resolved = this.resolveForkPoint(command)
+    const { sourceRun, boundary, effectiveOrdinal, targetRunId } = resolved
+    const ancestorInherited = this.readForkHistory(threadId).inheritedMessages
+    const directCaptured = effectiveOrdinal > 0
+      ? this.context.capture({ threadId }, authority, effectiveOrdinal, false, true)
+      : { sourceThreadId: threadId, messages: [], omitted: 0, attachmentsOmitted: 0 }
+    const captured = (() => {
+      if (ancestorInherited.length === 0) return directCaptured
+      const mergedMessages: Array<PortableHistory['messages'][number]> = [
+        ...ancestorInherited.map(item => ({
+          threadId,
+          messageId: item.id,
+          role: item.role,
+          text: item.text,
+        })),
+        ...directCaptured.messages,
+      ]
+      const kept: Array<PortableHistory['messages'][number]> = []
+      let bytes = 0
+      let omitted = directCaptured.omitted
+      for (let index = mergedMessages.length - 1; index >= 0; index -= 1) {
+        const entry = mergedMessages[index]
+        const size = Buffer.byteLength(entry.text)
+        if (kept.length > 0 && bytes + size > 48_000) {
+          omitted += index + 1
+          break
+        }
+        bytes += size
+        kept.unshift(entry)
+      }
+      return {
+        ...directCaptured,
+        messages: kept,
+        omitted,
+      }
+    })()
     const at = new Date().toISOString()
     const selection = command.selection ?? source.modelSelection
+    const parentEffectiveCwd = source.worktreePath?.trim() || authority.cwd
     const nativeFork = (() => {
-      if (!sourceRun || command.readOnly || !sourceRun.provider_thread_id || sourceRun.provider_instance_id !== selection.instanceId) {
+      if (!sourceRun || effectiveOrdinal <= 0 || command.readOnly || !sourceRun.provider_thread_id || sourceRun.provider_instance_id !== selection.instanceId) {
         return undefined
       }
       const hasLaterRun = Boolean(this.database.prepare(
         'SELECT 1 FROM conversation_v2_projection_runs WHERE thread_id = ? AND ordinal > ? LIMIT 1',
-      ).get(threadId, sourceRun.ordinal))
+      ).get(threadId, effectiveOrdinal))
       const isLatestParentRun = !hasLaterRun
-      if (!isLatestParentRun && !sourceRun.native_turn_id) return undefined
+      const nextTurnRow = hasLaterRun
+        ? this.database.prepare(`SELECT json_extract(payload_json, '$.nativeTurnStartAnchorId') AS anchor_id
+            FROM conversation_v2_projection_runs
+            WHERE thread_id = ? AND ordinal > ? AND json_extract(payload_json, '$.nativeTurnStartAnchorId') IS NOT NULL
+            ORDER BY ordinal ASC LIMIT 1`).get(threadId, effectiveOrdinal) as { anchor_id: string | null } | undefined
+        : undefined
+      const keepTurnCountRow = this.database.prepare(`SELECT COUNT(*) AS count FROM conversation_v2_projection_runs
+        WHERE thread_id = ? AND ordinal <= ? AND status IN ('completed', 'failed', 'interrupted', 'cancelled')
+          AND (status = 'completed' OR json_extract(payload_json, '$.engineAcceptedAt') IS NOT NULL OR provider_thread_id IS NOT NULL)
+          AND json_extract(payload_json, '$.compaction') IS NULL`).get(threadId, effectiveOrdinal) as { count: number }
       const binding = this.database.prepare(
         'SELECT configuration_fingerprint FROM conversation_v2_native_bindings WHERE thread_id = ? AND instance_id = ? AND native_thread_id = ?',
       ).get(threadId, sourceRun.provider_instance_id, sourceRun.provider_thread_id) as { configuration_fingerprint: string | null } | undefined
@@ -115,19 +182,41 @@ export class ThreadRelations {
         parentThreadId: threadId,
         sourceInstanceId: sourceRun.provider_instance_id,
         sourceNativeThreadId: sourceRun.provider_thread_id,
+        sourceCwd: parentEffectiveCwd,
         ...(sourceRun.native_turn_id ? { sourceNativeTurnId: sourceRun.native_turn_id } : {}),
+        ...(sourceRun.fork_anchor_id ? { sourceForkAnchorId: sourceRun.fork_anchor_id } : {}),
+        ...(nextTurnRow?.anchor_id ? { nextTurnStartAnchorId: nextTurnRow.anchor_id } : {}),
+        keepTurnCount: keepTurnCountRow.count,
         isLatestParentRun,
         ...(binding ? { configurationFingerprint: binding.configuration_fingerprint } : {}),
       }
     })()
     const portable = nativeFork ? { ...captured, nativeFork } : captured
-    const title = command.title ?? (command.sideChat ? '侧聊' : `${source.title.slice(0, 490)} · 分支`)
     const isSideChat = command.sideChat === true
+    const inheritedMessages = this.buildInheritedMessages(threadId, effectiveOrdinal)
+    const forkOrigin: ConversationForkOrigin = {
+      parentThreadId: threadId,
+      parentTitle: source.title,
+      sourceRunId: targetRunId ?? sourceRun?.run_id ?? null,
+      sourceOrdinal: effectiveOrdinal,
+      boundary,
+      createdAt: at,
+      worktreeBranch: options?.worktree?.branch ?? null,
+      worktreePath: options?.worktree?.worktreePath ?? null,
+      mode: inheritedMessages.length === 0 ? 'native' : 'pending',
+    }
+    const inheritedHistory: StoredInheritedHistory = {
+      origin: forkOrigin,
+      messages: inheritedMessages,
+    }
+    const title = command.title ?? (isSideChat ? '侧聊' : `${source.title.slice(0, 490)} · 分支`)
     const thread = {
       createdBy: 'user', creationSource: 'web', id: targetThreadId, projectId: authority.projectId, title,
       providerInstanceId: selection.instanceId, modelSelection: selection,
       runtimeMode: source.runtimeMode, interactionMode: source.interactionMode,
-      branch: null, worktreePath: null, activeProviderThreadId: null,
+      branch: options?.worktree?.branch ?? null,
+      worktreePath: options?.worktree?.worktreePath ?? null,
+      activeProviderThreadId: null,
       lineage: { parentThreadId: threadId, relationshipToParent: 'fork', rootThreadId: source.lineage.rootThreadId,
         ...(isSideChat && { sideChat: true }) },
       forkedFrom: sourceRun ? { type: 'run', threadId, runId: sourceRun.run_id } : null,
@@ -137,7 +226,11 @@ export class ThreadRelations {
       id: command.commandId, kind: isSideChat ? 'side-chat' : 'fork', parentThreadId: threadId,
       rootThreadId: source.lineage.rootThreadId, childThreadId: targetThreadId,
       ...(sourceRun && { parentRunId: sourceRun.run_id }),
-      ...(command.readOnly && { access: 'read-only' as const }),
+      ...(command.readOnly
+        ? { access: 'read-only' as const }
+        : options?.worktree
+          ? { access: 'worktree-write' as const, worktreeId: options.worktree.branch, worktreeBranch: options.worktree.branch }
+          : {}),
       title, instanceId: selection.instanceId, model: selection.model, status: 'idle', createdAt: at, updatedAt: at,
     }
     const transfer = {
@@ -150,6 +243,9 @@ export class ThreadRelations {
     }
     return {
       relation,
+      sourceRun,
+      boundary,
+      effectiveOrdinal,
       events: [
         decodeEvent({ id: randomUUID(), threadId: targetThreadId, occurredAt: at, type: 'thread.created', payload: thread }),
         decodeEvent({ id: randomUUID(), threadId: targetThreadId, occurredAt: at, type: 'context-transfer.created', payload: transfer }),
@@ -163,11 +259,100 @@ export class ThreadRelations {
             source.runtimeMode, source.interactionMode, at, at, JSON.stringify(thread))
         this.commands.ensureControl(targetThreadId, authority)
         this.database.prepare(`INSERT INTO conversation_v2_thread_relations
-          (relation_id, parent_thread_id, child_thread_id, created_at, source_ordinal, fork_context_json, payload_json)
-          VALUES (?, ?, ?, ?, ?, ?, ?)`).run(relation.id, threadId, targetThreadId, at, sourceRun?.ordinal ?? null,
-          JSON.stringify(portable), JSON.stringify(relation))
+          (relation_id, parent_thread_id, child_thread_id, created_at, source_ordinal, fork_context_json, inherited_history_json, payload_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(
+          relation.id, threadId, targetThreadId, at, effectiveOrdinal,
+          JSON.stringify(portable), JSON.stringify(inheritedHistory), JSON.stringify(relation),
+        )
       },
     }
+  }
+
+  readForkHistory(threadId: string): {
+    readonly forkOrigin: ConversationForkOrigin | null
+    readonly inheritedMessages: readonly ConversationInheritedMessage[]
+  } {
+    const row = this.database.prepare(
+      'SELECT inherited_history_json FROM conversation_v2_thread_relations WHERE child_thread_id = ?',
+    ).get(threadId) as { inherited_history_json: string | null } | undefined
+    if (!row?.inherited_history_json) return { forkOrigin: null, inheritedMessages: [] }
+    try {
+      const parsed = JSON.parse(row.inherited_history_json) as StoredInheritedHistory
+      if (!parsed || typeof parsed !== 'object' || !parsed.origin) return { forkOrigin: null, inheritedMessages: [] }
+      return {
+        forkOrigin: parsed.origin,
+        inheritedMessages: Array.isArray(parsed.messages) ? parsed.messages : [],
+      }
+    } catch {
+      return { forkOrigin: null, inheritedMessages: [] }
+    }
+  }
+
+  markForkResolution(threadId: string, mode: 'native' | 'handoff'): void {
+    const row = this.database.prepare(
+      'SELECT relation_id, inherited_history_json, payload_json FROM conversation_v2_thread_relations WHERE child_thread_id = ?',
+    ).get(threadId) as { relation_id: string; inherited_history_json: string | null; payload_json: string } | undefined
+    if (!row) return
+    try {
+      const relation = JSON.parse(row.payload_json) as ConversationThreadRelation
+      if (relation.forkMode !== mode) {
+        this.database.prepare('UPDATE conversation_v2_thread_relations SET payload_json = ? WHERE relation_id = ?')
+          .run(JSON.stringify({ ...relation, forkMode: mode }), row.relation_id)
+      }
+      if (row.inherited_history_json) {
+        const parsed = JSON.parse(row.inherited_history_json) as StoredInheritedHistory
+        if (parsed?.origin && parsed.origin.mode !== mode) {
+          const next: StoredInheritedHistory = { ...parsed, origin: { ...parsed.origin, mode } }
+          this.database.prepare('UPDATE conversation_v2_thread_relations SET inherited_history_json = ? WHERE relation_id = ?')
+            .run(JSON.stringify(next), row.relation_id)
+        }
+      }
+    } catch {
+      // 忽略损坏的元信息更新，不影响主流程
+    }
+  }
+
+  private buildInheritedMessages(parentThreadId: string, maxOrdinal: number): readonly ConversationInheritedMessage[] {
+    const ancestor = this.readForkHistory(parentThreadId).inheritedMessages
+    const directRows = maxOrdinal > 0
+      ? this.database.prepare(`SELECT message.message_id AS id, message.run_id AS runId, message.role AS role,
+          CAST(json_extract(message.payload_json, '$.text') AS TEXT) AS text,
+          message.created_at AS createdAt, run.ordinal AS ordinal
+        FROM conversation_v2_projection_messages message
+        JOIN conversation_v2_projection_runs run ON run.run_id = message.run_id AND run.thread_id = message.thread_id
+        WHERE message.thread_id = ? AND message.streaming = 0
+          AND message.role IN ('user', 'assistant')
+          AND run.ordinal <= ?
+          AND run.status IN ('completed', 'interrupted', 'cancelled')
+          AND json_extract(run.payload_json, '$.outcomeUnknown') IS NOT 1
+          AND json_extract(run.payload_json, '$.compaction') IS NULL
+        ORDER BY run.ordinal ASC, CASE message.role WHEN 'user' THEN 0 ELSE 1 END ASC, message.created_at ASC, message.message_id ASC`).all(parentThreadId, maxOrdinal) as Array<{
+        id: string; runId: string | null; role: 'user' | 'assistant'; text: string | null; createdAt: string; ordinal: number
+      }>
+      : []
+    const combined: ConversationInheritedMessage[] = [
+      ...ancestor,
+      ...directRows
+        .filter(item => Boolean(item.text?.trim()))
+        .map(item => ({
+          id: item.id,
+          runId: item.runId,
+          role: item.role,
+          text: item.text ?? '',
+          createdAt: item.createdAt,
+          ordinal: item.ordinal,
+        })),
+    ]
+    const trimmed: ConversationInheritedMessage[] = []
+    let bytes = 0
+    for (let index = combined.length - 1; index >= 0 && trimmed.length < MAX_INHERITED_MESSAGES; index -= 1) {
+      const entry = combined[index]
+      const size = Buffer.byteLength(JSON.stringify(entry))
+      if (trimmed.length > 0 && bytes + size > MAX_INHERITED_BYTES) break
+      bytes += size
+      trimmed.unshift(entry)
+    }
+    return trimmed
   }
 
   forkContext(threadId: string, beforeOrdinal: number): PortableHistory | undefined {
@@ -292,10 +477,55 @@ export class ThreadRelations {
     })
   }
 
-  private forkRun(command: ForkCommand): ForkSourceRun | undefined {
+  resolveForkTargetForCheckpoint(command: ForkCommand): { readonly runId: string; readonly phase: 'before' | 'after' } | null {
+    const resolved = this.resolveForkPoint(command)
+    if (resolved.boundary === 'before' && resolved.targetRunId) {
+      return { runId: resolved.targetRunId, phase: 'before' }
+    }
+    if (resolved.sourceRun) {
+      return { runId: resolved.sourceRun.run_id, phase: 'after' }
+    }
+    return null
+  }
+
+  private resolveForkPoint(command: ForkCommand): {
+    readonly sourceRun: ForkSourceRun | undefined
+    readonly boundary: 'before' | 'after'
+    readonly effectiveOrdinal: number
+    readonly targetRunId: string | null
+  } {
     const { threadId, sourcePoint } = command
+    const boundary: 'before' | 'after' = sourcePoint.type === 'run' && sourcePoint.boundary === 'before' ? 'before' : 'after'
+    if (sourcePoint.type === 'run' && boundary === 'before') {
+      const target = this.database.prepare(`SELECT run_id, ordinal FROM conversation_v2_projection_runs
+        WHERE thread_id = ? AND run_id = ? AND json_extract(payload_json, '$.compaction') IS NULL`)
+        .get(threadId, sourcePoint.runId) as { run_id: string; ordinal: number } | undefined
+      if (!target) {
+        throw new DaemonError('E_CONFLICT', '请选择同一会话中存在的来源回合。')
+      }
+      const effectiveOrdinal = Math.max(0, target.ordinal - 1)
+      if (effectiveOrdinal === 0) {
+        return { sourceRun: undefined, boundary: 'before', effectiveOrdinal: 0, targetRunId: target.run_id }
+      }
+      const prior = this.database.prepare(`SELECT run_id, ordinal, status, provider_instance_id, provider_thread_id,
+        json_extract(payload_json, '$.nativeTurnId') AS native_turn_id,
+        json_extract(payload_json, '$.nativeForkAnchorId') AS fork_anchor_id
+        FROM conversation_v2_projection_runs
+        WHERE thread_id = ? AND ordinal <= ? AND status IN (${stableStatuses.map(() => '?').join(',')})
+          AND json_extract(payload_json, '$.outcomeUnknown') IS NOT 1
+          AND json_extract(payload_json, '$.compaction') IS NULL
+        ORDER BY ordinal DESC LIMIT 1`)
+        .get(threadId, effectiveOrdinal, ...stableStatuses) as ForkSourceRun | undefined
+      return {
+        sourceRun: prior,
+        boundary: 'before',
+        effectiveOrdinal: prior?.ordinal ?? effectiveOrdinal,
+        targetRunId: target.run_id,
+      }
+    }
     const stable = this.database.prepare(`SELECT run_id, ordinal, status, provider_instance_id, provider_thread_id,
-      json_extract(payload_json, '$.nativeTurnId') AS native_turn_id
+      json_extract(payload_json, '$.nativeTurnId') AS native_turn_id,
+      json_extract(payload_json, '$.nativeForkAnchorId') AS fork_anchor_id
       FROM conversation_v2_projection_runs
       WHERE thread_id = ? AND status IN (${stableStatuses.map(() => '?').join(',')})
         AND json_extract(payload_json, '$.outcomeUnknown') IS NOT 1
@@ -307,7 +537,12 @@ export class ThreadRelations {
     if (!stable && (sourcePoint.type === 'run' || !command.sideChat)) {
       throw new DaemonError('E_CONFLICT', '请选择同一会话中已经结算的来源回合。')
     }
-    return stable
+    return {
+      sourceRun: stable,
+      boundary: 'after',
+      effectiveOrdinal: stable?.ordinal ?? 0,
+      targetRunId: stable?.run_id ?? null,
+    }
   }
 
   planMergeBack(command: MergeBackCommand, authority: ConversationAuthority) {

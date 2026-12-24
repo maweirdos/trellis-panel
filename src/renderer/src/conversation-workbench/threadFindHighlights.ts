@@ -15,6 +15,7 @@ export function findThreadMatches(rows: readonly ConversationTimelineRow[], quer
   const includes = (text?: string): boolean => Boolean(text?.toLowerCase().includes(needle))
   const matches = (entry: ConversationTimelineRow): boolean => {
     if (entry.kind === 'message') return includes(entry.message.text)
+    if (entry.kind === 'inherited-message') return includes(entry.message.text)
     if (entry.kind === 'reasoning') return includes(entry.text)
     if (entry.kind === 'work') return includes(entry.text) || includes(entry.detail) || includes(entry.output)
     if (entry.kind === 'notice') return includes(entry.title)

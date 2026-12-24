@@ -222,7 +222,10 @@ export function applyEventPage(
     goal,
     usageLimitRecovery,
     checkpoints,
-    rows: deriveTimelineRows(messages, runs, turnItems, relations.children),
+    rows: deriveTimelineRows(messages, runs, turnItems, relations.children, {
+      forkOrigin: projection.forkOrigin,
+      inheritedMessages: projection.inheritedMessages,
+    }),
     queuedRuns: runs.filter((run) => isQueuedRun(run)),
     activeRun,
   }

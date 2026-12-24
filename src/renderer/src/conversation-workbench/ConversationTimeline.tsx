@@ -17,7 +17,7 @@ import { ChangedFilesTree } from './ChangedFilesTree'
 import { ConversationPlanProgress, currentPlanStep } from './ConversationPlanProgress'
 import { ConversationTimelineRelationRow, type ConversationThreadTab } from './ConversationRelations'
 import { ProposedPlanCard } from './ProposedPlanCard'
-import { AssistantTimelineRow, UserMessageRow, WorkingTimelineRow, type TimelineMessageActions } from './TimelineMessageRows'
+import { AssistantTimelineRow, ForkOriginDividerRow, InheritedMessageRow, UserMessageRow, WorkingTimelineRow, type TimelineMessageActions } from './TimelineMessageRows'
 import { TimelineMinimap } from './TimelineMinimap'
 import { ReasoningDisclosureRow, WorkLogDisclosure, WorkLogGroup, WorkLogRow, WorkTaskList, WorkSearchQuery, type WorkLogView } from './WorkLog'
 import { resolveListMarkerSansEm } from './listMarker'
@@ -195,7 +195,7 @@ function hasActivityAfter(rows: readonly ConversationTimelineRow[], anchor: numb
 
 function startsReply(rows: readonly ConversationTimelineRow[], index: number, workingAnchor?: string): boolean {
   const row = rows[index]
-  if (row.kind === 'notice' || row.kind === 'relation' || (row.kind === 'message' && row.message.role !== 'assistant')) return false
+  if (row.kind === 'notice' || row.kind === 'relation' || row.kind === 'inherited-message' || row.kind === 'fork-divider' || (row.kind === 'message' && row.message.role !== 'assistant')) return false
   let previous = index - 1
   while (previous >= 0 && (rows[previous].kind === 'notice' || rows[previous].kind === 'relation')) previous -= 1
   const prompt = rows[previous]
@@ -240,11 +240,11 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   failedMessageId,
   retryingFailedRun,
   onRetryFailedMessage,
-  onRollbackRun,
   onOpenRelatedThread,
   onStopSubagent,
   stoppingChildThreadId,
   onForkFromRun,
+  onOpenParentThread,
   sourceThreadId,
   onCite,
   onOpenCitation,
@@ -861,9 +861,10 @@ export const ConversationTimeline = memo(function ConversationTimeline({
               /> : <ConversationRow row={item} leadingIdentity={replyIdentity} onQuote={onQuote} onEdit={onEdit}
                 onEditAndRerun={onEditAndRerun} inlineEdit={inlineEdit}
                 failedMessageId={failedMessageId} retryingFailedRun={retryingFailedRun}
-                onRetryFailedMessage={onRetryFailedMessage} onRollbackRun={onRollbackRun}
+                onRetryFailedMessage={onRetryFailedMessage}
                 onOpenRelatedThread={onOpenRelatedThread} onStopSubagent={onStopSubagent}
                 stoppingChildThreadId={stoppingChildThreadId} onForkFromRun={onForkFromRun}
+                onOpenParentThread={onOpenParentThread}
                 sourceThreadId={sourceThreadId} onOpenCitation={sourceThreadId ? openCitationLink : undefined}
                 forceExpandPlan={highlightedRowId === item.id} onQuotePlanStep={onQuotePlanStep}
                 onImplementPlan={onImplementPlan} onCollaboratePlan={onCollaboratePlan} implementingPlan={implementingPlan}
@@ -925,11 +926,11 @@ function ConversationRow({
   failedMessageId,
   retryingFailedRun,
   onRetryFailedMessage,
-  onRollbackRun,
   onOpenRelatedThread,
   onStopSubagent,
   stoppingChildThreadId,
   onForkFromRun,
+  onOpenParentThread,
   onOpenCitation,
   sourceThreadId,
   forceExpandPlan,
@@ -951,11 +952,11 @@ function ConversationRow({
   readonly failedMessageId?: ConversationTimelineProps['failedMessageId']
   readonly retryingFailedRun?: ConversationTimelineProps['retryingFailedRun']
   readonly onRetryFailedMessage?: ConversationTimelineProps['onRetryFailedMessage']
-  readonly onRollbackRun?: ConversationTimelineProps['onRollbackRun']
   readonly onOpenRelatedThread?: ConversationTimelineProps['onOpenRelatedThread']
   readonly onStopSubagent?: ConversationTimelineProps['onStopSubagent']
   readonly stoppingChildThreadId?: string | null
   readonly onForkFromRun?: ConversationTimelineProps['onForkFromRun']
+  readonly onOpenParentThread?: ConversationTimelineProps['onOpenParentThread']
   readonly onOpenCitation?: ConversationTimelineProps['onOpenCitation']
   readonly sourceThreadId?: string
   readonly forceExpandPlan?: boolean
@@ -968,6 +969,12 @@ function ConversationRow({
   readonly onOpenChangedFile?: ConversationTimelineProps['onOpenChangedFile']
   readonly taskLaunchCard?: ConversationTimelineProps['taskLaunchCard']
 }): JSX.Element {
+  if (row.kind === 'inherited-message') {
+    return <InheritedMessageRow message={row.message} forceExpand={forceExpandPlan} />
+  }
+  if (row.kind === 'fork-divider') {
+    return <ForkOriginDividerRow origin={row.origin} onOpenParentThread={onOpenParentThread} />
+  }
   if (row.kind === 'relation') return <ConversationTimelineRelationRow item={row.item} onOpenRelatedThread={onOpenRelatedThread}
     onStopSubagent={onStopSubagent} stoppingChildThreadId={stoppingChildThreadId} />
   if (row.kind === 'reasoning') return <ReasoningDisclosureRow entryId={row.id} text={row.text} streaming={row.streaming} durationMs={row.durationMs} leadingIdentity={leadingIdentity} />
@@ -1024,7 +1031,7 @@ function ConversationRow({
     return <UserMessageRow row={row} onQuote={onQuote} onEdit={onEdit} onEditAndRerun={onEditAndRerun}
       inlineEdit={inlineEdit} failedMessageId={failedMessageId}
       retryingFailedRun={retryingFailedRun} onRetryFailedMessage={onRetryFailedMessage}
-      onRollbackRun={onRollbackRun} onOpenCitation={onOpenCitation} taskLaunchCard={taskLaunchCard}
+      onOpenCitation={onOpenCitation} taskLaunchCard={taskLaunchCard}
       forceExpand={forceExpandPlan} />
   }
   const runFiles = row.showAssistantMeta && row.forkRunId ? changedFilesByRun?.get(row.forkRunId) : undefined
@@ -1034,7 +1041,6 @@ function ConversationRow({
       files={runFiles}
       onOpenTurnDiff={onOpenTurnDiff}
       onOpenFile={onOpenChangedFile}
-      onRollbackRun={onRollbackRun}
     />
   ) : undefined
   return (
@@ -1044,7 +1050,6 @@ function ConversationRow({
       sourceThreadId={sourceThreadId}
       onCollaboratePlan={onCollaboratePlan}
       onForkFromRun={onForkFromRun}
-      onRollbackRun={onRollbackRun}
       footerSlot={filesCard}
     />
   )

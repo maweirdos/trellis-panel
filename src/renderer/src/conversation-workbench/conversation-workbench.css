@@ -2454,3 +2454,374 @@
   overflow-wrap: anywhere;
 }
 
+/* ─── Sidebar Parent-Child Fork Branch Tree ─── */
+.conversation-branch-node {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.conversation-branch-toggle {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: var(--my-space-4);
+  height: var(--my-space-22);
+  margin: 0 0 var(--my-space-2) var(--my-space-14);
+  padding: 0 var(--my-space-6);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-normal);
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-branch-toggle:hover {
+  background: var(--my-bg-navigation-hover);
+  color: var(--my-txt-primary);
+}
+
+.conversation-branch-toggle:active {
+  background: var(--my-bg-layer-1-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.conversation-branch-toggle:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 1px;
+}
+
+.conversation-branch-toggle-chevron {
+  flex-shrink: 0;
+  transition: transform var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-branch-toggle-chevron[data-open='true'] {
+  transform: rotate(90deg);
+}
+
+.conversation-branch-children {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin-left: var(--my-space-14);
+  padding-left: var(--my-space-8);
+  border-left: 1px solid var(--my-border-subtle);
+}
+
+.conversation-branch-children[data-depth='2'] {
+  margin-left: var(--my-space-10);
+  padding-left: var(--my-space-6);
+}
+
+/* ─── Header Fork Origin & Worktree Branch Chips ─── */
+.conversation-fork-header-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-space-22);
+  max-width: 180px;
+  padding: 0 var(--my-space-8);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-normal);
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out), border-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-fork-header-chip:hover {
+  background: var(--my-bg-layer-1-hover);
+  border-color: var(--my-border-strong-1);
+  color: var(--my-txt-primary);
+}
+
+.conversation-fork-header-chip:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 1px;
+}
+
+.conversation-worktree-branch-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-space-22);
+  max-width: 160px;
+  padding: 0 var(--my-space-8);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  color: var(--my-txt-tertiary);
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-normal);
+}
+
+/* ─── ForkThreadModal + Geometric Workspace Preview ─── */
+.conversation-fork-modal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-14);
+  padding: var(--my-space-18);
+}
+
+.conversation-fork-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+}
+
+.conversation-fork-modal-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
+.conversation-fork-modal-title {
+  margin: 0;
+  font-size: var(--my-text-lg);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+  line-height: var(--my-line-heading);
+}
+
+.conversation-fork-modal-ordinal {
+  padding: var(--my-space-2) var(--my-space-8);
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+}
+
+.conversation-fork-modal-field,
+.conversation-fork-modal-workspace {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-6);
+}
+
+.conversation-fork-modal-label {
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  color: var(--my-txt-secondary);
+}
+
+.conversation-fork-model-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  width: 100%;
+  height: var(--my-field-height);
+  padding: 0 var(--my-space-10);
+  border: 1px solid var(--my-border-strong-1);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-normal);
+  cursor: pointer;
+  transition: border-color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-fork-model-trigger:hover:not(:disabled) {
+  background: var(--my-bg-layer-1-hover);
+}
+
+.conversation-fork-model-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 1px;
+}
+
+.conversation-fork-model-menu {
+  max-height: 220px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.conversation-fork-diagram {
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-canvas);
+  padding: var(--my-space-8) var(--my-space-6);
+  transition: border-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-fork-diagram[data-preview-active='true'] {
+  border-color: var(--my-border-strong-1);
+}
+
+.conversation-fork-diagram-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.conversation-fork-svg-node,
+.conversation-fork-svg-surface {
+  fill: var(--my-bg-panel);
+  stroke: var(--my-border-subtle);
+  stroke-width: 1;
+}
+
+.conversation-fork-svg-node-accent {
+  fill: var(--my-bg-elevated);
+  stroke: var(--my-border-strong-1);
+  stroke-width: 1;
+  animation: fork-node-settle var(--my-motion-normal) var(--my-ease-out) backwards;
+}
+
+.conversation-fork-svg-surface-shared {
+  fill: var(--my-bg-panel);
+  stroke: var(--my-border-strong-1);
+  stroke-width: 1;
+  animation: fork-node-settle var(--my-motion-normal) var(--my-ease-out) backwards;
+}
+
+.conversation-fork-svg-surface-isolated {
+  fill: var(--my-bg-elevated);
+  stroke: var(--my-bg-accent-primary);
+  stroke-width: 1.25;
+  animation: fork-node-settle var(--my-motion-slow) var(--my-ease-out) backwards;
+}
+
+.conversation-fork-diagram[data-preview-active='true'] .conversation-fork-svg-surface-isolated,
+.conversation-fork-diagram[data-preview-active='true'] .conversation-fork-svg-surface-shared {
+  animation: fork-preview-pulse 2.2s var(--my-ease-standard) infinite;
+}
+
+.conversation-fork-svg-dot-muted {
+  fill: var(--my-txt-tertiary);
+}
+
+.conversation-fork-svg-dot-accent {
+  fill: var(--my-bg-accent-primary);
+}
+
+.conversation-fork-svg-path-muted {
+  stroke: var(--my-border-strong-1);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+.conversation-fork-svg-path-branch,
+.conversation-fork-svg-path-accent {
+  stroke: var(--my-bg-accent-primary);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 0;
+  animation: fork-path-draw var(--my-motion-slow) var(--my-ease-out) backwards;
+}
+
+.conversation-fork-svg-label {
+  fill: var(--my-txt-secondary);
+  font-family: var(--my-font-sans);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.conversation-fork-svg-label-primary {
+  fill: var(--my-txt-primary);
+  font-family: var(--my-font-sans);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.conversation-fork-svg-mono {
+  fill: var(--my-txt-primary);
+  font-family: var(--my-font-mono);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+
+.conversation-fork-svg-mono-accent {
+  fill: var(--my-txt-accent-primary);
+  font-family: var(--my-font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+
+.conversation-fork-svg-sub {
+  fill: var(--my-txt-tertiary);
+  font-family: var(--my-font-sans);
+  font-size: 9.5px;
+  font-weight: 400;
+}
+
+.conversation-fork-svg-sub-accent {
+  fill: var(--my-txt-secondary);
+  font-family: var(--my-font-sans);
+  font-size: 9.5px;
+  font-weight: 400;
+}
+
+.conversation-fork-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--my-space-8);
+  padding-top: var(--my-space-4);
+}
+
+@keyframes fork-path-draw {
+  0% {
+    stroke-dashoffset: 100;
+    opacity: 0.35;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes fork-node-settle {
+  0% {
+    opacity: 0;
+    transform: translateY(var(--my-motion-shift-xs));
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes fork-preview-pulse {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.72;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-branch-toggle,
+  .conversation-branch-toggle-chevron,
+  .conversation-fork-header-chip,
+  .conversation-fork-model-trigger,
+  .conversation-fork-diagram {
+    transition: none;
+  }
+
+  .conversation-fork-svg-node-accent,
+  .conversation-fork-svg-surface-shared,
+  .conversation-fork-svg-surface-isolated,
+  .conversation-fork-svg-path-branch,
+  .conversation-fork-svg-path-accent,
+  .conversation-fork-diagram[data-preview-active='true'] .conversation-fork-svg-surface-isolated,
+  .conversation-fork-diagram[data-preview-active='true'] .conversation-fork-svg-surface-shared {
+    animation: none;
+    stroke-dashoffset: 0;
+    opacity: 1;
+    transform: none;
+  }
+}
+

@@ -27,7 +27,8 @@ export function deriveTimelineMinimapItems(rows: readonly ConversationTimelineRo
   const items: TimelineMinimapItem[] = []
   for (let index = 0; index < rows.length; index += 1) {
     const row = rows[index]
-    if (row?.kind !== 'message' || row.message.role !== 'user') continue
+    const isUser = (row?.kind === 'message' || row?.kind === 'inherited-message') && row.message.role === 'user'
+    if (!isUser) continue
     const visible = formatAssistantCitationsForPreview(userMessageText(row.message.text))
     items.push({
       id: row.id,
@@ -43,7 +44,7 @@ function finalAssistantText(rows: readonly ConversationTimelineRow[], userRowInd
   let text: string | null = null
   for (let index = userRowIndex + 1; index < rows.length; index += 1) {
     const row = rows[index]
-    if (row?.kind !== 'message') continue
+    if (row?.kind !== 'message' && row?.kind !== 'inherited-message') continue
     if (row.message.role === 'user') break
     if (row.message.role === 'assistant') text = row.message.text
   }

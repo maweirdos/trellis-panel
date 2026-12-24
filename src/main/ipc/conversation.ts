@@ -623,18 +623,6 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
       }
       if (
         result.ok
-        && result.receipt.rollbackArtifacts
-        && (body.command.type === 'checkpoint.rollback' || body.command.type === 'message.edit-and-rerun')
-      ) {
-        await openArtifactService().syncAfterCheckpointRollback({
-          threadId: body.command.threadId,
-          cwd: scope.root,
-          restoredIds: result.receipt.rollbackArtifacts.restoredIds,
-          removedIds: result.receipt.rollbackArtifacts.removedIds,
-        }).catch(() => undefined)
-      }
-      if (
-        result.ok
         && body.command.type === 'thread.delete'
         && result.receipt.dispatch === 'completed'
       ) {

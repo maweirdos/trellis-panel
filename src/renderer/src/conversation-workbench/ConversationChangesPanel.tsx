@@ -154,7 +154,6 @@ interface TurnOption {
   readonly additions: number
   readonly deletions: number
   readonly hasCapturedCheckpoint: boolean
-  readonly rollbackTarget: { readonly runId: string; readonly boundary: 'before' | 'after' } | null
 }
 
 interface WorkspaceDiffItem {
@@ -187,7 +186,6 @@ export interface ConversationChangesPanelProps {
   readonly surface: ConversationChangesSurface
   readonly selected: boolean
   readonly projectAvailable: boolean
-  readonly canRollback: boolean
   readonly expanded?: boolean
   readonly ownsPanelHeader?: boolean
   readonly onUpdateSurface: (surface: ConversationChangesSurface) => void
@@ -197,7 +195,6 @@ export interface ConversationChangesPanelProps {
   readonly onClose?: () => void
   readonly onOpenFile?: (path: string) => void
   readonly onOpenArtifact?: (artifactId: string, title?: string) => void
-  readonly onRollbackRun?: (runId: string, boundary: 'before' | 'after') => void
 }
 
 function ConversationChangesPanelInner({
@@ -291,13 +288,6 @@ function ConversationChangesPanelInner({
       if (files.length === 0 && !hasCaptured) continue
       const headRun = runs.find(r => r.id === headRunId) ?? run
       const prompt = messageById.get(headRun.userMessageId)?.text ?? messageById.get(run.userMessageId)?.text ?? ''
-      const rollbackTarget = headCkpt?.before
-        ? { runId: headRunId, boundary: 'before' as const }
-        : tailCkpt?.before
-          ? { runId: run.id, boundary: 'before' as const }
-          : tailCkpt?.after
-            ? { runId: run.id, boundary: 'after' as const }
-            : null
       items.push({
         runId: run.id,
         fromRunId: headRunId,
@@ -308,7 +298,6 @@ function ConversationChangesPanelInner({
         additions: files.reduce((sum, f) => sum + f.additions, 0),
         deletions: files.reduce((sum, f) => sum + f.deletions, 0),
         hasCapturedCheckpoint: hasCaptured,
-        rollbackTarget,
       })
     }
     return items

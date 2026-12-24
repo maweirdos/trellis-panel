@@ -13,7 +13,7 @@ import { mapEffortToClaudeThinkingBudget, normalizeTurnConfig } from '@main/serv
 import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '@main/services/conversation/providers/core/turn-errors'
 import type {
   ConversationDriverRuntimeRequest, ConversationDriverSession, ConversationDriverOpenInput,
-  ConversationResumeThreadInput, ConversationInterruptTurnInput,
+  ConversationForkThreadInput, ConversationResumeThreadInput, ConversationInterruptTurnInput,
   ConversationRespondToRuntimeRequestInput, ConversationDriverEventListener, ConversationStartTurnContext,
 } from '@main/services/conversation/providers/registry'
 import { assessApprovalRisk } from '@shared/conversation/approval-risk'
@@ -27,6 +27,7 @@ const asError = (error: unknown): Error => error instanceof Error ? error : new 
 const run = <Value>(action: () => Promise<Value>): Effect.Effect<Value, Error> => Effect.tryPromise({ try: action, catch: asError })
 type SdkQuery = typeof import('@anthropic-ai/claude-agent-sdk').query
 type SdkSessionInfo = typeof import('@anthropic-ai/claude-agent-sdk').getSessionInfo
+type SdkForkSession = typeof import('@anthropic-ai/claude-agent-sdk').forkSession
 type SdkInit = Extract<SDKMessage, { type: 'system'; subtype: 'init' }>
 export { claudeBindingKey, claudeConfigurationKey, resolveClaudeSdkExecutablePath }
 
@@ -127,6 +128,7 @@ type Turn = {
   interruptionRequested: boolean
   interruptionObserved: boolean
   item: string | undefined
+  lastMessageUuid?: string
   reasoningByIndex: Map<number, { readonly itemId: string; readonly startedAt: string; text: string }>
 }
 
@@ -180,6 +182,9 @@ class ClaudeThread {
       turn.publish({ type: 'turn-accepted', ...identity })
     }
     if (!turn.accepted) return
+    if ((message.type === 'assistant' || message.type === 'user') && 'uuid' in message && typeof message.uuid === 'string' && message.uuid) {
+      turn.lastMessageUuid = message.uuid
+    }
     if (message.type === 'stream_event' && !message.parent_tool_use_id) {
       if (message.event.type === 'message_start') turn.item = message.event.message.id
       if (message.event.type === 'content_block_delta' && message.event.delta.type === 'text_delta') {
@@ -289,7 +294,13 @@ class ClaudeThread {
       const error = message.subtype === 'success' ? (message.is_error ? message.result : undefined) : message.errors.join('\n')
       turn.interruptionObserved = turn.interruptionRequested
         && (message.terminal_reason === 'aborted_streaming' || message.terminal_reason === 'aborted_tools')
-      turn.publish({ type: 'turn-completed', ...identity, status: turn.interruptionObserved ? 'interrupted' : failed ? 'failed' : 'completed', error })
+      turn.publish({
+        type: 'turn-completed',
+        ...identity,
+        status: turn.interruptionObserved ? 'interrupted' : failed ? 'failed' : 'completed',
+        error,
+        ...(turn.lastMessageUuid ? { forkAnchorId: turn.lastMessageUuid } : {}),
+      })
       this.active = undefined
       turn.done()
     }
@@ -336,12 +347,13 @@ export class ClaudeDriver implements ConversationDriverSession {
     private readonly bindingKey: string,
     private readonly query: SdkQuery,
     private readonly sessionInfo: SdkSessionInfo,
+    private readonly forkSessionFn: SdkForkSession,
   ) {}
 
   static readonly open = (input: ConversationDriverOpenInput): Effect.Effect<ClaudeDriver, Error> => run(async () => {
     input.assertCanSpawn()
     const env = { ...(input.env ?? process.env) }
-    const { query, getSessionInfo } = await import('@anthropic-ai/claude-agent-sdk')
+    const { query, getSessionInfo, forkSession } = await import('@anthropic-ai/claude-agent-sdk')
     const driver = new ClaudeDriver(
       input,
       env,
@@ -350,6 +362,7 @@ export class ClaudeDriver implements ConversationDriverSession {
       claudeBindingKey(env, input.fingerprintKey),
       query,
       getSessionInfo,
+      forkSession,
     )
     input.assertCanSpawn()
     input.onSpawn(driver)
@@ -602,6 +615,40 @@ export class ClaudeDriver implements ConversationDriverSession {
     run(() => this.ensure(randomUUID(), model, cwd, false, artifactMcp, runtimeMode, developerInstructions))
   readonly resumeThread = ({ nativeThreadId, cwd, model, artifactMcp, developerInstructions }: ConversationResumeThreadInput) =>
     run(() => this.ensure(nativeThreadId, model, cwd, true, artifactMcp, undefined, developerInstructions))
+
+  readonly forkThread: NonNullable<ConversationDriverSession['forkThread']> = (input: ConversationForkThreadInput) => run(async () => {
+    this.assertCurrent(input.cwd)
+    if (this.opts.ordinaryTask || this.opts.managedExecution) {
+      throw new DaemonError('E_DENIED', '受限任务会话不支持 Claude 原生派生。')
+    }
+    if (input.sourceCwd && comparePath(realpathSync.native(input.sourceCwd)) !== comparePath(realpathSync.native(input.cwd))) {
+      throw new DaemonError('E_CONFLICT', '跨工作树目录需走结构化上下文交接。')
+    }
+    if (!input.isLatestParentRun && !input.upToMessageId) {
+      throw new DaemonError('E_CONFLICT', '所选历史回合缺少 Claude 原生消息锚点。')
+    }
+    const forked = await deadline(
+      this.forkSessionFn(input.sourceNativeThreadId, {
+        dir: input.cwd,
+        ...(input.upToMessageId ? { upToMessageId: input.upToMessageId } : {}),
+      }),
+      15_000,
+      'Claude 原生派生会话超时。',
+    )
+    const forkedId = forked?.sessionId?.trim()
+    if (!forkedId || forkedId === input.sourceNativeThreadId) {
+      throw new DaemonError('E_CONFLICT', 'Claude 原生派生未返回新的会话编号。')
+    }
+    return this.ensure(
+      forkedId,
+      input.model,
+      input.cwd,
+      true,
+      input.artifactMcp,
+      input.runtimeMode,
+      input.developerInstructions,
+    )
+  })
 
   readonly startTurn = (id: string, cwd: string, text: string, model: string, publish: ConversationDriverEventListener, context?: ConversationStartTurnContext) => run(async () => {
     this.assertCurrent(cwd)

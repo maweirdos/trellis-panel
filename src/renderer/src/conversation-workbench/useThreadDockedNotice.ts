@@ -31,7 +31,6 @@ export interface ThreadDockedNoticeInput {
   readonly sideInputFailure: { readonly owner: string; readonly reason: string } | undefined
   readonly panelKey: string | null
   readonly currentCleanup: { readonly threadId: string; readonly commandId: string; readonly reason: string } | undefined
-  readonly dismissedRollbackUnrestoredId: string | null
   readonly usageLimitRecovery: ConversationUsageLimitRecovery | null
   readonly usageLimitRemainingSeconds: number | null
   readonly usageLimitActionPending: boolean
@@ -58,7 +57,6 @@ export interface ThreadDockedNoticeInput {
   readonly onClearSideChatFailure: () => void
   readonly onDismissSideInputFailure: () => void
   readonly onCheckSideCleanup: (threadId: string, commandId: string) => void
-  readonly onDismissRollbackUnrestored: (requestId: string) => void
   readonly onRetryUsageLimitNow: () => void
   readonly onCancelUsageLimit: () => void
   readonly onFailedRunAction: (runId: string) => void
@@ -71,7 +69,7 @@ export interface ThreadDockedNoticeInput {
 }
 
 /**
- * 纯派生：按 P0（底座阻塞）→ P1（控制/侧聊/回滚）→ P2（限流/回合失败/后台管理）→ P3（环境提示）
+ * 纯派生：按 P0（底座阻塞）→ P1（控制/侧聊）→ P2（限流/回合失败/后台管理）→ P3（环境提示）
  * 收敛为单一输入框顶部提示模型，无手动接力确认态。
  */
 export function deriveThreadDockedNotice(input: ThreadDockedNoticeInput): ComposerDockedNotice | null {
@@ -184,21 +182,6 @@ export function deriveThreadDockedNotice(input: ThreadDockedNoticeInput): Compos
         label: '查询回执',
         onClick: () => input.onCheckSideCleanup(cleanup.threadId, cleanup.commandId),
       },
-    }
-  }
-
-  const rollbackUnrestored = input.projection?.thread.rollbackUnrestored
-  if (
-    rollbackUnrestored
-    && rollbackUnrestored.repositories.length > 0
-    && input.dismissedRollbackUnrestoredId !== rollbackUnrestored.requestId
-  ) {
-    return {
-      id: `rollback-unrestored:${rollbackUnrestored.requestId}`,
-      tone: 'warning',
-      title: '部分工作区文件未能还原',
-      description: `以下目录在目标回合缺少可用快照，仅回退了对话记录：${rollbackUnrestored.repositories.join('、')}`,
-      onDismiss: () => input.onDismissRollbackUnrestored(rollbackUnrestored.requestId),
     }
   }
 

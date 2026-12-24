@@ -5,7 +5,7 @@ const id = z.string().min(1).max(200)
 
 export const conversationForkSourceSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('latest_stable') }),
-  z.strictObject({ type: z.literal('run'), runId: id }),
+  z.strictObject({ type: z.literal('run'), runId: id, boundary: z.enum(['before', 'after']).optional() }),
 ])
 
 export const conversationHistoryReferenceSchema = z.strictObject({
@@ -53,6 +53,8 @@ export interface ConversationThreadRelation {
   readonly model: string
   readonly access?: 'read-only' | 'worktree-write'
   readonly worktreeId?: string
+  readonly worktreeBranch?: string
+  readonly forkMode?: 'native' | 'handoff'
   readonly status: 'idle' | 'queued' | 'running' | 'waiting' | 'completed' | 'failed' | 'cancelled' | 'pending-reconciliation'
   readonly question?: { readonly requestId: string; readonly generation: number; readonly title: string }
   readonly completionWake?: 'always' | 'settled_only'

@@ -21,6 +21,7 @@ import {
 import { prepareDelegatedWorktree, recoverDelegatedWorktreePreparation, verifyDelegatedWorktree } from '@main/services/conversation/orchestration/DelegatedWorktree'
 import { ConversationDeadlineError, ConversationEffectWorker, awaitDeadline, runBounded } from '@main/services/conversation/orchestration/EffectWorker'
 import { ConversationEventSink } from '@main/services/conversation/orchestration/EventSink'
+import { isManagedForkWorktreePath, prepareForkWorktree, removeForkWorktree } from '@main/services/conversation/orchestration/ForkWorktree'
 import { IdleCompactionService } from '@main/services/conversation/orchestration/IdleCompactionService'
 import {
   ProviderEventIngestor, buildDelegatedCompletionDeliveryUpdates,
@@ -407,7 +408,6 @@ export class ConversationRuntime {
     this.checkpoints = new CheckpointService(
       this.projections,
       this.eventSink,
-      () => [...this.activeTurns.values()].map(turn => ({ threadId: turn.row.thread_id, cwd: turn.executionRoot })),
       ports.directory,
       ports.openArtifactHomeDir,
     )
@@ -455,6 +455,9 @@ export class ConversationRuntime {
       requireDriver: (instanceId, ordinaryTask) => this.requireDriver(instanceId, ordinaryTask),
       bindingFingerprint: (registration, cwd) => this.bindingFingerprint(registration, cwd),
       bindingFingerprintMatches: (stored, expected) => this.bindingFingerprintMatches(stored, expected),
+      effectiveThreadCwd: (threadId, fallbackCwd) => this.effectiveThreadCwd(threadId, fallbackCwd),
+      prepareForkWorktree: input => prepareForkWorktree({ storageDirectory: this.ports.directory, ...input }),
+      removeForkWorktree: input => removeForkWorktree({ storageDirectory: this.ports.directory, ...input }),
       withUnsettledTerminal: state => this.withUnsettledTerminal(state),
       deleteThread: (command, authority) => this.deleteThread(command, authority),
       acceptCompaction: (command, authority, trigger) => this.acceptCompaction(command, authority, trigger),
@@ -1033,7 +1036,7 @@ export class ConversationRuntime {
     if (active ? !active.driver.compactThread : !['codex', 'pi'].includes(registration.instanceId)) {
       throw new DaemonError('E_UNAVAILABLE', '原引擎未提供可用的原生压缩。')
     }
-    const configurationFingerprint = this.bindingFingerprint(registration, authority.cwd)
+    const configurationFingerprint = this.bindingFingerprint(registration, this.effectiveThreadCwd(command.threadId, authority.cwd))
     const storedBinding = this.projections.readNativeBindingOrRunFallback(command.threadId)
     if (storedBinding) {
       const decision = decideProviderSessionTransition({
@@ -1112,12 +1115,34 @@ export class ConversationRuntime {
     return this.commands.read(commandId, authority) ?? accepted
   }
 
+  private readManagedForkWorktree(threadId: string): { readonly worktreePath: string; readonly branch: string | null } | null {
+    const row = this.projections.readThreadPayload(threadId)
+    if (!row) return null
+    try {
+      const payload = JSON.parse(row.payload_json) as { worktreePath?: string | null; branch?: string | null }
+      const worktreePath = payload.worktreePath?.trim()
+      if (!worktreePath || !isManagedForkWorktreePath(this.ports.directory, worktreePath)) return null
+      return { worktreePath, branch: payload.branch?.trim() || null }
+    } catch {
+      return null
+    }
+  }
+
+  private effectiveThreadCwd(threadId: string, fallbackCwd: string): string {
+    const forkWorktree = this.readManagedForkWorktree(threadId)
+    if (!forkWorktree) return fallbackCwd
+    if (!existsSync(forkWorktree.worktreePath)) {
+      throw new DaemonError('E_CONFLICT', '当前分支的隔离工作树目录不存在，已阻止在原目录中继续执行。')
+    }
+    return forkWorktree.worktreePath
+  }
+
   private async releaseIdleWorktreeDriver(
     key: string, owned: { root: string; driver: ConversationDriverSession },
     threadId: string, commandId: string, cwd: string,
   ): Promise<void> {
-    const isTaskWorktree = /[\\/]task-worktrees[\\/]/i.test(cwd)
-    if (!isTaskWorktree || this.sessions.closingDrivers.has(owned.driver)) return
+    const isManagedWorktree = /[\\/]task-worktrees[\\/]/i.test(cwd) || isManagedForkWorktreePath(this.ports.directory, cwd)
+    if (!isManagedWorktree || this.sessions.closingDrivers.has(owned.driver)) return
     if (this.sessions.driverOpenings.has(key) || this.sessions.preparingDrivers.has(owned.driver)) return
     if ([...this.sessions.loadedThreads].some(([id, peer]) => id !== threadId && peer.driver === owned.driver)) return
     if ([...this.activeTurns.values()].some(turn => turn.driver === owned.driver)) return
@@ -1135,94 +1160,111 @@ export class ConversationRuntime {
   }
 
   private async cleanDeletedThread(threadId: string, commandId: string, authority: CommandAuthority): Promise<void> {
-    const loaded = this.sessions.loadedThreads.get(threadId)
-    if (!loaded) {
-      this.finalizeDeletedThread(threadId, commandId, 'notLoaded')
-      return
-    }
-    const detach = loaded.driver.detachThread
-    const binding = this.database.prepare(`SELECT instance_id, native_thread_id, configuration_fingerprint
-      FROM conversation_v2_native_bindings WHERE thread_id = ?`).get(threadId) as {
-      instance_id: string; native_thread_id: string; configuration_fingerprint: string | null
-    } | undefined
-    if (!binding?.configuration_fingerprint || binding.native_thread_id !== loaded.nativeThreadId) {
-      this.finalizeDeletedThread(threadId, commandId, 'notLoaded')
-      return
-    }
-    const { instance_id: instanceId, configuration_fingerprint: fingerprint } = binding
-    const restrictedRelation = this.relations.restrictedParent(threadId)
-    const scope = restrictedRelation && `${restrictedRelation.kind === 'delegated' ? 'delegated' : 'read-only'}:${restrictedRelation.id}`
-    const worktree = restrictedRelation?.access === 'worktree-write' ? this.delegatedWork.worktree(restrictedRelation.id) : undefined
-    if (restrictedRelation?.access === 'worktree-write' && !worktree?.child) {
-      this.finalizeDeletedThread(threadId, commandId, 'notLoaded')
-      return
-    }
-    const cwd = worktree?.child?.identity.canonicalRoot ?? authority.cwd
-    const key = driverSlotKey(instanceId, cwd, scope)
-    const owned = this.sessions.processes.get(key)
-    if (!owned || owned.driver !== loaded.driver || pathKey(owned.root) !== pathKey(cwd)) {
-      this.finalizeDeletedThread(threadId, commandId, 'notLoaded')
-      return
-    }
-    const verify = (): void => {
-      this.assertThreadScope(threadId, authority, true)
-      const ready = this.sessions.ready.get(key)
-      if (this.sessions.loadedThreads.get(threadId) !== loaded || this.activeTurns.has(threadId)
-        || this.sessions.processes.get(key) !== owned || ready?.driver !== loaded.driver
-        || ready.projectId !== authority.projectId || !this.bindingFingerprintMatches(fingerprint, ready.bindingFingerprint)
-        || ready.ordinaryTask !== (this.isOrdinaryTask(authority) || Boolean(restrictedRelation))
-        || [...this.sessions.loadedThreads].some(([id, peer]) => id !== threadId
-          && peer.driver === loaded.driver && peer.nativeThreadId === loaded.nativeThreadId)) {
-        throw new DaemonError('E_CONFLICT', '会话原生订阅的归属无法核实。')
+    const forkWorktree = this.readManagedForkWorktree(threadId)
+    const checkpointRefs = this.projections.listCheckpointRefsForThread(threadId)
+    try {
+      const loaded = this.sessions.loadedThreads.get(threadId)
+      if (!loaded) {
+        this.finalizeDeletedThread(threadId, commandId, 'notLoaded')
+        return
       }
-      this.assertBindingFingerprint(instanceId, fingerprint, cwd)
-      if (authority.assertSpawnCurrent) authority.assertSpawnCurrent()
-      else {
-        const current = authority.assertCurrent()
-        if (current) {
-          void current.catch(() => {})
-          throw new DaemonError('E_DENIED', '会话原生解绑缺少同步授权校验。')
+      const detach = loaded.driver.detachThread
+      const binding = this.database.prepare(`SELECT instance_id, native_thread_id, configuration_fingerprint
+        FROM conversation_v2_native_bindings WHERE thread_id = ?`).get(threadId) as {
+        instance_id: string; native_thread_id: string; configuration_fingerprint: string | null
+      } | undefined
+      if (!binding?.configuration_fingerprint || binding.native_thread_id !== loaded.nativeThreadId) {
+        this.finalizeDeletedThread(threadId, commandId, 'notLoaded')
+        return
+      }
+      const { instance_id: instanceId, configuration_fingerprint: fingerprint } = binding
+      const restrictedRelation = this.relations.restrictedParent(threadId)
+      const scope = restrictedRelation && `${restrictedRelation.kind === 'delegated' ? 'delegated' : 'read-only'}:${restrictedRelation.id}`
+      const worktree = restrictedRelation?.access === 'worktree-write' ? this.delegatedWork.worktree(restrictedRelation.id) : undefined
+      if (restrictedRelation?.access === 'worktree-write' && !worktree?.child) {
+        this.finalizeDeletedThread(threadId, commandId, 'notLoaded')
+        return
+      }
+      const cwd = forkWorktree?.worktreePath ?? worktree?.child?.identity.canonicalRoot ?? authority.cwd
+      const key = driverSlotKey(instanceId, cwd, scope)
+      const owned = this.sessions.processes.get(key)
+      if (!owned || owned.driver !== loaded.driver || pathKey(owned.root) !== pathKey(cwd)) {
+        this.finalizeDeletedThread(threadId, commandId, 'notLoaded')
+        return
+      }
+      const verify = (): void => {
+        this.assertThreadScope(threadId, authority, true)
+        const ready = this.sessions.ready.get(key)
+        if (this.sessions.loadedThreads.get(threadId) !== loaded || this.activeTurns.has(threadId)
+          || this.sessions.processes.get(key) !== owned || ready?.driver !== loaded.driver
+          || ready.projectId !== authority.projectId || !this.bindingFingerprintMatches(fingerprint, ready.bindingFingerprint)
+          || ready.ordinaryTask !== (this.isOrdinaryTask(authority) || Boolean(restrictedRelation))
+          || [...this.sessions.loadedThreads].some(([id, peer]) => id !== threadId
+            && peer.driver === loaded.driver && peer.nativeThreadId === loaded.nativeThreadId)) {
+          throw new DaemonError('E_CONFLICT', '会话原生订阅的归属无法核实。')
+        }
+        this.assertBindingFingerprint(instanceId, fingerprint, cwd)
+        if (authority.assertSpawnCurrent) authority.assertSpawnCurrent()
+        else {
+          const current = authority.assertCurrent()
+          if (current) {
+            void current.catch(() => {})
+            throw new DaemonError('E_DENIED', '会话原生解绑缺少同步授权校验。')
+          }
         }
       }
-    }
-    if (!detach || worktree) {
+      if (!detach || worktree) {
+        try {
+          await this.assertCurrent(threadId, authority, true)
+          await this.retireDeletedDriver(key, owned, threadId, commandId, loaded.nativeThreadId, verify)
+        } catch (error) {
+          console.warn('[conversation-daemon] retireDeletedDriver fallback:', error instanceof Error ? error.message : String(error))
+        }
+        if (!this.activeTurns.has(threadId)) {
+          this.sessions.loadedThreads.delete(threadId)
+          await this.releaseIdleWorktreeDriver(key, owned, threadId, commandId, cwd)
+          recordThreadDeletionDetach(this.database, threadId, commandId, 'notSubscribed')
+          completeThreadDeletion(this.database, this.attachments, threadId, commandId, { allowDetachedFallback: true })
+          this.emitThreadDeleted(threadId)
+        }
+        return
+      }
+      const unpin = this.pinPreparation(loaded.driver)
+      let confirmed = false
       try {
         await this.assertCurrent(threadId, authority, true)
-        await this.retireDeletedDriver(key, owned, threadId, commandId, loaded.nativeThreadId, verify)
+        const confirmation = await runBounded(detach.call(loaded.driver, { nativeThreadId: loaded.nativeThreadId, assertCurrent: verify }),
+          this.deadlines.control, '解除原会话订阅', this.shutdownController.signal)
+        await this.assertCurrent(threadId, authority, true)
+        verify()
+        confirmed = recordThreadDeletionDetach(this.database, threadId, commandId, confirmation)
       } catch (error) {
-        console.warn('[conversation-daemon] retireDeletedDriver fallback:', error instanceof Error ? error.message : String(error))
+        console.warn('[conversation-daemon] detachThread fallback:', error instanceof Error ? error.message : String(error))
+      } finally {
+        unpin()
       }
       if (!this.activeTurns.has(threadId)) {
         this.sessions.loadedThreads.delete(threadId)
         await this.releaseIdleWorktreeDriver(key, owned, threadId, commandId, cwd)
-        recordThreadDeletionDetach(this.database, threadId, commandId, 'notSubscribed')
+        if (!confirmed) {
+          recordThreadDeletionDetach(this.database, threadId, commandId, 'notSubscribed')
+        }
         completeThreadDeletion(this.database, this.attachments, threadId, commandId, { allowDetachedFallback: true })
         this.emitThreadDeleted(threadId)
       }
-      return
-    }
-    const unpin = this.pinPreparation(loaded.driver)
-    let confirmed = false
-    try {
-      await this.assertCurrent(threadId, authority, true)
-      const confirmation = await runBounded(detach.call(loaded.driver, { nativeThreadId: loaded.nativeThreadId, assertCurrent: verify }),
-        this.deadlines.control, '解除原会话订阅', this.shutdownController.signal)
-      await this.assertCurrent(threadId, authority, true)
-      verify()
-      confirmed = recordThreadDeletionDetach(this.database, threadId, commandId, confirmation)
-    } catch (error) {
-      console.warn('[conversation-daemon] detachThread fallback:', error instanceof Error ? error.message : String(error))
     } finally {
-      unpin()
-    }
-    if (!this.activeTurns.has(threadId)) {
-      this.sessions.loadedThreads.delete(threadId)
-      await this.releaseIdleWorktreeDriver(key, owned, threadId, commandId, cwd)
-      if (!confirmed) {
-        recordThreadDeletionDetach(this.database, threadId, commandId, 'notSubscribed')
+      if (!this.activeTurns.has(threadId)) {
+        if (forkWorktree) {
+          await removeForkWorktree({
+            storageDirectory: this.ports.directory,
+            worktreePath: forkWorktree.worktreePath,
+            branch: forkWorktree.branch,
+          }).catch(() => undefined)
+        }
+        if (checkpointRefs.length > 0) {
+          await this.checkpoints.pruneCheckpointRefs(checkpointRefs).catch(() => undefined)
+        }
       }
-      completeThreadDeletion(this.database, this.attachments, threadId, commandId, { allowDetachedFallback: true })
-      this.emitThreadDeleted(threadId)
     }
   }
 
@@ -1345,7 +1387,7 @@ export class ConversationRuntime {
   ): ConversationThreadCommandState {
     return this.runtimeRequests.respondToAsyncUserInput(command, authority, request, {
       requireDriver: (instanceId, auth) => this.requireDriver(instanceId, this.isOrdinaryTask(auth)),
-      bindingFingerprint: registration => this.bindingFingerprint(registration, authority.cwd),
+      bindingFingerprint: registration => this.bindingFingerprint(registration, this.effectiveThreadCwd(command.threadId, authority.cwd)),
       authorizeAndSchedule: (commandId, threadId, auth) => {
         this.authorizations.set(commandId, auth)
         this.scheduleNext(threadId, auth)
@@ -1581,16 +1623,21 @@ export class ConversationRuntime {
     const runId = this.worker.runId(row)
     if (!runId) throw new Error('The accepted operation has no run.')
     const { cwd: projectRoot, projectId } = authority
-    let cwd = projectRoot
     const threadId = row.thread_id
+    let cwd = projectRoot
+    let admissionFailure: unknown
+    try {
+      cwd = this.effectiveThreadCwd(threadId, projectRoot)
+    } catch (error) {
+      admissionFailure = error
+    }
     const completion = completionIntent(row)
     const queued = authority.binding.kind === 'personal' ? this.commands.run(threadId, runId) : undefined
     let waitedFor: WorkcopyIdentity | undefined
-    let admissionFailure: unknown
-    if (queued && this.driverRegistry.get(queued.provider_instance_id)?.driverKind === 'pi') {
+    if (!admissionFailure && queued && this.driverRegistry.get(queued.provider_instance_id)?.driverKind === 'pi') {
       try {
         this.assertSpawnAuthority(threadId, authority)
-        waitedFor = await this.waitForPiWorkcopy(commandId, projectRoot, queued.provider_instance_id)
+        waitedFor = await this.waitForPiWorkcopy(commandId, cwd, queued.provider_instance_id)
       } catch (error) {
         admissionFailure = error
       }
@@ -1606,7 +1653,7 @@ export class ConversationRuntime {
     try {
       if (admissionFailure) throw admissionFailure
       await this.assertCurrent(threadId, authority)
-      if (waitedFor) assertWorkcopyObservation(resolveWorkcopy(projectRoot), waitedFor)
+      if (waitedFor) assertWorkcopyObservation(resolveWorkcopy(cwd), waitedFor)
       this.worker.assertAttempt(row, attemptId)
       const run = this.commands.run(threadId, runId)
       if (!run) throw new Error('The accepted run is missing.')
@@ -1901,6 +1948,9 @@ export class ConversationRuntime {
         }
         if (recoveryNotice) this.projections.insertTurnItemIfAbsent(recoveryNotice, startedAt)
         this.projections.upsertNativeBinding(threadId, selection.instanceId, nativeThreadId, expectedFingerprint, driver.protocolVersion)
+        if (fork) {
+          this.relations.markForkResolution(threadId, usedNativeFork ? 'native' : 'handoff')
+        }
         if (pendingMergeBacks.length > 0) {
           this.relations.markMergeBacksDelivered(pendingMergeBacks.map(item => item.mergeId), runId)
         }
@@ -2180,7 +2230,7 @@ export class ConversationRuntime {
     if (!fingerprint || !binding || !this.bindingFingerprintMatches(binding.configuration_fingerprint, fingerprint)) {
       throw new DaemonError('E_CONFLICT', '原委派的父会话绑定已变化。')
     }
-    this.assertBindingFingerprint(run.provider_instance_id, fingerprint, authority.cwd)
+    this.assertBindingFingerprint(run.provider_instance_id, fingerprint, this.effectiveThreadCwd(threadId, authority.cwd))
     return { run, fingerprint, payload: JSON.parse(run.payload_json) as OrchestrationV2Run }
   }
 
@@ -2556,7 +2606,7 @@ export class ConversationRuntime {
     this.commands.appendMessage(retryCommand, authority, {
       driverKind: registration.driverKind,
       modelSelection: selection,
-      configurationFingerprint: this.bindingFingerprint(registration, authority.cwd),
+      configurationFingerprint: this.bindingFingerprint(registration, this.effectiveThreadCwd(threadId, authority.cwd)),
     }, undefined, registration.promptAttachments, undefined, this.relations)
     this.authorizations.set(commandId, authority)
     this.scheduleNext(threadId, authority)
@@ -2927,7 +2977,13 @@ export class ConversationRuntime {
     if (!registration || (restricted && !registration.ordinaryTaskAccess)) {
       return { status: 'skipped', reason: '原引擎当前不可用或已禁用。' }
     }
-    const configurationFingerprint = this.bindingFingerprint(registration, authority.cwd)
+    let threadCwd: string
+    try {
+      threadCwd = this.effectiveThreadCwd(threadId, authority.cwd)
+    } catch {
+      return { status: 'skipped', reason: '分支隔离工作树目录不可用。' }
+    }
+    const configurationFingerprint = this.bindingFingerprint(registration, threadCwd)
     if (binding.configuration_fingerprint && !this.bindingFingerprintMatches(binding.configuration_fingerprint, configurationFingerprint)) {
       return { status: 'skipped', reason: '原引擎配置指纹已变化。' }
     }
@@ -3017,6 +3073,7 @@ export class ConversationRuntime {
       goal: this.continuation.readGoal(threadId),
       usageLimitRecovery: this.usageLimitRecovery.readScheduled(threadId),
       checkpoints: this.projections.listCheckpoints(threadId),
+      ...this.relations.readForkHistory(threadId),
     }
   }
 
@@ -3255,7 +3312,7 @@ export class ConversationRuntime {
       this.commands.appendMessage(dispatchCommand, leasedAuthority, {
         driverKind: registration.driverKind,
         modelSelection,
-        configurationFingerprint: this.bindingFingerprint(registration, leasedAuthority.cwd),
+        configurationFingerprint: this.bindingFingerprint(registration, this.effectiveThreadCwd(input.threadId, leasedAuthority.cwd)),
       }, undefined, registration.promptAttachments, undefined, this.relations)
       this.authorizations.set(input.commandId, leasedAuthority)
       this.scheduleNext(input.threadId, leasedAuthority)

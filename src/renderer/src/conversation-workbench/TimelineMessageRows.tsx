@@ -5,12 +5,12 @@ import {
   Clock,
   Code2,
   FileText,
+  GitBranch,
   GitFork,
   LoaderCircle,
   Network,
   Pencil,
   Reply,
-  RotateCcw,
   RotateCw,
   Terminal,
   Ticket,
@@ -21,9 +21,10 @@ import { type ReactNode, memo, useEffect, useLayoutEffect, useMemo, useRef, useS
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
 import { ChatCodeText } from '@/components/ChatCodeBlock'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
-import { Checkbox, ContentClamp, CopyMorphIcon, Modal, ShimmerText, useRetainedValue } from '@/my/ui'
+import { ContentClamp, CopyMorphIcon, Modal, Segmented, ShimmerText, useRetainedValue } from '@/my/ui'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import { collectAssistantCitations } from '@shared/conversation/assistantCitationText'
+import type { ConversationForkOrigin, ConversationInheritedMessage } from '@shared/conversation/command-runtime'
 import { PROPOSED_PLAN_LIMIT } from '@shared/conversation/proposed-plan'
 import { parseLeadingSlashCommand } from '@shared/conversation/slashCommands'
 import type { ProviderId } from '@shared/integrations'
@@ -43,12 +44,10 @@ export interface InlineMessageEditState {
   readonly text: string
   readonly pending: boolean
   readonly error?: string
-  readonly hasCheckpoint: boolean
-  readonly restoreFiles: boolean
-  readonly restoreLabel?: string
-  readonly artifactSummary?: string
+  readonly canWorktree: boolean
+  readonly workspaceMode: 'shared' | 'worktree'
   readonly onTextChange: (text: string) => void
-  readonly onRestoreFilesChange: (restore: boolean) => void
+  readonly onWorkspaceModeChange: (mode: 'shared' | 'worktree') => void
   readonly onSubmit: () => void
   readonly onCancel: () => void
 }
@@ -75,8 +74,8 @@ export interface TimelineMessageActions {
   readonly failedMessageId?: string | null
   readonly retryingFailedRun?: boolean
   readonly onRetryFailedMessage?: () => void
-  readonly onRollbackRun?: (runId: string, boundary: 'before' | 'after') => void
   readonly onForkFromRun?: (runId: string) => void
+  readonly onOpenParentThread?: (parentThreadId: string) => void
   readonly onOpenCitation?: OpenAssistantCitation
   readonly sourceThreadId?: string
   readonly taskLaunchCard?: TaskLaunchCardMeta | null
@@ -315,9 +314,12 @@ function InlineUserMessageEditor({ edit }: { readonly edit: InlineMessageEditSta
 
   return (
     <article className="conversation-message conversation-inline-editor" data-user-message-row data-inline-editing="true">
-      <MessageAuthorHeading>编辑你的消息</MessageAuthorHeading>
+      <MessageAuthorHeading>编辑并分叉</MessageAuthorHeading>
       <div className="conversation-inline-editor-header">
-        <span>正在编辑此条消息（发送后将从此处重新生成）</span>
+        <span className="inline-flex items-center gap-1.5 text-my-secondary">
+          <GitFork size={12} aria-hidden="true" />
+          <span>编辑并分叉</span>
+        </span>
         <button
           type="button"
           className="conversation-inline-editor-cancel"
@@ -364,23 +366,35 @@ function InlineUserMessageEditor({ edit }: { readonly edit: InlineMessageEditSta
         )}
         <div className="conversation-inline-editor-footer">
           <div className="conversation-inline-editor-meta">
-            {edit.hasCheckpoint && (
-              <label className="conversation-inline-editor-checkpoint">
-                <Checkbox
-                  checked={edit.restoreFiles}
+            {edit.canWorktree && (
+              <Segmented value={edit.workspaceMode} size="sm" ariaLabel="分支工作区模式">
+                <button
+                  type="button"
+                  className="my-segment my-segment-label"
+                  aria-pressed={edit.workspaceMode === 'shared'}
                   disabled={edit.pending}
-                  ariaLabel={edit.restoreLabel ?? '同时还原工作区文件'}
-                  onChange={edit.onRestoreFilesChange}
-                />
-                <span title={edit.artifactSummary}>{edit.restoreLabel ?? '同时还原工作区文件'}</span>
-              </label>
+                  onClick={() => edit.onWorkspaceModeChange('shared')}
+                >
+                  共享目录
+                </button>
+                <button
+                  type="button"
+                  className="my-segment my-segment-label"
+                  aria-pressed={edit.workspaceMode === 'worktree'}
+                  disabled={edit.pending}
+                  onClick={() => edit.onWorkspaceModeChange('worktree')}
+                >
+                  <GitBranch size={11} aria-hidden="true" />
+                  <span>隔离工作树</span>
+                </button>
+              </Segmented>
             )}
           </div>
           <button
             type="submit"
             className="my-icon-control conversation-inline-editor-submit shrink-0"
-            title={edit.pending ? '正在重跑…' : '重新发送'}
-            aria-label={edit.pending ? '正在重跑…' : '重新发送'}
+            title={edit.pending ? '正在创建分支…' : '分叉并发送'}
+            aria-label={edit.pending ? '正在创建分支…' : '分叉并发送'}
             disabled={!canSubmit}
           >
             {edit.pending
@@ -640,7 +654,6 @@ export const UserMessageRow = memo(function UserMessageRow({
   failedMessageId,
   retryingFailedRun = false,
   onRetryFailedMessage,
-  onRollbackRun,
   onOpenCitation,
   taskLaunchCard,
   forceExpand = false,
@@ -722,15 +735,11 @@ export const UserMessageRow = memo(function UserMessageRow({
           <MessageCopyButton message={message} user copyText={displayText} />
           {onQuote && <MessageReplyButton message={message} onQuote={onQuote} label="引用到父会话" displayText={displayText} />}
           {onEditAndRerun && message.runId ? (
-            <button type="button" className="my-icon-control" title="编辑消息" aria-label="编辑消息"
+            <button type="button" className="my-icon-control" title="编辑并分叉" aria-label="编辑并分叉"
               onClick={() => onEditAndRerun(message)}><Pencil size={12} aria-hidden="true" /></button>
           ) : onEdit && (
             <button type="button" className="my-icon-control" title="编辑这条消息" aria-label="编辑这条消息"
               onClick={() => onEdit(message)}><Pencil size={12} aria-hidden="true" /></button>
-          )}
-          {onRollbackRun && message.runId && (
-            <button type="button" className="my-icon-control" title="回滚到此消息之前" aria-label="回滚到此消息之前"
-              onClick={() => onRollbackRun(message.runId!, 'before')}><RotateCcw size={12} aria-hidden="true" /></button>
           )}
         </span>
       </MessageActions>
@@ -738,7 +747,7 @@ export const UserMessageRow = memo(function UserMessageRow({
   )
 })
 
-export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, onQuote, onForkFromRun, onRollbackRun, sourceThreadId, onCollaboratePlan, footerSlot }: MessageRowProps) {
+export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, onQuote, onForkFromRun, sourceThreadId, onCollaboratePlan, footerSlot }: MessageRowProps) {
   const { message, forkRunId, showAssistantMeta = !message.streaming } = row
   const isCitationSource = message.role === 'assistant' && !message.streaming && Boolean(sourceThreadId)
   return (
@@ -762,10 +771,6 @@ export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, on
             <Network size={13} aria-hidden="true" />
           </button>
         )}
-        {forkRunId && onRollbackRun && <button type="button" className="my-icon-control" title="回滚到此回合结果"
-          aria-label="回滚到此回合结果" onClick={() => onRollbackRun(forkRunId, 'after')}>
-          <RotateCcw size={12} aria-hidden="true" />
-        </button>}
         {forkRunId && onForkFromRun && <button type="button" className="my-icon-control" title="从此回合创建分支"
           aria-label="从此回合创建分支" onClick={() => onForkFromRun(forkRunId)}>
           <GitFork size={12} aria-hidden="true" />
@@ -774,6 +779,117 @@ export const AssistantTimelineRow = memo(function AssistantTimelineRow({ row, on
         {!message.streaming && <TimelineRowTimestamp createdAt={message.updatedAt ?? message.createdAt} />}
       </MessageActions>}
     </article>
+  )
+})
+
+export const InheritedMessageRow = memo(function InheritedMessageRow({
+  message,
+  forceExpand = false,
+}: {
+  readonly message: ConversationInheritedMessage
+  readonly forceExpand?: boolean
+}): JSX.Element {
+  const isUser = message.role === 'user'
+  const displayText = isUser ? userMessageText(message.text) : message.text
+  const syntheticMessage: ConversationMessage = useMemo(() => ({
+    id: message.id,
+    role: message.role,
+    text: displayText,
+    runId: null,
+    streaming: false,
+    createdAt: message.createdAt,
+  }), [displayText, message.createdAt, message.id, message.role])
+
+  if (isUser) {
+    return (
+      <article
+        className="conversation-message conversation-message-user conversation-inherited-message"
+        data-user-message-row
+        data-inherited="true"
+      >
+        <div className="conversation-message-bubble" data-user-message-bubble>
+          <MessageAuthorHeading>继承消息</MessageAuthorHeading>
+          <MessageBody>
+            <ContentClamp
+              collapsedHeight={260}
+              overflowTolerance={48}
+              collapsible
+              expandLabel="展开全部"
+              collapseLabel="收起"
+              forceExpanded={forceExpand}
+              className="conversation-user-message-clamp"
+            >
+              <UserMessageContextChips text={displayText} highlighted={forceExpand} />
+            </ContentClamp>
+          </MessageBody>
+        </div>
+        <MessageActions>
+          <TimelineRowTimestamp createdAt={message.createdAt} />
+          <span className="conversation-action-group">
+            <MessageCopyButton message={syntheticMessage} user copyText={displayText} />
+          </span>
+        </MessageActions>
+      </article>
+    )
+  }
+
+  return (
+    <article
+      className="conversation-message conversation-message-assistant conversation-inherited-message"
+      data-assistant-message-row
+      data-inherited="true"
+    >
+      <div className="conversation-message-bubble">
+        <MessageAuthorHeading>继承回复</MessageAuthorHeading>
+        <div className="conversation-message-body">
+          <ChatMarkdown text={displayText} />
+        </div>
+      </div>
+      <MessageActions>
+        {displayText && <MessageCopyButton message={syntheticMessage} user={false} copyText={displayText} />}
+        <TimelineRowTimestamp createdAt={message.createdAt} />
+      </MessageActions>
+    </article>
+  )
+})
+
+export const ForkOriginDividerRow = memo(function ForkOriginDividerRow({
+  origin,
+  onOpenParentThread,
+}: {
+  readonly origin: ConversationForkOrigin
+  readonly onOpenParentThread?: (parentThreadId: string) => void
+}): JSX.Element {
+  const turnText = origin.sourceOrdinal > 0 ? `第 ${origin.sourceOrdinal} 轮` : '对话起点'
+  return (
+    <div className="conversation-continuation-divider conversation-fork-divider" role="separator">
+      <span className="conversation-continuation-line" aria-hidden="true" />
+      <span className="conversation-continuation-label conversation-fork-divider-pill">
+        <GitBranch size={11} className="shrink-0" aria-hidden="true" />
+        {onOpenParentThread ? (
+          <button
+            type="button"
+            className="conversation-fork-origin-link"
+            title={`跳转到父会话：${origin.parentTitle}`}
+            onClick={() => onOpenParentThread(origin.parentThreadId)}
+          >
+            <span className="truncate">{`分叉自 ${origin.parentTitle}`}</span>
+          </button>
+        ) : (
+          <span className="truncate">{`分叉自 ${origin.parentTitle}`}</span>
+        )}
+        <span className="tabular-nums opacity-75">{`· ${turnText}`}</span>
+        {origin.worktreeBranch && (
+          <span className="conversation-fork-divider-tag" title={origin.worktreePath ?? origin.worktreeBranch}>
+            {origin.worktreeBranch}
+          </span>
+        )}
+        {origin.mode === 'handoff' && (
+          <span className="conversation-fork-divider-tag">上下文交接</span>
+        )}
+      </span>
+      <span className="conversation-continuation-line" aria-hidden="true" />
+    </div>
   )
 })
 

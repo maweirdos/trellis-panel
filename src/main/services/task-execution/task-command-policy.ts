@@ -40,7 +40,7 @@ export type TaskCommandPolicyOutcome =
 
 const MUTATING_WRITE_COMMANDS = new Set([
   'message.dispatch',
-  'message.edit-and-rerun',
+  'run.retry-failed',
   'thread.handoff',
   'provider.switch',
   'thread.runtime-mode.set',
@@ -49,7 +49,7 @@ const MUTATING_WRITE_COMMANDS = new Set([
 
 const REQUIRES_ACTIVE_PURPOSE_COMMANDS = new Set([
   'message.dispatch',
-  'message.edit-and-rerun',
+  'run.retry-failed',
   'thread.handoff',
   'queued-message.promote-to-steer',
 ])
@@ -172,7 +172,7 @@ export async function prepareTaskExecutionCommand(
     return { ok: true, sessionId: session.id, executionCwd, body, isCurrent: checkDirectoryCurrent }
   }
 
-  if (command.type === 'thread.handoff' || command.type === 'message.dispatch' || command.type === 'message.edit-and-rerun') {
+  if (command.type === 'thread.handoff' || command.type === 'message.dispatch' || command.type === 'run.retry-failed') {
     const crossInstance = command.instanceId !== session.engine.instanceId
     if (crossInstance && !writableImplement) {
       return failNotAdmitted(IpcErrorCode.Denied, '只读或非实施会话不支持切换引擎。')

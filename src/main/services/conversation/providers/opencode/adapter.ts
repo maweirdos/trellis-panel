@@ -242,8 +242,15 @@ export class OpenCodeDriver implements ConversationDriverSession {
     if (this.input.ordinaryTask) {
       throw new DaemonError('E_DENIED', '受限任务会话不支持原生派生。')
     }
+    if (input.sourceCwd && !samePath(input.sourceCwd, input.cwd)) {
+      throw new DaemonError('E_CONFLICT', 'OpenCode 跨工作树目录需走结构化上下文交接。')
+    }
+    if (!input.isLatestParentRun && !input.beforeMessageId) {
+      throw new DaemonError('E_CONFLICT', '所选历史回合缺少 OpenCode 原生消息边界锚点。')
+    }
     const forked = await Effect.runPromise(this.requireClient().session.fork({
       sessionID: this.sdk.Session.ID.make(input.sourceNativeThreadId),
+      ...(input.beforeMessageId ? { before: this.sdk.SessionMessage.ID.make(input.beforeMessageId) } : {}),
     }))
     if (forked.id === input.sourceNativeThreadId) {
       throw new DaemonError('E_CONFLICT', 'OpenCode 原生派生返回了与原会话相同的编号。')
@@ -369,7 +376,7 @@ export class OpenCodeDriver implements ConversationDriverSession {
           return
         }
         turn.delivered = true
-        turn.publish({ type: 'turn-accepted', ...identity })
+        turn.publish({ type: 'turn-accepted', ...identity, turnStartAnchorId: turn.id })
         return
       case 'session.execution.started':
         if (turn.started) turn.finish(new ConversationTurnOutcomeUnknownError(''))

@@ -43,7 +43,11 @@ export interface OpenedNativeThreadResult {
 export interface NativeForkCandidate {
   readonly sourceNativeThreadId: string
   readonly sourceInstanceId: string
+  readonly sourceCwd?: string
   readonly sourceNativeTurnId?: string
+  readonly sourceForkAnchorId?: string
+  readonly nextTurnStartAnchorId?: string
+  readonly keepTurnCount?: number
   readonly isLatestParentRun?: boolean
   readonly configurationFingerprint?: string | null
 }
@@ -136,23 +140,40 @@ export class ProviderTurnStartService {
     readonly nativeFork?: NativeForkCandidate
   }): Promise<OpenedNativeThreadResult> {
     const { threadId, instanceId, model, cwd, driver, artifactMcp, runtimeMode, developerInstructions, expectedBindingFingerprint } = input
+    const registration = this.ports.driverRegistry.get(instanceId)
+    const sourceExpectedFingerprint = input.nativeFork?.sourceCwd && registration
+      ? this.ports.bindingFingerprint(registration, input.nativeFork.sourceCwd)
+      : expectedBindingFingerprint
     if (
       input.nativeFork
       && driver.forkThread
       && input.nativeFork.sourceInstanceId === instanceId
       && (!input.nativeFork.configurationFingerprint
-        || !expectedBindingFingerprint
-        || this.ports.bindingFingerprintMatches(input.nativeFork.configurationFingerprint, expectedBindingFingerprint))
+        || !sourceExpectedFingerprint
+        || this.ports.bindingFingerprintMatches(input.nativeFork.configurationFingerprint, sourceExpectedFingerprint))
     ) {
       try {
         const forkedId = await runBounded(
           driver.forkThread({
             sourceNativeThreadId: input.nativeFork.sourceNativeThreadId,
+            ...(input.nativeFork.sourceCwd ? { sourceCwd: input.nativeFork.sourceCwd } : {}),
             cwd,
             model,
             runtimeMode,
+            ...(artifactMcp ? { artifactMcp } : {}),
+            ...(developerInstructions ? { developerInstructions } : {}),
+            isLatestParentRun: Boolean(input.nativeFork.isLatestParentRun),
             ...(!input.nativeFork.isLatestParentRun && input.nativeFork.sourceNativeTurnId
               ? { lastTurnId: input.nativeFork.sourceNativeTurnId }
+              : {}),
+            ...(!input.nativeFork.isLatestParentRun && input.nativeFork.sourceForkAnchorId
+              ? { upToMessageId: input.nativeFork.sourceForkAnchorId }
+              : {}),
+            ...(!input.nativeFork.isLatestParentRun && input.nativeFork.nextTurnStartAnchorId
+              ? { beforeMessageId: input.nativeFork.nextTurnStartAnchorId }
+              : {}),
+            ...(typeof input.nativeFork.keepTurnCount === 'number'
+              ? { keepTurnCount: input.nativeFork.keepTurnCount }
               : {}),
           }),
           this.ports.deadlines.thread,

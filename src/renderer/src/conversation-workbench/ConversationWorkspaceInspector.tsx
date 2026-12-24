@@ -21,7 +21,6 @@ import {
   Play,
   Plus,
   RefreshCw,
-  RotateCcw,
   Square,
   Terminal,
   X,
@@ -152,7 +151,6 @@ interface TurnOption {
   }[]
   readonly additions: number
   readonly deletions: number
-  readonly rollbackTarget: { readonly runId: string; readonly boundary: 'before' | 'after' } | null
 }
 
 type InspectorDialog =
@@ -172,7 +170,6 @@ export interface ConversationWorkspaceInspectorProps {
   readonly surface: ConversationChangesSurface
   readonly selected: boolean
   readonly projectAvailable: boolean
-  readonly canRollback: boolean
   readonly linkedSession?: TaskExecutionSession | null
   readonly canDeliverSession?: boolean
   readonly onUpdateSurface: (surface: ConversationChangesSurface) => void
@@ -182,7 +179,6 @@ export interface ConversationWorkspaceInspectorProps {
     readonly focusPath?: string
     readonly repoPath?: string
   }) => void
-  readonly onRollbackRun?: (runId: string, boundary: 'before' | 'after') => void
   readonly onOpenDeliveryDialog?: (preferredMode?: DeliveryTabMode, repoKey?: string) => void
 }
 
@@ -197,12 +193,10 @@ export function ConversationWorkspaceInspector({
   surface,
   selected,
   projectAvailable,
-  canRollback,
   linkedSession,
   canDeliverSession,
   onUpdateSurface,
   onOpenFullDiff,
-  onRollbackRun,
   onOpenDeliveryDialog,
 }: ConversationWorkspaceInspectorProps): JSX.Element {
   const canInteract = useInteractionGuard()
@@ -368,13 +362,6 @@ export function ConversationWorkspaceInspector({
       if (files.length === 0 && !hasCaptured) continue
       const headRun = runs.find(r => r.id === headRunId) ?? run
       const prompt = messageById.get(headRun.userMessageId)?.text ?? messageById.get(run.userMessageId)?.text ?? ''
-      const rollbackTarget = headCkpt?.before
-        ? { runId: headRunId, boundary: 'before' as const }
-        : tailCkpt?.before
-          ? { runId: run.id, boundary: 'before' as const }
-          : tailCkpt?.after
-            ? { runId: run.id, boundary: 'after' as const }
-            : null
       items.push({
         runId: run.id,
         ordinal: run.ordinal,
@@ -388,7 +375,6 @@ export function ConversationWorkspaceInspector({
         })),
         additions: files.reduce((sum, f) => sum + f.additions, 0),
         deletions: files.reduce((sum, f) => sum + f.deletions, 0),
-        rollbackTarget,
       })
     }
     return items
@@ -1482,20 +1468,6 @@ export function ConversationWorkspaceInspector({
             ) : (
               <span className="text-my-2xs text-my-tertiary">无其他本地分支</span>
             )}
-          </div>
-        )}
-
-        {/* 本轮模式：提供撤销入口 */}
-        {requestedScope === 'turn' && canRollback && onRollbackRun && activeTurn?.rollbackTarget && (
-          <div className="cwi-turn-actions">
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => onRollbackRun(activeTurn.rollbackTarget!.runId, activeTurn.rollbackTarget!.boundary)}
-            >
-              <RotateCcw size={12} aria-hidden="true" />
-              <span>撤销本轮改动</span>
-            </Button>
           </div>
         )}
 

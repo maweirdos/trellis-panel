@@ -1856,6 +1856,67 @@
   color: color-mix(in srgb, var(--my-txt-primary) 90%, transparent);
 }
 
+/* Inherited ancestor messages in forked threads */
+.conversation-inherited-message {
+  opacity: 0.78;
+}
+
+.conversation-inherited-message:hover,
+.conversation-inherited-message:focus-within {
+  opacity: 0.94;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-fork-divider {
+  margin-block: var(--my-space-14) var(--my-space-12);
+}
+
+.conversation-fork-divider-pill {
+  gap: var(--my-space-6);
+  max-width: min(100%, 44rem);
+  padding: var(--my-space-3) var(--my-space-10);
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+  color: var(--my-txt-secondary);
+}
+
+.conversation-fork-origin-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 240px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font: inherit;
+  cursor: pointer;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-fork-origin-link:hover {
+  color: var(--my-txt-primary);
+}
+
+.conversation-fork-origin-link:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--my-radius-base);
+}
+
+.conversation-fork-divider-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-tertiary);
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  line-height: 1.35;
+}
+
 /* Streaming blocks fade in once (upstream @starting-style rule). */
 @media (prefers-reduced-motion: no-preference) {
   .conversation-message-body .chat-markdown[data-streaming] > * {
@@ -1883,7 +1944,9 @@
   }
 
   .conversation-minimap,
-  .conversation-minimap-nav {
+  .conversation-minimap-nav,
+  .conversation-inherited-message,
+  .conversation-fork-origin-link {
     transition: none;
   }
 }

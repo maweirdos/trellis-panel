@@ -143,7 +143,7 @@ export function completeThreadDeletion(
       database.prepare('DELETE FROM conversation_v2_projection_runs WHERE thread_id = ?').run(threadId)
       database.prepare('DELETE FROM conversation_v2_projection_run_attempts WHERE thread_id = ?').run(threadId)
       database.prepare('DELETE FROM conversation_v2_projection_nodes WHERE thread_id = ?').run(threadId)
-      database.prepare('DELETE FROM conversation_v2_projection_checkpoints WHERE thread_id = ?').run(threadId)
+      database.prepare('DELETE FROM conversation_v2_checkpoints WHERE thread_id = ?').run(threadId)
       database.prepare('DELETE FROM conversation_v2_projection_runtime_requests WHERE thread_id = ?').run(threadId)
       try {
         database.prepare('DELETE FROM conversation_v2_message_fts WHERE thread_id = ?').run(threadId)

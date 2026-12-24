@@ -328,6 +328,9 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
     }
     if (event.type === 'turn-completed' && event.status !== 'running') {
       this.flushThread(row.thread_id)
+      if (event.forkAnchorId) {
+        this.projections.patchRunPayload(runId, { nativeForkAnchorId: event.forkAnchorId })
+      }
       turn.terminal ??= event
       turn.terminalObservedAt ??= new Date().toISOString()
       if (state.phase === 'unknown' || state.foreground_ended) callbacks.onForegroundReadyToFinish(turn)
@@ -351,6 +354,7 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
       ...(nativeTurnId ? { nativeTurnId } : {}),
       ...(accepted ? { engineAcceptedAt: new Date().toISOString() } : {}),
       ...(accepted && event.nativeStartedAt ? { nativeStartedAt: event.nativeStartedAt } : {}),
+      ...(accepted && event.turnStartAnchorId ? { nativeTurnStartAnchorId: event.turnStartAnchorId } : {}),
     }, () => {
       if (nativeTurnId) this.worker.recordNativeTurn(row, nativeTurnId)
       if (acceptedHandoff) this.projections.patchRunPayload(runId, { handoff: acceptedHandoff })

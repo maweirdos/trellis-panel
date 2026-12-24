@@ -612,6 +612,14 @@ export class ConversationProjectionStore {
     })
   }
 
+  listCheckpointRefsForThread(threadId: string): ReadonlyArray<{ readonly repoRoot: string; readonly gitRefName: string | null }> {
+    const rows = this.database.prepare(`SELECT s.repo_root, s.git_ref_name
+      FROM conversation_v2_checkpoint_scopes s
+      JOIN conversation_v2_checkpoints c ON c.checkpoint_id = s.checkpoint_id
+      WHERE c.thread_id = ?`).all(threadId) as Array<{ repo_root: string; git_ref_name: string | null }>
+    return rows.map(row => ({ repoRoot: row.repo_root, gitRefName: row.git_ref_name }))
+  }
+
   readCheckpointWithScope(
     threadId: string,
     runId: string,

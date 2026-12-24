@@ -161,8 +161,8 @@ export function useSideChat({ controller, root, task, threadId, enabled, onOpenR
     const targetThreadId = crypto.randomUUID()
     const fork: ForkCommand = {
       type: 'thread.fork', commandId: crypto.randomUUID(), threadId, targetThreadId,
-      sourcePoint: input.sourcePoint ?? { type: 'latest_stable' }, sideChat: !input.sourcePoint || input.sourcePoint.type === 'latest_stable',
-      title: input.title ?? (input.sourcePoint?.type === 'run' ? '会话分支' : '侧聊'), ...(selection && { selection }),
+      sourcePoint: input.sourcePoint ?? { type: 'latest_stable' }, sideChat: true,
+      title: input.title ?? '侧聊', ...(selection && { selection }),
     }
     const firstMessage = text && selection ? {
       type: 'message.dispatch' as const, threadId: targetThreadId, commandId: crypto.randomUUID(), messageId: crypto.randomUUID(),
@@ -203,7 +203,7 @@ export function useSideChat({ controller, root, task, threadId, enabled, onOpenR
       const selection = { instanceId: model.instanceId, model: model.id,
         ...(model.options?.length && { options: [...model.options] }) }
       const fork: ForkCommand = {
-        type: 'thread.fork', threadId, targetThreadId, commandId: crypto.randomUUID(), readOnly: true,
+        type: 'thread.fork', threadId, targetThreadId, commandId: crypto.randomUUID(), sideChat: true, readOnly: true,
         sourcePoint: { type: 'run', runId }, title: [...model.displayName].slice(0, 160).join('').trim() || '只读比较', selection,
       }
       const firstMessage: FirstMessage = {

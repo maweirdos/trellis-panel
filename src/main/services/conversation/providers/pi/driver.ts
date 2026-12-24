@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync, lstatSync, realpathSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import * as Effect from 'effect/Effect'
 import { z } from 'zod'
@@ -12,7 +12,7 @@ import { nativeImageAttachment, nativeTextAttachment, PI_ATTACHMENTS } from '@ma
 import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '@main/services/conversation/providers/core/turn-errors'
 import type {
   ConversationCompactThreadInput, ConversationDriverDescriptor, ConversationDriverEventListener, ConversationDriverOpenInput, ConversationStartTurnContext,
-  ConversationDriverRegistration, ConversationDriverRuntimeRequest, ConversationDriverSession,
+  ConversationDriverRegistration, ConversationDriverRuntimeRequest, ConversationDriverSession, ConversationForkThreadInput,
   ConversationInterruptTurnInput, ConversationRespondToRuntimeRequestInput, ConversationResumeThreadInput, ConversationSteerTurnInput,
 } from '@main/services/conversation/providers/registry'
 import { knowledgeMcpBridge, type KnowledgeMcpConnection } from '@main/services/knowledge-mcp'
@@ -126,12 +126,12 @@ class PiConversationDriver implements ConversationDriverSession {
     return join(ownedDirectory(this.directory, 'native-bindings'), `${nativeThreadIdSchema.parse(nativeThreadId)}.json`)
   }
 
-  private loadBinding(nativeThreadId: string): Binding {
+  private loadBinding(nativeThreadId: string, expectedRootIdentity = this.rootIdentity): Binding {
     const file = this.bindingPath(nativeThreadId)
     const stat = lstatSync(file)
     if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new DaemonError('E_DENIED', 'Pi SDK 绑定文件不可用')
     const binding = bindingSchema.parse(JSON.parse(readBounded(file, 16 * 1024)))
-    if (binding.nativeThreadId !== nativeThreadId || binding.rootIdentity !== this.rootIdentity) throw new DaemonError('E_DENIED', 'Pi SDK 会话不属于原工程')
+    if (binding.nativeThreadId !== nativeThreadId || binding.rootIdentity !== expectedRootIdentity) throw new DaemonError('E_DENIED', 'Pi SDK 会话不属于原工程')
     return binding
   }
 
@@ -267,6 +267,91 @@ class PiConversationDriver implements ConversationDriverSession {
       })()
       this.opening.set(nativeThreadId, operation)
       try { return await operation } finally { this.opening.delete(nativeThreadId) }
+    })
+  }
+
+  forkThread(input: ConversationForkThreadInput): Effect.Effect<string, Error> {
+    return effect(async () => {
+      this.assertRoot(input.cwd)
+      const sourceRootIdentity = input.sourceCwd
+        ? directoryIdentity(checkedDirectory(input.sourceCwd))
+        : this.rootIdentity
+      const sourceBinding = this.loadBinding(input.sourceNativeThreadId, sourceRootIdentity)
+      if (sourceBinding.model !== input.model) {
+        throw new DaemonError('E_CONFLICT', 'Pi SDK 原生派生需使用相同模型，跨模型将改用结构化上下文交接')
+      }
+      if (!existsSync(sourceBinding.sessionFile)) {
+        throw new DaemonError('E_CONFLICT', '原 Pi 会话文件不存在')
+      }
+      const raw = readFileSync(sourceBinding.sessionFile, 'utf8')
+      const lines = raw.split('\n').filter(line => line.trim().length > 0)
+      if (lines.length === 0) throw new DaemonError('E_CONFLICT', '原 Pi 会话文件为空')
+      const header = JSON.parse(lines[0]) as Record<string, unknown>
+      if (header.type !== 'session') throw new DaemonError('E_CONFLICT', '原 Pi 会话头格式无效')
+      const entries = lines.slice(1).map(line => JSON.parse(line) as Record<string, unknown>)
+      let retainedEntries = entries
+      if (!input.isLatestParentRun && typeof input.keepTurnCount === 'number') {
+        if (input.keepTurnCount <= 0) {
+          throw new DaemonError('E_CONFLICT', '空前情无需原生派生')
+        }
+        let seenUserTurns = 0
+        let cutIndex = entries.length
+        for (let index = 0; index < entries.length; index += 1) {
+          const entry = entries[index]
+          const msg = entry.type === 'message' && entry.message && typeof entry.message === 'object'
+            ? entry.message as { role?: unknown }
+            : null
+          if (msg?.role === 'user') {
+            seenUserTurns += 1
+            if (seenUserTurns > input.keepTurnCount) {
+              cutIndex = index
+              break
+            }
+          }
+        }
+        retainedEntries = entries.slice(0, cutIndex)
+      }
+      const sessionKey = randomUUID()
+      const newNativeThreadId = randomUUID()
+      const timestamp = new Date().toISOString()
+      const fileTimestamp = timestamp.replace(/[:.]/g, '-')
+      const newSessionDir = ownedDirectory(
+        this.directory,
+        `pi/sessions/${createHash('sha256').update(this.root).digest('hex')}/${sessionKey}`,
+      )
+      const newSessionFile = join(newSessionDir, `${fileTimestamp}_${newNativeThreadId}.jsonl`)
+      const newHeader = {
+        ...header,
+        type: 'session',
+        version: 3,
+        id: newNativeThreadId,
+        cwd: this.root,
+        timestamp,
+        parentSession: sourceBinding.sessionFile,
+      }
+      const jsonl = `${[newHeader, ...retainedEntries].map(item => JSON.stringify(item)).join('\n')}\n`
+      writeFileSync(newSessionFile, jsonl, { encoding: 'utf8', mode: 0o600 })
+      const nextBinding: Binding = {
+        sessionKey,
+        nativeThreadId: newNativeThreadId,
+        sessionFile: newSessionFile,
+        model: input.model,
+        rootIdentity: this.rootIdentity,
+      }
+      const bindingFile = this.bindingPath(newNativeThreadId)
+      writeExclusiveAtomic(bindingFile, JSON.stringify(bindingSchema.parse(nextBinding)))
+      const key = randomUUID()
+      const operation = this.makeThread(input.model, input.cwd, nextBinding, input.artifactMcp)
+      this.opening.set(key, operation)
+      try {
+        return await operation
+      } catch (error) {
+        try { rmSync(newSessionDir, { recursive: true, force: true }) } catch { /* ignore */ }
+        try { rmSync(bindingFile, { force: true }) } catch { /* ignore */ }
+        throw error
+      } finally {
+        this.opening.delete(key)
+      }
     })
   }
 

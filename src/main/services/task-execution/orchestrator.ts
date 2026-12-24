@@ -2399,7 +2399,7 @@ export class TaskExecutionOrchestrator {
       return
     }
 
-    if (command.type === 'message.edit-and-rerun') {
+    if (command.type === 'run.retry-failed') {
       if (!result.ok && 'outcome' in result && result.outcome === 'not-admitted') {
         return
       }

@@ -252,6 +252,9 @@ export class ThreadMessageIntake {
       ) AS pending_count
       FROM conversation_v2_projection_threads thread
       WHERE thread.owner_id = ? AND thread.space_id = ? AND thread.project_id = ? AND thread.deleted_at IS NULL
+      AND COALESCE(json_extract(thread.payload_json, '$.lineage.relationshipToParent'), '') <> 'subagent'
+      AND COALESCE(json_extract(thread.payload_json, '$.lineage.sideChat'), 0) <> 1
+      AND COALESCE(json_extract(thread.payload_json, '$.lineage.workflowStep'), 0) <> 1
       AND (thread.archived_at IS NOT NULL) = ?
       AND (? = '' OR instr(lower(thread.title), lower(?)) > 0 OR EXISTS (
         SELECT 1 FROM conversation_v2_projection_messages message WHERE message.thread_id = thread.thread_id

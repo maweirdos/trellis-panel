@@ -545,8 +545,8 @@ export class ThreadCommands {
     })
   }
 
-  appendEditAndRerun(
-    input: Extract<ConversationThreadCommand, { type: 'message.edit-and-rerun' }>,
+  appendRetryFailedRun(
+    input: Extract<ConversationThreadCommand, { type: 'run.retry-failed' }>,
     authority: ConversationAuthority,
     selection: DriverSelection,
     targetOrdinal: number,
@@ -559,7 +559,7 @@ export class ThreadCommands {
     const newMessageId = `msg_${randomUUID()}`
     const threadRow = this.database.prepare('SELECT title, payload_json FROM conversation_v2_projection_threads WHERE thread_id = ?')
       .get(threadId) as { title: string; payload_json: string } | undefined
-    if (!threadRow) throw new DaemonError('E_CONFLICT', '找不到要重跑的原会话。')
+    if (!threadRow) throw new DaemonError('E_CONFLICT', '找不到要重试的原会话。')
     const currentThreadPayload = JSON.parse(threadRow.payload_json) as Record<string, unknown>
     const nextThreadPayload = {
       ...currentThreadPayload,
@@ -608,7 +608,7 @@ export class ThreadCommands {
         decodeEvent({ ...base, id: randomUUID(), type: 'message.updated', payload: message }),
       ],
       hostEvents: [
-        lifecycleEvent(threadId, { kind: 'thread-reset', reason: 'edit-and-rerun' }, runId, requestedAt),
+        lifecycleEvent(threadId, { kind: 'thread-reset', reason: 'retry-failed' }, runId, requestedAt),
         ...(this.isPaused(threadId) ? [lifecycleEvent(threadId, { kind: 'queue', paused: false }, runId, requestedAt)] : []),
       ],
       apply: () => {
@@ -624,7 +624,7 @@ export class ThreadCommands {
           VALUES (?, ?, ?, 'user', 0, ?, ?, ?)`)
           .run(newMessageId, threadId, runId, requestedAt, requestedAt, JSON.stringify(message))
         this.database.prepare(`UPDATE conversation_v2_effect_outbox
-          SET status = 'cancelled', last_error = '用户已编辑历史消息重跑，跳过原自动续接。', updated_at = ?, completed_at = ?
+          SET status = 'cancelled', last_error = '用户已重试失败轮次，跳过原自动续接。', updated_at = ?, completed_at = ?
           WHERE thread_id = ? AND effect_type = 'provider-runtime.continue' AND status = 'pending'`)
           .run(requestedAt, requestedAt, threadId)
         this.insertEffect(input, 'provider-turn.start', {

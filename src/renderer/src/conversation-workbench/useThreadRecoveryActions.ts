@@ -262,11 +262,10 @@ export function useThreadRecoveryActions(input: UseThreadRecoveryActionsInput): 
     if (canInlineRerunFailedRun && failedRunPrompt && runId === latestRun?.id) {
       setRecoveringRunId(runId)
       onClearControlFailure()
-      const operation = controller.editAndRerun({
+      const operation = controller.retryFailedRun({
         targetRunId: runId,
         messageId: failedRunPrompt.id,
         text: failedPromptText,
-        restoreFiles: false,
         instanceId: selectedModel.instanceId,
         model: selectedModel.id,
         ...(selectedModel.options?.length ? { options: [...selectedModel.options] } : {}),

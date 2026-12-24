@@ -45,7 +45,9 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
   z.object({ ...base, type: z.literal('thread.delete'), onlyIfUnused: z.literal(true).optional(), force: z.literal(true).optional() }).strict(),
   z.object({
     ...base, type: z.literal('thread.fork'), targetThreadId: id, sourcePoint: conversationForkSourceSchema,
-    sideChat: z.boolean().optional(), readOnly: z.literal(true).optional(), title: z.string().trim().min(1).max(500).optional(),
+    sideChat: z.boolean().optional(), readOnly: z.literal(true).optional(),
+    workspaceMode: z.enum(['shared', 'worktree']).optional(),
+    title: z.string().trim().min(1).max(500).optional(),
     selection: z.strictObject({ instanceId, model, options: conversationModelOptionsSchema.optional() }).optional(),
   }).strict(),
   z.strictObject({ ...base, type: z.literal('thread.goal.set'), objective: z.string().trim().min(1).max(4_000) }),
@@ -82,11 +84,8 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
     decision: decision.optional(), optionId: z.string().min(1).max(512).optional(), answers: answers.optional(), attachmentQuestionId: id.optional(),
   }).strict(),
   z.strictObject({
-    ...base, type: z.literal('checkpoint.rollback'), targetRunId: id, boundary: z.enum(['before', 'after']), restoreFiles: z.boolean(),
-  }),
-  z.strictObject({
-    ...base, type: z.literal('message.edit-and-rerun'), targetRunId: id, messageId: id,
-    text: text.refine(value => value.trim().length > 0), restoreFiles: z.boolean(), instanceId, model,
+    ...base, type: z.literal('run.retry-failed'), targetRunId: id, messageId: id,
+    text: text.refine(value => value.trim().length > 0), instanceId, model,
     options: conversationModelOptionsSchema.optional(),
   }),
   z.strictObject({
@@ -152,16 +151,6 @@ export const conversationThreadCommandSchema = z.discriminatedUnion('type', [
 export type ConversationThreadCommand = z.infer<typeof conversationThreadCommandSchema>
 export type ConversationRuntimeRequestResponse = { readonly decision: z.infer<typeof decision>; readonly optionId?: string } | { readonly answers: z.infer<typeof answers> }
 
-export interface ConversationRollbackArtifactsReport {
-  readonly restoredIds: readonly string[]
-  readonly removedIds: readonly string[]
-  readonly skipped?: readonly {
-    readonly id: string
-    readonly title: string
-    readonly reason: string
-  }[]
-}
-
 export interface ConversationThreadCommandState {
   readonly commandId: string
   readonly threadId: string
@@ -173,7 +162,27 @@ export interface ConversationThreadCommandState {
   readonly resultSequence: number
   readonly dispatch: 'accepted' | 'queued' | 'paused' | 'dispatching' | 'running' | 'completed' | 'failed' | 'cancelled' | 'pending-reconciliation'
   readonly detail?: string
-  readonly rollbackArtifacts?: ConversationRollbackArtifactsReport
+}
+
+export interface ConversationInheritedMessage {
+  readonly id: string
+  readonly runId?: string | null
+  readonly role: 'user' | 'assistant'
+  readonly text: string
+  readonly createdAt: string
+  readonly ordinal?: number
+}
+
+export interface ConversationForkOrigin {
+  readonly parentThreadId: string
+  readonly parentTitle: string
+  readonly sourceRunId?: string | null
+  readonly sourceOrdinal: number
+  readonly boundary: 'before' | 'after'
+  readonly createdAt: string
+  readonly worktreeBranch?: string | null
+  readonly worktreePath?: string | null
+  readonly mode: 'native' | 'handoff' | 'pending'
 }
 
 export interface ConversationRuntimeRequest {
@@ -346,6 +355,8 @@ export interface ConversationThreadSnapshot {
   readonly goal?: ConversationGoal | null
   readonly usageLimitRecovery?: ConversationUsageLimitRecovery | null
   readonly checkpoints?: readonly ConversationCheckpointSummary[]
+  readonly forkOrigin?: ConversationForkOrigin | null
+  readonly inheritedMessages?: readonly ConversationInheritedMessage[]
 }
 
 export interface ConversationLifecycleEventPage extends Omit<ConversationEventPage, 'events'> {
@@ -381,7 +392,7 @@ type LifecyclePayload =
   | { readonly kind: 'usage-limit-recovery'; readonly recovery: ConversationUsageLimitRecovery | null }
   | { readonly kind: 'checkpoint'; readonly checkpoint: ConversationCheckpointSummary }
   | { readonly kind: 'checkpoint-files'; readonly files: readonly ConversationRunChangedFile[] }
-  | { readonly kind: 'thread-reset'; readonly reason: 'rollback' | 'edit-and-rerun' }
+  | { readonly kind: 'thread-reset'; readonly reason: 'retry-failed' }
 
 export interface ConversationLifecycleEvent {
   readonly id: string

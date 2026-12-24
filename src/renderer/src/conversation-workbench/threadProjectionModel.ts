@@ -3,8 +3,10 @@ import { formatArtifactCommentsTextForDisplay } from '@shared/conversation/artif
 import type {
   ConversationCheckpointSummary,
   ConversationCompaction,
+  ConversationForkOrigin,
   ConversationGoal,
   ConversationHandoff,
+  ConversationInheritedMessage,
   ConversationProjectedWorkItem,
   ConversationRunChangedFile,
   ConversationRuntimeRequest,
@@ -30,7 +32,7 @@ export type ConversationThread = Pick<
   OrchestrationV2AppThread,
   'id' | 'title' | 'modelSelection' | 'tags' | 'titleRenamed'
 > &
-  Partial<Pick<OrchestrationV2AppThread, 'archivedAt' | 'worktreePath' | 'runtimeMode' | 'interactionMode' | 'rollbackUnrestored'>> & {
+  Partial<Pick<OrchestrationV2AppThread, 'archivedAt' | 'branch' | 'worktreePath' | 'runtimeMode' | 'interactionMode'>> & {
     readonly updatedAt?: OrchestrationV2AppThread['updatedAt'] | string
     readonly lastVisitedAt?: OrchestrationV2AppThread['lastVisitedAt'] | string | null
     readonly snoozedUntil?: OrchestrationV2AppThread['snoozedUntil'] | string | null
@@ -143,6 +145,16 @@ type ProcessEntry = Extract<ConversationTimelineEntry, { kind: 'work' | 'reasoni
 export type ConversationTimelineRow =
   | ConversationTimelineEntry
   | {
+      readonly kind: 'inherited-message'
+      readonly id: string
+      readonly message: ConversationInheritedMessage
+    }
+  | {
+      readonly kind: 'fork-divider'
+      readonly id: string
+      readonly origin: ConversationForkOrigin
+    }
+  | {
       readonly kind: 'work-group'
       readonly id: string
       readonly runId?: string
@@ -178,6 +190,8 @@ export interface ConversationThreadProjection {
   readonly goal: ConversationGoal | null
   readonly usageLimitRecovery: ConversationUsageLimitRecovery | null
   readonly checkpoints: readonly ConversationCheckpointSummary[]
+  readonly forkOrigin?: ConversationForkOrigin | null
+  readonly inheritedMessages?: readonly ConversationInheritedMessage[]
 }
 
 export interface ThreadReadTarget {
@@ -687,6 +701,10 @@ export function deriveTimelineRows(
   runs: readonly ConversationRun[],
   turnItems: readonly ConversationProjectedWorkItem[],
   relations: ConversationThreadRelations['children'] = [],
+  forkHistory?: {
+    readonly forkOrigin?: ConversationForkOrigin | null
+    readonly inheritedMessages?: readonly ConversationInheritedMessage[]
+  },
 ): readonly ConversationTimelineRow[] {
   const rows: ConversationTimelineRow[] = []
   const rowIndexById = new Map<string, number>()
@@ -698,6 +716,22 @@ export function deriveTimelineRows(
     } else {
       rows[index] = row
     }
+  }
+  if (forkHistory?.inheritedMessages?.length) {
+    for (const inherited of forkHistory.inheritedMessages) {
+      place({
+        kind: 'inherited-message',
+        id: `inherited:${inherited.id}`,
+        message: inherited,
+      })
+    }
+  }
+  if (forkHistory?.forkOrigin) {
+    place({
+      kind: 'fork-divider',
+      id: `fork-origin:${forkHistory.forkOrigin.parentThreadId}:${forkHistory.forkOrigin.sourceRunId ?? 'start'}`,
+      origin: forkHistory.forkOrigin,
+    })
   }
   const assistantPlaced = new Set<string>()
   const omittedPromptIds = new Set<string>()
@@ -1004,16 +1038,20 @@ export function snapshotProjection(snapshot: ConversationThreadSnapshot): Conver
   const { thread, runs, messages, turnItems = [] } = snapshot
   const relations = snapshot.relations ?? { parent: null, children: [] }
   const activeRun = [...runs].reverse().find((run) => isActiveRun(run))
+  const forkOrigin = snapshot.forkOrigin ?? null
+  const inheritedMessages = snapshot.inheritedMessages ?? []
   return {
     thread,
     messages,
     runs,
     turnItems,
-    rows: deriveTimelineRows(messages, runs, turnItems, relations.children),
+    rows: deriveTimelineRows(messages, runs, turnItems, relations.children, { forkOrigin, inheritedMessages }),
     relations,
     goal: snapshot.goal ?? null,
     usageLimitRecovery: snapshot.usageLimitRecovery ?? null,
     checkpoints: snapshot.checkpoints ?? [],
+    forkOrigin,
+    inheritedMessages,
     queuePaused: snapshot.queuePaused,
     runtimeRequests: snapshot.runtimeRequests,
     queuedRuns: runs.filter((run) => isQueuedRun(run)),
@@ -1041,7 +1079,10 @@ export function prependHistory(
     messages,
     runs,
     turnItems,
-    rows: deriveTimelineRows(messages, runs, turnItems, projection.relations.children),
+    rows: deriveTimelineRows(messages, runs, turnItems, projection.relations.children, {
+      forkOrigin: projection.forkOrigin,
+      inheritedMessages: projection.inheritedMessages,
+    }),
     historyCursor,
     loadedHistory: headCursor ? { headCursor, pages: (projection.loadedHistory?.pages ?? 0) + pages.length } : undefined,
     hasOlderHistory: historyCursor !== null,
