@@ -113,14 +113,18 @@ export function readCodexConfig(configHome: string): CodexConfigMeta {
   if (!raw) return meta
 
   let currentProvider: string | undefined
+  let currentProfile: string | undefined
+  const profileProviders: Record<string, string> = Object.create(null)
   let inRoot = true
   for (const line of raw.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed || trimmed.startsWith('#')) continue
     if (trimmed.startsWith('[')) {
       inRoot = false
-      const section = /^\[model_providers\.(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+))\]$/.exec(trimmed)
-      currentProvider = section?.[1] ?? section?.[2] ?? section?.[3]
+      const providerSection = /^\[model_providers\.(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+))\]$/.exec(trimmed)
+      currentProvider = providerSection?.[1] ?? providerSection?.[2] ?? providerSection?.[3]
+      const profileSection = /^\[profiles\.(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+))\]$/.exec(trimmed)
+      currentProfile = profileSection?.[1] ?? profileSection?.[2] ?? profileSection?.[3]
       continue
     }
     const kv = /^([A-Za-z0-9_]+)\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')/.exec(trimmed)
@@ -134,6 +138,10 @@ export function readCodexConfig(configHome: string): CodexConfigMeta {
     if (currentProvider && kv[1] === 'env_key') meta.providerKeys[currentProvider] = val
     if (inRoot && kv[1] === 'model_catalog_json') meta.modelCatalogJson = val
     if (currentProvider && kv[1] === 'base_url') meta.providerUrls[currentProvider] = val
+    if (currentProfile && kv[1] === 'model_provider') profileProviders[currentProfile] = val
+  }
+  if (!meta.modelProvider && meta.profile && profileProviders[meta.profile]) {
+    meta.modelProvider = profileProviders[meta.profile]
   }
   return meta
 }

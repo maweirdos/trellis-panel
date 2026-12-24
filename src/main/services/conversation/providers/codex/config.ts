@@ -58,6 +58,16 @@ export function codexBindingKey(environment: NodeJS.ProcessEnv = process.env, fi
 }
 
 /**
+ * 原生会话续接域标识：仅覆盖 CODEX_HOME 与当前生效的 model_provider。
+ * 同一 CODEX_HOME + 同一 model_provider 下切换账号、API Key 或中转地址时允许直接尝试原生 thread/resume；
+ * 切换不同 model_provider 时因 Codex rollout 固定记录原 provider，不复用旧原生线程而改走新线程 + 结构化历史注入。
+ */
+export function codexContinuationKey(environment: NodeJS.ProcessEnv = process.env, fingerprintKey?: Buffer): string {
+  const meta = readCodexBindingMetadata(environment)
+  return driverConfigurationKey(['codex:home', meta.configHome, meta.activeProvider ?? 'openai'], fingerprintKey)
+}
+
+/**
  * Windows npm shims are `.cmd`/`.ps1`; a bare `codex` cannot be spawned without a shell.
  * Resolve the real Node entry so the daemon never relies on shell argument parsing.
  */

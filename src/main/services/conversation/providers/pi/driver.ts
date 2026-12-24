@@ -587,7 +587,7 @@ export function createPiDriverRegistration(): ConversationDriverRegistration {
     driverKind: ProviderDriverKind.make('pi'),
     displayName: 'Pi SDK',
     capabilities: {
-      modelSwitch: 'resume-rebind',
+      modelSwitch: 'handoff-only',
       reasoningEffort: false,
       nativeResume: true,
       steer: true,

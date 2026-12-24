@@ -17,6 +17,7 @@ export interface NativeBindingRow {
   readonly native_thread_id: string
   readonly configuration_fingerprint: string | null
   readonly acp_protocol_version: 1 | 2 | null
+  readonly continuation_key: string | null
 }
 
 export interface HandoffSourceBindingRow extends NativeBindingRow {
@@ -54,18 +55,26 @@ export class ConversationProjectionStore {
   }
 
   readNativeBindingOrRunFallback(threadId: string): NativeBindingRow | undefined {
-    return this.database.prepare(`SELECT instance_id, native_thread_id, configuration_fingerprint, acp_protocol_version
+    return this.database.prepare(`SELECT instance_id, native_thread_id, configuration_fingerprint, acp_protocol_version, continuation_key
       FROM conversation_v2_native_bindings WHERE thread_id = ?
-      UNION ALL SELECT provider_instance_id, provider_thread_id, NULL, NULL FROM conversation_v2_projection_runs
+      UNION ALL SELECT provider_instance_id, provider_thread_id, NULL, NULL, NULL FROM conversation_v2_projection_runs
         WHERE thread_id = ? AND provider_thread_id IS NOT NULL LIMIT 1`)
       .get(threadId, threadId) as NativeBindingRow | undefined
   }
 
-  upsertNativeBinding(threadId: string, instanceId: string, nativeThreadId: string, configurationFingerprint: string, protocolVersion?: 1 | 2): void {
-    this.database.prepare(`INSERT INTO conversation_v2_native_bindings (thread_id, instance_id, native_thread_id, configuration_fingerprint, acp_protocol_version)
-      VALUES (?, ?, ?, ?, ?) ON CONFLICT(thread_id) DO UPDATE SET instance_id = excluded.instance_id, native_thread_id = excluded.native_thread_id,
-      configuration_fingerprint = excluded.configuration_fingerprint, acp_protocol_version = excluded.acp_protocol_version`)
-      .run(threadId, instanceId, nativeThreadId, configurationFingerprint, protocolVersion ?? null)
+  upsertNativeBinding(
+    threadId: string,
+    instanceId: string,
+    nativeThreadId: string,
+    configurationFingerprint: string,
+    protocolVersion?: 1 | 2,
+    continuationKey?: string,
+  ): void {
+    this.database.prepare(`INSERT INTO conversation_v2_native_bindings (thread_id, instance_id, native_thread_id, configuration_fingerprint, acp_protocol_version, continuation_key)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(thread_id) DO UPDATE SET instance_id = excluded.instance_id, native_thread_id = excluded.native_thread_id,
+      configuration_fingerprint = excluded.configuration_fingerprint, acp_protocol_version = excluded.acp_protocol_version,
+      continuation_key = excluded.continuation_key`)
+      .run(threadId, instanceId, nativeThreadId, configurationFingerprint, protocolVersion ?? null, continuationKey ?? null)
   }
 
   recordHandoffBinding(input: {
@@ -102,8 +111,16 @@ export class ConversationProjectionStore {
     return row?.run_id ?? null
   }
 
+  latestNativeBoundModel(threadId: string, nativeThreadId: string, instanceId: string): string | null {
+    const row = this.database.prepare(`SELECT CAST(json_extract(payload_json, '$.modelSelection.model') AS TEXT) AS model
+      FROM conversation_v2_projection_runs
+      WHERE thread_id = ? AND provider_thread_id = ? AND provider_instance_id = ?
+      ORDER BY ordinal DESC LIMIT 1`).get(threadId, nativeThreadId, instanceId) as { model: string | null } | undefined
+    return row?.model?.trim() || null
+  }
+
   readHandoffSourceBinding(threadId: string): HandoffSourceBindingRow | undefined {
-    return this.database.prepare(`SELECT binding.instance_id, binding.native_thread_id, binding.configuration_fingerprint, binding.acp_protocol_version,
+    return this.database.prepare(`SELECT binding.instance_id, binding.native_thread_id, binding.configuration_fingerprint, binding.acp_protocol_version, binding.continuation_key,
       (SELECT run_id FROM conversation_v2_projection_runs run WHERE run.thread_id = binding.thread_id
         AND run.provider_thread_id = binding.native_thread_id AND run.provider_instance_id = binding.instance_id
         AND run.status IN ('completed', 'cancelled', 'interrupted', 'failed')

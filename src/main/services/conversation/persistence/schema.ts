@@ -338,7 +338,8 @@ CREATE TABLE IF NOT EXISTS conversation_v2_native_bindings (
   instance_id TEXT NOT NULL,
   native_thread_id TEXT NOT NULL,
   configuration_fingerprint TEXT NOT NULL,
-  acp_protocol_version INTEGER CHECK(acp_protocol_version IN (1, 2))
+  acp_protocol_version INTEGER CHECK(acp_protocol_version IN (1, 2)),
+  continuation_key TEXT
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS conversation_v2_runtime_request_bindings (

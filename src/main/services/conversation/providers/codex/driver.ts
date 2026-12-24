@@ -12,8 +12,9 @@ import * as Sink from 'effect/Sink'
 import * as Stdio from 'effect/Stdio'
 import * as Stream from 'effect/Stream'
 import { DaemonError } from '@main/platform/errors'
+import { buildCodexHistoryResponseItems } from '@main/services/conversation/orchestration/ContextHandoff'
 import { driverActionEvidence, hostUnsupported, type MutableDriverActions } from '@main/services/conversation/providers/core/catalog'
-import { createCodexProvenanceResolver } from '@main/services/conversation/providers/core/model-provenance'
+import { createCodexProvenanceResolver, readCodexBindingMetadata, readCodexConfig } from '@main/services/conversation/providers/core/model-provenance'
 import { normalizeTurnConfig } from '@main/services/conversation/providers/core/turn-config'
 import { ConversationTurnOutcomeUnknownError, ConversationTurnRejectedError } from '@main/services/conversation/providers/core/turn-errors'
 import type {
@@ -23,6 +24,7 @@ import type {
   ConversationDriverSession,
   ConversationDriverTurnEvent,
   ConversationCompactThreadInput,
+  ConversationInjectHistoryInput,
   ConversationInterruptTurnInput,
   ConversationResumeThreadInput,
   ConversationStartTurnContext,
@@ -65,6 +67,23 @@ const definitiveStartRejection = (error: unknown): error is CodexAppServerReques
   const RequestError = codexAppServerCache?.CodexAppServerRequestError
   return Boolean(RequestError && error instanceof RequestError && (error.operation === 'encode-payload' ||
     (error.operation === 'receive-response' && JSON_RPC_PRE_DISPATCH_REJECTIONS.has(error.code))))
+}
+const isMethodNotFoundError = (error: unknown): boolean => {
+  const RequestError = codexAppServerCache?.CodexAppServerRequestError
+  return Boolean(
+    RequestError
+    && error instanceof RequestError
+    && error.code === -32601
+    && (error.operation === undefined || error.operation === 'receive-response'),
+  )
+}
+const isArchivedSessionError = (error: unknown): boolean => {
+  const RequestError = codexAppServerCache?.CodexAppServerRequestError
+  return Boolean(
+    RequestError
+    && error instanceof RequestError
+    && /\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(error.errorMessage),
+  )
 }
 const pipeError = (method: 'read' | 'write', cause: unknown): PlatformError =>
   systemError({ _tag: 'Unknown', module: 'CodexAppServer', method, cause })
@@ -428,15 +447,30 @@ export class CodexDriver implements ConversationDriverSession {
   readonly resumeThread = ({ nativeThreadId, model, cwd, runtimeMode, developerInstructions }: ConversationResumeThreadInput): Effect.Effect<string, Error> => {
     const policy = this.resolveThreadPolicy(runtimeMode)
     const instructions = developerInstructions?.trim() || undefined
+    const bindingMeta = readCodexBindingMetadata(this.env)
+    const hasUnresolvedProfile = Boolean(!bindingMeta.activeProvider && readCodexConfig(bindingMeta.configHome).profile)
+    const expectedProvider = bindingMeta.activeProvider?.trim() || (hasUnresolvedProfile ? undefined : 'openai')
     return this.taskThreadConfig(cwd).pipe(
-      Effect.flatMap(config => this.guard(this.requireClient().request('thread/resume', {
-        threadId: nativeThreadId, model, cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox,
-        excludeTurns: true, ...(config && { config }),
-        ...(instructions ? { developerInstructions: instructions } : {}),
-      }))),
+      Effect.flatMap(config => {
+        const requestResume = () => this.guard(this.requireClient().request('thread/resume', {
+          threadId: nativeThreadId, model, cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox,
+          excludeTurns: true, ...(config && { config }),
+          ...(instructions ? { developerInstructions: instructions } : {}),
+        }))
+        return requestResume().pipe(
+          Effect.catch(error => isArchivedSessionError(error)
+            ? this.guard(this.requireClient().request('thread/unarchive', { threadId: nativeThreadId })).pipe(
+              Effect.andThen(requestResume()),
+            )
+            : Effect.fail(error)),
+        )
+      }),
       Effect.timeout(REQUEST_TIMEOUT),
       Effect.flatMap(response => Effect.try({
         try: () => {
+          if (expectedProvider && response.modelProvider && response.modelProvider.toLowerCase() !== expectedProvider.toLowerCase()) {
+            throw new Error(`Codex 原会话绑定模型来源 ${response.modelProvider}，与当前配置 ${expectedProvider} 不一致。`)
+          }
           const original = this.verifyThread(response, model, cwd, nativeThreadId)
           this.actions.resume = { state: 'verified', source: 'native-session', detail: '原生恢复回执确认了同一线程。' }
           return original
@@ -445,6 +479,20 @@ export class CodexDriver implements ConversationDriverSession {
       })),
       Effect.flatMap(threadId => this.verifyTaskTools(threadId)),
       Effect.mapError(asError),
+    )
+  }
+
+  readonly injectHistory = ({ nativeThreadId, framing, messages }: ConversationInjectHistoryInput): Effect.Effect<boolean, Error> => {
+    const items = buildCodexHistoryResponseItems({ framing: framing.trim(), messages })
+    if (items.length === 0) return Effect.succeed(true)
+    return this.guard(this.requireClient().request('thread/inject_items', {
+      threadId: nativeThreadId,
+      items: items as unknown as readonly import('effect/Schema').Json[],
+    })).pipe(
+      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.as(true),
+      // 仅当 Codex 明确返回 JSON-RPC -32601（协议方法不支持，未改动历史）时安全回退文本交接；传输异常直接上抛避免重复注入。
+      Effect.catch(error => isMethodNotFoundError(error) ? Effect.succeed(false) : Effect.fail(asError(error))),
     )
   }
 

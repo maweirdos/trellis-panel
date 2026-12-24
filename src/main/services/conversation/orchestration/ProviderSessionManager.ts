@@ -200,6 +200,12 @@ export class ProviderSessionManager {
     return `v2:${createHash('sha256').update(JSON.stringify([registration.driverKind, key ?? null])).digest('hex')}`
   }
 
+  continuationKey(registration: ConversationDriverRegistration, cwd: string | undefined): string | undefined {
+    if (!registration.continuationKey) return undefined
+    const key = registration.continuationKey(undefined, undefined, cwd)
+    return `v2:${createHash('sha256').update(JSON.stringify([registration.driverKind, key ?? null])).digest('hex')}`
+  }
+
   bindingFingerprintMatches(stored: string | null | undefined, expected: string): boolean {
     if (!stored || stored === expected) return true
     // 升级前写入数据库的旧版指纹无 v2: 前缀，受文件时间戳/OAuth token 刷新影响易失配；

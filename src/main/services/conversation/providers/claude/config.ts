@@ -41,6 +41,15 @@ export function claudeBindingKey(env: NodeJS.ProcessEnv = process.env, fingerpri
   return driverConfigurationKey([meta.configHome, meta.baseUrl, meta.useBedrock, meta.useVertex, meta.accountIdentity], fingerprintKey)
 }
 
+/**
+ * 稳定的 Claude 同存储/同后端续接域标识：不绑定单次 API Key 或账号轮换，
+ * 允许同后端切换凭据后优先尝试原生会话恢复；跨官方/代理/Bedrock/Vertex 后端时主动隔离，避免思维签名校验冲突。
+ */
+export function claudeContinuationKey(env: NodeJS.ProcessEnv = process.env, fingerprintKey?: Buffer): string {
+  const meta = readClaudeBindingMetadata(env)
+  return driverConfigurationKey(['claude:home', meta.configHome, meta.baseUrl, meta.useBedrock, meta.useVertex], fingerprintKey)
+}
+
 export function resolveClaudeSdkExecutablePath(env: NodeJS.ProcessEnv): string {
   const explicit = env.CLAUDE_EXECUTABLE
   const directories = (env.PATH ?? env.Path ?? '').split(delimiter).filter(isAbsolute)

@@ -25,10 +25,12 @@ export interface ProviderTurnStartPorts {
   hasActiveDriver(driver: ConversationDriverSession): boolean
   bindingFingerprint(registration: ConversationDriverRegistration, cwd: string): string
   bindingFingerprintMatches(stored: string | null | undefined, expected: string): boolean
+  continuationKey(registration: ConversationDriverRegistration, cwd: string): string | undefined
 }
 
 export interface OpenedNativeThreadResult {
   readonly nativeThreadId: string
+  readonly driver?: ConversationDriverSession
   readonly threadSelection?: ConversationThreadSelection
   readonly usedNativeFork?: boolean
   readonly recoveredFrom?: {
@@ -135,11 +137,16 @@ export class ProviderTurnStartService {
     readonly artifactMcp?: OpenArtifactMcpGrant
     readonly allowResumeFallback?: boolean
     readonly expectedBindingFingerprint?: string
+    readonly expectedContinuationKey?: string
     readonly runtimeMode?: RuntimeMode
     readonly developerInstructions?: string
     readonly nativeFork?: NativeForkCandidate
+    readonly reopenDriver?: () => Promise<ConversationDriverSession>
   }): Promise<OpenedNativeThreadResult> {
-    const { threadId, instanceId, model, cwd, driver, artifactMcp, runtimeMode, developerInstructions, expectedBindingFingerprint } = input
+    const {
+      threadId, instanceId, model, cwd, driver, artifactMcp, runtimeMode,
+      developerInstructions, expectedBindingFingerprint, expectedContinuationKey, reopenDriver,
+    } = input
     const registration = this.ports.driverRegistry.get(instanceId)
     const sourceExpectedFingerprint = input.nativeFork?.sourceCwd && registration
       ? this.ports.bindingFingerprint(registration, input.nativeFork.sourceCwd)
@@ -204,6 +211,8 @@ export class ProviderTurnStartService {
       expectedBindingFingerprint,
       runtimeMode,
       developerInstructions,
+      expectedContinuationKey,
+      reopenDriver,
     )
   }
 
@@ -219,27 +228,41 @@ export class ProviderTurnStartService {
     expectedBindingFingerprint?: string,
     runtimeMode?: RuntimeMode,
     developerInstructions?: string,
+    expectedContinuationKey?: string,
+    reopenDriver?: () => Promise<ConversationDriverSession>,
   ): Promise<OpenedNativeThreadResult> {
     const loaded = this.ports.sessions.loadedThreads.get(threadId)
     const existing = fresh ? undefined : this.ports.projections.readNativeBindingOrRunFallback(threadId)
     const registration = this.ports.driverRegistry.get(instanceId)
     const targetFingerprint = expectedBindingFingerprint ?? (registration ? this.ports.bindingFingerprint(registration, cwd) : '')
-    if (existing && registration?.driverKind === 'acp') {
+    const targetContinuationKey = expectedContinuationKey ?? (registration ? this.ports.continuationKey(registration, cwd) : undefined)
+    let acpProtocolMismatch = false
+    if (existing && existing.instance_id === instanceId && registration?.driverKind === 'acp') {
       const previousVersion = existing.acp_protocol_version ?? (existing.instance_id.startsWith('local-') ? 2 : undefined)
       if (!previousVersion || previousVersion !== driver.protocolVersion) {
-        throw new DaemonError(
-          'E_CONFLICT',
-          '无法核对原 ACP 会话的协议版本或启动来源。请恢复原配置或新建对话。',
-          'not-admitted',
-        )
+        if (!allowResumeFallback) {
+          throw new DaemonError(
+            'E_CONFLICT',
+            '无法核对原 ACP 会话的协议版本或启动来源。请恢复原配置或新建对话。',
+            'not-admitted',
+          )
+        }
+        acpProtocolMismatch = true
       }
     }
+    const modelSwitchMode = registration?.capabilities?.modelSwitch
+    const storedModel = existing && existing.instance_id === instanceId && modelSwitchMode === 'handoff-only'
+      ? this.ports.projections.latestNativeBoundModel(threadId, existing.native_thread_id, existing.instance_id)
+      : undefined
     const decision = decideProviderSessionTransition({
       driverAvailable: driver.isAvailable(),
       isHandoffCommand: fresh,
       targetInstanceId: instanceId,
       targetDriverKind: registration?.driverKind,
+      targetModel: model,
+      modelSwitchMode,
       targetBindingFingerprint: targetFingerprint,
+      targetContinuationKey,
       driverSupportsResume: Boolean(driver.resumeThread),
       allowHandoff: allowResumeFallback,
       ...(existing ? {
@@ -247,6 +270,8 @@ export class ProviderTurnStartService {
           instanceId: existing.instance_id,
           nativeThreadId: existing.native_thread_id,
           configurationFingerprint: existing.configuration_fingerprint,
+          continuationKey: existing.continuation_key,
+          ...(storedModel ? { model: storedModel } : {}),
         },
       } : {}),
       ...(loaded ? {
@@ -261,7 +286,7 @@ export class ProviderTurnStartService {
     if (decision.type === 'reject') {
       throw new DaemonError(decision.code, decision.reason, 'not-admitted')
     }
-    if (decision.type === 'reuse') {
+    if (decision.type === 'reuse' && !acpProtocolMismatch) {
       driver.assertBoundModel?.(decision.nativeThreadId, model)
       return { nativeThreadId: decision.nativeThreadId }
     }
@@ -288,14 +313,21 @@ export class ProviderTurnStartService {
         ).catch(() => undefined)
       }
       this.ports.sessions.loadedThreads.delete(threadId)
+      let activeDriver = driver
+      if (activeDriver.canUseThread?.() === false) {
+        if (!reopenDriver) {
+          throw new DaemonError('E_BUSY', '该单会话引擎已绑定其他会话，需先重新连接。')
+        }
+        activeDriver = await reopenDriver()
+      }
       const replacementId = await runBounded(
-        driver.startThread(model, cwd, artifactMcp, runtimeMode, developerInstructions),
+        activeDriver.startThread(model, cwd, artifactMcp, runtimeMode, developerInstructions),
         this.ports.deadlines.thread,
         '建立接力原生会话',
         this.ports.shutdownSignal,
       )
       if (!replacementId || (existing && existing.instance_id === instanceId && replacementId === existing.native_thread_id)) {
-        this.ports.sessions.uncertainDrivers.add(driver)
+        this.ports.sessions.uncertainDrivers.add(activeDriver)
         throw new DaemonError('E_CONFLICT', '引擎未能为上下文恢复创建新的原生会话。')
       }
       const previousRunId = existing
@@ -303,6 +335,7 @@ export class ProviderTurnStartService {
         : null
       return {
         nativeThreadId: replacementId,
+        ...(activeDriver !== driver ? { driver: activeDriver } : {}),
         recoveredFrom: existing ? {
           instance_id: existing.instance_id,
           native_thread_id: existing.native_thread_id,
@@ -311,6 +344,10 @@ export class ProviderTurnStartService {
           reason: recoveryReason,
         } : undefined,
       }
+    }
+
+    if (acpProtocolMismatch) {
+      return startRecoveredThread('ACP 协议版本已变化，已在新原生会话中带入历史上下文继续。', 'auto_handoff')
     }
 
     if (decision.type === 'create_with_handoff' && decision.mode === 'auto_handoff') {
@@ -350,7 +387,7 @@ export class ProviderTurnStartService {
       return started ?? { nativeThreadId }
     } catch (error) {
       if (decision.type === 'resume_existing' && decision.allowDeterministicFallback && this.canFallbackFromResumeFailure(error)) {
-        return startRecoveredThread(error, 'resume_failed')
+        return startRecoveredThread(error, decision.fallbackReason ?? 'resume_failed')
       }
       if (error instanceof ConversationDeadlineError) this.ports.sessions.uncertainDrivers.add(driver)
       throw error

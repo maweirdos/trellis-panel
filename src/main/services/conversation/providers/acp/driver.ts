@@ -1,5 +1,6 @@
-import { realpathSync } from 'node:fs'
-import { extname } from 'node:path'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, extname, join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import type { ContentBlock } from '@agentclientprotocol/sdk/experimental/v2'
 import * as Effect from 'effect/Effect'
@@ -43,12 +44,19 @@ const TURN_TIMEOUT_MS = 30 * 60_000
 const CANCEL_GRACE_MS = 10_000
 const supportsThoughtLevel = (instanceId: string): boolean => instanceId === 'dsh' || instanceId === 'pi-acp' || instanceId === 'zcode'
 
+const MISSING_ACP_CREDENTIALS_PATTERN =
+  /auth_required|authentication required|not authenticated|no authentication is configured|set an auth method|api[ _-]?key (?:is )?(?:missing|not configured|required)/i
+
+function isMissingAcpCredentials(error: AcpProtocolError, instanceId?: string): boolean {
+  return MISSING_ACP_CREDENTIALS_PATTERN.test(error.message)
+    || error.details.code === 401
+    || (instanceId === 'gemini' && error.details.code === -32000)
+}
+
 function protocolMessage(error: AcpProtocolError, instanceId?: string): string {
   const { failureClass } = classifyConversationFailure({ error })
   if (failureClass === 'usage_limit' || error.details.code === 429) return '引擎请求已限流或额度不足，请核对该账号的用量。'
-  const missingCredentials = /auth_required|authentication required|not authenticated|no authentication is configured|set an auth method|api[ _-]?key (?:is )?(?:missing|not configured|required)/i
-  if (failureClass === 'auth_required' || missingCredentials.test(error.message) || error.details.code === 401
-    || (instanceId === 'gemini' && error.details.code === -32000)) {
+  if (failureClass === 'auth_required' || isMissingAcpCredentials(error, instanceId)) {
     return '引擎未登录或凭据不可用，请在对应的本机客户端登录或配置 API 密钥。'
   }
   switch (error.type) {
@@ -58,6 +66,94 @@ function protocolMessage(error: AcpProtocolError, instanceId?: string): string {
     case 'E_REMOTE': return 'ACP 引擎拒绝了请求，请检查本机引擎的账号和配置。'
     default: return 'ACP 引擎未返回有效的协议响应。'
   }
+}
+
+function isRecoverableAcpResumeFailure(cause: unknown, instanceId?: string): boolean {
+  if (cause instanceof DaemonError) return false
+  const classification = classifyConversationFailure({ error: cause })
+  if (
+    classification.failureClass === 'session_in_use'
+    || classification.failureClass === 'auth_required'
+    || classification.failureClass === 'usage_limit'
+    || classification.failureClass === 'transient_network'
+    || classification.failureClass === 'cancelled'
+    || classification.failureClass === 'context_window_exceeded'
+  ) {
+    return false
+  }
+  if (cause instanceof AcpProtocolError) {
+    if (cause.details.code === 429 || isMissingAcpCredentials(cause, instanceId)) return false
+    return cause.type === 'E_REMOTE'
+  }
+  return classification.canAutoRecoverResume
+}
+
+function classifyAcpResumeFailure(cause: unknown, instanceId?: string): Error {
+  if (cause instanceof DaemonError) return cause
+  const classification = classifyConversationFailure({ error: cause })
+  if (classification.failureClass === 'session_in_use') {
+    return Object.assign(new DaemonError('E_BUSY', '原 ACP 会话正在运行或被占用，请稍后重试。'), { cause })
+  }
+  if (classification.failureClass === 'auth_required' || (cause instanceof AcpProtocolError && isMissingAcpCredentials(cause, instanceId))) {
+    const message = cause instanceof AcpProtocolError
+      ? protocolMessage(cause, instanceId)
+      : '引擎未登录或凭据不可用，请在对应的本机客户端登录或配置 API 密钥。'
+    return Object.assign(new DaemonError('E_DENIED', message), { cause })
+  }
+  if (classification.failureClass === 'usage_limit' || (cause instanceof AcpProtocolError && cause.details.code === 429)) {
+    const message = cause instanceof AcpProtocolError
+      ? protocolMessage(cause, instanceId)
+      : '引擎请求已限流或额度不足，请核对该账号的用量。'
+    return Object.assign(new DaemonError('E_UNAVAILABLE', message), { cause })
+  }
+  if (
+    classification.failureClass === 'transient_network'
+    || classification.failureClass === 'cancelled'
+    || classification.failureClass === 'context_window_exceeded'
+  ) {
+    return Object.assign(new DaemonError('E_UNAVAILABLE', cause instanceof Error ? cause.message : String(cause)), { cause })
+  }
+  if (cause instanceof AcpProtocolError) {
+    if (cause.type === 'E_TIMEOUT') {
+      return Object.assign(new DaemonError('E_BUSY', protocolMessage(cause, instanceId)), { cause })
+    }
+    if (cause.type === 'E_INCOMPATIBLE' || cause.type === 'E_DISCONNECTED' || cause.type === 'E_PROTOCOL') {
+      return Object.assign(new DaemonError('E_CONFLICT', protocolMessage(cause, instanceId)), { cause })
+    }
+    if (isRecoverableAcpResumeFailure(cause, instanceId)) {
+      return Object.assign(new Error(`ACP 无法恢复原会话：${cause.message}`), { cause })
+    }
+  }
+  if (isRecoverableAcpResumeFailure(cause, instanceId)) {
+    return cause instanceof Error ? cause : new Error(String(cause))
+  }
+  const detail = cause instanceof AcpProtocolError ? protocolMessage(cause, instanceId) : '原会话或所选模型未能通过核对。'
+  return Object.assign(new DaemonError('E_CONFLICT', `ACP 无法恢复原会话。${detail}历史已保留。`), { cause })
+}
+
+function presetContinuationDomain(instanceId: AcpPresetId, env: NodeJS.ProcessEnv = process.env): readonly unknown[] {
+  const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || homedir()
+  if (instanceId === 'gemini') {
+    return ['acp:preset', instanceId, pathKey(join(env.GEMINI_CLI_HOME || home, '.gemini'))]
+  }
+  if (instanceId === 'pi-acp') {
+    return ['acp:preset', instanceId, pathKey(env.PI_CODING_AGENT_DIR || join(home, '.pi', 'agent'))]
+  }
+  if (instanceId === 'dsh') {
+    return ['acp:preset', instanceId, pathKey(env.DSH_HOME?.trim() || join(home, '.dsh'))]
+  }
+  const nativeHome = env.USERPROFILE || env.HOME || homedir()
+  let root = env.ZCODE_DATA_BASE_DIR || (env.ZCODE_HOME ? dirname(env.ZCODE_HOME) : undefined)
+  if (!root) {
+    const bootstrap = join(nativeHome, '.zcode', 'v2', 'setting.json')
+    if (existsSync(bootstrap)) {
+      try {
+        const parsed = JSON.parse(readFileSync(bootstrap, 'utf8').replace(/^\uFEFF/, '')) as { dataBaseDir?: unknown }
+        if (typeof parsed.dataBaseDir === 'string' && parsed.dataBaseDir.trim()) root = parsed.dataBaseDir.trim()
+      } catch { /* 回退到用户主目录 */ }
+    }
+  }
+  return ['acp:preset', instanceId, pathKey(root ?? nativeHome)]
 }
 
 const toEffect = <Value>(run: (signal: AbortSignal) => Promise<Value>): Effect.Effect<Value, Error> =>
@@ -81,6 +177,7 @@ type LaunchSource = {
   readonly instanceId: string
   readonly displayName: string
   readonly allowedVersions: readonly (1 | 2)[]
+  readonly continuationIdentity?: (env?: NodeJS.ProcessEnv, cwd?: string) => unknown
   readonly resolve: (env?: NodeJS.ProcessEnv, model?: string, cwd?: string) => BuiltinAcpLaunch | {
     readonly command: string
     readonly args: readonly string[]
@@ -324,18 +421,19 @@ class RegisteredAcpDriver implements ConversationDriverSession {
       const capabilities = this.handshake?.v1Capabilities
       const resume = this.protocolVersion === 2 || capabilities?.sessionCapabilities?.resume != null
       if (!resume && !capabilities?.loadSession) {
-        throw new DaemonError('E_CONFLICT', '此 ACP 引擎不支持恢复原会话，历史已保留，请显式新建会话。')
+        throw new Error('此 ACP 引擎不支持恢复原会话，将自动带入历史上下文继续。')
       }
-      const result = resume ? await client.resumeSession(params) : await client.loadSession(params)
+      let result: SessionResult
+      try {
+        result = resume ? await client.resumeSession(params) : await client.loadSession(params)
+      } catch (cause) {
+        throw classifyAcpResumeFailure(cause, this.input.instanceId)
+      }
       this.directory(cwd)
       const session = await this.register(id, result)
       const resumed = await this.bind(session, model, cwd)
       this.observedAction.resume = { state: 'verified', source: 'native-session', detail: '原生 ACP 会话已恢复并确认模型。' }
       return resumed
-    } catch (cause) {
-      if (cause instanceof DaemonError && cause.code === 'E_CONFLICT') throw cause
-      const detail = cause instanceof AcpProtocolError ? protocolMessage(cause, this.input.instanceId) : '原会话或所选模型未能通过核对。'
-      throw Object.assign(new DaemonError('E_CONFLICT', `ACP 无法恢复原会话。${detail}历史已保留。`), { cause })
     } finally {
       this.restoring.delete(id)
       this.clearStartupOptions()
@@ -508,9 +606,14 @@ function registration(source: LaunchSource): ConversationDriverRegistration {
   const { instanceId, displayName, allowedVersions } = source
   const configurationKey = (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer, cwd?: string): string =>
     driverConfigurationKey(source.resolve(env, undefined, cwd).identity, fingerprintKey)
+  const continuationKey = source.continuationIdentity
+    ? (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer, cwd?: string): string =>
+      driverConfigurationKey(source.continuationIdentity!(env, cwd), fingerprintKey)
+    : undefined
   return {
     instanceId: ProviderInstanceId.make(instanceId), displayName, driverKind: ProviderDriverKind.make('acp'),
     promptAttachments: ACP_ATTACHMENTS, configurationKey,
+    ...(continuationKey && { continuationKey }),
     catalogKey: (fingerprintKey, cwd) => {
       const launch = source.resolve(undefined, undefined, cwd)
       const identity = 'catalogIdentity' in launch ? launch.catalogIdentity : launch.identity
@@ -568,11 +671,13 @@ export function listRegisteredAcpDrivers(userData: string): readonly Conversatio
     const preset = ACP_PRESETS[instanceId]
     return registration({
       instanceId, displayName: preset.name, allowedVersions: preset.allowedVersions,
+      continuationIdentity: env => presetContinuationDomain(instanceId, env),
       resolve: (env, model, cwd) => resolveBuiltinAcpLaunch(userData, instanceId, env, model, cwd),
     })
   })
   const local = discoverLocalProviders(userData).filter(provider => provider.enabled).map(provider => registration({
     instanceId: provider.id, displayName: provider.name, allowedVersions: [2],
+    continuationIdentity: () => ['acp:local', provider.id, provider.agentId, pathKey(provider.executable)],
     resolve: env => {
       const record = resolveAdmittedLocalProvider(userData, provider.id)
       if (process.platform === 'win32' && extname(record.executable).toLowerCase() !== '.exe') {

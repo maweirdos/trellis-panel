@@ -10,7 +10,9 @@ import { conversationAttachmentDraftScope } from '@main/services/conversation/at
 import { prepareConversationKnowledge } from '@main/services/conversation/attachments/knowledge'
 import { CheckpointService } from '@main/services/conversation/orchestration/CheckpointService'
 import { CommandRouter } from '@main/services/conversation/orchestration/CommandRouter'
-import { ContextHandoff, renderPortableHistory, type PortableHistory } from '@main/services/conversation/orchestration/ContextHandoff'
+import {
+  ContextHandoff, isSlashCommandMessage, preparePortableHistory, renderPortableHistory, type PortableHistory,
+} from '@main/services/conversation/orchestration/ContextHandoff'
 import {
   completionIntent, planDelegatedCompletionDelivery, requireUnchangedCompletion, type DelegatedCompletionIntent,
 } from '@main/services/conversation/orchestration/DelegatedCompletion'
@@ -426,6 +428,7 @@ export class ConversationRuntime {
       hasActiveDriver: driver => [...this.activeTurns.values()].some(turn => turn.driver === driver),
       bindingFingerprint: (registration, cwd) => this.bindingFingerprint(registration, cwd),
       bindingFingerprintMatches: (stored, expected) => this.bindingFingerprintMatches(stored, expected),
+      continuationKey: (registration, cwd) => this.continuationKey(registration, cwd),
     })
     this.commandRouter = new CommandRouter<ActiveTurn, CommandAuthority>({
       database: this.database,
@@ -514,6 +517,10 @@ export class ConversationRuntime {
 
   private bindingFingerprintMatches(stored: string | null | undefined, expected: string): boolean {
     return this.sessions.bindingFingerprintMatches(stored, expected)
+  }
+
+  private continuationKey(registration: ConversationDriverRegistration, cwd: string | undefined): string | undefined {
+    return this.sessions.continuationKey(registration, cwd)
   }
 
   private closeOwned(key: string, owned: { root: string; driver: ConversationDriverSession }, deletion?: {
@@ -1036,7 +1043,9 @@ export class ConversationRuntime {
     if (active ? !active.driver.compactThread : !['codex', 'pi'].includes(registration.instanceId)) {
       throw new DaemonError('E_UNAVAILABLE', '原引擎未提供可用的原生压缩。')
     }
-    const configurationFingerprint = this.bindingFingerprint(registration, this.effectiveThreadCwd(command.threadId, authority.cwd))
+    const effectiveCwd = this.effectiveThreadCwd(command.threadId, authority.cwd)
+    const configurationFingerprint = this.bindingFingerprint(registration, effectiveCwd)
+    const targetContinuationKey = this.continuationKey(registration, effectiveCwd)
     const storedBinding = this.projections.readNativeBindingOrRunFallback(command.threadId)
     if (storedBinding) {
       const decision = decideProviderSessionTransition({
@@ -1045,12 +1054,14 @@ export class ConversationRuntime {
         targetInstanceId: modelSelection.instanceId,
         targetDriverKind: registration.driverKind,
         targetBindingFingerprint: configurationFingerprint,
+        targetContinuationKey,
         driverSupportsResume: true,
         allowHandoff: false,
         storedBinding: {
           instanceId: storedBinding.instance_id,
           nativeThreadId: storedBinding.native_thread_id,
           configurationFingerprint: storedBinding.configuration_fingerprint,
+          continuationKey: storedBinding.continuation_key,
         },
         fingerprintMatches: (prev, expected) => this.bindingFingerprintMatches(prev, expected),
       })
@@ -1750,15 +1761,19 @@ export class ConversationRuntime {
         prepareFence()
         if (worktree?.child) verifyDelegatedWorktree(worktree.child)
       }
+      const expectedContinuationKey = this.continuationKey(registration, cwd)
       const originalBinding = intent.handoff ? undefined : this.projections.readNativeBindingOrRunFallback(threadId)
       const compatibleBinding = originalBinding
         && originalBinding.instance_id === selection.instanceId
-        && this.bindingFingerprintMatches(originalBinding.configuration_fingerprint, expectedFingerprint)
+        && (
+          this.bindingFingerprintMatches(originalBinding.configuration_fingerprint, expectedFingerprint)
+          || (Boolean(expectedContinuationKey) && originalBinding.continuation_key === expectedContinuationKey)
+        )
         ? originalBinding
         : undefined
       const reservation = await this.sessions.ensureDriver(cwd, projectId, registration, fence, restricted, ownerScope, managedExecution, worktreeWriter,
         false, { model: intent.requireDefaultModel ? null : selection.model, nativeThreadId: compatibleBinding?.native_thread_id })
-      const { driver } = reservation
+      let driver = reservation.driver
       unpin = reservation.unpin
       await this.assertCurrent(threadId, authority)
       fence()
@@ -1800,6 +1815,37 @@ export class ConversationRuntime {
         ...(roleInstructions?.trim() ? [`当前工程中用户选定的角色指令（crux）\n${roleInstructions.trim()}`] : []),
         ...(initialHiddenContext ? [initialHiddenContext] : []),
       ].join('\n\n') || undefined
+      const reopenDriver = async (): Promise<ConversationDriverSession> => {
+        const slotKey = driverSlotKey(registration.instanceId, cwd, ownerScope)
+        const owned = this.sessions.processes.get(slotKey)
+        if (!owned || owned.driver !== driver) {
+          throw new DaemonError('E_CONFLICT', '原单会话引擎进程归属已变化，无法重新连接。')
+        }
+        const driverBusy = this.sessions.driverOpenings.has(slotKey)
+          || this.sessions.closingDrivers.has(driver)
+          || [...this.activeTurns.values()].some(active => active.driver === driver)
+          || [...this.unsettledTerminals.values()].some(entry => entry.turn.driver === driver)
+          || this.runtimeRequests.hasPendingNativeRequestMatching(active => active.driver === driver)
+          || [...this.sessions.loadedThreads].some(([id, peer]) => id !== threadId && peer.driver === driver)
+        if (driverBusy) {
+          throw new DaemonError('E_BUSY', '当前单会话引擎仍有其他活动会话，请稍后重试。')
+        }
+        const releaseOldPin = unpin
+        unpin = undefined
+        releaseOldPin?.()
+        if (this.sessions.preparingDrivers.has(driver)) {
+          throw new DaemonError('E_BUSY', '当前单会话引擎仍有正在准备的会话，请稍后重试。')
+        }
+        await this.sessions.closeOwned(slotKey, owned)
+        fence()
+        const reopened = await this.sessions.ensureDriver(
+          cwd, projectId, registration, fence, restricted, ownerScope, managedExecution, worktreeWriter,
+          false, { model: intent.requireDefaultModel ? null : selection.model, nativeThreadId: undefined },
+        )
+        driver = reopened.driver
+        unpin = reopened.unpin
+        return driver
+      }
       const opened = await this.sessions.driverFence.run(fence, () => this.turnStart.openOrForkNativeThread({
         threadId,
         instanceId: selection.instanceId,
@@ -1810,10 +1856,13 @@ export class ConversationRuntime {
         artifactMcp,
         allowResumeFallback,
         expectedBindingFingerprint: expectedFingerprint,
+        expectedContinuationKey,
         runtimeMode: threadModes.runtimeMode,
         developerInstructions,
         nativeFork: nativeForkCandidate,
+        reopenDriver,
       }))
+      if (opened.driver) driver = opened.driver
       const usedNativeFork = Boolean(opened.usedNativeFork)
       const nativeThreadId = opened.nativeThreadId
       if (!nativeThreadId) throw new ConversationTurnRejectedError('引擎未返回接力会话身份。')
@@ -1831,12 +1880,24 @@ export class ConversationRuntime {
         collaborationSteer = catalog.actions.steer.state === 'verified'
       }
       if (completion && nativeThreadId !== completion.nativeThreadId) throw new ConversationTurnRejectedError('引擎没有接回原委派的父会话。')
-      const activeHistories = usedNativeFork && fork ? histories.filter(history => history !== fork) : histories
-      if ((opened.recoveredFrom || (!intent.handoff && !compaction && !hadExistingNativeBinding && run.ordinal > 1))
-        && !activeHistories.some(history => history.sourceThreadId === threadId)) {
-        const prior = this.contextHandoff.capture({ threadId }, authority, run.ordinal - 1, false, true)
-        if (prior.messages.length > 0) activeHistories.unshift(prior)
+      const isFreshNativeThread = Boolean(
+        opened.recoveredFrom
+        || intent.handoff
+        || (!hadExistingNativeBinding && !usedNativeFork),
+      )
+      const bootstrapHistories: PortableHistory[] = []
+      const referenceHistories: PortableHistory[] = []
+      if (fork && !usedNativeFork) bootstrapHistories.push(fork)
+      for (const history of intent.portableHistory ?? []) {
+        if (intent.handoff && history.sourceThreadId === threadId) bootstrapHistories.push(history)
+        else referenceHistories.push(history)
       }
+      if ((opened.recoveredFrom || (!intent.handoff && !compaction && !hadExistingNativeBinding && run.ordinal > 1))
+        && !bootstrapHistories.some(history => history.sourceThreadId === threadId)) {
+        const prior = this.contextHandoff.capture({ threadId }, authority, run.ordinal - 1, false, true)
+        if (prior.messages.length > 0) bootstrapHistories.unshift(prior)
+      }
+      const activeHistories = [...bootstrapHistories, ...referenceHistories]
       const effectiveHandoffSource = handoffSource ?? (opened.recoveredFrom?.previous_run_id ? {
         instance_id: opened.recoveredFrom.instance_id,
         native_thread_id: opened.recoveredFrom.native_thread_id,
@@ -1852,7 +1913,48 @@ export class ConversationRuntime {
       for (const history of activeHistories) this.contextHandoff.assertSource(history.sourceThreadId, authority)
       const goal = compaction || completion ? null : this.continuation.readGoal(threadId)
       const pendingMergeBacks = compaction || completion ? [] : this.relations.pendingMergeBacks(threadId)
-      const { text: contextText, ...coverage } = renderPortableHistory(activeHistories)
+      const preparedBootstrap = preparePortableHistory(bootstrapHistories, { kind: 'handoff' })
+      let bootstrapInjected = false
+      if (isFreshNativeThread && (preparedBootstrap.messages.length > 0 || Boolean(preparedBootstrap.framing)) && driver.injectHistory) {
+        try {
+          bootstrapInjected = await this.sessions.driverFence.run(fence, () => runBounded(
+            driver.injectHistory!({
+              nativeThreadId,
+              framing: preparedBootstrap.framing,
+              messages: preparedBootstrap.messages,
+            }),
+            this.deadlines.control,
+            '注入会话历史上下文',
+            this.shutdownController.signal,
+          ))
+        } catch (error) {
+          if (error instanceof ConversationDeadlineError) this.sessions.uncertainDrivers.add(driver)
+          throw error
+        }
+        await this.assertCurrent(threadId, authority)
+        fence()
+      }
+      const isLeadingSlashCommand = isSlashCommandMessage(message.text)
+      const deferInlineBootstrapForSlashCommand = !bootstrapInjected && !intent.handoff && isLeadingSlashCommand
+      const bootstrapInline = bootstrapInjected || deferInlineBootstrapForSlashCommand
+        ? {
+            text: '',
+            sourceThreadIds: bootstrapInjected ? preparedBootstrap.sourceThreadIds : [],
+            includedMessages: bootstrapInjected ? preparedBootstrap.includedMessages : 0,
+            omittedMessages: bootstrapInjected
+              ? preparedBootstrap.omittedMessages
+              : preparedBootstrap.omittedMessages + preparedBootstrap.includedMessages,
+            omittedAttachments: preparedBootstrap.omittedAttachments,
+          }
+        : renderPortableHistory(bootstrapHistories, { kind: 'handoff' })
+      const referenceInline = renderPortableHistory(referenceHistories, { kind: 'reference' })
+      const contextText = `${bootstrapInline.text}${referenceInline.text}`
+      const coverage = {
+        sourceThreadIds: [...new Set([...bootstrapInline.sourceThreadIds, ...referenceInline.sourceThreadIds])],
+        includedMessages: bootstrapInline.includedMessages + referenceInline.includedMessages,
+        omittedMessages: bootstrapInline.omittedMessages + referenceInline.omittedMessages,
+        omittedAttachments: bootstrapInline.omittedAttachments + referenceInline.omittedAttachments,
+      }
       const handoff: ConversationHandoff | undefined = effectiveHandoffSource ? {
         sourceRunId: effectiveHandoffSource.previous_run_id, sourceInstanceId: effectiveHandoffSource.instance_id,
         targetInstanceId: selection.instanceId, ...coverage, state: 'prepared',
@@ -1880,7 +1982,7 @@ export class ConversationRuntime {
               ? initialHiddenContext
               : undefined))
       fence()
-      const inlineHostReplyGuidance = !driver.supportsDeveloperInstructions && hostReplyGuidance
+      const inlineHostReplyGuidance = !driver.supportsDeveloperInstructions && !deferInlineBootstrapForSlashCommand && hostReplyGuidance
         && (!hadExistingNativeBinding || Boolean(opened.recoveredFrom) || Boolean(intent.handoff))
         ? hostReplyGuidance
         : undefined
@@ -1947,7 +2049,14 @@ export class ConversationRuntime {
           this.projections.updateThreadProvider(threadId, selection.instanceId, startedAt, JSON.stringify(newThread))
         }
         if (recoveryNotice) this.projections.insertTurnItemIfAbsent(recoveryNotice, startedAt)
-        this.projections.upsertNativeBinding(threadId, selection.instanceId, nativeThreadId, expectedFingerprint, driver.protocolVersion)
+        this.projections.upsertNativeBinding(
+          threadId,
+          selection.instanceId,
+          nativeThreadId,
+          expectedFingerprint,
+          driver.protocolVersion,
+          expectedContinuationKey,
+        )
         if (fork) {
           this.relations.markForkResolution(threadId, usedNativeFork ? 'native' : 'handoff')
         }

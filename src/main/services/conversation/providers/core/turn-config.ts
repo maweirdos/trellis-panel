@@ -13,8 +13,8 @@ export interface NormalizedTurnConfig {
 }
 
 export interface DriverCapabilityContract {
-  /** 回合级模型切换方式：per-turn 直传 | hot-call 调原生切换接口 | resume-rebind 透明重连同原生会话 */
-  readonly modelSwitch: 'per-turn' | 'hot-call' | 'resume-rebind'
+  /** 回合级模型切换方式：per-turn 直传 | hot-call 调原生切换接口 | resume-rebind 透明重连同原生会话 | handoff-only 需新建原生会话并带入历史 */
+  readonly modelSwitch: 'per-turn' | 'hot-call' | 'resume-rebind' | 'handoff-only'
   readonly reasoningEffort: boolean
   readonly nativeResume: boolean
   readonly steer: boolean

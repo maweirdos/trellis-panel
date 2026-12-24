@@ -5,7 +5,12 @@
  */
 export type ProviderSessionTransitionDecision =
   | { readonly type: 'reuse'; readonly nativeThreadId: string }
-  | { readonly type: 'resume_existing'; readonly nativeThreadId: string; readonly allowDeterministicFallback: boolean }
+  | {
+      readonly type: 'resume_existing'
+      readonly nativeThreadId: string
+      readonly allowDeterministicFallback: boolean
+      readonly fallbackReason?: 'auto_handoff' | 'resume_failed'
+    }
   | { readonly type: 'create_fresh' }
   | { readonly type: 'create_with_handoff'; readonly mode: 'explicit_handoff' | 'resume_unsupported_fallback' | 'auto_handoff' }
   | { readonly type: 'reject'; readonly code: 'E_UNAVAILABLE' | 'E_CONFLICT'; readonly reason: string }
@@ -15,13 +20,18 @@ export interface ProviderSessionTransitionInput {
   readonly isHandoffCommand: boolean
   readonly targetInstanceId: string
   readonly targetDriverKind?: string
+  readonly targetModel?: string
+  readonly modelSwitchMode?: 'per-turn' | 'hot-call' | 'resume-rebind' | 'handoff-only'
   readonly targetBindingFingerprint: string
+  readonly targetContinuationKey?: string
   readonly driverSupportsResume: boolean
   readonly allowHandoff: boolean
   readonly storedBinding?: {
     readonly instanceId: string
     readonly nativeThreadId: string
     readonly configurationFingerprint: string | null
+    readonly continuationKey?: string | null
+    readonly model?: string | null
   }
   readonly loadedHandle?: {
     readonly matchesTargetDriver: boolean
@@ -39,7 +49,7 @@ export function decideProviderSessionTransition(input: ProviderSessionTransition
   }
   if (input.storedBinding) {
     const isAcpTarget = input.targetDriverKind === 'acp'
-    const canAutoHandoff = input.allowHandoff && !isAcpTarget
+    const canAutoHandoff = input.allowHandoff
     if (input.storedBinding.instanceId !== input.targetInstanceId) {
       if (canAutoHandoff) {
         return { type: 'create_with_handoff', mode: 'auto_handoff' }
@@ -53,9 +63,35 @@ export function decideProviderSessionTransition(input: ProviderSessionTransition
       }
     }
     if (
+      input.modelSwitchMode === 'handoff-only'
+      && input.targetModel
+      && input.storedBinding.model
+      && input.storedBinding.model !== input.targetModel
+    ) {
+      if (canAutoHandoff) {
+        return { type: 'create_with_handoff', mode: 'auto_handoff' }
+      }
+      return {
+        type: 'reject',
+        code: 'E_CONFLICT',
+        reason: '当前引擎切换模型需要新建原生会话，当前操作不支持切换上下文。',
+      }
+    }
+    if (
       input.storedBinding.configurationFingerprint
       && !input.fingerprintMatches(input.storedBinding.configurationFingerprint, input.targetBindingFingerprint)
     ) {
+      const sameContinuationDomain = input.driverSupportsResume
+        && Boolean(input.targetContinuationKey)
+        && input.storedBinding.continuationKey === input.targetContinuationKey
+      if (sameContinuationDomain) {
+        return {
+          type: 'resume_existing',
+          nativeThreadId: input.storedBinding.nativeThreadId,
+          allowDeterministicFallback: canAutoHandoff,
+          fallbackReason: 'auto_handoff',
+        }
+      }
       if (canAutoHandoff) {
         return { type: 'create_with_handoff', mode: 'auto_handoff' }
       }
@@ -80,6 +116,7 @@ export function decideProviderSessionTransition(input: ProviderSessionTransition
       type: 'resume_existing',
       nativeThreadId: input.storedBinding.nativeThreadId,
       allowDeterministicFallback: canAutoHandoff,
+      fallbackReason: 'resume_failed',
     }
   }
   if (input.loadedHandle?.matchesTargetDriver) {

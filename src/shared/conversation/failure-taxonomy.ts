@@ -37,7 +37,7 @@ const UNSAFE_RESUME_DAEMON_CODES = new Set(['E_BUSY', 'E_DENIED', 'E_UNKNOWN', '
 const ACCOUNT_OR_CONFIG_MISMATCH_PATTERN =
   /此对话属于原引擎账号或配置|原配置已变化|原引擎配置指纹已变化|configuration fingerprint/i
 const SESSION_IN_USE_PATTERN =
-  /is closing|in use|already loaded|\bbusy\b|timed out|timeout|aborted|尚未确认完成|仍在运行/i
+  /is closing|in use|already loaded|session is already active|\bbusy\b|timed out|timeout|aborted|尚未确认完成|仍在运行/i
 const USAGE_LIMIT_PATTERN =
   /rate[\s_-]?limit|usage[\s_-]?limit|too many requests|\b429\b|quota exceeded|try again in|限流|额度/i
 const AUTH_REQUIRED_PATTERN =
@@ -47,7 +47,7 @@ const MODEL_UNAVAILABLE_PATTERN =
 const CONTEXT_WINDOW_PATTERN =
   /context[\s_-]?length|context[\s_-]?window|too many tokens|maximum context|prompt is too long|上下文.*超|超出上下文/i
 const SESSION_NOT_FOUND_PATTERN =
-  /not found|no conversation found|no such thread|missing thread|unknown thread|cannot resume|session.*expired|无法恢复原会话|原生会话.*不存在/i
+  /not found|no conversation found|no such thread|missing thread|unknown thread|unknown session|cannot resume|failed to rebuild agent|corrupted thought signature|session.*expired|无法恢复原会话|原生会话.*不存在/i
 const TRANSIENT_NETWORK_PATTERN =
   /econnreset|econnrefused|etimedout|socket hang up|fetch failed|network error|\b502\b|\b503\b|\b504\b|网络/i
 const CANCELLED_PATTERN = /cancelled|canceled|interrupted|用户停止|已停止|已取消/i

@@ -598,9 +598,11 @@ export class ClaudeDriver implements ConversationDriverSession {
     }
     if (resume) {
       const saved = await deadline(this.sessionInfo(id, { dir: cwd }), 5_000, 'Claude 原生会话检查超时。')
-      if (saved?.sessionId !== id || !saved.cwd
-        || comparePath(realpathSync.native(saved.cwd)) !== comparePath(realpathSync.native(cwd))) {
-        throw new DaemonError('E_CONFLICT', 'Claude 未在原工程找到要恢复的原生会话。')
+      if (!saved?.sessionId || saved.sessionId !== id) {
+        throw new Error('Claude 原生会话不存在或已清理，将自动带入历史上下文继续。')
+      }
+      if (!saved.cwd || comparePath(realpathSync.native(saved.cwd)) !== comparePath(realpathSync.native(cwd))) {
+        throw new DaemonError('E_CONFLICT', 'Claude 原生会话与当前工程目录不一致。')
       }
     }
     const thread = this.create(id, available, resume, artifactMcp, this.resolvePermissionMode(runtimeMode), developerInstructions)

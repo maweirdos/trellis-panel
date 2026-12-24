@@ -14,8 +14,8 @@ import type { ConversationDelegationCall, ConversationDelegationReply, Conversat
 import type { OpenArtifactMcpGrant } from '@shared/open-artifact'
 import type { WorkcopyOwner } from '@shared/workcopy-use'
 import { listRegisteredAcpDrivers } from './acp/driver'
-import { claudeBindingKey, claudeConfigurationKey } from './claude/config'
-import { codexBindingKey, codexConfigurationKey } from './codex/config'
+import { claudeBindingKey, claudeConfigurationKey, claudeContinuationKey } from './claude/config'
+import { codexBindingKey, codexConfigurationKey, codexContinuationKey } from './codex/config'
 import { reconcileCodexProcessClosed } from './codex/process-owner'
 import type { ProviderAdapterV2, ProviderAdapterV2Event } from './core/ProviderAdapter'
 import { RASTER_ATTACHMENTS, type ConversationPromptAttachmentSupport } from './core/attachment-input'
@@ -199,6 +199,15 @@ export interface ConversationThreadSelection {
   readonly effort?: string
 }
 
+export interface ConversationInjectHistoryInput {
+  readonly nativeThreadId: string
+  readonly framing: string
+  readonly messages: readonly {
+    readonly role: 'user' | 'assistant'
+    readonly text: string
+  }[]
+}
+
 export interface ConversationDriverSession {
   readonly protocolVersion?: 1 | 2
   readonly processOwner?: WorkcopyOwner
@@ -215,6 +224,8 @@ export interface ConversationDriverSession {
     onStarted?: (nativeThreadId: string, selection: ConversationThreadSelection) => void): Effect.Effect<string, Error>
   resumeThread?(input: ConversationResumeThreadInput): Effect.Effect<string, Error>
   forkThread?(input: ConversationForkThreadInput): Effect.Effect<string, Error>
+  /** 向新建原生线程注入结构化历史上下文；返回 false 表示当前引擎协议不支持该能力，可安全回退到文本交接。 */
+  injectHistory?(input: ConversationInjectHistoryInput): Effect.Effect<boolean, Error>
   detachThread?(input: { readonly nativeThreadId: string; assertCurrent(): void }): Effect.Effect<ConversationThreadDetachConfirmation, Error>
   canConfirmWindowsJobClose?(nativeThreadId: string): boolean
   interruptTurn?(input: ConversationInterruptTurnInput): Effect.Effect<void, Error>
@@ -246,6 +257,8 @@ export interface ConversationDriverRegistration {
   readonly modelAtLaunch?: true
   readonly configurationKey?: (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer, cwd?: string) => string
   readonly bindingKey?: (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer, cwd?: string) => string
+  /** 同存储续接域标识：用于在安全边界内判断不同账号/配置是否允许优先尝试原生 thread/resume。 */
+  readonly continuationKey?: (env?: NodeJS.ProcessEnv, fingerprintKey?: Buffer, cwd?: string) => string
   readonly catalogKey?: (fingerprintKey?: Buffer, cwd?: string) => string | undefined
   /** Drivers with a local catalog can describe it without opening a session. */
   readonly localCatalog?: () => ConversationDriverDescriptor
@@ -298,6 +311,7 @@ const codex: ConversationDriverRegistration = {
   configurationKey: codexConfigurationKey,
   catalogKey: nativeCatalogKey('codex'),
   bindingKey: codexBindingKey,
+  continuationKey: codexContinuationKey,
   turnModelOptions: true,
   capabilities: {
     modelSwitch: 'per-turn',
@@ -328,6 +342,7 @@ const claude: ConversationDriverRegistration = {
   configurationKey: claudeConfigurationKey,
   catalogKey: nativeCatalogKey('claude'),
   bindingKey: claudeBindingKey,
+  continuationKey: claudeContinuationKey,
   turnModelOptions: true,
   capabilities: {
     modelSwitch: 'hot-call',
@@ -378,12 +393,14 @@ export function createConversationDriverRegistry(
     if (!fingerprintKey) return registration
     const configuration = registration.configurationKey
     const binding = registration.bindingKey
+    const continuation = registration.continuationKey
     const catalog = registration.catalogKey
     return {
       ...registration,
       ...(catalog && { catalogKey: (_key, cwd) => catalog(fingerprintKey, cwd) }),
       ...(configuration && { configurationKey: (env, _key, cwd) => configuration(env, fingerprintKey, cwd) }),
       ...(binding && { bindingKey: (env, _key, cwd) => binding(env, fingerprintKey, cwd) }),
+      ...(continuation && { continuationKey: (env, _key, cwd) => continuation(env, fingerprintKey, cwd) }),
       open: input => registration.open({ ...input, fingerprintKey }),
     }
   }

@@ -65,7 +65,7 @@ Crux 原生会话命令、队列、快照和引擎调用由 daemon 持有。主�
 
 同一受保护的 daemon 状态目录使用同一个 `conversation-driver-fingerprint.v1` 密钥计算引擎配置指纹。把指纹写入新库，密钥留在 daemon。配置、凭据身份或物理工程变化时拒绝复用原绑定。损坏或被重定向的密钥阻止准入，不重新生成。纯读取无需启动引擎。
 
-`conversation_v2_native_bindings.acp_protocol_version` 为可空整数，ACP 写入真实协商值 `1` 或 `2`，其他驱动写 `NULL`。旧库增加可空列。仅原本限定 v2 的 `local-*` 可按旧规则核对缺版本记录。核对实例、原生会话、配置指纹与版本后才可恢复。恢复失败保留历史，禁止自动另开 ACP 会话或重复发送。ZCode 进程只绑定一个原生会话，切换时等待在途回合与审批收尾。
+`conversation_v2_native_bindings.acp_protocol_version` 为可空整数，ACP 写入真实协商值 `1` 或 `2`，其他驱动写 `NULL`；`continuation_key` 记录同存储或同后端续接域指纹（由 daemon HMAC 密钥签名）。旧库自动补齐可空列。同 ACP 实例恢复时按实例、原生会话与协商版本（仅原本限定 v2 的 `local-*` 按旧规则兼容缺版本记录）核对：同一续接域先尝试原生恢复，会话丢失或损坏（不含占用、鉴权、限流与网络错误）以及跨实例、协议升级或配置漂移场景，按 `ProviderSessionTransitionPolicy` 自动在全新原生会话带入结构化历史继续；严格操作（如压缩或委派回送）仍拒绝跨配置与跨版本恢复。ZCode 进程只绑定一个原生会话，恢复建链需要新原生会话时须先确认无在途回合、待审批请求与同进程共享会话，再关闭旧进程并重开后创建新会话。
 
 `runtime.conversationDrivers` 返回 `instanceId`、`driverKind`、显示名与 `taskAccess`。普通讨论要求 `ordinaryTaskAccess`，只读规划要求 `planningAccess`，托管执行要求 `executionAccess` 和 `executionAdapterVersion`。受控目录只可在授权的空目录内按用途查询。设置中的安装、握手、角色和选模均不能改变这些权限。
 
