@@ -1,5 +1,5 @@
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync, mkdirSync } from 'fs'
-import { join, resolve, sep, extname, basename, dirname, relative } from 'path'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync, rmSync, mkdirSync } from 'node:fs'
+import { join, resolve, sep, extname, basename, dirname, relative } from 'node:path'
 import yaml from 'js-yaml'
 import type {
   ExtEntry,
@@ -8,82 +8,29 @@ import type {
   HookRegistration,
   LifecycleHook,
   PackageEntry,
-  PlatformProfile,
   PlatformStatus,
   StudioConfig,
   StudioScan,
   WorkflowInfo,
   WorkflowStructure
-} from '../../shared/types'
+} from '@shared/types'
+import { isDir, readFileEntry } from './project-files'
+import { hasPlatformMarker, STUDIO_PLATFORMS as PLATFORMS } from './trellis-platforms'
 
 /**
  * Studio（定制中心）服务 —— 读取/写回 .trellis 与各 AI 平台目录中的
  * workflow、slash 命令、子代理、技能、钩子与 config.yaml。
- * 布局遵循 Trellis 官方文档（docs.trytrellis.app → advanced/*）。
  */
 
-/* ---------------- 平台目录（22 平台） ---------------- */
-
-export const PLATFORMS: PlatformProfile[] = [
-  { id: 'claude', name: 'Claude Code', marker: '.claude', installFlag: '—（基础平台）', capabilities: ['commands', 'agents', 'skills', 'hooks', 'workflows'], dirs: ['.claude'], invocationHint: '/trellis:{name}' },
-  { id: 'cursor', name: 'Cursor', marker: '.cursor', installFlag: '--cursor', capabilities: ['commands', 'agents', 'skills', 'hooks', 'workflows'], dirs: ['.cursor'], invocationHint: '/trellis-{name}' },
-  { id: 'opencode', name: 'OpenCode', marker: '.opencode', installFlag: '--opencode', capabilities: ['commands', 'agents', 'skills', 'hooks', 'workflows'], dirs: ['.opencode'], invocationHint: '/trellis:{name}' },
-  { id: 'codex', name: 'Codex', marker: '.codex', installFlag: '--codex', capabilities: ['agents', 'skills', 'hooks', 'workflows'], dirs: ['.codex', '.agents'], invocationHint: '/trellis-{name}（skills）' },
-  { id: 'gemini', name: 'Gemini CLI', marker: '.gemini', installFlag: '--gemini', capabilities: ['commands', 'agents', 'skills', 'hooks'], dirs: ['.gemini'], invocationHint: '/trellis:{name}' },
-  { id: 'copilot', name: 'GitHub Copilot', marker: '.github/copilot-instructions.md', installFlag: '--copilot', capabilities: ['commands', 'agents', 'skills', 'hooks'], dirs: ['.github'], invocationHint: 'prompt 文件选择器' },
-  { id: 'kiro', name: 'Kiro', marker: '.kiro', installFlag: '--kiro', capabilities: ['agents', 'skills'], dirs: ['.kiro'], invocationHint: '@trellis:{name}' },
-  { id: 'qoder', name: 'Qoder', marker: '.qoder', installFlag: '--qoder', capabilities: ['commands', 'skills', 'agents'], dirs: ['.qoder'], invocationHint: '/trellis-{name}（CLI）' },
-  { id: 'codebuddy', name: 'CodeBuddy', marker: '.codebuddy', installFlag: '--codebuddy', capabilities: ['commands', 'agents', 'skills', 'hooks'], dirs: ['.codebuddy'], invocationHint: '/trellis:{name}' },
-  { id: 'droid', name: 'Factory Droid', marker: '.factory', installFlag: '--droid', capabilities: ['commands', 'agents', 'skills', 'hooks'], dirs: ['.factory'], invocationHint: '/trellis:{name}' },
-  { id: 'pi', name: 'Pi Agent', marker: '.pi', installFlag: '--pi', capabilities: ['commands', 'agents', 'hooks'], dirs: ['.pi'], invocationHint: '/trellis-{name}' },
-  { id: 'omp', name: 'Oh My Pi', marker: '.omp', installFlag: '--omp', capabilities: ['agents', 'skills'], dirs: ['.omp'], invocationHint: '@trellis:{name}' },
-  { id: 'kilo', name: 'Kilo', marker: '.kilocode', installFlag: '--kilo', capabilities: ['workflows', 'skills'], dirs: ['.kilocode'], invocationHint: '/{name}.md' },
-  { id: 'antigravity', name: 'Antigravity', marker: '.agent', installFlag: '--antigravity', capabilities: ['workflows', 'skills'], dirs: ['.agent'], invocationHint: 'workflow 目录' },
-  { id: 'devin', name: 'Devin', marker: '.devin', installFlag: '--devin', capabilities: ['workflows', 'skills'], dirs: ['.devin'], invocationHint: '/trellis-{name}' },
-  { id: 'zcode', name: 'ZCode', marker: '.zcode', installFlag: '--zcode', capabilities: ['skills'], dirs: ['.zcode'], invocationHint: 'skill 匹配' },
-  { id: 'trae', name: 'Trae', marker: '.trae', installFlag: '--trae', capabilities: ['skills'], dirs: ['.trae'], invocationHint: 'skill 匹配' },
-  { id: 'grok', name: 'Grok Build', marker: '.grok', installFlag: '--grok', capabilities: ['skills'], dirs: ['.grok'], invocationHint: 'skill 匹配' },
-  { id: 'kimi', name: 'Kimi Code', marker: '.kimi', installFlag: '--kimi', capabilities: ['skills'], dirs: ['.kimi'], invocationHint: 'skill 匹配' },
-  { id: 'snow', name: 'Snow CLI', marker: '.snow', installFlag: '--snow', capabilities: ['skills'], dirs: ['.snow'], invocationHint: 'skill 匹配' },
-  { id: 'reasonix', name: 'Reasonix', marker: '.reasonix', installFlag: '--reasonix', capabilities: ['skills'], dirs: ['.reasonix'], invocationHint: 'skill 匹配' },
-  { id: 'windsurf', name: 'Windsurf（已弃用）', marker: '.windsurf', installFlag: '--windsurf', capabilities: ['skills'], dirs: ['.windsurf'], invocationHint: '—' }
-]
-
-/** 共享技能层（agentskills.io 标准）：所有平台都读 */
-const SHARED_SKILLS_DIRS = ['.agents/skills']
+export { PLATFORMS }
 
 /* ---------------- 基础工具 ---------------- */
-
-function isDir(p: string): boolean {
-  try {
-    return statSync(p).isDirectory()
-  } catch {
-    return false
-  }
-}
-
-function entryInfo(dir: string, name: string): FileEntry | null {
-  const p = join(dir, name)
-  try {
-    const st = statSync(p)
-    return {
-      name,
-      path: p,
-      kind: st.isDirectory() ? 'dir' : 'file',
-      size: st.size,
-      mtime: st.mtimeMs,
-      ext: st.isDirectory() ? '' : extname(name).toLowerCase()
-    }
-  } catch {
-    return null
-  }
-}
 
 function listFiles(dir: string, exts?: string[]): FileEntry[] {
   if (!isDir(dir)) return []
   const out: FileEntry[] = []
   for (const name of readdirSync(dir).sort()) {
-    const e = entryInfo(dir, name)
+    const e = readFileEntry(dir, name)
     if (!e || e.kind !== 'file') continue
     if (exts && !exts.includes(e.ext)) continue
     out.push(e)
@@ -174,7 +121,7 @@ const SKILL_DIRS: Array<{ platform: string | 'shared'; dir: string }> = [
 ]
 
 function invocationFor(style: string, rel: string): string {
-  // rel: 相对命令目录的路径，如 trellis/deploy-check.md 或 trellis-deploy-check.md
+  // rel: 相对命令目录的路径
   const noExt = rel.replace(/\.(md|toml|prompt\.md)$/i, '')
   if (style === 'nested') {
     const parts = noExt.split('/')
@@ -215,7 +162,7 @@ function scanCommandDirs(root: string, out: ExtEntry[], counts: Map<string, Plat
         const c = counts.get(spec.platform)
         if (c) c.commands += 1
       }
-      // 子目录（claude/opencode 的 trellis/ 分组）
+      // 子目录（按宿主分组）
       for (const name of readdirSync(dir).sort()) {
         const child = join(dir, name)
         if (isDir(child) && !name.startsWith('.')) walk(child, rel ? `${rel}/${name}` : name)
@@ -407,7 +354,7 @@ export function parseWorkflowStructure(raw: string): WorkflowStructure {
       const step = /^####\s+(\d+\.\d+\.?.*)$/.exec(line)
       if (step) curPhase.steps.push(step[1].trim())
     }
-    // 仅整行独立的标签才算结构（说明文字/表格里的内联提及不算，与 trellis 解析器一致）
+    // 仅整行独立的标签才算结构（说明文字/表格里的内联提及不算，与命令解析器一致）
     const stateTag = /^\s*\[workflow-state:([\w-]+)\]\s*$/.exec(line)
     if (stateTag && !structure.states.includes(stateTag[1])) structure.states.push(stateTag[1])
     const tag = /^\[([A-Za-z0-9_,\s*\-]+)\]\s*$/.exec(line.trim())
@@ -444,11 +391,11 @@ export function validateWorkflow(raw: string): string[] {
 
 function scanWorkflows(root: string): WorkflowInfo[] {
   const out: WorkflowInfo[] = []
-  const trellis = join(root, '.trellis')
+  const metadata = join(root, '.trellis')
 
   // task.json 中的 workflow pin 计数
   const pins = new Map<string, Array<{ dirName: string; title: string }>>()
-  const tasksRoot = join(trellis, 'tasks')
+  const tasksRoot = join(metadata, 'tasks')
   if (isDir(tasksRoot)) {
     for (const name of readdirSync(tasksRoot).sort()) {
       const dir = join(tasksRoot, name)
@@ -491,9 +438,9 @@ function scanWorkflows(root: string): WorkflowInfo[] {
     })
   }
 
-  const globalFile = join(trellis, 'workflow.md')
+  const globalFile = join(metadata, 'workflow.md')
   if (existsSync(globalFile)) push(globalFile, 'global')
-  const savedDir = join(trellis, 'workflows')
+  const savedDir = join(metadata, 'workflows')
   if (isDir(savedDir)) {
     for (const e of listFiles(savedDir, ['.md'])) push(e.path, 'saved')
   }
@@ -622,7 +569,7 @@ export function scanStudio(root: string): StudioScan {
 
   const platforms: PlatformStatus[] = PLATFORMS.map((p) => ({
     ...p,
-    detected: existsSync(join(root, p.marker)),
+    detected: hasPlatformMarker(root, p.marker),
     counts: counts.get(p.id) ?? { commands: 0, agents: 0, skills: 0, hooks: 0 }
   }))
 
@@ -681,7 +628,7 @@ export function studioWriteText(
     try {
       const st = statSync(p)
       if (Math.abs(st.mtimeMs - expectedMtime) > 50) {
-        return { ok: false, conflict: true, error: '文件已被外部修改（可能是 trellis update 或 AI 工具），请刷新后重试' }
+        return { ok: false, conflict: true, error: '文件已被外部修改（请检查工程工具的更新），请刷新后重试' }
       }
     } catch {
       // 新文件——允许
@@ -722,7 +669,7 @@ export interface SyncResult {
 
 /**
  * 把一个命令/子代理/技能同步到缺失的平台（内容原样复制，路径按各平台布局适配）。
- * 命令：nested 风格（claude 系 trellis/{name}.md）↔ hyphen 风格（trellis-{name}.md）互转；
+ * 命令：nested 风格（按命令分组存放）↔ hyphen 风格（以连字符分隔）互转；
  *       gemini 目标转成 TOML prompt。子代理仅在格式相同（md/toml/json）时同步。
  */
 export function syncExtensionToPlatforms(
@@ -798,7 +745,7 @@ export function syncExtensionToPlatforms(
 
 const WORKFLOW_TEMPLATE = (id: string): string => `# ${id}
 
-由 Trellis Panel 创建的 workflow 变体。请保留解析器契约：
+由 crux 创建的 workflow 变体。请保留解析器契约：
 "## Phase Index"、"## Phase N: …"、"#### X.Y" 步骤、[workflow-state:*] 配对标签。
 
 ## Phase Index

@@ -1,0 +1,39 @@
+{
+  "name": "@crux/mobile-app",
+  "version": "0.1.0",
+  "description": "Crux Mobile Remote Control (PWA + Capacitor iOS & Android)",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "dev": "node ../../node_modules/vite/bin/vite.js --config vite.config.ts --host 0.0.0.0",
+    "build": "node ../../scripts/build-mobile.mjs",
+    "typecheck": "node ../../node_modules/typescript/bin/tsc --noEmit -p tsconfig.json",
+    "brand:sync": "node scripts/sync-brand-assets.mjs",
+    "cap:sync": "cap sync",
+    "cap:sync:android": "cap sync android",
+    "cap:sync:ios": "cap sync ios",
+    "cap:ios": "cap open ios",
+    "cap:android": "cap open android",
+    "cap:build:android": "cap sync android && node -e \"import('node:child_process').then(({spawnSync})=>{const cmd=process.platform==='win32'?'gradlew.bat':'./gradlew';const r=spawnSync(cmd,['assembleDebug'],{cwd:'android',stdio:'inherit',shell:process.platform==='win32'});if(r.error)throw r.error;process.exit(r.status??1)})\"",
+    "cap:doctor": "cap doctor"
+  },
+  "dependencies": {
+    "@capacitor/app": "9.0.2",
+    "@capacitor/barcode-scanner": "4.0.1",
+    "@capacitor/core": "9.2.0",
+    "@capacitor/haptics": "9.0.0",
+    "@capacitor/keyboard": "9.0.0",
+    "@capacitor/network": "9.0.2",
+    "@capacitor/preferences": "9.0.2",
+    "@capacitor/status-bar": "9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/android": "9.2.0",
+    "@capacitor/cli": "9.2.0",
+    "@capacitor/ios": "9.2.0"
+  }
+}

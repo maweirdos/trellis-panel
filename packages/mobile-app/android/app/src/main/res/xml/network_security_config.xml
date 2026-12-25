@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Crux Mobile Android Network Security Policy
+
+  Android's Network Security Configuration XML does not support CIDR blocks
+  (such as RFC1918 LAN 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, or Tailscale
+  CGNAT 100.64.0.0/10) inside <domain-config>. To let users pair and connect
+  to their own Crux Desktop Daemon over LAN or WireGuard-encrypted Tailnet IPs
+  without ERR_CLEARTEXT_NOT_PERMITTED, <base-config> permits cleartext IP/host
+  transport while strictly trusting only system root CAs for HTTPS/WSS.
+
+  On untrusted or public networks, always expose the desktop gateway via HTTPS/WSS
+  (for example `tailscale serve` https://*.ts.net or Cloudflare Tunnel).
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">localhost</domain>
+        <domain includeSubdomains="true">local</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
+
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>

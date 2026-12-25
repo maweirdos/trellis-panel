@@ -1,42 +1,31 @@
-import { useEffect, useMemo, useState } from 'react'
-import { X, FileText, Copy, FileWarning, Code2, BookOpen, Pin, PinOff } from 'lucide-react'
-import { api } from '../api'
-import { useApp } from '../store'
 import { clsx } from 'clsx'
-import { MarkdownView } from './MarkdownView'
-import { JsonTree } from './JsonTree'
+import { X, FileText, Copy, FileWarning, Code2, BookOpen, Pin, PinOff } from 'lucide-react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { Button } from '@/my/ui'
+import { ArtifactReader } from '@/reader/ArtifactReader'
+import { DocumentDiffPanel } from '@/reader/DocumentDiffPanel'
+import { ReaderNoticeStrip, ReaderVersionBar } from '@/reader/ReaderVersionBar'
+import { useDocumentReader } from '@/reader/use-document-reader'
+import { useApp } from '@/store'
+import { fmtBytes } from '@/utils/format'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
+import { useEscLayer } from '@/utils/use-esc-layer'
+import type { FileEntry } from '@shared/types'
+import { relativePathUnderRoot } from '@workspace/reader/reader-paths'
 import { CodeView } from './CodeView'
-import { fmtBytes } from '../utils/format'
-import type { JSX } from 'react'
-import type { FileEntry } from '../../../shared/types'
+import { JsonTree } from './JsonTree'
 
 /**
  * 产物查看器（图形化优先）：
  * - 多标签页（VS Code 模型：预览标签复用、可固定）
- * - .json → 可折叠 JSON 树（默认） / 高亮源码
- * - .jsonl → 记录流卡片（默认） / 高亮源码
- * - 代码/配置 → 语法高亮 + 行号
- * - .md → 渲染视图（默认） / 原文
+ * - S0 G2 第三片：装载/错误/版本契约统一走 useDocumentReader（documentRead +
+ *   阅读会话 + 定向变更信号），与 Tasks / TaskDetail 同一套，不另写一份。
+ * - 正文专项渲染保留（零回归）：.json → 可折叠 JSON 树、.jsonl → 记录流卡片、
+ *   代码/配置 → 语法高亮；markdown / task.json / 上下文清单走共享 ArtifactReader。
+ * - 源码视图（graphic/raw）由查看器自己的按钮控制（ArtifactReader 隐藏内置切换）。
  */
 
 const JSONL_CAP = 300
-
-function useFileContent(path: string): { loading: boolean; content?: string; error?: string } {
-  const [state, setState] = useState<{ loading: boolean; content?: string; error?: string }>({ loading: true })
-  useEffect(() => {
-    let alive = true
-    setState({ loading: true })
-    api.readTextFile(path).then((res) => {
-      if (!alive) return
-      if (res.ok) setState({ loading: false, content: res.content })
-      else setState({ loading: false, error: res.error })
-    })
-    return () => {
-      alive = false
-    }
-  }, [path])
-  return state
-}
 
 /* ---------------- JSONL record stream ---------------- */
 
@@ -63,24 +52,24 @@ function JsonlRecord({ line, idx }: { line: string; idx: number }): JSX.Element 
     <button
       onClick={() => setOpen((o) => !o)}
       className={clsx(
-        'w-full rounded-lg border px-3 py-2 text-left transition-colors',
-        open ? 'border-leaf-dim/40 bg-ink-850' : 'border-ink-700 bg-ink-850/50 hover:border-ink-500'
+        'w-full rounded-my-base border px-3 py-2 text-left transition-colors',
+        open ? 'border-my-line-accent-subtle bg-my-layer-1' : 'border-my-line bg-my-surface-1 hover:border-my-line-strong'
       )}
     >
       <div className="flex items-center gap-2">
-        <span className="shrink-0 rounded bg-ink-750 px-1.5 font-mono text-[10px] text-mist-400">#{idx + 1}</span>
+        <span className="shrink-0 rounded-my-base bg-my-layer-3 px-1.5 font-mono text-my-2xs text-my-secondary">#{idx + 1}</span>
         {parsed === undefined ? (
-          <span className="text-[11px] text-rose-300">JSON 解析失败（原文见源码视图）</span>
+          <span className="text-my-xs text-my-danger-text">JSON 解析失败（原文见源码视图）</span>
         ) : (
           <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             {chips.map(([k, v]) => (
-              <span key={k} className="truncate font-mono text-[10.5px] text-mist-400">
-                <span className="text-violet-300/80">{k}</span>={v}
+              <span key={k} className="truncate font-mono text-my-2xs text-my-secondary">
+                <span className="text-my-label-purple-text">{k}</span>={v}
               </span>
             ))}
           </div>
         )}
-        <span className="ml-auto shrink-0 text-[10px] text-mist-600">{open ? '收起' : '展开'}</span>
+        <span className="ml-auto shrink-0 text-my-2xs text-my-tertiary">{open ? '收起' : '展开'}</span>
       </div>
       {open && parsed !== undefined && (
         <div className="mt-2">
@@ -97,24 +86,43 @@ function JsonlView({ content }: { content: string }): JSX.Element {
   return (
     <div className="space-y-1.5">
       {lines.length > JSONL_CAP && (
-        <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-300">
+        <div className="rounded-my-base border border-my-line-warning bg-my-warning-subtle px-3 py-1.5 text-my-xs text-my-warning-text">
           共 {lines.length} 行，仅展示前 {JSONL_CAP} 行
         </div>
       )}
       {shown.map((l, i) => (
         <JsonlRecord key={i} line={l} idx={i} />
       ))}
-      {lines.length === 0 && <div className="py-6 text-center text-xs text-mist-500">空文件</div>}
+      {lines.length === 0 && <div className="py-6 text-center text-my-xs text-my-tertiary">空文件</div>}
     </div>
   )
 }
 
-/* ---------------- content by file type ---------------- */
+/* ---------------- 内容装载（共享 reader 契约） ---------------- */
 
 export type ArtifactMode = 'graphic' | 'raw'
 
-function ArtifactContent({ file, mode }: { file: FileEntry; mode: ArtifactMode }): JSX.Element {
-  const { loading, content, error } = useFileContent(file.path)
+function ViewerBody({
+  file,
+  mode,
+  relativePath,
+  onDisplayedText
+}: {
+  file: FileEntry
+  mode: ArtifactMode
+  relativePath: string | null
+  onDisplayedText: (text: string | null) => void
+}): JSX.Element {
+  const projectRoot = useApp((s) => s.snapshot?.meta.root ?? '')
+  const widthPref = useApp((s) => s.readerWidthPref)
+  const reader = useDocumentReader({
+    workspaceId: projectRoot,
+    relativePath,
+    absolutePath: file.path
+  })
+
+  const content = reader.displayedText
+  useLayoutEffect(() => { onDisplayedText(content) }, [content, onDisplayedText])
   const isMd = /\.(md|markdown)$/i.test(file.ext || file.name)
   const isJson = /\.json$/i.test(file.name)
   const isJsonl = /\.jsonl$/i.test(file.name)
@@ -127,41 +135,103 @@ function ArtifactContent({ file, mode }: { file: FileEntry; mode: ArtifactMode }
     }
   }, [isJson, content])
 
-  if (loading) return <div className="p-6 text-xs text-mist-500">加载中…</div>
-  if (error)
-    return (
-      <div className="flex items-center gap-2 p-6 text-xs text-rose-300">
-        <FileWarning size={14} /> {error}
-      </div>
-    )
+  const session = reader.session
+  const displayedRevision = session?.displayed?.revision ?? reader.doc?.revision ?? null
+  const baseRevision = session?.base?.revision ?? null
+  const latestRevision = session?.latest?.revision ?? null
+  const diffTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const bodyRef = useRef<HTMLDivElement | null>(null)
 
-  if (mode === 'raw') {
-    return (
-      <div className="mx-auto max-w-5xl px-8 py-6">
-        <CodeView content={content ?? ''} ext={isMd ? '.txt' : file.ext} />
-      </div>
-    )
+  const openDiffFrom = (m: 'pending' | 'git-latest-commit', el: HTMLButtonElement | null): void => {
+    if (el !== null) diffTriggerRef.current = el
+    reader.openDiff(m)
   }
 
-  const graphic = (
-    <>
-      {isMd && <MarkdownView content={content ?? ''} />}
-      {isJson &&
-        (parsedJson !== undefined ? (
-          <JsonTree data={parsedJson} />
-        ) : (
-          <>
-            <div className="mb-2 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-[11px] text-amber-300">
-              JSON 解析失败，展示源码
-            </div>
-            <CodeView content={content ?? ''} ext={file.ext} />
-          </>
-        ))}
-      {isJsonl && <JsonlView content={content ?? ''} />}
-      {!isMd && !isJson && !isJsonl && <CodeView content={content ?? ''} ext={file.ext} />}
-    </>
+  if (reader.loading) return <div className="p-6 text-my-xs text-my-tertiary">加载中…</div>
+  if (reader.requestError !== null && content === null)
+    return (
+      <div className="flex items-center gap-2 p-6 text-my-xs text-my-danger-text">
+        <FileWarning size={14} /> {reader.requestError}
+      </div>
+    )
+
+  // 共享正文（markdown / task.json 卡片 / 上下文清单）：走 ArtifactReader，
+  // 隐藏其内置 渲染/原文 切换（查看器头部已有同职责按钮）
+  const useSharedReader = isMd || reader.displayedParsed?.kind === 'task-json' || reader.displayedParsed?.kind === 'context-manifest'
+
+  return (
+    <div ref={bodyRef} className="mx-auto w-full px-8 py-6" style={useSharedReader ? { maxWidth: `${widthPref}px` } : undefined}>
+      {reader.legacy ? (
+        <p className="mb-2 text-my-xs text-my-secondary">
+          该文件不在当前项目内：使用普通读取打开，不提供版本比较与变更提示。
+        </p>
+      ) : (
+        <ReaderVersionBar
+          displayedRevision={displayedRevision}
+          baseRevision={baseRevision}
+          latestRevision={latestRevision}
+          pending={reader.pendingUpdate}
+          onReadNew={(trigger) => {
+            if (trigger !== null) diffTriggerRef.current = trigger
+            void reader.applyNewVersionAnchored(bodyRef.current)
+          }}
+          onComparePending={(trigger) => openDiffFrom('pending', trigger)}
+          onCompareGit={(trigger) => openDiffFrom('git-latest-commit', trigger)}
+          onRebase={() => reader.rebaseToCurrent()}
+          showWidthPref={false}
+        />
+      )}
+      <ReaderNoticeStrip
+        requestError={reader.requestError}
+        unreadableNotice={reader.unreadableNotice}
+        anchorNotice={null}
+        onDismissAnchor={() => undefined}
+        onRetry={() => reader.reload()}
+      />
+      {reader.diff !== null ? (
+        <div className="pt-3">
+          <DocumentDiffPanel
+            state={reader.diff}
+            displayedRevision={displayedRevision}
+            latestRevision={latestRevision}
+            onClose={() => reader.closeDiff()}
+            returnFocusRef={diffTriggerRef}
+          />
+        </div>
+      ) : mode === 'raw' ? (
+        <div className="mx-auto max-w-5xl pt-3">
+          <CodeView content={content ?? ''} ext={isMd ? '.txt' : file.ext} />
+        </div>
+      ) : useSharedReader ? (
+        <div className="pt-3">
+          <ArtifactReader
+            relativePath={relativePath ?? file.name}
+            rawText={content}
+            parsed={reader.displayedParsed}
+            diagnostics={reader.diagnostics}
+            maxWidthPx={widthPref}
+            hideViewToggle
+          />
+        </div>
+      ) : (
+        <div className="mx-auto max-w-5xl pt-3">
+          {isJson &&
+            (parsedJson !== undefined ? (
+              <JsonTree data={parsedJson} />
+            ) : (
+              <>
+                <div className="mb-2 rounded-my-base border border-my-line-warning bg-my-warning-subtle px-3 py-1.5 text-my-xs text-my-warning-text">
+                  JSON 解析失败，展示源码
+                </div>
+                <CodeView content={content ?? ''} ext={file.ext} />
+              </>
+            ))}
+          {isJsonl && <JsonlView content={content ?? ''} />}
+          {!isJson && !isJsonl && <CodeView content={content ?? ''} ext={file.ext} />}
+        </div>
+      )}
+    </div>
   )
-  return <div className="mx-auto max-w-5xl px-8 py-6">{graphic}</div>
 }
 
 /* ---------------- viewer shell ---------------- */
@@ -172,52 +242,41 @@ export function ArtifactViewer({ projectName }: { projectName: string }): JSX.El
   const closeArtifact = useApp((s) => s.closeArtifact)
   const pinArtifact = useApp((s) => s.pinArtifact)
   const setViewerActive = useApp((s) => s.setViewerActive)
-  const [copied, setCopied] = useState(false)
+  const projectRoot = useApp((s) => s.snapshot?.meta.root ?? '')
   const [mode, setMode] = useState<ArtifactMode>('graphic')
-  const [contentForCopy, setContentForCopy] = useState('')
 
   const activeTab = tabs.find((t) => t.file.path === active) ?? null
   const file = activeTab?.file
+  const relativePath = file !== undefined ? relativePathUnderRoot(projectRoot, file.path) : null
+  const sourceOwner = useMemo(() => ({ projectRoot, path: file?.path }), [projectRoot, file?.path])
+  const [copySource, setCopySource] = useState<{ owner: typeof sourceOwner; text: string | null } | null>(null)
+  const onDisplayedText = useCallback((text: string | null): void => { setCopySource({ owner: sourceOwner, text }) }, [sourceOwner])
+  const contentForCopy = copySource?.owner === sourceOwner ? copySource.text : null
+  const copyOwner = useMemo(() => ({ sourceOwner, text: contentForCopy }), [sourceOwner, contentForCopy])
+  const { status: copyStatus, copy } = useCopyFeedback(copyOwner)
 
   // reset to graphic view when switching files
   useEffect(() => {
     setMode('graphic')
   }, [active])
 
-  // keep a copy of the active content for the copy button (loaded separately, cheap)
-  useEffect(() => {
-    if (!file) return
-    let alive = true
-    api.readTextFile(file.path).then((res) => {
-      if (alive) setContentForCopy(res.ok ? res.content ?? '' : '')
-    })
-    return () => {
-      alive = false
+  // S0 G2 第三片：Esc 关闭标签走全局 Esc 层（overlay），每次只关一层
+  useEscLayer(activeTab !== null, {
+    kind: 'overlay',
+    id: 'artifact-viewer',
+    onClose: () => {
+      if (activeTab) closeArtifact(activeTab.file.path)
     }
-  }, [file])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && activeTab) closeArtifact(activeTab.file.path)
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [activeTab, closeArtifact])
+  })
 
   if (tabs.length === 0 || !file || !activeTab) return null
 
   const hasGraphic = /\.(md|markdown|json|jsonl|ya?ml|toml|py|ts|tsx|js|mjs|cjs|sh|ps1|cmd|bat|log|sql|css|html|ini|cfg|env|txt)$/i.test(file.name)
 
-  const copy = async (): Promise<void> => {
-    await api.copyToClipboard(contentForCopy)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1600)
-  }
-
   return (
-    <div className="absolute inset-0 z-40 flex animate-fade-in flex-col bg-ink-900">
+    <div className="absolute inset-0 z-40 flex animate-fade-in flex-col bg-my-canvas">
       {/* tab strip */}
-      <div className="flex shrink-0 items-stretch overflow-x-auto border-b border-ink-700 bg-ink-850">
+      <div className="flex shrink-0 items-stretch overflow-x-auto border-b border-my-line bg-my-layer-1">
         {tabs.map((t) => (
           <div
             key={t.file.path}
@@ -227,18 +286,18 @@ export function ArtifactViewer({ projectName }: { projectName: string }): JSX.El
               if (e.button === 1) closeArtifact(t.file.path)
             }}
             className={clsx(
-              'group flex cursor-pointer items-center gap-1.5 border-r border-ink-700 px-3 py-2 text-[11.5px] transition-colors',
-              t.file.path === active ? 'bg-ink-900 text-mist-100' : 'text-mist-400 hover:bg-ink-750/60 hover:text-mist-200'
+              'group flex cursor-pointer items-center gap-1.5 border-r border-my-line px-3 py-2 text-my-xs transition-colors',
+              t.file.path === active ? 'bg-my-canvas text-my-primary' : 'text-my-secondary hover:bg-my-layer-1-hover hover:text-my-primary'
             )}
           >
-            <FileText size={11} className={clsx('shrink-0', t.file.path === active ? 'text-leaf' : 'text-mist-600')} />
+            <FileText size={11} className={clsx('shrink-0', t.file.path === active ? 'text-my-icon-accent' : 'text-my-icon-tertiary')} />
             <span className={clsx('max-w-[160px] truncate', !t.pinned && 'italic')}>{t.file.name}</span>
             <button
               onClick={(e) => {
                 e.stopPropagation()
                 pinArtifact(t.file.path, !t.pinned)
               }}
-              className={clsx('shrink-0 rounded p-0.5 transition-opacity', t.pinned ? 'text-leaf' : 'text-mist-600 opacity-0 hover:text-mist-200 group-hover:opacity-100')}
+              className={clsx('shrink-0 rounded-my-base p-0.5 transition-opacity', t.pinned ? 'text-my-icon-accent' : 'text-my-icon-tertiary opacity-0 hover:text-my-primary group-hover:opacity-100')}
               title={t.pinned ? '取消固定（预览标签）' : '固定标签'}
             >
               {t.pinned ? <Pin size={10} /> : <PinOff size={10} />}
@@ -248,7 +307,7 @@ export function ArtifactViewer({ projectName }: { projectName: string }): JSX.El
                 e.stopPropagation()
                 closeArtifact(t.file.path)
               }}
-              className="shrink-0 rounded p-0.5 text-mist-600 hover:text-rose-300"
+              className="shrink-0 rounded-my-base p-0.5 text-my-icon-tertiary hover:text-my-danger-text"
               title="关闭标签"
             >
               <X size={11} />
@@ -258,44 +317,57 @@ export function ArtifactViewer({ projectName }: { projectName: string }): JSX.El
       </div>
 
       {/* header */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-ink-700 bg-ink-850 px-4 py-2">
-        <FileText size={14} className="shrink-0 text-leaf" />
+      <div className="flex shrink-0 items-center gap-2 border-b border-my-line bg-my-layer-1 px-4 py-2">
+        <FileText size={14} className="shrink-0 text-my-icon-accent" />
         <div className="min-w-0">
-          <div className="truncate font-mono text-[10px] text-mist-500" title={file.path}>
+          <div className="truncate font-mono text-my-2xs text-my-tertiary" title={file.path}>
             {projectName} / 产物 · {fmtBytes(file.size)}
           </div>
         </div>
         <div className="ml-auto flex items-center gap-1.5">
           {hasGraphic && (
-            <button
+            <Button
+              variant="outline"
               onClick={() => pinArtifact(file.path, !activeTab.pinned)}
-              className="btn-outline"
               title={activeTab.pinned ? '取消固定' : '固定标签（固定后不被预览替换）'}
             >
-              {activeTab.pinned ? <Pin size={12} className="text-leaf" /> : <PinOff size={12} />}
-            </button>
+              {activeTab.pinned ? <Pin size={12} className="text-my-icon-accent" /> : <PinOff size={12} />}
+            </Button>
           )}
           {hasGraphic && (
             <button
               onClick={() => setMode((m) => (m === 'graphic' ? 'raw' : 'graphic'))}
-              className={clsx('btn-outline', mode === 'raw' && 'border-leaf-dim/50 text-leaf-soft')}
+              className={clsx(
+                'my-control cursor-pointer whitespace-nowrap rounded-my-base border px-3 transition-colors duration-150',
+                mode === 'raw'
+                  ? 'border-my-line-accent bg-my-accent-subtle text-my-accent-text'
+                  : 'border-my-line-strong text-my-secondary hover:bg-my-layer-transparent-hover'
+              )}
               title="切换 图形化 / 源码 视图"
             >
               {mode === 'graphic' ? <Code2 size={12} /> : <BookOpen size={12} />}
               {mode === 'graphic' ? '源码视图' : '图形视图'}
             </button>
           )}
-          <button onClick={() => void copy()} className="btn-outline">
-            <Copy size={12} /> {copied ? '已复制' : '复制'}
-          </button>
-          <button onClick={() => closeArtifact(file.path)} className="btn-ghost px-2 py-1.5" title="关闭 (Esc)">
+          <Button variant="outline" disabled={contentForCopy === null} aria-disabled={copyStatus === 'copying'} onClick={() => { if (contentForCopy !== null) void copy(contentForCopy) }}>
+            <Copy size={12} aria-hidden="true" /> {copyStatus === 'copied' ? '已复制' : copyStatus === 'copying' ? '正在复制…' : copyStatus === 'error' ? '重试复制' : '复制'}
+          </Button>
+          <button
+            type="button"
+            onClick={() => closeArtifact(file.path)}
+            className="my-icon-control"
+            title="关闭 (Esc)"
+            aria-label="关闭"
+          >
             <X size={15} />
           </button>
         </div>
       </div>
 
+      <div role="status" aria-live="polite" className={copyStatus === 'error' ? 'shrink-0 border-b border-my-line px-4 py-2 text-my-xs text-my-danger-text' : 'sr-only'}>{copyStatus === 'error' ? '复制失败，请重试或选择正文复制' : copyStatus === 'copied' ? '已复制当前展示版本' : ''}</div>
+
       <div className="min-h-0 flex-1 overflow-auto">
-        <ArtifactContent key={file.path} file={file} mode={mode} />
+        <ViewerBody key={`${projectRoot}:${file.path}`} file={file} mode={mode} relativePath={relativePath} onDisplayedText={onDisplayedText} />
       </div>
     </div>
   )

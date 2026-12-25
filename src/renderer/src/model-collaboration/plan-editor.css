@@ -1,0 +1,152 @@
+.collaboration-plan-editor {
+  container: collaboration-plan / inline-size;
+}
+
+.collaboration-plan-settings,
+.collaboration-step-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto repeat(2, minmax(5.5rem, 0.35fr));
+  gap: var(--my-space-10);
+  align-items: end;
+}
+
+.collaboration-plan-settings:not(:has([aria-haspopup='menu'])) {
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(5.5rem, 0.35fr));
+}
+
+.collaboration-step-heading {
+  grid-template-columns: minmax(0, 1fr) minmax(10rem, 0.9fr);
+}
+
+.collaboration-step-heading > :nth-child(3) {
+  grid-column: 1 / -1;
+}
+
+@container collaboration-plan (min-width: 790px) {
+  .collaboration-step-heading:has(> :nth-child(3)) {
+    grid-template-columns: minmax(0, 1fr) minmax(10rem, 1fr) minmax(0, 1fr);
+  }
+
+  .collaboration-step-heading > :nth-child(3) {
+    grid-column: auto;
+  }
+}
+
+.collaboration-plan-body {
+  display: grid;
+  grid-template-columns: minmax(13rem, 0.55fr) minmax(0, 1fr);
+  overflow: hidden;
+}
+
+.collaboration-flow-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-10);
+  padding: var(--my-space-14) var(--my-space-8);
+  background: var(--my-bg-panel-header);
+  border-inline-end: 1px solid var(--my-border-subtle);
+}
+
+.collaboration-flow {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  max-height: calc(var(--my-control-height-sm) * 12);
+}
+
+.collaboration-flow-edges {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--my-space-28);
+  height: 100%;
+  pointer-events: none;
+}
+
+.collaboration-flow-row {
+  display: flex;
+  height: calc(var(--my-control-height-sm) * 2);
+  padding: var(--my-space-2) 0 var(--my-space-2) var(--my-space-32);
+}
+
+.collaboration-flow-step,
+.collaboration-dependency {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+  padding-inline: var(--my-space-8);
+  text-align: start;
+  color: var(--my-txt-secondary);
+}
+
+.collaboration-flow-step {
+  width: 100%;
+}
+
+.collaboration-flow-step:focus-visible,
+.collaboration-dependency:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(-1 * var(--my-focus-width));
+}
+
+.collaboration-flow-step.is-selected .my-item-description {
+  color: var(--my-txt-secondary);
+}
+
+.collaboration-step-fields {
+  padding: var(--my-space-16);
+}
+
+.collaboration-step-model .acp-model-trigger {
+  max-width: 100%;
+}
+
+.collaboration-dependency {
+  max-width: 100%;
+  min-height: var(--my-control-height-sm);
+  gap: var(--my-space-4);
+  font-size: var(--my-text-xs);
+  background: var(--my-bg-layer-transparent);
+  border: 1px dashed var(--my-border-subtle-1);
+}
+
+.collaboration-dependency[aria-pressed='true'] {
+  border-style: solid;
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-primary);
+}
+
+@container collaboration-plan (max-width: 610px) {
+  .collaboration-plan-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .collaboration-flow-pane {
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--my-border-subtle);
+  }
+
+  .collaboration-flow {
+    max-height: calc(var(--my-control-height-sm) * 8);
+  }
+}
+
+@container collaboration-plan (max-width: 500px) {
+  .collaboration-plan-settings,
+  .collaboration-plan-settings:not(:has([aria-haspopup='menu'])) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .collaboration-plan-settings:not(:has([aria-haspopup='menu'])) > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+
+@container collaboration-plan (max-width: 370px) {
+  .collaboration-step-heading {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .collaboration-step-fields {
+    padding: var(--my-space-12);
+  }
+}

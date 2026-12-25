@@ -1,0 +1,19 @@
+{
+  "name": "Crux Mobile",
+  "short_name": "Crux",
+  "description": "Crux 桌面工作台轻量级移动遥控端",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#121212",
+  "theme_color": "#121212",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

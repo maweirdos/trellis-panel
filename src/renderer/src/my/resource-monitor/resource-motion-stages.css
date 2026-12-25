@@ -1,0 +1,146 @@
+.my-root .my-rm-governance,
+.my-root .my-rm-display {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(240px, 1fr);
+  gap: var(--my-space-24);
+  padding-block: var(--my-space-20);
+  border-bottom: 1px solid var(--my-border-subtle);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.my-root .my-rm-display {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.my-root .my-rm-reservoir,
+.my-root .my-rm-display > section {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  gap: var(--my-space-10);
+}
+
+.my-root .my-rm-reservoir {
+  padding-inline-start: var(--my-space-24);
+  border-inline-start: 1px solid var(--my-border-subtle);
+}
+
+.my-root .my-rm-preview-head,
+.my-root .my-rm-title-preview,
+.my-root .my-rm-water-amount {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-6);
+}
+
+.my-root .my-rm-header-reading,
+.my-root .my-rm-water-value {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: var(--my-space-4);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-rm-water-value {
+  gap: 0;
+  font-size: var(--my-text-xl);
+  line-height: var(--my-line-ui);
+}
+
+.my-root .my-rm-water,
+.my-root .my-rm-title-preview,
+.my-root .my-rm-samples {
+  position: relative;
+  width: 100%;
+  height: 52px;
+  overflow: hidden;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  padding-inline: var(--my-space-12);
+}
+
+.my-root .my-rm-water {
+  flex: 1;
+  min-height: 126px;
+  padding: 0;
+}
+
+.my-root .my-rm-water svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--my-chart-3);
+  transition: color var(--my-motion-normal) var(--my-ease-out);
+}
+
+.my-root .my-rm-reservoir[data-alert="true"] .my-rm-water svg {
+  color: var(--my-meter-caution);
+}
+
+.my-root .my-rm-reservoir[data-alert="true"] .my-rm-water-value {
+  color: var(--my-txt-meter-caution);
+}
+
+.my-root .my-rm-water-amount,
+.my-root .my-rm-water-limit {
+  position: absolute;
+  right: var(--my-space-10);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-2xs);
+}
+
+.my-root .my-rm-water-amount {
+  left: var(--my-space-10);
+  bottom: var(--my-space-8);
+}
+
+.my-root .my-rm-water-limit {
+  top: var(--my-space-4);
+  padding-inline: var(--my-space-4);
+  background: var(--my-bg-layer-3);
+  border-radius: var(--my-radius-base);
+}
+
+.my-root .my-rm-samples {
+  color: var(--my-chart-3);
+}
+
+.my-root .my-rm-header-reading {
+  margin-inline-start: auto;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-header-reading[data-visible="false"] {
+  opacity: 0;
+}
+
+.my-root .my-rm-reclaim-done {
+  color: var(--my-txt-meter-healthy);
+}
+
+@container (max-width: 670px) {
+  .my-root .my-rm-governance,
+  .my-root .my-rm-display {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--my-space-16);
+  }
+
+  .my-root .my-rm-reservoir {
+    border-inline-start: 0;
+    border-top: 1px solid var(--my-border-subtle);
+    padding: var(--my-space-16) 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .my-rm-water svg,
+  .my-root .my-rm-header-reading {
+    transition: none;
+  }
+}

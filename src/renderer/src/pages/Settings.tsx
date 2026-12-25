@@ -1,106 +1,135 @@
-import { useEffect, useState } from 'react'
-import {
-  Moon,
-  Sun,
-  Terminal,
-  FolderOpen,
-  X,
-  Leaf,
-  Link2,
-  Plug,
-  TerminalSquare,
-  CheckCircle2,
-  Server,
-  MonitorSmartphone,
-  GitMerge,
-  Sparkles,
-  BrainCircuit,
-  Cloud,
-  KeyRound,
-  Bot
-} from 'lucide-react'
-import { useApp } from '../store'
-import { api } from '../api'
-import { clsx } from 'clsx'
-import type { JSX } from 'react'
-import type { AcpAgentStatus, KbMcpInstallResult, KbMcpStatus, McpInfo, WeknoraConfig, WeknoraKbSummary } from '../../../shared/types'
-import { WEKNORA_DEFAULTS } from '../../../shared/types'
+import { FolderOpen, X } from 'lucide-react'
+import { lazy, useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { ProviderEcosystemPanel } from '@/acp/ProviderEcosystemPanel'
+import { api, hasIpc } from '@/api'
+import { EffortFaderPreferences } from '@/components/effort/EffortDetentFader'
+import { EditorBridgeSettings } from '@/crux/EditorBridge'
+import { DaemonSettings } from '@/daemon/DaemonSettings'
+import { AppearancePreferences, ThemePreferences } from '@/my/AppearancePreferences'
+import type { SettingsView } from '@/my/navigation'
+import { useMy } from '@/my/store'
+import { Button, EmptyState, LazyStage, Switch } from '@/my/ui'
+import { normalizeSettings, useApp } from '@/store'
+import type { McpInfo, Settings } from '@shared/types'
+import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
+import { version as appVersion, license as appLicense } from '../../../../package.json'
+import { NotificationPreferences } from './settings/NotificationPreferences'
+import { ProfileSettings } from './settings/ProfileSettings'
+import { StorageSettings } from './settings/StorageSettings'
+import { VoiceSettings } from './settings/VoiceSettings'
+import { UsageSettings } from './settings/usage/UsageSettings'
 
-function JiraStatusMapEditor(): JSX.Element {
-  const settings = useApp((s) => s.settings)!
-  const saveSettings = useApp((s) => s.saveSettings)
-  const [rows, setRows] = useState<Array<[string, string]>>([])
+const MobileRemoteSettings = lazy(() => import('./settings/MobileRemoteSettings').then((module) => ({ default: module.MobileRemoteSettings })))
+const ResourceMonitorSettings = lazy(() => import('./settings/ResourceMonitorSettings').then((module) => ({ default: module.ResourceMonitorSettings })))
 
+export function SettingsPage(): JSX.Element {
+  const settingsView = useMy((state) => state.settingsView)
+  const theme = useMy((state) => state.theme)
+  const setTheme = useMy((state) => state.setTheme)
+  const [previewTheme, setPreviewTheme] = useState<Settings['theme']>(theme)
   useEffect(() => {
-    setRows(Object.entries(settings.jira.statusMap ?? {}))
-  }, [settings.jira.statusMap])
-
-  const apply = (next: Array<[string, string]>): void => {
-    setRows(next)
-    const map: Record<string, string> = {}
-    for (const [k, v] of next) if (k.trim() && v) map[k.trim()] = v
-    void saveSettings({ jira: { ...settings.jira, statusMap: map } })
-  }
-
+    if (hasIpc || settingsView !== 'appearance' || previewTheme !== 'system') return
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const update = (): void => setTheme(media.matches ? 'dark' : 'light')
+    update()
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [settingsView, previewTheme, setTheme])
+  const settings = useApp((s) => s.settings)
+  const [loadingSettings, setLoadingSettings] = useState(false)
+  const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null)
+  const mountedRef = useRef(true)
+  const autoRecoveredRef = useRef(false)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+  const reloadSettings = useCallback(async (): Promise<void> => {
+    if (!hasIpc || typeof api?.getSettings !== 'function') return
+    setLoadingSettings(true)
+    setSettingsLoadError(null)
+    try {
+      const loaded = normalizeSettings(await api.getSettings())
+      useApp.setState({ settings: loaded, starting: false })
+    } catch (error) {
+      if (mountedRef.current) setSettingsLoadError(error instanceof Error ? error.message : String(error))
+    } finally {
+      if (mountedRef.current) setLoadingSettings(false)
+    }
+  }, [])
+  useEffect(() => {
+    if (settings) {
+      autoRecoveredRef.current = false
+      setSettingsLoadError(null)
+      return
+    }
+    if (!hasIpc || autoRecoveredRef.current) return
+    autoRecoveredRef.current = true
+    void reloadSettings()
+  }, [settings, reloadSettings])
+  if (settingsView === 'profile') return <ProfileSettings />
+  if (settingsView === 'voice') return <VoiceSettings />
+  if (settingsView === 'usage') return <UsageSettings />
+  if (settingsView === 'providers') return <ProviderEcosystemPanel />
+  if (settingsView === 'resources') return <ResourceMonitorSettings />
+  if (settingsView === 'mobile') return <MobileRemoteSettings />
+  if (settingsView === 'storage') return <StorageSettings />
+  const waitingForSettings = hasIpc && !settings && loadingSettings
   return (
-    <div className="space-y-1.5">
-      {rows.map(([k, v], i) => (
-        <div key={i} className="flex items-center gap-1.5">
-          <input
-            value={k}
-            onChange={(e) => {
-              const next = [...rows]
-              next[i] = [e.target.value, v]
-              setRows(next)
-            }}
-            onBlur={() => apply(rows)}
-            placeholder="Jira 状态名，如 待测试"
-            className="field flex-1"
-          />
-          <span className="text-mist-500">→</span>
-          <select
-            value={v}
-            onChange={(e) => {
-              const next = [...rows]
-              next[i] = [k, e.target.value]
-              apply(next)
-            }}
-            className="field w-32"
-          >
-            <option value="planning">规划中</option>
-            <option value="in_progress">进行中</option>
-            <option value="review">评审中</option>
-            <option value="completed">已完成</option>
-          </select>
-          <button
-            onClick={() => apply(rows.filter((_, j) => j !== i))}
-            className="shrink-0 text-mist-600 hover:text-rose-300"
-          >
-            <X size={12} />
-          </button>
+    <LazyStage
+      variant="subview"
+      layout="flow"
+      loading={waitingForSettings}
+      label="正在加载设置"
+      hint="正在从桌面端读取当前配置"
+      animateOnlyAfterLoad
+    >
+      {settings ? (
+        <SettingsPageBody settings={settings} view={settingsView} />
+      ) : (
+        <div className="preferences-page">
+          {!hasIpc && settingsView === 'appearance' && <>
+            <PreferenceSection id="preferences-preview-appearance" title="界面显示">
+              <ThemePreferences theme={previewTheme} onChange={(next) => { setPreviewTheme(next); if (next !== 'system') setTheme(next) }} />
+              <AppearancePreferences />
+            </PreferenceSection>
+            <EffortFaderPreferences />
+          </>}
+          {hasIpc ? (
+            <EmptyState
+              title="设置加载失败"
+              description={settingsLoadError ?? '未能读取桌面端配置，请重试。'}
+              action={<Button variant="outline" onClick={() => void reloadSettings()}>重新加载</Button>}
+            />
+          ) : (
+            <EmptyState title="当前为浏览器预览模式" description="打开桌面应用后可查看和修改其余设置。" />
+          )}
         </div>
-      ))}
-      <button onClick={() => apply([...rows, ['', 'in_progress']])} className="btn-ghost">
-        + 添加映射（优先于内置规则；未配置的状态按类别自动映射）
-      </button>
-    </div>
+      )}
+    </LazyStage>
   )
 }
 
-export function SettingsPage(): JSX.Element {
-  const settings = useApp((s) => s.settings)!
+function SettingsPageBody({ settings, view }: { settings: Settings; view: SettingsView }): JSX.Element {
   const saveSettings = useApp((s) => s.saveSettings)
-  const refresh = useApp((s) => s.refresh)
   const pushToast = useApp((s) => s.pushToast)
 
-  const [cliDraft, setCliDraft] = useState(settings.cliCommand)
-  const [jira, setJira] = useState({ ...settings.jira, password: settings.jira.passwordEncrypted ? '' : settings.jira.password })
-  const [jiraTesting, setJiraTesting] = useState(false)
-  const [jiraOk, setJiraOk] = useState<string | null>(null)
-  const [hookMsg, setHookMsg] = useState<string | null>(null)
+  const [pending, setPending] = useState<Record<string, boolean>>({})
+  const actionLocks = useRef(new Set<string>())
+  const perform = async (key: string, task: () => Promise<unknown>): Promise<void> => {
+    if (actionLocks.current.has(key)) return
+    actionLocks.current.add(key)
+    setPending((current) => ({ ...current, [key]: true }))
+    try { await task() }
+    catch (error) { pushToast({ kind: 'error', title: '操作失败', body: error instanceof Error ? error.message : String(error) }) }
+    finally {
+      actionLocks.current.delete(key)
+      setPending((current) => ({ ...current, [key]: false }))
+    }
+  }
+
   const [mcpInfo, setMcpInfo] = useState<McpInfo | null>(null)
   const [shortcut, setShortcut] = useState(settings.desktop.globalShortcut)
-  const [dispatchModel, setDispatchModel] = useState(settings.dispatch?.codexModel ?? '')
   const [quickShortcut, setQuickShortcut] = useState(settings.desktop.quickTodoShortcut)
   const [accessInfo, setAccessInfo] = useState<{
     enabled: boolean
@@ -111,1071 +140,202 @@ export function SettingsPage(): JSX.Element {
   } | null>(null)
 
   useEffect(() => {
-    api.getMcpInfo().then(setMcpInfo)
-  }, [settings.httpApi.enabled])
+    if (!hasIpc || view !== 'network') return
+    let current = true
+    void api.getMcpInfo().then((info) => { if (current) setMcpInfo(info) }).catch((error: unknown) => { if (current) pushToast({ kind: 'error', title: 'Web 服务状态读取失败', body: String(error) }) })
+    return () => { current = false }
+  }, [settings.httpApi.enabled, view, pushToast])
 
   const refreshAccess = (): void => {
-    void api.accessStatus().then(setAccessInfo)
+    void api.accessStatus().then(setAccessInfo).catch((error: unknown) => pushToast({ kind: 'error', title: 'TPAP 状态读取失败', body: String(error) }))
   }
 
   useEffect(() => {
-    refreshAccess()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.access?.enabled, settings.access?.port])
+    if (!hasIpc || view !== 'network') return
+    let current = true
+    void api.accessStatus().then((info) => { if (current) setAccessInfo(info) }).catch((error: unknown) => { if (current) pushToast({ kind: 'error', title: 'TPAP 状态读取失败', body: String(error) }) })
+    return () => { current = false }
+  }, [settings.access?.enabled, settings.access?.port, view, pushToast])
 
-  const testJira = async (): Promise<void> => {
-    setJiraTesting(true)
-    setJiraOk(null)
-    const res = await api.jiraTest({ ...jira, enabled: true })
-    setJiraTesting(false)
-    if (res.ok) setJiraOk(`✓ 连接成功：${res.displayName}`)
-    else {
-      setJiraOk(null)
-      pushToast({ kind: 'error', title: 'Jira 连接失败', body: res.error })
-    }
-  }
-
-  const saveJira = async (): Promise<void> => {
-    await saveSettings({ jira: { ...jira, enabled: !!jira.baseUrl && !!jira.user } })
-    pushToast({ kind: 'success', title: 'Jira 配置已保存' })
-  }
-
-  const [gitlab, setGitlab] = useState({
-    ...settings.gitlab,
-    password: settings.gitlab.passwordEncrypted ? '' : settings.gitlab.password
-  })
-  const [gitlabTesting, setGitlabTesting] = useState(false)
-  const [gitlabOk, setGitlabOk] = useState<string | null>(null)
-
-  const testGitlab = async (): Promise<void> => {
-    setGitlabTesting(true)
-    setGitlabOk(null)
-    const res = await api.gitlabTest({ ...gitlab, enabled: true })
-    setGitlabTesting(false)
-    if (res.ok) setGitlabOk(`✓ ${res.displayName}`)
-    else {
-      setGitlabOk(null)
-      pushToast({ kind: 'error', title: 'GitLab 连接失败', body: res.error })
-    }
-  }
-
-  const saveGitlab = async (): Promise<void> => {
-    await saveSettings({ gitlab: { ...gitlab, enabled: gitlab.enabled && !!gitlab.baseUrl && !!gitlab.user && !!gitlab.project } })
-    pushToast({ kind: 'success', title: 'GitLab 配置已保存' })
-  }
-
-  /* ---- 知识库 MCP ---- */
-  const [mcpKbStatus, setMcpKbStatus] = useState<KbMcpStatus | null>(null)
-  const [mcpKbResult, setMcpKbResult] = useState<KbMcpInstallResult | null>(null)
-
-  useEffect(() => {
-    void api.kbMcpStatus().then(setMcpKbStatus)
-  }, [])
-
-  const installKbMcp = async (): Promise<void> => {
-    const res = await api.kbMcpInstall()
-    setMcpKbResult(res)
-    setMcpKbStatus(await api.kbMcpStatus())
-    if (res.ok) pushToast({ kind: 'success', title: '知识库 MCP 已安装', body: 'AI 工具重启会话后生效' })
-    else pushToast({ kind: 'error', title: '安装失败', body: res.error })
-  }
-
-  /* ---- AI 模型（baseUrl 自定义） ---- */
-  const [ai, setAi] = useState({ ...settings.ai, apiKey: settings.ai.apiKeyEncrypted ? '' : settings.ai.apiKey })
-  const [aiTesting, setAiTesting] = useState(false)
-  const [aiOk, setAiOk] = useState<string | null>(null)
-
-  const testAi = async (): Promise<void> => {
-    setAiTesting(true)
-    setAiOk(null)
-    const res = await api.aiTest({ ...ai, enabled: true })
-    setAiTesting(false)
-    if (res.ok) setAiOk(`✓ ${res.model ?? ai.model} 已连通`)
-    else {
-      setAiOk(null)
-      pushToast({ kind: 'error', title: 'AI 连接失败', body: res.error })
-    }
-  }
-
-  const saveAi = async (): Promise<void> => {
-    await saveSettings({ ai: { ...ai, enabled: ai.enabled && !!ai.baseUrl && !!ai.model } })
-    pushToast({ kind: 'success', title: 'AI 模型配置已保存' })
-  }
-
-  /* ---- WeKnora 公司库联动 ---- */
-  const [wk, setWk] = useState<WeknoraConfig>(() => {
-    const saved = settings.weknora ?? WEKNORA_DEFAULTS
-    return {
-      ...WEKNORA_DEFAULTS,
-      ...saved,
-      apiKey: saved.apiKeyEncrypted ? '' : saved.apiKey,
-      mcpToken: saved.mcpTokenEncrypted ? '' : saved.mcpToken
-    }
-  })
-  const [wkTesting, setWkTesting] = useState(false)
-  const [wkKbs, setWkKbs] = useState<WeknoraKbSummary[] | null>(null)
-  const [wkOk, setWkOk] = useState<string | null>(null)
-  const [wkMcpTesting, setWkMcpTesting] = useState(false)
-  const [wkMcpOk, setWkMcpOk] = useState<string | null>(null)
-
-  const testWeknora = async (): Promise<void> => {
-    setWkTesting(true)
-    setWkOk(null)
-    const res = await api.weknoraTest({ ...wk, enabled: true })
-    setWkTesting(false)
-    if (res.ok) {
-      setWkKbs(res.kbs ?? [])
-      setWkOk(`✓ 连接成功：${res.kbs?.length ?? 0} 个知识库`)
-    } else {
-      setWkKbs(null)
-      pushToast({ kind: 'error', title: 'WeKnora 连接失败', body: res.error })
-    }
-  }
-
-  const saveWeknora = async (): Promise<void> => {
-    const patch: WeknoraConfig = {
-      ...wk,
-      enabled: wk.enabled && !!wk.baseUrl,
-      searchKbIds: wk.searchKbIds.filter(Boolean)
-    }
-    await saveSettings({ weknora: patch })
-    pushToast({ kind: 'success', title: 'WeKnora 配置已保存' })
-  }
-
-  const testWeknoraMcp = async (): Promise<void> => {
-    setWkMcpTesting(true)
-    setWkMcpOk(null)
-    const res = await api.weknoraTestMcp(wk.mcpUrl, wk.mcpToken)
-    setWkMcpTesting(false)
-    if (res.ok) setWkMcpOk('✓ MCP 端点握手成功')
-    else pushToast({ kind: 'error', title: 'MCP 端点测试失败', body: res.error })
-  }
-
-  /** 远程 MCP 注册片段；令牌未知（已加密保存未重输）时用占位符 */
-  const mcpTokenForSnippet = (): string => wk.mcpToken || '<TOKEN>'
-  const mcpSnippets = (): { claude: string; codex: string; zcode: string } => {
-    const token = mcpTokenForSnippet()
-    const url = wk.mcpUrl || '<MCP_URL>'
-    return {
-      claude: JSON.stringify({ mcpServers: { weknora: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2),
-      codex: `# ~/.codex/config.toml\n[mcp_servers.weknora]\nurl = '${url}'\nhttp_headers = { "Authorization" = "Bearer ${token}" }`,
-      zcode: `zcode mcp add weknora --url ${url} --header "Authorization: Bearer ${token}"`
-    }
-  }
-
-  const copySnip = (text: string, title: string): void => {
-    void api.copyToClipboard(text)
-    pushToast({ kind: 'success', title, body: text.includes('<TOKEN>') ? '令牌为占位符——请先在上方输入端点令牌' : undefined })
-  }
-
-  const toggleSearchKb = (id: string): void => {
-    setWk((c) => ({
-      ...c,
-      searchKbIds: c.searchKbIds.includes(id) ? c.searchKbIds.filter((x) => x !== id) : [...c.searchKbIds, id]
-    }))
+  const copySnip = async (text: string, title: string): Promise<void> => {
+    await api.copyToClipboard(text)
+    pushToast({ kind: 'success', title })
   }
 
   const toggleMcp = async (on: boolean): Promise<void> => {
     const res = await api.toggleHttpApi(on)
     setMcpInfo(await api.getMcpInfo())
     if (res.ok) pushToast({ kind: 'success', title: on ? 'Web 看板服务已启动' : '已停止' })
-    else pushToast({ kind: 'error', title: '启动失败', body: res.error })
-  }
-
-  const doInstallTpanel = async (): Promise<void> => {
-    const res = await api.installTpanel()
-    if (res.ok) pushToast({ kind: 'success', title: 'tpanel 命令已安装', body: `位置：${res.path}` })
-    else pushToast({ kind: 'error', title: '安装 tpanel 失败', body: res.error })
-  }
-
-  const doInstallHooks = async (): Promise<void> => {
-    const res = await api.installTrellisHooks()
-    setHookMsg(res.message ?? res.error ?? null)
-    if (res.ok) pushToast({ kind: 'success', title: 'Trellis hooks 已配置', body: res.message })
-    else pushToast({ kind: 'error', title: '写入 hooks 失败', body: res.error })
+    else pushToast({ kind: 'error', title: 'Web 服务操作失败', body: res.error })
   }
 
   /* ---- TPAP 本地接入协议 ---- */
-  const toggleAccess = (on: boolean): void => {
-    void saveSettings({ access: { ...(settings.access ?? { enabled: false, port: 39580 }), enabled: on, port: settings.access?.port ?? 39580 } }).then(
-      () => setTimeout(refreshAccess, 300)
-    )
+  const toggleAccess = async (on: boolean): Promise<void> => {
+    await saveSettings({ access: { ...(settings.access ?? { enabled: false, port: 39580 }), enabled: on, port: settings.access?.port ?? 39580 } })
+    await new Promise<void>((resolve) => setTimeout(resolve, 300))
+    setAccessInfo(await api.accessStatus())
   }
 
   const rotateAccess = async (): Promise<void> => {
-    await api.accessRotateToken()
+    const result = await api.accessRotateToken()
+    if (!result.ok) throw new Error('Token 重置失败，请重试')
     refreshAccess()
     pushToast({ kind: 'success', title: 'Token 已重置', body: '外部工具需更新为新的 token' })
   }
 
   return (
-    <div className="h-full animate-fade-in overflow-y-auto p-6">
-      <div className="mx-auto max-w-2xl space-y-4">
-        <h1 className="mb-1 text-base font-semibold text-mist-50">设置</h1>
+    <div className="preferences-page">
+      {view === 'appearance' && <>
+        <PreferenceSection id="preferences-appearance" title="界面显示">
+          <ThemePreferences theme={settings.theme} disabled={pending.theme}
+            onChange={(theme) => void perform('theme', () => saveSettings({ theme }))} />
+          <AppearancePreferences />
+        </PreferenceSection>
+        <EffortFaderPreferences />
+      </>}
 
-        {/* Web 看板 HTTP 服务 */}
-        <AcpAgentsSection />
+      {view === 'preferences' && <PreferenceSection id="preferences-desktop" title="启动与窗口">
+        <PreferenceRow label="开机自动启动" hint="登录系统后自动打开应用。">
+          <Switch label="开机自动启动" checked={settings.desktop.autoStart} disabled={pending['desktop-autostart']}
+            onChange={(autoStart) => void perform('desktop-autostart', () => saveSettings({ desktop: { ...settings.desktop, autoStart } }))} />
+        </PreferenceRow>
+        <PreferenceRow label="自动检查更新" hint="发现新版本时提醒。">
+          <Switch label="自动检查更新" checked={settings.desktop.autoUpdate} disabled={pending['desktop-updates']}
+            onChange={(autoUpdate) => void perform('desktop-updates', () => saveSettings({ desktop: { ...settings.desktop, autoUpdate } }))} />
+        </PreferenceRow>
+        <PreferenceRow label="资源管理器右键菜单" hint="仅打包版 Windows 支持。">
+          <Switch label="资源管理器右键：用 crux 阅读" checked={settings.desktop.explorerContextMenu ?? false}
+            disabled={pending['desktop-explorer']} onChange={(enabled) => void perform('desktop-explorer', async () => {
+              const result = await api.desktopSetExplorerMenu(enabled)
+              if (result.ok) await saveSettings({ desktop: { ...settings.desktop, explorerContextMenu: enabled } })
+              else pushToast({ kind: 'warn', title: '右键集成未启用', body: result.reason ?? '不支持当前环境' })
+            })} />
+        </PreferenceRow>
+      </PreferenceSection>}
 
-        <section className="card px-5 py-4">
-          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-mist-200">
-            <Server size={13} /> Web 看板服务
-          </div>
-          <p className="mb-3 text-[11px] leading-5 text-mist-500">
-            启动本地 HTTP 服务后，可在浏览器打开只读任务看板（每 30 秒自动刷新），
-            也可开放给局域网内其他成员查看。
-          </p>
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => void toggleMcp(!(mcpInfo?.running ?? false))}
-              className={clsx('btn', mcpInfo?.running ? 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25' : 'btn-primary')}
-            >
-              {mcpInfo?.running ? '停止服务' : '启动 Web 看板'}
-            </button>
-            {mcpInfo?.running && (
-              <span className="chip border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
-                <CheckCircle2 size={11} /> 运行中 · 端口 {mcpInfo.port}
-              </span>
-            )}
-            {mcpInfo?.webBoardUrl && (
-              <button
-                onClick={() => {
-                  const url = mcpInfo?.webBoardUrl
-                  if (url) api.openExternal(url)
-                }}
-                className="btn-outline"
-              >
-                打开 Web 看板 ↗
-              </button>
-            )}
-          </div>
-          {mcpInfo?.running && (
-            <div className="space-y-1.5">
-              <div className="flex items-center gap-2 pt-1">
-                <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-mist-400">
-                  <input
-                    type="checkbox"
-                    checked={settings.httpApi.lanAccess}
-                    onChange={(e) => {
-                      void saveSettings({ httpApi: { ...settings.httpApi, lanAccess: e.target.checked } }).then(() => {
-                        void api.toggleHttpApi(settings.httpApi.enabled)
-                      })
-                    }}
-                    className="accent-emerald-500"
-                  />
-                  允许局域网访问（0.0.0.0 监听）
-                </label>
-                <label className="ml-3 flex cursor-pointer items-center gap-1.5 text-[11px] text-mist-400">
-                  <input
-                    type="checkbox"
-                    checked={settings.httpApi.webBoard}
-                    onChange={(e) => void saveSettings({ httpApi: { ...settings.httpApi, webBoard: e.target.checked } })}
-                    className="accent-emerald-500"
-                  />
-                  启用 Web 看板页
-                </label>
-              </div>
-            </div>
-          )}
-        </section>
+      {view === 'preferences' && <PreferenceSection id="preferences-shortcuts" title="键盘快捷键">
+        <PreferenceRow label="面板快捷键" htmlFor="preferences-global-shortcut" hint="重启后生效。">
+          <input id="preferences-global-shortcut" value={shortcut} disabled={pending['desktop-shortcut']} aria-busy={pending['desktop-shortcut']} onChange={(event) => setShortcut(event.target.value)}
+            onBlur={() => void perform('desktop-shortcut', () => saveSettings({ desktop: { ...settings.desktop, globalShortcut: shortcut.trim() || 'Alt+Shift+T' } }))}
+            className="my-input font-mono" placeholder="Alt+Shift+T" />
+        </PreferenceRow>
+        <PreferenceRow label="速记窗快捷键" htmlFor="preferences-quick-shortcut" hint="重启后生效。">
+          <input id="preferences-quick-shortcut" value={quickShortcut} disabled={pending['desktop-quick-shortcut']} aria-busy={pending['desktop-quick-shortcut']} onChange={(event) => setQuickShortcut(event.target.value)}
+            onBlur={() => void perform('desktop-quick-shortcut', () => saveSettings({ desktop: { ...settings.desktop, quickTodoShortcut: quickShortcut.trim() || 'Alt+N' } }))}
+            className="my-input font-mono" placeholder="Alt+N" />
+        </PreferenceRow>
+      </PreferenceSection>}
 
-        {/* TPAP 本地接入协议 */}
-        <section className="card px-5 py-4">
-          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-mist-200">
-            <KeyRound size={13} /> 本地接入协议（TPAP）
-          </div>
-          <p className="mb-3 text-[11px] leading-5 text-mist-500">
-            供外部 AI 工具经 <code className="font-mono">127.0.0.1</code> 读取任务状态、检索知识与调用网关工具。
-            恒定仅绑定本机环回，凭 Bearer token 鉴权；变更类操作需显式 confirm，支持幂等重试。
-            默认关闭。协议详见 <code className="font-mono">docs/access-protocol.md</code>。
-          </p>
-          <div className="mb-3 flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => toggleAccess(!(settings.access?.enabled ?? false))}
-              className={clsx('btn', settings.access?.enabled ? 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25' : 'btn-primary')}
-            >
-              {settings.access?.enabled ? '停止接入服务' : '启动接入服务'}
-            </button>
-            {accessInfo?.running && (
-              <span className="chip border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
-                <CheckCircle2 size={11} /> 运行中 · 端口 {accessInfo.port}
-              </span>
-            )}
-          </div>
-          {accessInfo?.running && (
-            <div className="space-y-2">
-              <div className="flex items-center gap-2">
-                <span className="shrink-0 text-[11px] text-mist-500">端点</span>
-                <code className="truncate rounded bg-ink-900 px-2 py-0.5 font-mono text-[11px] text-mist-300">{accessInfo.endpoint}</code>
-                <button
-                  onClick={() => void api.copyToClipboard(`${accessInfo.endpoint}（Authorization: Bearer ${accessInfo.token}）`)}
-                  className="btn-ghost shrink-0 text-[11px]"
-                >
-                  复制
-                </button>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="shrink-0 text-[11px] text-mist-500">Token</span>
-                <code className="truncate rounded bg-ink-900 px-2 py-0.5 font-mono text-[11px] text-mist-300">{accessInfo.token}</code>
-                <button
-                  onClick={() => void api.copyToClipboard(accessInfo.token)}
-                  className="btn-ghost shrink-0 text-[11px]"
-                >
-                  复制
-                </button>
-                <button onClick={() => void rotateAccess()} className="btn-ghost shrink-0 text-[11px] text-amber-300">
-                  重置
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
+      {view === 'preferences' && <NotificationPreferences />}
 
-        {/* 网络代理 */}
-        <section className="card px-5 py-4">
-          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-mist-200">
-            <Cloud size={13} /> 网络代理
-          </div>
-          <p className="mb-3 text-[11px] leading-5 text-mist-500">
-            统一覆盖应用内 AI（对话/模型目录）与公司库（WeKnora）的出网请求。
-            支持 <code className="font-mono">http://</code>、<code className="font-mono">socks5://</code> 形式，
-            例如 <code className="font-mono">http://127.0.0.1:7890</code> 或 <code className="font-mono">socks5://127.0.0.1:1080</code>。
-          </p>
-          <div className="space-y-2.5">
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-mist-300">
-              <input
-                type="checkbox"
-                checked={settings.proxy?.enabled ?? false}
-                onChange={(e) =>
-                  void saveSettings({
-                    proxy: { enabled: e.target.checked, url: settings.proxy?.url ?? '' }
-                  })
-                }
-                className="accent-emerald-500"
-              />
-              启用出网代理
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                value={settings.proxy?.url ?? ''}
-                onChange={(e) => void saveSettings({ proxy: { enabled: settings.proxy?.enabled ?? false, url: e.target.value } })}
-                placeholder="http://127.0.0.1:7890"
-                className="flex-1 rounded-lg border border-ink-600 bg-ink-850 px-3 py-1.5 font-mono text-xs text-mist-200 outline-none placeholder:text-mist-600 focus:border-leaf/60"
-              />
-            </div>
-          </div>
-        </section>
-
-        {/* 桌面 */}
-        <section className="card px-5 py-4">
-          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-mist-200">
-            <MonitorSmartphone size={13} /> 桌面集成
-          </div>
-          <p className="mb-3 text-[11px] leading-4 text-mist-500">
-            关闭窗口会最小化到托盘（托盘菜单可退出）。
-          </p>
-          <div className="space-y-2.5">
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-mist-300">
-              <input
-                type="checkbox"
-                checked={settings.desktop.autoStart}
-                onChange={(e) => void saveSettings({ desktop: { ...settings.desktop, autoStart: e.target.checked } })}
-                className="accent-emerald-500"
-              />
-              开机自动启动
-            </label>
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-mist-300">
-              <input
-                type="checkbox"
-                checked={settings.desktop.autoUpdate}
-                onChange={(e) => void saveSettings({ desktop: { ...settings.desktop, autoUpdate: e.target.checked } })}
-                className="accent-emerald-500"
-              />
-              自动检查更新（GitHub Releases）
-            </label>
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-mist-300">
-              <input
-                type="checkbox"
-                checked={settings.desktop.explorerContextMenu ?? false}
-                onChange={async (e) => {
-                  const res = await api.desktopSetExplorerMenu(e.target.checked)
-                  if (res.ok) {
-                    await saveSettings({ desktop: { ...settings.desktop, explorerContextMenu: e.target.checked } })
-                  } else {
-                    pushToast({ kind: 'warn', title: '右键集成未启用', body: res.reason ?? '不支持当前环境' })
-                  }
-                }}
-                className="accent-emerald-500"
-              />
-              资源管理器右键"用 Trellis Panel 阅读"（仅打包版 Windows）
-            </label>
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-mist-300">全局唤起快捷键</span>
-              <input
-                value={shortcut}
-                onChange={(e) => setShortcut(e.target.value)}
-                onBlur={() => void saveSettings({ desktop: { ...settings.desktop, globalShortcut: shortcut.trim() || 'Alt+Shift+T' } })}
-                className="field w-36 font-mono"
-                placeholder="Alt+Shift+T"
-              />
-              <span className="text-[10.5px] text-mist-600">显示 / 隐藏面板，保存后重启生效</span>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-mist-300">派单模型（codex worker）</span>
-              <input
-                value={dispatchModel}
-                onChange={(e) => setDispatchModel(e.target.value)}
-                onBlur={() => void saveSettings({ dispatch: { codexModel: dispatchModel.trim() } })}
-                className="field w-44 font-mono"
-                placeholder="留空用 CLI 默认"
-              />
-              <span className="text-[10.5px] text-mist-600">只读审阅等派单用的 codex 模型；报 400 not supported 时填账号可用的模型</span>
-            </div>            <div className="flex items-center gap-2">
-              <span className="text-xs text-mist-300">速记窗快捷键</span>
-              <input
-                value={quickShortcut}
-                onChange={(e) => setQuickShortcut(e.target.value)}
-                onBlur={() =>
-                  void saveSettings({ desktop: { ...settings.desktop, quickTodoShortcut: quickShortcut.trim() || 'Alt+N' } })
-                }
-                className="field w-36 font-mono"
-                placeholder="Alt+N"
-              />
-              <span className="text-[10.5px] text-mist-600">随时呼出 Markdown 速记窗记待办，保存后重启生效</span>
-            </div>
-          </div>
-        </section>
-
-        {/* AI bridge */}
-        <section className="card px-5 py-4">
-          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-mist-200">
-            <Plug size={13} /> AI 工具桥接（codex / zcode / claude）
-          </div>
-          <p className="mb-3 text-[11px] leading-5 text-mist-500">
-            ① 安装 <code className="rounded bg-ink-750 px-1 font-mono">tpanel</code>；
-            ② 将上方对应配置复制到 Codex / ZCode / Claude Code；
-            ③ 把任务事件 hooks 写入 <code className="rounded bg-ink-750 px-1 font-mono">.trellis/config.yaml</code>；
-            ④ 任意程序可打开 <code className="rounded bg-ink-750 px-1 font-mono">trellis-panel://open-task?dir=…&amp;t=令牌</code> 跳转任务。
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button onClick={() => void doInstallTpanel()} className="btn-primary">
-              <TerminalSquare size={12} /> 安装 / 更新 tpanel 命令
-            </button>
-            <button onClick={() => void doInstallHooks()} className="btn-outline">
-              <Plug size={12} /> 写入 Trellis 任务 hooks
-            </button>
-          </div>
-          {hookMsg && <div className="mt-2 text-[11px] text-mist-400">{hookMsg}</div>}
-        </section>
-
-        {/* Jira */}
-        <section className="card px-5 py-4">
-          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-mist-200">
-            <Link2 size={13} /> Jira 连接
-          </div>
-          <p className="mb-3 text-[11px] leading-5 text-mist-500">
-            Jira Server / Data Center（REST v2）。密码经系统凭据加密（DPAPI）存储。
-          </p>
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="col-span-2 space-y-1">
-              <span className="text-[11px] text-mist-400">服务器地址</span>
-              <input
-                value={jira.baseUrl}
-                onChange={(e) => setJira({ ...jira, baseUrl: e.target.value })}
-                placeholder="http://192.168.1.202:8083"
-                className="field font-mono"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-[11px] text-mist-400">用户名</span>
-              <input value={jira.user} onChange={(e) => setJira({ ...jira, user: e.target.value })} className="field" />
-            </label>
-            <label className="space-y-1">
-              <span className="text-[11px] text-mist-400">密码 / Token {settings.jira.passwordEncrypted && <span className="text-emerald-400">（已加密保存）</span>}</span>
-              <input
-                type="password"
-                value={jira.password}
-                onChange={(e) => setJira({ ...jira, password: e.target.value })}
-                placeholder={settings.jira.passwordEncrypted ? '••••••••（输入新值覆盖）' : ''}
-                className="field"
-              />
-            </label>
-            <label className="col-span-2 space-y-1">
-              <span className="text-[11px] text-mist-400">默认 JQL（留空 = assignee = currentUser()）</span>
-              <input
-                value={jira.jql}
-                onChange={(e) => setJira({ ...jira, jql: e.target.value })}
-                placeholder="project = XXX AND status != 完成 ORDER BY updated DESC"
-                className="field font-mono"
-              />
-            </label>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button onClick={() => void testJira()} disabled={jiraTesting || !jira.baseUrl} className="btn-outline disabled:opacity-50">
-              {jiraTesting ? '测试中…' : '测试连接'}
-            </button>
-            <button onClick={() => void saveJira()} className="btn-primary">保存配置</button>
-            {/* R0：Jira 后台自动回写任务状态已停用（生命周期收归外部工作流），开关一并移除 */}
-            {jiraOk && (
-              <span className="flex items-center gap-1 text-[11px] text-emerald-300">
-                <CheckCircle2 size={12} /> {jiraOk}
-              </span>
-            )}
-          </div>
-
-          <div className="mt-4 border-t border-ink-700 pt-3">
-            <div className="mb-2 text-[11px] font-semibold text-mist-300">状态映射（Jira 状态名 → Trellis 状态）</div>
-            <JiraStatusMapEditor />
-          </div>
-        </section>
-
-        {/* GitLab connector */}
-        <section className="card px-5 py-4">
-          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-mist-200">
-            <GitMerge size={13} /> GitLab 集成
-            <label className="ml-3 flex cursor-pointer items-center gap-1.5 text-[11px] font-normal text-mist-400">
-              <input
-                type="checkbox"
-                checked={gitlab.enabled}
-                onChange={(e) => setGitlab({ ...gitlab, enabled: e.target.checked })}
-                className="accent-emerald-500"
-              />
-              启用（任务卡显示 MR / 构建状态）
-            </label>
-          </div>
-          <p className="mb-3 text-[11px] leading-5 text-mist-500">
-            自建 GitLab（OAuth 密码模式自动换 token）。关联分支的任务会显示 MR 与流水线状态，可一键创建 MR。密码经系统凭据加密（DPAPI）存储。
-          </p>
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="col-span-2 space-y-1">
-              <span className="text-[11px] text-mist-400">GitLab 地址</span>
-              <input
-                value={gitlab.baseUrl}
-                onChange={(e) => setGitlab({ ...gitlab, baseUrl: e.target.value })}
-                placeholder="http://192.168.1.202:8929"
-                className="field font-mono"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-[11px] text-mist-400">账号</span>
-              <input
-                value={gitlab.user}
-                onChange={(e) => setGitlab({ ...gitlab, user: e.target.value })}
-                placeholder="1786487276@qq.com"
-                className="field"
-              />
-            </label>
-            <label className="space-y-1">
-              <span className="text-[11px] text-mist-400">密码 {settings.gitlab.passwordEncrypted && <span className="text-emerald-400">（已加密保存）</span>}</span>
-              <input
-                type="password"
-                value={gitlab.password}
-                onChange={(e) => setGitlab({ ...gitlab, password: e.target.value })}
-                placeholder={settings.gitlab.passwordEncrypted ? '••••••••（输入新值覆盖）' : ''}
-                className="field"
-              />
-            </label>
-            <label className="col-span-2 space-y-1">
-              <span className="text-[11px] text-mist-400">项目路径（含命名空间，任务分支将在此项目下匹配 MR / 流水线）</span>
-              <input
-                value={gitlab.project}
-                onChange={(e) => setGitlab({ ...gitlab, project: e.target.value })}
-                placeholder="huachuang/honsky-lis"
-                className="field font-mono"
-              />
-            </label>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button onClick={() => void testGitlab()} disabled={gitlabTesting || !gitlab.baseUrl || !gitlab.user} className="btn-outline disabled:opacity-50">
-              {gitlabTesting ? '测试中…' : '测试连接'}
-            </button>
-            <button onClick={() => void saveGitlab()} className="btn-primary">保存配置</button>
-            {gitlabOk && (
-              <span className="flex items-center gap-1 text-[11px] text-emerald-300">
-                <CheckCircle2 size={12} /> {gitlabOk}
-              </span>
-            )}
-          </div>
-        </section>
-
-        {/* WeKnora 公司库联动 */}
-        <section className="card px-5 py-4">
-          <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-mist-200">
-            <Cloud size={13} /> WeKnora 公司库联动
-            <label className="ml-3 flex cursor-pointer items-center gap-1.5 text-[11px] font-normal text-mist-400">
-              <input
-                type="checkbox"
-                checked={wk.enabled}
-                onChange={(e) => setWk({ ...wk, enabled: e.target.checked })}
-                className="accent-emerald-500"
-              />
-              启用（知识库联邦检索 · 规划喂料 · 归档沉淀 · spec 同步）
-            </label>
-          </div>
-          <p className="mb-3 text-[11px] leading-5 text-mist-500">
-            本地四库保持毫秒级不动，WeKnora 作为公司级来源异步追加：跨项目规范、历史归档、接口文档。
-            API Key 经系统凭据加密（DPAPI）存储；建议在 WeKnora 侧使用限定知识库的 scoped API Key。
-          </p>
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="col-span-2 space-y-1">
-              <span className="text-[11px] text-mist-400">服务器地址（带不带 /api/v1 均可）</span>
-              <input
-                value={wk.baseUrl}
-                onChange={(e) => setWk({ ...wk, baseUrl: e.target.value })}
-                placeholder="http://192.168.1.202:8080"
-                className="field font-mono"
-              />
-            </label>
-            <label className="col-span-2 space-y-1">
-              <span className="text-[11px] text-mist-400">
-                API Key（X-API-Key）{settings.weknora?.apiKeyEncrypted && <span className="text-emerald-400">（已加密保存）</span>}
-              </span>
-              <input
-                type="password"
-                value={wk.apiKey}
-                onChange={(e) => setWk({ ...wk, apiKey: e.target.value })}
-                placeholder={settings.weknora?.apiKeyEncrypted ? '••••••••（输入新值覆盖）' : 'sk-…'}
-                className="field font-mono"
-              />
-            </label>
-          </div>
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button onClick={() => void testWeknora()} disabled={wkTesting || !wk.baseUrl} className="btn-outline disabled:opacity-50">
-              {wkTesting ? '测试中…' : '测试连接并加载知识库'}
-            </button>
-            <button onClick={() => void saveWeknora()} className="btn-primary">保存配置</button>
-            {wkOk && (
-              <span className="flex items-center gap-1 text-[11px] text-emerald-300">
-                <CheckCircle2 size={12} /> {wkOk}
-              </span>
-            )}
-          </div>
-
-          {/* 库映射 */}
-          <div className="mt-4 space-y-2.5 border-t border-ink-700 pt-3">
-            <div className="text-[11px] font-semibold text-mist-300">
-              知识库映射{wkKbs ? `（已加载 ${wkKbs.length} 个）` : '（测试连接后可选择，也可手填 ID）'}
-            </div>
-            <div className="space-y-1">
-              <div className="text-[10.5px] text-mist-500">联邦检索 / AI 规划范围（可多选）</div>
-              <div className="flex flex-wrap gap-1.5">
-                {(wkKbs ?? []).map((kb) => (
-                  <button
-                    key={kb.id}
-                    onClick={() => toggleSearchKb(kb.id)}
-                    className={clsx(
-                      'chip border transition-colors',
-                      wk.searchKbIds.includes(kb.id)
-                        ? 'border-sky-400/50 bg-sky-500/15 text-sky-300'
-                        : 'border-ink-600 text-mist-400 hover:text-mist-200'
-                    )}
-                    title={`${kb.id} · ${kb.knowledgeCount} 篇`}
-                  >
-                    {wk.searchKbIds.includes(kb.id) ? '✓ ' : ''}{kb.name}
-                  </button>
-                ))}
-                {wk.searchKbIds
-                  .filter((id) => !(wkKbs ?? []).some((kb) => kb.id === id))
-                  .map((id) => (
-                    <button key={id} onClick={() => toggleSearchKb(id)} className="chip border border-sky-400/50 bg-sky-500/15 font-mono text-sky-300" title="列表外的 ID，点击移除">
-                      ✓ {id}
-                    </button>
-                  ))}
-                {(wkKbs ?? []).length === 0 && wk.searchKbIds.length === 0 && (
-                  <span className="text-[10.5px] text-mist-600">未选择——公司库检索与规划补充将不可用</span>
-                )}
-              </div>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5">
-              {wkKbs && wkKbs.length > 0 ? (
-                <>
-                  <label className="space-y-1">
-                    <span className="text-[10.5px] text-mist-500">spec 同步目标库（L5）</span>
-                    <select value={wk.specKbId} onChange={(e) => setWk({ ...wk, specKbId: e.target.value })} className="field">
-                      <option value="">（不同步）</option>
-                      {wkKbs.map((kb) => (
-                        <option key={kb.id} value={kb.id}>{kb.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[10.5px] text-mist-500">归档沉淀目标库（L4）</span>
-                    <select value={wk.archiveKbId} onChange={(e) => setWk({ ...wk, archiveKbId: e.target.value })} className="field">
-                      <option value="">（不沉淀）</option>
-                      {wkKbs.map((kb) => (
-                        <option key={kb.id} value={kb.id}>{kb.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                </>
-              ) : (
-                <>
-                  <label className="space-y-1">
-                    <span className="text-[10.5px] text-mist-500">spec 同步目标库 ID</span>
-                    <input value={wk.specKbId} onChange={(e) => setWk({ ...wk, specKbId: e.target.value })} placeholder="kb-…" className="field font-mono" />
-                  </label>
-                  <label className="space-y-1">
-                    <span className="text-[10.5px] text-mist-500">归档沉淀目标库 ID</span>
-                    <input value={wk.archiveKbId} onChange={(e) => setWk({ ...wk, archiveKbId: e.target.value })} placeholder="kb-…" className="field font-mono" />
-                  </label>
-                </>
-              )}
-            </div>
-            <div className="flex flex-col gap-1.5 pt-1">
-              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-mist-400">
-                <input
-                  type="checkbox"
-                  checked={wk.autoPushArchive}
-                  onChange={(e) => setWk({ ...wk, autoPushArchive: e.target.checked })}
-                  className="accent-emerald-500"
-                />
-                归档任务时自动沉淀到公司库（PRD + 交付信息，channel = trellis-panel）
-              </label>
-              <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-mist-400">
-                <input
-                  type="checkbox"
-                  checked={wk.syncSpec}
-                  onChange={(e) => setWk({ ...wk, syncSpec: e.target.checked })}
-                  className="accent-emerald-500"
-                />
-                .trellis/spec 变更自动同步（10 分钟静默后批量推送，按内容去重更新）
-              </label>
-            </div>
-          </div>
-
-          {/* MCP 端点（L3A：注册 WeKnora 内置 MCP Server 给 AI 编码工具） */}
-          <div className="mt-4 space-y-2.5 border-t border-ink-700 pt-3">
-            <div className="text-[11px] font-semibold text-mist-300">MCP 端点（AI 编码工具直连公司库）</div>
-            <p className="text-[10.5px] leading-4 text-mist-600">
-              WeKnora「设置 → 发布与集成 → MCP Server」创建端点后填入。远程注册条目放在各工具的用户级配置，
-              不写入随仓库共享的 .mcp.json（避免端点令牌进 git）。
-            </p>
-            <div className="grid grid-cols-2 gap-2.5">
-              <label className="col-span-2 space-y-1">
-                <span className="text-[11px] text-mist-400">端点 URL（Streamable HTTP）</span>
-                <input
-                  value={wk.mcpUrl}
-                  onChange={(e) => setWk({ ...wk, mcpUrl: e.target.value })}
-                  placeholder="https://weknora.internal:8080/mcp/ep-xxxx"
-                  className="field font-mono"
-                />
-              </label>
-              <label className="col-span-2 space-y-1">
-                <span className="text-[11px] text-mist-400">
-                  端点令牌{settings.weknora?.mcpTokenEncrypted && <span className="text-emerald-400">（已加密保存）</span>}
-                </span>
-                <input
-                  type="password"
-                  value={wk.mcpToken}
-                  onChange={(e) => setWk({ ...wk, mcpToken: e.target.value })}
-                  placeholder={settings.weknora?.mcpTokenEncrypted ? '••••••••（输入新值覆盖）' : ''}
-                  className="field font-mono"
-                />
-              </label>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button onClick={() => void testWeknoraMcp()} disabled={wkMcpTesting || !wk.mcpUrl} className="btn-outline disabled:opacity-50">
-                {wkMcpTesting ? '握手中…' : '测试端点'}
-              </button>
-              {wkMcpOk && <span className="flex items-center gap-1 text-[11px] text-emerald-300"><CheckCircle2 size={12} /> {wkMcpOk}</span>}
-              <span className="h-4 w-px bg-ink-700" />
-              <button onClick={() => copySnip(mcpSnippets().claude, 'Claude .mcp.json 条目已复制')} className="btn-ghost text-[10.5px]">复制 Claude JSON</button>
-              <button onClick={() => copySnip(mcpSnippets().codex, 'Codex TOML 已复制')} className="btn-ghost text-[10.5px]">复制 Codex TOML</button>
-              <button onClick={() => copySnip(mcpSnippets().zcode, 'ZCode 命令已复制')} className="btn-ghost text-[10.5px]">复制 ZCode 命令</button>
-            </div>
-          </div>
-        </section>
-
-        {/* theme + cli */}
-        <section className="card px-5 py-4">
-          <div className="mb-3 text-xs font-semibold text-mist-200">外观与 CLI</div>
-          <div className="mb-3 flex gap-2">
-            {(
-              [
-                ['dark', '深色', <Moon size={14} key="d" />],
-                ['light', '浅色', <Sun size={14} key="l" />]
-              ] as const
-            ).map(([v, label, icon]) => (
-              <button
-                key={v}
-                onClick={() => void saveSettings({ theme: v })}
-                className={clsx(
-                  'flex items-center gap-2 rounded-lg border px-4 py-2 text-xs transition-colors',
-                  settings.theme === v
-                    ? 'border-leaf-dim/50 bg-leaf-dim/10 text-leaf-soft'
-                    : 'border-ink-500 text-mist-300 hover:border-ink-400'
-                )}
-              >
-                {icon} {label}
-              </button>
-            ))}
-          </div>
-          <div className="flex gap-2">
-            <input value={cliDraft} onChange={(e) => setCliDraft(e.target.value)} className="field flex-1 font-mono" />
-            <button
-              onClick={() => void saveSettings({ cliCommand: cliDraft.trim() || 'trellis' })}
-              className="btn-primary"
-            >
-              <Terminal size={12} /> 保存 CLI 命令
-            </button>
-          </div>
-        </section>
-
-        {/* recents */}
-        <section className="card px-5 py-4">
-          <div className="mb-3 flex items-center gap-1.5 text-xs font-semibold text-mist-200">
-            <FolderOpen size={13} /> 最近项目
-          </div>
-          {settings.recentProjects.length === 0 && <div className="text-[11px] text-mist-500">暂无记录</div>}
-          <div className="space-y-1">
-            {settings.recentProjects.map((r) => (
-              <div key={r} className="group flex items-center gap-2 rounded-lg border border-ink-700 bg-ink-850 px-3 py-2">
-                <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-mist-300">{r}</span>
-                <button
-                  onClick={() => void saveSettings({ recentProjects: settings.recentProjects.filter((x) => x !== r) })}
-                  className="shrink-0 text-mist-600 opacity-0 transition-opacity hover:text-rose-300 group-hover:opacity-100"
-                >
-                  <X size={13} />
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* AI 模型（baseUrl 自定义） */}
-        <section className="card px-5 py-4">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-mist-200">
-            <Sparkles size={13} className="text-leaf" /> 应用内 AI（OpenAI 兼容 · baseUrl 自定义模型）
-          </div>
-          <div className="space-y-2.5">
-            <label className="flex items-center gap-2 text-[11.5px] text-mist-300">
-              <input
-                type="checkbox"
-                checked={ai.enabled}
-                onChange={(e) => setAi((c) => ({ ...c, enabled: e.target.checked }))}
-              />
-              知识库问答 · PRD 草稿 · 任务摘要 · 任务规划
-            </label>
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block">
-                <span className="mb-1 block text-[11px] text-mist-400">Base URL —— 填到 /v1 即可；# 结尾 = 原样使用</span>
-                <input
-                  value={ai.baseUrl}
-                  onChange={(e) => setAi((c) => ({ ...c, baseUrl: e.target.value }))}
-                  placeholder="http://localhost:11434/v1"
-                  className="field w-full font-mono text-[11.5px]"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] text-mist-400">模型名</span>
-                <input
-                  value={ai.model}
-                  onChange={(e) => setAi((c) => ({ ...c, model: e.target.value }))}
-                  placeholder="qwen3-coder / gpt-4o-mini / deepseek-chat…"
-                  className="field w-full font-mono text-[11.5px]"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] text-mist-400">
-                  API Key {settings.ai.apiKeyEncrypted && <span className="text-emerald-400">（已加密保存）</span>}
-                </span>
-                <input
-                  type="password"
-                  value={ai.apiKey}
-                  onChange={(e) => setAi((c) => ({ ...c, apiKey: e.target.value }))}
-                  placeholder="本地服务可留空"
-                  className="field w-full font-mono text-[11.5px]"
-                />
-              </label>
-              <label className="block">
-                <span className="mb-1 block text-[11px] text-mist-400">Temperature（{ai.temperature}）</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={1}
-                  step={0.1}
-                  value={ai.temperature}
-                  onChange={(e) => setAi((c) => ({ ...c, temperature: Number(e.target.value) }))}
-                  className="w-full"
-                />
-              </label>
-            </div>
-            <div className="flex items-center gap-2">
-              <button onClick={() => void saveAi()} className="btn-primary">保存配置</button>
-              <button onClick={() => void testAi()} disabled={aiTesting || !ai.baseUrl || !ai.model} className="btn-outline disabled:opacity-40">
-                {aiTesting ? '测试中…' : '测试连接'}
-              </button>
-              {aiOk && <span className="text-[11px] text-emerald-300">{aiOk}</span>}
-            </div>
-            <div className="text-[10.5px] text-mist-600">
-              兼容 OpenAI 协议端点（Ollama / LM Studio / 云端）。密钥经 DPAPI 加密存储。
-            </div>
-          </div>
-        </section>
-
-        {/* 知识库 MCP（AI 记忆大脑） */}
-        <section className="card px-5 py-4">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-mist-200">
-            <BrainCircuit size={13} className="text-leaf" /> 知识库 MCP —— AI 编码工具的持久记忆大脑
-          </div>
-          <div className="space-y-2.5">
-            <div className="text-[11.5px] leading-5 text-mist-400">
-              本地 stdio MCP 服务器暴露四库给编码工具——进程内检索，毫秒级响应。工具：<code>kb_search</code> · <code>kb_read</code> · <code>kb_context</code>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button onClick={() => void installKbMcp()} className="btn-primary">
-                <Server size={12} /> 安装并注册
-              </button>
-              {mcpKbStatus?.installed && (
-                <span className="text-[11px] text-emerald-300">
-                  ✓ 服务器已就绪{mcpKbStatus.claudeConfigured ? ' · 本项目 .mcp.json 已配置' : ' · 本项目尚未配置'}
-                </span>
-              )}
-            </div>
-            {mcpKbResult && (
-              <div className="space-y-1.5 rounded-lg border border-ink-600 bg-ink-800/60 p-3 text-[11px] leading-5 text-mist-300">
-                <div>
-                  <code className="font-mono text-[10.5px]">{mcpKbResult.scriptPath}</code>
-                </div>
-                <div>
-                  {mcpKbResult.claudeMcpJson ? (
-                    <span className="text-emerald-300">✓ .mcp.json</span>
-                  ) : (
-                    <span className="text-amber-300">.mcp.json 未写入——用下方通用配置</span>
-                  )}
-                  <span className="mx-2 text-mist-600">·</span>
-                  {mcpKbResult.codexWritten ? (
-                    <span className="text-emerald-300">✓ ~/.codex/config.toml</span>
-                  ) : (
-                    <span className="text-amber-300">Codex 待手动配置</span>
-                  )}
-                </div>
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  <button onClick={() => { void api.copyToClipboard(mcpKbResult.codexSnippet); pushToast({ kind: 'success', title: 'Codex TOML 已复制' }) }} className="btn-ghost text-[10.5px]">
-                    复制 Codex TOML
-                  </button>
-                  <button onClick={() => { void api.copyToClipboard(mcpKbResult.zcodeCommand); pushToast({ kind: 'success', title: 'ZCode 命令已复制' }) }} className="btn-ghost text-[10.5px]">
-                    复制 ZCode 命令
-                  </button>
-                  <button onClick={() => { void api.copyToClipboard(mcpKbResult.genericSnippet); pushToast({ kind: 'success', title: '通用 JSON 已复制' }) }} className="btn-ghost text-[10.5px]">
-                    复制通用 mcpServers JSON
-                  </button>
-                </div>
-              </div>
-            )}
-            <div className="text-[10.5px] text-mist-600">
-              <code>.mcp.json</code> 随仓库提交，团队共享。
-            </div>
-          </div>
-        </section>
-
-        {/* about */}
-        <section className="card px-5 py-4">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-mist-200">
-            <Leaf size={13} className="text-leaf" /> 关于
-          </div>
-          <div className="grid grid-cols-2 gap-y-1.5 text-[11px] text-mist-400">
-            <span>Trellis Panel</span>
-            <span className="text-right text-mist-200">v0.3.0（Electron + React）</span>
-            <span>数据格式</span>
-            <span className="text-right text-mist-200">@mindfoldhq/trellis task.json 标准 Schema</span>
-            <span>官方文档</span>
-            <button
-              onClick={() => api.openExternal('https://docs.trytrellis.app/zh/start/install-and-first-task')}
-              className="text-right text-leaf-soft/90 hover:text-leaf-soft"
-            >
-              docs.trytrellis.app ↗
-            </button>
-          </div>
-          <button onClick={() => void refresh()} className="btn-outline mt-3">
-            重新扫描当前项目
-          </button>
-        </section>
-      </div>
-    </div>
-  )
-}
-
-
-/* ---------------- ACP agent 注册表（10-09-acp-agent-console） ---------------- */
-
-function AcpAgentsSection(): JSX.Element {
-  const saveSettings = useApp((s) => s.saveSettings)
-  const settings = useApp((s) => s.settings)!
-  const pushToast = useApp((s) => s.pushToast)
-  const [agents, setAgents] = useState<AcpAgentStatus[]>([])
-
-  const reload = (): void => {
-    void api.acpAgents().then((res) => {
-      if (res.ok && res.agents) setAgents(res.agents)
-    })
-  }
-  useEffect(reload, [])
-
-  const persist = (rows: AcpAgentStatus[]): void => {
-    setAgents(rows)
-    void saveSettings({
-      acp: {
-        agents: rows.map((a) => ({ id: a.id, name: a.name, command: a.command, enabled: a.enabled }))
-      }
-    })
-  }
-
-  return (
-    <section className="card px-5 py-4">
-      <div className="mb-1 flex items-center gap-1.5 text-xs font-semibold text-mist-200">
-        <Bot size={13} /> ACP Agent 注册表
-      </div>
-      <p className="mb-3 text-[11px] leading-5 text-mist-500">
-        任意 NDJSON ACP agent（Agent Client Protocol v1）都可作为子进程接入「Agent 会话」页。
-        命令整行交给 shell；可用性按 PATH 探测。内置 mock agent 可随时端到端体验对话/工具/权限卡。
-      </p>
-      <div className="space-y-2">
-        {agents.map((a) => (
-          <div key={a.id} className="flex items-center gap-2 rounded-md border border-mist-700/40 px-3 py-2">
-            <label className="flex cursor-pointer items-center gap-2 text-xs text-mist-200">
-              <input
-                type="checkbox"
-                checked={a.enabled}
-                onChange={(e) => persist(agents.map((row) => (row.id === a.id ? { ...row, enabled: e.target.checked } : row)))}
-              />
-              {a.name}
-            </label>
-            {a.available ? (
-              <span className="chip border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">可用</span>
-            ) : (
-              <span className="chip border border-amber-500/30 bg-amber-500/10 text-amber-300" title="命令首词不在 PATH（仍可强制启用）">
-                未探测到
-              </span>
-            )}
-            <input
-              className="field flex-1 font-mono text-[11px]"
-              value={a.command}
-              placeholder="命令模板，如 codex-acp / gemini --acp"
-              onChange={(e) => setAgents(agents.map((row) => (row.id === a.id ? { ...row, command: e.target.value } : row)))}
-              onBlur={() => persist(agents)}
+      {view === 'daemon' && <>
+        <DaemonSettings />
+        <PreferenceSection id="daemon-recovery" title="会话恢复">
+          <PreferenceRow label="重启后自动继续对话" hint="应用退出、更新或异常重启后，自动接着运行未完成的对话回合。">
+            <Switch
+              label="重启后自动继续对话"
+              checked={settings.desktop.continueThreadsAfterRestart ?? true}
+              disabled={pending['desktop-restart-continue']}
+              onChange={(continueThreadsAfterRestart) =>
+                void perform('desktop-restart-continue', () =>
+                  saveSettings({ desktop: { ...settings.desktop, continueThreadsAfterRestart } }),
+                )
+              }
             />
-          </div>
-        ))}
-      </div>
-      <div className="mt-3 flex items-center gap-2">
-        <button className="btn-outline" onClick={reload}>
-          重新探测
-        </button>
-        {settings.acp?.agents && (
-          <button
-            className="btn-outline"
-            onClick={() => {
-              void saveSettings({ acp: { agents: [] } }).then(() => {
-                pushToast({ kind: 'info', title: '已恢复预置项' })
-                reload()
-              })
-            }}
-          >
-            恢复预置
-          </button>
-        )}
-      </div>
-    </section>
+          </PreferenceRow>
+        </PreferenceSection>
+      </>}
+
+      {view === 'network' && <PreferenceSection id="preferences-services" title="本地服务">
+        <PreferenceRow label="Web 看板">
+          <span role="status" className="text-my-secondary">{mcpInfo ? mcpInfo.running ? `运行中 · 端口 ${mcpInfo.port}` : '已停止' : '状态未确认'}</span>
+          <Button size="sm" variant="outline" disabled={pending.web} aria-label={mcpInfo?.running ? '停止 Web 看板服务' : '启动 Web 看板服务'}
+            onClick={() => void perform('web', () => toggleMcp(!(mcpInfo?.running ?? false)))}>
+            {pending.web ? '处理中…' : mcpInfo?.running ? '停止' : '启动'}
+          </Button>
+          {mcpInfo?.webBoardUrl && <Button size="sm" variant="ghost" onClick={() => {
+            const url = mcpInfo.webBoardUrl
+            if (url) void api.openExternal(url)
+          }}>打开看板 ↗</Button>}
+          {!mcpInfo && <Button size="sm" variant="ghost" aria-label="刷新 Web 看板状态" disabled={pending['web-status']} onClick={() => void perform('web-status', async () => setMcpInfo(await api.getMcpInfo()))}>刷新状态</Button>}
+        </PreferenceRow>
+        <PreferenceRow label="局域网访问" hint="启用后监听 0.0.0.0，局域网设备可访问看板。">
+          <Switch label="允许局域网访问 Web 看板" checked={settings.httpApi.lanAccess} disabled={pending['web-lan']}
+            onChange={(lanAccess) => void perform('web-lan', async () => {
+              await saveSettings({ httpApi: { ...settings.httpApi, lanAccess } })
+              const result = await api.toggleHttpApi(settings.httpApi.enabled)
+              if (!result.ok) throw new Error(result.error ?? 'Web 服务重启失败')
+              setMcpInfo(await api.getMcpInfo())
+            })} />
+        </PreferenceRow>
+        <PreferenceRow label="Web 看板页面">
+          <Switch label="启用 Web 看板页面" checked={settings.httpApi.webBoard} disabled={pending['web-page']}
+            onChange={(webBoard) => void perform('web-page', () => saveSettings({ httpApi: { ...settings.httpApi, webBoard } }))} />
+        </PreferenceRow>
+        <PreferenceRow label="本地接入协议（TPAP）" hint="仅监听 127.0.0.1，使用 Bearer Token 鉴权。">
+          <span role="status" className="text-my-secondary">{accessInfo ? accessInfo.running ? `运行中 · 端口 ${accessInfo.port}` : '已停止' : '状态未确认'}</span>
+          <Button size="sm" variant="outline" disabled={pending.access} aria-label={settings.access?.enabled ? '停止 TPAP 接入服务' : '启动 TPAP 接入服务'}
+            onClick={() => void perform('access', () => toggleAccess(!(settings.access?.enabled ?? false)))}>
+            {pending.access ? '处理中…' : settings.access?.enabled ? '停止' : '启动'}
+          </Button>
+          <Button size="sm" variant="ghost" aria-label="刷新 TPAP 状态" disabled={pending['access-status']} onClick={() => void perform('access-status', async () => setAccessInfo(await api.accessStatus()))}>刷新状态</Button>
+        </PreferenceRow>
+        <PreferenceRow label="crux-cli 命令" hint="供 Agent 管理已批准的本地应用，并向 crux 发送任务事件。">
+          <Button size="sm" variant="outline" disabled={pending['install-crux-cli'] || !hasIpc}
+            onClick={() => void perform('install-crux-cli', async () => {
+              const result = await api.installCruxCli()
+              if (!result.ok) throw new Error(result.error ?? '安装失败')
+              pushToast({ kind: 'success', title: 'crux-cli 命令已安装', body: result.path })
+            })}>{pending['install-crux-cli'] ? '安装中…' : '安装 / 更新'}</Button>
+        </PreferenceRow>
+        {accessInfo?.running && <>
+          <PreferenceRow label="TPAP 端点">
+            <code className="min-w-0 flex-1 break-all text-my-xs">{accessInfo.endpoint}</code>
+            <Button size="sm" variant="ghost" aria-label="复制 TPAP 端点和鉴权信息" disabled={pending['copy-access-endpoint']}
+              onClick={() => void perform('copy-access-endpoint', () => copySnip(`${accessInfo.endpoint}（Authorization: Bearer ${accessInfo.token}）`, 'TPAP 接入信息已复制'))}>复制</Button>
+          </PreferenceRow>
+          <PreferenceRow label="TPAP Token">
+            <code className="min-w-0 flex-1 break-all text-my-xs">{accessInfo.token}</code>
+            <Button size="sm" variant="ghost" aria-label="复制 TPAP Token" disabled={pending['copy-access-token']}
+              onClick={() => void perform('copy-access-token', () => copySnip(accessInfo.token, 'TPAP Token 已复制'))}>复制</Button>
+            <Button size="sm" variant="ghost" aria-label="重置 TPAP Token" disabled={pending['access-token']}
+              onClick={() => void perform('access-token', rotateAccess)}>{pending['access-token'] ? '重置中…' : '重置'}</Button>
+          </PreferenceRow>
+        </>}
+      </PreferenceSection>}
+
+      {view === 'network' && hasIpc && <EditorBridgeSettings key={String(accessInfo?.running)} />}
+
+      {view === 'network' && <PreferenceSection id="preferences-network" title="网络代理">
+        <PreferenceRow label="出网代理" hint="用于应用内 AI 与 WeKnora 请求。">
+          <Switch label="启用出网代理" checked={settings.proxy?.enabled ?? false} disabled={pending.proxy}
+            onChange={(enabled) => void perform('proxy', () => saveSettings({ proxy: { enabled, url: settings.proxy?.url ?? '' } }))} />
+        </PreferenceRow>
+        <PreferenceRow label="代理地址" htmlFor="preferences-proxy-url" hint="支持 http:// 和 socks5://。">
+          <input id="preferences-proxy-url" value={settings.proxy?.url ?? ''} className="my-input font-mono" placeholder="http://127.0.0.1:7890"
+            onChange={(event) => void saveSettings({ proxy: { enabled: settings.proxy?.enabled ?? false, url: event.target.value } }).catch((error: unknown) => pushToast({ kind: 'error', title: '代理地址保存失败', body: String(error) }))} />
+        </PreferenceRow>
+      </PreferenceSection>}
+
+      {view === 'preferences' && (settings.recentProjects.length === 0 ? <p className="preference-empty">暂无最近项目</p>
+        : <PreferenceSection id="preferences-recents" title="最近项目">
+          <ul className="preference-recent-projects">{settings.recentProjects.map((path) => <li key={path} className="preference-recent-project">
+            <FolderOpen size={18} aria-hidden="true" />
+            <div className="preference-recent-project-copy">
+              <span className="preference-recent-project-name">{path.split(/[\\/]/).filter(Boolean).pop() || path}</span>
+              <span title={path} className="preference-recent-project-path font-mono">{path}</span>
+            </div>
+            <Button size="sm" variant="ghost" aria-label={`移除最近项目 ${path}`} disabled={pending['recent-projects']}
+              onClick={() => void perform('recent-projects', () => saveSettings({ recentProjects: settings.recentProjects.filter((item) => item !== path) }))}><X size={14} aria-hidden="true" /></Button>
+          </li>)}</ul>
+        </PreferenceSection>)}
+
+      {view === 'about' && <PreferenceSection id="preferences-about" title="关于">
+        <PreferenceRow label="crux"><span className="text-my-secondary">v{appVersion}</span></PreferenceRow>
+        <PreferenceRow label="项目仓库"><Button size="sm" variant="ghost" onClick={() => void api.openExternal('https://github.com/maweirdos/crux')}>maweirdos/crux ↗</Button></PreferenceRow>
+        <PreferenceRow label="问题反馈"><Button size="sm" variant="ghost" onClick={() => void api.openExternal('https://github.com/maweirdos/crux/issues')}>GitHub Issues ↗</Button></PreferenceRow>
+        <PreferenceRow label="开源许可"><span className="text-my-secondary">{appLicense}</span></PreferenceRow>
+      </PreferenceSection>}
+    </div>
   )
 }

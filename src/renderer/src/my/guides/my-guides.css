@@ -1,0 +1,1972 @@
+/* V4 Unified, Gamified, Living-Motion Help & Guide Center + Interactive Spotlight Tour */
+/* Strictly consumes canonical --my-* tokens; zero raw palette literals, zero backdrop-filter, zero non-canonical radii. */
+
+/* ========================================================================== */
+/*  1. Guide Center Modal (880px Two-Column Gamified Quest Hub)               */
+/* ========================================================================== */
+
+.my-root .my-guide-center {
+  display: flex;
+  flex-direction: column;
+  height: min(640px, var(--my-modal-max-height));
+  max-height: var(--my-modal-max-height);
+  background: var(--my-bg-panel);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-guide-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  padding: var(--my-space-12) var(--my-space-16);
+  background: var(--my-bg-panel-header);
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+
+.my-root .my-guide-header-identity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: var(--my-space-8);
+}
+
+.my-root .my-guide-header-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--my-space-28);
+  height: var(--my-space-28);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-icon-primary);
+}
+
+.my-root .my-guide-header-title {
+  margin: 0;
+  font-size: var(--my-text-md);
+  font-weight: var(--my-weight-semibold);
+  line-height: var(--my-line-tight);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-guide-header-actions {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-8);
+}
+
+/* Two-column main stage */
+
+.my-root .my-guide-stage {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  grid-template-columns: 268px minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--my-bg-canvas);
+}
+
+/* Left Column: Living Hero Stage */
+
+.my-root .my-guide-hero-stage {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--my-space-20) var(--my-space-18);
+  background: var(--my-bg-sidebar);
+  border-right: 1px solid var(--my-border-subtle);
+}
+
+.my-root .my-guide-hero-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-14);
+  margin: auto 0;
+}
+
+.my-root .my-guide-hero-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--my-space-10);
+}
+
+.my-root .my-guide-ring-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.my-root .my-guide-rank-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--my-space-5);
+  text-align: center;
+}
+
+.my-root .my-guide-rank-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  height: var(--my-space-24);
+  padding: 0 var(--my-space-10);
+  border-radius: var(--my-radius-full);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-medium);
+  line-height: 1;
+}
+
+.my-root .my-guide-rank-pill-icon {
+  flex-shrink: 0;
+  color: var(--my-txt-icon-secondary);
+}
+
+.my-root .my-guide-rank-pill[data-master='true'] {
+  border-color: var(--my-border-success-subtle);
+}
+
+.my-root .my-guide-rank-pill[data-master='true'] .my-guide-rank-pill-icon {
+  color: var(--my-meter-healthy);
+}
+
+.my-root .my-guide-rank-sub {
+  margin: 0;
+  font-size: var(--my-text-2xs);
+  line-height: var(--my-line-ui);
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-guide-rank-xp {
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-secondary);
+}
+
+/* Single Primary Focal CTA: Smart Next-Up Recommendation */
+
+.my-root .my-guide-next-btn {
+  display: flex;
+  width: 100%;
+  height: var(--my-space-36);
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding: 0 var(--my-space-12);
+}
+
+.my-root .my-guide-next-btn-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-medium);
+}
+
+.my-root .my-guide-next-btn-tail {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-6);
+}
+
+.my-root .my-guide-next-btn-xp {
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-medium);
+  opacity: 0.78;
+}
+
+.my-root .my-guide-next-btn-arrow {
+  flex-shrink: 0;
+}
+
+/* Interactive State-Driven Module Scene Card */
+
+.my-root .my-guide-scene-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-8);
+  width: 100%;
+  padding: var(--my-space-8);
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-shadow-raised-100);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-scene-card:hover {
+  border-color: var(--my-border-strong);
+}
+
+.my-root .my-guide-scene-card:active {
+  background: var(--my-bg-layer-2-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .my-guide-scene-card:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-2);
+}
+
+.my-root .my-guide-scene-frame {
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-canvas);
+}
+
+.my-root .my-guide-scene-caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-6);
+  width: 100%;
+  min-width: 0;
+  padding: 0 var(--my-space-2);
+}
+
+.my-root .my-guide-scene-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-guide-scene-cta {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-2);
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-scene-card:hover .my-guide-scene-cta {
+  color: var(--my-txt-primary);
+}
+
+/* Unified Full-Width Slim Modal Footer */
+
+.my-root .my-guide-modal-footer {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  padding: var(--my-space-8) var(--my-space-16);
+  background: var(--my-bg-panel-header);
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.my-root .my-guide-modal-footer-left,
+.my-root .my-guide-modal-footer-right {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-8);
+}
+
+.my-root .my-guide-footer-summary {
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-secondary);
+}
+
+.my-root .my-guide-footer-confirm-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+}
+
+.my-root .my-guide-footer-action,
+.my-root .my-guide-footer-confirm-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  height: var(--my-space-24);
+  padding: 0 var(--my-space-6);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-secondary);
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-footer-action:hover:not(:disabled) {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-guide-footer-action:active:not(:disabled) {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .my-guide-footer-action:disabled {
+  color: var(--my-txt-disabled);
+  cursor: not-allowed;
+}
+
+.my-root .my-guide-footer-confirm-btn {
+  color: var(--my-txt-danger-primary);
+}
+
+.my-root .my-guide-footer-confirm-btn:hover {
+  background: var(--my-bg-danger-subtle);
+}
+
+.my-root .my-guide-footer-confirm-btn:active {
+  background: var(--my-bg-danger-subtle-active);
+  transition-duration: var(--my-motion-press);
+}
+
+/* Right Column: Collapsible Quest Accordion on Recessed Canvas */
+
+.my-root .my-guide-quests-pane {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--my-space-14) var(--my-space-16) var(--my-space-16);
+  background: var(--my-bg-canvas);
+}
+
+.my-root .my-guide-quests-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-10);
+}
+
+.my-root .my-guide-quest-group {
+  overflow: hidden;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-shadow-raised-100);
+  transition: border-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-quest-group:hover {
+  border-color: var(--my-border-subtle-1);
+}
+
+.my-root .my-guide-quest-head {
+  display: flex;
+  align-items: center;
+}
+
+.my-root .my-guide-quest-toggle {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  box-sizing: border-box;
+  align-items: center;
+  gap: var(--my-space-10);
+  padding: var(--my-space-10) var(--my-space-12);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--my-txt-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-quest-toggle:hover {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.my-root .my-guide-quest-toggle:active {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .my-guide-quest-toggle:focus-visible,
+.my-root .my-guide-check-btn:focus-visible,
+.my-root .my-guide-footer-action:focus-visible,
+.my-root .my-guide-footer-confirm-btn:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(-1 * var(--my-focus-width));
+}
+
+.my-root .my-guide-quest-icon {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--my-space-18);
+  height: var(--my-space-18);
+  color: var(--my-txt-icon-secondary);
+}
+
+.my-root .my-guide-quest-group[data-expanded='true'] .my-guide-quest-icon {
+  color: var(--my-txt-icon-primary);
+}
+
+.my-root .my-guide-quest-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-guide-current-pill {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: var(--my-space-18);
+  padding: 0 var(--my-space-6);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
+}
+
+.my-root .my-guide-update-dot {
+  width: var(--my-space-6);
+  height: var(--my-space-6);
+  border-radius: var(--my-radius-round);
+  background: var(--my-meter-healthy);
+  flex-shrink: 0;
+}
+
+.my-root .my-guide-quest-meta {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-8);
+  margin-left: auto;
+}
+
+.my-root .my-guide-ratio {
+  min-width: 28px;
+  text-align: right;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-guide-quest-chevron {
+  flex-shrink: 0;
+  color: var(--my-txt-icon-tertiary);
+}
+
+/* Expanded Quest Step Rows & Action Bar */
+
+.my-root .my-guide-quest-body {
+  display: flex;
+  flex-direction: column;
+}
+
+.my-root .my-guide-quest-list {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.my-root .my-guide-quest-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-10);
+  min-height: var(--my-space-36);
+  padding: var(--my-space-6) var(--my-space-12);
+  border-bottom: 1px solid var(--my-border-subtle);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-quest-row:last-child {
+  border-bottom: 0;
+}
+
+.my-root .my-guide-quest-row:hover {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.my-root .my-guide-quest-row-left {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: var(--my-space-8);
+}
+
+.my-root .my-guide-quest-row-right {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-8);
+}
+
+.my-root .my-guide-xp-slot {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 52px;
+}
+
+.my-root .my-guide-action-slot {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  width: 72px;
+}
+
+.my-root .my-guide-milestone-mark,
+.my-root .my-guide-check-btn {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--my-space-18);
+  height: var(--my-space-18);
+  padding: 0;
+  border-radius: var(--my-radius-round);
+  border: 1.5px solid var(--my-border-strong);
+  background: transparent;
+  color: var(--my-txt-success-primary);
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-check-btn {
+  cursor: pointer;
+}
+
+.my-root .my-guide-check-btn:hover {
+  border-color: var(--my-border-strong-1);
+  background: var(--my-bg-layer-3);
+}
+
+.my-root .my-guide-check-btn:active {
+  background: var(--my-bg-layer-3-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .my-guide-milestone-mark[data-done='true'],
+.my-root .my-guide-check-btn[data-done='true'] {
+  border-color: var(--my-meter-healthy);
+  background: var(--my-bg-success-subtle-1);
+  color: var(--my-txt-success-primary);
+}
+
+.my-root .my-guide-quest-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--my-text-sm);
+  line-height: var(--my-line-tight);
+  color: var(--my-txt-primary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-quest-row[data-done='true'] .my-guide-quest-title {
+  color: var(--my-txt-tertiary);
+  text-decoration: line-through;
+}
+
+.my-root .my-guide-quest-row[data-done='true'] .my-kbd {
+  opacity: 0.65;
+}
+
+.my-root .my-guide-xp-text {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--my-space-3);
+  font-size: var(--my-text-xs);
+  line-height: 1;
+  color: var(--my-txt-tertiary);
+  white-space: nowrap;
+}
+
+.my-root .my-guide-xp-gem {
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+  opacity: 0.72;
+}
+
+.my-root .my-guide-xp-text[data-earned='true'] .my-guide-xp-gem {
+  color: var(--my-meter-healthy);
+  opacity: 1;
+}
+
+.my-root .my-guide-row-action {
+  height: var(--my-space-24);
+  padding: 0 var(--my-space-8);
+  gap: var(--my-space-4);
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-secondary);
+  white-space: nowrap;
+}
+
+.my-root .my-guide-row-action:hover {
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-guide-quest-actionbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding: var(--my-space-8) var(--my-space-12);
+  background: var(--my-bg-panel-header);
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.my-root .my-guide-module-tour-btn,
+.my-root .my-guide-module-nav-btn {
+  height: var(--my-space-26);
+  font-size: var(--my-text-xs);
+}
+
+/* Shortcuts Tab */
+
+.my-root .my-guide-shortcuts-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--my-space-14) var(--my-space-16);
+  background: var(--my-bg-canvas);
+}
+
+.my-root .my-guide-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: var(--my-space-12);
+}
+
+.my-root .my-guide-shortcut-group {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-shadow-raised-100);
+}
+
+.my-root .my-guide-shortcut-group-head {
+  padding: var(--my-space-8) var(--my-space-12);
+  background: var(--my-bg-panel-header);
+  border-bottom: 1px solid var(--my-border-subtle);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-guide-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  padding: var(--my-space-8) var(--my-space-12);
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+
+.my-root .my-guide-shortcut-row:last-child {
+  border-bottom: 0;
+}
+
+.my-root .my-guide-shortcut-keys {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-4);
+}
+
+@media (max-width: 759px) {
+  .my-root .my-guide-stage {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .my-root .my-guide-hero-stage {
+    flex: 0 0 auto;
+    min-height: auto;
+    overflow: visible;
+    border-right: 0;
+    border-bottom: 1px solid var(--my-border-subtle);
+  }
+
+  .my-root .my-guide-hero-stack {
+    margin: 0;
+  }
+
+  .my-root .my-guide-next-btn,
+  .my-root .my-guide-scene-card {
+    width: 100%;
+    max-width: 300px;
+    align-self: center;
+  }
+
+  .my-root .my-guide-quests-pane {
+    flex: 0 0 auto;
+    min-height: auto;
+    overflow: visible;
+  }
+}
+
+/* ========================================================================== */
+/*  2. GuideMotionScenes Contract (Progress Ring, Mini Ring, 7 Scenes, Burst) */
+/* ========================================================================== */
+
+/* 2.1 GuideProgressRing */
+
+@keyframes my-guide-ring-ripple {
+  0% {
+    transform: scale(1);
+    opacity: 0.65;
+  }
+  100% {
+    transform: scale(1.22);
+    opacity: 0;
+  }
+}
+
+.my-root .my-guide-ring {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--my-radius-round);
+  background: transparent;
+}
+
+.my-root .my-guide-ring-interactive {
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-ring-interactive:hover {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.my-root .my-guide-ring-interactive:active {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .my-guide-ring-interactive:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-2);
+}
+
+.my-root .my-guide-ring-svg {
+  display: block;
+  overflow: visible;
+}
+
+.my-root .my-guide-ring-outer {
+  opacity: 0.85;
+}
+
+.my-root .my-guide-ring-track {
+  opacity: 0.9;
+}
+
+.my-root .my-guide-ring-arc {
+  transition:
+    stroke-dashoffset var(--my-motion-slow) var(--my-ease-spring),
+    stroke var(--my-motion-normal) var(--my-ease-out);
+}
+
+.my-root .my-guide-ring-ripple {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: my-guide-ring-ripple 520ms var(--my-ease-out) backwards;
+}
+
+.my-root .my-guide-ring-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--my-space-3);
+  pointer-events: none;
+}
+
+.my-root .my-guide-ring-mascot {
+  flex-shrink: 0;
+}
+
+.my-root .my-guide-ring-xp {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--my-space-2);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.my-root .my-guide-ring-xp-earned {
+  font-weight: var(--my-weight-semibold);
+  color: var(--my-txt-primary);
+}
+
+@keyframes my-guide-bubble-pop {
+  from {
+    opacity: 0;
+    transform: translateY(var(--my-motion-shift-xs)) scale(var(--my-motion-pop-scale));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.my-root .my-guide-ring-xp-sep,
+.my-root .my-guide-ring-xp-total {
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-guide-mascot-bubble {
+  position: absolute;
+  bottom: calc(100% - var(--my-space-2));
+  left: calc(-1 * var(--my-space-44));
+  right: calc(-1 * var(--my-space-44));
+  z-index: 4;
+  width: max-content;
+  max-width: 228px;
+  margin-inline: auto;
+  padding: var(--my-space-5) var(--my-space-10);
+  border-radius: var(--my-radius-full);
+  border: 1px solid var(--my-border-strong);
+  background: var(--my-bg-elevated);
+  color: var(--my-txt-primary);
+  box-shadow: var(--my-shadow-raised-200);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-medium);
+  line-height: var(--my-line-tight);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  animation: my-guide-bubble-pop var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+/* 2.2 GuideMiniRing */
+
+@keyframes my-guide-mini-check-draw {
+  from {
+    stroke-dashoffset: 14;
+    opacity: 0.35;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.my-root .my-guide-mini-ring {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+.my-root .my-guide-mini-ring-svg {
+  display: block;
+}
+
+.my-root .my-guide-mini-ring-fill {
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-mini-ring-track {
+  opacity: 0.85;
+}
+
+.my-root .my-guide-mini-ring-arc {
+  transition:
+    stroke-dashoffset var(--my-motion-normal) var(--my-ease-spring),
+    stroke var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-mini-ring-check {
+  stroke-dasharray: 14;
+  stroke-dashoffset: 0;
+  animation: my-guide-mini-check-draw var(--my-motion-normal) var(--my-ease-spring) backwards;
+}
+
+/* 2.3 GuideModuleScene (7 Bespoke Living SVG Scenes) */
+
+.my-root .my-guide-scene {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 240 / 104;
+  overflow: hidden;
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-canvas);
+}
+
+.my-root .my-guide-scene-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* State-Driven Milestone Nodes & Step-Focused Scene Parts */
+
+.my-root .my-scene-node-live {
+  animation: none;
+  opacity: 0.72;
+  transition:
+    transform var(--my-motion-fast) var(--my-ease-spring),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-scene-node-done,
+.my-root .my-scene-node-next {
+  animation: none;
+  opacity: 1;
+}
+
+.my-root .my-scene-node-disc {
+  transition:
+    fill var(--my-motion-fast) var(--my-ease-out),
+    stroke var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-scene-beam-active {
+  animation: my-scene-beam-flow 1.8s linear infinite;
+}
+
+.my-root .my-scene-halo-active {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: my-scene-halo-ping 2.2s var(--my-ease-out) infinite;
+}
+
+.my-root .my-guide-scene .my-scene-part {
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-scene[data-focus-step] .my-scene-part:not(.my-scene-part-focused) {
+  opacity: 0.45;
+}
+
+.my-root .my-guide-scene[data-focus-step] .my-scene-part-focused {
+  opacity: 1;
+}
+
+.my-root .my-guide-scene[data-focus-step] .my-scene-node:not(.my-scene-node-focused) {
+  opacity: 0.48;
+}
+
+.my-root .my-guide-scene .my-scene-node-focused,
+.my-root .my-guide-scene[data-focus-step] .my-scene-node.my-scene-node-focused {
+  animation: none;
+  opacity: 1;
+  transform-box: fill-box;
+  transform-origin: center;
+  transform: scale(1.1);
+  transition:
+    transform var(--my-motion-fast) var(--my-ease-spring),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+/* Milestones Scene */
+
+@keyframes my-scene-beam-flow {
+  from {
+    stroke-dashoffset: 48;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes my-scene-node-pulse {
+  0%, 100% {
+    opacity: 0.84;
+  }
+  45% {
+    opacity: 1;
+  }
+}
+
+@keyframes my-scene-halo-ping {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.25;
+  }
+  45% {
+    transform: scale(1.16);
+    opacity: 0.85;
+  }
+}
+
+@keyframes my-scene-trophy-shine {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.14);
+    opacity: 0.9;
+  }
+}
+
+@keyframes my-scene-twinkle {
+  0%, 100% {
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.my-root .my-scene-beam {
+  animation: my-scene-beam-flow 2.8s linear infinite;
+}
+
+.my-root .my-scene-node {
+  animation: my-scene-node-pulse 3.6s var(--my-ease-standard) infinite;
+}
+
+.my-root .my-scene-node-1 { animation-delay: 0ms; }
+.my-root .my-scene-node-2 { animation-delay: 320ms; }
+.my-root .my-scene-node-3 { animation-delay: 640ms; }
+.my-root .my-scene-node-4 { animation-delay: 960ms; }
+.my-root .my-scene-node-5 { animation-delay: 1280ms; }
+
+.my-root .my-scene-halo {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: my-scene-halo-ping 3.6s var(--my-ease-out) infinite;
+}
+
+.my-root .my-scene-node-2 .my-scene-halo { animation-delay: 320ms; }
+.my-root .my-scene-node-3 .my-scene-halo { animation-delay: 640ms; }
+.my-root .my-scene-node-4 .my-scene-halo { animation-delay: 960ms; }
+
+.my-root .my-scene-trophy-glow {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: my-scene-trophy-shine 2.6s var(--my-ease-standard) infinite;
+}
+
+.my-root .my-scene-twinkle {
+  animation: my-scene-twinkle 2.4s ease-in-out infinite;
+}
+
+.my-root .my-scene-twinkle-1 { animation-delay: 0ms; }
+.my-root .my-scene-twinkle-2 { animation-delay: 800ms; }
+.my-root .my-scene-twinkle-3 { animation-delay: 1500ms; }
+
+/* Workspace Scene */
+
+@keyframes my-scene-kanban-glide {
+  0%, 14% {
+    transform: translateX(0);
+  }
+  34%, 52% {
+    transform: translateX(74px);
+  }
+  72%, 90% {
+    transform: translateX(148px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes my-scene-kanban-check-pop {
+  0%, 70% {
+    transform: scale(0);
+    opacity: 0;
+  }
+  78%, 90% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  96%, 100% {
+    transform: scale(0);
+    opacity: 0;
+  }
+}
+
+.my-root .my-scene-kanban-card {
+  animation: my-scene-kanban-glide 5.2s var(--my-ease-standard) infinite;
+}
+
+.my-root .my-scene-kanban-check {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: my-scene-kanban-check-pop 5.2s var(--my-ease-spring) infinite;
+}
+
+/* Chat Scene */
+
+@keyframes my-scene-prompt-rise {
+  0% {
+    opacity: 0.35;
+    transform: translateY(4px);
+  }
+  18%, 86% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0.35;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes my-scene-stream-line {
+  0%, 14% {
+    transform: scaleX(0.18);
+    opacity: 0.45;
+  }
+  42%, 86% {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+  100% {
+    transform: scaleX(0.18);
+    opacity: 0.45;
+  }
+}
+
+@keyframes my-scene-caret-blink {
+  0%, 49% {
+    opacity: 1;
+  }
+  50%, 100% {
+    opacity: 0;
+  }
+}
+
+@keyframes my-scene-diff-flash {
+  0%, 34% {
+    opacity: 0.32;
+  }
+  52%, 86% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0.32;
+  }
+}
+
+.my-root .my-scene-prompt {
+  animation: my-scene-prompt-rise 4.4s var(--my-ease-out) infinite;
+}
+
+.my-root .my-scene-stream-1,
+.my-root .my-scene-stream-2,
+.my-root .my-scene-stream-3 {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: my-scene-stream-line 4.4s var(--my-ease-standard) infinite;
+}
+
+.my-root .my-scene-stream-1 { animation-delay: 0ms; }
+.my-root .my-scene-stream-2 { animation-delay: 260ms; }
+.my-root .my-scene-stream-3 { animation-delay: 520ms; }
+
+.my-root .my-scene-caret {
+  animation: my-scene-caret-blink 1.1s steps(2, start) infinite;
+}
+
+.my-root .my-scene-diff-del,
+.my-root .my-scene-diff-add-1,
+.my-root .my-scene-diff-add-2 {
+  animation: my-scene-diff-flash 4.4s var(--my-ease-out) infinite;
+}
+
+.my-root .my-scene-diff-del { animation-delay: 120ms; }
+.my-root .my-scene-diff-add-1 { animation-delay: 360ms; }
+.my-root .my-scene-diff-add-2 { animation-delay: 600ms; }
+
+/* Knowledge Scene */
+
+@keyframes my-scene-doc-glide {
+  0%, 100% {
+    transform: translateX(0);
+  }
+  42%, 58% {
+    transform: translateX(14px);
+  }
+}
+
+@keyframes my-scene-scan-sweep {
+  0% {
+    transform: translateX(0);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  82% {
+    transform: translateX(132px);
+    opacity: 1;
+  }
+  96%, 100% {
+    transform: translateX(132px);
+    opacity: 0;
+  }
+}
+
+@keyframes my-scene-chunk-highlight {
+  0%, 24%, 76%, 100% {
+    opacity: 0.6;
+  }
+  42%, 60% {
+    opacity: 1;
+  }
+}
+
+.my-root .my-scene-doc-glide {
+  animation: my-scene-doc-glide 4.2s var(--my-ease-standard) infinite;
+}
+
+.my-root .my-scene-scan-beam {
+  animation: my-scene-scan-sweep 3.8s var(--my-ease-standard) infinite;
+}
+
+.my-root .my-scene-chunk-hit-1,
+.my-root .my-scene-chunk-hit-2 {
+  animation: my-scene-chunk-highlight 3.8s var(--my-ease-out) infinite;
+}
+
+.my-root .my-scene-chunk-hit-1 { animation-delay: 240ms; }
+.my-root .my-scene-chunk-hit-2 { animation-delay: 980ms; }
+
+/* Machines Scene */
+
+@keyframes my-scene-radar-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes my-scene-radar-ring {
+  0% {
+    transform: scale(0.65);
+    opacity: 0.78;
+  }
+  100% {
+    transform: scale(2.75);
+    opacity: 0;
+  }
+}
+
+@keyframes my-scene-engine-ping {
+  0%, 100% {
+    opacity: 0.76;
+  }
+  45% {
+    opacity: 1;
+  }
+}
+
+@keyframes my-scene-ready-tick {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.75;
+  }
+  45% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+.my-root .my-scene-radar-sweep {
+  transform-origin: 68px 52px;
+  animation: my-scene-radar-spin 3.4s linear infinite;
+}
+
+.my-root .my-scene-radar-1,
+.my-root .my-scene-radar-2 {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: my-scene-radar-ring 2.8s var(--my-ease-out) infinite;
+}
+
+.my-root .my-scene-radar-2 {
+  animation-delay: 1400ms;
+}
+
+.my-root .my-scene-engine {
+  animation: my-scene-engine-ping 3.4s var(--my-ease-out) infinite;
+}
+
+.my-root .my-scene-engine-1 { animation-delay: 150ms; }
+.my-root .my-scene-engine-2 { animation-delay: 680ms; }
+.my-root .my-scene-engine-3 { animation-delay: 1200ms; }
+
+.my-root .my-scene-ready-tick {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: my-scene-ready-tick 3.4s var(--my-ease-standard) infinite;
+}
+
+.my-root .my-scene-engine-2 .my-scene-ready-tick { animation-delay: 530ms; }
+.my-root .my-scene-engine-3 .my-scene-ready-tick { animation-delay: 1050ms; }
+
+/* Integrations Scene */
+
+@keyframes my-scene-signal-travel {
+  from {
+    stroke-dashoffset: 32;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes my-scene-hub-breathe {
+  0%, 100% {
+    transform: scale(0.94);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 1;
+  }
+}
+
+@keyframes my-scene-hub-glow {
+  0%, 100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.my-root .my-scene-signal {
+  animation: my-scene-signal-travel 2.2s linear infinite;
+}
+
+.my-root .my-scene-signal-1 { animation-delay: 0ms; }
+.my-root .my-scene-signal-2 { animation-delay: 420ms; }
+.my-root .my-scene-signal-3 { animation-delay: 840ms; }
+.my-root .my-scene-signal-4 { animation-delay: 1260ms; }
+
+.my-root .my-scene-hub-ring {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: my-scene-hub-breathe 2.8s ease-in-out infinite;
+}
+
+.my-root .my-scene-hub-core {
+  animation: my-scene-hub-glow 2.8s ease-in-out infinite;
+}
+
+/* Settings Scene */
+
+@keyframes my-scene-toggle-slide {
+  0%, 20%, 100% {
+    transform: translateX(0);
+  }
+  48%, 74% {
+    transform: translateX(14px);
+  }
+}
+
+@keyframes my-scene-slider-fill {
+  0%, 18%, 100% {
+    transform: scaleX(0.32);
+  }
+  48%, 68% {
+    transform: scaleX(1.08);
+  }
+}
+
+@keyframes my-scene-slider-slide {
+  0%, 18%, 100% {
+    transform: translateX(0);
+  }
+  48%, 68% {
+    transform: translateX(36px);
+  }
+}
+
+@keyframes my-scene-seg-slide {
+  0%, 22% {
+    transform: translateX(0);
+  }
+  34%, 56% {
+    transform: translateX(33px);
+  }
+  68%, 88% {
+    transform: translateX(66px);
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+@keyframes my-scene-palette-shift {
+  0%, 100% {
+    opacity: 0.76;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.my-root .my-scene-toggle-thumb {
+  animation: my-scene-toggle-slide 3.8s var(--my-ease-spring) infinite;
+}
+
+.my-root .my-scene-slider-fill {
+  transform-box: fill-box;
+  transform-origin: left center;
+  animation: my-scene-slider-fill 4.2s var(--my-ease-standard) infinite;
+}
+
+.my-root .my-scene-slider-thumb {
+  animation: my-scene-slider-slide 4.2s var(--my-ease-standard) infinite;
+}
+
+.my-root .my-scene-seg-thumb {
+  animation: my-scene-seg-slide 4.8s var(--my-ease-spring) infinite;
+}
+
+.my-root .my-scene-palette-shift {
+  animation: my-scene-palette-shift 3.6s ease-in-out infinite;
+}
+
+/* Pause all scene loops whenever modal/tab is inactive */
+
+.my-root .my-guide-scene[data-active='false'] * {
+  animation-play-state: paused;
+}
+
+/* 2.4 GuideCelebrationBurst (12-Particle Geometric Micro-Confetti) */
+
+@keyframes my-guide-particle-burst {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.35) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+  }
+  72% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--px, 0px), var(--py, 0px), 0) scale(0.65) rotate(var(--pr, 90deg));
+  }
+}
+
+.my-root .my-guide-burst {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.my-root .my-guide-burst-compact {
+  inset: 0;
+}
+
+.my-root .my-guide-particle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  margin-left: calc(-1 * var(--my-space-5));
+  margin-top: calc(-1 * var(--my-space-5));
+  opacity: 0;
+  animation: my-guide-particle-burst 760ms var(--my-ease-out) var(--pd, 0ms) backwards;
+}
+
+/* ========================================================================== */
+/*  3. Interactive Spotlight Tour (V3 Gliding Cutout + Beacon + Celebration)  */
+/* ========================================================================== */
+
+@keyframes my-guide-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(var(--my-motion-shift-sm));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-guide-scrim-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes my-guide-beacon-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.45);
+    opacity: 0.35;
+  }
+}
+
+@keyframes my-guide-step-slide-next {
+  from {
+    opacity: 0;
+    transform: translateX(var(--my-space-6));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-guide-step-slide-prev {
+  from {
+    opacity: 0;
+    transform: translateX(calc(-1 * var(--my-space-6)));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-guide-xp-float {
+  0% {
+    opacity: 0;
+    transform: translateY(var(--my-space-6));
+  }
+  20% {
+    opacity: 1;
+    transform: none;
+  }
+  75% {
+    opacity: 1;
+    transform: translateY(calc(-1 * var(--my-space-6)));
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--my-space-12)));
+  }
+}
+
+@keyframes my-guide-celebration-draw {
+  from {
+    stroke-dashoffset: 28;
+    opacity: 0.35;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.my-root .my-guide-tour-layer {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--my-z-modal) - 1);
+  pointer-events: none;
+}
+
+.my-root .my-guide-scrim-svg {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  animation: my-guide-scrim-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+.my-root .my-guide-scrim-blocker {
+  position: fixed;
+  background: transparent;
+  pointer-events: auto;
+}
+
+.my-root .my-guide-scrim-full {
+  position: fixed;
+  inset: 0;
+  background: var(--my-bg-backdrop);
+  pointer-events: auto;
+  animation: my-guide-scrim-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+.my-root .my-guide-spotlight-ring {
+  position: fixed;
+  box-sizing: border-box;
+  pointer-events: none;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-strong);
+  animation: my-guide-scrim-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+.my-root .my-guide-beacon {
+  position: absolute;
+  top: calc(-1 * var(--my-space-4));
+  right: calc(-1 * var(--my-space-4));
+  width: var(--my-space-8);
+  height: var(--my-space-8);
+  border-radius: var(--my-radius-round);
+  background: var(--my-bg-info-primary);
+  pointer-events: none;
+}
+
+.my-root .my-guide-beacon::after {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--my-space-2));
+  border-radius: var(--my-radius-round);
+  border: 1.5px solid var(--my-bg-info-primary);
+  animation: my-guide-beacon-pulse 1.9s var(--my-ease-out) infinite;
+}
+
+.my-root .my-guide-tour-card {
+  position: fixed;
+  pointer-events: auto;
+  width: min(304px, calc(100vw - 32px));
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-strong);
+  background: var(--my-bg-elevated);
+  color: var(--my-txt-primary);
+  box-shadow: var(--my-shadow-overlay-200);
+  animation: my-guide-card-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+.my-root .my-guide-tour-card[data-measuring='true'] {
+  visibility: hidden;
+  pointer-events: none;
+  animation: none;
+}
+
+.my-root .my-guide-tour-card[data-floating='true'] {
+  right: var(--my-space-20);
+  bottom: var(--my-space-20);
+}
+
+.my-root .my-guide-tour-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding: var(--my-space-8) var(--my-space-10) var(--my-space-8) var(--my-space-12);
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+
+.my-root .my-guide-tour-bars-wrap {
+  position: relative;
+}
+
+.my-root .my-guide-xp-float {
+  position: absolute;
+  right: calc(var(--my-space-10) + var(--my-icon-control-size) + var(--my-space-8));
+  top: calc(-1 * var(--my-space-16));
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  height: var(--my-space-20);
+  padding: 0 var(--my-space-6);
+  border-radius: var(--my-radius-full);
+  border: 1px solid var(--my-border-success-subtle);
+  background: var(--my-bg-elevated);
+  color: var(--my-txt-success-primary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-semibold);
+  line-height: 1;
+  pointer-events: none;
+  opacity: 0;
+  animation: my-guide-xp-float 900ms var(--my-ease-out) backwards;
+}
+
+.my-root .my-guide-tour-bars {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  padding: var(--my-space-6) var(--my-space-12) 0;
+}
+
+.my-root .my-guide-tour-bar-btn {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  padding: var(--my-space-3) 0;
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  cursor: pointer;
+}
+
+.my-root .my-guide-tour-bar {
+  display: block;
+  width: 100%;
+  height: var(--my-space-3);
+  border-radius: var(--my-radius-full);
+  background: var(--my-border-subtle-1);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-guide-tour-bar-btn:hover .my-guide-tour-bar {
+  background: var(--my-border-strong-1);
+}
+
+.my-root .my-guide-tour-bar-btn[data-passed='true'] .my-guide-tour-bar {
+  background: var(--my-txt-tertiary);
+}
+
+.my-root .my-guide-tour-bar-btn[data-active='true'] .my-guide-tour-bar {
+  background: var(--my-bg-accent-primary);
+}
+
+.my-root .my-guide-tour-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-6);
+  padding: var(--my-space-8) var(--my-space-12) var(--my-space-10);
+}
+
+.my-root .my-guide-tour-body[data-dir='next'] {
+  animation: my-guide-step-slide-next var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+.my-root .my-guide-tour-body[data-dir='prev'] {
+  animation: my-guide-step-slide-prev var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+.my-root .my-guide-tour-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+}
+
+.my-root .my-guide-tour-title {
+  margin: 0;
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-guide-tour-cue {
+  margin: 0;
+  line-height: var(--my-line-ui);
+}
+
+.my-root .my-guide-tour-micro-hint {
+  margin: 0;
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+  line-height: var(--my-line-tight);
+}
+
+.my-root .my-guide-tour-fallback-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--my-space-6);
+  padding: var(--my-space-6) var(--my-space-8);
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-secondary);
+  line-height: var(--my-line-ui);
+}
+
+.my-root .my-guide-tour-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding: var(--my-space-8) var(--my-space-12);
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+/* Module Completion Celebration Panel */
+
+.my-root .my-guide-celebration-layer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.my-root .my-guide-celebration-card {
+  position: relative;
+  width: min(320px, calc(100vw - 32px));
+  padding: var(--my-space-18) var(--my-space-16) var(--my-space-14);
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-16);
+}
+
+.my-root .my-guide-celebration-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--my-space-10);
+  text-align: center;
+}
+
+.my-root .my-guide-celebration-badge {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--my-space-40);
+  height: var(--my-space-40);
+}
+
+.my-root .my-guide-celebration-check-svg {
+  display: block;
+}
+
+.my-root .my-guide-celebration-check-path {
+  stroke-dasharray: 28;
+  stroke-dashoffset: 0;
+  animation: my-guide-celebration-draw var(--my-motion-slow) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-guide-celebration-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--my-space-5);
+}
+
+.my-root .my-guide-celebration-title {
+  margin: 0;
+  font-size: var(--my-text-md);
+  font-weight: var(--my-weight-semibold);
+  color: var(--my-txt-primary);
+  line-height: var(--my-line-tight);
+}
+
+.my-root .my-guide-celebration-sub {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-secondary);
+}
+
+.my-root .my-guide-celebration-xp {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-3);
+  height: var(--my-space-20);
+  padding: 0 var(--my-space-7);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-success-subtle);
+  color: var(--my-txt-success-primary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-semibold);
+  line-height: 1;
+}
+
+.my-root .my-guide-celebration-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--my-space-8);
+  padding-top: var(--my-space-10);
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+@media (max-width: 659px) {
+  .my-root .my-guide-tour-card[data-floating='true'] {
+    left: var(--my-space-16);
+    right: var(--my-space-16);
+    bottom: var(--my-space-16);
+    width: auto;
+  }
+}
+
+/* ========================================================================== */
+/*  4. Reduced Motion Guard (Disable All Continuous Loops, Particles & Slides)*/
+/* ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .my-guide-quest-group,
+  .my-root .my-guide-quest-toggle,
+  .my-root .my-guide-quest-row,
+  .my-root .my-guide-milestone-mark,
+  .my-root .my-guide-check-btn,
+  .my-root .my-guide-quest-title,
+  .my-root .my-guide-scene-card,
+  .my-root .my-guide-scene-cta,
+  .my-root .my-guide-scene .my-scene-part,
+  .my-root .my-scene-node-live,
+  .my-root .my-scene-node-disc,
+  .my-root .my-scene-node-focused,
+  .my-root .my-guide-footer-action,
+  .my-root .my-guide-footer-confirm-btn,
+  .my-root .my-guide-ring-interactive,
+  .my-root .my-guide-ring-arc,
+  .my-root .my-guide-mini-ring-fill,
+  .my-root .my-guide-mini-ring-arc,
+  .my-root .my-guide-tour-bar {
+    transition-duration: 0s;
+  }
+
+  .my-root .my-guide-scene .my-scene-node-focused,
+  .my-root .my-guide-scene[data-focus-step] .my-scene-node.my-scene-node-focused {
+    transform: none;
+  }
+
+  .my-root .my-guide-mascot-bubble,
+  .my-root .my-guide-ring-ripple,
+  .my-root .my-guide-mini-ring-check,
+  .my-root .my-guide-particle,
+  .my-root .my-guide-scene *,
+  .my-root .my-scene-halo-active,
+  .my-root .my-guide-scrim-svg,
+  .my-root .my-guide-scrim-full,
+  .my-root .my-guide-spotlight-ring,
+  .my-root .my-guide-beacon::after,
+  .my-root .my-guide-tour-card,
+  .my-root .my-guide-tour-body,
+  .my-root .my-guide-xp-float,
+  .my-root .my-guide-celebration-check-path {
+    animation: none;
+  }
+}

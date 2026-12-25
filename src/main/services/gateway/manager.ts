@@ -1,12 +1,13 @@
-import { getSettings } from '../store'
-import { weknoraReadDoc, weknoraSearch, weknoraTest } from '../weknora'
-import { kbDocById, kbSearch } from '../knowledge'
-import { getSnapshot } from '../../state'
-import { writeFileSync, mkdirSync, existsSync, readdirSync, readFileSync } from 'fs'
-import { join } from 'path'
-import { errorMessage } from '../../../shared/errors'
-import { accessEventLog } from '../access/event-log'
-import { insideRoot } from '../fence'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { accessEventLog } from '@main/services/access/event-log'
+import { insideRoot } from '@main/services/fence'
+import { kbDocById, kbSearch } from '@main/services/knowledge'
+import { materialWrite } from '@main/services/knowledge-access/materials'
+import { knowledgeAccess } from '@main/services/knowledge-access/service'
+import { getSnapshot, getProjectGeneration } from '@main/state'
+import { errorMessage } from '@shared/errors'
 import type {
   ContextHit,
   GatewayLogEntry,
@@ -82,7 +83,7 @@ class GatewayManagerClass {
     return {
       name: 'tool_search',
       description:
-        '按名称或能力关键词检索网关可用工具（如 db、sql、weknora、知识、trellis、spec）。返回匹配工具的定义；随后可直接调用对应工具名。',
+        '按名称或能力关键词检索网关可用工具（如 db、sql、weknora、知识、crux、spec）。返回匹配工具的定义；随后可直接调用对应工具名。',
       upstreamId: 'meta',
       parameters: {
         query: { type: 'string', description: '名称或能力关键词，例如 sql / 知识 / spec', required: true }
@@ -173,45 +174,45 @@ class GatewayManagerClass {
       },
       {
         name: 'weknora_read_doc',
-        description: '按文档 ID 获取 WeKnora 远端企业知识文档的完整正文内容。',
+        description: '读取本次项目知识检索签发的来源句柄；支持格式才返回正文，不接受任意远端文档 ID。',
         upstreamId: 'weknora',
         parameters: {
-          knowledgeId: { type: 'string', description: 'WeKnora 知识文档 ID', required: true }
+          knowledgeId: { type: 'string', description: 'weknora_search 返回的 sourceHandle（不是远端 ID）', required: true }
         },
         isReadOnly: true,
         securityRule: '2.0s 熔断保护'
       },
 
-      // --- Trellis Project Context Tools ---
+      // --- crux Project Context Tools ---
       {
-        name: 'trellis_get_spec',
+        name: 'crux_get_spec',
         description: '获取项目本地 .trellis/spec/ 下的架构或业务规范文档。保证代码实现符合既有规范。',
-        upstreamId: 'trellis',
+        upstreamId: 'project',
         parameters: {
           name: { type: 'string', description: '规范文档相对路径或名称，例如 workflow.md 或 conventions/api.md', required: true }
         },
         isReadOnly: true
       },
       {
-        name: 'trellis_get_task',
+        name: 'crux_get_task',
         description: '获取指定任务目录的 PRD、设计文档与任务状态上下文。',
-        upstreamId: 'trellis',
+        upstreamId: 'project',
         parameters: {
           taskDir: { type: 'string', description: '任务目录名称，例如 001-init', required: true }
         },
         isReadOnly: true
       },
       {
-        name: 'trellis_list_specs',
+        name: 'crux_list_specs',
         description: '列出当前仓库所有生效的架构规范、设计准则与开发约定清单。',
-        upstreamId: 'trellis',
+        upstreamId: 'project',
         parameters: {},
         isReadOnly: true
       },
       {
-        name: 'trellis_list_tasks',
+        name: 'crux_list_tasks',
         description: '列出当前项目的全部任务（标题、状态、负责人、更新时间），了解项目进展时使用。',
-        upstreamId: 'trellis',
+        upstreamId: 'project',
         parameters: {},
         isReadOnly: true
       }
@@ -222,10 +223,11 @@ class GatewayManagerClass {
    * 执行工具调用（可供在线调试器直接调用，也是 stdio/SSE 调用的核心逻辑）
    */
   async executeTool(
-    toolName: string,
+    requestedName: string,
     args: Record<string, unknown>,
     root: string
   ): Promise<GatewayTestToolResult> {
+    const toolName = requestedName.replace(/^trellis_(?=get_(?:task|spec)$|list_(?:tasks|specs)$)/, 'crux_')
     const start = Date.now()
     this.queryCount += 1
     const tools = this.getStandardTools()
@@ -272,10 +274,12 @@ class GatewayManagerClass {
     }
 
     // 2. 执行具体工具逻辑（包装超时熔断）
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
     try {
-      const execPromise = this.dispatchTool(toolName, args, root)
+      const execPromise = this.dispatchTool(toolName, args, root, controller.signal)
       const timeoutPromise = new Promise<never>((_, reject) =>
-        setTimeout(() => reject(new Error(`上游调用超时 (触发网关 ${this.security.timeoutMs}ms 熔断保护)`)), this.security.timeoutMs)
+        { timer = setTimeout(() => { controller.abort(); reject(new Error(`上游调用超时 (触发网关 ${this.security.timeoutMs}ms 熔断保护)`)) }, this.security.timeoutMs) }
       )
 
       const result = await Promise.race([execPromise, timeoutPromise])
@@ -326,12 +330,10 @@ class GatewayManagerClass {
         elapsedMs,
         error
       }
-    }
+    } finally { if (timer) clearTimeout(timer) }
   }
 
-  private async dispatchTool(toolName: string, args: Record<string, unknown>, root: string): Promise<unknown> {
-    const s = getSettings()
-
+  private async dispatchTool(toolName: string, args: Record<string, unknown>, root: string, signal?: AbortSignal): Promise<unknown> {
     switch (toolName) {
       // --- Local Knowledge Base Tools ---
       case 'kb_search': {
@@ -374,22 +376,18 @@ class GatewayManagerClass {
       case 'weknora_search': {
         const query = String(args.query || '').trim()
         const limit = typeof args.limit === 'number' ? args.limit : 10
-        if (!s?.weknora?.enabled) {
-          return { ok: false, error: 'WeKnora 企业知识库插件未启用（可在系统设置中开启）', hits: [] }
-        }
-        return await weknoraSearch(s.weknora, query, limit)
+        const owner = { root, projectGeneration: getProjectGeneration(), sessionId: 'gateway', turnId: `gateway-${randomUUID()}` }
+        return knowledgeAccess.search(owner, knowledgeAccess.capture(owner), { requestId: randomUUID(), query, limit }, signal)
       }
 
       case 'weknora_read_doc': {
         const knowledgeId = String(args.knowledgeId || '').trim()
-        if (!s?.weknora?.enabled) {
-          return { ok: false, error: 'WeKnora 企业知识库插件未启用' }
-        }
-        return await weknoraReadDoc(s.weknora, knowledgeId)
+        const owner = { root, projectGeneration: getProjectGeneration(), sessionId: 'gateway', turnId: `gateway-${randomUUID()}` }
+        return knowledgeAccess.read(owner, knowledgeAccess.capture(owner), { requestId: randomUUID(), sourceHandle: knowledgeId }, signal)
       }
 
-      // --- Trellis Tools ---
-      case 'trellis_get_spec': {
+      // --- crux Tools ---
+      case 'crux_get_spec': {
         if (!root) throw new Error('未打开项目')
         const name = String(args.name || '').trim()
         // 路径围栏（TPD-010）：name 可能携带 ../ 穿越项目根
@@ -405,7 +403,7 @@ class GatewayManagerClass {
         return { path: specPath, content }
       }
 
-      case 'trellis_get_task': {
+      case 'crux_get_task': {
         if (!root) throw new Error('未打开项目')
         const taskDir = String(args.taskDir || '').trim()
         const taskBase = insideRoot(root, join('.trellis', 'tasks', taskDir))
@@ -426,7 +424,7 @@ class GatewayManagerClass {
         return result
       }
 
-      case 'trellis_list_specs': {
+      case 'crux_list_specs': {
         if (!root) return { specs: [] }
         const specDir = join(root, '.trellis', 'spec')
         if (!existsSync(specDir)) return { specs: [] }
@@ -442,7 +440,7 @@ class GatewayManagerClass {
         }
       }
 
-      case 'trellis_list_tasks': {
+      case 'crux_list_tasks': {
         const snap = getSnapshot()
         if (!snap) return { ok: false, error: '未打开项目', tasks: [] }
         return {
@@ -466,8 +464,8 @@ class GatewayManagerClass {
   }
 
   async getStatus(root: string): Promise<GatewayStatus> {
-    const s = getSettings()
     const tools = this.getStandardTools()
+    const knowledge = root ? await knowledgeAccess.context({ expectedRoot: root }).catch(() => null) : null
 
     const upstreams: GatewayUpstream[] = [
       // 1. 本地知识库（四库）
@@ -490,21 +488,21 @@ class GatewayManagerClass {
         name: 'WeKnora 企业知识库',
         category: 'knowledge',
         description: '企业级 RAG 知识平台，提供业务规则文档、技术架构标准与跨团队规范向量检索',
-        status: s?.weknora?.enabled ? 'connected' : 'disabled',
-        endpoint: s?.weknora?.baseUrl || '未配置',
+        status: knowledge?.scope.status === 'ok' ? 'disconnected' : 'disabled',
+        endpoint: knowledge?.scope.connectionName || '当前项目未绑定',
         isRemote: true,
-        enabled: !!s?.weknora?.enabled,
-        lastChecked: Date.now(),
+        enabled: knowledge?.scope.status === 'ok',
+        error: knowledge?.scope.status === 'ok' ? '已配置项目范围；尚未通过本次实际检索验证连接' : knowledge?.scope.detail,
         tools: tools.filter((t) => t.upstreamId === 'weknora'),
         config: {
-          kbIds: s?.weknora?.searchKbIds || []
+          kbIds: knowledge?.scope.collectionIds || []
         }
       },
 
-      // 3. Trellis 项目内核
+      // 3. 本地项目内核
       {
-        id: 'trellis',
-        name: 'Trellis 项目内核',
+        id: 'project',
+        name: '本地项目内核',
         category: 'project',
         description: '注入本地工程规范文档与开发任务上下文，确保 AI 遵循项目架构红线',
         status: root && existsSync(join(root, '.trellis')) ? 'connected' : 'disabled',
@@ -512,7 +510,7 @@ class GatewayManagerClass {
         isRemote: false,
         enabled: !!root,
         lastChecked: Date.now(),
-        tools: tools.filter((t) => t.upstreamId === 'trellis')
+        tools: tools.filter((t) => t.upstreamId === 'project')
       },
 
       // 4. 自定义扩展槽位
@@ -546,18 +544,19 @@ class GatewayManagerClass {
     query: string,
     options: { limit?: number; root: string }
   ): Promise<{ hits: ContextHit[]; elapsedMs: number; sources: Array<{ source: string; label: string; count: number }> }> {
-    const s = getSettings()
     const start = Date.now()
-    if (s?.weknora?.enabled) {
-      const res = await weknoraSearch(s.weknora, query, options.limit || 10)
-      const hits = (res.hits || []).map((h, i) => ({
-        id: `weknora:${h.knowledgeId || i}`,
-        title: h.title || h.filename || '企业知识文档',
+    if (options.root) {
+      const owner = { root: options.root, projectGeneration: getProjectGeneration(), sessionId: 'gateway', turnId: `gateway-${randomUUID()}` }
+      const res = await knowledgeAccess.search(owner, knowledgeAccess.capture(owner), { requestId: randomUUID(), query, limit: options.limit || 10 })
+      if (!['ok', 'empty'].includes(res.status)) throw new Error(res.detail)
+      const hits = res.sources.filter((h) => h.kind === 'weknora').map((h) => ({
+        id: h.id,
+        title: h.title,
         source: 'weknora',
         sourceLabel: 'WeKnora 公司库',
-        path: h.filename,
-        snippet: h.content,
-        score: h.score
+        path: h.sourceHandle,
+        snippet: h.text,
+        score: 0
       }))
       return {
         hits,
@@ -570,13 +569,11 @@ class GatewayManagerClass {
 
   async syncSpecFromRemote(root: string, remoteDocId: string, targetFileName: string): Promise<{ ok: boolean; error?: string; path?: string }> {
     if (!root) return { ok: false, error: '未打开项目' }
-    const s = getSettings()
-    if (!s?.weknora?.enabled) return { ok: false, error: 'WeKnora 插件未启用' }
-
     try {
-      const res = await weknoraReadDoc(s.weknora, remoteDocId)
-      if (!res.ok || !res.content) {
-        return { ok: false, error: res.error || '无法读取远端文档内容' }
+      const owner = { root, projectGeneration: getProjectGeneration(), sessionId: 'gateway', turnId: `gateway-${randomUUID()}` }
+      const res = await knowledgeAccess.read(owner, knowledgeAccess.capture(owner), { requestId: randomUUID(), sourceHandle: remoteDocId })
+      if (res.status !== 'ok' || !res.source?.text || res.source.truncated) {
+        return { ok: false, error: res.detail || '无法取得完整远端正文' }
       }
 
       const specDir = join(root, '.trellis', 'spec')
@@ -590,7 +587,7 @@ class GatewayManagerClass {
       if (!filePath) {
         return { ok: false, error: `目标文件名越界: ${targetFileName}` }
       }
-      writeFileSync(filePath, res.content, 'utf-8')
+      materialWrite(root, join('.trellis', 'spec', fileName), res.source.text, null)
 
       return { ok: true, path: filePath }
     } catch (e) {
@@ -605,12 +602,11 @@ class GatewayManagerClass {
       return { ok: res.ok }
     }
     if (providerId === 'weknora') {
-      const s = getSettings()
-      if (!s?.weknora?.enabled) return { ok: false, error: 'WeKnora 未启用' }
-      const res = await weknoraTest(s.weknora)
-      return { ok: res.ok, error: res.error }
+      if (!root) return { ok: false, error: '未打开项目' }
+      try { const context = await knowledgeAccess.context({ expectedRoot: root }); if (context.scope.status !== 'ok') return { ok: false, error: context.scope.detail }; await knowledgeAccess.collections({ expectedRoot: root }); return { ok: true } }
+      catch { return { ok: false, error: '项目知识连接读取失败' } }
     }
-    if (providerId === 'trellis') {
+    if (providerId === 'project') {
       if (!root || !existsSync(join(root, '.trellis'))) {
         return { ok: false, error: '未找到有效 .trellis 目录' }
       }

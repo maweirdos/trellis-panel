@@ -2,6 +2,27 @@
 
 > Critical React patterns that cause bugs if not followed.
 
+## TypeScript hooks and development refresh
+
+The installed Vite8/Oxc React pipeline skips ordinary `.ts` hook refresh
+signatures without JSX. A hook-layout edit can then reuse an importing component's
+old hook slots and throw `Should have a queue`, despite a clean cold mount and
+unconditional source hooks. Do not label this a React/preload defect from the
+stack alone, disable error handling, or assume a passing production build covers it.
+
+`scripts/vite-hook-refresh.ts` is a desktop serve-only pre-plugin scoped to
+`src/renderer/src` and `packages/workspace-ui/src`. It instruments hook-bearing `.ts` modules with Oxc and binds generated
+signatures to the real `/@react-refresh` runtime, allowing ordinary importer
+invalidation. The global preamble signature function is a no-op in hook-only
+modules; signature text alone is insufficient evidence. Preserve source maps and
+canonical Windows paths (including8.3 aliases). Do not instrument main/preload,
+dependencies or production output. Keep this plugin in the renderer plugin chain.
+
+After changes, verify structural hook edits and full reloads retain the persisted
+draft in development. Check the actual ErrorBoundary: retry stays available,
+technical details default closed and no fixed preload cause is guessed. Keep
+any temporary reproduction scripts in OS TEMP; run typecheck/build separately.
+
 ---
 
 ## Storing Functions in useState
@@ -92,9 +113,12 @@ useMyData({ dateFrom, dateTo }); // Stable references, no infinite loop
 | ------------------------------------------------ | ------------- |
 | Primitive values (`string`, `number`, `boolean`) | No            |
 | Objects/arrays created inline                    | Yes           |
+| Zustand selectors or derived `.filter()/.map()` arrays passed to effects | Yes (`useMemo` or `useShallow`) |
 | Date objects                                     | Yes           |
 | Results from functions that return new objects   | Yes           |
 | Stable references (from useState, useRef)        | No            |
+
+> **Real-world trap (Zustand derived lists in effects)**: Computing `const list = items.filter(...).map(...)` in render and placing `list` in a `useEffect` / `useLayoutEffect` dependency array that also updates state (for example syncing active selection) triggers a synchronous infinite re-render loop ("Maximum update depth exceeded") and freezes the page. Always wrap derived arrays in `useMemo` or depend on primitive IDs/counts instead.
 
 ---
 

@@ -1,0 +1,177 @@
+.te-test-dialog {
+  container: task-test / inline-size;
+}
+
+.te-group {
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  font-size: var(--my-text-xs);
+  padding-block: var(--my-space-12);
+  overflow-wrap: anywhere;
+}
+
+.te-group-stage[data-loading] {
+  min-height: var(--my-space-144);
+}
+
+.te-group-list {
+  min-width: 0;
+  margin-top: var(--my-space-8);
+  background: var(--my-bg-panel);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  box-shadow: var(--my-shadow-raised-100);
+}
+
+.te-group-service + .te-group-service {
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.te-group-glyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--my-space-32);
+  height: var(--my-space-32);
+  color: var(--my-txt-icon-secondary);
+  background: var(--my-bg-layer-transparent-hover);
+  border-radius: var(--my-radius-base);
+}
+
+.te-group-row,
+.te-group-disclosure,
+.te-group-warning,
+.te-group-state {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--my-space-6);
+}
+
+.te-group-row {
+  padding-inline: var(--my-space-12) var(--my-space-8);
+  gap: var(--my-space-6);
+}
+
+.te-group-row .te-dev-trigger {
+  margin-block: var(--my-space-4);
+  padding-block: var(--my-space-8);
+  gap: var(--my-space-10);
+}
+
+.te-group-row .te-dev-trigger:hover,
+.te-group-disclosure:hover {
+  background-color: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.te-group-disclosure {
+  min-height: var(--my-control-height-sm);
+  padding-inline: var(--my-space-6);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  border-radius: var(--my-radius-base);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.te-group-disclosure:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(-1 * var(--my-focus-width));
+}
+
+.te-group-row .te-dev-trigger:active,
+.te-group-disclosure:active {
+  background-color: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
+.te-group-row .te-group-state {
+  display: inline-flex;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.te-group-state[data-warning='true'],
+.te-group-warning {
+  color: var(--my-txt-warning-primary);
+}
+
+.te-group-warning {
+  flex-wrap: wrap;
+  gap: var(--my-space-4);
+  padding-block: var(--my-space-4);
+}
+
+.te-group-details {
+  display: grid;
+  min-width: 0;
+  gap: var(--my-space-6);
+  user-select: text;
+}
+
+.te-group-service > .te-group-warning,
+.te-group-details {
+  padding: 0 var(--my-space-4) var(--my-space-8) var(--my-space-36);
+}
+
+.te-group-list {
+  --te-route-width: var(--my-space-112);
+}
+
+.te-group-list:has(.te-group-route) .te-group-row:not(:has(.te-group-route))::after {
+  content: '';
+  flex: none;
+  width: var(--te-route-width);
+}
+
+.te-group-row .te-group-route {
+  width: var(--te-route-width);
+}
+
+.te-group-template {
+  padding-top: var(--my-space-8);
+}
+
+.te-group-options {
+  max-height: var(--my-space-192);
+  padding-inline: var(--my-space-8);
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+
+@container task-dialog (max-width: 470px) {
+  .te-group-row {
+    gap: var(--my-space-4);
+    padding-inline: var(--my-space-8) var(--my-space-4);
+  }
+
+  .te-group-list {
+    --te-route-width: var(--my-space-48);
+  }
+
+  .te-group-route-label,
+  .te-group-glyph {
+    display: none;
+  }
+
+  .te-group-row .te-dev-trigger {
+    gap: var(--my-space-4);
+  }
+}
+
+@container task-test (max-width: 400px) {
+  .te-test-dialog .te-modal-header {
+    padding-inline: var(--my-space-12);
+  }
+
+  .te-test-dialog .my-segment svg {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .te-group-disclosure {
+    transition: none;
+  }
+}

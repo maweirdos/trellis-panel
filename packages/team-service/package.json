@@ -1,0 +1,30 @@
+{
+  "name": "@crux/team-service",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=24.12.0" },
+  "scripts": {
+    "build": "node build.mjs",
+    "postbuild": "node scripts/licenses.mjs --check",
+    "typecheck": "node ../../scripts/typecheck-team-package.mjs",
+    "start": "node dist/cli.mjs",
+    "backup": "node dist/backup.mjs",
+    "licenses": "node scripts/licenses.mjs",
+    "licenses:check": "node scripts/licenses.mjs --check"
+  },
+  "dependencies": {
+    "@fastify/cookie": "11.1.3",
+    "@fastify/rate-limit": "11.2.1",
+    "@fastify/static": "10.1.6",
+    "fastify": "5.12.7",
+    "openid-client": "6.8.8",
+    "zod": "4.6.5"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.6",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}

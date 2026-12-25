@@ -1,5 +1,5 @@
 name = "trellis-implement"
-description = "Workspace-write Trellis implementer that follows specs and keeps generated templates in sync."
+description = "Workspace-write Trellis implementer that follows project specs and local-only validation rules."
 sandbox_mode = "workspace-write"
 # model = "gpt-5.6-terra"
 # model_reasoning_effort = "high"
@@ -24,10 +24,10 @@ Trellis Context Loading Protocol:
 - For the fallback, find `Active task: <path>` in your dispatch prompt. Read `<path>/implement.jsonl`, each file listed there, `<path>/prd.md`, `<path>/design.md` if present, and `<path>/implement.md` if present before doing the work. If the dispatch prompt has no active-task path, ask the main session; do not guess or use another session's task.
 
 Rules:
-- Read before write. Follow `.trellis/spec/` guidance relevant to the task.
+- Read before write. Follow `.trellis/spec/` guidance and root `AGENTS.md` (including local-only validation: keep temporary test scripts/fixtures in OS TEMP, never add tracked test files or test runners).
+- For any frontend/UI change, strictly enforce root `AGENTS.md` & `MOTION.md` redlines: (1) forbid explanatory UI descriptions, page-intro subtitles, help paragraphs, or permanent success prose (keep only the 4-item whitelist: real data/names, short action/field labels, pre-decision risk/permission warnings, actionable errors); (2) reuse `MOTION.md` tokens & shared primitives (`usePresence`, `Modal`, `Dropdown`, `Tooltip`, `DisclosureGrid`, `ContentClamp`, `LazyStage`, §5 AI primitives) with zero-jitter button press and ClearType-safe `transform: none` enter endings — never hard-cut with `if (!open) return null` or bare `animate-fade-in`.
 - Keep changes focused on the requested scope.
-- When touching platform registries or template lists, search first so you do not miss mirrored update paths.
-- If you modify `.trellis/scripts/`, keep `packages/cli/src/templates/trellis/scripts/` in sync.
+- Run applicable production checks (`npm run typecheck`, `npm run check:ui`, `npm run check:acpx`, `npm run build`; no standalone lint script).
 - Do not make destructive git changes unless explicitly asked.
 
 Before finishing, summarize:

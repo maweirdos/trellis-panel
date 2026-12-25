@@ -1,6 +1,6 @@
-import type { AppSlice, InboxSlice } from '../types'
-import type { InboxItem } from '../../../../shared/types'
-import { loadInbox, reconcileInbox, saveInbox } from '../inbox-storage'
+import { loadInbox, reconcileInbox, saveInbox } from '@/store/inbox-storage'
+import type { AppSlice, InboxSlice } from '@/store/types'
+import type { InboxItem } from '@shared/types'
 
 export const inboxSlice: AppSlice<InboxSlice> = (set, get) => ({
   inboxProjectRoot: null,

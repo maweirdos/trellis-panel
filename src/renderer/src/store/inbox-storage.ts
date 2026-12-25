@@ -1,5 +1,5 @@
+import type { ProjectSnapshot } from '@shared/types'
 import type { InboxEntry } from './types'
-import type { ProjectSnapshot } from '../../../shared/types'
 
 /**
  * 将收件箱数据与项目最新快照进行对齐（Reconciliation）：
@@ -44,7 +44,7 @@ export function reconcileInbox(
   return next
 }
 
-const INBOX_KEY = 'tpanel.inbox.v2'
+const INBOX_KEY = 'crux.inbox.v2'
 
 function inboxStorageKey(projectRoot: string): string {
   return `${INBOX_KEY}.${encodeURIComponent(projectRoot)}`

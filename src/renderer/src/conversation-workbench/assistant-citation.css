@@ -1,0 +1,236 @@
+@keyframes conversation-citation-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Compact, uniform-border quote strip shared by composer citations, quote references, and sent user bubbles. */
+.conversation-quote-block {
+  position: relative;
+  min-width: 0;
+  width: 100%;
+}
+
+.conversation-quote-block.is-composer {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--my-space-8);
+  padding: var(--my-space-6) var(--my-space-6) var(--my-space-6) var(--my-space-10);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: color-mix(in oklab, var(--my-txt-primary) 3.5%, var(--my-bg-panel));
+  color: var(--my-txt-secondary);
+  font-family: var(--my-font-sans);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1.45;
+  animation: conversation-citation-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-quote-block.is-composer:hover {
+  border-color: var(--my-border-subtle-1);
+  background: color-mix(in oklab, var(--my-txt-primary) 5%, var(--my-bg-panel));
+}
+
+.conversation-quote-block.is-sent {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-4);
+}
+
+.conversation-response-citation,
+.conversation-quote-static {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--my-space-8);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--my-space-6) var(--my-space-10);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: color-mix(in oklab, var(--my-txt-primary) 4%, transparent);
+  color: var(--my-txt-secondary);
+  font-family: var(--my-font-sans);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1.45;
+  text-align: start;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-response-citation {
+  cursor: pointer;
+}
+
+.conversation-response-citation:hover:not(:disabled) {
+  border-color: var(--my-border-subtle-1);
+  background: color-mix(in oklab, var(--my-txt-primary) 7%, transparent);
+  color: var(--my-txt-primary);
+}
+
+.conversation-response-citation:active:not(:disabled) {
+  background: color-mix(in oklab, var(--my-txt-primary) 10%, transparent);
+  transition-duration: var(--my-motion-press);
+}
+
+.conversation-response-citation:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: -1px;
+}
+
+.conversation-response-citation:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
+
+.conversation-quote-icon {
+  flex: none;
+  margin-block-start: var(--my-space-2);
+  color: var(--my-txt-icon-tertiary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-quote-block.is-composer:hover .conversation-quote-icon,
+.conversation-response-citation:hover:not(:disabled) .conversation-quote-icon {
+  color: var(--my-txt-icon-secondary);
+}
+
+.conversation-quote-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--my-space-2);
+  min-width: 0;
+}
+
+.conversation-quote-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.conversation-quote-block.is-sent .conversation-quote-text {
+  -webkit-line-clamp: 3;
+}
+
+.conversation-quote-comment {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.conversation-quote-action-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--my-space-20);
+  height: var(--my-space-20);
+  margin-block-start: calc(-1 * var(--my-space-1));
+  padding: 0;
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-icon-tertiary);
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-quote-action-btn:hover:not(:disabled) {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-icon-primary);
+}
+
+.conversation-quote-action-btn:active:not(:disabled) {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.conversation-quote-action-btn:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 0;
+}
+
+.conversation-quote-action-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.conversation-quote-jump {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-block-start: var(--my-space-2);
+  color: var(--my-txt-icon-tertiary);
+  opacity: 0.65;
+  transition:
+    color var(--my-motion-fast) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-response-citation:hover:not(:disabled) .conversation-quote-jump,
+.conversation-response-citation:focus-visible .conversation-quote-jump {
+  color: var(--my-txt-icon-primary);
+  opacity: 1;
+}
+
+.conversation-quote-missing {
+  margin: 0;
+  padding-inline-start: var(--my-space-4);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  line-height: 1.4;
+}
+
+.conversation-cited-message {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-8);
+  min-width: 0;
+  width: 100%;
+}
+
+.conversation-cited-message > .conversation-quote-block + .conversation-quote-block {
+  margin-block-start: calc(-1 * var(--my-space-2));
+}
+
+::highlight(conversation-assistant-citation) {
+  background-color: var(--my-bg-warning-subtle);
+  color: var(--my-txt-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-quote-block.is-composer,
+  .conversation-response-citation,
+  .conversation-quote-static,
+  .conversation-quote-icon,
+  .conversation-quote-action-btn,
+  .conversation-quote-jump {
+    animation: none;
+    transition: none;
+  }
+}

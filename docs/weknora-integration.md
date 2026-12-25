@@ -90,7 +90,7 @@
 3. 一键复制注册片段：Claude `.mcp.json`（`type: http` + Bearer 头）、Codex `config.toml`、ZCode 命令——
    注册条目放各工具的**用户级配置**，不写入随仓库共享的 `.mcp.json`（避免端点令牌进 git）。
 
-本地 `tpanel-kb-mcp`（零依赖 stdio，毫秒级）保持纯净不动——AI 工具同时拥有两个知识源：
+本地 `crux-kb-mcp`（零依赖 stdio，毫秒级）保持纯净不动——AI 工具同时拥有两个知识源：
 本地库（本项目）+ WeKnora 端点（公司库），由工具描述引导按场景选用。
 
 ~~备选 B：本地 MCP 网关聚合（company_search/company_read 内嵌）~~——内置端点覆盖了该需求，不再需要。
@@ -103,7 +103,7 @@
 归档时把该任务沉淀为 WeKnora 手工知识：
 
 - 标题：`[<项目名>] <任务标题>`；正文：需求（PRD 全文，无则退回描述字段）+ 交付信息（分支 / PR / 子任务勾选态 / git 交付提交前 10 条）+ 备注；头部带完成日期与 Jira 关联
-- `channel: 'trellis-panel'`，`status: published` 触发解析
+- `channel: 'crux'`，`status: published` 触发解析
 - 落库：`POST /knowledge-bases/:id/knowledge/manual`；归档动作本身不等网络——推送异步执行，结果走 toast 通知
 - 实现纪要 v1 用本地事实（task.json + git log）构建，不依赖应用内 AI；后续可选用 AI 摘要增强
 
@@ -131,7 +131,7 @@ Jira 需求 → AI 规划（本地库 + 公司库检索）→ Trellis 任务
 ### L6 周报 / 站会沉淀（写）
 
 团队页 `report:generate` / `report:standup` 产物（Markdown）增加"存入公司知识库"按钮：
-按周/日期建标题（如 `周报 2026-W38 · <项目>`），走 `/knowledge/manual`，`channel: 'trellis-panel'`。
+按周/日期建标题（如 `周报 2026-W38 · <项目>`），走 `/knowledge/manual`，`channel: 'crux'`。
 管理侧检索"这个团队上周做了什么"直接命中。
 
 ### L7 公司规范引入本地（读 → 写本地，冷转热）
@@ -211,7 +211,7 @@ weknora: {
 
 ```
 src/shared/types.ts            + WeknoraConfig / WeknoraKbSummary / WeknoraHit / WeknoraDocSummary /
-                                 WeknoraReadResult / WeknoraPushResult；Settings.weknora；TrellisApi 五个方法
+                                 WeknoraReadResult / WeknoraPushResult；Settings.weknora；DesktopApi 五个方法
 src/main/services/weknora.ts   新增（~470 行）：REST 客户端（test/search/listDocs/readDoc/pushManual/
                                  pushFile/testMcp，DPAPI 密钥保护）+ buildArchiveDoc + WeknoraSpecSyncer
 src/main/services/store.ts     + weknora 设置节（defaults + 深合并）

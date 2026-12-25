@@ -1,8 +1,36 @@
-/**
- * Shared IPC contract between the Electron main process and the renderer.
- * Mirrors the canonical Trellis task.json schema (24 fields, see
- * @mindfoldhq/trellis-core task/schema).
- */
+import type { AcpCapabilityMatrixItem, AcpLocalProviderRecord, AcpRegistryAgent, AcpRegistryCatalogState } from './acp-provider-ecosystem'
+import type { ApplicationRuntimeApi, ApplicationInstanceApi } from './app-runtime'
+import type { ApplicationTaskRuntimeApi } from './app-task-runtime'
+import type { AnalyticsResult, ReportResult } from './contracts/activity'
+import type { DocumentWindowApi } from './document-windows'
+import type {
+  DocumentChangedEvent,
+  DocumentDiffOutcome,
+  DocumentDiffRequest,
+  DocumentReadOutcome,
+  DocumentReadRequest,
+  DocumentReadScope,
+  DocumentWatchOutcome
+} from './documents'
+import type { GitHistoryRequest, GitHistoryResult, GitCommitRequest, GitCommitResult, GitCommitDiffRequest, GitCommitDiffResult } from './git-readonly'
+import type { IpcFail } from './ipc-errors'
+import type { JiraIssue, JiraIssueDetail, JiraPagedSearchMeta, JiraTransition } from './jira-search'
+import type {
+  ObservationCursor,
+  ObservationHealth,
+  ObservationQueryRequest,
+  ObservationQuerySuccess,
+  ObservationScope,
+  ObservationStatusResult,
+  ObservationSubscribeResult,
+  ObservationSubscriptionEvent
+} from './observability/store'
+import type { ProjectSnapshotDelta, ProjectSnapshotSync } from './project-snapshot'
+import type { TaskConversationsApi } from './task-conversations'
+import type { TaskRemoteRuntimeApi } from './task-remote-runtime'
+import type { TaskRuntimeGroupApi } from './task-runtime-group'
+import type { ThemePreference } from './theme'
+import type { FlowDef } from './workflow/flow-v1'
 
 export const TASK_STATUSES = ['planning', 'in_progress', 'review', 'completed'] as const
 export type TaskStatus = (typeof TASK_STATUSES)[number]
@@ -39,11 +67,14 @@ export interface TaskRecord {
   notes: string
   /** workflow pin（动态 workflow 切换：task.json 可携带 workflow 字段） */
   workflow?: string | null
+  /** 面板自有：自然周周期（ISO 周号，如 2026-W45）。CLI 字段级写回保留未知字段。 */
+  cycle?: string | null
   meta: Record<string, unknown>
 }
 
 /** Editable fields exposed by the task editor. */
 export type TaskEditableField =
+  | 'cycle'
   | 'title'
   | 'description'
   | 'status'
@@ -55,6 +86,60 @@ export type TaskEditableField =
   | 'subtasks'
 
 export type TaskPatch = Partial<Pick<TaskRecord, TaskEditableField>>
+
+/* --- C1–C3：本机开发工具（只读 Git + 有归属的工程运行） --- */
+
+export interface GitStatusEntry {
+  path: string
+  x: string
+  y: string
+  origPath?: string
+}
+
+export interface GitReadonlyStatus {
+  ok: boolean
+  error?: string
+  isRepo: boolean
+  branch: string | null
+  head: { short: string; subject: string } | null
+  staged: GitStatusEntry[]
+  unstaged: GitStatusEntry[]
+  untracked: string[]
+  scannedAt: number
+}
+
+export interface GitReadonlyFileDiff {
+  ok: boolean
+  error?: string
+  path: string
+  staged: boolean
+  added: number
+  removed: number
+  binary: boolean
+  diff: string
+  truncated: boolean
+}
+
+export interface DevScriptInfo {
+  name: string
+  command: string
+}
+
+export type DevRunState = import('./app-runtime').ApplicationProcessState | 'killed'
+
+export interface DevRunInfo {
+  id: string
+  dir: string
+  command: string
+  script: string
+  startedAt: number
+  exitedAt: number | null
+  state: DevRunState
+  exitCode: number | null
+  pid: number | null
+  output: string
+  outputTruncated: boolean
+}
 
 export interface FileEntry {
   name: string
@@ -125,6 +210,10 @@ export interface ContextExpectEntry {
 }
 
 export interface MaterialUpdatedEvent {
+  /** Missing on legacy attention signals; those are not verified artifact facts. */
+  projectRoot?: string
+  projectGeneration?: number
+  changes?: AcpMaterialChange[]
   dirName: string
   title: string
   count: number
@@ -141,7 +230,7 @@ export interface PlatformChip {
 export interface ProjectMeta {
   root: string
   name: string
-  trellisExists: boolean
+  hasProjectMetadata: boolean
   version: string | null
   developer: string | null
   developerSince: string | null
@@ -156,6 +245,9 @@ export interface ProjectMeta {
 }
 
 export interface ProjectSnapshot {
+  projectGeneration?: number
+  revision?: number
+  documentsRevision?: number
   meta: ProjectMeta
   tasks: TaskInfo[]
   archived: TaskInfo[]
@@ -190,35 +282,9 @@ export interface TaskGitInfo {
 
 /* ---------- Activity / analytics ---------- */
 
-export interface ActivityEntry {
-  ts: number
-  dir: string
-  title: string
-  from: string | null
-  to: string
-}
+export type { ActivityEntry, AnalyticsResult, ReportResult } from './contracts/activity'
 
-export interface AnalyticsResult {
-  totalTransitions: number
-  /** average days from creation to completion for tasks completed in window */
-  avgCycleDays: number | null
-  /** tasks in_progress/review with no activity for > 3 days */
-  aging: Array<{ dirName: string; title: string; status: string; days: number; assignee: string }>
-  /** transitions per day for the last 14 days */
-  daily: Array<{ date: string; count: number }>
-  /** per-member cycle time */
-  memberCycle: Array<{ name: string; avgDays: number | null; completed: number }>
-  recent: ActivityEntry[]
-}
-
-/* ---------- Reports ---------- */
-
-export interface ReportResult {
-  markdown: string
-  suggestedFileName: string
-}
-
-/* ---------- Channels (trellis multi-agent runtime) ---------- */
+/* ---------- Channels (project channels) ---------- */
 
 export interface ChannelEvent {
   kind: string
@@ -256,28 +322,11 @@ export interface JiraConfig {
   passwordEncrypted?: boolean
   /** extra JQL ANDed with the default assignee query; empty = default */
   jql: string
-  /** jira status name -> trellis status; fallback: statusCategory mapping */
+  /** jira status name -> project status; fallback: statusCategory mapping */
   statusMap: Record<string, string>
 }
 
-export interface JiraIssue {
-  key: string
-  summary: string
-  status: string
-  statusCategory: string
-  priority: string
-  issueType: string
-  updated: string
-  url: string
-  assignee: string
-  /** fix version names (usually 0 or 1) */
-  fixVersions: string[]
-}
-
-export interface JiraTransition {
-  id: string
-  name: string
-}
+export type * from './jira-search'
 
 /* ---------- GitLab connector (pluggable VCS provider) ---------- */
 
@@ -471,10 +520,18 @@ export interface ModelFetchResult {
   models?: ModelItem[]
 }
 
+export interface AiConnectionTestResult {
+  ok: boolean
+  latencyMs?: number
+  error?: string
+  httpStatus?: number
+}
+
 export interface ModelTestResult {
   ok: boolean
   error?: string
   latencyMs?: number
+  latencyKind?: 'first_output' | 'response'
   model?: string
   message?: string
 }
@@ -559,52 +616,6 @@ export interface ChatSessionView extends ChatSessionMeta {
   messages: ChatMessageView[]
 }
 
-/** chat:send 结果：直接开跑或进入会话队列 */
-export interface ChatSendResult {
-  ok: boolean
-  error?: string
-  runId: string | null
-  queued: boolean
-  queueLen?: number
-}
-
-/** chat:output 事件负载（runId 关联的流式增量） */
-export interface ChatOutputEvent {
-  runId: string
-  sessionId: string
-  /** 正文增量 */
-  delta: string
-  /** 思考流增量（与 delta 互斥出现） */
-  reasoning?: string
-  /** 工具行事件（与 delta 互斥出现，TPD-020） */
-  toolOp?: ChatToolOp
-}
-
-/** chat:done 事件负载（runId 生命周期终结；title 为异步总结结果） */
-export interface ChatPermissionEvent {
-  runId: string
-  sessionId: string
-  permId: string
-  toolName: string
-  argsSummary: string
-  timeoutSec: number
-}
-
-export interface ChatSteerEvent {
-  runId: string
-  sessionId: string
-  content: string
-}
-
-export interface ChatDoneEvent {
-  runId: string
-  sessionId: string
-  kind: 'done' | 'error' | 'aborted'
-  error?: string
-  title?: string
-  message?: ChatMessage
-}
-
 export interface AiChatResult {
   ok: boolean
   content?: string
@@ -614,7 +625,7 @@ export interface AiChatResult {
 
 export interface Settings {
   recentProjects: string[]
-  theme: 'dark' | 'light'
+  theme: ThemePreference
   cliCommand: string
   jira: JiraConfig
   /** pluggable git platform connector (GitLab first) */
@@ -633,11 +644,15 @@ export interface Settings {
   access: { enabled: boolean; port: number }
   /** 全局出网代理（TPD-015）：覆盖 AI/models.dev（undici）与 WeKnora（Chromium）路径 */
   proxy: { enabled: boolean; url: string }
-  desktop: { autoStart: boolean; globalShortcut: string; autoUpdate: boolean; quickTodoShortcut: string; explorerContextMenu?: boolean }
+  desktop: { autoStart: boolean; globalShortcut: string; autoUpdate: boolean; quickTodoShortcut: string; explorerContextMenu?: boolean; continueThreadsAfterRestart?: boolean }
   /** T4 派单：codex worker 显式模型（账号默认模型不可用时在此指定；留空用 CLI 默认） */
   dispatch: { codexModel?: string }
-  /** ACP agent 注册表（10-09：缺省用内置预置项） */
-  acp?: { agents?: AcpAgentConfig[] }
+  /**
+   * agents 仅保留旧自定义引擎记录以识别和拒绝运行；nativePaths 为原生直连 Runtime 的手动 CLI 路径
+   * （优先于 PATH 自动检测，zcode bundled 条目同样读取 nativePaths.zcode）。
+   * zcode.enableAutomationTools：放行 ZCode 自动化计划工具（Cron*）；缺省禁用（安全默认）。
+   */
+  acp?: { agents?: AcpAgentConfig[]; runtimeDefaults?: Record<string, AcpRuntimeDefaults>; nodePath?: string; nativePaths?: Record<string, string>; zcode?: { enableAutomationTools?: boolean; adapter?: 'bundled' | 'community' } }
 }
 
 /* ---------- Studio（定制中心：workflow / 命令 / 子代理 / 技能 / 钩子 / 配置 / 平台） ---------- */
@@ -654,7 +669,7 @@ export interface PlatformProfile {
   capabilities: StudioCapability[]
   /** 平台可能在项目根使用的目录（统计用） */
   dirs: string[]
-  /** slash 调用形式提示，如 /trellis:{name} */
+  /** slash 调用形式提示，按平台命令格式生成 */
   invocationHint: string
 }
 
@@ -756,79 +771,7 @@ export interface StudioScan {
 
 /* ---------- AI 工作流（定制中心 → Flow DSL） ---------- */
 
-/** 工作流步骤：子代理（AI 生成/分析）/ 工具调用 / 确定性门禁 */
-export type FlowStep = AgentStep | ToolStep | GateStep
-
-export interface AgentStep {
-  kind: 'agent'
-  id: string
-  /** 展示名（用户在进度里看到的角色，如「资料调研员」） */
-  name: string
-  /** 子代理人设（system 提示） */
-  persona?: string
-  /** 任务指令，支持 {{input.x}} / {{vars.x}} 变量插值 */
-  instruction: string
-  /** 允许调用的网关工具（如 kb_search）；缺省为纯生成不查证 */
-  tools?: string[]
-  /** 工具循环上限（默认 3） */
-  maxRounds?: number
-  /** 输出存入变量 vars.<saveOutputAs>，供后续步骤引用 */
-  saveOutputAs?: string
-}
-
-export interface ToolStep {
-  kind: 'tool'
-  id: string
-  name: string
-  /** 网关工具名（kb_search / trellis_list_tasks / weknora_search …） */
-  tool: string
-  args: Record<string, string>
-  saveOutputAs?: string
-}
-
-export interface GateStep {
-  kind: 'gate'
-  id: string
-  name: string
-  /** 对指定步骤输出做确定性检查 */
-  check: { stepId: string; contains?: string; notContains?: string; minLength?: number }
-  /** 失败动作：中止 / 继续 / 跳到指定步骤（带反馈重试） */
-  onFail: 'abort' | 'continue' | 'goto'
-  gotoStepId?: string
-  /** 失败时把反馈发给该 agent 步骤重跑（fresh eyes 闭环） */
-  feedbackTo?: string
-  maxRetries?: number
-}
-
-export interface FlowPhase {
-  id: string
-  /** 阶段名（进度故事：「调研项目背景」「汇总并产出报告」） */
-  name: string
-  steps: FlowStep[]
-}
-
-/** 钩子：在关键时机注入给所有 agent 步骤的附加指令 + 完成动作 */
-export interface FlowHooks {
-  /** 开始时注入（全局约束：语言、口径） */
-  onStart?: string
-  /** 指定阶段开始时注入 */
-  onPhase?: Record<string, string>
-  /** 完成时动作：toast 通知 / 沉淀到我的笔记库 */
-  onComplete?: { notify?: boolean; saveNote?: boolean }
-}
-
-export interface FlowDef {
-  version: 1
-  id: string
-  name: string
-  description: string
-  /** 运行时向用户征集的输入（自然语言描述即可） */
-  inputs: Array<{ name: string; label: string; description?: string; required?: boolean; default?: string }>
-  phases: FlowPhase[]
-  hooks?: FlowHooks
-  createdAt?: number
-  updatedAt?: number
-}
+export type * from './workflow/flow-v1'
 
 export interface FlowSummary {
   id: string
@@ -903,6 +846,16 @@ export interface KbDoc {
   synthetic?: boolean
 }
 
+export interface KbBrowseInput {
+  expectedRoot: string; sessionId?: string; library?: KbLibrary | 'all'; page?: number; pageSize?: number
+  folderPath?: string; folderRecursive?: boolean; forceRefresh?: boolean
+}
+export interface KbBrowseSuccess {
+  ok: true; docs: KbDoc[]; page: number; pageSize: number; totalDocs: number
+  hasMore: boolean; folders: string[]; snapshotAt: number; complete: boolean
+  truncationReason?: 'entry_limit' | 'document_limit' | 'byte_limit' | 'unreadable'
+}
+
 export interface KbHit {
   doc: KbDoc
   score: number
@@ -910,6 +863,7 @@ export interface KbHit {
   snippet: string
 }
 
+export interface KbSearchScope { expectedRoot: string; folderPath: string; folderRecursive?: boolean }
 export interface KbSearchResult {
   ok: boolean
   error?: string
@@ -917,6 +871,8 @@ export interface KbSearchResult {
   docs: KbDoc[]
   totalDocs: number
   elapsedMs: number
+  code?: IpcFail['code']
+  scopeApplied?: true; complete?: boolean; truncationReason?: KbBrowseSuccess['truncationReason']; hasMore?: boolean
 }
 
 /* ---------- Docs (全文检索 .trellis 文档) ---------- */
@@ -954,6 +910,8 @@ export interface ToastEvent {
   kind: 'info' | 'success' | 'warn' | 'error'
   title: string
   body?: string
+  /** Optional navigation target, valid only inside its originating project. */
+  task?: { projectRoot: string; dirName: string }
 }
 
 export interface BridgeEvent {
@@ -999,11 +957,6 @@ export interface PlanResult {
   workflows: string[]
 }
 
-export interface HandoffText {
-  platform: string
-  text: string
-}
-
 /* ---------- KB-MCP（AI 编码工具的知识库记忆大脑） ---------- */
 
 export interface KbMcpInstallResult {
@@ -1032,39 +985,179 @@ export interface SyncExtensionResult {
 }
 
 /** APIs exposed to the renderer via contextBridge. */
-export interface TrellisApi {
+export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceApi, ApplicationTaskRuntimeApi, TaskRuntimeGroupApi, TaskRemoteRuntimeApi, DocumentWindowApi, TaskConversationsApi {
+  tray?: import('./tray-menu').TrayWorkspaceApi
+  speech?: import('./speech').SpeechApi
+  teamContent: import('./team-content-api').TeamContentApi
+  cruxResources?: import('./crux-code-resources').CruxCodeResourceApi
+  cruxMaterials?: import('./crux-task-materials').CruxTaskMaterialsApi
+  cruxGovernance?: import('./team-governance').TeamGovernanceApi
+  taskOutputs?: import('./crux-task-outputs').TaskOutputsApi
+  storage: import('./storage').StorageApi
+  modelUsage?: import('./model-usage').ModelUsageApi
+  bootstrap: import('./bootstrap').BootstrapApi
+  onboarding: import('./onboarding').OnboardingApi
+  gitWorkspace: import('./git-workspace').GitWorkspaceApi
+  knowledgeAccess: import('./knowledge-access').KnowledgeApi
+  /** 资料空间与知识库 v2（统一混合检索、多格式入库、团队协同与 Agent RAG） */
+  kbV2?: import('./kb-v2').KbV2Api
+  /** crux 协作域：空间/成员/任务/专项/迭代/视图/分拣台/自动化/收件箱/Agent/技能/小队 */
+  crux: import('./crux').CruxApi
+  /** 桌面端自动化实时调度与真实 Agent 执行运行时 */
+  cruxAutomation?: import('./crux-automation-runtime').CruxAutomationDesktopApi
+  conversations: import('./private-conversations').ConversationApi
+  designWorkspace: import('./design-workspace').DesignWorkspaceApi
+  productTask?: import('./product-task-entry').ProductTaskApi
+  modelCollaboration?: import('./model-collaboration').ModelCollaborationApi
+  taskPlanning?: import('./task-planning').TaskPlanningApi
+  cruxWork?: import('./crux-work').CruxWorkApi
+  cruxProgress?: import('./crux-task-progress').CruxProgressApi
+  trellisMigration?: import('./trellis-migration').TrellisMigrationApi
+  trellisTaskHistory?: import('./trellis-task-history').TaskHistoryReader
+  creations?: import('./creation-api').CreationApi
+  whiteboardV2?: import('./whiteboard-v2-api').WhiteboardV2Api
+  openArtifact?: import('./open-artifact').OpenArtifactApi
+  taskExecution?: import('./task-execution-session').TaskExecutionApi
+  integrations: import('./integrations').IntegrationApi
+  /** Feature guards still detect an older loaded preload independently. */
+  jiraIntegration?: import('./jira-integration').JiraIntegrationApi
+  externalWork?: import('./external-work').ExternalWorkApi
+  gitlabWorkspace?: import('./gitlab-integration').GitlabWorkspaceApi
+  dingtalkWorkspace?: import('./dingtalk-integration').DingTalkApi
+  feishuWorkspace?: import('./feishu-integration').FeishuApi
+  bot?: import('./bot-domain').BotDesktopApi
+  mobileGateway?: import('./mobile-gateway').MobileGatewayDesktopApi
+  resourceMonitor?: import('./resource-monitor').ResourceMonitorDesktopApi
+  /** 置顶文档小窗：打开/聚焦（支持多开，key 去重）；theme 跟随面板主题 */
+  docOpen: (opts: { key: string; title: string; file: string; theme: string }) => Promise<{
+    ok: boolean
+    focused?: boolean
+    error?: string
+  }>
+  /** 读取项目内文本文件（路径必须位于项目根内） */
+  docRead: (path: string) => Promise<{ ok: boolean; content?: string; mtime?: number; error?: string }>
+  /** 切换调用方文档窗的置顶状态 */
+  docSetPin: (on: boolean) => Promise<{ ok: boolean; pinned?: boolean; error?: string }>
   pickProject: () => Promise<string | null>
   openProject: (root: string) => Promise<{ ok: boolean; error?: string; snapshot?: ProjectSnapshot }>
   getSnapshot: () => Promise<ProjectSnapshot | null>
   closeProject: () => Promise<void>
   onSnapshotUpdated: (cb: (s: ProjectSnapshot) => void) => () => void
+  syncProjectSnapshot?: (request: ProjectSnapshotSync) => Promise<{ ok: true; snapshot?: ProjectSnapshot | null } | IpcFail>
+  onSnapshotDelta?: (callback: (delta: ProjectSnapshotDelta) => void) => () => void
 
-  /** expectedMtime enables optimistic conflict detection */
+  /** expectedMtime enables optimistic conflict detection；ignored 列出白名单外未写入的字段 */
   updateTask: (
     taskDir: string,
     patch: TaskPatch,
     expectedMtime?: number
-  ) => Promise<{ ok: boolean; error?: string; conflict?: boolean }>
+  ) => Promise<{ ok: boolean; error?: string; conflict?: boolean; ignored?: string[] }>
+
+  /* --- C1–C3：本机开发工具（只读 Git + 有归属的工程运行） --- */
+  devtoolsGitStatus: (root?: string) => Promise<GitReadonlyStatus>
+  devtoolsGitFileDiff: (relPath: string, staged: boolean, root?: string, untracked?: boolean) => Promise<GitReadonlyFileDiff>
+  devtoolsGitHistory: (request: GitHistoryRequest) => Promise<GitHistoryResult>
+  devtoolsGitCommit: (request: GitCommitRequest) => Promise<GitCommitResult>
+  devtoolsGitCommitDiff: (request: GitCommitDiffRequest) => Promise<GitCommitDiffResult>
+  devtoolsListScripts: (dir: string) => Promise<{ ok: boolean; error?: string; dir?: string; scripts: DevScriptInfo[] }>
+  devRunStart: (dir: string, script: string) => Promise<{ ok: boolean; error?: string; run?: DevRunInfo }>
+  devRunStop: (id: string) => Promise<{ ok: boolean; error?: string }>
+  devRunStopAll: () => Promise<{ stopped: number }>
+  devRunList: () => Promise<{ ok: boolean; runs: DevRunInfo[] }>
   deleteTask: (taskDir: string, expectedMtime?: number) => Promise<{ ok: boolean; error?: string; conflict?: boolean }>
+  /**
+   * G4：Jira → 本地轻任务（design §7.2 单一创建器 LocalTaskService）。
+   * 入参为旧契约超集：issueId/fullDescription/updatedAtMs/allowAdditional 为 G4 新增；
+   * 旧调用方（AcpConsole 导入）只传基础字段仍成立。成功响应为超集：
+   * created/already 区分本次新建与打开已有；archived 表示已有任务已归档；
+   * notes 携带服务侧可见说明（如恢复/保留用户改动）。失败带 serviceCode
+   * （control_store/cli_failed/conflict/interrupted/invalid/internal）供 UI 分级。
+   */
   createTaskFromJira: (input: {
-    dirName: string
+    integration?: import('./integrations').BindingRequest
+    /** 期望的任务 slug（旧字段，兼容既有调用）；缺省由服务按 issueKey+标题派生 */
+    dirName?: string
     title: string
     description: string
-    status: string
+    status?: string
     priority: string
     assignee: string
     jiraKey: string
     jiraUrl: string
-  }) => Promise<{ ok: boolean; error?: string; dirName?: string }>
+    /** Jira 数字稳定 issue id（服务端未返回可缺省） */
+    issueId?: number | null
+    /** 服务端返回的完整描述原文（wiki 标记原样） */
+    fullDescription?: string | null
+    /** 工单更新时间（Unix 毫秒；非法/缺失不写时间标识） */
+    updatedAtMs?: number | null
+    /** 显式一单多任务新增序号（UI 不提供快捷入口，仅登记） */
+    allowAdditional?: boolean
+  }) => Promise<{
+    ok: boolean
+    error?: string
+    code?: string
+    serviceCode?: string
+    dirName?: string
+    created?: boolean
+    already?: boolean
+    archived?: boolean
+    notes?: string[]
+  }>
   readTextFile: (absPath: string) => Promise<{ ok: boolean; error?: string; content?: string; mtime?: number }>
+  /** S0 G2：文档限界读取（design §5.1）——revision=内容摘要；文档级事实（缺失/坏行/超限）走诊断 */
+  documentRead: (scope: DocumentReadScope, input: DocumentReadRequest) => Promise<DocumentReadOutcome>
+  /** S0 G2：行级版本比较（design §6.2）——基准=会话文本或最近提交；超限/超时/无 Git 基线走降级诊断 */
+  documentDiff: (scope: DocumentReadScope, input: DocumentDiffRequest) => Promise<DocumentDiffOutcome>
+  /** S0 G2 第三片：注册阅读会话的定向变更监听（返回 canonicalPath 作为解除键） */
+  documentWatch: (
+    scope: DocumentReadScope,
+    input: { relativePath: string; knownRevision: string | null }
+  ) => Promise<DocumentWatchOutcome>
+  /** 精确解除 watchId；旧路径单参调用安全忽略，监听由项目/窗口清理收口。 */
+  documentUnwatch: (canonicalPath: string, watchId?: string) => Promise<void>
+  /** 定向文档变更事件（只针对已注册的 canonicalPath） */
+  onDocumentChanged: (cb: (e: DocumentChangedEvent) => void) => () => void
+  /** S0 G3：观测事件查询（limit≤100；cursor epoch 不符 → resetRequired 全量重拉，design §5.1） */
+  observationQuery: (
+    scope: ObservationScope,
+    request: ObservationQueryRequest
+  ) => Promise<ObservationQuerySuccess | IpcFail>
+  /** S0 G3：订阅增量（返回快照基准 cursor；增量经 onObservationEvents 推送，按 eventId 去重）。pollMs=轮询请求（可见 1s/后台 5s） */
+  observationSubscribe: (
+    scope: ObservationScope,
+    options?: { afterCursor?: ObservationCursor; pollMs?: number }
+  ) => Promise<ObservationSubscribeResult | IpcFail>
+  /** 解除订阅（项目切换由主进程 generation 兜底取消） */
+  observationUnsubscribe: (subscriptionId: string) => Promise<void>
+  /** 订阅增量/复位推送（subscriptionId 关联） */
+  onObservationEvents: (
+    cb: (e: { subscriptionId: string; event: ObservationSubscriptionEvent }) => void
+  ) => () => void
+  /** S0 G3 第二片：绑定/健康综合状态（含绑定 workspaceId，供渲染端组 scope） */
+  observationHealth: () => Promise<ObservationStatusResult | IpcFail>
+  /** G3 走查补全：首次显式绑定当前项目（未绑定分支的唯一入口，design §3.1） */
+  observationBind: () => Promise<
+    { ok: true; bound: boolean; bindingStatus: string; status: ObservationStatusResult } | IpcFail
+  >
+  /** S0 G3 第二片：启用/停用采集（需已有绑定；未绑定为中性事实） */
+  observationSetEnabled: (enabled: boolean) => Promise<{ ok: true; health: ObservationHealth } | IpcFail>
+  /** S0 G3 第二片：清理观测（retention=保留策略清理；all=清空观测记录，epoch 更换） */
+  observationCleanup: (
+    mode: 'retention' | 'all'
+  ) => Promise<{ ok: true; removed: number; resumed: boolean } | { ok: true; storeEpoch: string } | IpcFail>
   /** write restricted to .trellis/spec/** (spec editor) */
   writeSpecFile: (absPath: string, content: string, expectedMtime?: number) => Promise<{ ok: boolean; error?: string; conflict?: boolean }>
   specBacklinks: () => Promise<{ ok: boolean; error?: string; counts?: Record<string, number> }>
   revealInExplorer: (absPath: string) => Promise<void>
   openInEditor: (absPath: string) => Promise<void>
   openExternal: (url: string) => Promise<void>
+  openLocalDocument: (href: string) => Promise<import('./local-document-link').LocalDocumentOpenResult>
 
   getSettings: () => Promise<Settings>
+  daemon?: import('./daemon').DaemonApi
+  setDefaultConversationModel?: (input: { modelId: string; expectedDefaultId?: string }) => Promise<{ modelId: string }>
+  onConversationDefaultsChanged?: (cb: () => void) => () => void
+  onThemeChanged: (cb: (theme: Settings['theme']) => void) => () => void
   setSettings: (patch: Partial<Settings>) => Promise<Settings>
 
   runCli: (args: string[]) => Promise<number>
@@ -1086,16 +1179,19 @@ export interface TrellisApi {
   channelSend: (name: string, text: string) => Promise<{ ok: boolean; error?: string }>
 
   /* --- AI bridge --- */
-  installTpanel: () => Promise<{ ok: boolean; error?: string; path?: string }>
-  installTrellisHooks: () => Promise<{ ok: boolean; error?: string; message?: string }>
+  installCruxCli: () => Promise<{ ok: boolean; error?: string; path?: string }>
   /** pull (and clear) a queued deep-link focus — used by cold start before listeners attach */
   pullPendingFocus: () => Promise<{ taskDir: string; root: string | null } | null>
   copyToClipboard: (text: string) => Promise<void>
   setCapsuleMode: (on: boolean) => void
+  /** Open the main window at a task only while its captured project is current. */
+  openMainTask: (projectRoot: string, taskDir: string) => Promise<{ ok: true } | IpcFail>
   setCapsuleOnTop: (on: boolean) => Promise<void>
   setCapsuleShape: (shape: 'pill' | 'card') => Promise<void>
   closeCapsule: () => Promise<void>
   resizeCapsule: (width: number, height: number) => Promise<void>
+  /** Show the quick-note window without toggling an already visible window. */
+  showQuickTodo: () => Promise<void>
   /** 隐藏速记窗（全局热键呼出的迷你待办速记窗，失焦/Esc 后由渲染层调用） */
   closeQuickTodo: () => Promise<void>
   onQuickTodoShown: (cb: () => void) => () => void
@@ -1106,42 +1202,12 @@ export interface TrellisApi {
   getMcpInfo: () => Promise<McpInfo>
   toggleHttpApi: (on: boolean) => Promise<{ ok: boolean; error?: string }>
 
-  /* --- 对话（Chat 页） --- */
+  /* --- 旧 API 问答只读归档 --- */
   chatList: () => Promise<{ ok: boolean; error?: string; sessions?: ChatSessionMeta[] }>
-  chatOpen: (id: string) => Promise<{ ok: boolean; error?: string; session?: ChatSessionView }>
-  chatNew: (binding?: { providerId?: string; modelId?: string; thinkingLevel?: ThinkingLevel }) => Promise<{ ok: boolean; error?: string; session?: ChatSessionView }>
-  chatDelete: (id: string) => Promise<{ ok: boolean; error?: string }>
-  chatRename: (id: string, title: string) => Promise<{ ok: boolean; error?: string }>
-  chatSend: (input: {
-    sessionId: string
-    content: string
-    providerId?: string
-    modelId?: string
-    thinkingLevel?: ThinkingLevel
-    /** dataURL 形式的图片附件（TPD-019） */
-    images?: string[]
-    /** agent 模式：启用工具调用循环（TPD-020） */
-    agent?: boolean
-    /** 会话聚焦的任务目录（系统提示词注入任务上下文） */
-    taskDir?: string | null
-  }) => Promise<ChatSendResult>
-  chatRegenerate: (sessionId: string) => Promise<ChatSendResult>
-  chatSteer: (sessionId: string, content: string) => Promise<{ ok: boolean; error?: string }>
-  chatScreenshot: () => Promise<{ ok: boolean; error?: string; dataUrl?: string }>
-  chatResolvePermission: (permId: string, decision: 'allow-once' | 'allow-session' | 'deny') => Promise<{ ok: boolean; error?: string }>
-  chatEditResend: (sessionId: string, messageId: string, content: string) => Promise<ChatSendResult>
-  chatBranch: (sessionId: string, messageId: string) => Promise<{ ok: boolean; error?: string }>
-  chatAbort: (sessionId: string) => Promise<{ ok: boolean; error?: string }>
-  /** 对话沉淀：一条 AI 回答 → AI 加工（拟题/打标/整理）→ 存入我的笔记库 */
-  chatDistill: (sessionId: string, messageId: string) => Promise<{ ok: boolean; error?: string; fileName?: string; path?: string }>
-  onChatPermission: (
-    cb: (e: { runId: string; sessionId: string; permId: string; toolName: string; argsSummary: string; timeoutSec: number }) => void
-  ) => () => void
-  onChatSteer: (cb: (e: { runId: string; sessionId: string; content: string }) => void) => () => void
-  onChatOutput: (cb: (e: ChatOutputEvent) => void) => () => void
-  onChatDone: (cb: (e: ChatDoneEvent) => void) => () => void
+  chatOpen: (id: string, branchId?: string) => Promise<{ ok: boolean; error?: string; session?: ChatSessionView }>
 
   /* --- TPAP 本地接入协议 --- */
+  editorBridge?: import('./editor-bridge').EditorBridgeApi
   accessStatus: () => Promise<{
     enabled: boolean
     running: boolean
@@ -1154,21 +1220,88 @@ export interface TrellisApi {
   /* --- Jira --- */
   jiraTest: (cfg: JiraConfig) => Promise<{ ok: boolean; error?: string; displayName?: string }>
   jiraSearch: (cfg: JiraConfig, jql: string) => Promise<{ ok: boolean; error?: string; issues?: JiraIssue[]; total?: number }>
+  /** G4 第二片：分页查询（完整字段 issueId/description/updatedAtMs + 完整性口径；sample ≠ 失败） */
+  jiraSearchPaged: (
+    cfg: JiraConfig,
+    jql: string,
+    opts?: { maxPages?: number }
+  ) => Promise<{
+    ok: boolean
+    error?: string
+    issues?: JiraIssueDetail[]
+    /** 服务端报告总数（token 协议不可验证时为已去重条数） */
+    total?: number
+    meta?: JiraPagedSearchMeta
+  }>
   jiraTransitions: (cfg: JiraConfig, key: string) => Promise<{ ok: boolean; error?: string; transitions?: JiraTransition[] }>
   jiraTransition: (cfg: JiraConfig, key: string, transitionId: string) => Promise<{ ok: boolean; error?: string }>
   jiraComment: (cfg: JiraConfig, key: string, body: string) => Promise<{ ok: boolean; error?: string }>
 
-  /* --- ACP Agent 控制台 --- */
+  /* --- 新版对话内核 --- */
+  conversationWorkRoot: () => Promise<{ ok: true; root: string } | IpcFail>
+  conversationProjectWorkbench: import('./conversation/project-workbench').ProjectWorkbenchApi
+  conversationWorkTaskAction: (input: import('./conversation/work-task-action').WorkTaskAction) => Promise<
+    import('./private-conversations').ConversationResult<import('./conversation/work-task-action').WorkTaskActionValue>
+  >
+  conversationPersonalPreferences: (input: import('./conversation/preferences').PersonalPreferenceAction) => Promise<
+    import('./private-conversations').ConversationResult<import('./conversation/preferences').PersonalPreferenceList | import('./conversation/preferences').PersonalPreferenceUsage>
+  >
+  conversationCodeTaskAction?: (input: import('./conversation/code-task-action').CodeTaskAction) => Promise<
+    import('./private-conversations').ConversationResult<import('./conversation/code-task-action').CodeTaskActionValue>
+  >
+  conversationTaskScope: (task: import('./conversation/task-scope').ConversationTaskLocator) => Promise<{ ok: true; scope: import('./conversation/task-scope').ConversationTaskScope } | IpcFail>
+  conversationModels: (cwd: string, task?: import('./conversation/task-scope').ConversationTaskLocator) => Promise<{ ok: true; models: Array<{ id: string; displayName: string; isDefault: boolean }> } | IpcFail>
+  conversationCreate: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationCreate'>) => Promise<({ ok: true } & import('./conversation/desktop').ConversationCommandState) | IpcFail>
+  conversationList: (root: string, filter?: import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationList'>) => Promise<{ ok: true; threads: readonly import('./conversation/agent-binding').ConversationThreadSummary[] } | IpcFail>
+  conversationListAll: (filter?: { archived?: boolean; query?: string }) => Promise<{ ok: true; items: readonly import('./conversation/agent-binding').ConversationAggregatedThread[] } | IpcFail>
+  conversationSearch: (root: string, input: import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationSearch'>) => Promise<{ ok: true; matches: readonly import('./conversation/desktop').ConversationSearchMatch[] } | IpcFail>
+  conversationSearchAll: (input: { query: string; archived?: boolean; limit?: number }) => Promise<{ ok: true; matches: readonly import('./conversation/desktop').ConversationAggregatedSearchMatch[] } | IpcFail>
+  conversationCheckpointDiff: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationCheckpointDiff'>) => Promise<{ ok: true; result: import('./conversation/desktop').ConversationCheckpointDiffResult } | IpcFail>
+  conversationUsageLimits: (options?: { refresh?: boolean }) => Promise<{ ok: true; report: import('./conversation/usageLimits').ConversationUsageLimitsReport } | IpcFail>
+  conversationRead: (threadId: string, root: string, task?: import('./conversation/task-scope').ConversationTaskLocator, observationId?: string) => Promise<({ ok: true } & import('./conversation/command-runtime').ConversationThreadSnapshot) | IpcFail>
+  conversationEvents: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationEvents'>) => Promise<{ ok: true; page: import('./conversation/desktop').ConversationEventPage } | IpcFail>
+  conversationCommand: (commandId: string, root: string, task?: import('./conversation/task-scope').ConversationTaskLocator) => Promise<{ ok: true; receipt: import('./conversation/desktop').ConversationCommandState | null } | IpcFail>
+  conversationApply: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationApply'>) => Promise<{ ok: true; receipt: import('./conversation/command-runtime').ConversationThreadCommandState } | IpcFail>
+  conversationThreadCommand: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationThreadCommand'>) => Promise<{ ok: true; receipt: import('./conversation/command-runtime').ConversationThreadCommandState | null } | IpcFail>
+  conversationEventDelta: (input: { cwd: string } & Omit<import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationEventDelta'>, 'observe'>, observationId?: string) => Promise<{ ok: true; page: import('./conversation/command-runtime').ConversationThreadEventPage } | IpcFail>
+  conversationObservedDelta: (observationId: string, cursor: import('./conversation/command-runtime').ConversationThreadEventCursor) => Promise<{ ok: true; page: import('./conversation/command-runtime').ConversationThreadEventPage } | IpcFail>
+  conversationReleaseObservation: (observationId: string) => Promise<{ ok: true } | IpcFail>
+  onConversationActivity: (callback: (observationId: string) => void) => () => void
+  conversationHistory: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationHistory'>) => Promise<{ ok: true; page: import('./conversation/command-runtime').ConversationThreadHistoryPage } | IpcFail>
+  conversationDrivers: (cwd: string, task?: import('./conversation/task-scope').ConversationTaskLocator) => Promise<{ ok: true; drivers: ReadonlyArray<import('./conversation/driverCatalog').ConversationDriverSummary> } | IpcFail>
+  conversationDescribeDriver: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationDescribeDriver'>) => Promise<{ ok: true; descriptor: import('./conversation/driverCatalog').ConversationDriverDescriptor } | IpcFail>
+  conversationAttachmentStage: (input: import('./conversation/attachments').ConversationAttachmentStageInput & { task?: import('./conversation/task-scope').ConversationTaskLocator }) => Promise<{ ok: true; attachment: import('./conversation/attachments').StagedConversationAttachment } | IpcFail>
+  conversationAttachmentPick: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationAttachmentList'>) => Promise<{ ok: true; attachments: readonly import('./conversation/attachments').StagedConversationAttachment[] } | IpcFail>
+  conversationAttachmentList: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationAttachmentList'>) => Promise<{ ok: true; attachments: readonly import('./conversation/attachments').StagedConversationAttachment[] } | IpcFail>
+  conversationAttachmentRelease: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationAttachmentRelease'>) => Promise<{ ok: true; released: boolean } | IpcFail>
+  conversationAttachmentRead: (input: { cwd: string } & import('./daemon-runtime').ConversationDesktopBody<'runtime.conversationAttachmentRead'>) => Promise<{ ok: true; content: import('./conversation/attachments').ConversationAttachmentContent } | IpcFail>
+  /* --- ACP 运行时设置、预览和实时事件 --- */
   acpAgents: () => Promise<{ ok: boolean; error?: string; agents?: AcpAgentStatus[] }>
-  acpSessions: () => Promise<{ ok: boolean; error?: string; sessions?: AcpSessionRecord[] }>
-  acpSessionNew: (input: { agentId: string; taskDir?: string }) => Promise<{ ok: boolean; error?: string; sessionId?: string }>
-  acpSessionPrompt: (sessionId: string, text: string) => Promise<{ ok: boolean; error?: string }>
-  acpSessionCancel: (sessionId: string) => Promise<{ ok: boolean; error?: string }>
-  acpSessionKill: (sessionId: string) => Promise<{ ok: boolean; error?: string }>
-  acpPermissionRespond: (requestId: string, optionId: string) => Promise<{ ok: boolean; error?: string }>
+  acpPiWebPreviewOpen: (input: import('./pi-web-preview').PiWebPreviewOpenInput) => Promise<import('./pi-web-preview').PiWebPreviewOpenResult>
+  acpPiWebPreviewStatus: (id: string) => Promise<import('./pi-web-preview').PiWebPreviewStatusResult>
+  acpPiWebPreviewClose: (id: string) => Promise<{ ok: true } | IpcFail>
+  acpPiWebPreviewOpenExternal: (id: string) => Promise<{ ok: true } | IpcFail>
+  acpKnowledgeReferenceCapability: () => Promise<{ supported: boolean }>
+  acpProfiles: () => Promise<{ ok: boolean; error?: string; profiles?: AcpAgentProfile[] }>
+  acpProfileSave: (profile: AcpAgentProfile) => Promise<{ ok: boolean; error?: string; profile?: AcpAgentProfile }>
+  acpProfileDelete: (id: string) => Promise<{ ok: boolean; error?: string }>
+  acpRuntimeRefresh: () => Promise<{ ok: boolean; error?: string; agents?: AcpAgentStatus[] }>
+  acpRuntimeSetup: (runtimeId: string) => Promise<{ ok: boolean; error?: string; agents?: AcpAgentStatus[]; outcome?: 'not-admitted' | 'unknown'; commandId?: string }>
+  acpRuntimeSetupStatus?: (runtimeId?: string) => Promise<{ ok: boolean; error?: string; tasks?: AcpRuntimeSetupProgress[] }>
+  acpRuntimeNodePick: () => Promise<{ ok: boolean; error?: string; cancelled?: boolean; nodePath?: string; agents?: AcpAgentStatus[] }>
+  /** ACP initialize-only 握手探测并返回当前引擎状态；SDK 仅验证启动条件，不创建会话、不认证、不 prompt。 */
+  acpRuntimeTestConnection: (runtimeId: string) => Promise<{ ok: boolean; error?: string; probe?: AcpConnectionProbeResult; agents?: AcpAgentStatus[] }>
+  /** 配置原生直连 Runtime 的 CLI 路径；取消返回 cancelled，路径无效返回失败且不保存 */
+  acpRuntimePathPick: (runtimeId: string) => Promise<{ ok: boolean; error?: string; cancelled?: boolean; agents?: AcpAgentStatus[] }>
+  acpRegistryList: (refresh?: boolean) => Promise<AcpRegistryCatalogState>
+  acpRegistrySearch: (input?: { query?: string; limit?: number }) => Promise<AcpRegistryCatalogState>
+  acpLocalProviderList: () => Promise<{ ok: true; providers: AcpLocalProviderRecord[] }>
+  acpLocalProviderSave: (input: unknown) => Promise<{ ok: true; provider: AcpLocalProviderRecord } | IpcFail>
+  acpLocalProviderDelete: (id: string) => Promise<{ ok: true } | IpcFail>
+  acpProviderCapabilities: (runtimeId: string) => Promise<{ ok: true; registry?: AcpRegistryAgent; local?: AcpLocalProviderRecord; matrix: AcpCapabilityMatrixItem[] }>
+  onAcpState: (cb: (e: AcpStateEvent) => void) => () => void
   onAcpOutput: (cb: (e: TimelineEvent) => void) => () => void
-  onAcpPermission: (cb: (e: AcpPermissionPayload) => void) => () => void
-  onAcpDone: (cb: (e: { sessionId: string; status: AcpSessionStatus; error?: string }) => void) => () => void
+  onAcpDone: (cb: (e: AcpDoneEvent) => void) => () => void
 
   /* --- GitLab connector --- */
   gitlabTest: (cfg: GitLabConfig) => Promise<{ ok: boolean; error?: string; displayName?: string }>
@@ -1196,7 +1329,8 @@ export interface TrellisApi {
   onInboxNew: (cb: (e: InboxNewEvent) => void) => () => void
 
   /* --- docs search --- */
-  docsSearch: (query: string, group: 'all' | 'spec' | 'workspace') => Promise<{ ok: boolean; error?: string; hits?: DocSearchHit[] }>
+  docsSearch: (query: string, group: 'all' | 'spec' | 'workspace', requestId?: string) => Promise<{ ok: boolean; error?: string; hits?: DocSearchHit[] }>
+  cancelDocsSearch?: (requestId: string) => Promise<{ ok: true } | IpcFail>
 
   /* --- Studio 定制中心 --- */
   studioScan: () => Promise<{ ok: boolean; error?: string; scan?: StudioScan }>
@@ -1209,7 +1343,8 @@ export interface TrellisApi {
   studioDeleteFile: (absPath: string) => Promise<{ ok: boolean; error?: string }>
 
   /* --- Knowledge 知识库 --- */
-  kbSearch: (library: KbLibrary | 'all', query: string) => Promise<KbSearchResult>
+  kbSearch: (library: KbLibrary | 'all', query: string, scope?: KbSearchScope) => Promise<KbSearchResult>
+  kbBrowse: (input: KbBrowseInput) => Promise<KbBrowseSuccess | IpcFail>
   kbSaveNote: (fileName: string, content: string) => Promise<{ ok: boolean; error?: string; path?: string }>
   kbDeleteNote: (fileName: string) => Promise<{ ok: boolean; error?: string }>
   kbQaHistory: () => Promise<{ ok: boolean; entries?: KbQaEntry[] }>
@@ -1217,6 +1352,8 @@ export interface TrellisApi {
   kbQaClear: () => Promise<{ ok: boolean }>
 
   /* --- AI 工作流（定制中心 Flow） --- */
+  managedWorkflow: import('./workflow-desktop').WorkflowDesktopApi
+  teamDesktop: import('./team-desktop-bridge').TeamDesktopBridgeApi
   flowList: () => Promise<{ ok: boolean; error?: string; flows?: FlowSummary[] }>
   flowRead: (id: string) => Promise<{ ok: boolean; error?: string; def?: FlowDef }>
   flowSave: (def: FlowDef) => Promise<{ ok: boolean; error?: string; path?: string }>
@@ -1240,13 +1377,22 @@ export interface TrellisApi {
   /* --- AI（baseUrl 自定义模型与多供应商） --- */
   aiChat: (messages: ChatMessage[]) => Promise<AiChatResult>
   aiTest: (cfg: AiConfig) => Promise<AiChatResult>
+  aiTestConnection: (baseUrl: string) => Promise<AiConnectionTestResult>
   aiFetchModels: (provider: ModelProvider) => Promise<ModelFetchResult>
   aiTestModel: (provider: ModelProvider, modelId: string) => Promise<ModelTestResult>
   aiPrdDraft: (dirName: string) => Promise<AiChatResult>
   aiSummary: (dirName: string) => Promise<AiChatResult>
   aiPlan: (input: { title: string; description: string; jiraKey?: string; jiraUrl?: string }) => Promise<PlanResult>
-  taskCreateFromPlan: (input: TaskPlan & { jiraKey?: string; jiraUrl?: string }) => Promise<{ ok: boolean; error?: string; dirName?: string }>
-  planHandoff: (dirName: string) => Promise<HandoffText[]>
+  /** 创建合同：files 为实际落盘文件；warnings 非空时界面不得宣称对应产物已生成 */
+  taskCreateFromPlan: (input: TaskPlan & { jiraKey?: string; jiraUrl?: string }) => Promise<{
+    ok: boolean
+    error?: string
+    dirName?: string
+    files?: string[]
+    warnings?: string[]
+  }>
+  /** 父子关联唯一权威路径：task.py add/remove-subtask（B3） */
+  taskLinkSubtask: (parentDir: string, childDir: string, remove?: boolean) => Promise<{ ok: boolean; error?: string }>
   aiSplitEpic: (dirName: string) => Promise<{ ok: boolean; error?: string; created?: string[] }>
   aiCommitMsg: (dirName: string) => Promise<AiChatResult>
   aiPrDesc: (dirName: string) => Promise<AiChatResult>
@@ -1284,6 +1430,10 @@ export interface TrellisApi {
     text: string
     issues: string[]
     files: string[]
+    gitLines: string[]
+    checkFiles: string[]
+    uncheckedSubtasks: string[]
+    openQuestions: string[]
   }>
   desktopSetExplorerMenu: (on: boolean) => Promise<{ ok: boolean; supported: boolean; reason?: string }>
 
@@ -1314,7 +1464,15 @@ export interface TrellisApi {
   windowMinimize: () => void
   windowMaximize: () => void
   windowClose: () => void
+  /** Requests normal GUI exit and its daemon-retention choice; success is not an exit receipt. */
+  appQuit?: () => Promise<{ ok: true } | IpcFail>
   onWindowMaximized: (cb: (maximized: boolean) => void) => () => void
+  /** 订阅主进程资源治理器推送的四档潮汐状态（active / idle / background / pressure）。 */
+  onResourceTier?: (cb: (event: import('./resource-tier').ResourceTierEvent) => void) => () => void
+  /** 清理当前渲染进程 webFrame 的解码图片/字体/样式缓存（通常仅在 pressure 档调用）。 */
+  clearWebFrameCache?: () => void
+  /** 按用户交互意图请求主进程按需预热对应工作区/懒加载域。 */
+  prewarmIntent?: (intent: import('./resource-tier').PrewarmIntent) => Promise<{ ok: boolean; skipped?: boolean }>
 }
 
 export interface ContextHit {
@@ -1413,34 +1571,366 @@ export interface GatewaySearchResult {
 
 /* ---------- ACP Agent 控制台（10-09-acp-agent-console） ---------- */
 
-/** 设置页注册表里的一条 ACP agent（任意 NDJSON ACP agent 通用） */
+/** 内置执行引擎定义或只读的旧自定义引擎/历史快照。 */
 export interface AcpAgentConfig {
   id: string
   name: string
-  /** 命令模板（整行交给 shell，如 `codex-acp` / `gemini --acp` / `node scripts/smoke/acp-mock-agent.mjs --serve`） */
+  /** 历史命令仅用于辨认，不作为自定义启动命令执行。 */
   command: string
   enabled: boolean
+  /**
+   * Frozen launch provenance; legacy Settings overrides are unavailable.
+   * 'bundled'：随应用 resources 打包的桥接适配器（如 ZCode），entry 由 setup.ts 收敛解析。
+   */
+  launchKind?: 'managed' | 'custom' | 'native' | 'bundled' | 'sdk' | 'local'
+  executable?: string
+  args?: string[]
+  env?: Array<{ key: string; value: string }>
+}
+
+/** 本机全局 CLI 更新状态（独立于托管 ACP 适配器版本，用于 Codex / Claude Code 等主引擎 CLI 的版本检测与一键更新）。 */
+export interface AcpCliUpdateStatus {
+  targetId: string
+  name: string
+  packageName: string
+  currentVersion?: string
+  latestVersion?: string
+  status: 'unknown' | 'current' | 'available' | 'ahead'
+  canAutoUpdate: boolean
+  blockedReason?: string
+  executablePath?: string
 }
 
 /** 注册表条目 + 本机可用性探测结果 */
 export interface AcpAgentStatus extends AcpAgentConfig {
   available: boolean
+  openCodeServerConfigured?: true
+  runtimeId?: string
+  health?: AcpRuntimeHealth
+  diagnostics?: string[]
+  adapterVersion?: string
+  /** 原生直连条目：当前发布通道的注册表版本；失败或主版本不匹配时留空。 */
+  latestVersion?: string
+  releaseChannel?: 'v1' | 'v2'
+  updateStatus?: 'unknown' | 'current' | 'available' | 'ahead'
+  /** 本机主引擎 CLI（如 Codex / Claude Code）的独立版本检测与更新状态。 */
+  cliUpdate?: AcpCliUpdateStatus
+  /** 阻止 npm 全局安装覆盖未知版本或另一来源的程序。 */
+  setupBlockedReason?: string
+  /** 独立于当前通道的维护更新；只提供官方迁移指南。 */
+  availableMigration?: { version: string; guideUrl: string }
+  nodePath?: string
+  setupRequired?: boolean
+  checkedAt?: number
+  /** 与当前启动源匹配且仍有效的握手记录。checkedAt 仅表示安装清单的读取时间。 */
+  verification?: {
+    checkedAt: number
+    ok: boolean
+    protocolVersion?: number
+    capabilitiesSummary?: string[]
+  }
+  lastVerification?: { checkedAt: number; ok: boolean }
 }
 
-export type AcpSessionStatus = 'starting' | 'ready' | 'busy' | 'error' | 'closed'
+export type AcpRuntimeHealth = 'not_checked' | 'executable_missing' | 'adapter_missing' | 'launch_error' | 'incompatible' | 'auth_required' | 'directory_unavailable' | 'ready'
+
+export type AcpRuntimeSetupPhase =
+  | 'checking_env'
+  | 'reading_version'
+  | 'checking_registry'
+  | 'installing'
+  | 'verifying'
+  | 'refreshing'
+  | 'succeeded'
+  | 'failed'
+
+/** 执行引擎安装/升级的后台真实进度快照（由 daemon 内存维护，仅反映实际已到达的阶段与子进程输出）。 */
+export interface AcpRuntimeSetupProgress {
+  runtimeId: string
+  intent: 'install' | 'upgrade'
+  state: 'running' | 'succeeded' | 'failed'
+  phase: AcpRuntimeSetupPhase
+  phaseLabel: string
+  detail?: string
+  currentVersion?: string
+  targetVersion?: string
+  commandSummary?: string
+  pid?: number
+  startedAt: number
+  updatedAt: number
+  finishedAt?: number
+  logs: string[]
+  error?: string
+}
+
+/** 测试连接（R7）：initialize-only 握手结果；绝不发送 session/new，authMethodIds 非空仅提示需认证，不做认证动作。 */
+export interface AcpConnectionProbeResult {
+  ok: boolean
+  agentInfo?: { name?: string; version?: string }
+  protocolVersion?: number
+  authMethodIds?: string[]
+  /** 精选能力白名单的中文标签（如「图片输入」「会话恢复」「MCP」）；未知能力如实忽略 */
+  capabilitiesSummary?: string[]
+  error?: string
+}
+
+/** 注入 Runtime 子进程的环境变量；随本机会话启动快照保留。 */
+export interface AcpProfileEnvVar {
+  key: string
+  value: string
+}
+
+/** 追加到 Runtime 启动命令之后的自定义参数。 */
+export interface AcpProfileArg {
+  name: string
+  value: string
+}
+
+export interface AcpRuntimeDefaults {
+  modelId?: string
+  env?: AcpProfileEnvVar[]
+  args?: AcpProfileArg[]
+}
+
+export interface AcpAgentProfile {
+  id: string
+  name: string
+  description: string
+  instructions: string
+  /** Additional project skills; native engine-discovered skills remain engine-owned. */
+  skillPaths?: string[]
+  /** Explicit names from this project's .pi/mcp.json; the native knowledge bridge is separate. */
+  mcpServerNames?: string[]
+  runtimeId: string
+  /** Undefined inherits the Runtime default; null requests engine automatic selection. Profile-save accepts '' to clear an existing selection over JSON. */
+  modelId?: string | null
+  cwd?: string
+  maxTurnMinutes: number
+  env?: AcpProfileEnvVar[]
+  args?: AcpProfileArg[]
+}
+
+export interface AcpStartupObservation {
+  label: string
+  atMs: number
+  durationMs?: number
+  status: 'observed' | 'failed'
+}
+
+export interface AcpConfigOption {
+  id: string
+  name: string
+  category?: string
+  currentValue: string
+  options: Array<{ value: string; name: string }>
+}
+
+export type AcpConfigureInput = import('./acp-configuration').AcpConfiguration
+
+/** Captured from a modern document read, never from Agent prose. */
+export interface AcpSourceReference {
+  projectRoot: string
+  taskDir: string
+  relativePath: string
+  displayedRevision: string
+  targetSessionId: string
+  targetConnectionGeneration?: string
+  sectionAnchor?: string
+  quote?: string
+}
+
+export interface AcpPromptOptions {
+  promptRequestId?: string
+  expectedConnectionGeneration?: string
+  expectedProjectGeneration?: number
+  expectedKnowledgeScopeToken?: string
+  knowledgeReferences?: AcpKnowledgeReference[]
+  sourceReferences?: AcpSourceReference[]
+  images?: import('./acp-images').AcpImageAttachment[]
+}
+
+export type AcpKnowledgeReference =
+  | { kind: 'source'; sourceId: string; contentHash: string }
+  | { kind: 'project'; relativePath: string; displayedRevision: string }
+
+export interface AcpSourceChange {
+  relativePath: string
+  expectedRevision: string
+  actualRevision: string | null
+  available: boolean
+}
+
+export interface AcpPromptResult {
+  ok: boolean
+  error?: string
+  code?: string
+  reason?: 'SOURCE_CHANGED' | 'SCOPE_CHANGED'
+  sources?: AcpSourceChange[]
+  turnId?: string
+}
+
+export interface AcpBindTaskInput {
+  taskDir: string | null
+  expectedConnectionGeneration: string
+}
+
+export interface AcpMaterialSource {
+  relativePath: string
+  sourceRevision: string | null
+  includedRevision: string | null
+  sourceBytes: number | null
+  includedBytes: number
+  includedChars: number
+  included: boolean
+  truncated: boolean
+  extent: { start: number; end: number; unit: 'utf16-code-units' }
+  status: 'included' | 'missing' | 'unreadable' | 'omitted'
+  diagnostics?: string[]
+}
+
+export interface AcpMaterialChange {
+  projectRoot: string
+  projectGeneration: number
+  taskDir: string
+  relativePath: string
+  kind: 'add' | 'change' | 'unlink'
+  source: 'filesystem-event'
+  observedAt: number
+  revision: string | null
+  availability: 'readable' | 'missing' | 'unreadable'
+}
+export type AcpSessionStatus = 'starting' | 'ready' | 'busy' | 'awaiting_permission' | 'cancelling' | 'disconnected' | 'legacy' | 'error' | 'closed'
+
+/** Ephemeral evidence from the owned native OpenCode process; never a terminal result. */
+export interface AcpRuntimeRetry {
+  turnId: string
+  connectionGeneration: string
+  attempt: number
+  nextAt: number
+  message: string
+  reason?: string
+  provider?: string
+}
+
+/** Application policy stopped waiting; result remains the unchanged native terminal result. */
+export interface AcpHostPolicyOutcome {
+  authority: 'host-policy'
+  status: 'cancelled'
+  cause: 'retry-beyond-turn-budget' | 'planning-policy-changed'
+  turnId: string
+  connectionGeneration: string
+  backendSessionId: string
+  requestedAt: number
+  message: string
+  nativeCancellationAcknowledged: boolean
+}
+
+export interface AcpStateEvent {
+  sessionId: string
+  projectRoot: string
+  connectionGeneration?: string
+  turnId?: string
+  status: AcpSessionStatus
+  error?: string
+  session?: AcpSessionRecord
+  pendingPermissions?: AcpPermissionPayload[]
+  stateRevision?: number
+  historyPersistence?: import('./acp-history').AcpHistoryPersistence
+  runtimeRetry?: AcpRuntimeRetry
+  hostPolicyOutcome?: AcpHostPolicyOutcome
+}
+
+/** Legacy terminal records may lack scope; new service emissions include it. */
+export interface AcpDoneEvent {
+  sessionId: string
+  status: AcpSessionStatus
+  error?: string
+  projectRoot?: string
+  connectionGeneration?: string
+  turnId?: string
+  session?: AcpSessionRecord
+  result?: unknown
+  hostPolicyOutcome?: AcpHostPolicyOutcome
+}
+
+/** Optional read-only metadata; native IDs and acknowledgements remain the selection authority. */
+export interface AcpModelCatalogMetadata {
+  connectionGeneration: string
+  source: 'engine' | 'codex-config' | 'claude-settings'
+  freshness: 'unchanged' | 'changed' | 'unknown'
+  reloadRequired: boolean
+  currentAvailable?: boolean
+  issue?: 'configuration-unknown' | 'catalog-changed' | 'catalog-not-advertised'
+  provenance?: { app: 'claude' | 'codex'; transportMode: 'direct' | 'proxy'; attached: boolean; aggregateEnabled: boolean }
+  /** Configured client selector/member only; not proof of the final answering upstream. */
+  mappings?: Array<{ modelId: string; configuredSelector?: string; configuredLabel?: string; providerKey?: string; providerId?: string; configuredModel: string }>
+}
 
 export interface AcpSessionMeta {
+  /** Product-managed v2 execution; absent on ordinary and retained v1 sessions. */
+  platformExecution?: { dispatchId: string; preparationId: string; taskIdentity: string; configurationDigest: string }
+  privateConversation?: { id: string; creatorId: string; planningPolicy?: import('./private-conversations').TaskPlanningPolicy; request?: { id: string; turnId: string; sent: boolean } }
+  /** Application execution identity; legacy absent values denote ACP. */
+  engine?: 'acp' | 'pi'
+  pi?: { sessionFile: string; version: '1.4.0'; sessionVersion: 3 }
   sessionId: string
   agentId: string
   agentName: string
   projectRoot: string
-  /** 会话绑定的 Trellis 任务目录名（可选；绑定后 trellis 轨道卡片按任务归属） */
+  /** 会话绑定的 项目任务目录名（可选；绑定后 工程轨道卡片按任务归属） */
   taskDir?: string
   status: AcpSessionStatus
   startedAt: number
   endedAt?: number
   error?: string
+  /** Effective title; a human customTitle takes precedence over the automatic title. */
   title?: string
+  customTitle?: string
+  titleProvenance?: import('./acp-history').AcpTitleProvenance
+  deletionState?: 'pending'
+  pinnedAt?: number
+  archivedAt?: number
+  /** Bounded coherent latest-message text for catalogue rows/tooltips. */
+  conversationPreview?: string
+  conversationPreviewAt?: number
+  schemaVersion?: number
+  backendSessionId?: string
+  agentSessionId?: string
+  acpxRecordId?: string
+  nativeRecordId?: string
+  connectionGeneration?: string
+  turnId?: string
+  cwd?: string
+  profileSnapshot?: AcpAgentProfile
+  /** Effective options frozen at creation; absent on historical sessions. */
+  launchOptionsSnapshot?: AcpRuntimeDefaults
+  handoff?: import('./acp-handoff').AcpHandoffOrigin
+  handoffTargets?: import('./acp-handoff').AcpHandoffTargetLink[]
+  runtimeSnapshot?: AcpAgentConfig
+  startup?: AcpStartupObservation[]
+  historyKind?: 'live' | 'resumable' | 'transcript' | 'legacy'
+  canResume?: boolean
+  restorePending?: boolean
+  capabilities?: { controls: string[]; loadSession?: boolean; promptCapabilities?: { image?: boolean; embeddedContext?: boolean }; protocolVersion?: number; agentInfo?: Record<string, unknown>; authMethods?: unknown[] }
+  agentContext?: import('./acp-context').AcpAgentContextDelivery
+  /** Exact bounded instructions provided by the host; no claim of model compliance. */
+  agentRulesManifest?: import('./agent-rules').AgentRulesManifest
+  taskProgress?: { taskId: string; spaceId: string; inputVersion: string; workcopyTaskKey?: string }
+  connectionTimings?: import('./acp-connection').AcpConnectionTimings & { connectionGeneration: string }
+  models?: Array<{ modelId: string; name: string }>
+  modes?: Array<{ id: string; name: string }>
+  currentModelId?: string
+  modelCatalog?: AcpModelCatalogMetadata
+  currentModeId?: string
+  configOptions?: AcpConfigOption[]
+  materialSnapshot?: { taskDir?: string; profileId?: string; instructions: string; files: string[]; capturedAt: number; sources?: AcpMaterialSource[]; sourceReferences?: AcpSourceReference[]; knowledgeReferences?: AcpKnowledgeReference[]; knowledgeSourceIds?: string[] }
+  directoryLeaseReason?: string
+  pendingPermissions?: AcpPermissionPayload[]
+  stateRevision?: number
+  historyPersistence?: import('./acp-history').AcpHistoryPersistence
+  connectionOwned?: boolean
+  cleanupRequired?: boolean
+  recovery?: import('./acp-recovery').AcpRecoveryState
 }
 
 /** 会话持久化记录（userData/acp-sessions/<sessionId>.json，原子写） */
@@ -1452,7 +1942,7 @@ export interface AcpSessionRecord extends AcpSessionMeta {
 export interface AcpPermissionOption {
   optionId: string
   name: string
-  kind: 'allow_once' | 'allow_always' | 'reject_once'
+  kind: 'allow_once' | 'allow_always' | 'reject_once' | 'reject_always'
 }
 
 export interface AcpPermissionPayload {
@@ -1461,12 +1951,17 @@ export interface AcpPermissionPayload {
   agentName: string
   toolCall?: { toolCallId?: string; title?: string; kind?: string }
   options: AcpPermissionOption[]
+  projectRoot?: string
+  connectionGeneration?: string
+  turnId?: string
+  expiresAt?: number
+  reviewContext?: import('./acp-permission-review').AcpPermissionReview
 }
 
 /**
  * 双轨统一时间线事件：acp 轨道来自 session/update（对话/思考/工具/回合结束），
- * trellis 轨道来自面板自有信号（watcher / tpanel / jira 第一方动作）。
- * sessionId 对 trellis 轨道事件可空——渲染层按 projectRoot 关联当前会话。
+ * 工程轨道来自 crux 自有信号（watcher / crux-cli / jira 第一方动作）。
+ * sessionId 对 工程轨道事件可空——渲染层按 projectRoot 关联当前会话。
  */
 export type TimelineEventKind =
   | 'message'
@@ -1480,15 +1975,23 @@ export type TimelineEventKind =
   | 'spec-injected'
   | 'spec-updated'
   | 'jira-sync'
+  | 'plan'
+  | 'diagnostic'
+  | 'config'
+  | 'material-change'
 
 export interface TimelineEvent {
   id: string
   ts: number
-  source: 'acp' | 'trellis'
+  source: 'acp' | 'pi' | import('./contracts/project-events').ProjectEventSource
   sessionId?: string
   projectRoot: string
   taskDir?: string
   kind: TimelineEventKind
   text?: string
   payload?: Record<string, unknown>
+  connectionGeneration?: string
+  turnId?: string
+  /** Archive read projection; excluded from original event identity. */
+  historySeq?: number
 }

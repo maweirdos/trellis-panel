@@ -7,3 +7,21 @@
 # picking either side (task state lives in task.json, not index.md). See
 # .trellis/spec/cli/backend/directory-structure.md for details.
 .trellis/workspace/*/journal-*.md merge=union
+src/renderer/src/assets/tool-brands/** -text
+resources/licenses/tool-brands/** -text
+# Unified-diff context prefixes a tab-indented source line with a space.
+patches/*.patch whitespace=-space-before-tab
+resources/collaboration/** text eol=lf
+resources/brand/*.svg text eol=lf
+src/renderer/public/favicon.svg text eol=lf
+packages/team-web/public/favicon.svg text eol=lf
+# Web notices are copied verbatim; dependency-notices.json hashes the original bytes.
+packages/team-web/licenses/** -text -whitespace
+packages/team-web/THIRD-PARTY-LICENSES.txt -text -whitespace
+packages/team-web/dependency-notices.json text eol=lf
+packages/team-service/dependency-notices.json text eol=lf
+packages/team-service/THIRD-PARTY-LICENSES.txt text eol=lf
+docs/proposals export-ignore
+docs/prd-crux export-ignore
+docs/reviews export-ignore
+.trellis/workspace export-ignore

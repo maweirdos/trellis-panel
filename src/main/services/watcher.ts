@@ -1,61 +1,46 @@
-import type watch from 'chokidar'
+import { PANEL_RUNTIME_PATH_RE } from './documents/paths'
+import { createNativeTreeWatcher, type NativeTreeFileEvent, type NativeTreeWatcher } from './native-tree-watcher'
 
-export class TrellisWatcher {
-  private watcher: watch.FSWatcher | null = null
-  private timer: ReturnType<typeof setTimeout> | null = null
-  private onChange: (() => void) | null = null
-  private onFile: ((path: string, ev: 'add' | 'change') => void) | null = null
+export class ProjectWatcher {
+  private watcher: NativeTreeWatcher | null = null
+  private generation = 0
 
   /**
    * @param onFile 文件级事件探针（不防抖，add/change 直通）——供 spec 同步等
    *   需要具体文件路径的消费方使用；不传则行为与原先完全一致。
    */
-  start(root: string, onChange: () => void, onFile?: (path: string, ev: 'add' | 'change') => void): void {
+  start(root: string, onChange: (path?: string) => void, onFile?: (path: string, ev: NativeTreeFileEvent) => void): void {
     this.stop()
-    this.onChange = onChange
-    this.onFile = onFile ?? null
-    // Lazy import keeps startup light and avoids loading chokidar when unused.
-    import('chokidar').then(({ watch }) => {
-      this.watcher = watch(joinSafe(root, '.trellis'), {
-        ignoreInitial: true,
-        persistent: true,
-        depth: 8,
-        ignored: [
-          /(^|[/\\])\.backup-[^/\\]*[/\\]/,
-          '**/node_modules/**',
-          '**/.git/**'
-        ]
-      })
-      const debounced = () => {
-        if (this.timer) clearTimeout(this.timer)
-        this.timer = setTimeout(() => this.onChange?.(), 300)
+    const generation = this.generation
+    // 使用单句柄原生递归监听（Windows 底层 ReadDirectoryChangesW）替代 chokidar，
+    // 内置忽略 node_modules / .git / worktrees / .backup-*，并叠加 .panel/runtime 观测隔离。
+    this.watcher = createNativeTreeWatcher(joinSafe(root, '.trellis'), {
+      maxDepth: 8,
+      persistent: false,
+      debounceMs: 50,
+      ignored: [
+        // S0 观测隔离（design §4.1/§5.2）：精确忽略 .panel/runtime（回执/绑定等
+        // runtime 写入不触发全项目重扫与正文 loading）；不扩大到整个 .panel，
+        // 未来 .panel 下的任务批准资料仍应被普通扫描看见。
+        PANEL_RUNTIME_PATH_RE
+      ],
+      onFile: (path, event) => {
+        if (this.generation !== generation) return
+        onChange(path)
+        onFile?.(path, event)
+      },
+      onAnyChange: () => {
+        if (this.generation === generation) onChange()
       }
-      const fileEvent = (ev: 'add' | 'change') => (path: string): void => {
-        this.onFile?.(path, ev)
-      }
-      this.watcher.on('add', (p) => {
-        debounced()
-        fileEvent('add')(p)
-      })
-      this.watcher.on('change', (p) => {
-        debounced()
-        fileEvent('change')(p)
-      })
-      this.watcher.on('unlink', debounced)
-      this.watcher.on('addDir', debounced)
-      this.watcher.on('unlinkDir', debounced)
     })
   }
 
   stop(): void {
-    if (this.timer) clearTimeout(this.timer)
-    this.timer = null
+    this.generation += 1
     if (this.watcher) {
       this.watcher.close().catch(() => undefined)
       this.watcher = null
     }
-    this.onChange = null
-    this.onFile = null
   }
 }
 

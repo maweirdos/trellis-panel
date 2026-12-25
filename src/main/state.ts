@@ -5,40 +5,84 @@
  * 周期任务等全部收敛在这里，供 src/main/ipc/<domain>.ts 引用。反向依赖（托盘重建、
  * 主窗口聚焦）通过 setUiHooks / setMainWindow 由 index.ts 启动时注入。
  */
-import { app, Notification } from 'electron'
-import { join, resolve, sep, extname } from 'path'
-import { readFileSync, writeFileSync, statSync, existsSync, mkdirSync, rmSync } from 'fs'
-import { BrowserWindow } from 'electron'
-import { scanProject, TEXT_EXTS } from './services/scan'
-import { TrellisWatcher } from './services/watcher'
-import { getSettings, pushRecentProject } from './services/store'
-import { clearGitCache } from './services/git'
-import { recordActivity } from './services/activity'
-import { broadcastToWindows } from './services/bridge'
-import { routeWatcherEvent } from './services/acp'
-import { startHttpApi, stopHttpApi } from './services/httpapi'
-import { WeknoraSpecSyncer } from './services/weknora'
+import { readFileSync, statSync, rmSync } from 'node:fs'
+import { resolve, relative, sep, extname } from 'node:path'
+import { app, BrowserWindow } from 'electron'
+import { errorText, errorMessage } from '@shared/errors'
+import { ipcEvent } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject, notFound, type IpcFail } from '@shared/ipc-errors'
+import { formatMaterialToast } from '@shared/notifications'
+import { MAX_SNAPSHOT_CHANGES } from '@shared/project-snapshot'
+import type { AcpMaterialChange, MaterialUpdatedEvent, ProjectSnapshot, SpecNode, ToastEvent } from '@shared/types'
+import { registerLazySyncCleanup, trackLazyCleanupLoad } from './ipc/lazy-ipc'
 import { accessEventLog } from './services/access/event-log'
-import { errorText, errorMessage } from '../shared/errors'
-import { ipcEvent } from '../shared/ipc-channels'
-import { IpcErrorCode, ipcFail, noProject, notFound, type IpcFail } from '../shared/ipc-errors'
-import type { ProjectSnapshot, SpecNode, ToastEvent } from '../shared/types'
+import { eventTaskMaterial, verifyMaterialChange } from './services/acp/materials'
+import { recordActivity, resetActivity } from './services/activity'
+import { broadcastProjectSnapshot, broadcastToWindows } from './services/bridge'
+import { prewarmConversationWorkspace, selectRuntimeObservationRoot } from './services/daemon-client/runtime'
+import { clearReaderDocuments, routeReaderDocumentChange } from './services/documents/change-bridge'
+import { clearDocumentCache } from './services/documents/controller'
+import { resolveAuthorizedDocumentPath } from './services/documents/paths'
+import { clearGitCache } from './services/git'
+import { startHttpApi, stopHttpApi } from './services/httpapi'
+import { deliverToast } from './services/notifications'
+import { scanProject, scanChangedTasks, invalidateTaskFile, clearScanCaches, clearScanCachesExceptRoot, TEXT_EXTS } from './services/scan'
+import { getSettings, pushRecentProject } from './services/store'
+import { createTaskRecordAt } from './services/task-record'
+import { ProjectWatcher } from './services/watcher'
+import { WeknoraSpecSyncer } from './services/weknora'
 
 export const MAX_TEXT_BYTES = 5 * 1024 * 1024
 
 /* ---------------- core state ---------------- */
 
 let projectRoot: string | null = null
+let projectGeneration = 0
 let latestSnapshot: ProjectSnapshot | null = null
 /** task dirs seen in the current project — drives the Inbox "new task" diff */
 let knownTaskDirs = new Set<string>()
-export const watcher = new TrellisWatcher()
+export const watcher = new ProjectWatcher()
+
+type ObservabilityModule = typeof import('./services/observability')
+let observabilityMod: ObservabilityModule | null = null
+let observabilityPromise: Promise<ObservabilityModule> | null = null
+
+function loadObservability(): Promise<ObservabilityModule> {
+  if (observabilityMod) return Promise.resolve(observabilityMod)
+  if (observabilityPromise) return observabilityPromise
+  const pending = import('./services/observability').then((mod) => {
+    observabilityMod = mod
+    registerLazySyncCleanup('observation', mod.stopObservationWorker)
+    return mod
+  })
+  observabilityPromise = pending
+  trackLazyCleanupLoad('observation', pending)
+  void pending.catch(() => {
+    if (observabilityPromise === pending) observabilityPromise = null
+  })
+  return pending
+}
+
+const SNAPSHOT_COALESCE_MS = 45
+const SNAPSHOT_MAX_WAIT_MS = 300
+let snapshotTimer: ReturnType<typeof setTimeout> | null = null
+let snapshotCoalesceStartedAt = 0
+let pendingTaskDirs: Set<string> | null = new Set()
+
+function clearPendingSnapshotTimer(): void {
+  if (snapshotTimer) {
+    clearTimeout(snapshotTimer)
+    snapshotTimer = null
+  }
+  snapshotCoalesceStartedAt = 0
+  pendingTaskDirs = new Set()
+}
 
 /* WeKnora spec 同步：变更进队列，静默期后批量推送公司库 */
 const weknoraSpecSync = new WeknoraSpecSyncer({
   onReport: (r) => {
     if (r.pushed === 0 && r.duplicates === 0 && r.failed.length === 0) return
-    broadcastToWindows(ipcEvent.toast, {
+    toast({
       kind: r.failed.length > 0 ? 'warn' : 'success',
       title: '公司库（WeKnora）spec 同步',
       body: [
@@ -67,7 +111,7 @@ export function routeSpecFileSync(absPath: string): void {
 const MATERIAL_SETTLE_MS = 8000
 const PANEL_WRITE_GRACE_MS = 5000
 const materialTimers = new Map<string, ReturnType<typeof setTimeout>>()
-const materialFiles = new Map<string, Set<string>>()
+const materialFiles = new Map<string, Map<string, { path: string; kind: AcpMaterialChange['kind'] }>>()
 /** 面板自己刚写过的文件（绝对路径 → 时间戳），提醒管道据此过滤自嗨通知 */
 const panelWrittenAt = new Map<string, number>()
 
@@ -81,58 +125,43 @@ export function markPanelWrite(absPath: string): void {
   }
 }
 
-export function routeMaterialNotice(absPath: string): void {
+export function routeMaterialNotice(absPath: string, kind: AcpMaterialChange['kind'] = 'change'): void {
   if (!projectRoot) return
-  const tasksRoot = resolve(projectRoot, '.trellis', 'tasks') + sep
-  const p = resolve(absPath)
-  if (!p.startsWith(tasksRoot)) return
-  const written = panelWrittenAt.get(p)
+  const capturedRoot = projectRoot
+  const capturedGeneration = projectGeneration
+  const target = eventTaskMaterial(capturedRoot, absPath)
+  if (!target) return
+  const written = panelWrittenAt.get(resolve(absPath))
   if (written && Date.now() - written < PANEL_WRITE_GRACE_MS) return
-  const rel = p.slice(tasksRoot.length)
-  const parts = rel.split(/[\\/]/).filter(Boolean)
-  if (parts.length < 2) return
-  // 只提醒活跃任务（tasks/<dir>/…）；归档目录的变化不打扰
-  if (parts[0] === 'archive') return
-  const dirName = parts[0]
+  const dirName = target.taskDir
   let files = materialFiles.get(dirName)
-  if (!files) {
-    files = new Set()
-    materialFiles.set(dirName, files)
-  }
-  files.add(parts.slice(1).join('/'))
+  if (!files) { files = new Map(); materialFiles.set(dirName, files) }
+  if (files.size < 128 || files.has(target.relativePath)) files.set(target.relativePath, { path: absPath, kind })
   const prev = materialTimers.get(dirName)
   if (prev) clearTimeout(prev)
-  materialTimers.set(
-    dirName,
-    setTimeout(() => {
+  materialTimers.set(dirName, setTimeout(() => {
+    void (async () => {
+      if (projectRoot !== capturedRoot || projectGeneration !== capturedGeneration) return
       materialTimers.delete(dirName)
-      const fs = materialFiles.get(dirName) ?? new Set<string>()
+      const pending = materialFiles.get(dirName)
       materialFiles.delete(dirName)
-      if (fs.size === 0) return
-      // 审阅修复#7：合并窗口内任务可能已被外部归档——仅活跃任务提醒
-      const stillActive = latestSnapshot?.tasks.some((x) => x.dirName === dirName) ?? false
-      if (!stillActive) return
-      const t = latestSnapshot?.tasks.find((x) => x.dirName === dirName)
-      const payload = {
-        dirName,
-        title: t?.record?.title ?? dirName,
-        count: fs.size,
-        files: [...fs].slice(0, 5),
-        at: Date.now()
+      if (!pending?.size || projectRoot !== capturedRoot || projectGeneration !== capturedGeneration) return
+      const task = latestSnapshot?.tasks.find((item) => item.dirName === dirName)
+      if (!task) return
+      const changes = (await Promise.all([...pending.values()].map((item) => verifyMaterialChange(capturedRoot, capturedGeneration, item.path, item.kind))))
+        .filter((change): change is AcpMaterialChange => change !== null)
+      if (changes.length === 0 || projectRoot !== capturedRoot || projectGeneration !== capturedGeneration) return
+      const payload: MaterialUpdatedEvent = {
+        projectRoot: capturedRoot, projectGeneration: capturedGeneration, changes, dirName,
+        title: task.record?.title ?? dirName, count: changes.length,
+        files: changes.slice(0, 5).map((change) => change.relativePath.slice(`.trellis/tasks/${dirName}/`.length)), at: Date.now()
       }
       broadcastToWindows(ipcEvent.materialUpdated, payload)
-      // T1：主窗隐藏/失焦时补发系统通知，点击直达该任务（窗口可见且聚焦时应用内 toast 足够）
-      const mw = getMainWindow()
-      const visibleFocused = Boolean(mw && mw.isVisible() && mw.isFocused())
-      if (!visibleFocused) {
-        toastFocusTask(dirName, {
-          kind: 'info',
-          title: `任务更新：${payload.title}`,
-          body: `${payload.count} 个文件：${payload.files.join('、')}${payload.count > payload.files.length ? ' 等' : ''}`
-        })
-      }
-    }, MATERIAL_SETTLE_MS)
-  )
+      toastFocusTask(dirName, formatMaterialToast(payload))
+    })().catch((error: unknown) => {
+      if (projectRoot === capturedRoot && projectGeneration === capturedGeneration) toast({ kind: 'warn', title: '任务材料校验失败', body: errorMessage(error) })
+    })
+  }, MATERIAL_SETTLE_MS))
 }
 
 function clearMaterialTimers(): void {
@@ -169,6 +198,8 @@ export function getProjectRoot(): string | null {
   return projectRoot
 }
 
+export function getProjectGeneration(): number { return projectGeneration }
+
 export function getSnapshot(): ProjectSnapshot | null {
   return latestSnapshot
 }
@@ -176,39 +207,73 @@ export function getSnapshot(): ProjectSnapshot | null {
 /* ---------------- toast / snapshot ---------------- */
 
 export function toast(t: ToastEvent): void {
-  try {
-    if (Notification.isSupported()) {
-      const n = new Notification({ title: t.title, body: t.body ?? '', silent: true })
-      n.on('click', () => uiHooks?.showMain())
-      n.show()
-    }
-  } catch {
-    // notifications are best-effort
-  }
+  deliverToast(t, getMainWindow(), () => uiHooks?.showMain())
 }
 
-/** T1：带任务定向的系统通知——点击直达该任务（复用 bridgeTaskFocus 聚焦链路） */
+/** Task navigation uses the renderer action or the guarded native click path. */
 function toastFocusTask(dirName: string, t: ToastEvent): void {
-  try {
-    if (!Notification.isSupported()) return
-    const n = new Notification({ title: t.title, body: t.body ?? '', silent: true })
-    n.on('click', () => {
-      uiHooks?.showMain()
-      pushFocusTask(dirName)
-    })
-    n.show()
-  } catch {
-    // best-effort
+  const capturedRoot = projectRoot
+  const capturedGeneration = projectGeneration
+  const event: ToastEvent = capturedRoot ? { ...t, task: { projectRoot: capturedRoot, dirName } } : t
+  deliverToast(event, getMainWindow(), () => {
+    uiHooks?.showMain()
+    if (capturedRoot !== projectRoot || capturedGeneration !== projectGeneration) return
+    pushFocusTask(dirName)
+  })
+}
+
+function collectSnapshotChange(root: string, path?: string): void {
+  const directory = invalidateTaskFile(root, path)
+  if (!pendingTaskDirs) return
+  if (directory) pendingTaskDirs.add(directory)
+  if (!directory || pendingTaskDirs.size > MAX_SNAPSHOT_CHANGES) pendingTaskDirs = null
+}
+
+export function scheduleSnapshot(path?: string): void {
+  if (!projectRoot) return
+  collectSnapshotChange(projectRoot, path)
+  const capturedRoot = projectRoot
+  const capturedGeneration = projectGeneration
+  const now = Date.now()
+  if (snapshotCoalesceStartedAt === 0) snapshotCoalesceStartedAt = now
+  const remainingCap = SNAPSHOT_MAX_WAIT_MS - (now - snapshotCoalesceStartedAt)
+  if (remainingCap <= 0) {
+    publishSnapshot(pendingTaskDirs)
+    return
   }
+  const delay = Math.min(SNAPSHOT_COALESCE_MS, remainingCap)
+  if (snapshotTimer) clearTimeout(snapshotTimer)
+  snapshotTimer = setTimeout(() => {
+    if (projectRoot !== capturedRoot || projectGeneration !== capturedGeneration) return
+    publishSnapshot(pendingTaskDirs)
+  }, delay)
+  snapshotTimer.unref()
+}
+
+export function sendTaskSnapshot(file: string): void {
+  if (!projectRoot) return
+  collectSnapshotChange(projectRoot, file)
+  publishSnapshot(pendingTaskDirs)
 }
 
 export function sendSnapshot(): void {
+  publishSnapshot(null)
+}
+
+function publishSnapshot(directories: ReadonlySet<string> | null): void {
+  clearPendingSnapshotTimer()
   if (!projectRoot) return
   try {
-    latestSnapshot = scanProject(projectRoot)
-    recordActivity(latestSnapshot)
-    detectNewTasks(latestSnapshot)
-    broadcastToWindows(ipcEvent.snapshotUpdated, latestSnapshot)
+    const previous = latestSnapshot
+    const revision = (previous?.revision ?? 0) + 1
+    const update = previous && directories ? scanChangedTasks(previous, directories) : undefined
+    if (update && !update.changedTasks.length) return
+    latestSnapshot = previous && update
+      ? { ...previous, tasks: update.tasks, scannedAt: Date.now(), revision }
+      : { ...scanProject(projectRoot), projectGeneration, revision, documentsRevision: revision }
+    recordActivity(latestSnapshot, update?.changedTasks)
+    if (!update) detectNewTasks(latestSnapshot)
+    broadcastProjectSnapshot(latestSnapshot, update?.changedTasks)
     uiHooks?.rebuildTray()
     // 接入协议事件源：只发摘要，外部客户端凭游标增量拉取，需要全量时再取 /session
     accessEventLog.append('snapshot.updated', {
@@ -219,7 +284,7 @@ export function sendSnapshot(): void {
   } catch (e) {
     // R0：重扫失败保留上一份快照（latestSnapshot 未被替换），并显式告知而非静默
     console.error('rescan failed:', errorMessage(e))
-    broadcastToWindows(ipcEvent.toast, {
+    toast({
       kind: 'warn',
       title: '重新扫描失败',
       body: `已保留上次结果（${errorText(e, '未知错误')}）`
@@ -229,7 +294,7 @@ export function sendSnapshot(): void {
 
 /**
  * Diff scanned task dirs against the known set — any task that appeared since
- * the last scan (e.g. created by an AI tool via trellis CLI) is surfaced as a
+ * the last scan (e.g. created by an AI tool via the project CLI) is surfaced as a
  * system notification.
  */
 function detectNewTasks(snap: ProjectSnapshot): void {
@@ -286,21 +351,59 @@ export function flattenSpecNames(nodes: SpecNode[], depth = 0): string[] {
 export function openProjectAt(root: string): { ok: true; snapshot: ProjectSnapshot } | IpcFail {
   try {
     const snap = scanProject(root)
-    if (!snap.meta.trellisExists) {
-      return ipcFail(IpcErrorCode.InvalidArg, '该目录下没有 .trellis/ —— 请先在项目中运行 trellis init')
+    if (!snap.meta.hasProjectMetadata) {
+      return ipcFail(IpcErrorCode.InvalidArg, '该目录缺少工程元数据，请先初始化工程或选择已配置的项目目录')
     }
-    projectRoot = snap.meta.root
+    const prevRoot = projectRoot
+    const openedRoot = snap.meta.root
+    projectRoot = openedRoot
+    selectRuntimeObservationRoot(projectRoot)
+    projectGeneration += 1
+    snap.projectGeneration = projectGeneration
+    snap.revision = 1
+    snap.documentsRevision = 1
+    clearPendingSnapshotTimer()
+    clearMaterialTimers()
+    const openedGeneration = projectGeneration
     pushRecentProject(projectRoot)
-    watcher.start(projectRoot, sendSnapshot, (path, ev) => {
-      routeSpecFileSync(path)
-      routeMaterialNotice(path)
-      routeWatcherEvent(snap.meta.root, path, ev)
+    // 切换不同项目时及时释放旧项目的扫描/搜索 LRU 缓存，同时保留刚扫出的新项目缓存
+    if (prevRoot && prevRoot !== snap.meta.root) {
+      clearScanCachesExceptRoot(snap.meta.root)
+    }
+    // S0 G2：切换项目清空文档缓存（缓存键含 canonicalPath，但避免旧项目全文驻留）；
+    // 同时清空变更信号桥的会话监听（渲染端同步清空全部阅读会话）
+    clearDocumentCache()
+    clearReaderDocuments()
+    watcher.start(projectRoot, path => {
+      if (projectRoot === openedRoot && projectGeneration === openedGeneration) scheduleSnapshot(path)
+    }, (path, ev) => {
+      if (projectRoot !== openedRoot || projectGeneration !== openedGeneration) return
+      if (ev !== 'unlink') routeSpecFileSync(path)
+      routeMaterialNotice(path, ev)
+      // Native timeline/material observation is owned by the daemon's root watcher.
+      // S0 G2 第三片：只对已注册阅读会话的文档定向通知（无关文档零开销）
+      const readerPath = resolveAuthorizedDocumentPath(openedRoot, relative(openedRoot, path))
+      if (readerPath.ok) routeReaderDocumentChange(readerPath.canonicalPath)
     })
     syncWeknoraSpecConfig()
     clearGitCache()
     latestSnapshot = snap
     knownTaskDirs = new Set(snap.tasks.map((t) => t.dirName))
+    resetActivity()
     recordActivity(snap)
+    // S0 G3：观测存储懒初始化（按需加载模块且已有绑定才拉起 worker；无绑定不创建任何文件）。
+    // 异步进行且失败不阻塞项目打开——读取失败按未初始化口径呈现，不算打开失败。
+    const obsRoot = projectRoot
+    void loadObservability()
+      .then((mod) => {
+        if (projectRoot !== obsRoot || projectGeneration !== openedGeneration) return
+        return mod.initObservationForRoot(obsRoot)
+      })
+      .catch(() => {
+        /* 观测初始化失败不影响阅读；下次打开/显式绑定重试 */
+      })
+    const warmRoot = projectRoot
+    setImmediate(() => { void prewarmConversationWorkspace(warmRoot) })
     return { ok: true, snapshot: snap }
   } catch (e) {
     return ipcFail(IpcErrorCode.Io, errorText(e, '打开项目失败'))
@@ -308,23 +411,41 @@ export function openProjectAt(root: string): { ok: true; snapshot: ProjectSnapsh
 }
 
 export function closeProjectAt(): void {
+  resetActivity()
+  projectGeneration += 1
+  clearPendingSnapshotTimer()
   watcher.stop()
   projectRoot = null
+  latestSnapshot = null
+  selectRuntimeObservationRoot(null)
   knownTaskDirs = new Set()
+  panelWrittenAt.clear()
   clearMaterialTimers()
+  clearScanCaches()
+  clearGitCache()
+  clearDocumentCache()
+  clearReaderDocuments()
   syncWeknoraSpecConfig()
+  // S0 G3：取消观测订阅并关闭库连接（仅当观测模块已加载过时执行；数据保留）
+  observabilityMod?.closeObservationForProject()
+  uiHooks?.rebuildTray()
 }
 
 /* ---------------- pending focus task（深链聚焦，窗口未就绪时暂存） ---------------- */
 
 let pendingFocusTask: string | null = null
 let pendingFocusRoot: string | null = null
+let pendingFocusGeneration = 0
 
 export function pushFocusTask(dirName: string): void {
+  const capturedRoot = projectRoot
+  const capturedGeneration = projectGeneration
   pendingFocusTask = dirName
   pendingFocusRoot = projectRoot
+  pendingFocusGeneration = capturedGeneration
   const send = (): void => {
     if (pendingFocusTask !== dirName) return
+    if (projectRoot !== capturedRoot || projectGeneration !== capturedGeneration) return
     const win = getMainWindow()
     if (!win) return
     if (win.webContents.isLoading()) {
@@ -338,7 +459,8 @@ export function pushFocusTask(dirName: string): void {
 }
 
 export function pullPendingFocus(): { taskDir: string; root: string | null } | null {
-  const payload = pendingFocusTask ? { taskDir: pendingFocusTask, root: pendingFocusRoot } : null
+  const current = pendingFocusRoot === projectRoot && pendingFocusGeneration === projectGeneration
+  const payload = current && pendingFocusTask ? { taskDir: pendingFocusTask, root: pendingFocusRoot } : null
   pendingFocusTask = null
   pendingFocusRoot = null
   return payload
@@ -387,66 +509,24 @@ export interface CreateTaskInput {
   devType?: string | null
   scope?: string | null
   branch?: string | null
+  /** 创建合同（PF-04）：随任务落盘的 prd.md 草稿；目录内已有 prd.md 时不覆盖 */
+  prdContent?: string
+  /** Exact personal requirement handoff identity; never task activation. */
+  conversationRequirement?: import('@shared/conversation-requirements').RequirementTaskOrigin
 }
 
-export function createTaskRecord(input: CreateTaskInput): { ok: true; dirName: string } | IpcFail {
+export interface CreateTaskResult {
+  ok: true
+  dirName: string
+  /** 实际写入磁盘的文件（相对任务目录），供界面如实展示创建产物 */
+  files: string[]
+  /** 非致命写入问题（如 prd.md 写失败）；出现时界面不得宣称该产物已生成 */
+  warnings: string[]
+}
+
+export function createTaskRecord(input: CreateTaskInput): CreateTaskResult | IpcFail {
   if (!projectRoot) return noProject()
-  const tasksRoot = join(projectRoot, '.trellis', 'tasks')
-  const today = new Date()
-  const pad = (x: number): string => String(x).padStart(2, '0')
-  const mm = pad(today.getMonth() + 1)
-  const dd = pad(today.getDate())
-  const finalDirName = `${mm}-${dd}-${input.dirName}`
-  const finalDir = join(tasksRoot, finalDirName)
-  if (existsSync(finalDir)) return ipcFail(IpcErrorCode.Conflict, `任务目录 ${finalDirName} 已存在`)
-  const jiraKey = input.jiraKey
-  if (jiraKey) {
-    const existing = [...(latestSnapshot?.tasks ?? []), ...(latestSnapshot?.archived ?? [])]
-      .find((t) => String(t.record?.meta?.jiraKey ?? '').toUpperCase() === jiraKey.toUpperCase())
-    if (existing) return ipcFail(IpcErrorCode.Conflict, `Jira ${jiraKey} 已关联任务 ${existing.dirName}`)
-  }
-  try {
-    mkdirSync(finalDir, { recursive: true })
-    const meta: Record<string, unknown> = {}
-    meta.origin = input.origin ?? (input.jiraKey ? 'jira' : 'panel')
-    if (input.jiraKey) {
-      meta.jiraKey = input.jiraKey
-      meta.jiraUrl = input.jiraUrl ?? ''
-    }
-    const record: Record<string, unknown> = {
-      id: input.dirName,
-      name: input.dirName,
-      title: input.title,
-      description: input.description,
-      status: input.status,
-      dev_type: input.devType ?? null,
-      scope: input.scope ?? null,
-      package: null,
-      priority: input.priority,
-      creator: latestSnapshot?.meta.developer ?? getSettings().jira.user ?? 'panel',
-      assignee: input.assignee,
-      createdAt: `${today.getFullYear()}-${mm}-${dd}`,
-      completedAt: null,
-      branch: input.branch ?? null,
-      base_branch: null,
-      worktree_path: null,
-      commit: null,
-      pr_url: null,
-      subtasks: input.subtasks ?? [],
-      children: [],
-      parent: null,
-      relatedFiles: [],
-      notes: input.jiraKey ? `从 Jira 导入：${input.jiraKey}\n${input.jiraUrl}` : '',
-      meta
-    }
-    if (input.workflow) record.workflow = input.workflow
-    writeFileSync(join(finalDir, 'task.json'), JSON.stringify(record, null, 2) + '\n', 'utf-8')
-    markPanelWrite(join(finalDir, 'task.json'))
-    sendSnapshot()
-    return { ok: true, dirName: finalDirName }
-  } catch (e) {
-    return ipcFail(IpcErrorCode.Io, errorText(e, '创建任务失败'))
-  }
+  return createTaskRecordAt(projectRoot, input, { snapshot: latestSnapshot, markWritten: markPanelWrite, changed: sendSnapshot })
 }
 
 export function deleteTaskRecord(taskDir: string, expectedMtime?: number): { ok: true } | (IpcFail & { conflict?: true }) {
@@ -481,7 +561,7 @@ export function slugifyTitle(title: string): string {
 }
 
 /* R0（09-30-r0-trusted-boundary）：Jira 后台自动回写 task.json.status 已停用。
- * 任务生命周期写入收归外部 Trellis 工作流；面板对 task.json 保持只读，
+ * 任务生命周期写入收归外部 项目工作流；面板对 task.json 保持只读，
  * 元数据编辑走 task.update 白名单（见 scan.ts EDITABLE）。 */
 
 /* ---------------- http api lifecycle ---------------- */
@@ -506,8 +586,10 @@ export function applyAutoStart(): void {
 }
 
 export function stopTimers(): void {
+  clearPendingSnapshotTimer()
   watcher.stop()
   weknoraSpecSync.stop()
   clearMaterialTimers()
+  clearScanCaches()
   stopHttpApi()
 }

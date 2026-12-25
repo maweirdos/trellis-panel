@@ -1,0 +1,7 @@
+{
+  "name": "@crux/zcode-acp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "crux 的 ZCode ACP 适配器，在 ACP v1 和 ZCode app-server 之间转换消息"
+}

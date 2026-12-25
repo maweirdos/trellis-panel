@@ -1,0 +1,28 @@
+import { lazy } from 'react'
+import { useMy } from '@/my/store'
+import { Button } from '@/my/ui'
+import { useApp } from '@/store'
+import { LazyStage } from '@workspace/controls/PageLoading'
+import { useCrux } from './store'
+import { ownsTaskConversation, returnToConversationTask, type TaskConversationTarget } from './task-conversation'
+
+const ConversationWorkbench = lazy(() => import('@/conversation-workbench/ConversationWorkbench')
+  .then(module => ({ default: module.ConversationWorkbench })))
+
+export function TaskConversationWorkspace({ target }: { target: TaskConversationTarget }): JSX.Element {
+  useCrux(state => state.snapshot)
+  if (!ownsTaskConversation(target)) {
+    return <div className="flex h-full flex-col items-center justify-center gap-3 text-my-sm text-my-secondary">
+      <p>原任务会话当前不可用。</p>
+      <Button variant="outline" onClick={() => {
+        useMy.getState().setTaskConversationTarget(null)
+        useApp.getState().setPage('crux')
+      }}>返回团队</Button>
+    </div>
+  }
+  const { scope } = target
+  return <LazyStage variant="subview">
+    <ConversationWorkbench key={scope.scopeKey} root={scope.cwd} source="task" taskScope={scope}
+      onBackToTask={() => returnToConversationTask(target)} />
+  </LazyStage>
+}

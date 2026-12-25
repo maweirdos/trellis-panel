@@ -1,12 +1,14 @@
-import React, { useEffect, useState } from 'react'
-import type { JSX } from 'react'
 import DOMPurify from 'dompurify'
-import { errorText } from '../../../shared/errors'
+import React, { useEffect, useState, type JSX } from 'react'
+import { errorText } from '@shared/errors'
 
 let mermaidPromise: Promise<typeof import('mermaid').default> | null = null
 let initialized = false
 
 function isDark(): boolean {
+  // 外壳主题事实是 .my-root 上的 data-my-theme（?my=1 预览下 html.dark 不可靠）
+  const shellTheme = document.querySelector('.my-root')?.getAttribute('data-my-theme')
+  if (shellTheme) return shellTheme !== 'light'
   return document.documentElement.classList.contains('dark')
 }
 
@@ -20,7 +22,7 @@ async function getMermaid() {
           // 渲染产物仍会过一遍 DOMPurify 再注入，双保险。
           securityLevel: 'strict',
           theme: isDark() ? 'dark' : 'neutral',
-          fontFamily: '"Segoe UI", "Microsoft YaHei UI", sans-serif'
+          fontFamily: getComputedStyle(document.querySelector('.my-root') ?? document.documentElement).getPropertyValue('--my-font-sans').trim()
         })
         initialized = true
       }
@@ -46,6 +48,12 @@ async function renderMermaid(mermaid: typeof import('mermaid').default, chart: s
         resolve(svg)
       } catch (err) {
         reject(err)
+      } finally {
+        // Mermaid can leave its error SVG in the body when rendering rejects.
+        for (const temporaryId of [`d${id}`, `i${id}`]) {
+          const node = document.getElementById(temporaryId)
+          if (node?.parentElement === document.body) node.remove()
+        }
       }
     })
   })
@@ -87,16 +95,16 @@ export const MermaidBlock = React.memo(function MermaidBlock({ chart }: { chart:
 
   if (error) {
     return (
-      <div className="my-3 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3">
-        <div className="mb-1 text-[11px] text-rose-300">Mermaid 语法错误</div>
-        <pre className="overflow-x-auto font-mono text-[11px] text-mist-400">{chart}</pre>
+      <div className="my-3 rounded-my-base border border-my-line-danger bg-my-danger-subtle p-3">
+        <div className="mb-1 text-my-xs text-my-danger-text">Mermaid 语法错误</div>
+        <pre className="overflow-x-auto font-mono text-my-xs text-my-secondary">{chart}</pre>
       </div>
     )
   }
   return (
-    <div className="my-3 overflow-x-auto rounded-lg border border-ink-600 bg-ink-950/60 p-3 text-center [&_svg]:mx-auto [&_svg]:max-w-full">
+    <div className="my-3 overflow-x-auto rounded-my-base border border-my-line bg-my-canvas p-3 text-center [&_svg]:mx-auto [&_svg]:max-w-full">
       {svg === null ? (
-        <div className="py-4 text-xs text-mist-500">Mermaid 渲染中…</div>
+        <div className="py-4 text-my-xs text-my-tertiary">Mermaid 渲染中…</div>
       ) : (
         <div dangerouslySetInnerHTML={{ __html: svg }} />
       )}

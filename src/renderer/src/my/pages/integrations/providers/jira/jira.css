@@ -1,0 +1,73 @@
+.jira-connection-status,
+.jira-job-status-panel {
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  padding: var(--my-space-16) var(--my-space-20);
+}
+
+.jira-connection-status {
+  box-shadow: var(--my-shadow-raised-100);
+}
+
+.jira-status-pill {
+  display: inline-flex;
+  min-height: var(--my-space-24);
+  align-items: center;
+  border-radius: var(--my-radius-full);
+  padding: var(--my-space-2) var(--my-space-9);
+  font-size: var(--my-text-xs);
+  line-height: var(--my-line-ui);
+  white-space: nowrap;
+}
+
+.jira-status-pill-authenticated {
+  background: var(--my-bg-success-subtle);
+  color: var(--my-txt-success-primary);
+}
+
+.jira-status-pill-failed {
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-danger-primary);
+}
+
+.jira-status-pill-configured,
+.jira-status-pill-unverified {
+  background: var(--my-bg-warning-subtle);
+  color: var(--my-txt-warning-primary);
+}
+
+.jira-status-pill-disabled {
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+}
+
+.jira-job-status-panel {
+  background: var(--my-bg-layer-1);
+}
+
+.jira-job-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-12);
+  border-top: 1px solid var(--my-border-subtle);
+  padding-top: var(--my-space-12);
+}
+
+.jira-job-status-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.my-modal-backdrop:has(> .my-modal-panel > .jira-plan-drawer) {
+  align-items: stretch;
+  justify-content: flex-end;
+  padding: 0;
+}
+
+.my-modal-panel:has(> .jira-plan-drawer) {
+  height: 100%;
+  max-height: 100%;
+  border-radius: 0;
+}

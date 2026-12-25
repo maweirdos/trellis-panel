@@ -1,0 +1,756 @@
+/* =========================================================================
+   crux Unified Right Drawer & Companion Multi-Tab Stage
+   严格遵循 DESIGN.md 与 MOTION.md：纯声明式 CSS 过渡、静止态 transform: none、定宽内壳零重排
+   ========================================================================= */
+
+.workspace-stage-host {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 伴随抽屉统一视口容器：提供 cqi 尺寸基准并统一裁剪外缘阴影，兼容所有调用方容器 */
+.companion-viewport {
+  container: companion-viewport / inline-size;
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.companion-viewport[data-variant='embedded'] {
+  position: relative;
+  inset: auto;
+  z-index: 1;
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  pointer-events: auto;
+}
+
+.companion-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: auto;
+  background: color-mix(in oklab, var(--my-bg-backdrop) 72%, transparent);
+  opacity: 1;
+  transition: opacity var(--my-motion-normal) var(--my-ease-out);
+  animation: companion-backdrop-enter var(--my-motion-normal) var(--my-ease-out) backwards;
+}
+
+.companion-backdrop[data-hidden='true'] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.companion-backdrop[data-state='closing'] {
+  animation: companion-backdrop-exit var(--my-motion-exit) var(--my-ease-exit) both;
+  pointer-events: none;
+}
+
+.companion-drawer {
+  --companion-drawer-clamped: clamp(
+    min(560px, 100cqi),
+    var(--companion-drawer-width, min(880px, 76cqi)),
+    max(0px, calc(100cqi - var(--my-space-48)))
+  );
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: row;
+  width: var(--companion-drawer-clamped);
+  min-width: 0;
+  max-width: 100%;
+  background: var(--my-bg-canvas);
+  border-inline-start: 1px solid var(--my-border-strong);
+  box-shadow: var(--my-shadow-overlay-200);
+  /* 交由外层 .companion-viewport 裁剪，抽屉滑动期间左侧阴影与同层退场舞台自然跟边零残影 */
+  overflow: visible;
+}
+
+.companion-drawer[data-motion='enter'] {
+  animation: companion-drawer-enter var(--my-motion-normal) var(--my-ease-spring) backwards;
+}
+
+.companion-drawer[data-mode='split'][data-motion='expand'] {
+  animation: companion-expand-to-split var(--my-motion-normal) var(--my-ease-standard) backwards;
+}
+
+.companion-drawer[data-mode='drawer'][data-motion='collapse'] {
+  animation: companion-collapse-to-drawer var(--my-motion-normal) var(--my-ease-standard) backwards;
+}
+
+.companion-drawer[data-state='closing'] {
+  animation: companion-drawer-exit var(--my-motion-exit) var(--my-ease-exit) both;
+  pointer-events: none;
+}
+
+.companion-drawer[data-mode='split'],
+.companion-drawer[data-mode='immersive'] {
+  width: 100%;
+  border-inline-start-color: transparent;
+}
+
+.companion-drawer[data-variant='embedded'] {
+  position: relative;
+  inset: auto;
+  z-index: 1;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  border-inline-start: 0;
+  box-shadow: none;
+  animation: none;
+}
+
+@keyframes companion-backdrop-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes companion-backdrop-exit {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes companion-drawer-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes companion-drawer-exit {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
+  }
+}
+
+/* 100% GPU 合成层抽屉↔分栏平推：仅变换 transform，终态归零为 none 且不用 forwards，零主线程重排与偏移残留 */
+@keyframes companion-expand-to-split {
+  from {
+    transform: translate3d(calc(100cqi - var(--companion-drawer-clamped)), 0, 0);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes companion-collapse-to-drawer {
+  from {
+    transform: translate3d(calc(var(--companion-drawer-clamped) - 100cqi), 0, 0);
+  }
+  to {
+    transform: none;
+  }
+}
+
+@keyframes companion-stage-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes companion-stage-exit {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes companion-immersive-enter {
+  from {
+    opacity: 0.72;
+    transform: translate3d(var(--my-motion-shift-md), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 左侧抽屉宽度拖拽条 */
+.companion-drawer-resizer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 10;
+  width: 6px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.companion-drawer-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 2px;
+  background: transparent;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.companion-drawer-resizer:hover::after,
+.companion-drawer-resizer[data-resizing='true']::after {
+  background: var(--my-border-strong-1);
+}
+
+.companion-drawer[data-mode='split'] .companion-drawer-resizer,
+.companion-drawer[data-mode='immersive'] .companion-drawer-resizer,
+.companion-drawer[data-split-layout='true'] .companion-drawer-resizer {
+  display: none;
+}
+
+/* 主内容栏（默认承载任务详情；在“边看边改”模式临时展示画布） */
+.companion-primary-pane {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--my-bg-canvas);
+  overflow: hidden;
+}
+
+/* 分栏展示及收起退场期间维持固定左宽（对齐抽屉正文 592px），避免过渡中途反复重排 */
+.companion-drawer[data-split-layout='true'] .companion-primary-pane {
+  flex: 0 0 min(var(--companion-split-left, min(46cqi, 592px)), 100%);
+}
+
+.companion-drawer[data-mode='immersive'] .companion-primary-pane {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(var(--companion-split-left, min(46cqi, 592px)), 100%);
+  z-index: 1;
+  visibility: hidden;
+  pointer-events: none;
+  content-visibility: hidden;
+}
+
+/* Preserve both scroll containers and the composer when the drawer fits only one pane. */
+.companion-drawer[data-stack] > .companion-primary-pane {
+  position: absolute;
+  inset: var(--my-workspace-header-height) 0 0;
+  z-index: 1;
+}
+
+.companion-drawer[data-stack] > .companion-primary-pane,
+.companion-drawer[data-stack] > .companion-stage-pane .companion-stage-body {
+  transition: opacity var(--my-motion-fast) var(--my-ease-out), visibility var(--my-motion-fast);
+}
+
+.companion-drawer[data-stack='work'] > .companion-primary-pane,
+.companion-drawer[data-stack='task'] > .companion-stage-pane .companion-stage-body {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* 中央可拖拽分栏线 */
+.companion-center-splitter {
+  position: relative;
+  z-index: 6;
+  flex-shrink: 0;
+  width: 1px;
+  background: var(--my-border-subtle);
+  cursor: col-resize;
+  touch-action: none;
+  animation: companion-stage-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+.companion-center-splitter[data-state='closing'] {
+  animation: companion-stage-exit var(--my-motion-exit) var(--my-ease-exit) both;
+  pointer-events: none;
+}
+
+.companion-center-splitter::after {
+  content: '';
+  position: absolute;
+  inset: 0 -4px;
+}
+
+.companion-center-splitter:hover,
+.companion-center-splitter[data-resizing='true'] {
+  background: var(--my-border-strong-1);
+}
+
+/* 右侧统一伴随舞台：展开态正常分栏占位；收起退场态挂在同一抽屉 GPU 合成层右侧边缘同步右滑淡出，与正文零像素错缝 */
+.companion-stage-pane {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--my-bg-canvas);
+  overflow: hidden;
+  animation: companion-stage-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+.companion-stage-pane[data-state='closing'] {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: min(var(--companion-split-left, min(46cqi, 592px)), 100%);
+  width: calc(100cqi - min(var(--companion-split-left, min(46cqi, 592px)), 100%));
+  z-index: 4;
+  border-inline-start: 1px solid var(--my-border-subtle);
+  animation: companion-stage-exit var(--my-motion-page) var(--my-ease-out) both;
+  pointer-events: none;
+}
+
+.companion-drawer[data-mode='immersive'] .companion-stage-pane {
+  flex: 1 1 100%;
+  min-width: 0;
+  animation: companion-immersive-enter var(--my-motion-page) var(--my-ease-out) backwards;
+}
+
+.companion-stage-inner {
+  container: companion-stage-pane / inline-size;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+}
+
+/* 伴随舞台顶栏：与左侧任务顶栏同高同底色，左侧承载贴底页签，右侧承载明确动作与窗口控制 */
+.companion-stage-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-10);
+  height: var(--my-workspace-header-height);
+  min-height: var(--my-workspace-header-height);
+  padding: 0 var(--my-space-14) 0 var(--my-space-8);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-canvas);
+}
+
+.companion-tab-strip {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  align-items: stretch;
+  gap: var(--my-space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+  --my-scrollbar: none;
+}
+
+.companion-tab-strip::-webkit-scrollbar {
+  display: none;
+}
+
+/* 贴底式导航页签：无按钮胶囊外框，与操作按钮一眼区分 */
+.companion-tab-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  height: 100%;
+  min-width: 72px;
+  max-width: 196px;
+  flex: 0 1 auto;
+  padding: 0 var(--my-space-10);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  cursor: pointer;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.companion-tab-item:hover {
+  color: var(--my-txt-primary);
+}
+
+.companion-tab-item[data-active='true'] {
+  flex: 0 1 auto;
+  min-width: 84px;
+  max-width: 248px;
+  color: var(--my-txt-primary);
+  font-weight: var(--my-weight-medium);
+}
+
+.companion-tab-item:only-child {
+  max-width: min(380px, 100%);
+}
+
+.companion-drawer[data-mode='immersive'] .companion-tab-item[data-active='true'] {
+  max-width: min(520px, 60vw);
+}
+
+.companion-tab-item[data-active='true']::after {
+  content: '';
+  position: absolute;
+  inset: auto var(--my-space-8) 0;
+  height: 2px;
+  border-radius: var(--my-radius-full) var(--my-radius-full) 0 0;
+  background: var(--my-txt-primary);
+}
+
+.companion-tab-close {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-icon-tertiary);
+  flex-shrink: 0;
+  opacity: 0;
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.companion-tab-item[data-active='true'] .companion-tab-close {
+  opacity: 0.65;
+}
+
+.companion-tab-item:hover .companion-tab-close,
+.companion-tab-item:focus-within .companion-tab-close,
+.companion-tab-close:hover {
+  opacity: 1;
+}
+
+.companion-tab-close:hover {
+  background: var(--my-bg-layer-2);
+  color: var(--my-txt-primary);
+}
+
+.companion-header-divider {
+  width: 1px;
+  height: 14px;
+  margin-inline: var(--my-space-2);
+  background: var(--my-border-subtle);
+  flex-shrink: 0;
+}
+
+.companion-stage-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 伴随舞台内嵌 Agent 对话：将对话顶栏收敛为轻量的会话上下文条，避免与上方标签栏形成“双重天花板” */
+.companion-chat-host {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.companion-chat-host .acp-workspace {
+  --my-conversation-gutter: var(--my-space-20);
+}
+
+@container companion-stage-pane (max-width: 440px) {
+  .companion-chat-host .acp-workspace {
+    --my-conversation-gutter: var(--my-space-14);
+  }
+  .companion-stage-header {
+    padding-inline: var(--my-space-6) var(--my-space-10);
+    gap: var(--my-space-6);
+  }
+}
+
+.companion-chat-host .acp-workspace-header {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 var(--my-space-14);
+  background: var(--my-bg-canvas);
+  border-bottom: 1px solid var(--my-border-subtle);
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-secondary);
+}
+
+/* 单执行页签融合为单层顶栏时，与左侧任务顶栏保持同一高度与基准纸面，形成一条连续横线 */
+.companion-stage-pane[data-unified-header='true'] .te-stage .acp-workspace-header,
+.companion-stage-pane[data-unified-header='true'] .te-stage .te-stage-header {
+  height: var(--my-workspace-header-height);
+  min-height: var(--my-workspace-header-height);
+  padding: 0 var(--my-space-14);
+  background: var(--my-bg-canvas);
+}
+
+.companion-chat-host .acp-workspace-header .acp-header-identity strong {
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-normal);
+  color: var(--my-txt-primary);
+}
+
+.companion-chat-host .acp-workspace-header .acp-header-identity > div:has(> span[aria-hidden='true']) > span:first-child strong {
+  color: var(--my-txt-secondary);
+}
+
+.companion-chat-host .acp-workspace-header .my-icon-control {
+  width: var(--my-space-24);
+  height: var(--my-space-24);
+}
+
+.companion-design-host {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.companion-design-host > .design-workspace {
+  height: 100%;
+  min-height: 0;
+  flex: 1;
+}
+
+/* 嵌入伴随舞台时页签已显示文档标题，画布内标题条收敛为与对话一致的 36px 轻量次级信息条 */
+.companion-design-host .design-workspace-heading {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 var(--my-space-14);
+  background: var(--my-bg-layer-1);
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+
+.companion-design-host .design-identity > svg,
+.companion-design-host .design-identity strong {
+  display: none;
+}
+
+.companion-design-host .design-identity > div {
+  display: flex;
+  align-items: center;
+}
+
+.companion-design-host .design-workspace-heading button[aria-label='全屏打开设计'] {
+  display: none;
+}
+
+.companion-creation-doc {
+  background: var(--my-bg-canvas);
+}
+
+/* 边看边改模式：左侧临时展示画布时的顶部返回导航条 */
+.companion-swapped-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-height: var(--my-workspace-header-height);
+  padding: var(--my-space-6) var(--my-space-14);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-canvas);
+}
+
+/* =========================================================================
+   任务详情内可视化产物缩略图卡片（与设计库保持 16:10 一致视口比例）
+   ========================================================================= */
+.task-artifact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 268px));
+  gap: var(--my-space-12);
+}
+
+.task-artifact-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-shadow-raised-100);
+  overflow: hidden;
+  transition:
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.task-artifact-card:hover {
+  border-color: var(--my-border-strong);
+}
+
+.task-artifact-card.is-previewing {
+  border-color: var(--my-border-strong-1);
+  box-shadow: var(--my-focus-shadow);
+}
+
+.task-artifact-card-trigger {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.task-artifact-card-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(var(--my-focus-width) * -1);
+}
+
+.task-artifact-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-2);
+  overflow: hidden;
+}
+
+.task-artifact-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+  display: block;
+}
+
+.task-artifact-stage-pill {
+  position: absolute;
+  right: var(--my-space-8);
+  bottom: var(--my-space-8);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: 22px;
+  padding: 0 var(--my-space-8);
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-2xs);
+  box-shadow: var(--my-shadow-raised-100);
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.task-artifact-card:hover .task-artifact-stage-pill,
+.task-artifact-card:focus-within .task-artifact-stage-pill,
+.task-artifact-card.is-previewing .task-artifact-stage-pill {
+  opacity: 1;
+}
+
+.task-artifact-card.is-previewing .task-artifact-stage-pill {
+  background: var(--my-button-primary-bg);
+  color: var(--my-button-primary-text);
+  border-color: transparent;
+}
+
+.task-artifact-meta {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-2);
+  padding: var(--my-space-10) var(--my-space-36) var(--my-space-10) var(--my-space-12);
+  min-width: 0;
+}
+
+.task-artifact-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+}
+
+.task-artifact-card-menu {
+  position: absolute;
+  right: var(--my-space-6);
+  bottom: var(--my-space-8);
+}
+
+.task-artifact-card-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-6);
+  padding: 0 var(--my-space-12) var(--my-space-10);
+}
+
+.task-artifact-card-review:empty {
+  display: none;
+}
+
+.task-artifact-skeleton {
+  aspect-ratio: 16 / 12.5;
+  border-radius: var(--my-radius-base);
+  border: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-layer-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .companion-drawer[data-stack] > .companion-primary-pane,
+  .companion-drawer[data-stack] > .companion-stage-pane .companion-stage-body,
+  .companion-drawer,
+  .companion-drawer[data-motion='enter'],
+  .companion-drawer[data-mode='split'][data-motion='expand'],
+  .companion-drawer[data-mode='drawer'][data-motion='collapse'],
+  .companion-drawer[data-state='closing'],
+  .companion-drawer[data-mode='immersive'] .companion-stage-pane,
+  .companion-center-splitter,
+  .companion-center-splitter[data-state='closing'],
+  .companion-stage-pane,
+  .companion-stage-pane[data-state='closing'],
+  .companion-backdrop,
+  .companion-backdrop[data-state='closing'],
+  .companion-tab-item,
+  .task-artifact-card,
+  .task-artifact-stage-pill {
+    animation: none;
+    transition: none;
+  }
+}

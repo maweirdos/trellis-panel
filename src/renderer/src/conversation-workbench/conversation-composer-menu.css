@@ -1,0 +1,417 @@
+/* Composer slash/mention/skill menu: opaque elevated surface, spring sliding highlight pill, smooth height morphing, and non-occluding detail tooltip. */
+
+@keyframes my-composer-menu-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-sm), 0) scale(0.988);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-composer-menu-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0) scale(0.992);
+  }
+}
+
+@keyframes my-composer-tooltip-swap {
+  from {
+    opacity: 0.32;
+    transform: translate3d(0, 2px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.my-root [data-composer-drawer-layer] {
+  position: fixed;
+  z-index: var(--my-z-menu);
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+
+.my-root [data-composer-command-drawer] {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: inherit;
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-overlay-200);
+  transform-origin: bottom center;
+  pointer-events: auto;
+}
+
+.my-root [data-composer-command-drawer][data-state='open'] {
+  animation: my-composer-menu-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+.my-root [data-composer-command-drawer][data-state='closing'] {
+  pointer-events: none;
+  animation: my-composer-menu-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+.my-root .conversation-command-list-wrap {
+  min-height: 0;
+  max-height: inherit;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.my-root .conversation-command-list-wrap[data-ready='true'] {
+  transition: height 170ms var(--my-ease-out);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-list'] {
+  display: block;
+  min-height: 0;
+  flex: 1 1 auto;
+  max-height: inherit;
+  overflow-y: hidden;
+  scrollbar-gutter: auto;
+  padding: 0;
+  scroll-padding-block: var(--my-space-6);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-list'][data-overflowing='true'] {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.my-root .conversation-command-list-inner {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-6);
+  padding: var(--my-space-6);
+}
+
+/* Sliding highlight pill matching Tabs / Segmented spring feel */
+.my-root .conversation-command-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  border-radius: var(--my-control-radius);
+  background: color-mix(in oklab, var(--my-txt-primary) 8.5%, transparent);
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    transform 150ms var(--my-ease-spring),
+    width 150ms var(--my-ease-spring),
+    height 150ms var(--my-ease-spring),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .conversation-command-pill[data-ready='true'] {
+  opacity: 1;
+}
+
+.my-root .conversation-command-pill[data-instant='true'] {
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-command-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-2);
+}
+
+.conversation-command-section-header {
+  position: relative;
+  z-index: 1;
+  padding: var(--my-space-3) var(--my-space-8) var(--my-space-2);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-normal);
+  letter-spacing: 0.03em;
+  line-height: 1.2;
+  user-select: none;
+}
+
+.conversation-command-section-items {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-2);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'] {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-height: var(--my-control-height);
+  padding: var(--my-space-4) var(--my-space-8);
+  border-radius: var(--my-control-radius);
+  color: var(--my-txt-item-title);
+  cursor: pointer;
+  user-select: none;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-active] {
+  color: var(--my-txt-primary);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item']:active {
+  background: color-mix(in oklab, var(--my-txt-primary) 5%, transparent);
+}
+
+/* Borderless icon slot: quiet at rest, luminous when active (no subpixel scale jitter) */
+.conversation-command-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--my-space-20);
+  height: var(--my-space-20);
+  flex: none;
+  color: var(--my-txt-icon-tertiary);
+  pointer-events: none;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-active] .conversation-command-icon {
+  color: var(--my-txt-icon-primary);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-icon-tone='artifacts'] .conversation-command-icon {
+  color: var(--my-txt-icon-secondary);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-icon-tone='design'] .conversation-command-icon,
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-icon-tone='docs'] .conversation-command-icon {
+  color: var(--my-collab-blue);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-icon-tone='slides'] .conversation-command-icon {
+  color: var(--my-collab-ochre);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-icon-tone='whiteboard'] .conversation-command-icon,
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-icon-tone='sheets'] .conversation-command-icon,
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-icon-tone='data'] .conversation-command-icon,
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-icon-tone='page'] .conversation-command-icon {
+  color: var(--my-collab-teal);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-icon-tone='design-system'] .conversation-command-icon,
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-icon-tone='motion'] .conversation-command-icon {
+  color: var(--my-collab-rose);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-icon-tone='side'] .conversation-command-icon {
+  color: var(--my-collab-plum);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-icon-tone='skill'] .conversation-command-icon {
+  color: var(--my-collab-ochre);
+}
+
+.conversation-command-item-copy {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  gap: var(--my-space-8);
+  min-width: 0;
+  font-size: var(--my-text-sm);
+  line-height: var(--my-line-ui);
+}
+
+.conversation-command-label,
+.conversation-command-description {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-command-label {
+  flex: 0 1 auto;
+  max-width: 58%;
+  color: var(--my-txt-item-title);
+  font-family: var(--my-font-sans);
+  font-weight: var(--my-weight-normal);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-active] .conversation-command-label {
+  color: var(--my-txt-primary);
+}
+
+.conversation-command-prefix {
+  color: var(--my-txt-tertiary);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-active] .conversation-command-prefix {
+  color: var(--my-txt-secondary);
+}
+
+.conversation-command-label-arg {
+  margin-inline-start: var(--my-space-4);
+  padding: 0 var(--my-space-5);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-active] .conversation-command-label-arg {
+  background: var(--my-bg-panel);
+  color: var(--my-txt-primary);
+}
+
+.conversation-command-description {
+  flex: 1 1 0;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-active] .conversation-command-description {
+  color: var(--my-txt-secondary);
+}
+
+/* Borderless quiet source label (W0) */
+.conversation-command-skill-source {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  flex: none;
+  margin-inline-start: auto;
+  padding-inline-start: var(--my-space-4);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  white-space: nowrap;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root [data-composer-command-drawer] [data-slot='command-item'][data-active] .conversation-command-skill-source {
+  color: var(--my-txt-secondary);
+}
+
+.conversation-command-empty {
+  padding: var(--my-space-14) var(--my-space-12);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+}
+
+/* Non-occluding floating detail tooltip */
+.my-root [data-composer-command-tooltip] {
+  position: fixed;
+  z-index: var(--my-z-tooltip);
+  width: max-content;
+  padding: var(--my-space-8) var(--my-space-10);
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-200);
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+}
+
+.my-root [data-composer-command-tooltip][data-side='top'] {
+  --my-tooltip-offset-y: var(--my-motion-shift-xs);
+}
+
+.my-root [data-composer-command-tooltip][data-side='bottom'] {
+  --my-tooltip-offset-y: calc(var(--my-motion-shift-xs) * -1);
+}
+
+.my-root [data-composer-command-tooltip][data-side='left'],
+.my-root [data-composer-command-tooltip][data-side='right'] {
+  --my-tooltip-offset-y: var(--my-motion-shift-xs);
+}
+
+.my-root [data-composer-command-tooltip][data-state='open'] {
+  animation: my-tooltip-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+.my-root [data-composer-command-tooltip][data-state='closing'] {
+  animation: my-tooltip-out var(--my-dur-micro) var(--my-ease-exit) both;
+}
+
+.my-root [data-composer-command-tooltip][data-placed='true'][data-state='open'] {
+  transition:
+    top var(--my-motion-fast) var(--my-ease-spring),
+    left var(--my-motion-fast) var(--my-ease-spring);
+}
+
+.conversation-command-tooltip-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-3);
+  animation: my-composer-tooltip-swap 115ms var(--my-ease-out) backwards;
+}
+
+.conversation-command-tooltip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+}
+
+.conversation-command-tooltip-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1.35;
+}
+
+.conversation-command-tooltip-tag {
+  flex: none;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  line-height: 1.2;
+}
+
+.conversation-command-tooltip-text {
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  line-height: var(--my-line-ui);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root [data-composer-command-drawer],
+  .my-root [data-composer-command-tooltip],
+  .my-root .conversation-command-tooltip-body {
+    animation: none !important;
+  }
+
+  .my-root .conversation-command-list-wrap,
+  .my-root .conversation-command-pill,
+  .my-root .conversation-command-icon,
+  .my-root [data-composer-command-tooltip],
+  .my-root [data-composer-command-drawer] [data-slot='command-item'],
+  .my-root .conversation-command-label,
+  .my-root .conversation-command-description,
+  .my-root .conversation-command-skill-source {
+    transition: none !important;
+  }
+}

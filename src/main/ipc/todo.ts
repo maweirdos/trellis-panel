@@ -1,8 +1,8 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { errorText } from '../../shared/errors'
-import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
-import { listTodos, saveTodo, deleteTodo } from '../services/todo'
-import { getProjectRoot } from '../state'
+import { listTodos, saveTodo, deleteTodo } from '@main/services/todo'
+import { getProjectRoot } from '@main/state'
+import { errorText } from '@shared/errors'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 export function registerTodoIpc(): void {

@@ -4,18 +4,19 @@
  * 合同：
  * - 仅 codex provider + `--sandbox read-only`（--sandbox 为 codex-only；
  *   claude 适配器走 bypassPermissions，提示词写 read-only 不会变只读）。
- * - trellis 子进程 cwd = 目标项目根：channel 项目桶由 CLI 进程 cwd 决定，
+ * - 频道子进程 cwd = 目标项目根：channel 项目桶由 CLI 进程 cwd 决定，
  *   与 spawn --cwd 无关——一次对齐（06 v2 channel 铁律 #1）。
  * - 持久频道：完整对话留存（用户要求可在 AI 频道页回看），失败现场也保留；
  *   worker 不自动获得全部项目文件，只投喂任务材料（--file 显式清单）。
  * - 每步失败即停并报告所在阶段；报告要求固定 Markdown 三段（可解析）。
- * - 中止 = Windows taskkill /T 树杀（cmd.exe → trellis.cmd → node 链）。
+ * - 中止 = Windows taskkill /T 树杀（cmd.exe → CLI → node 链）。
  */
-import { spawn, type ChildProcess } from 'child_process'
-import { existsSync, writeFileSync, rmSync } from 'fs'
-import { tmpdir } from 'os'
-import { join, relative } from 'path'
-import type { TaskInfo } from '../../shared/types'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { withTemporaryPrompt } from '@main/platform/temporary.mts'
+import { projectCli } from '@shared/contracts/project-tools'
+import type { TaskInfo } from '@shared/types'
 import { getSettings } from './store'
 
 export interface DispatchPhase {
@@ -59,7 +60,7 @@ function quoteArg(a: string): string {
 
 function step(cwd: string, args: string[], timeoutMs: number): Promise<{ code: number; out: string; err: string }> {
   return new Promise((resolve) => {
-    const cmdLine = ['trellis', ...args].map(quoteArg).join(' ')
+    const cmdLine = [projectCli, ...args].map(quoteArg).join(' ')
     const proc = spawn(cmdLine, {
       cwd,
       shell: true,
@@ -174,17 +175,8 @@ export async function runReadonlyReview(
 
   emit({ key: 'send', label: '发送审阅指令', detail: `${files.length} 个材料文件` })
   // 多行 prompt 走 --text-file（send 的文件参数；--message-file 是 channel run 的参数，send 不认）
-  const promptPath = join(tmpdir(), `${name}-prompt.md`)
-  try {
-    writeFileSync(promptPath, buildPrompt(task), 'utf-8')
-    r = await step(root, ['channel', 'send', name, '--as', 'panel', '--to', 'reviewer', '--text-file', promptPath, '--delivery-mode', 'requireRunningWorker'], 60_000)
-  } finally {
-    try {
-      rmSync(promptPath, { force: true })
-    } catch {
-      // 临时文件清理尽力而为
-    }
-  }
+  r = await withTemporaryPrompt(buildPrompt(task), file =>
+    step(root, ['channel', 'send', name, '--as', 'panel', '--to', 'reviewer', '--text-file', file, '--delivery-mode', 'requireRunningWorker'], 60_000))
   if (r.code !== 0) {
     return { ok: false, phase: 'send', error: `发送失败：${r.err.trim().slice(-400) || `exit ${r.code}`}`, channel: name }
   }
@@ -245,23 +237,14 @@ export async function runPlannerDispatch(
   }
 
   emit({ key: 'send', label: '发送需求', detail: input.title })
-  const promptPath = join(tmpdir(), `${name}-prompt.md`)
   const prompt = [
-    `请为以下需求起草 Trellis 任务（按你的角色规则：task.py create 官方流程 + 仅写 prd.md + 不实施）：`,
+    `请为以下需求起草 项目任务（按你的角色规则：task.py create 官方流程 + 仅写 prd.md + 不实施）：`,
     ``,
     `标题：${input.title}`,
     `需求：${input.requirement}`
   ].join('\n')
-  try {
-    writeFileSync(promptPath, prompt, 'utf-8')
-    r = await step(root, ['channel', 'send', name, '--as', 'panel', '--to', 'planner', '--text-file', promptPath, '--delivery-mode', 'requireRunningWorker'], 60_000)
-  } finally {
-    try {
-      rmSync(promptPath, { force: true })
-    } catch {
-      // best-effort
-    }
-  }
+  r = await withTemporaryPrompt(prompt, file =>
+    step(root, ['channel', 'send', name, '--as', 'panel', '--to', 'planner', '--text-file', file, '--delivery-mode', 'requireRunningWorker'], 60_000))
   if (r.code !== 0) {
     return { ok: false, phase: 'send', error: `发送失败：${r.err.trim().slice(-400) || `exit ${r.code}`}`, channel: name }
   }

@@ -1,6 +1,6 @@
-import type { ProjectSnapshot } from '../../shared/types'
-import { statusLabelShared as statusLabel } from '../../shared/labels-shared'
-import { errorText } from '../../shared/errors'
+import { errorText } from '@shared/errors'
+import { statusLabelShared as statusLabel } from '@shared/labels-shared'
+import type { ProjectSnapshot } from '@shared/types'
 import { getActivity } from './activity'
 
 const DAY = 24 * 3600 * 1000
@@ -45,9 +45,8 @@ export function generateWeeklyReport(snap: ProjectSnapshot, input: ReportInput):
   const review = tasks.filter((t) => t.record?.status === 'review')
 
   const fromMs = from.getTime()
-  const recentTransitions = getActivity(400).filter(
-    (e) => e.ts >= fromMs && tasks.some((t) => t.dirName === e.dir)
-  )
+  const taskNames = new Set(tasks.map(task => task.dirName))
+  const recentTransitions = getActivity(snap, fromMs).filter(entry => taskNames.has(entry.dir))
 
   // risks: in-flight without updates for 5+ days
   const risks = tasks
@@ -63,7 +62,7 @@ export function generateWeeklyReport(snap: ProjectSnapshot, input: ReportInput):
   const linked = tasks.filter((t) => t.record?.meta?.jiraKey)
   const jiraLines = linked.map((t) => {
     const key = t.record?.meta?.jiraKey as string
-    return `- ${key} ↔ ${t.dirName}（Trellis：${statusLabel(t.record?.status)}${t.record?.completedAt ? `，完成于 ${t.record.completedAt}` : ''}）`
+    return `- ${key} ↔ ${t.dirName}（crux：${statusLabel(t.record?.status)}${t.record?.completedAt ? `，完成于 ${t.record.completedAt}` : ''}）`
   })
 
   // member breakdown (team scope)
@@ -83,9 +82,9 @@ export function generateWeeklyReport(snap: ProjectSnapshot, input: ReportInput):
   }
 
   const lines: string[] = []
-  lines.push(`# Trellis ${input.scope === 'team' ? '团队' : '个人'}周报 · ${isoWeek(now)}`)
+  lines.push(`# crux ${input.scope === 'team' ? '团队' : '个人'}周报 · ${isoWeek(now)}`)
   lines.push('')
-  lines.push(`> 项目 **${input.projectName}** ｜ 区间 ${fromStr} ~ ${toStr} ｜ 生成于 ${fmtDate(now)} ${now.toTimeString().slice(0, 5)} ｜ 由 Trellis Panel 自动生成`)
+  lines.push(`> 项目 **${input.projectName}** ｜ 区间 ${fromStr} ~ ${toStr} ｜ 生成于 ${fmtDate(now)} ${now.toTimeString().slice(0, 5)} ｜ 由 crux 自动生成`)
   lines.push('')
   lines.push('## 本期概览')
   lines.push('')
@@ -137,7 +136,7 @@ export function generateWeeklyReport(snap: ProjectSnapshot, input: ReportInput):
   }
 
   lines.push('---')
-  lines.push(`*由 Trellis Panel 自动生成 · 数据源 \`.trellis/\` · ${new Date().toISOString()}*`)
+  lines.push(`*由 crux 自动生成 · 数据源 \`.trellis/\` · ${new Date().toISOString()}*`)
 
   const suggestedFileName = `report-${input.scope === 'team' ? 'team' : input.developer ?? 'me'}-${toStr}.md`
   return { markdown: lines.join('\n'), suggestedFileName }
@@ -159,8 +158,8 @@ export function generateStandup(snap: ProjectSnapshot): { markdown: string; sugg
     (t) => isDone(t) && ((t.record?.completedAt ?? '').slice(0, 10) === todayStr || (t.updatedAt && new Date(t.updatedAt).toDateString() === now.toDateString() && t.record?.status))
   )
   const movedToday = new Set(
-    getActivity(2 * DAY)
-      .filter((e) => e.ts >= yesterdayMs && e.to !== e.from)
+    getActivity(snap, yesterdayMs)
+      .filter((e) => e.to !== e.from)
       .map((e) => e.dir)
   )
   const inFlight = snap.tasks.filter((t) => ['in_progress', 'review'].includes((t.record?.status ?? '').toLowerCase()))
@@ -170,7 +169,7 @@ export function generateStandup(snap: ProjectSnapshot): { markdown: string; sugg
   const lines: string[] = []
   lines.push(`# 每日站会 · ${snap.meta.name} · ${todayStr}`)
   lines.push('')
-  lines.push(`> 生成于 ${todayStr} ${now.toTimeString().slice(0, 5)} · 数据源 \`.trellis/\` · Trellis Panel`)
+  lines.push(`> 生成于 ${todayStr} ${now.toTimeString().slice(0, 5)} · 数据源 \`.trellis/\` · crux`)
   lines.push('')
 
   lines.push('## ✅ 今天完成')
@@ -221,15 +220,14 @@ export function generateStandup(snap: ProjectSnapshot): { markdown: string; sugg
   }
 
   lines.push('---')
-  lines.push(`*由 Trellis Panel 自动生成 · ${new Date().toISOString()}*`)
+  lines.push(`*由 crux 自动生成 · ${new Date().toISOString()}*`)
   return { markdown: lines.join('\n'), suggestedFileName: `standup-${todayStr}.md` }
 }
 
 export function saveReport(root: string, fileName: string, markdown: string): { ok: boolean; error?: string; path?: string } {
   try {
-    const { writeFileSync, mkdirSync } = require('fs') as typeof import('fs')
-    const { join, basename } = require('path') as typeof import('path')
-    const developer = basename(root) // fallback; caller passes developer dir
+    const { writeFileSync, mkdirSync } = require('node:fs') as typeof import('node:fs')
+    const { join } = require('node:path') as typeof import('node:path')
     const dir = join(root, '.trellis', 'workspace')
     mkdirSync(dir, { recursive: true })
     const safeName = fileName.replace(/[^\w.-]+/g, '-')

@@ -1,0 +1,4 @@
+@import '../../workspace-ui/src/workspace.css';
+@tailwind base;
+@tailwind components;
+@tailwind utilities;

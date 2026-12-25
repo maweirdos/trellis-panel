@@ -1,12 +1,15 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { startHttpApi, stopHttpApi, httpApiStatus } from '../services/httpapi'
-import { accessServer } from '../services/access/server'
-import { getAccessToken, rotateAccessToken } from '../services/access/token'
-import { getSettings, setSettings } from '../services/store'
-import { getSnapshot } from '../state'
+import { accessServer } from '@main/services/access/server'
+import { getAccessToken, rotateAccessToken } from '@main/services/access/token'
+import { writeNativeSettings } from '@main/services/daemon-client/native-state'
+import { startHttpApi, stopHttpApi, httpApiStatus } from '@main/services/httpapi'
+import { getSettings } from '@main/services/store'
+import { getSnapshot } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { registerEditorBridgeIpc } from './editor-bridge'
 import { handle } from './registry'
 
 export function registerHttpApiIpc(): void {
+  registerEditorBridgeIpc()
   /* 只读 Web 看板（独立于 TPAP 接入协议：看板无鉴权、可选局域网，TPAP 恒环回 + token） */
   handle(ipcInvoke.mcp.info, () => {
     const st = httpApiStatus()
@@ -17,8 +20,8 @@ export function registerHttpApiIpc(): void {
     }
   })
 
-  handle(ipcInvoke.mcp.toggle, (_e, onOff: boolean) => {
-    setSettings({ httpApi: { ...getSettings().httpApi, enabled: onOff } })
+  handle(ipcInvoke.mcp.toggle, async (_e, onOff: boolean) => {
+    await writeNativeSettings({ httpApi: { ...getSettings().httpApi, enabled: onOff } })
     if (onOff) {
       const s = getSettings()
       void startHttpApi(s.httpApi.port, s.httpApi.lanAccess, () => getSnapshot())

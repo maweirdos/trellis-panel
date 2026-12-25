@@ -1,7 +1,7 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import type { GatewaySecurityConfig } from '../../shared/types'
-import { GatewayManager } from '../services/gateway/manager'
-import { getProjectRoot } from '../state'
+import { GatewayManager } from '@main/services/gateway/manager'
+import { getProjectRoot } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import type { GatewaySecurityConfig } from '@shared/types'
 import { handle } from './registry'
 
 export function registerGatewayIpc(): void {

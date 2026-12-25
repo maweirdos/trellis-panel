@@ -1,4 +1,4 @@
-import { resolve, sep } from 'path'
+import { resolve, sep } from 'node:path'
 
 /**
  * 工作区路径围栏（决策 TPD-010）：所有接受"项目内相对路径"参数的工具/服务

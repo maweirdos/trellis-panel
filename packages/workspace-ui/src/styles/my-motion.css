@@ -1,0 +1,1418 @@
+/* Shared workspace-ui motion layer (desktop + team-web). */
+/* All durations, easings and surfaces consume my-tokens.css; zero raw palette literals. */
+
+/* ---------------- 1. 通用 GPU 入场与轻淡入 ---------------- */
+
+/* 虚拟列表（LegendList 等）顶层行内入场：单帧定稿高度 + 纯合成层轻滑淡入，严禁 forwards 以免锁定合成层或阻断 sticky */
+@keyframes my-reveal-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--my-motion-shift-sm)));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 辅助操作按钮等不挤压排版的纯透明度淡入 */
+@keyframes my-fade-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* ---------------- 1b. 懒加载舞台（PageLoading 延迟柔显、柔和退场与内容入场定焦） ---------------- */
+
+/* 延迟柔显的 PageLoading：140ms 内就绪则完全不露转圈，消除短加载闪烁 */
+@keyframes my-loading-reveal {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-lazy-loading-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+/* 一级页面冷加载完毕：纯净光学溶解 0→1，零整页位移，严格遵守 MOTION.md */
+@keyframes my-lazy-page-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes my-lazy-page-re-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* 二级子视图热切：0→1 溶解 + 4px 微升定焦，终态 transform: none 保障 ClearType 与 sticky */
+@keyframes my-lazy-subview-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-lazy-subview-re-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 二级子视图懒加载/异步就绪：0→1 溶解 + 7px 轻升定焦，与加载层退场自然交接 */
+@keyframes my-lazy-subview-load-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-sm), 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-lazy-subview-load-re-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-sm), 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.my-root .my-page-loading {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  background: var(--my-lazy-stage-bg, var(--my-bg-surface-1));
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-page-loading-indicator {
+  opacity: 0;
+  animation: my-loading-reveal var(--my-motion-normal) var(--my-ease-out) var(--my-motion-loading-delay) forwards;
+}
+
+.my-root .my-lazy-stage {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.my-root .my-lazy-stage[data-layout='flow'] {
+  flex: none;
+  height: auto;
+}
+
+.my-root .my-lazy-stage[data-layout='flow'][data-loading='true'] {
+  min-height: var(--my-space-240);
+}
+
+.my-root .my-lazy-stage-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.my-root .my-lazy-stage[data-layout='flow'] > .my-lazy-stage-content {
+  flex: none;
+  height: auto;
+}
+
+.my-root .my-lazy-stage-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--my-lazy-stage-bg, var(--my-bg-surface-1));
+}
+
+.my-root .my-lazy-stage-loading[data-state='exiting'] {
+  pointer-events: none;
+  animation: my-lazy-loading-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+.my-root .my-lazy-stage-content[data-reveal-variant='page'][data-reveal-state='entering-a'] {
+  animation: my-lazy-page-in var(--my-motion-normal) var(--my-ease-out) backwards;
+}
+
+.my-root .my-lazy-stage-content[data-reveal-variant='page'][data-reveal-state='entering-b'] {
+  animation: my-lazy-page-re-in var(--my-motion-normal) var(--my-ease-out) backwards;
+}
+
+.my-root .my-lazy-stage-content[data-reveal-variant='subview'][data-reveal-state='entering-a'] {
+  animation: my-lazy-subview-in var(--my-motion-page) var(--my-ease-out) backwards;
+}
+
+.my-root .my-lazy-stage-content[data-reveal-variant='subview'][data-reveal-state='entering-b'] {
+  animation: my-lazy-subview-re-in var(--my-motion-page) var(--my-ease-out) backwards;
+}
+
+.my-root .my-lazy-stage-content[data-reveal-variant='subview'][data-after-load='true'][data-reveal-state='entering-a'] {
+  animation: my-lazy-subview-load-in var(--my-motion-reveal) var(--my-ease-out) backwards;
+}
+
+.my-root .my-lazy-stage-content[data-reveal-variant='subview'][data-after-load='true'][data-reveal-state='entering-b'] {
+  animation: my-lazy-subview-load-re-in var(--my-motion-reveal) var(--my-ease-out) backwards;
+}
+
+/* ---------------- 2. 弹窗 / 下拉菜单 / 工具提示 双态进退场 ---------------- */
+
+@keyframes my-backdrop-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes my-backdrop-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes my-modal-center-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-md), 0) scale(var(--my-motion-modal-scale));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-modal-center-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0) scale(0.978);
+  }
+}
+
+@keyframes my-modal-top-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, calc(var(--my-motion-shift-md) * -0.8), 0) scale(0.982);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-modal-top-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, calc(var(--my-motion-shift-sm) * -1), 0) scale(0.986);
+  }
+}
+
+.my-root .my-modal-backdrop[data-state='open'] {
+  animation: my-backdrop-in var(--my-motion-fast) var(--my-ease-out) both;
+}
+
+.my-root .my-modal-backdrop[data-state='closing'] {
+  pointer-events: none;
+  animation: my-backdrop-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+.my-root .my-modal-panel[data-placement='center'][data-state='open'] {
+  animation: my-modal-center-in var(--my-motion-normal) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-modal-panel[data-placement='center'][data-state='closing'] {
+  animation: my-modal-center-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+.my-root .my-modal-panel[data-placement='top'][data-state='open'] {
+  animation: my-modal-top-in var(--my-motion-page) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-modal-panel[data-placement='top'][data-state='closing'] {
+  animation: my-modal-top-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+.my-root .my-modal-fullscreen-panel[data-state='open'] {
+  animation: my-backdrop-in var(--my-motion-fast) var(--my-ease-out) both;
+}
+
+.my-root .my-modal-fullscreen-panel[data-state='closing'] {
+  animation: my-backdrop-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+@keyframes my-pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(var(--my-pop-offset-x, 0px), var(--my-pop-offset-y, 0px), 0) scale(var(--my-motion-pop-scale));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-pop-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(calc(var(--my-pop-offset-x, 0px) * 0.6), calc(var(--my-pop-offset-y, 0px) * 0.6), 0) scale(0.98);
+  }
+}
+
+@keyframes my-tooltip-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-tooltip-offset-y, var(--my-motion-shift-xs)), 0) scale(var(--my-motion-tooltip-scale));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-tooltip-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, var(--my-tooltip-offset-y, var(--my-motion-shift-xs)), 0) scale(var(--my-motion-tooltip-scale));
+  }
+}
+
+.my-root .my-pop {
+  --my-pop-offset-x: 0px;
+  --my-pop-offset-y: calc(var(--my-motion-shift-sm) * -1);
+  animation: my-pop-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+  transform-origin: top left;
+}
+
+.my-root .my-pop[data-placement='top'] {
+  --my-pop-offset-x: 0px;
+  --my-pop-offset-y: var(--my-motion-shift-sm);
+  transform-origin: bottom left;
+}
+
+.my-root .my-pop[data-placement='top'][data-align='right'] {
+  transform-origin: bottom right;
+}
+
+.my-root .my-pop[data-align='right'] {
+  transform-origin: top right;
+}
+
+.my-root .my-pop[data-placement='left'] {
+  --my-pop-offset-x: var(--my-motion-shift-sm);
+  --my-pop-offset-y: 0px;
+  transform-origin: right bottom;
+}
+
+.my-root .my-pop[data-placement='right'] {
+  --my-pop-offset-x: calc(var(--my-motion-shift-sm) * -1);
+  --my-pop-offset-y: 0px;
+  transform-origin: left bottom;
+}
+
+.my-root .my-pop[data-state='closing'] {
+  pointer-events: none;
+  animation: my-pop-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+.my-root .my-tooltip[data-side='top'] {
+  --my-tooltip-offset-y: var(--my-motion-shift-xs);
+}
+
+.my-root .my-tooltip[data-side='bottom'] {
+  --my-tooltip-offset-y: calc(var(--my-motion-shift-xs) * -1);
+}
+
+.my-root .my-tooltip[data-state='open'] {
+  animation: my-tooltip-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-tooltip[data-state='closing'] {
+  animation: my-tooltip-out var(--my-dur-micro) var(--my-ease-exit) both;
+}
+
+/* ---------------- 3. 折叠展开原语（flow 文档流 0fr↔1fr / reveal 虚拟列表防抖入场） ---------------- */
+
+.my-root .my-disclosure {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  min-width: 0;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--my-disclosure-duration, var(--my-motion-disclosure)) var(--my-ease-standard),
+    opacity var(--my-motion-fast) var(--my-ease-standard);
+}
+
+.my-root .my-disclosure[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.my-root .my-disclosure[data-animated='false'] {
+  transition: none;
+}
+
+.my-root .my-disclosure-inner {
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  transform: translateY(calc(-1 * var(--my-motion-shift-xs)));
+  transition: transform var(--my-disclosure-duration, var(--my-motion-disclosure)) var(--my-ease-standard);
+}
+
+.my-root .my-disclosure[data-open='true'] > .my-disclosure-inner {
+  transform: none;
+}
+
+.my-root .my-disclosure[data-animated='false'] > .my-disclosure-inner {
+  transition: none;
+}
+
+.my-root .my-disclosure[data-open='true'][data-settled='true'] > .my-disclosure-inner {
+  overflow: visible;
+}
+
+@keyframes my-disclosure-reveal-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, calc(-1 * var(--my-motion-shift-sm)), 0);
+    clip-path: inset(0 0 100% 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    clip-path: inset(0 0 0% 0);
+  }
+}
+
+.my-root .my-disclosure-reveal {
+  min-width: 0;
+}
+
+.my-root .my-disclosure-reveal[data-animated='true'] > .my-disclosure-reveal-inner {
+  min-width: 0;
+  animation: my-disclosure-reveal-in var(--my-motion-disclosure) var(--my-ease-standard) backwards;
+}
+
+.my-root .my-disclosure-reveal-inner {
+  min-width: 0;
+}
+
+.my-root .my-disclosure-chevron {
+  flex-shrink: 0;
+  transition: transform var(--my-motion-disclosure) var(--my-ease-standard);
+}
+
+.my-root .my-disclosure-chevron[data-open='true'] {
+  transform: rotate(90deg);
+}
+
+/* ---------------- 4. 长内容渐隐展开原语（ContentClamp） ---------------- */
+
+.my-root .my-clamp {
+  --my-clamp-bg: var(--my-bg-panel);
+  position: relative;
+  min-width: 0;
+}
+
+.my-root .my-clamp[data-surface='canvas'] {
+  --my-clamp-bg: var(--my-bg-canvas);
+}
+
+.my-root .my-clamp[data-surface='layer-1'] {
+  --my-clamp-bg: var(--my-bg-layer-1);
+}
+
+.my-root .my-clamp-inner {
+  position: relative;
+  min-width: 0;
+  transition: max-height var(--my-motion-clamp) var(--my-ease-standard);
+}
+
+.my-root .my-clamp-content {
+  min-width: 0;
+}
+
+.my-root .my-clamp[data-clamped='true'] > .my-clamp-inner {
+  max-height: var(--my-clamp-height, 13.5rem);
+  overflow: hidden;
+}
+
+.my-root .my-clamp-fade {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 4rem;
+  opacity: 0;
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    color-mix(in oklab, var(--my-clamp-bg) 74%, transparent) 55%,
+    var(--my-clamp-bg) 96%
+  );
+  pointer-events: none;
+  transition: opacity var(--my-motion-normal) var(--my-ease-standard);
+}
+
+.my-root .my-clamp-fade[data-visible='true'] {
+  opacity: 1;
+}
+
+.my-root .my-clamp-bar-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    grid-template-rows var(--my-motion-disclosure) var(--my-ease-standard),
+    opacity var(--my-motion-fast) var(--my-ease-standard);
+}
+
+.my-root .my-clamp-bar-wrap[data-visible='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.my-root .my-clamp-bar {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0 var(--my-space-6);
+  background: var(--my-clamp-bg);
+}
+
+.my-root .my-clamp-bar-wrap[data-visible='true'] > .my-clamp-bar {
+  padding: var(--my-space-2) var(--my-space-6) var(--my-space-4);
+}
+
+.my-root .my-clamp[data-surface='canvas'] .my-clamp-bar-wrap[data-visible='true'] > .my-clamp-bar {
+  padding: var(--my-space-2) 0 var(--my-space-4);
+}
+
+.my-root .my-clamp-show-all {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--my-space-3) var(--my-space-6);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  cursor: pointer;
+  transition:
+    color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-clamp[data-surface='canvas'] .my-clamp-show-all {
+  margin-inline-start: calc(-1 * var(--my-space-4));
+}
+
+.my-root .my-clamp-show-all:hover {
+  color: var(--my-txt-primary);
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.my-root .my-clamp-show-all:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(-1 * var(--my-focus-width));
+}
+
+/* ---------------- 5. 高频基础控件微交互（Switch / Checkbox / Segmented / Tabs） ---------------- */
+
+.my-root .my-switch > span {
+  transition:
+    transform var(--my-motion-fast) var(--my-ease-spring),
+    width var(--my-dur-micro) var(--my-ease-snappy),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-switch:active:not(:disabled):not([aria-disabled='true']) > span {
+  width: calc(var(--my-switch-thumb-size) + 3px);
+}
+
+.my-root .my-switch[aria-checked='true']:active:not(:disabled):not([aria-disabled='true']) > span {
+  transform: translateX(calc(var(--my-switch-width) - var(--my-switch-inset) * 2 - var(--my-switch-thumb-size) - 3px));
+}
+
+@keyframes my-check-draw {
+  from {
+    stroke-dashoffset: 14;
+    opacity: 0.4;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes my-check-pop {
+  0% { transform: scale(0.75); }
+  65% { transform: scale(1.08); }
+  100% { transform: none; }
+}
+
+.my-root .my-star-pop {
+  animation: my-check-pop 220ms var(--my-ease-spring-subtle) backwards;
+}
+
+.my-root .my-segmented[data-sliding='true'] {
+  position: relative;
+}
+
+.my-root .my-segmented[data-sliding='true'] > .my-segment,
+.my-root .my-segmented[data-sliding='true'] > .my-tooltip-anchor {
+  position: relative;
+  z-index: 1;
+}
+
+.my-root .my-segmented-indicator {
+  position: absolute;
+  top: var(--my-seg-y, var(--my-space-2));
+  left: 0;
+  height: var(--my-seg-h, calc(100% - var(--my-space-4)));
+  width: var(--my-seg-w, 0px);
+  border-radius: var(--my-control-radius);
+  background: var(--my-segment-active-bg);
+  box-shadow: var(--my-segment-active-shadow);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(var(--my-seg-x, 0px), 0, 0);
+  transition:
+    transform var(--my-motion-normal) var(--my-ease-spring),
+    width var(--my-motion-normal) var(--my-ease-spring),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-segmented-indicator[data-ready='true'] {
+  opacity: 1;
+}
+
+.my-root .my-segmented-indicator[data-instant='true'] {
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-segmented[data-sliding='true'][data-indicator-ready='true'] .my-segment:is([aria-pressed='true'], [aria-selected='true']) {
+  background: transparent;
+  box-shadow: none;
+}
+
+.my-root .my-checkbox {
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-checkbox:active:not(:disabled) {
+  transition-duration: var(--my-motion-press);
+}
+
+@keyframes my-diff-flash {
+  0% { background: color-mix(in oklab, var(--my-bg-success-subtle) 92%, transparent); }
+  100% { background: transparent; }
+}
+
+.my-root .my-diff-accept-flash {
+  animation: my-diff-flash 420ms var(--my-ease-out);
+}
+
+.my-root .my-hover-actions {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(var(--my-motion-shift-sm), -50%, 0);
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-standard),
+    transform var(--my-motion-fast) var(--my-ease-standard);
+}
+
+.my-root :is(.my-hover-row:hover, .my-hover-row:focus-within) > .my-hover-actions {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translate3d(0, -50%, 0);
+}
+
+.my-root .my-checkbox-mark path {
+  stroke-dasharray: 14;
+  stroke-dashoffset: 0;
+  animation: my-check-draw var(--my-motion-fast) var(--my-ease-spring) both;
+}
+
+.my-root .my-tabs-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+}
+
+.my-root .my-tabs-indicator {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: var(--my-control-radius);
+  background: var(--my-bg-layer-transparent-active);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(var(--my-tab-x, 0px), 0, 0);
+  width: var(--my-tab-w, 0px);
+  transition:
+    transform var(--my-motion-normal) var(--my-ease-spring),
+    width var(--my-motion-normal) var(--my-ease-spring),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-tabs-indicator[data-ready='true'] {
+  opacity: 1;
+}
+
+.my-root .my-tabs-indicator[data-instant='true'] {
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-tabs-track > [role='tab'] {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---------------- 6. AI 工作台与高频微交互动效原语（MOTION.md §5） ---------------- */
+
+/* 6.1 思考/运行态扫光文字 & 阶段文案柔入 */
+@keyframes my-shimmer-text-sweep {
+  0% { background-position: 180% 0; }
+  100% { background-position: -80% 0; }
+}
+
+@keyframes my-phase-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.my-root .my-shimmer-text {
+  background: linear-gradient(
+    90deg,
+    var(--my-txt-tertiary) 0%,
+    var(--my-txt-tertiary) 36%,
+    var(--my-txt-primary) 50%,
+    var(--my-txt-tertiary) 64%,
+    var(--my-txt-tertiary) 100%
+  );
+  background-size: 240% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: my-shimmer-text-sweep 1.9s linear infinite;
+}
+
+.my-root .my-phase-swap {
+  display: inline-block;
+  animation: my-phase-in var(--my-motion-page) var(--my-ease-spring) backwards;
+}
+
+/* 6.2 工具调用运行扫光 & 完成确认微闪 + 通用对勾描绘 */
+@keyframes my-work-sweep {
+  0% { transform: translate3d(-100%, 0, 0); }
+  100% { transform: translate3d(220%, 0, 0); }
+}
+
+.my-root .my-work-running-sweep {
+  position: relative;
+  overflow: hidden;
+}
+
+.my-root .my-work-running-sweep::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 44%;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in oklab, var(--my-txt-primary) 5%, transparent) 50%,
+    transparent 100%
+  );
+  animation: my-work-sweep 1.55s var(--my-ease-standard) infinite;
+}
+
+.my-root .my-work-done-flash {
+  animation: my-diff-flash 420ms var(--my-ease-out);
+}
+
+.my-root .my-check-draw path,
+.my-root .my-check-draw polyline {
+  stroke-dasharray: 18;
+  stroke-dashoffset: 0;
+  animation: my-check-draw var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+/* 6.3 里程表滚动数字 (NumberTicker) */
+.my-root .my-ticker {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+}
+
+.my-root .my-ticker-col {
+  display: inline-block;
+  height: 1.25em;
+  overflow: hidden;
+  vertical-align: bottom;
+}
+
+.my-root .my-ticker-strip {
+  display: flex;
+  flex-direction: column;
+  transition: transform var(--my-motion-slow) var(--my-ease-spring);
+}
+
+.my-root .my-ticker-strip > span {
+  display: block;
+  height: 1.25em;
+  line-height: 1.25em;
+  text-align: center;
+}
+
+.my-root .my-ticker-sep {
+  display: inline-block;
+  line-height: 1.25em;
+}
+
+/* 6.4 全局同步扫光骨架屏 (SkeletonGroup / SkeletonBlock) */
+@keyframes my-skeleton-wave {
+  0% { transform: translate3d(-100%, 0, 0); }
+  100% { transform: translate3d(220%, 0, 0); }
+}
+
+.my-root .my-skeleton-group {
+  position: relative;
+  overflow: hidden;
+}
+
+.my-root .my-skeleton-group::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 54%;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 15%,
+    color-mix(in oklab, var(--my-bg-canvas) 62%, transparent) 50%,
+    transparent 85%
+  );
+  animation: my-skeleton-wave 1.55s var(--my-ease-standard) infinite;
+}
+
+.my-root .my-skeleton-block {
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+}
+
+.my-root .my-skeleton-block[data-shape='pill'] {
+  border-radius: var(--my-radius-full);
+}
+
+.my-root .my-skeleton-block[data-shape='round'] {
+  border-radius: var(--my-radius-round);
+}
+
+/* 6.5 审批卡片入场、流式正文柔显 & 跟底胶囊双态 */
+.my-root .my-decision-enter {
+  animation: my-reveal-in var(--my-motion-reveal) var(--my-ease-standard) backwards;
+}
+
+@keyframes my-stream-reveal {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.my-root .my-stream-reveal,
+.my-root .chat-markdown[data-streaming] > * {
+  animation: my-stream-reveal var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+@keyframes my-jump-pill-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-sm), 0) scale(var(--my-motion-pop-scale));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-jump-pill-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0) scale(0.975);
+  }
+}
+
+.my-root .my-jump-pill[data-state='open'] {
+  animation: my-jump-pill-in var(--my-motion-normal) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-jump-pill[data-state='closing'] {
+  pointer-events: none;
+  animation: my-jump-pill-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+/* 6.6 多步执行计划进度条 & 顺流点亮连线 */
+.my-root .my-plan-progress-track {
+  width: 100%;
+  height: var(--my-space-3);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-layer-3);
+  overflow: hidden;
+}
+
+.my-root .my-plan-progress-fill {
+  height: 100%;
+  border-radius: var(--my-radius-full);
+  background: var(--my-txt-info-primary);
+  transition:
+    width var(--my-motion-slow) var(--my-ease-spring),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-plan-progress-fill[data-all-done='true'] {
+  background: var(--my-txt-success-primary);
+}
+
+.my-root .my-plan-connector-flow {
+  position: relative;
+  overflow: hidden;
+}
+
+.my-root .my-plan-connector-flow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--my-txt-info-primary) 78%, transparent);
+  transform-origin: top center;
+  transform: scaleY(0);
+  transition: transform var(--my-motion-disclosure) var(--my-ease-standard);
+}
+
+.my-root .my-plan-connector-flow[data-completed='true']::after {
+  transform: scaleY(1);
+}
+
+/* 6.7 上下文动态构成树图 (ContextMapBar) */
+.my-root .my-context-map {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
+.my-root .my-context-map-bar {
+  display: flex;
+  align-items: stretch;
+  gap: var(--my-space-2);
+  height: var(--my-space-24);
+  padding: var(--my-space-2);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+  overflow: hidden;
+}
+
+.my-root .my-context-map-seg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  border-radius: var(--my-radius-base);
+  overflow: hidden;
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-medium);
+  font-variant-numeric: tabular-nums;
+  color: var(--my-txt-on-color);
+  cursor: default;
+  transition:
+    flex-grow var(--my-motion-slow) var(--my-ease-spring),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-context-map-seg[data-tone='neutral'] {
+  background: var(--my-txt-secondary);
+}
+
+.my-root .my-context-map-seg[data-tone='info'] {
+  background: var(--my-txt-info-primary);
+}
+
+.my-root .my-context-map-seg[data-tone='success'] {
+  background: var(--my-txt-success-primary);
+}
+
+.my-root .my-context-map-seg[data-tone='warning'] {
+  background: var(--my-txt-warning-primary);
+}
+
+.my-root .my-context-map-seg[data-tone='danger'] {
+  background: var(--my-txt-danger-primary);
+}
+
+.my-root .my-context-map-seg[data-tone='free'] {
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-context-map-bar[data-hovered='true'] .my-context-map-seg[data-dimmed='true'] {
+  opacity: 0.36;
+}
+
+/* 6.8 图标微形态切换 (CopyMorphIcon / Send↔Stop Morph) */
+.my-root .my-icon-morph {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.my-root .my-icon-morph-layer {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    transform var(--my-motion-reveal) var(--my-ease-spring);
+}
+
+.my-root .my-icon-morph[data-active='false'] .my-icon-morph-idle {
+  opacity: 1;
+  transform: none;
+}
+
+.my-root .my-icon-morph[data-active='false'] .my-icon-morph-done {
+  opacity: 0;
+  transform: scale(0.68);
+  pointer-events: none;
+}
+
+.my-root .my-icon-morph[data-active='true'] .my-icon-morph-idle {
+  opacity: 0;
+  transform: scale(0.68);
+  pointer-events: none;
+}
+
+.my-root .my-icon-morph[data-active='true'] .my-icon-morph-done {
+  opacity: 1;
+  transform: none;
+}
+
+.my-root .my-icon-morph[data-active='true'] .my-icon-morph-done path,
+.my-root .my-icon-morph[data-active='true'] .my-icon-morph-done polyline {
+  stroke-dasharray: 18;
+  stroke-dashoffset: 0;
+  animation: my-check-draw var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+/* 6.9 子代理错峰入场 & 筛选芯片轻进退场 */
+@keyframes my-stagger-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.my-root .my-stagger-item {
+  animation: my-stagger-in var(--my-motion-reveal) var(--my-ease-spring) var(--my-stagger-delay, 0ms) backwards;
+}
+
+@keyframes my-chip-in {
+  from {
+    opacity: 0;
+    transform: translate3d(calc(-1 * var(--my-motion-shift-xs)), 0, 0) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.my-root .my-filter-chip {
+  animation: my-chip-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out),
+    opacity var(--my-motion-exit) var(--my-ease-exit);
+}
+
+/* 6.10 菜单 / 命令面板共享光枕滑块 (useGlideHighlight) */
+.my-root .my-glide-pill {
+  position: absolute;
+  inset-inline: var(--my-glide-inset-x, 0px);
+  top: 0;
+  height: var(--my-glide-h, 0px);
+  border-radius: var(--my-control-radius);
+  background: var(--my-bg-layer-transparent-hover);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate3d(0, var(--my-glide-y, 0px), 0);
+  transition:
+    transform var(--my-motion-fast) var(--my-ease-spring),
+    height var(--my-motion-fast) var(--my-ease-spring),
+    opacity var(--my-motion-exit) var(--my-ease-out);
+}
+
+.my-root .my-glide-pill[data-visible='true'] {
+  opacity: 1;
+}
+
+.my-root .my-glide-pill[data-instant='true'] {
+  transition: opacity var(--my-motion-exit) var(--my-ease-out);
+}
+
+/* 6.11 编写器发停形变 & 附件槽位 0fr↔1fr 平滑撑开 */
+@keyframes my-composer-action-in {
+  from {
+    opacity: 0;
+    transform: rotate(-28deg) scale(0.8);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.my-root .my-composer-action-morph {
+  animation: my-composer-action-in var(--my-motion-reveal) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-attach-tray {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--my-motion-disclosure) var(--my-ease-standard),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-attach-tray[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.my-root .my-attach-tray-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.my-root .my-attach-chip {
+  animation: my-chip-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+/* 6.12 Diff 逐块折叠收拢 */
+.my-root .my-diff-line-collapse {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--my-motion-disclosure) var(--my-ease-standard),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-diff-line-collapse[data-collapsed='true'] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+
+.my-root .my-diff-line-collapse-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* 6.13 连接心跳信号灯（在线慢呼吸 / 重连敏捷脉冲 / 离线静止） */
+@keyframes my-signal-ripple {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(2.05);
+    opacity: 0;
+  }
+}
+
+.my-root .my-signal-pulse {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.my-root .my-signal-pulse[data-pulse='online']::after,
+.my-root .my-signal-pulse[data-pulse='reconnecting']::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: var(--my-radius-round);
+  border: 1.5px solid currentColor;
+  pointer-events: none;
+  animation: my-signal-ripple 2.2s var(--my-ease-out) infinite;
+}
+
+.my-root .my-signal-pulse[data-pulse='reconnecting']::after {
+  animation-duration: 1.1s;
+}
+
+/* 6.14 交互式极简矢量空状态（默认文件夹纸页微探出） */
+.my-root .my-empty-folder {
+  position: relative;
+  width: var(--my-space-44);
+  height: var(--my-space-36);
+  display: block;
+}
+
+.my-root .my-empty-folder-back {
+  position: absolute;
+  inset-inline: var(--my-space-4);
+  bottom: var(--my-space-2);
+  height: var(--my-space-24);
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+}
+
+.my-root .my-empty-folder-sheet {
+  position: absolute;
+  inset-inline: var(--my-space-8);
+  bottom: var(--my-space-6);
+  height: var(--my-space-20);
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-canvas);
+  transform-origin: center bottom;
+  transition: transform var(--my-motion-normal) var(--my-ease-spring);
+}
+
+.my-root .my-empty-folder-sheet-a {
+  transform: rotate(-3deg);
+}
+
+.my-root .my-empty-folder-sheet-b {
+  transform: translate3d(0, -1px, 0) rotate(2deg);
+}
+
+.my-root .my-empty-folder-front {
+  position: absolute;
+  inset-inline: var(--my-space-3);
+  bottom: var(--my-space-2);
+  height: var(--my-space-18);
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel-header);
+  transform-origin: center bottom;
+  transition: transform var(--my-motion-normal) var(--my-ease-spring);
+}
+
+.my-root .my-empty-state:is(:hover, :focus-within) .my-empty-folder-sheet-a {
+  transform: translate3d(-4px, -7px, 0) rotate(-10deg);
+}
+
+.my-root .my-empty-state:is(:hover, :focus-within) .my-empty-folder-sheet-b {
+  transform: translate3d(4px, -9px, 0) rotate(8deg);
+}
+
+.my-root .my-empty-state:is(:hover, :focus-within) .my-empty-folder-front {
+  transform: perspective(180px) rotateX(-16deg);
+}
+
+/* 6.15 HoldToConfirmButton 内底蓄能进度条补充 */
+.my-root .my-hold-confirm-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: color-mix(in oklab, var(--my-txt-primary) 12%, transparent);
+  transform-origin: left center;
+  transform: scaleX(0);
+  pointer-events: none;
+  transition: transform var(--my-motion-fast) var(--my-ease-snappy);
+}
+
+.my-root .my-hold-confirm-btn.my-button-danger .my-hold-confirm-fill {
+  background: color-mix(in oklab, var(--my-txt-danger-primary) 22%, transparent);
+}
+
+.my-root .my-hold-confirm-btn.is-pressing .my-hold-confirm-fill {
+  transform: scaleX(1);
+  transition: transform var(--my-hold-duration, var(--my-motion-hold-confirm)) linear;
+}
+
+.my-root .my-hold-confirm-btn.is-committed .my-hold-confirm-fill {
+  transform: scaleX(1);
+  background: color-mix(in oklab, var(--my-txt-success-primary) 22%, transparent);
+  transition: none;
+}
+
+/* ---------------- 7. 减少动态效果共享守卫 ---------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .my-page-loading-indicator,
+  .my-root .my-lazy-stage-loading,
+  .my-root .my-lazy-stage-content,
+  .my-root .my-modal-backdrop,
+  .my-root .my-modal-panel,
+  .my-root .my-modal-fullscreen-panel,
+  .my-root .my-pop,
+  .my-root .my-tooltip,
+  .my-root .my-disclosure-reveal-inner,
+  .my-root .my-checkbox-mark path,
+  .my-root .my-star-pop,
+  .my-root .my-diff-accept-flash,
+  .my-root .my-shimmer-text,
+  .my-root .my-phase-swap,
+  .my-root .my-work-running-sweep::after,
+  .my-root .my-work-done-flash,
+  .my-root .my-check-draw path,
+  .my-root .my-check-draw polyline,
+  .my-root .my-skeleton-group::after,
+  .my-root .my-decision-enter,
+  .my-root .my-stream-reveal,
+  .my-root .chat-markdown[data-streaming] > *,
+  .my-root .my-jump-pill,
+  .my-root .my-icon-morph-done path,
+  .my-root .my-icon-morph-done polyline,
+  .my-root .my-stagger-item,
+  .my-root .my-filter-chip,
+  .my-root .my-composer-action-morph,
+  .my-root .my-attach-chip,
+  .my-root .my-signal-pulse::after {
+    animation: none !important;
+  }
+
+  .my-root .my-shimmer-text {
+    background: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    color: var(--my-txt-secondary);
+  }
+
+  .my-root .my-work-running-sweep::after,
+  .my-root .my-skeleton-group::after,
+  .my-root .my-signal-pulse::after {
+    display: none;
+  }
+
+  .my-root .my-page-loading-indicator {
+    opacity: 1;
+  }
+
+  .my-root .my-tabs-indicator,
+  .my-root .my-segmented-indicator,
+  .my-root .my-disclosure,
+  .my-root .my-disclosure-inner,
+  .my-root .my-disclosure-chevron,
+  .my-root .my-clamp-inner,
+  .my-root .my-clamp-fade,
+  .my-root .my-clamp-bar-wrap,
+  .my-root .my-clamp-show-all,
+  .my-root .my-switch > span,
+  .my-root .my-checkbox,
+  .my-root .my-hover-actions,
+  .my-root .my-ticker-strip,
+  .my-root .my-plan-progress-fill,
+  .my-root .my-plan-connector-flow::after,
+  .my-root .my-context-map-seg,
+  .my-root .my-icon-morph-layer,
+  .my-root .my-filter-chip,
+  .my-root .my-glide-pill,
+  .my-root .my-attach-tray,
+  .my-root .my-diff-line-collapse,
+  .my-root .my-empty-folder-sheet,
+  .my-root .my-empty-folder-front,
+  .my-root .my-hold-confirm-fill {
+    transition: none !important;
+  }
+}

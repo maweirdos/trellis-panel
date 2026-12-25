@@ -4,76 +4,27 @@
 
 ---
 
-## Package Manager
+## Package manager
 
-**Use pnpm** for monorepo projects:
+Use npm with the repository's package lock. Install dependencies with `npm ci --legacy-peer-deps`; the flag preserves the existing Vite/electron-vite peer contract.
 
-```bash
-# Good (from repo root)
-pnpm install
-pnpm lint
-pnpm typecheck
 
-# Also OK (with workspace filter)
-pnpm --filter @your-app/desktop lint
+## Validation before commit
 
-# Avoid mixing package managers
-npm install  # Don't
-yarn install # Don't
-```
+Follow [shared code quality](../shared/code-quality.md) and the root [local-only validation rule](../../../AGENTS.md). Keep temporary scripts, UI captures and fixtures in OS TEMP rather than the repository.
 
----
+Run `npm run typecheck`, `npm run build` and `npm run check:ui` for affected frontend changes. Inspect actual interactions across affected themes (`light / dark / midnight`), constrained layouts, keyboard focus and error/retry states according to change risk. Check DevTools for runtime errors. No lint command is configured.
 
-## Before Every Commit
 
-Run these checks before committing:
+## Frontend-Specific Quality Rules
 
-```bash
-# 1. Type check
-pnpm typecheck  # or: pnpm exec tsc --noEmit
-
-# 2. Lint
-pnpm lint
-
-# 3. Manual testing
-# Test the feature you changed
-```
-
-**Checklist**:
-
-- [ ] `pnpm typecheck` - No type errors
-- [ ] `pnpm lint` - 0 errors, 0 warnings
-- [ ] Manual testing passes
-- [ ] No console errors in DevTools
-
----
-
-## Forbidden Patterns
+Universal rules (`No !`, `No any`, structured errors, naming) live in [shared/code-quality.md](../shared/code-quality.md). Frontend code additionally enforces:
 
 | Pattern                             | Reason             | Fix                                 |
 | ----------------------------------- | ------------------ | ----------------------------------- |
-| Non-null assertions (`!`)           | Type unsafe        | Use local variable after null check |
-| `any` type                          | Loses type safety  | Use proper types or `unknown`       |
 | Unused imports/variables            | Dead code          | Remove or prefix with `_`           |
 | Lexical declarations in bare `case` | ESLint error       | Wrap case body in `{}`              |
 | Duplicate constant definitions      | Maintenance burden | Use shared constants                |
-
----
-
-## Non-null Assertion Fix
-
-```typescript
-// Bad - non-null assertion
-if (result.success && result.data) {
-  doSomething(result.data!);
-}
-
-// Good - use local variable
-if (result.success && result.data) {
-  const data = result.data; // TypeScript knows this is defined
-  doSomething(data);
-}
-```
 
 ---
 
@@ -139,7 +90,7 @@ import { todoStateSchema, todoPrioritySchema } from '../shared/types/entity';
 import type { TodoState, TodoPriority } from '../shared/types/entity';
 ```
 
-**Tip**: Run `pnpm lint` before committing to catch unused imports.
+Check changed imports and variables directly; remove unused declarations.
 
 ---
 
@@ -295,8 +246,8 @@ try {
 | Use `_` prefix for intentionally unused | ESLint won't complain       |
 | Search before defining constants        | Avoid duplication           |
 | Max 300 lines per component             | Maintainability             |
-| Run lint + typecheck before commit      | Catch issues early          |
+| Run typecheck/build/UI checks           | Catch issues early          |
 
 ---
 
-**Language**: All documentation must be written in **English**.
+**Language**: Keep each existing technical document in its established language; Chinese product/UI guidelines and Commit/PR descriptions use Chinese.

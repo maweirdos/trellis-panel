@@ -1,10 +1,10 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
-import { deleteFlow, generateFlow, installTemplate, builtinTemplates, listFlows, readFlow, saveFlow } from '../services/flow'
-import { abortRun, listRunRecords, startFlowRun } from '../services/flow-run'
-import { getProjectRoot } from '../state'
-import { errorMessage } from '../../shared/errors'
-import type { FlowDef } from '../../shared/types'
+import { deleteFlow, generateFlow, installTemplate, builtinTemplates, listFlows, readFlow, saveFlow } from '@main/services/flow'
+import { abortRun, listRunRecords, startFlowRun } from '@main/services/flow-run'
+import { getProjectRoot } from '@main/state'
+import { errorMessage } from '@shared/errors'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject } from '@shared/ipc-errors'
+import type { FlowDef } from '@shared/types'
 import { handle } from './registry'
 
 export function registerFlowIpc(): void {

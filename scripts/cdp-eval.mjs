@@ -1,8 +1,11 @@
-/* Temporary CDP helper: evaluate JS in the panel renderer and capture screenshots. */
+/* Temporary CDP helper: evaluate JS in the renderer and capture screenshots. */
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
 const port = process.argv[2] ?? '9333'
 const mode = process.argv[3] ?? 'eval' // eval | shot | flow
 const expr = process.argv[4] ?? 'document.title'
-const outPath = process.argv[5] ?? 'D:/my_demo/trellis-panel/.cdp-shot.png'
+const outPath = process.argv[5] ?? join(tmpdir(), 'crux-cdp-shot.png')
 
 const list = await (await fetch(`http://127.0.0.1:${port}/json`)).json()
 const pages = list.filter((t) => t.type === 'page')
@@ -51,7 +54,7 @@ async function evaluate(expression) {
 
 async function shot(file) {
   const res = await send('Page.captureScreenshot', { format: 'png' })
-  const { writeFileSync } = await import('fs')
+  const { writeFileSync } = await import('node:fs')
   writeFileSync(file, Buffer.from(res.data, 'base64'))
   console.log('saved', file)
 }
@@ -61,6 +64,16 @@ try {
     console.log(JSON.stringify(await evaluate(expr), null, 1))
   } else if (mode === 'shot') {
     await shot(outPath)
+  } else if (mode === 'emulate-shot') {
+    // argv: port emulate-shot "<width>x<height>[@dsf]" outPath — 视口仿真后截图
+    const [dims, dsf = '1'] = expr.split('@')
+    const [width, height] = dims.split('x').map(Number)
+    await send('Emulation.setDeviceMetricsOverride', {
+      width, height, deviceScaleFactor: Number(dsf), mobile: false
+    })
+    await new Promise((r) => setTimeout(r, 400))
+    await shot(outPath)
+    await send('Emulation.clearDeviceMetricsOverride')
   } else if (mode === 'flow') {
     // mode=flow: expr is JSON array of steps
     // {"eval": "..."} | {"clickSel": "..."} | {"shot": "path"} | {"wait": ms}

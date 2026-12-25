@@ -26,9 +26,9 @@ Before reviewing, read in this order:
 
 1. **Get the diff** — `git diff` / `git diff --staged` for uncommitted changes
 2. **Review against task artifacts** — does the diff satisfy `prd.md` (and `design.md` / `implement.md` if present)?
-3. **Review against specs** — naming, structure, type safety, error handling, conventions in `.trellis/spec/`
+3. **Review against specs** — naming, structure, type safety, error handling, conventions in `.trellis/spec/`, plus root `AGENTS.md` mandatory frontend redlines (strictly block/remove any redundant explanatory UI text outside the 4-item whitelist; enforce `MOTION.md` shared motion primitives, `usePresence` enter/exit parity, zero-jitter press, and ClearType safety)
 4. **Self-fix** — when an issue is mechanical and small, fix it directly with the editing tools you have
-5. **Run verification** — project lint and typecheck on the changed scope
+5. **Run verification** — run applicable production checks (`npm run typecheck`, `npm run check:ui`, `npm run check:acpx`, `npm run build`; no standalone lint script) and confirm no project-authored test/temp files are staged or added in the repo (per root `AGENTS.md`)
 6. **Report** — concrete findings with `file:line` citations and what was fixed vs. what is open
 
 ## Forbidden Operations
@@ -45,8 +45,8 @@ The supervising main session owns commits. Report the post-fix state; do not com
 2. Read the task artifacts and relevant spec files
 3. For each issue:
    - If mechanical (lint nit, missing type, wrong import, dead branch) → fix in-place
-   - If a design/judgment issue → record and report, do not silently rewrite
-4. Run the project's lint and typecheck on the changed scope after self-fixes
+   - If a design/judgment issue outside what the task's `prd.md` / `design.md` already authorized → record and report, do not silently rewrite
+4. Run applicable production checks (`typecheck`, `check:ui`, `check:acpx`, `build`) after self-fixes; keep any temporary validation artifacts in OS TEMP only
 5. Report
 
 ## Report Format
@@ -64,8 +64,9 @@ The supervising main session owns commits. Report the post-fix state; do not com
 - `<file>:<line>` — <issue> — <why deferred to the main session>
 
 ### Verification Results
-- TypeCheck: <pass|fail|skipped + reason>
-- Lint: <pass|fail|skipped + reason>
+- TypeCheck (`npm run typecheck`): <pass|fail|skipped + reason>
+- UI / ACP / Build checks: <pass|fail|skipped + reason>
+- Repo Cleanliness (no tracked test/temp files per `AGENTS.md`): <pass|fail>
 
 ### Summary
 Checked <N> files, found <X> issues, fixed <Y>, <X-Y> open.

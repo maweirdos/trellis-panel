@@ -1,0 +1,68 @@
+import { createContext, useContext, type ComponentType, type ReactNode } from 'react'
+import { LazyStage } from './controls/PageLoading'
+import { EmptyState } from './controls/ui'
+import type { OpenArtifactFrameProps } from './frame-types'
+
+export interface EmbeddedCruxChatConfig {
+  onClose: () => void
+  onOpenSettings?: (agentId: string) => void
+  /** 当外部统一伴随舞台托管顶栏关闭按钮时隐藏内部重复关闭按钮 */
+  hideCloseButton?: boolean
+  /** 开启常驻 CruxBot（摘要、待拍板、托管与盯梢伴随工作台） */
+  assistantMode?: boolean
+  /** 伴随舞台的新对话草稿属于当前任务入口。 */
+  draftContext?: string
+  onDraftApplied?: (nonce: number) => void
+  /** 外部注入到输入框的引用或指令草稿（由递增 nonce 触发一次） */
+  pendingDraft?: { readonly nonce: number; readonly text: string; readonly mode: 'append' | 'replace' } | null
+  /** 直接锁定渲染指定项目目录与已有对话线程（用于聚焦会话与执行舞台复用通用对话组件） */
+  lockedThread?: {
+    readonly root: string
+    readonly threadId: string
+    readonly agentId?: string
+    /** 当外部伴随舞台已渲染页签标题时，合并收敛为单层紧凑上下文顶栏并隐藏重复标题 */
+    readonly compactHeader?: boolean
+    readonly hideDuplicateTitle?: boolean
+    readonly hidePanelButton?: boolean
+    readonly headerLeading?: ReactNode
+    readonly headerTaskKey?: string
+    readonly headerTitle?: string
+    readonly headerInlineMeta?: ReactNode
+    readonly headerTrailingActions?: ReactNode
+    readonly headerStageControls?: ReactNode
+    readonly overflowActions?: (close: () => void) => ReactNode
+    readonly headerExtra?: ReactNode
+    readonly transcriptHeader?: ReactNode
+    readonly composerDock?: ReactNode
+    readonly taskResult?: ReactNode
+    readonly headerActions?: ReactNode
+    /** 统一顶栏工作区浮层的任务执行扩展钩子（隔离副本清理、提交历史、协作动作等） */
+    readonly workspacePopoverExtras?: {
+      readonly onOpenGitHistory?: (targetRoot?: string, initialTab?: 'workspace' | 'history') => void
+      readonly onOpenWorktree?: () => void
+      readonly onOpenParentSession?: () => void
+      readonly extraFooter?: (close: () => void) => ReactNode
+    }
+    /** 外部按需请求打开统一代码变更面板（nonce 递增时触发） */
+    readonly openChangesRequest?: { readonly nonce: number; readonly scope?: 'turn' | 'workspace' | 'branch' }
+  }
+}
+
+interface EmbeddedChatProps {
+  active: boolean
+  embeddedCrux: EmbeddedCruxChatConfig
+}
+
+interface WorkspaceHost {
+  Chat?: ComponentType<EmbeddedChatProps>
+  OpenArtifactFrame?: ComponentType<OpenArtifactFrameProps>
+  WhiteboardEntry?: ComponentType<{ onBack(): void }>
+}
+
+export const WorkspaceHostContext = createContext<WorkspaceHost>({})
+
+export function EmbeddedChat(props: EmbeddedChatProps): JSX.Element {
+  const { Chat } = useContext(WorkspaceHostContext)
+  if (!Chat) return <EmptyState title="请在 crux 桌面端打开对话" />
+  return <LazyStage variant="page" showFallback={props.active}><Chat {...props} /></LazyStage>
+}

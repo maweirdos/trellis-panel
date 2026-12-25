@@ -1,28 +1,35 @@
-import { join, resolve } from 'path'
-import { writeFileSync, readFileSync, statSync } from 'fs'
+import { writeFileSync, readFileSync, statSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import { clipboard } from 'electron'
-import { runReadonlyReview, runPlannerDispatch, abortDispatch } from '../services/channel-dispatch'
-import { broadcastToWindows } from '../services/bridge'
-import { ipcInvoke, ipcEvent } from '../../shared/ipc-channels'
-import { errorText, errorMessage } from '../../shared/errors'
-import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
-import { updateTaskRecordAt } from '../services/scan'
-import { buildHandoffPackage, readPrdContent } from '../services/handoff'
-import { getSettings } from '../services/store'
+import { broadcastToWindows } from '@main/services/bridge'
+import { runReadonlyReview, runPlannerDispatch, abortDispatch } from '@main/services/channel-dispatch'
+import { buildHandoffPackage, readPrdContent } from '@main/services/handoff'
+import { jiraConfig } from '@main/services/integrations/legacy'
+import { resolveBinding, requireProject } from '@main/services/integrations/service'
+import { jiraInstanceIdFor } from '@main/services/jira-instance'
+import { createOrOpenTaskFromJira } from '@main/services/local-task'
+import { runTaskSubtaskCli } from '@main/services/local-task/cli-runner'
+import { updateTaskRecordAt } from '@main/services/scan'
+import { getSettings } from '@main/services/store'
 import {
   getProjectRoot,
   getSnapshot,
   findTask,
   sendSnapshot,
+  sendTaskSnapshot,
   createTaskRecord,
   deleteTaskRecord,
   slugifyTitle,
   markPanelWrite
-} from '../state'
+} from '@main/state'
+import { errorText, errorMessage } from '@shared/errors'
+import { bindingRequestSchema } from '@shared/integrations'
+import { ipcInvoke, ipcEvent } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 /* R0（09-30-r0-trusted-boundary）：task:archive 直写归档（renameSync + 补写 completedAt）
- * 已停用。归档收归外部 Trellis 工作流（task.py archive，含记账提交与 after_archive hook）；
+ * 已停用。归档收归外部 项目工作流（task.py archive，含记账提交与 after_archive hook）；
  * 面板侧的归档能力将随 T4 派单扩展另行设计。WeKnora 归档沉淀一并停用，待归档能力
  * 重设计时接在官方归档路径之后。 */
 
@@ -34,10 +41,11 @@ export function registerTasksIpc(): void {
     const root = getProjectRoot()
     if (!root) return noProject()
     try {
-      updateTaskRecordAt(root, taskDir, patch, expectedMtime)
-      markPanelWrite(join(resolve(taskDir), 'task.json'))
-      sendSnapshot()
-      return { ok: true }
+      const res = updateTaskRecordAt(root, taskDir, patch, expectedMtime)
+      const file = join(resolve(taskDir), 'task.json')
+      markPanelWrite(file)
+      sendTaskSnapshot(file)
+      return { ok: true, ignored: res.ignored }
     } catch (e) {
       const msg = errorMessage(e)
       if (isConflict(e)) return ipcFail(IpcErrorCode.Conflict, msg ?? '任务已被外部修改', { conflict: true })
@@ -81,17 +89,99 @@ export function registerTasksIpc(): void {
 
   handle(ipcInvoke.task.delete, (_e, taskDir: string, expectedMtime?: number) => deleteTaskRecord(taskDir, expectedMtime))
 
-  handle(ipcInvoke.task.createFromJira, (_e, input) => createTaskRecord(input))
+  /**
+   * G4：Jira → 本地任务统一走 LocalTaskService（design §7.2 单一创建器）：
+   * task.py create --no-start + --meta 扁平恢复标识 + 最小 PRD 来源草稿；
+   * 重复点击默认打开已有任务；显式 allowAdditional 才产生一单多任务新增序号。
+   * 兼容旧入参（dirName/title/description/jiraKey/jiraUrl），新增 issueId/
+   * fullDescription/updatedAtMs/allowAdditional（UI 第二片接入）。
+   */
+  handle(ipcInvoke.task.createFromJira, async (_e, input) => {
+    const root = getProjectRoot()
+    if (!root) return noProject()
+    let jira = getSettings().jira
+    let jiraInstanceId = jiraInstanceIdFor(jira.baseUrl, jira.user)
+    const raw = (input ?? {}) as Record<string, unknown>
+    if (raw.integration !== undefined) {
+      const parsed = bindingRequestSchema.safeParse(raw.integration)
+      if (!parsed.success) return ipcFail(IpcErrorCode.InvalidArg, 'Jira 绑定参数无效')
+      try {
+        const resolved = resolveBinding(parsed.data)
+        if (resolved.connection.public.providerId !== 'jira') return ipcFail(IpcErrorCode.InvalidArg, '此绑定不是 Jira 来源')
+        jira = jiraConfig(resolved.connection)
+        jiraInstanceId = resolved.connection.instanceId
+        requireProject(parsed.data.expectedRoot)
+      } catch { return ipcFail(IpcErrorCode.Conflict, 'Jira 绑定或当前项目已变化，请刷新后重试') }
+    }
+    const issueKey = String(raw.jiraKey ?? '').trim()
+    if (issueKey === '') return ipcFail(IpcErrorCode.InvalidArg, '缺少 jiraKey')
+    const issueIdRaw = raw.issueId
+    const issueId =
+      typeof issueIdRaw === 'number' && Number.isSafeInteger(issueIdRaw) && issueIdRaw > 0
+        ? issueIdRaw
+        : null
+    const updatedAtRaw = raw.updatedAtMs
+    const updatedAtMs =
+      typeof updatedAtRaw === 'number' && Number.isSafeInteger(updatedAtRaw) && updatedAtRaw > 0 ? updatedAtRaw : null
+    const fullDescription = typeof raw.fullDescription === 'string' ? raw.fullDescription : null
+    const res = await createOrOpenTaskFromJira({
+      root,
+      instanceId: jiraInstanceId,
+      issueKey,
+      issueId,
+      title: String(raw.title ?? `[${issueKey}]`),
+      summaryDescription: String(raw.description ?? ''),
+      description: fullDescription,
+      url: String(raw.jiraUrl ?? ''),
+      updatedAtMs,
+      priority: (['P0', 'P1', 'P2', 'P3'] as const).includes(raw.priority as 'P0') ? (raw.priority as 'P0') : 'P2',
+      assignee: String(raw.assignee ?? ''),
+      slug: typeof raw.dirName === 'string' && raw.dirName.trim() !== '' ? slugifyTitle(raw.dirName) : undefined,
+      allowAdditional: raw.allowAdditional === true,
+      fetchedAtMs: Date.now()
+    })
+    if (!res.ok) {
+      const code =
+        res.code === 'invalid'
+          ? IpcErrorCode.InvalidArg
+          : res.code === 'conflict'
+            ? IpcErrorCode.Conflict
+            : IpcErrorCode.Io
+      // serviceCode 透传服务侧分级（control_store/cli_failed/conflict/interrupted/…），供 UI 分级展示
+      return ipcFail(code, res.error, { serviceCode: res.code })
+    }
+    if (res.created) sendSnapshot()
+    return {
+      ok: true as const,
+      dirName: res.dirName,
+      created: res.created,
+      already: res.already,
+      archived: res.archived,
+      notes: res.notes
+    }
+  })
 
   handle(ipcInvoke.task.create, (_e, input: { title: string; description: string; priority: string }) => {
     const dirName = slugifyTitle(input.title)
+    // 资料连续性（PF-07/B1）：原始问题随任务落盘为 prd.md 草稿，不留在界面输入框里
+    const prd = [
+      `# ${input.title}`,
+      '',
+      '> 来源：面板普通创建（原始描述，未经整理）',
+      '',
+      '## 原始描述',
+      '',
+      input.description.trim() || '（无）',
+      ''
+    ].join('\n')
     return createTaskRecord({
       dirName,
       title: input.title,
       description: input.description,
       status: 'planning',
       priority: input.priority || 'P2',
-      assignee: getSnapshot()?.meta.developer ?? ''
+      assignee: getSnapshot()?.meta.developer ?? '',
+      prdContent: prd
     })
   })
 
@@ -100,17 +190,17 @@ export function registerTasksIpc(): void {
     const t = findTask(String(dirName))
     if (!t) return ipcFail(IpcErrorCode.NotFound, `任务不存在: ${dirName}`)
     const token = getSettings().bridgeToken
-    return { ok: true as const, url: `trellis-panel://open-task?dir=${encodeURIComponent(t.path)}&t=${token}` }
+    return { ok: true as const, url: `crux://open-task?dir=${encodeURIComponent(t.path)}&t=${token}` }
   })
 
-  /** T3：构建任务交接包（确定性文本；意图由渲染层选择，默认只核对与阅读） */
-  handle(ipcInvoke.task.handoffBuild, (_e, dirName: string, intent: string, includePrd: boolean) => {
+  /** 构建任务交接包（确定性文本；意图由渲染层选择，默认只核对与阅读） */
+  handle(ipcInvoke.task.handoffBuild, async (_e, dirName: string, intent: string, includePrd: boolean) => {
     const root = getProjectRoot()
     if (!root) return noProject()
     const t = findTask(String(dirName))
     if (!t) return ipcFail(IpcErrorCode.NotFound, `任务不存在: ${dirName}`)
     const extra = includePrd ? { prdContent: readPrdContent(t.path) } : undefined
-    return buildHandoffPackage(root, t, String(intent ?? ''), extra)
+    return await buildHandoffPackage(root, t, String(intent ?? ''), extra)
   })
 
   /**
@@ -201,20 +291,42 @@ export function registerTasksIpc(): void {
     return { ok: true }
   })
 
+  /**
+   * B3：父子关联走唯一权威路径 task.py add/remove-subtask（受控命令，实出
+   * 退出码）；替代此前 peek 里只存在于视图层的伪造关联。成功后由快照刷新
+   * 呈现真实 children/parent。
+   */
+  handle(ipcInvoke.task.linkSubtask, async (_e, parentDir: string, childDir: string, remove?: boolean) => {
+    const root = getProjectRoot()
+    if (!root) return noProject()
+    const parent = findTask(String(parentDir))
+    const child = findTask(String(childDir))
+    if (!parent || !child) return ipcFail(IpcErrorCode.NotFound, '父任务或子任务不存在')
+    const res = await runTaskSubtaskCli({ root }, parent.dirName, child.dirName, remove === true)
+    if (res.code !== 0) {
+      const reason = res.aborted ? '执行超时被终止（超时≠成功）' : res.failedToStart ? 'task.py 无法启动' : `退出码 ${res.code}`
+      const detail = (res.stderr || res.stdout).trim().split('\n').slice(-3).join(' ').slice(0, 200)
+      return ipcFail(IpcErrorCode.Io, `task.py ${remove ? 'remove-subtask' : 'add-subtask'} 失败（${reason}）${detail ? `：${detail}` : ''}`)
+    }
+    sendSnapshot()
+    return { ok: true as const }
+  })
+
   handle(ipcInvoke.task.writeArtifact, (_e, dirName: string, fileName: string, content: string) => {
     const root = getProjectRoot()
     if (!root) return noProject()
     const t = findTask(String(dirName))
     if (!t) return ipcFail(IpcErrorCode.NotFound, `任务不存在: ${dirName}`)
     const name = String(fileName ?? '').trim()
-    if (!/^[\w.-]+\.(md|markdown|txt|yaml|yml|json)$/i.test(name)) {
-      return ipcFail(IpcErrorCode.InvalidArg, '文件名不合法（仅允许 md/txt/yaml/json）')
+    // 允许中文等安全字符；仅禁止路径分隔符与 Windows 非法字符，防止逃出任务目录
+    if (!name || /[\\/:*?"<>|\r\n]/.test(name) || !/\.(md|markdown|txt|yaml|yml|json)$/i.test(name)) {
+      return ipcFail(IpcErrorCode.InvalidArg, '文件名不合法（仅允许 md/markdown/txt/yaml/yml/json，且不含路径分隔符）')
     }
     try {
       const p = join(t.path, name)
       writeFileSync(p, String(content ?? ''), 'utf-8')
       markPanelWrite(p)
-      sendSnapshot()
+      sendTaskSnapshot(p)
       return { ok: true, path: p }
     } catch (e) {
       return ipcFail(IpcErrorCode.Io, errorText(e, '写入失败'))

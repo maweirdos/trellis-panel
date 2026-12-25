@@ -1,0 +1,4 @@
+interface:
+  display_name: "UI & Motion"
+  short_description: "Crux 全局 UI、样式、动效与交互设计规范：严禁冗余描述文字、按状态变化精修动效、高信噪比降噪与多任务体验重构"
+  default_prompt: "使用 $ui-and-motion 按 Crux 的视觉规范、零描述文字红线与状态变化动效标准审查或优化当前界面：对标顶级桌面产品范式，推演二三阶影响，落地符合 DESIGN.md 与 MOTION.md 的交互与样式方案并完成验收。"

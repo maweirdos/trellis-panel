@@ -1,0 +1,275 @@
+/* ============================================================
+   Crux Onboarding Shell — Spacious Adaptive Asymmetric Split
+   All radii strictly consume canonical --my-radius-* tokens.
+   All theme surfaces derive from canonical --my-* tokens.
+   ============================================================ */
+
+.onboarding-shell {
+  --ob-stage-bg: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--my-bg-shell) 86%, var(--my-bg-canvas)) 0%,
+    var(--my-bg-sidebar) 70%,
+    color-mix(in oklab, var(--my-bg-panel) 90%, var(--my-bg-shell)) 100%
+  );
+  --ob-stage-dot: color-mix(in oklab, var(--my-txt-primary) 9%, transparent);
+  --ob-stage-vignette: radial-gradient(
+    85% 75% at 50% 45%,
+    transparent 26%,
+    color-mix(in oklab, var(--my-bg-shell) 72%, transparent) 100%
+  );
+  --ob-stage-hill: color-mix(in oklab, var(--my-txt-primary) 9%, var(--my-bg-sidebar));
+  --ob-stage-card: var(--my-bg-panel);
+  --ob-stage-card-elev: var(--my-bg-elevated);
+  --ob-stage-skel: color-mix(in oklab, var(--my-txt-primary) 9.5%, transparent);
+  --ob-stage-skel-hi: color-mix(in oklab, var(--my-txt-primary) 19%, transparent);
+
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--my-bg-canvas);
+  color: var(--my-txt-primary);
+  font-family: var(--my-font-sans);
+}
+
+[data-my-theme='light'] .onboarding-shell {
+  --ob-stage-bg: linear-gradient(
+    180deg,
+    var(--my-bg-shell) 0%,
+    var(--my-bg-sidebar) 68%,
+    color-mix(in oklab, var(--my-txt-primary) 6%, var(--my-bg-shell)) 100%
+  );
+  --ob-stage-dot: color-mix(in oklab, var(--my-txt-primary) 8.5%, transparent);
+  --ob-stage-vignette: radial-gradient(
+    85% 75% at 50% 45%,
+    transparent 30%,
+    color-mix(in oklab, var(--my-bg-shell) 76%, transparent) 100%
+  );
+  --ob-stage-hill: color-mix(in oklab, var(--my-txt-primary) 8%, var(--my-bg-shell));
+  --ob-stage-card: var(--my-bg-canvas);
+  --ob-stage-card-elev: var(--my-bg-canvas);
+}
+
+[data-my-theme='midnight'] .onboarding-shell {
+  --ob-stage-bg: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--my-bg-blue-primary) 6%, var(--my-bg-shell)) 0%,
+    color-mix(in oklab, var(--my-bg-blue-primary) 7%, var(--my-bg-sidebar)) 70%,
+    color-mix(in oklab, var(--my-bg-blue-primary) 12%, var(--my-bg-panel)) 100%
+  );
+  --ob-stage-dot: color-mix(in oklab, var(--my-txt-blue-primary) 14%, transparent);
+  --ob-stage-hill: color-mix(in oklab, var(--my-bg-blue-primary) 14%, var(--my-bg-panel));
+}
+
+/* Native Frameless Titlebar Strip */
+.onboarding-shell__topbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  height: var(--my-space-36);
+  padding: 0 var(--my-space-6);
+}
+
+.onboarding-shell__win-controls {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+}
+
+.onboarding-shell__win-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--my-space-40);
+  height: 100%;
+  border: 0;
+  border-radius: var(--my-radius-none);
+  background: transparent;
+  color: var(--my-txt-icon-secondary);
+  cursor: pointer;
+  transition: background var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.onboarding-shell__win-btn:hover {
+  background: var(--my-bg-layer-1-active);
+  color: var(--my-txt-primary);
+}
+
+.onboarding-shell__win-btn.is-danger:hover {
+  background: var(--my-bg-danger-primary);
+  color: var(--my-txt-on-color);
+}
+
+/* Asymmetric 52:48 Split Grid */
+.onboarding-shell__grid {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(460px, 52%) 1fr;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 var(--my-space-16) var(--my-space-16) 0;
+}
+
+.onboarding-shell__left {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--my-space-6) var(--my-space-48) var(--my-space-20) var(--my-space-48);
+}
+
+/* Slim 3-Segment Step Bar */
+.onboarding-shell__top {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+}
+
+.onboarding-shell__track {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-12);
+}
+
+.onboarding-shell__bars {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+}
+
+.onboarding-shell__bar {
+  appearance: none;
+  width: var(--my-space-16);
+  height: var(--my-space-3);
+  padding: 0;
+  border: 0;
+  border-radius: var(--my-radius-full);
+  background: var(--my-border-strong);
+  cursor: pointer;
+  transition: width var(--my-motion-normal) var(--my-ease-spring), background var(--my-motion-fast) var(--my-ease-out);
+}
+
+.onboarding-shell__bar:disabled {
+  cursor: default;
+}
+
+.onboarding-shell__bar.is-done {
+  background: var(--my-txt-tertiary);
+}
+
+.onboarding-shell__bar.is-active {
+  width: var(--my-space-28);
+  background: var(--my-txt-primary);
+}
+
+.onboarding-shell__bar:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-3);
+}
+
+.onboarding-shell__step-meta {
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Vertically Centered Spacious Step Body (safe overflow via margin: auto 0) */
+.onboarding-shell__body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: var(--my-space-16) var(--my-space-10) var(--my-space-16) var(--my-space-10);
+  margin: 0 calc(var(--my-space-10) * -1);
+}
+
+.onboarding-shell__inner {
+  width: 100%;
+  max-width: 452px;
+  margin: auto 0;
+}
+
+.onboarding-shell__footer {
+  flex: none;
+  min-width: 0;
+  padding-top: var(--my-space-12);
+}
+
+/* Right Atmospheric Dot-Matrix × Horizon Stage */
+.onboarding-shell__stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--my-space-36) var(--my-space-32);
+  overflow: hidden;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background-image:
+    var(--ob-stage-vignette),
+    radial-gradient(var(--ob-stage-dot) 1.1px, transparent 1.1px),
+    var(--ob-stage-bg);
+  background-size: 100% 100%, 18px 18px, 100% 100%;
+}
+
+.onboarding-shell__stage-canvas {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+.onboarding-shell__horizon {
+  position: absolute;
+  right: -4%;
+  bottom: calc(var(--my-space-22) * -1);
+  left: -4%;
+  z-index: 1;
+  height: var(--my-space-112);
+  color: var(--ob-stage-hill);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+@media (max-width: 860px) {
+  .onboarding-shell__grid {
+    grid-template-columns: 1fr;
+    padding: 0;
+  }
+
+  .onboarding-shell__stage {
+    display: none;
+  }
+
+  .onboarding-shell__left {
+    width: 100%;
+    max-width: 540px;
+    margin: 0 auto;
+    padding: var(--my-space-6) var(--my-space-28) var(--my-space-24);
+  }
+}
+
+@media (max-height: 540px) {
+  .onboarding-shell__topbar {
+    height: var(--my-space-28);
+  }
+
+  .onboarding-shell__left {
+    padding-top: var(--my-space-2);
+    padding-bottom: var(--my-space-12);
+  }
+}

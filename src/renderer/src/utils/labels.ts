@@ -1,4 +1,4 @@
-import type { TaskPhase } from '../../../shared/types'
+import type { TaskPhase } from '@shared/types'
 
 /** Canonical status values are English on disk; UI always shows Chinese. */
 export const STATUS_LABEL: Record<string, string> = {
@@ -36,7 +36,7 @@ export const PHASE_LABEL: Record<TaskPhase, string> = {
   unknown: '未知阶段'
 }
 
-/** Jira statusCategory.key → trellis status. Locale-independent. */
+/** Jira statusCategory.key → project status. Locale-independent. */
 export const JIRA_CATEGORY_STATUS: Record<string, string> = {
   new: 'planning',
   indeterminate: 'in_progress',

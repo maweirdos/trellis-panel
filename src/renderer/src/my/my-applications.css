@@ -1,0 +1,130 @@
+/* Application surfaces compose the shared shell and control tokens. */
+.my-root .my-applications-popup {
+  display: flex;
+  flex-direction: column;
+  width: min(var(--my-application-panel-width), calc(100vw - var(--my-space-32)));
+  max-height: calc(100dvh - var(--my-workspace-header-height) - var(--my-space-32));
+  min-height: 0;
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-ui);
+  line-height: var(--my-line-ui);
+  -webkit-app-region: no-drag;
+}
+.my-root .my-application-popup-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.my-root .my-applications-popup > header > div > h2 {
+  color: var(--my-txt-item-title);
+  font-size: var(--my-text-item-title);
+  font-weight: var(--my-weight-medium);
+  line-height: var(--my-line-ui);
+}
+.my-root .my-applications-popup > header > div > p {
+  color: var(--my-txt-item-description);
+  font-size: var(--my-text-item-description);
+  font-weight: var(--my-weight-normal);
+  line-height: var(--my-line-ui);
+}
+.my-root .my-application-trigger { display: inline-flex; }
+.my-root .my-application-list { display: grid; min-width: 0; gap: var(--my-space-12); }
+.my-root .my-application-popup-body > .my-application-list { gap: var(--my-space-8); padding: var(--my-space-4) var(--my-space-6) var(--my-space-12); }
+.my-root .my-application-card {
+  min-width: 0;
+  padding: var(--my-space-12);
+  border: var(--my-space-1) solid var(--my-border-subtle);
+  border-radius: var(--my-radius-lg);
+  background: var(--my-bg-layer-1);
+}
+.my-root .my-application-card > * { min-width: 0; }
+.my-root .my-application-card > div:first-child > div:first-child > h3 {
+  color: var(--my-txt-item-title);
+  font-size: var(--my-text-item-title);
+  font-weight: var(--my-weight-medium);
+  line-height: var(--my-line-ui);
+}
+.my-root .my-application-card > div:first-child > div:first-child > p {
+  color: var(--my-txt-item-description);
+  font-size: var(--my-text-item-description);
+  font-weight: var(--my-weight-normal);
+  line-height: var(--my-line-ui);
+}
+.my-root .my-application-empty { display: flex; min-width: 0; flex-direction: column; align-items: center; justify-content: center; gap: var(--my-space-8); padding: var(--my-space-32) var(--my-space-16); color: var(--my-txt-secondary); font-size: var(--my-text-sm); text-align: center; }
+.my-root .my-application-message { display: flex; min-width: 0; align-items: center; flex-wrap: wrap; gap: var(--my-space-8); padding: var(--my-space-8); border: var(--my-space-1) solid var(--my-border-subtle); border-radius: var(--my-radius-md); font-size: var(--my-text-xs); line-height: var(--my-line-ui); overflow-wrap: anywhere; }
+.my-root .my-application-output { min-width: 0; margin-top: var(--my-space-12); overflow: hidden; border: var(--my-space-1) solid var(--my-border-subtle); border-radius: var(--my-radius-md); background: var(--my-bg-canvas); }
+.my-root .my-application-console { min-height: var(--my-space-80); max-height: var(--my-application-console-height); margin: 0; overflow: auto; padding: var(--my-space-12); color: var(--my-txt-secondary); font-family: var(--my-font-mono); font-size: var(--my-text-xs); line-height: var(--my-line-document); tab-size: 2; white-space: pre; }
+.my-root .my-application-console.is-compact { max-height: var(--my-space-192); }
+.my-root .my-application-dialog { display: flex; max-height: var(--my-modal-max-height); min-width: 0; flex-direction: column; }
+.my-root .my-application-form { display: flex; min-width: 0; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: var(--my-space-16); padding: var(--my-space-20); overflow-y: auto; overscroll-behavior: contain; }
+.my-root .my-application-form-grid { display: grid; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--my-space-12); }
+.my-root .my-application-field { display: flex; min-width: 0; flex-direction: column; gap: var(--my-space-6); overflow-wrap: anywhere; }
+.my-root .my-application-field > span:first-child {
+  color: var(--my-txt-item-title);
+  font-size: var(--my-text-item-title);
+  font-weight: var(--my-weight-medium);
+  line-height: var(--my-line-ui);
+}
+.my-root .my-application-field .my-input { min-width: 0; }
+.my-root .my-application-field textarea { resize: vertical; }
+.my-root .my-application-override { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr) auto; gap: var(--my-space-8); align-items: center; }
+.my-root .my-application-override input[type='password'] { grid-column: 1 / -1; }
+@media (max-width: 640px) {
+  .my-root .my-application-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .my-root .my-application-trigger-label { display: none; }
+  .my-root .my-window-search { justify-content: center; flex-shrink: 0; padding-inline: var(--my-space-4); }
+  .my-root .my-window-search > span, .my-root .my-window-search > kbd { display: none; }
+}
+
+/* The named selector, configuration manager and dock share application data. */
+.my-root .my-window-header .my-project-switcher { max-width: 100%; }
+.my-root .my-run-toolbar { display: flex; min-width: 0; flex-shrink: 0; align-items: center; gap: var(--my-space-2); margin-inline-end: var(--my-space-8); }
+.my-root .my-run-config-trigger { gap: var(--my-space-6); max-width: var(--my-space-224); min-width: 0; }
+.my-root .my-run-config-options { display: flex; flex-direction: column; gap: var(--my-space-2); max-height: var(--my-space-288); overflow-y: auto; padding: var(--my-space-4) 0; scrollbar-gutter: auto; }
+.my-root .my-run-config-manager { display: flex; min-width: 0; min-height: 0; height: min(var(--my-modal-max-height), calc(100dvh - var(--my-space-96))); flex-direction: column; }
+.my-root .my-run-config-header { display: flex; flex-shrink: 0; align-items: center; gap: var(--my-space-12); padding: var(--my-space-16) var(--my-space-20); border-bottom: var(--my-space-1) solid var(--my-border-subtle); }
+.my-root .my-run-config-layout { display: grid; min-height: 0; min-width: 0; flex: 1; grid-template-columns: var(--my-run-config-list-width) minmax(0, 1fr); }
+.my-root .my-run-config-layout[hidden] { display: none; }
+.my-root .my-run-config-sidebar { display: flex; min-height: 0; min-width: 0; flex-direction: column; border-right: var(--my-space-1) solid var(--my-border-subtle); background: var(--my-bg-layer-1); }
+.my-root .my-run-config-tools { display: flex; flex-shrink: 0; align-items: center; gap: var(--my-space-4); padding: var(--my-space-8); border-bottom: var(--my-space-1) solid var(--my-border-subtle); }
+.my-root .my-run-config-entries { min-height: 0; flex: 1; overflow: auto; padding: var(--my-space-4); }
+.my-root .my-run-config-entry { display: flex; width: 100%; min-width: 0; align-items: center; gap: var(--my-space-8); padding: var(--my-space-8); border-radius: var(--my-control-radius); color: var(--my-txt-item-title); text-align: left; font-size: var(--my-text-item-title); font-weight: var(--my-weight-medium); line-height: var(--my-line-ui); }
+.my-root .my-run-config-entry:hover:not(:disabled) { background: var(--my-bg-navigation-hover); }
+.my-root .my-run-config-entry.is-selected { background: var(--my-bg-navigation-selected); color: var(--my-txt-primary); }
+.my-root .my-run-config-entry:disabled { cursor: wait; }
+.my-root .my-run-config-dirty { flex-shrink: 0; color: var(--my-txt-secondary); }
+.my-root .my-run-config-detail { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
+.my-root .my-run-configuration-editor { flex: 1; min-height: 0; }
+.my-root .my-run-config-running { flex-shrink: 0; padding: var(--my-space-8) var(--my-space-20); border-bottom: var(--my-space-1) solid var(--my-border-subtle); }
+.my-root .my-run-config-notice { padding: var(--my-space-24); }
+.my-root .my-run-dock { position: relative; display: flex; min-width: 0; flex-shrink: 0; flex-direction: column; border-top: var(--my-space-1) solid var(--my-border-subtle); background: var(--my-bg-layer-2); color: var(--my-txt-primary); -webkit-app-region: no-drag; }
+.my-root .my-run-dock.is-expanded { height: var(--my-run-dock-default-height); min-height: min(var(--my-run-dock-min-height), var(--my-run-dock-max-height)); max-height: var(--my-run-dock-max-height); }
+.my-root .my-run-dock-header { display: flex; min-width: 0; flex-shrink: 0; align-items: center; gap: var(--my-space-4); min-height: var(--my-space-40); padding-inline: var(--my-space-8); border-bottom: var(--my-space-1) solid var(--my-border-subtle); }
+.my-root .my-run-dock-tabs { display: flex; min-width: 0; flex: 1; align-items: center; gap: var(--my-space-4); overflow-x: auto; }
+.my-root .my-run-dock-tab { display: inline-flex; min-width: 0; max-width: var(--my-space-224); flex-shrink: 0; align-items: center; border-radius: var(--my-control-radius); }
+.my-root .my-run-dock-tab.is-active { background: var(--my-bg-layer-1); }
+.my-root .my-run-dock-tab > [role='tab'] { min-width: 0; }
+.my-root .my-run-dock-tab > .my-tooltip-anchor { flex-shrink: 0; }
+.my-root .my-run-dock-content { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
+.my-root .my-run-dock-status { display: flex; flex-shrink: 0; flex-wrap: wrap; gap: var(--my-space-12); padding: var(--my-space-6) var(--my-space-12); font-size: var(--my-text-xs); }
+.my-root .my-application-output.is-docked { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; margin: 0; border: 0; border-radius: 0; }
+.my-root .my-application-output.is-docked .my-application-console { flex: 1; min-height: 0; max-height: none; }
+.my-root .my-run-dock-probe { position: absolute; width: 0; visibility: hidden; pointer-events: none; }
+.my-root .my-run-dock-probe-min { height: var(--my-run-dock-min-height); }
+.my-root .my-run-dock-probe-max { height: var(--my-run-dock-max-height); }
+.my-root .my-run-dock-probe-default { height: var(--my-run-dock-default-height); }
+.my-root .my-run-dock-resize { position: absolute; z-index: var(--my-z-resize); inset-inline: 0; top: calc(var(--my-space-2) * -1); height: var(--my-space-6); cursor: ns-resize; touch-action: none; }
+.my-root .my-run-dock-resize:focus-visible { outline: var(--my-space-1) solid var(--my-focus-ring); outline-offset: var(--my-space-1); background: var(--my-bg-layer-1-active); }
+.my-root .my-run-dock.is-resizing { user-select: none; }
+@media (max-width: 1100px) {
+  .my-root .my-window-search > kbd { display: none; }
+}
+@media (max-width: 640px) {
+  .my-root .my-run-config-trigger { max-width: var(--my-space-112); }
+  .my-root .my-run-config-layout { display: flex; flex-direction: column; }
+  .my-root .my-run-config-sidebar { max-height: var(--my-space-160); flex-shrink: 0; border-right: 0; border-bottom: var(--my-space-1) solid var(--my-border-subtle); }
+  .my-root .my-run-config-layout[hidden] { display: none; }
+  .my-root .my-run-config-tools { padding: var(--my-space-4) var(--my-space-8); }
+  .my-root .my-run-config-entries { display: flex; max-height: var(--my-space-96); gap: var(--my-space-8); }
+  .my-root .my-run-config-entries > section { min-width: var(--my-space-112); }
+  .my-root .my-run-config-entry { padding: var(--my-space-6); }
+  .my-root .my-run-config-detail { flex: 1; }
+  .my-root .my-run-configuration-editor .my-application-form { padding: var(--my-space-12); gap: var(--my-space-12); }
+  .my-root .my-run-configuration-editor footer { padding: var(--my-space-8) var(--my-space-12); }
+}

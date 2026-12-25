@@ -1,60 +1,18 @@
-import { existsSync, readdirSync, readFileSync, writeFileSync, rmSync, mkdirSync, statSync } from 'fs'
-import { join } from 'path'
-import { getSettings } from './store'
+import { existsSync, writeFileSync, rmSync, mkdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import type { FlowDef } from '@shared/types'
 import { aiChat } from './ai'
+import { flowsDir, listFlows, readFlow } from './flow-list'
 import { GatewayManager } from './gateway/manager'
-import type { FlowDef, FlowSummary } from '../../shared/types'
+import { getSettings } from './store'
+
+export { listFlows, readFlow }
 
 /**
  * AI 工作流（Flow）：.trellis/flows/<id>.flow.json。
  * 自然语言 → AI 生成 Flow DSL（阶段 / 子代理 / 工具 / 门禁 / 钩子）→ 保存 → 运行时执行。
  * 设计借鉴 subagent 编排系统的核心概念，但面向不懂编程的用户：JSON、中文步骤名、一键运行。
  */
-
-function flowsDir(root: string): string {
-  return join(root, '.trellis', 'flows')
-}
-
-export function listFlows(root: string): FlowSummary[] {
-  const dir = flowsDir(root)
-  const out: FlowSummary[] = []
-  if (!existsSync(dir)) return out
-  for (const name of readdirSync(dir).sort()) {
-    if (!name.endsWith('.flow.json')) continue
-    try {
-      const def = JSON.parse(readFileSync(join(dir, name), 'utf-8')) as FlowDef
-      if (!def?.id || !Array.isArray(def.phases)) continue
-      out.push(summarize(def, join(dir, name)))
-    } catch {
-      // 单个损坏文件跳过
-    }
-  }
-  return out
-}
-
-function summarize(def: FlowDef, path: string): FlowSummary {
-  return {
-    id: def.id,
-    name: def.name,
-    description: def.description,
-    phaseCount: def.phases.length,
-    stepCount: def.phases.reduce((n, p) => n + p.steps.length, 0),
-    inputNames: (def.inputs ?? []).map((i) => i.name),
-    updatedAt: def.updatedAt ?? 0,
-    path
-  }
-}
-
-export function readFlow(root: string, id: string): FlowDef | null {
-  if (!/^[A-Za-z0-9_-]+$/.test(id)) return null
-  const p = join(flowsDir(root), `${id}.flow.json`)
-  if (!existsSync(p)) return null
-  try {
-    return JSON.parse(readFileSync(p, 'utf-8')) as FlowDef
-  } catch {
-    return null
-  }
-}
 
 /** 结构校验：返回用户可读的问题清单（空数组 = 通过） */
 export function validateFlow(def: unknown): string[] {
@@ -148,7 +106,7 @@ const GEN_SYSTEM = `你是工作流设计师。根据用户的自然语言需求
 
 设计原则：
 1. 面向不懂编程的用户：所有 name 用中文短句说清「这一步为用户做什么」；阶段讲一个完整故事（如「调研背景」「产出结论」）
-2. 子代理各司其职：一个步骤只做一件事；需要查证项目事实的 agent 配 tools（kb_search 查知识库、trellis_list_tasks 查任务）
+2. 子代理各司其职：一个步骤只做一件事；需要查证项目事实的 agent 配 tools（kb_search 查知识库、crux_list_tasks 查任务）
 3. 关键产出要设门禁（gate）：如报告类步骤检查 minLength 与 contains；失败 goto 带反馈重试一次
 4. 后一步用 {{vars.变量名}} 引用前一步产出，串成流水线
 5. inputs 只留真正会变的（如调研主题），能推导的给 default
@@ -250,8 +208,8 @@ export function builtinTemplates(): FlowDef[] {
           id: 'p1',
           name: '收集项目现状',
           steps: [
-            { kind: 'tool', id: 't1', name: '读取任务清单', tool: 'trellis_list_tasks', args: {}, saveOutputAs: 'tasks' },
-            { kind: 'tool', id: 't2', name: '读取规范清单', tool: 'trellis_list_specs', args: {}, saveOutputAs: 'specs' }
+            { kind: 'tool', id: 't1', name: '读取任务清单', tool: 'crux_list_tasks', args: {}, saveOutputAs: 'tasks' },
+            { kind: 'tool', id: 't2', name: '读取规范清单', tool: 'crux_list_specs', args: {}, saveOutputAs: 'specs' }
           ]
         },
         {

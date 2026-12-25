@@ -1,0 +1,780 @@
+.my-root .my-result-card { display: flex; align-items: center; gap: var(--my-space-12); min-width: 0; padding: var(--my-space-12); border: 1px solid var(--my-border-subtle); border-radius: var(--my-radius-lg); background: var(--my-bg-layer-2); color: var(--my-txt-primary); }
+.my-root .my-result-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 var(--my-space-36); width: var(--my-space-36); height: var(--my-space-36); border: 1px solid var(--my-border-subtle); border-radius: var(--my-radius-md); background: var(--my-bg-layer-3); color: var(--my-txt-secondary); }
+.my-root .my-result-icon>svg { width: var(--my-space-18); height: var(--my-space-18); }
+.my-root .my-result-content { flex: 1; min-width: 0; }
+.my-root .my-result-title { overflow-wrap: anywhere; }
+.my-root .my-result-description { margin-top: var(--my-space-3); overflow-wrap: anywhere; }
+.my-root .my-result-action { flex: 0 0 auto; margin-left: auto; }
+.my-root .my-result-card.is-danger .my-result-icon { border-color: var(--my-border-danger-subtle); background: var(--my-bg-danger-subtle); color: var(--my-txt-danger-primary); }
+.my-root .my-result-card.is-warning .my-result-icon { border-color: var(--my-border-warning-subtle); background: var(--my-bg-warning-subtle); color: var(--my-txt-warning-primary); }
+.my-root .my-result-card:is(.is-danger, .is-warning) .my-result-title { color: var(--my-txt-primary); }
+.my-root .my-result-card:is(.is-danger, .is-warning) .my-result-description { line-height: var(--my-line-document); color: var(--my-txt-secondary); }
+@media (max-width: 480px) { .my-root .my-result-card { flex-wrap: wrap; gap: var(--my-space-8); }.my-root .my-result-content { flex-basis: calc(100% - var(--my-space-44)); } }
+
+/* Persistent operation feedback: one neutral frame, semantic icon, bounded diagnostics. */
+.my-root .my-feedback { display: flex; align-items: flex-start; gap: var(--my-space-10); min-width: 0; border: 1px solid var(--my-border-subtle-1); border-radius: var(--my-radius-base); background: var(--my-bg-layer-2); color: var(--my-txt-primary); }
+.my-root .my-feedback.is-card { padding: var(--my-space-14); }
+.my-root .my-feedback.is-compact { align-items: center; padding: var(--my-space-8) var(--my-space-10); }
+.my-root .my-feedback.is-inline { display: block; border: 0; border-radius: 0; background: transparent; color: var(--my-txt-primary); }
+.my-root .my-feedback-inline-toggle { display: flex; inline-size: fit-content; max-inline-size: 100%; align-items: center; gap: var(--my-space-6); min-height: var(--my-control-height-sm); margin-inline: calc(var(--my-space-8) * -1); padding: var(--my-space-2) var(--my-space-8); border-radius: var(--my-control-radius); color: var(--my-txt-primary); text-align: start; cursor: pointer; transition: background var(--my-motion-fast) var(--my-ease-out); }
+.my-root .my-feedback-inline-toggle:hover, .my-root .my-feedback-inline-toggle:active { background: var(--my-bg-layer-transparent-hover); }
+.my-root .my-feedback-inline-toggle:active { background: var(--my-bg-layer-transparent-active); }
+.my-root .my-feedback-inline-toggle:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: var(--my-space-2); }
+.my-root .my-feedback-inline-static { display: flex; inline-size: fit-content; max-inline-size: 100%; align-items: center; gap: var(--my-space-6); min-height: var(--my-control-height-sm); color: var(--my-txt-primary); }
+.my-root .my-feedback-icon { display: inline-flex; flex: 0 0 auto; align-items: center; justify-content: center; width: var(--my-space-14); height: var(--my-space-14); border-radius: var(--my-control-radius); background: transparent; color: var(--my-txt-danger-primary); }
+.my-root .my-feedback:not(.is-inline) .my-feedback-icon { flex-basis: var(--my-space-28); width: var(--my-space-28); height: var(--my-space-28); border: 1px solid var(--my-border-danger-subtle); background: var(--my-bg-danger-subtle); }
+.my-root .my-feedback.is-warning .my-feedback-icon { color: var(--my-txt-warning-primary); }
+.my-root .my-feedback:not(.is-inline).is-warning .my-feedback-icon { border-color: var(--my-border-warning-subtle); background: var(--my-bg-warning-subtle); }
+.my-root .my-feedback-icon svg { width: var(--my-space-16); height: var(--my-space-16); }
+.my-root .my-feedback.is-inline .my-feedback-icon svg { width: var(--my-space-14); height: var(--my-space-14); }
+.my-root .my-feedback-content { flex: 1; min-width: 0; }
+.my-root .my-feedback-title { overflow-wrap: anywhere; }
+.my-root .my-feedback.is-inline .my-feedback-title { color: var(--my-txt-secondary); }
+.my-root .my-feedback-description { margin-top: var(--my-space-3); overflow-wrap: anywhere; }
+.my-root .my-feedback.is-compact .my-feedback-description { margin-top: var(--my-space-2); }
+.my-root .my-feedback-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--my-space-8); margin-top: var(--my-space-8); }
+.my-root .my-feedback-action, .my-root .my-feedback-button { min-height: var(--my-space-28); }
+.my-root .my-feedback-action { display: inline-flex; align-items: center; justify-content: center; gap: var(--my-space-4); padding: var(--my-space-4) var(--my-space-8); border-radius: var(--my-control-radius); background: var(--my-bg-layer-transparent); font-size: var(--my-text-xs); font-weight: var(--my-weight-normal); color: var(--my-txt-secondary); transition: background var(--my-motion-fast), color var(--my-motion-fast); }
+.my-root .my-feedback-action:hover:not(:disabled), .my-root .my-feedback-action:active:not(:disabled) { background: var(--my-bg-layer-2-hover); color: var(--my-txt-primary); }
+.my-root .my-feedback-action:active:not(:disabled) { background: var(--my-bg-layer-2-active); }
+.my-root .my-feedback-action:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: var(--my-space-2); }
+.my-root .my-feedback-chevron { transition: transform var(--my-motion-fast); }
+.my-root .my-feedback-inline-toggle > .my-feedback-chevron { flex-shrink: 0; color: var(--my-txt-tertiary); }
+.my-root .my-feedback-chevron.is-open { transform: rotate(90deg); }
+/* Horizontal bar and compact sidebar card variants: placed after base icon rules so exact icon sizes win. */
+.my-root .my-feedback.is-bar { flex-direction: column; align-items: stretch; gap: 0; padding: 0; background: var(--my-bg-panel); box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100); }
+.my-root .my-feedback.is-bar + .my-feedback.is-bar,
+.my-root .my-feedback.is-bar-compact + .my-feedback.is-bar-compact { margin-top: var(--my-space-8); }
+.my-root .my-feedback-bar-main { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--my-space-12); height: var(--my-space-64); min-width: 0; padding: 0 var(--my-space-14); }
+.my-root .my-feedback.is-bar .my-feedback-icon { flex: 0 0 var(--my-space-36); width: var(--my-space-36); height: var(--my-space-36); border-radius: var(--my-radius-base); }
+.my-root .my-feedback.is-bar .my-feedback-icon svg { width: var(--my-space-18); height: var(--my-space-18); }
+.my-root .my-feedback.is-bar .my-feedback-content { flex: 1 1 0; min-width: 0; overflow: hidden; }
+.my-root .my-feedback.is-bar .my-feedback-title-row,
+.my-root .my-feedback.is-bar-compact .my-feedback-title-row { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.my-root .my-feedback.is-bar .my-feedback-title,
+.my-root .my-feedback.is-bar-compact .my-feedback-title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; color: var(--my-txt-primary); }
+.my-root .my-feedback.is-bar .my-feedback-description { margin-top: var(--my-space-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; color: var(--my-txt-secondary); line-height: var(--my-line-ui); }
+.my-root .my-feedback-bar-actions { display: flex; flex: 0 0 auto; flex-wrap: nowrap; align-items: center; gap: var(--my-space-6); margin-left: auto; }
+.my-root .my-feedback-bar-actions > * { flex-shrink: 0; white-space: nowrap; }
+.my-root .my-feedback:is(.is-bar, .is-bar-compact) :is(.my-feedback-bar-actions, .my-feedback-compact-actions) .my-control {
+  height: var(--my-control-height-sm);
+  padding-inline: var(--my-space-10);
+  gap: var(--my-space-4);
+  border: 1px solid var(--my-border-subtle-1);
+  background: var(--my-bg-layer-transparent);
+  box-shadow: none;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+}
+.my-root .my-feedback:is(.is-bar, .is-bar-compact) :is(.my-feedback-bar-actions, .my-feedback-compact-actions) .my-control:hover:not(:disabled):not([aria-disabled='true']) {
+  border-color: var(--my-border-strong-1);
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+.my-root .my-feedback:is(.is-bar, .is-bar-compact) :is(.my-feedback-bar-actions, .my-feedback-compact-actions) .my-control:active:not(:disabled):not([aria-disabled='true']) {
+  background: var(--my-bg-layer-transparent-active);
+  color: var(--my-txt-primary);
+}
+.my-root .my-feedback:is(.is-bar, .is-bar-compact) :is(.my-feedback-bar-actions, .my-feedback-compact-actions) .my-control:is(:disabled, [aria-disabled='true']) {
+  border-color: var(--my-border-disabled);
+  background: var(--my-bg-layer-transparent);
+  color: var(--my-txt-disabled);
+}
+.my-root .my-feedback-bar-toggle .my-feedback-chevron { color: var(--my-txt-tertiary); }
+.my-root .my-feedback-bar-toggle:hover:not(:disabled) .my-feedback-chevron { color: var(--my-txt-secondary); }
+.my-root .my-feedback.is-bar-compact { flex-direction: column; align-items: stretch; gap: var(--my-space-6); padding: var(--my-space-8) var(--my-space-10); border-color: var(--my-border-subtle); background: var(--my-bg-layer-2); box-shadow: none; }
+.my-root .my-feedback-compact-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--my-space-6); min-width: 0; }
+.my-root .my-feedback.is-bar-compact .my-feedback-icon { flex: 0 0 var(--my-space-20); width: var(--my-space-20); height: var(--my-space-20); border-radius: var(--my-radius-base); }
+.my-root .my-feedback.is-bar-compact .my-feedback-icon svg { width: var(--my-space-12); height: var(--my-space-12); }
+.my-root .my-feedback.is-bar-compact .my-feedback-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; margin-top: 0; color: var(--my-txt-secondary); line-height: var(--my-line-ui); }
+.my-root .my-feedback-compact-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--my-space-6); }
+.my-root .my-feedback-compact-actions.is-inline { margin-left: auto; }
+.my-root .my-feedback-compact-actions > * { flex-shrink: 0; white-space: nowrap; }
+.my-root .my-feedback.is-bar-compact .my-feedback-bar-details { padding: var(--my-space-8) 0 0; }
+.my-root .my-feedback-bar-details { padding: var(--my-space-10) var(--my-space-14) var(--my-space-12); border-top: 1px solid var(--my-border-subtle-1); }
+.my-root .my-feedback-bar-details .my-feedback-details { margin-top: 0; max-height: min(45vh, var(--my-space-256)); }
+.my-root .my-feedback-bar-details-footer { display: flex; justify-content: flex-end; margin-top: var(--my-space-6); }
+.my-root .my-feedback-details { max-height: var(--my-notification-detail-height); margin-top: var(--my-space-8); overflow-y: auto; overscroll-behavior: contain; }
+.my-root .my-feedback-inline-details .my-feedback-details { max-height: min(45vh, var(--my-space-256)); margin-top: var(--my-space-4); margin-inline: calc(var(--my-space-8) * -1); padding-inline: var(--my-space-8); }
+.my-root .my-feedback-details pre { min-width: 0; padding: var(--my-space-10); border-radius: var(--my-radius-base); background: var(--my-bg-layer-1); overflow-wrap: anywhere; white-space: pre-wrap; color: var(--my-txt-secondary); font-family: var(--my-font-mono); font-size: var(--my-text-xs); line-height: var(--my-line-document); }
+.my-root .my-feedback-details pre:only-of-type { margin: 0; }
+.my-root .my-feedback-inline-details > .my-feedback-action { margin-block-start: var(--my-space-4); margin-inline-start: calc(var(--my-space-8) * -1); color: var(--my-txt-secondary); }
+.my-root .my-feedback-copy-error { margin-top: var(--my-space-4); color: var(--my-txt-danger-primary); font-size: var(--my-text-xs); }
+.my-root .my-feedback-result { display: block; margin-top: var(--my-space-3); }
+@media (prefers-reduced-motion: reduce) { .my-root .my-feedback-action, .my-root .my-feedback-chevron, .my-root .my-feedback-inline-toggle { transition: none; } }
+
+/* Foreground notifications inherit the same palette, typography and controls in every window. */
+.my-root .my-notification-stack { position: fixed; inset-inline-end: calc(var(--my-notification-inset) - var(--my-notification-shadow-gutter)); bottom: calc(var(--my-notification-inset) - var(--my-notification-shadow-gutter)); z-index: var(--my-z-notification); display: flex; flex-direction: column; align-items: stretch; gap: 0; width: min(calc(var(--my-space-320) + var(--my-notification-shadow-gutter) * 2), calc(100% - (var(--my-notification-inset) - var(--my-notification-shadow-gutter)) * 2)); max-height: calc(100% - (var(--my-notification-inset) - var(--my-notification-shadow-gutter)) * 2); padding: var(--my-notification-shadow-gutter); overflow-y: auto; pointer-events: none; }
+.my-root .my-toast-slot { display: grid; grid-template-rows: 1fr; margin-top: var(--my-space-8); transition: grid-template-rows var(--my-motion-page) var(--my-ease-spring), margin-top var(--my-motion-page) var(--my-ease-spring); }
+.my-root .my-toast-slot:first-child { margin-top: 0; }
+.my-root .my-toast-slot[data-state='closing'] { grid-template-rows: 0fr; margin-top: 0; }
+.my-root .my-toast-slot-inner { min-height: 0; overflow: visible; }
+.my-root .my-toast-slot[data-state='closing'] > .my-toast-slot-inner { overflow: hidden; }
+.my-root .my-toast { flex-shrink: 0; width: 100%; max-width: 100%; pointer-events: auto; animation: my-notification-in var(--my-motion-normal) var(--my-ease-spring) backwards; }
+.my-root .my-toast[data-state='closing'] { pointer-events: none; animation: my-notification-out var(--my-motion-page) var(--my-ease-exit) both; }
+.my-root .my-notification { position: relative; overflow: hidden; display: flex; align-items: flex-start; gap: var(--my-space-10); width: 100%; padding: var(--my-space-10) var(--my-space-12); border: 1px solid var(--my-border-strong); border-radius: var(--my-notification-radius); background: var(--my-bg-elevated); box-shadow: var(--my-surface-rim), var(--my-shadow-overlay-100); color: var(--my-txt-primary); }
+.my-root .my-notification[data-compact='true'] { align-items: center; padding: var(--my-space-9) var(--my-space-12); }
+.my-root .my-notification-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 var(--my-space-20); width: var(--my-space-20); height: var(--my-space-20); margin-top: var(--my-space-1); border-radius: var(--my-radius-full); background: var(--my-bg-info-subtle); color: var(--my-txt-info-primary); }
+.my-root .my-notification[data-compact='true'] .my-notification-icon { margin-top: 0; }
+.my-root .my-notification-icon svg { width: var(--my-space-12); height: var(--my-space-12); stroke-width: 2.2; }
+.my-root .my-notification[data-kind='success'] .my-notification-icon { background: var(--my-bg-success-subtle); color: var(--my-txt-success-primary); animation: my-notification-icon-pop 260ms var(--my-ease-spring-subtle) backwards; }
+.my-root .my-notification[data-kind='warn'] .my-notification-icon { background: var(--my-bg-warning-subtle); color: var(--my-txt-warning-primary); }
+.my-root .my-notification[data-kind='error'] .my-notification-icon { background: var(--my-bg-danger-subtle); color: var(--my-txt-danger-primary); }
+.my-root .my-notification-content { flex: 1; min-width: 0; }
+.my-root .my-notification-body { margin-top: var(--my-space-3); white-space: pre-wrap; }
+.my-root .my-notification:is([data-kind='warn'], [data-kind='error']) .my-notification-title { font-weight: var(--my-weight-semibold); color: var(--my-txt-primary); }
+.my-root .my-notification:is([data-kind='warn'], [data-kind='error']) .my-notification-body { line-height: var(--my-line-document); color: var(--my-txt-secondary); }
+.my-root .my-notification-title, .my-root .my-notification-body { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.my-root .my-notification[data-expanded='true'] .my-notification-message { max-height: var(--my-notification-detail-height); overflow-y: auto; overscroll-behavior: contain; }
+.my-root .my-notification[data-expanded='true'] .my-notification-title, .my-root .my-notification[data-expanded='true'] .my-notification-body { display: block; -webkit-line-clamp: unset; }
+.my-root .my-notification-actions { display: flex; flex-wrap: wrap; gap: var(--my-space-8); margin-top: var(--my-space-6); }
+.my-root .my-notification-action, .my-root .my-notification-dismiss { display: inline-flex; align-items: center; justify-content: center; gap: var(--my-space-4); border-radius: var(--my-control-radius); transition: background var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out); }
+.my-root .my-notification-action { min-height: var(--my-space-24); padding: var(--my-space-3) var(--my-space-8); margin-inline-start: calc(var(--my-space-8) * -1); font-size: var(--my-text-xs); font-weight: var(--my-weight-medium); color: var(--my-txt-primary); }
+.my-root .my-notification-action svg, .my-root .my-notification-dismiss svg { width: var(--my-space-14); height: var(--my-space-14); }
+.my-root .my-notification-chevron { transition: transform var(--my-motion-fast) var(--my-ease-out); }
+.my-root .my-notification[data-expanded='true'] .my-notification-chevron { transform: rotate(180deg); }
+.my-root .my-notification-dismiss { flex: 0 0 var(--my-space-24); width: var(--my-space-24); height: var(--my-space-24); margin-inline-end: calc(var(--my-space-4) * -1); color: var(--my-txt-icon-tertiary); }
+.my-root .my-notification-action:hover, .my-root .my-notification-dismiss:hover { background: var(--my-bg-layer-2-hover); color: var(--my-txt-primary); }
+.my-root .my-notification-action:active, .my-root .my-notification-dismiss:active { background: var(--my-bg-layer-2-active); }
+.my-root .my-notification-action:focus-visible, .my-root .my-notification-dismiss:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: var(--my-space-2); }
+.my-root .my-notification-progress { position: absolute; inset: auto 0 0 0; height: 2px; background: var(--my-border-strong-1); transform-origin: left center; opacity: 0.55; animation: my-notification-countdown var(--my-notification-duration, 5000ms) linear forwards; pointer-events: none; }
+.my-root .my-notification-progress[data-paused='true'] { opacity: 0.25; animation-play-state: paused; }
+@keyframes my-notification-in { from { opacity: 0; transform: translate3d(0, var(--my-motion-shift-md), 0) scale(var(--my-motion-pop-scale)); } to { opacity: 1; transform: none; } }
+@keyframes my-notification-out { from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } to { opacity: 0; transform: translate3d(var(--my-space-16), 0, 0) scale(var(--my-motion-pop-scale)); } }
+@keyframes my-notification-icon-pop { 0% { transform: scale(0.7); } 65% { transform: scale(1.1); } 100% { transform: none; } }
+@keyframes my-notification-countdown { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .my-root .my-toast,
+  .my-root .my-notification[data-kind='success'] .my-notification-icon,
+  .my-root .my-notification-progress { animation: none; }
+  .my-root .my-toast-slot,
+  .my-root .my-notification-chevron { transition: none; }
+  .my-root .my-notification-progress { display: none; }
+}
+
+/* Global Crux brand-logo loading system: clockwise 4-zone pixel sweep + calm core breathing. */
+.my-root .my-brand-loader {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--my-txt-primary);
+  vertical-align: middle;
+}
+
+.my-root .my-brand-loader > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.my-root .my-brand-loader-zone {
+  opacity: 0.24;
+  animation: my-brand-loader-sweep 1440ms var(--my-ease-standard) var(--my-loader-delay, 0ms) infinite;
+}
+
+.my-root .my-brand-loader-core {
+  opacity: 0.92;
+  animation: my-brand-loader-core 2160ms var(--my-ease-standard) infinite;
+}
+
+@keyframes my-brand-loader-sweep {
+  0%, 100% { opacity: 0.24; }
+  22% { opacity: 1; }
+  58% { opacity: 0.24; }
+}
+
+@keyframes my-brand-loader-core {
+  0%, 100% { opacity: 0.92; }
+  50% { opacity: 0.54; }
+}
+
+.my-root .my-loading-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--my-space-14);
+  width: 100%;
+  min-width: 0;
+  padding: var(--my-space-48) var(--my-space-24);
+  text-align: center;
+}
+
+.my-root .my-loading-state[data-size='sm'] {
+  gap: var(--my-space-10);
+  padding: var(--my-space-24) var(--my-space-16);
+}
+
+.my-root .my-loading-state[data-size='lg'] {
+  gap: var(--my-space-16);
+  padding: var(--my-space-56) var(--my-space-24);
+}
+
+.my-root .my-loading-state[data-surface='panel'] {
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+}
+
+.my-root .my-loading-state[data-layout='inline'] {
+  flex-direction: row;
+  justify-content: flex-start;
+  gap: var(--my-space-10);
+  padding: var(--my-space-12) var(--my-space-14);
+  text-align: start;
+}
+
+.my-root .my-loading-state[data-delayed='true'] {
+  opacity: 0;
+  animation: my-loading-state-fade var(--my-motion-normal) var(--my-ease-out) 140ms forwards;
+}
+
+.my-root .my-loading-state-mark {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-loading-state[data-layout='vertical'] .my-loading-state-mark::before,
+.my-root .my-page-loading-indicator .my-loading-state-mark::before {
+  content: '';
+  position: absolute;
+  inset: calc(var(--my-space-12) * -1);
+  border-radius: var(--my-radius-round);
+  background: radial-gradient(circle, color-mix(in oklab, var(--my-txt-primary) 7%, transparent) 0%, transparent 72%);
+  pointer-events: none;
+}
+
+.my-root .my-loading-state-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--my-space-4);
+  max-width: var(--my-space-320);
+  min-width: 0;
+}
+
+.my-root .my-loading-state[data-layout='inline'] .my-loading-state-copy {
+  align-items: flex-start;
+  max-width: none;
+}
+
+.my-root .my-loading-state-label {
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-normal);
+  color: var(--my-txt-secondary);
+  line-height: var(--my-line-ui);
+  text-wrap: balance;
+}
+
+.my-root .my-loading-state-hint {
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-tertiary);
+  line-height: var(--my-line-ui);
+  text-wrap: balance;
+}
+
+.my-root .my-page-loading-indicator {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--my-space-12);
+}
+
+@keyframes my-loading-state-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .my-brand-loader-zone,
+  .my-root .my-brand-loader-core,
+  .my-root .my-loading-state[data-delayed='true'] {
+    animation: none;
+    opacity: 1;
+  }
+  .my-root .my-brand-loader-zone {
+    opacity: 0.78;
+  }
+}
+
+/* Global Crux brand-logo error presentation system (card / page / compact / dialog).
+ * Strictly token-backed (zero raw colors, zero leading severity stripes, canonical radius).
+ */
+.my-root .my-brand-error {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--my-txt-primary);
+  vertical-align: middle;
+}
+
+.my-root .my-brand-error > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.my-root .my-brand-error-zone {
+  opacity: 0.78;
+  animation: my-brand-error-settle 460ms var(--my-ease-spring) var(--my-err-delay, 0ms) backwards;
+}
+
+.my-root .my-brand-error-core {
+  color: var(--my-txt-danger-primary);
+  animation: my-brand-error-core-pulse 2800ms var(--my-ease-standard) infinite;
+}
+
+.my-root .my-brand-error[data-tone='warning'] .my-brand-error-core {
+  color: var(--my-txt-warning-primary);
+}
+
+@keyframes my-brand-error-settle {
+  0% {
+    opacity: 0.18;
+    transform: translate(var(--my-err-dx, 0px), var(--my-err-dy, 0px));
+  }
+  100% {
+    opacity: 0.78;
+    transform: none;
+  }
+}
+
+@keyframes my-brand-error-core-pulse {
+  0%, 100% { opacity: 1; }
+  16% { opacity: 0.42; }
+  30% { opacity: 0.96; }
+  46% { opacity: 0.62; }
+  62% { opacity: 1; }
+}
+
+@keyframes my-error-state-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--my-space-6)) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-error-ripple-once {
+  0% {
+    opacity: 0.52;
+    transform: scale(0.84);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.42);
+  }
+}
+
+.my-root .my-error-state {
+  --my-err-accent: var(--my-txt-danger-primary);
+  --my-err-tint: var(--my-bg-danger-subtle);
+  --my-err-ring: var(--my-border-danger-subtle);
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background:
+    radial-gradient(
+      260px 160px at 0% 0%,
+      color-mix(in oklab, var(--my-err-accent) 6%, transparent) 0%,
+      transparent 75%
+    ),
+    var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+  color: var(--my-txt-primary);
+  animation: my-error-state-in var(--my-motion-slow) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-error-state[data-tone='warning'],
+.my-root .my-error-dialog[data-tone='warning'] {
+  --my-err-accent: var(--my-txt-warning-primary);
+  --my-err-tint: var(--my-bg-warning-subtle);
+  --my-err-ring: var(--my-border-warning-subtle);
+}
+
+.my-root .my-error-state[data-layout='page'] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--my-space-14);
+  width: 100%;
+  padding: var(--my-space-44) var(--my-space-24);
+  background:
+    radial-gradient(
+      280px 180px at 50% 18%,
+      color-mix(in oklab, var(--my-err-accent) 6%, transparent) 0%,
+      transparent 74%
+    ),
+    var(--my-bg-panel);
+  text-align: center;
+}
+
+.my-root .my-error-state[data-layout='compact'] {
+  padding: 0;
+}
+
+.my-root .my-error-state-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-14);
+  padding: var(--my-space-16) var(--my-space-18);
+  min-width: 0;
+}
+
+.my-root .my-error-state[data-layout='compact'] .my-error-state-main {
+  gap: var(--my-space-10);
+  padding: var(--my-space-10) var(--my-space-12);
+}
+
+.my-root .my-error-state-aura {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.my-root .my-error-state-aura::before {
+  content: '';
+  position: absolute;
+  inset: calc(var(--my-space-14) * -1);
+  border-radius: var(--my-radius-round);
+  background: radial-gradient(
+    circle,
+    color-mix(in oklab, var(--my-err-accent) 11%, transparent) 0%,
+    transparent 70%
+  );
+  pointer-events: none;
+}
+
+.my-root .my-error-state-pedestal {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--my-space-48);
+  height: var(--my-space-48);
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background:
+    radial-gradient(
+      circle at 50% 50%,
+      color-mix(in oklab, var(--my-err-accent) 9%, transparent) 0%,
+      transparent 72%
+    ),
+    var(--my-bg-layer-2);
+  box-shadow: var(--my-surface-rim);
+}
+
+.my-root .my-error-state[data-layout='compact'] .my-error-state-pedestal {
+  width: var(--my-space-32);
+  height: var(--my-space-32);
+}
+
+.my-root .my-error-state-pedestal.is-page {
+  width: var(--my-space-64);
+  height: var(--my-space-64);
+}
+
+.my-root .my-error-state-pedestal.is-dialog {
+  width: var(--my-space-56);
+  height: var(--my-space-56);
+}
+
+.my-root .my-error-state-ripple {
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--my-err-ring);
+  border-radius: inherit;
+  pointer-events: none;
+  animation: my-error-ripple-once 760ms var(--my-ease-out) 80ms both;
+}
+
+.my-root .my-error-state-copy {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: var(--my-space-4);
+  min-width: 0;
+}
+
+.my-root .my-error-state-copy.is-centered {
+  flex: 0 1 auto;
+  align-items: center;
+  max-width: var(--my-space-384);
+}
+
+.my-root .my-error-state-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
+.my-root .my-error-state-head.is-centered {
+  justify-content: center;
+}
+
+.my-root .my-error-state-title {
+  margin: 0;
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+  line-height: var(--my-line-ui);
+  overflow-wrap: anywhere;
+}
+
+.my-root .my-error-state[data-layout='page'] .my-error-state-title {
+  font-size: var(--my-text-md);
+}
+
+.my-root .my-error-state-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--my-space-1) var(--my-space-7);
+  border: 1px solid var(--my-err-ring);
+  border-radius: var(--my-radius-full);
+  background: var(--my-err-tint);
+  color: var(--my-err-accent);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-medium);
+  line-height: var(--my-line-tight);
+  white-space: nowrap;
+}
+
+.my-root .my-error-state-desc {
+  margin: 0;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-secondary);
+  line-height: var(--my-line-document);
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+
+.my-root .my-error-state-actions {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-6);
+  margin-left: auto;
+}
+
+.my-root .my-error-state-actions.is-centered {
+  justify-content: center;
+  margin-left: 0;
+}
+
+.my-root .my-error-state-detail-toggle {
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-error-state-detail-toggle:hover:not(:disabled) {
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-error-state-chevron {
+  transition: transform var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-error-state-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.my-root .my-error-diagnostic-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--my-motion-normal) var(--my-ease-spring),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-error-diagnostic-drawer[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.my-root .my-error-diagnostic-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+.my-root .my-error-state[data-layout='card'] .my-error-diagnostic-inner,
+.my-root .my-error-state[data-layout='compact'] .my-error-diagnostic-inner {
+  padding: 0 var(--my-space-18) var(--my-space-16);
+}
+
+.my-root .my-error-state-page-diag {
+  width: 100%;
+  max-width: calc(var(--my-space-384) + var(--my-space-96));
+  text-align: left;
+}
+
+.my-root .my-error-diagnostic-box {
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-1);
+  overflow: hidden;
+}
+
+.my-root .my-error-diagnostic-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding: var(--my-space-6) var(--my-space-10);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel-header);
+}
+
+.my-root .my-error-diagnostic-label {
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-error-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  padding: var(--my-space-2) var(--my-space-7);
+  border-radius: var(--my-control-radius);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-error-copy-btn:hover:not(:disabled) {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-error-copy-btn:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-root .my-error-diagnostic-pre {
+  margin: 0;
+  max-height: var(--my-notification-detail-height);
+  padding: var(--my-space-10);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  line-height: var(--my-line-document);
+  color: var(--my-txt-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Global Crux Brand-Logo Error Dialog */
+.my-root .my-error-dialog {
+  --my-err-accent: var(--my-txt-danger-primary);
+  --my-err-tint: var(--my-bg-danger-subtle);
+  --my-err-ring: var(--my-border-danger-subtle);
+  padding: var(--my-space-24);
+  background:
+    radial-gradient(
+      240px 140px at 50% 0%,
+      color-mix(in oklab, var(--my-err-accent) 7%, transparent) 0%,
+      transparent 74%
+    ),
+    transparent;
+}
+
+.my-root .my-error-dialog-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--my-space-10);
+  text-align: center;
+}
+
+.my-root .my-error-dialog-title {
+  margin: 0;
+  font-size: var(--my-text-md);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+  line-height: var(--my-line-heading);
+  text-wrap: balance;
+}
+
+.my-root .my-error-dialog-desc {
+  margin: 0;
+  max-width: var(--my-space-320);
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-secondary);
+  line-height: var(--my-line-document);
+  white-space: pre-line;
+  text-wrap: pretty;
+}
+
+.my-root .my-error-dialog-diag {
+  margin-top: var(--my-space-14);
+}
+
+.my-root .my-error-dialog-diag-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  padding: var(--my-space-3) var(--my-space-6);
+  border-radius: var(--my-control-radius);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-error-dialog-diag-toggle:hover {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-error-dialog-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--my-space-8);
+  margin-top: var(--my-space-20);
+  padding-top: var(--my-space-14);
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .my-brand-error-zone,
+  .my-root .my-brand-error-core,
+  .my-root .my-error-state,
+  .my-root .my-error-state-ripple {
+    animation: none;
+  }
+  .my-root .my-error-state-ripple {
+    display: none;
+  }
+  .my-root .my-error-diagnostic-drawer,
+  .my-root .my-error-state-chevron,
+  .my-root .my-error-copy-btn,
+  .my-root .my-error-dialog-diag-toggle {
+    transition: none;
+  }
+}

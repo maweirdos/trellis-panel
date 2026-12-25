@@ -1,19 +1,121 @@
-appId: com.mindfold.trellispanel
-productName: Trellis Panel
+appId: com.crux.desktop
+productName: crux
 publish: null
+compression: maximum
 directories:
   output: release
 files:
-  - out/**
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out
+    to: out
+    filter:
+      - main/**
+      - preload/**
+      - renderer/**
+  - "!node_modules/@open-artifact/cli/**"
+  - "!node_modules/transcribe-cpp/**"
+  - "!node_modules/@transcribe-cpp/**"
+  - "!node_modules/koffi/**"
+  - "!node_modules/@koromix/koffi-*/**"
+  - "!node_modules/**/*.map"
+  - "!node_modules/**/*.d.ts"
+  - "!node_modules/**/*.d.cts"
+  - "!node_modules/**/*.d.mts"
+  - "!node_modules/**/*.tsbuildinfo"
+  - "!node_modules/effect/package/**"
+  - "!node_modules/effect/src/**"
+  - "!node_modules/effect/ai-docs/**"
+  - "!node_modules/@agentclientprotocol/sdk/sdk-stage/**"
+  - "!node_modules/@agentclientprotocol/sdk/schema/**"
+  - "!node_modules/@larksuiteoapi/node-sdk/types/**"
+  - "!node_modules/@larksuiteoapi/node-sdk/es/**"
+  - "!node_modules/**/{test,tests,__tests__,docs,doc,example,examples,benchmark,benchmarks,.github}/**"
+  - "!node_modules/**/*.md"
+  - "node_modules/**/LICENSE*"
+  - "node_modules/**/NOTICE*"
   - package.json
+  - resources/brand/**
+  - "!resources/brand/crux-concept/**"
+  - "!resources/brand/README.md"
+  - resources/licenses/**
+# ZCode ACP 桥接适配器（launchKind 'bundled'）：整目录复制进 resources/adapters，
+# 运行侧由 services/acp/setup.ts resolveAdapterEntry() 从 process.resourcesPath 解析。
+extraResources:
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/project-tools
+    to: project-tools
+    filter:
+      - manifest.json
+      - installer.mjs
+      - scripts/task.py
+      - scripts/common/io.py
+      - scripts/common/task_store.py
+      - scripts/common/task_utils.py
+      - scripts/common/task_authority.py
+      - scripts/hooks/linear_sync.py
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/pi-engine
+    to: pi-engine
+    filter:
+      - engine.mjs
+      - text-completion.mjs
+      - sdk-manifest.json
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/pi-engine/node_modules
+    to: pi-engine/node_modules
+    filter:
+      - "**/*"
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/speech
+    to: speech
+    filter:
+      - worker.mjs
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/speech/node_modules
+    to: speech/node_modules
+    filter:
+      - "**/*"
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/open-artifact
+    to: open-artifact
+    filter:
+      - "**/*"
+  - from: dist/desktop/${env.CRUX_BUILD_ID}/out/mobile-app
+    to: mobile-app
+    filter:
+      - "**/*"
+  - from: node_modules/.cache/crux/node-runtime/dist/node-v24.12.0-win-x64
+    to: node-runtime/win-x64
+    filter:
+      - node.exe
+      - LICENSE
+  - from: resources/daemon
+    to: daemon
+  - from: adapters/zcode-acp
+    to: adapters/zcode-acp
+    filter:
+      - package.json
+      - src/**
+  - from: adapters/acp-v1-bridge
+    to: adapters/acp-v1-bridge
+    filter:
+      - src/**
+# worker_threads 无法从 asar 内加载文件：邻位 worker 产物解包到 app.asar.unpacked
+# （加载侧由 services/worker-path.ts 重写路径）
+asarUnpack:
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/*-worker.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-cli.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-host.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-cap-*.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-shared-*.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-codex-app-server.js"
+  - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-acp-core.js"
+  - "node_modules/@anthropic-ai/claude-agent-sdk-win32-*/claude.exe"
 win:
+  icon: resources/brand/icon.ico
   target:
     - target: nsis
       arch:
         - x64
-  artifactName: TrellisPanel-Setup-${version}.exe
+  artifactName: crux-Setup-${version}.exe
 nsis:
+  include: resources/installer/lifecycle.nsh
+  installerIcon: resources/brand/icon.ico
+  uninstallerIcon: resources/brand/icon.ico
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
-  shortcutName: Trellis Panel
+  shortcutName: crux

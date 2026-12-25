@@ -51,18 +51,25 @@ function parseJSON(input: string): unknown {
 
 ---
 
-## Lint and Type Check Before Commit
+## Validation before commit
 
-```bash
-# MUST pass before every commit
-npm run lint
-npm run typecheck
+Follow the root [local-only validation rule](../../../AGENTS.md). Keep project-authored test scripts, fixtures and results in OS TEMP; do not add them to Git.
 
-# Or combined
-npm run lint && npm run typecheck
+Run the checks relevant to the changed layer:
+
+```sh
+npm run check:standards
+npm run check:all
+npm run build
+npm run check:acpx
+npm run check:ui
 ```
 
----
+All TypeScript projects enable `noUnusedLocals` and `noFallthroughCasesInSwitch`. Source modules must follow the automated standards gate (`npm run check:standards`, also part of `npm run check:all`):
+- **Path aliases over `../`**: Use `@main/*`, `@preload/*`, `@shared/*`, `@/*`, `@workspace/*`, `@kb-engine`, `@mobile/*`, `@brand/*`, `@team-service/*`, and `@team-web/*` for cross-directory imports (keep `./` for sibling/child modules; files directly loaded by plain-Node scripts or build configs keep relative paths).
+- **`node:` protocol prefix**: Always import Node.js built-ins with `node:` (e.g., `node:fs`, `node:path`).
+- **Import placement, dedup & order**: Place all `import` declarations at the top of the file, merge duplicate imports from the same module, and group in order: side-effects -> `node:` -> external packages -> `@` aliases -> `../` -> `./` (sorted lexicographically within each non-side-effect group).
+- **Formatting & forbidden directives**: Follow `.editorconfig` (UTF-8, LF, 2 spaces), avoid `@ts-ignore`, and never use `var`.
 
 ## Naming Conventions
 
@@ -74,7 +81,6 @@ npm run lint && npm run typecheck
 | Hook            | camelCase with `use` prefix | `useProject.ts`             |
 | Utility         | kebab-case                  | `date-utils.ts`             |
 | Type file       | kebab-case or `types.ts`    | `types.ts`, `user-types.ts` |
-| Test file       | Same name + `.test`         | `date-utils.test.ts`        |
 | Directory       | kebab-case                  | `user-profile/`             |
 
 ### Variables and Functions
@@ -176,48 +182,9 @@ try {
 
 ---
 
-## Testing Guidelines
+## Local behavior validation
 
-### Test File Location
-
-```
-src/
-├── utils/
-│   ├── date-utils.ts
-│   └── date-utils.test.ts    # Co-located test
-└── __tests__/                 # Integration tests
-    └── api.test.ts
-```
-
-### Test Naming
-
-```typescript
-describe("DateUtils", () => {
-  describe("formatDate", () => {
-    it("should format date in ISO format", () => { ... });
-    it("should handle null input", () => { ... });
-    it("should throw on invalid date", () => { ... });
-  });
-});
-```
-
-### Test Structure (AAA Pattern)
-
-```typescript
-it('should create a project', async () => {
-  // Arrange
-  const input = { name: 'Test Project' };
-
-  // Act
-  const result = createProject(input);
-
-  // Assert
-  expect(result.success).toBe(true);
-  expect(result.project.name).toBe('Test Project');
-});
-```
-
----
+Use isolated temporary accounts, files and repositories for edge cases. Verify observable results, failure recovery and cleanup through the actual affected code path. Preserve the acceptance conditions in the owning spec; keep temporary validation code and evidence outside the repository under the root local-only rule.
 
 ## Summary
 
@@ -225,7 +192,6 @@ it('should create a project', async () => {
 | ----------------------- | ------------------- |
 | No `!` assertions       | Runtime errors      |
 | No `any` type           | Type safety         |
-| Lint before commit      | Consistent code     |
 | Typecheck before commit | Catch type errors   |
 | Semantic naming         | Readability         |
 | Structured errors       | Consistent handling |

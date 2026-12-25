@@ -92,18 +92,3 @@
 1. Using globalShortcut for Bluetooth remote? -> See [bluetooth-hid-device.md](./bluetooth-hid-device.md)
 2. Need push-to-talk or key hold detection? -> See [global-keyboard-hooks.md](./global-keyboard-hooks.md)
 3. Check Input Monitoring permission on macOS
-
----
-
-## Technology Stack Coverage
-
-These pitfalls were discovered while building with:
-
-- **Electron** (v28+) + **Electron Forge**
-- **Vite** as bundler
-- **React 18** for renderer
-- **better-sqlite3** for local database
-- **Drizzle ORM** for database abstraction
-- **TypeScript** throughout
-
-Most issues apply to similar stacks (e.g., `sqlite3`, Prisma, etc.).

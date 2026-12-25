@@ -1,9 +1,55 @@
+import { resolve } from 'node:path'
 import { BrowserWindow, screen } from 'electron'
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { on, handle } from './registry'
+import { captureAppWindowDocument } from '@main/services/window-navigation'
+import { getProjectGeneration, getProjectRoot, getSnapshot, pushFocusTask } from '@main/state'
+import { errorText } from '@shared/errors'
+import { FLOATING_TASK_WINDOWS } from '@shared/floating-window'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject } from '@shared/ipc-errors'
 import type { WindowDeps } from './deps'
+import { on, handle } from './registry'
 
 export function registerWindowIpc(deps: WindowDeps): void {
+  handle(ipcInvoke.win.quit, event => {
+    const main = deps.getMain()
+    if (!main || main.isDestroyed() || main.webContents.isDestroyed() || event.sender !== main.webContents ||
+      !event.senderFrame || event.senderFrame !== main.webContents.mainFrame) {
+      return ipcFail(IpcErrorCode.Denied, '退出应用仅可由主窗口请求')
+    }
+    // Normal app.quit enters DaemonQuitGate. No bootstrap exit or daemon control.
+    deps.quitApp()
+    return { ok: true }
+  })
+
+  handle(ipcInvoke.win.openTask, (_e, expectedRoot: unknown, taskDir: unknown) => {
+    const root = getProjectRoot()
+    if (!root) return noProject()
+    if (typeof expectedRoot !== 'string' || !expectedRoot.trim() || typeof taskDir !== 'string' ||
+      !taskDir.trim() || taskDir === '.' || taskDir === '..' || /[\\/]/.test(taskDir)) {
+      return ipcFail(IpcErrorCode.InvalidArg, '任务入口无效，请重新选择任务')
+    }
+    try {
+      const requested = resolve(expectedRoot)
+      const current = resolve(root)
+      if (process.platform === 'win32' ? requested.toLowerCase() !== current.toLowerCase() : requested !== current) {
+        return ipcFail(IpcErrorCode.Conflict, '项目已切换，请重新选择任务')
+      }
+      const snapshot = getSnapshot()
+      if (snapshot?.meta.root !== root) return ipcFail(IpcErrorCode.Conflict, '项目正在切换，请稍后重试')
+      const task = snapshot.tasks.find((item) => item.dirName === taskDir)
+      if (!task) return ipcFail(IpcErrorCode.NotFound, '任务已移除或归档，请刷新后重试')
+      const generation = getProjectGeneration()
+      deps.showMain()
+      if (root !== getProjectRoot() || generation !== getProjectGeneration()) {
+        return ipcFail(IpcErrorCode.Conflict, '项目已切换，请重新选择任务')
+      }
+      pushFocusTask(task.dirName)
+      return { ok: true }
+    } catch (cause) {
+      return ipcFail(IpcErrorCode.Unknown, errorText(cause, '打开任务失败'))
+    }
+  })
+
   on(ipcInvoke.win.capsule, (_e, onOff: boolean) => {
     if (onOff) {
       const cap = deps.getCapsule()
@@ -29,7 +75,7 @@ export function registerWindowIpc(deps: WindowDeps): void {
     deps.capsule.setShape(shape)
     const capsule = deps.getCapsule()
     if (!capsule) return
-    const sz = shape === 'pill' ? { width: 360, height: 44 } : { width: 380, height: 260 }
+    const sz = FLOATING_TASK_WINDOWS[shape]
 
     const start = capsule.getBounds()
     const currentDisplay = screen.getDisplayMatching(start)
@@ -57,6 +103,8 @@ export function registerWindowIpc(deps: WindowDeps): void {
     capsule.setMinimumSize(0, 0)
     capsule.setMaximumSize(10000, 10000)
     capsule.setBounds({ x: targetX, y: targetY, width: sz.width, height: sz.height })
+    capsule.setMinimumSize(sz.minWidth, sz.minHeight)
+    capsule.setTitle(sz.title)
   })
 
   handle(ipcInvoke.capsule.resize, (_e, width: number, height: number) => {
@@ -70,26 +118,32 @@ export function registerWindowIpc(deps: WindowDeps): void {
     if (capsule) capsule.hide()
   })
 
+  handle(ipcInvoke.quicktodo.show, () => deps.showQuickTodo())
+
   handle(ipcInvoke.quicktodo.close, () => {
     const w = deps.getQuickTodo()
     if (w) w.hide()
   })
 
-  on(ipcInvoke.win.minimize, () => {
-    const w = BrowserWindow.getFocusedWindow() ?? deps.getMain()
+  on(ipcInvoke.win.minimize, (event) => {
+    const w = BrowserWindow.fromWebContents(event.sender)
     w?.minimize()
   })
 
-  on(ipcInvoke.win.maximize, () => {
-    const w = BrowserWindow.getFocusedWindow() ?? deps.getMain()
+  on(ipcInvoke.win.maximize, (event) => {
+    const w = BrowserWindow.fromWebContents(event.sender)
     if (w?.isMaximized()) w.unmaximize()
     else w?.maximize()
   })
 
-  on(ipcInvoke.win.close, () => {
-    const w = BrowserWindow.getFocusedWindow()
+  on(ipcInvoke.win.close, (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    if (window && window === deps.getQuickTodo()) {
+      if (captureAppWindowDocument(window, event)) deps.releaseIdleQuickTodo()
+      return
+    }
     const main = deps.getMain()
-    if (w && w !== main) w.close()
-    else main?.hide() // close-to-tray
+    if (window && window !== main) window.close()
+    else if (window === main) main?.hide()
   })
 }

@@ -1,0 +1,933 @@
+/* Resource Monitor — Crux precision instrument surface.
+ * Restraint-first neutral shell + honest threshold semantics + zero height jitter.
+ */
+
+/* ---------------- 1. TitleBar Trigger ---------------- */
+
+.my-root .my-rm-trigger {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  height: var(--my-header-control-height);
+  min-width: var(--my-header-control-height);
+  padding-inline: var(--my-space-8);
+  border: 1px solid transparent;
+  border-radius: var(--my-control-radius);
+  background: transparent;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-trigger.is-compact {
+  width: var(--my-header-control-height);
+  padding-inline: 0;
+  justify-content: center;
+}
+
+.my-root .my-rm-trigger:hover:not(:disabled),
+.my-root .my-rm-trigger[aria-expanded='true'] {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-rm-trigger:active:not(:disabled) {
+  background: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .my-rm-trigger[data-alert='caution'] {
+  border-color: var(--my-border-warning-subtle);
+  background: var(--my-bg-warning-subtle);
+  color: var(--my-txt-meter-caution);
+}
+
+.my-root .my-rm-trigger[data-alert='critical'] {
+  border-color: var(--my-border-danger-strong);
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-meter-critical);
+}
+
+.my-root .my-rm-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-root .my-rm-trigger-metric {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  color: inherit;
+}
+
+.my-root .my-rm-trigger-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-3);
+}
+
+.my-root .my-rm-trigger-icon {
+  flex-shrink: 0;
+  color: var(--my-txt-icon-tertiary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-trigger:hover .my-rm-trigger-icon,
+.my-root .my-rm-trigger[aria-expanded='true'] .my-rm-trigger-icon,
+.my-root .my-rm-trigger[data-alert] .my-rm-trigger-icon {
+  color: currentColor;
+}
+
+.my-root .my-rm-trigger-num {
+  display: inline-block;
+  min-width: 3.1ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.my-root .my-rm-trigger-num.is-count {
+  min-width: 1.6ch;
+}
+
+.my-root .my-rm-trigger-sep {
+  opacity: 0.35;
+}
+
+.my-root .my-rm-trigger-dot {
+  position: absolute;
+  top: var(--my-space-5);
+  right: var(--my-space-5);
+  width: var(--my-space-5);
+  height: var(--my-space-5);
+  border-radius: var(--my-radius-round);
+  background: var(--my-txt-tertiary);
+  box-shadow: 0 0 0 2px var(--my-bg-shell);
+}
+
+.my-root .my-rm-trigger-dot[data-tone='caution'] { background: var(--my-meter-caution); }
+.my-root .my-rm-trigger-dot[data-tone='critical'] { background: var(--my-meter-critical); }
+
+/* ---------------- 2. Anchored Popover Shell ---------------- */
+
+.my-root .my-rm-popover {
+  position: fixed;
+  z-index: var(--my-z-menu);
+  width: min(388px, calc(100vw - var(--my-space-16)));
+  max-height: calc(100vh - var(--my-space-16));
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-overlay-200), var(--my-surface-rim);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-ui);
+  line-height: var(--my-line-ui);
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+  animation: my-rm-pop-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-rm-popover[data-state='closing'] {
+  pointer-events: none;
+  animation: my-rm-pop-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+.my-root .my-rm-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  height: 40px;
+  padding: 0 var(--my-space-10) 0 var(--my-space-14);
+  border-bottom: 1px solid var(--my-border-subtle);
+  flex-shrink: 0;
+}
+
+.my-root .my-rm-pop-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
+.my-root .my-rm-pop-title {
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+.my-root .my-rm-status-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding-inline: var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: color-mix(in oklab, var(--my-txt-primary) 5%, transparent);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
+  color: var(--my-txt-tertiary);
+  white-space: nowrap;
+}
+
+.my-root .my-rm-status-badge[data-tone='caution'] {
+  background: var(--my-bg-warning-subtle);
+  color: var(--my-txt-meter-caution);
+}
+
+.my-root .my-rm-status-badge[data-tone='critical'] {
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-meter-critical);
+}
+
+.my-root .my-rm-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-2);
+  flex-shrink: 0;
+}
+
+.my-root .my-rm-pop-body {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.my-root .my-rm-pop-section {
+  min-width: 0;
+  padding: var(--my-space-12) var(--my-space-14);
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.my-root .my-rm-pop-section.is-first {
+  border-top: 0;
+}
+
+.my-root .my-rm-pop-foot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-10);
+  padding: var(--my-space-12) var(--my-space-14);
+  border-top: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel-header);
+  flex-shrink: 0;
+}
+
+.my-root .my-rm-pop-foot-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  height: 33px;
+  padding-top: var(--my-space-8);
+  border-top: 1px solid var(--my-border-subtle);
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.my-root .my-rm-section-meta {
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--my-txt-tertiary);
+  white-space: nowrap;
+}
+
+/* ---------------- 3. Shared Segmented Controls & Governance Policy ---------------- */
+
+.my-root .my-rm-preset-segmented {
+  display: flex;
+  width: 100%;
+  box-shadow: none;
+  background: color-mix(in oklab, var(--my-txt-primary) 5%, transparent);
+}
+
+.my-root .my-rm-preset-segmented > .my-segment.my-segment-label {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 26px;
+  padding-inline: var(--my-space-6);
+  white-space: nowrap;
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  color: var(--my-txt-secondary);
+}
+
+.my-root .my-rm-preset-segmented > .my-segment.my-segment-label[aria-pressed='true'] {
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-rm-seg-inline {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+  box-shadow: none;
+  background: color-mix(in oklab, var(--my-txt-primary) 5%, transparent);
+}
+
+.my-root .my-rm-seg-inline > .my-segment.my-segment-label {
+  flex: 0 0 auto;
+  width: auto;
+  height: 24px;
+  padding-inline: var(--my-space-10);
+  white-space: nowrap;
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  color: var(--my-txt-secondary);
+}
+
+.my-root .my-rm-seg-inline > .my-segment.my-segment-label[aria-pressed='true'] {
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-rm-seg-inline.is-sm > .my-segment.my-segment-label {
+  height: 22px;
+  padding-inline: var(--my-space-7);
+  font-size: var(--my-text-2xs);
+}
+
+.my-root .my-rm-policy-line {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+  height: 34px;
+  margin: 0;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.my-root .my-rm-policy-line > div {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  padding-inline: var(--my-space-4);
+  text-align: center;
+}
+
+.my-root .my-rm-policy-line > div + div {
+  border-inline-start: 1px solid var(--my-border-subtle);
+}
+
+.my-root .my-rm-policy-line dt {
+  height: 15px;
+  line-height: 15px;
+  color: var(--my-txt-tertiary);
+  white-space: nowrap;
+}
+
+.my-root .my-rm-policy-line dd {
+  max-width: 100%;
+  height: 17px;
+  line-height: 17px;
+  margin: var(--my-space-2) 0 0;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-policy-line dd[data-changed='true'] {
+  color: var(--my-chart-1);
+}
+
+.my-root .my-rm-batch-grid {
+  display: inline-grid;
+  grid-template-columns: repeat(8, 3px);
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.my-root .my-rm-batch-grid i {
+  width: 3px;
+  height: 3px;
+  border-radius: var(--my-radius-round);
+  background: var(--my-border-strong-1);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-batch-grid i[data-active='true'] {
+  background: var(--my-chart-1);
+}
+
+.my-root .preference-row:has(.my-rm-seg-inline, .my-rm-preset-segmented, .my-rm-threshold-pair) > .preference-row-control {
+  width: auto;
+  max-width: 70%;
+  flex-wrap: nowrap;
+}
+
+.my-root .preference-row:has(.my-rm-preset-segmented) > .preference-row-control {
+  min-width: min(340px, 60%);
+}
+
+/* ---------------- 4. Status Dot & Process Ranking (Fixed 4/5-Col Grid + Zero Jitter) ---------------- */
+
+.my-root .my-rm-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--my-radius-round);
+  flex-shrink: 0;
+}
+
+.my-root .my-rm-status-dot[data-status='healthy'] {
+  background: var(--my-meter-healthy);
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--my-meter-healthy) 20%, transparent);
+}
+
+.my-root .my-rm-status-dot[data-status='caution'] {
+  background: var(--my-meter-caution);
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--my-meter-caution) 20%, transparent);
+}
+
+.my-root .my-rm-status-dot[data-status='critical'] {
+  background: var(--my-meter-critical);
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, var(--my-meter-critical) 22%, transparent);
+}
+
+.my-root .my-rm-status-dot[data-status='offline'] {
+  background: var(--my-txt-tertiary);
+  opacity: 0.45;
+}
+
+.my-root .my-rm-rank-block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-8);
+}
+
+.my-root .my-rm-rank-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  height: 24px;
+}
+
+.my-root .my-rm-rank-left {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
+.my-root .my-rm-rank-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-3);
+  height: 22px;
+  padding-inline: var(--my-space-6);
+  margin-inline-end: calc(var(--my-space-6) * -1);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-rank-btn:hover {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-rm-rank-btn:active {
+  background: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .my-rm-rank-btn:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-root .my-rm-rank-chevron {
+  transition: transform var(--my-motion-disclosure) var(--my-ease-standard);
+}
+
+.my-root .my-rm-rank-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+/* Bounded local process viewport: keeps scroll strictly inside process module with 0px horizontal shift */
+.my-root .my-rm-proc-frame {
+  position: relative;
+  margin-inline: calc(var(--my-space-6) * -1);
+}
+
+.my-root .my-rm-proc-frame[data-scrollable='true'] {
+  margin-inline-end: calc(var(--my-space-12) * -1);
+}
+
+.my-root .my-rm-proc-frame::before,
+.my-root .my-rm-proc-frame::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-proc-frame[data-scrollable='true']::before,
+.my-root .my-rm-proc-frame[data-scrollable='true']::after {
+  right: var(--my-space-6);
+}
+
+.my-root .my-rm-proc-frame::before {
+  top: 0;
+  height: 10px;
+  background: linear-gradient(to bottom, var(--my-bg-elevated), transparent);
+}
+
+.my-root .my-rm-proc-frame::after {
+  bottom: 0;
+  height: 12px;
+  background: linear-gradient(to top, var(--my-bg-elevated), transparent);
+}
+
+.my-root .my-rm-proc-frame[data-fade-top='true']::before,
+.my-root .my-rm-proc-frame[data-fade-bottom='true']::after {
+  opacity: 1;
+}
+
+.my-root .my-rm-proc-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.my-root .my-rm-proc-viewport {
+  overflow-x: hidden;
+  overflow-y: hidden;
+  overscroll-behavior: contain;
+  transition: height var(--my-motion-disclosure) var(--my-ease-standard);
+}
+
+.my-root .my-rm-proc-viewport[data-animated='false'] {
+  transition-duration: 0ms;
+}
+
+.my-root .my-rm-proc-viewport.is-scrollable {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.my-root .my-rm-proc-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 84px;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-tertiary);
+}
+
+/* Strictly fixed 28px single-line 4-col (or 5-col with terminate) grid prevents row wrap & jitter */
+.my-root .my-rm-proc-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px 42px 58px;
+  align-items: center;
+  gap: var(--my-space-8);
+  height: 28px;
+  flex-shrink: 0;
+  padding-inline: var(--my-space-6);
+  border-radius: var(--my-control-radius);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-proc-row.has-action-col {
+  grid-template-columns: minmax(0, 1fr) 36px 40px 54px 36px;
+  gap: var(--my-space-6);
+}
+
+.my-root .my-rm-proc-row:hover {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.my-root .my-rm-proc-ident {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+}
+
+.my-root .my-rm-proc-name {
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-item-title);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.my-root .my-rm-agent-tag {
+  flex-shrink: 0;
+  padding: 0 var(--my-space-5);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-violet-subtle);
+  color: var(--my-txt-violet-primary);
+  font-size: var(--my-text-2xs);
+  line-height: 16px;
+}
+
+.my-root .my-rm-proc-num {
+  text-align: right;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--my-txt-secondary);
+  white-space: nowrap;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-proc-list[data-sort='cpu'] .my-rm-proc-cpu,
+.my-root .my-rm-proc-list[data-sort='memory'] .my-rm-proc-mem {
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-rm-proc-list[data-sort='cpu'] .my-rm-proc-mem,
+.my-root .my-rm-proc-list[data-sort='memory'] .my-rm-proc-cpu {
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-rm-proc-sub {
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-rm-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--my-space-5);
+  height: 24px;
+  padding-inline: var(--my-space-6);
+  margin-inline: calc(var(--my-space-6) * -1);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-inline-btn[data-previewing='true'] {
+  color: var(--my-chart-1);
+}
+
+.my-root .my-rm-inline-btn:hover:not(:disabled) {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-rm-inline-btn:active:not(:disabled) {
+  background: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .my-rm-inline-btn:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-root .my-rm-inline-btn.is-danger:hover:not(:disabled) {
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-meter-critical);
+}
+
+.my-root .my-rm-inline-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---------------- 5. Settings Page & Process Table ---------------- */
+
+.my-root .my-settings-layout:has(.my-rm-settings-page) {
+  --my-settings-content-width: 1080px;
+  --my-page-max-width: calc(1080px + var(--my-page-inset) * 2);
+}
+
+.my-root .my-rm-settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-16);
+  min-width: 0;
+  container-type: inline-size;
+}
+
+.my-root .my-rm-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-10);
+  min-width: 0;
+}
+
+.my-root .my-rm-toolbar-left,
+.my-root .my-rm-toolbar-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
+.my-root .my-rm-stage {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-16);
+  min-width: 0;
+  animation: my-rm-stage-in var(--my-motion-page) var(--my-ease-out) backwards;
+}
+
+.my-root .my-rm-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+}
+
+.my-root .my-rm-threshold-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-12);
+  flex-shrink: 0;
+}
+
+.my-root .my-rm-num-field {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  flex-shrink: 0;
+}
+
+.my-root .my-rm-num-prefix {
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-rm-num-input {
+  width: 72px;
+  text-align: right;
+  font-family: var(--my-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.my-root .my-rm-num-unit {
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-rm-limit {
+  width: min(220px, 30vw);
+  accent-color: var(--my-chart-1);
+}
+
+/* Settings Process Table: clean 5-col by default, 6-col only when terminable Agent exists */
+.my-root .my-rm-table {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  padding-block: var(--my-space-4);
+}
+
+.my-root .my-rm-table-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 156px 72px 84px 68px;
+  align-items: center;
+  gap: var(--my-space-10);
+  padding: var(--my-space-8) var(--my-space-6);
+  border-bottom: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-control-radius);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-table-row.has-actions {
+  grid-template-columns: minmax(0, 1fr) 144px 68px 80px 64px 56px;
+}
+
+.my-root .my-rm-table-row:not(.my-rm-table-head):hover {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.my-root .my-rm-table-row:last-child {
+  border-bottom: 0;
+}
+
+.my-root .my-rm-table-head {
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+  padding-block: var(--my-space-6);
+  border-radius: 0;
+}
+
+.my-root .my-rm-share-track {
+  position: relative;
+  width: 100%;
+  height: 3.5px;
+  border-radius: var(--my-radius-full);
+  background: color-mix(in oklab, var(--my-txt-primary) 8%, transparent);
+  overflow: hidden;
+}
+
+.my-root .my-rm-share-fill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  border-radius: var(--my-radius-full);
+  background: color-mix(in oklab, var(--my-chart-1) 66%, transparent);
+  transform-origin: left center;
+  transition:
+    transform var(--my-motion-normal) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rm-share-fill.is-agent {
+  background: var(--my-txt-violet-primary);
+}
+
+.my-root .my-rm-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.my-root .my-rm-sort-btn.is-right {
+  justify-content: flex-end;
+  width: 100%;
+}
+
+.my-root .my-rm-sort-btn:hover {
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-rm-table-empty {
+  padding: var(--my-space-16) var(--my-space-4);
+  text-align: center;
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-rm-inline-error {
+  padding: var(--my-space-6) var(--my-space-10);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-meter-critical);
+  font-size: var(--my-text-xs);
+}
+
+@media (max-width: 780px) {
+  .my-root .my-rm-table-row,
+  .my-root .my-rm-table-row.has-actions {
+    grid-template-columns: minmax(0, 1fr) 62px 72px;
+  }
+  .my-root .my-rm-table-row.has-actions {
+    grid-template-columns: minmax(0, 1fr) 56px 68px 48px;
+  }
+  .my-root .my-rm-col-share,
+  .my-root .my-rm-col-pid {
+    display: none;
+  }
+  .my-root .preference-row:has(.my-rm-seg-inline, .my-rm-preset-segmented, .my-rm-threshold-pair) {
+    flex-wrap: wrap;
+    row-gap: var(--my-space-8);
+  }
+  .my-root .preference-row:has(.my-rm-seg-inline, .my-rm-preset-segmented, .my-rm-threshold-pair) > .preference-row-control {
+    max-width: 100%;
+    min-width: 0;
+  }
+}
+
+/* ---------------- 6. Keyframes & Reduced Motion ---------------- */
+
+@keyframes my-rm-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(calc(var(--my-motion-shift-sm) * -1)) scale(var(--my-motion-pop-scale));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-rm-pop-out {
+  from {
+    opacity: 1;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(calc(var(--my-motion-shift-xs) * -1)) scale(var(--my-motion-pop-scale));
+  }
+}
+
+@keyframes my-rm-stage-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .my-rm-popover,
+  .my-root .my-rm-popover[data-state='closing'],
+  .my-root .my-rm-stage {
+    animation: none;
+  }
+  .my-root .my-rm-trigger,
+  .my-root .my-rm-share-fill,
+  .my-root .my-rm-rank-chevron,
+  .my-root .my-rm-proc-viewport,
+  .my-root .my-rm-proc-frame::before,
+  .my-root .my-rm-proc-frame::after,
+  .my-root .my-rm-policy-line dd,
+  .my-root .my-rm-batch-grid i {
+    transition: none;
+  }
+}

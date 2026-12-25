@@ -60,34 +60,9 @@ Write Flow: UI -> Component -> IPC -> Main Process -> DB
 | Renderer     | React state       | Component props, hooks                 |
 | UI           | Rendered output   | HTML, custom components                |
 
-### 3.1 Timestamp Format Convention (CRITICAL!)
+### 3.1 Time fields
 
-**Design Principle**: Backend uses Unix milliseconds (number) everywhere. Frontend formats for display.
-
-| Layer          | Format           | Code                            |
-| -------------- | ---------------- | ------------------------------- |
-| DB Schema      | `INTEGER`        | Store as Unix milliseconds      |
-| Main Process   | Unix ms (number) | `date.getTime()`                |
-| IPC Response   | Unix ms (number) | `date.getTime()`                |
-| Renderer State | Unix ms (number) | Pass through                    |
-| UI Display     | Formatted string | `new Date(ms).toLocaleString()` |
-
-**Forbidden in IPC responses**:
-
-```typescript
-// BAD - returns ISO string, adds unnecessary parsing
-createdAt: entity.createdAt.toISOString();
-
-// GOOD - returns Unix milliseconds, consistent format
-createdAt: entity.createdAt.getTime();
-```
-
-**Why Unix milliseconds?**
-
-1. **Serializable** - Numbers serialize cleanly across IPC
-2. **No parsing** - No timezone issues, no string parsing
-3. **Math-friendly** - Easy to compare, sort, calculate durations
-4. **Consistent** - Same format everywhere reduces bugs
+Preserve the representation in the owning [time and date contract](../shared/timestamp.md) across storage and IPC. Convert provider-specific units at the adapter and format for display in the UI.
 
 ### 4. Data Transformation Points
 
@@ -95,7 +70,7 @@ createdAt: entity.createdAt.getTime();
 
 | From         | To             | Transformer     | Location              |
 | ------------ | -------------- | --------------- | --------------------- |
-| DB timestamp | Unix ms        | ORM/Handler     | Main process handlers |
+| Stored time  | DTO field      | Owning adapter  | Storage or provider boundary |
 | Unix ms      | Display string | React component | UI components         |
 | User input   | Validated data | Form handler    | Renderer              |
 
@@ -275,7 +250,7 @@ When using external libraries:
 
 | Bug                       | Root Cause                                          | Prevention                               |
 | ------------------------- | --------------------------------------------------- | ---------------------------------------- |
-| `Invalid Date` in UI      | Timestamp format mismatch (seconds vs milliseconds) | Always use milliseconds, validate format |
+| `Invalid Date` in UI      | Timestamp format mismatch (seconds vs milliseconds) | Check the source and destination units |
 | Data not updating         | IPC returns stale data, component doesn't re-fetch  | Use proper cache invalidation            |
 | Memory leak               | IPC listener not removed on unmount                 | Always remove listeners in cleanup       |
 | Type error after IPC      | Assumed type that doesn't match actual data         | Validate/parse IPC responses             |
@@ -339,7 +314,7 @@ Comparison thinking (surface level):
   Before: toISOString() -> After: toISOString() -> "No change, must be fine"
 
 Global thinking (design level):
-  Design intent: Unix milliseconds everywhere -> Current: ISO string -> "This is a bug"
+  Design intent: preserve taskCreatedAt text -> Current: converted to a number -> task identity no longer matches
 ```
 
 **Key insight**: Review validates "system state is correct", not just "change is correct".

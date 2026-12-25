@@ -1,17 +1,18 @@
-import { existsSync, readdirSync } from 'fs'
-import { join } from 'path'
-import type { AiChatResult, AiConfig, PlanResult, PlanSource, TaskPlan, WeknoraConfig } from '../../shared/types'
-import { kbSearch } from './knowledge'
+import { randomUUID } from 'node:crypto'
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import type { AiChatResult, AiConfig, PlanResult, PlanSource, TaskPlan } from '@shared/types'
 import { aiChat } from './ai'
-import { weknoraSearch } from './weknora'
+import { kbSearch } from './knowledge'
+import { knowledgeAccess } from './knowledge-access/service'
 
 /**
  * 任务规划管线：Jira issue / 需求描述 → 知识库检索（spec/wiki/需求/归档）
- * → 应用内 AI 生成结构化 Trellis 任务计划（可直接落成 task.json）。
+ * → 应用内 AI 生成结构化 项目任务计划（可直接落成 task.json）。
  * 检索走面板内置倒排索引（毫秒级），AI 只负责组织与规划。
  */
 
-const PLAN_SYSTEM = `你是 Trellis 工作流的首席规划者。基于给定素材（需求原文 + 知识库检索到的 spec/wiki/历史 PRD 摘录）产出一个可直接落成 Trellis 任务的计划。
+const PLAN_SYSTEM = `你是 项目工作流的首席规划者。基于给定素材（需求原文 + 知识库检索到的 spec/wiki/历史 PRD 摘录）产出一个可直接落成 项目任务的计划。
 严格只输出一个 JSON 对象（不要 markdown 代码围栏、不要解释），结构：
 {
   "title": "中文任务标题（<=40字，动词开头，概括交付物）",
@@ -60,8 +61,7 @@ const COMPANY_EXCERPT_CAP = 12_000
 export async function aiPlanTask(
   root: string,
   cfg: AiConfig,
-  input: { title: string; description: string; jiraKey?: string; jiraUrl?: string },
-  weknoraCfg?: WeknoraConfig
+  input: { title: string; description: string; jiraKey?: string; jiraUrl?: string }
 ): Promise<PlanResult> {
   if (!cfg.enabled)
     return { ok: false, error: '应用内 AI 未启用（设置 → AI 模型）', sources: [], contextChars: 0, workflows: workflowCandidates(root) }
@@ -76,9 +76,9 @@ export async function aiPlanTask(
   }))
 
   // 1b) 公司库（WeKnora）并行补充——跨项目规范 / 历史归档 / 接口约定
-  const companyHits = weknoraCfg?.enabled && weknoraCfg.searchKbIds.length
-    ? await weknoraSearch(weknoraCfg, keywords, 4)
-    : null
+  const knowledgeContext = await knowledgeAccess.context({ expectedRoot: root, sessionId: 'ui' })
+  const owner = { root, projectGeneration: knowledgeContext.scope.projectGeneration, sessionId: 'ui', turnId: `planning-${randomUUID()}` }
+  const companyHits = await knowledgeAccess.search(owner, knowledgeContext.scope, { requestId: randomUUID(), query: keywords, limit: 4 })
 
   // 2) 读取来源摘录（每篇最多 3500 字符）
   let contextChars = 0
@@ -87,7 +87,7 @@ export async function aiPlanTask(
     if (s.path.endsWith('.task.json') || s.path.endsWith('task.json')) continue
     try {
       // 延迟 require 避免 ai.ts 与主进程耦合
-      const { readFileSync, statSync } = require('fs') as typeof import('fs')
+      const { readFileSync, statSync } = require('node:fs') as typeof import('node:fs')
       const st = statSync(s.path)
       if (st.size > 512 * 1024) continue
       let text = readFileSync(s.path, 'utf-8')
@@ -101,19 +101,19 @@ export async function aiPlanTask(
   }
 
   // 2b) 公司库摘录（命中分块即摘录，总量封顶）
-  if (companyHits?.ok) {
+  if (companyHits.sources.length) {
     let companyChars = 0
-    for (const h of companyHits.hits) {
+    for (const h of companyHits.sources.filter((source) => source.kind === 'weknora')) {
       if (companyChars >= COMPANY_EXCERPT_CAP) break
-      const cut = h.content.slice(0, 3000)
+      const cut = h.text.slice(0, 3000)
       companyChars += cut.length
       sources.push({
-        path: `weknora://${h.knowledgeId}`,
-        title: h.title || h.filename,
+        path: `weknora://${h.sourceHandle}`,
+        title: h.title,
         library: 'company'
       })
       excerpts.push(
-        `--- 来源 [company-kb] ${h.title || h.filename}（WeKnora knowledge_id: ${h.knowledgeId}）---\n${cut}`
+        `--- 来源 [company-kb] ${h.title}（source snapshot: ${h.id}）---\n${cut}`
       )
     }
     contextChars += companyChars
@@ -123,6 +123,7 @@ export async function aiPlanTask(
   const candidates = workflowCandidates(root)
   const userLines = [
     `需求标题：${input.title}`,
+    `知识检索状态：${companyHits.status}。${companyHits.detail}。不得将失败说成“知识库已核对”。`,
     input.jiraKey ? `Jira：${input.jiraKey}${input.jiraUrl ? `（${input.jiraUrl}）` : ''}` : '',
     `需求描述：\n${input.description || '（无）'}`,
     candidates.length ? `可选 workflow id：${candidates.join(', ')}` : '',
@@ -161,17 +162,9 @@ export function planSlug(title: string): string {
   return title.trim().replace(/[\\/:*?"<>|\s]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 32) || 'req'
 }
 
-/** 各 AI 工具的启动提示词（官方约定：SessionStart 自动注入，continue/finish-work 为内置命令） */
-export function handoffTexts(root: string, dirName: string): Array<{ platform: string; text: string }> {
-  const taskPath = join(root, '.trellis', 'tasks', dirName)
-  const generic = `请继续处理 Trellis 任务 ${dirName}：\n1. 读取 ${taskPath}\\task.json 与同目录 prd.md\n2. 按 .trellis/workflow.md 的当前阶段推进（可运行 python ./.trellis/scripts/get_context.py --mode phase 查看步骤）\n3. 完成后更新 task.json 状态与 subtasks 勾选`
-  return [
-    { platform: 'Claude Code', text: `/trellis:continue ${dirName}\n\n${generic}` },
-    { platform: 'Cursor', text: `/trellis-continue ${dirName}\n\n${generic}` },
-    { platform: 'Codex / ZCode（skills）', text: generic + '\n\n（会话启动时会自动加载 .agents/skills 里的 trellis 技能，直接发送上面文本即可）' },
-    { platform: '通用（任意 AI 工具）', text: generic }
-  ]
-}
+/* 旧 handoffTexts 已删除（F03/PF-08）：其"完成后更新 task.json 状态"指引与
+ * 生命周期白名单冲突，平台硬编码启动词也被 handoff.ts 的确定性交接包取代
+ * （task:handoffBuild，默认意图=只核对与阅读）。 */
 
 /** 判断需求是否与已有任务相关（避免重复建任务） */
 export function hasOpenTaskFor(root: string, titleKeywords: string): boolean {
@@ -192,7 +185,7 @@ export interface EpicChildPlan {
   subtasks: string[]
 }
 
-const SPLIT_SYSTEM = `你是 Trellis 任务拆分专家。把父任务拆分为 2-6 个可独立交付的子任务（每个子任务一个目录、一个分支）。
+const SPLIT_SYSTEM = `你是 项目任务拆分专家。把父任务拆分为 2-6 个可独立交付的子任务（每个子任务一个目录、一个分支）。
 严格只输出 JSON：{"children":[{"title":"中文标题（<=30字）","description":"一段话范围说明（含输入输出与边界）","subtasks":["- [ ] 步骤"]}]}
 拆分原则：按业务能力或数据流切分，不按技术分层；每个子任务可独立验收；依赖关系写进 description 开头（"依赖 XX 先完成"）。`
 

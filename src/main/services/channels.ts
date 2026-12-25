@@ -1,11 +1,11 @@
-import { existsSync, readdirSync, readFileSync, statSync } from 'fs'
-import { errorText } from '../../shared/errors'
-import { join } from 'path'
-import { spawn } from 'child_process'
-import type { ChannelEvent, ChannelSummary } from '../../shared/types'
+import { spawn } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { errorText } from '@shared/errors'
+import type { ChannelEvent, ChannelSummary } from '@shared/types'
 
 /**
- * Trellis channel runtime reader.
+ * crux channel runtime reader.
  * Storage: ~/.trellis/channels/<project-slug>/<channel>/events.jsonl
  * Events are JSONL: {kind, by, text?, seq, ts}
  */
@@ -15,7 +15,7 @@ function channelsRoot(): string {
   return join(home, '.trellis', 'channels')
 }
 
-/** Project bucket slug as computed by trellis CLI: each of : \ / _ -> '-' (no collapsing). */
+/** Project bucket slug as computed by the project CLI: each of : \ / _ -> '-' (no collapsing). */
 export function projectBucket(root: string): string {
   return root.replace(/[:\\/_]/g, '-')
 }
@@ -96,7 +96,7 @@ export function listChannels(projectRoot: string): { ok: boolean; error?: string
   }
 }
 
-/** Send a message into a channel via the trellis CLI (as agent "panel-ui"). */
+/** Send a message into a channel via the project CLI (as agent "panel-ui"). */
 export function channelSend(projectRoot: string, cliCommand: string, name: string, text: string): Promise<{ ok: boolean; error?: string }> {
   return new Promise((resolve) => {
     const child = spawn(`${cliCommand} channel send ${name} --as panel-ui ${JSON.stringify(text)}`, {
@@ -121,7 +121,7 @@ export function channelSend(projectRoot: string, cliCommand: string, name: strin
 /* ---------------- 任务派发台（R8）：面板作为发起方驱动 AI worker ---------------- */
 
 export interface DispatchInput {
-  /** 派发一个 Trellis 任务（读取 task.json + prd.md 摘要组装指令） */
+  /** 派发一个 项目任务（读取 task.json + prd.md 摘要组装指令） */
   taskDir?: string
   /** 或派发一句话需求 */
   text?: string
@@ -194,7 +194,7 @@ export async function dispatchToChannel(
 }
 
 /**
- * Run a trellis channel action (create/spawn/wait/interrupt/kill/rm …) and
+ * Run a project channel action (create/spawn/wait/interrupt/kill/rm …) and
  * capture its output. Long-running actions (spawn/wait) simply hit the
  * timeout — the channel keeps working on the CLI side, events stay in the
  * JSONL log for the panel to display.

@@ -1,0 +1,944 @@
+/* Resource Telemetry — Refined horological precision dials + monotone trend chart.
+ * Strictly locked row/dial geometry eliminates live-update height jitter across all themes & densities.
+ */
+
+.my-root .my-rt {
+  min-width: 0;
+  color: var(--my-txt-primary);
+  container-type: inline-size;
+}
+
+/* ---------------- 1. Precision Arc Dials ---------------- */
+
+.my-root .my-rt-dials {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--my-space-12);
+  min-width: 0;
+}
+
+/* Compact Popover: unified recessed tray matching Segmented control language */
+.my-root .my-rt[data-compact='true'] .my-rt-dials {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--my-space-4);
+  padding: var(--my-space-4);
+  border-radius: var(--my-radius-base);
+  background: color-mix(in oklab, var(--my-txt-primary) 4%, transparent);
+}
+
+.my-root .my-rt-dial,
+.my-root .my-rt[data-compact='false'] .my-rt-dial {
+  position: relative;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: var(--my-space-12);
+  min-width: 0;
+  padding: var(--my-space-12) var(--my-space-14);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+  color: var(--my-txt-primary);
+  text-align: left;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root button.my-rt-dial {
+  cursor: pointer;
+}
+
+.my-root button.my-rt-dial:hover {
+  border-color: var(--my-border-strong);
+  background: var(--my-bg-layer-2-hover);
+}
+
+.my-root button.my-rt-dial:active {
+  background: var(--my-bg-layer-2-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root button.my-rt-dial:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-root button.my-rt-dial[aria-pressed='true'] {
+  border-color: var(--my-border-strong-1);
+  background: var(--my-segment-active-bg);
+  box-shadow: var(--my-segment-active-shadow);
+}
+
+.my-root .my-rt-dial[data-alert='caution'] {
+  border-color: var(--my-border-warning-subtle);
+}
+
+.my-root .my-rt-dial[data-alert='critical'] {
+  border-color: var(--my-border-danger-subtle);
+}
+
+/* Compact Popover Dials: locked 98px height inside unified tray, lifted keycap when selected */
+.my-root .my-rt[data-compact='true'] .my-rt-dial {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--my-space-4);
+  height: 98px;
+  padding: var(--my-space-6) var(--my-space-5) var(--my-space-6);
+  border: 1px solid transparent;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  box-shadow: none;
+  text-align: center;
+  overflow: hidden;
+}
+
+.my-root .my-rt[data-compact='true'] button.my-rt-dial:hover {
+  border-color: transparent;
+  background: color-mix(in oklab, var(--my-txt-primary) 4.5%, transparent);
+}
+
+.my-root .my-rt[data-compact='true'] button.my-rt-dial:active {
+  background: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+}
+
+.my-root .my-rt[data-compact='true'] button.my-rt-dial[aria-pressed='true'] {
+  border-color: var(--my-border-subtle);
+  background: var(--my-segment-active-bg);
+  box-shadow: var(--my-segment-active-shadow);
+}
+
+.my-root .my-rt[data-compact='true'] .my-rt-dial[data-alert='caution'] {
+  border-color: var(--my-border-warning-subtle);
+  background: color-mix(in oklab, var(--my-bg-warning-subtle) 65%, transparent);
+}
+
+.my-root .my-rt[data-compact='true'] .my-rt-dial[data-alert='caution'][aria-pressed='true'] {
+  border-color: var(--my-border-warning-strong);
+  background: var(--my-segment-active-bg);
+  box-shadow: var(--my-segment-active-shadow);
+}
+
+.my-root .my-rt[data-compact='true'] .my-rt-dial[data-alert='critical'] {
+  border-color: var(--my-border-danger-subtle);
+  background: color-mix(in oklab, var(--my-bg-danger-subtle) 65%, transparent);
+}
+
+.my-root .my-rt[data-compact='true'] .my-rt-dial[data-alert='critical'][aria-pressed='true'] {
+  border-color: var(--my-border-danger-strong);
+  background: var(--my-segment-active-bg);
+  box-shadow: var(--my-segment-active-shadow);
+}
+
+/* Precision SVG Dial Face (strict fixed geometry prevents any reflow/jitter) */
+.my-root .my-rt-face {
+  position: relative;
+  display: block;
+  width: 84px;
+  height: 67px;
+  flex: none;
+  color: color-mix(in oklab, var(--my-txt-primary) 50%, transparent);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rt[data-compact='true'] .my-rt-face {
+  width: 82px;
+  height: 65px;
+}
+
+/* Cohesive restrained palette: full clarity when focused, calm muted series tint when unfocused, honest amber/red on alert */
+.my-root .my-rt-dial[data-series='cpu'] .my-rt-face {
+  color: color-mix(in oklab, var(--my-chart-1) 52%, var(--my-txt-tertiary));
+}
+
+.my-root .my-rt-dial[data-series='memory'] .my-rt-face {
+  color: color-mix(in oklab, var(--my-chart-2) 52%, var(--my-txt-tertiary));
+}
+
+.my-root .my-rt-dial[data-series='agent'] .my-rt-face {
+  color: color-mix(in oklab, var(--my-txt-violet-primary) 52%, var(--my-txt-tertiary));
+}
+
+.my-root .my-rt-dial[data-series='app'] .my-rt-face {
+  color: color-mix(in oklab, var(--my-chart-3) 52%, var(--my-txt-tertiary));
+}
+
+.my-root .my-rt-dial[data-series='cpu'] .my-rt-face[data-active='true'] {
+  color: var(--my-chart-1);
+}
+
+.my-root .my-rt-dial[data-series='memory'] .my-rt-face[data-active='true'] {
+  color: var(--my-chart-2);
+}
+
+.my-root .my-rt-dial[data-series='agent'] .my-rt-face[data-active='true'] {
+  color: var(--my-txt-violet-primary);
+}
+
+.my-root .my-rt-dial[data-series='app'] .my-rt-face[data-active='true'] {
+  color: var(--my-chart-3);
+}
+
+.my-root .my-rt-dial[data-series='loop'] .my-rt-face {
+  color: color-mix(in oklab, var(--my-txt-primary) 54%, transparent);
+}
+
+.my-root .my-rt-dial[data-alert='caution'] .my-rt-face,
+.my-root .my-rt-dial[data-alert='caution'] .my-rt-face[data-active='true'] {
+  color: var(--my-meter-caution);
+}
+
+.my-root .my-rt-dial[data-alert='critical'] .my-rt-face,
+.my-root .my-rt-dial[data-alert='critical'] .my-rt-face[data-active='true'] {
+  color: var(--my-meter-critical);
+}
+
+.my-root .my-rt-face svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.my-root .my-rt-ticks-minor {
+  stroke: var(--my-txt-tertiary);
+  stroke-opacity: 0.2;
+}
+
+.my-root .my-rt-ticks-major {
+  stroke: var(--my-txt-tertiary);
+  stroke-opacity: 0.36;
+}
+
+.my-root .my-rt-arc-track {
+  stroke: color-mix(in oklab, var(--my-txt-primary) 9.5%, transparent);
+}
+
+/* Quiet neutral threshold notch at rest; illuminates only when approaching or breaching */
+.my-root .my-rt-arc-threshold {
+  stroke: var(--my-txt-tertiary);
+  stroke-opacity: 0.5;
+  transition:
+    stroke var(--my-motion-fast) var(--my-ease-out),
+    stroke-opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rt-arc-threshold[data-threshold='near'] {
+  stroke: var(--my-meter-caution);
+  stroke-opacity: 0.68;
+}
+
+.my-root .my-rt-arc-threshold[data-threshold='caution'] {
+  stroke: var(--my-meter-caution);
+  stroke-opacity: 1;
+}
+
+.my-root .my-rt-arc-threshold[data-threshold='critical'] {
+  stroke: var(--my-meter-critical);
+  stroke-opacity: 1;
+}
+
+/* Inner Reading: optically centered + strictly out-of-flow so decimal "." never shifts baseline */
+.my-root .my-rt-reading {
+  position: absolute;
+  top: 53%;
+  left: 0;
+  right: 0;
+  height: 20px;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  font-size: 15px;
+  font-weight: var(--my-weight-semibold);
+  letter-spacing: -0.03em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--my-txt-primary);
+  white-space: nowrap;
+  pointer-events: none;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rt[data-compact='true'] .my-rt-reading {
+  top: 50%;
+  font-size: 16px;
+}
+
+.my-root .my-rt-reading .my-ticker {
+  align-items: center;
+  line-height: 1.25;
+}
+
+.my-root .my-rt-reading .my-ticker-col,
+.my-root .my-rt-reading .my-ticker-sep {
+  height: 1.25em;
+  line-height: 1.25em;
+  vertical-align: middle;
+}
+
+.my-root .my-rt-reading[data-alert='caution'] {
+  color: var(--my-txt-meter-caution);
+}
+
+.my-root .my-rt-reading[data-alert='critical'] {
+  color: var(--my-txt-meter-critical);
+}
+
+.my-root .my-rt-reading small {
+  font-size: 10px;
+  font-weight: var(--my-weight-normal);
+  letter-spacing: 0;
+  color: var(--my-txt-tertiary);
+  transform: translateY(1.5px);
+}
+
+.my-root .my-rt-reading[data-alert='caution'] small {
+  color: var(--my-txt-meter-caution);
+  opacity: 0.85;
+}
+
+.my-root .my-rt-reading[data-alert='critical'] small {
+  color: var(--my-txt-meter-critical);
+  opacity: 0.85;
+}
+
+/* Metric Name tucked inside lower opening of the compact horseshoe arc */
+.my-root .my-rt-label {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 14px;
+  line-height: 14px;
+  text-align: center;
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-secondary);
+  white-space: nowrap;
+  pointer-events: none;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rt-dial[aria-pressed='true'] .my-rt-label {
+  color: var(--my-txt-primary);
+}
+
+/* Strictly locked 16px single-line sub-caption under compact dial */
+.my-root .my-rt-dial-note {
+  display: block;
+  width: 100%;
+  height: 16px;
+  line-height: 16px;
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  color: var(--my-txt-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rt-dial-note[data-alert='caution'] {
+  color: var(--my-txt-meter-caution);
+}
+
+.my-root .my-rt-dial-note[data-alert='critical'] {
+  color: var(--my-txt-meter-critical);
+}
+
+/* Settings full-mode right-side copy stack */
+.my-root .my-rt-copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-3);
+  min-width: 0;
+  flex: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.my-root .my-rt-copy .my-item-title {
+  color: var(--my-txt-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.my-root .my-rt-copy-sub,
+.my-root .my-rt-copy-detail {
+  font-size: var(--my-text-2xs);
+  line-height: 1.35;
+  color: var(--my-txt-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.my-root .my-rt-copy-detail {
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-rt-copy-detail[data-alert='caution'] {
+  color: var(--my-txt-meter-caution);
+}
+
+.my-root .my-rt-copy-detail[data-alert='critical'] {
+  color: var(--my-txt-meter-critical);
+}
+
+/* ---------------- 2. Trend Chart & Dedicated Axis Grid ---------------- */
+
+.my-root .my-rt-chart {
+  min-width: 0;
+  margin-top: var(--my-space-14);
+  padding: var(--my-space-14) var(--my-space-16) var(--my-space-12);
+}
+
+.my-root .my-rt[data-compact='true'] .my-rt-chart {
+  margin-top: var(--my-space-12);
+  padding: 0;
+}
+
+.my-root .my-rt-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.my-root .my-rt[data-compact='true'] .my-rt-toolbar {
+  height: 24px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+.my-root .my-rt-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
+.my-root .my-rt-heading h3 {
+  margin: 0;
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-rt-series-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--my-radius-round);
+  flex-shrink: 0;
+  background: var(--my-chart-1);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rt-series-dot[data-series='memory'] { background: var(--my-chart-2); }
+.my-root .my-rt-series-dot[data-series='agent'] { background: var(--my-txt-violet-primary); }
+.my-root .my-rt-series-dot[data-series='app'] { background: var(--my-chart-3); }
+.my-root .my-rt-series-dot[data-alert='caution'] { background: var(--my-meter-caution); }
+.my-root .my-rt-series-dot[data-alert='critical'] { background: var(--my-meter-critical); }
+
+.my-root .my-rt-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  min-width: 0;
+  font-size: var(--my-text-2xs);
+  line-height: 1.35;
+  color: var(--my-txt-tertiary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.my-root .my-rt-stats.is-multi {
+  gap: var(--my-space-10);
+}
+
+.my-root .my-rt-stats-item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  min-width: 0;
+}
+
+.my-root .my-rt-stats b {
+  color: var(--my-txt-primary);
+  font-weight: var(--my-weight-medium);
+}
+
+.my-root .my-rt-legend {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.my-root .my-rt-legend button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  height: 24px;
+  padding: 0 var(--my-space-6);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rt-legend button b {
+  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-rt-legend button:hover,
+.my-root .my-rt-legend button:focus-visible {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-rt-legend button:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-root .my-rt-legend button[aria-pressed='false'] {
+  opacity: 0.42;
+  text-decoration: line-through;
+}
+
+.my-root .my-rt-legend button:disabled {
+  cursor: default;
+}
+
+.my-root .my-rt-legend-swatch {
+  width: 10px;
+  height: 2.5px;
+  border-radius: var(--my-radius-full);
+  background: var(--my-chart-1);
+  flex-shrink: 0;
+}
+
+.my-root .my-rt-legend-swatch[data-series='memory'] { background: var(--my-chart-2); }
+.my-root .my-rt-legend-swatch[data-series='agent'] { background: var(--my-txt-violet-primary); }
+.my-root .my-rt-legend-swatch[data-series='app'] { background: var(--my-chart-3); }
+
+/* 2-column plot frame: plot canvas (col 1) + Y-axis gutter (col 2), X-axis row below col 1 */
+.my-root .my-rt-plot-frame {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  column-gap: var(--my-space-8);
+  row-gap: var(--my-space-6);
+  margin-top: var(--my-space-12);
+  padding-top: var(--my-space-6);
+}
+
+.my-root .my-rt[data-compact='true'] .my-rt-plot-frame {
+  margin-top: var(--my-space-8);
+  row-gap: var(--my-space-6);
+}
+
+.my-root .my-rt-plot {
+  position: relative;
+  height: clamp(148px, 16vw, 224px);
+  outline: 0;
+  cursor: crosshair;
+  isolation: isolate;
+}
+
+.my-root .my-rt[data-compact='true'] .my-rt-plot {
+  height: 96px;
+}
+
+.my-root .my-rt-plot:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-3);
+  border-radius: var(--my-radius-base);
+}
+
+.my-root .my-rt-grid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px dashed var(--my-border-subtle);
+  pointer-events: none;
+}
+
+.my-root .my-rt-grid[data-zero='true'] {
+  border-top-style: solid;
+  border-top-color: var(--my-border-subtle-1);
+}
+
+.my-root .my-rt-yaxis {
+  position: relative;
+  height: 100%;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--my-txt-tertiary);
+  pointer-events: none;
+  user-select: none;
+}
+
+.my-root .my-rt-yaxis span {
+  position: absolute;
+  right: 0;
+  transform: translateY(50%);
+  white-space: nowrap;
+}
+
+.my-root .my-rt-yaxis span:first-child {
+  transform: translateY(2px);
+}
+
+.my-root .my-rt-yaxis span:last-child {
+  transform: translateY(calc(100% - 2px));
+}
+
+.my-root .my-rt-time {
+  position: relative;
+  grid-column: 1;
+  height: 16px;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  color: var(--my-txt-tertiary);
+  pointer-events: none;
+  user-select: none;
+}
+
+.my-root .my-rt-time-tick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rt-time-tick[data-align='start'] {
+  transform: none;
+}
+
+.my-root .my-rt-time-tick[data-align='end'] {
+  transform: translateX(-100%);
+}
+
+.my-root .my-rt-time[data-inspecting='true'] .my-rt-time-tick {
+  opacity: 0.4;
+}
+
+.my-root .my-rt-time[data-inspecting='true'] .my-rt-time-tick[data-occluded='true'] {
+  opacity: 0;
+}
+
+/* Curves */
+.my-root .my-rt-line {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--my-chart-1);
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rt-line[data-series='memory'] { color: var(--my-chart-2); }
+.my-root .my-rt-line[data-series='agent'] { color: var(--my-txt-violet-primary); }
+.my-root .my-rt-line[data-series='app'] { color: var(--my-chart-3); }
+.my-root .my-rt-line[data-alert='caution'] { color: var(--my-meter-caution); }
+.my-root .my-rt-line[data-alert='critical'] { color: var(--my-meter-critical); }
+.my-root .my-rt-line[data-primary='true'] {
+  z-index: 1;
+}
+
+.my-root .my-rt-line[data-dim='true'] {
+  opacity: 0.34;
+}
+
+.my-root .my-rt-line[data-dim='true'][data-alert='caution'],
+.my-root .my-rt-line[data-dim='true'][data-alert='critical'] {
+  opacity: 0.46;
+}
+
+.my-root .my-rt-line svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.my-root .my-rt-live-dot {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--my-bg-panel);
+  border-radius: var(--my-radius-round);
+  background: currentColor;
+  box-shadow: 0 0 0 2.5px color-mix(in oklab, currentColor 20%, transparent);
+  transform: translate(-50%, 50%);
+}
+
+.my-root .my-rt-live-dot.is-compact-multi {
+  width: 5px;
+  height: 5px;
+  border-width: 1px;
+  box-shadow: none;
+}
+
+.my-root .my-rt[data-compact='true'] .my-rt-live-dot {
+  border-color: var(--my-bg-elevated);
+}
+
+/* Threshold & Average Reference Line: quiet neutral when safe, semantic amber/red when near or breached */
+.my-root .my-rt-rule {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  border-top: 1px dashed var(--my-border-strong);
+  color: var(--my-txt-tertiary);
+  pointer-events: none;
+  z-index: 1;
+  transition:
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-rt-rule[data-threshold='idle'] .my-rt-rule-tag {
+  opacity: 0.78;
+}
+
+.my-root .my-rt-rule[data-threshold='near'] {
+  border-top-color: color-mix(in oklab, var(--my-meter-caution) 52%, transparent);
+  color: var(--my-txt-meter-caution);
+}
+
+.my-root .my-rt-rule[data-threshold='caution'] {
+  border-top-color: var(--my-meter-caution);
+  color: var(--my-txt-meter-caution);
+}
+
+.my-root .my-rt-rule[data-threshold='critical'] {
+  border-top-color: var(--my-meter-critical);
+  color: var(--my-txt-meter-critical);
+}
+
+.my-root .my-rt-rule-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform: translateY(calc(-100% - 2px));
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.my-root .my-rt-rule[data-below='true'] .my-rt-rule-tag {
+  transform: translateY(3px);
+}
+
+/* Interactive Inspection Cursor */
+.my-root .my-rt-cursor {
+  position: absolute;
+  top: 0;
+  bottom: -4px;
+  width: 0;
+  pointer-events: none;
+  z-index: 2;
+  border-left: 1px solid var(--my-border-strong-1);
+}
+
+.my-root .my-rt-cursor > i {
+  position: absolute;
+  left: -3.5px;
+  width: 7px;
+  height: 7px;
+  border-radius: var(--my-radius-round);
+  background: currentColor;
+  color: var(--my-chart-1);
+  transform: translateY(50%);
+  border: 1.5px solid var(--my-bg-panel);
+  box-shadow: 0 0 0 2px color-mix(in oklab, currentColor 20%, transparent);
+}
+
+.my-root .my-rt-cursor > i[data-secondary='true'] {
+  left: -2.5px;
+  width: 5px;
+  height: 5px;
+  border-width: 1px;
+  box-shadow: none;
+  opacity: 0.72;
+}
+
+.my-root .my-rt[data-compact='true'] .my-rt-cursor > i {
+  border-color: var(--my-bg-elevated);
+}
+
+.my-root .my-rt-cursor > i[data-series='memory'] { color: var(--my-chart-2); }
+.my-root .my-rt-cursor > i[data-series='agent'] { color: var(--my-txt-violet-primary); }
+.my-root .my-rt-cursor > i[data-series='app'] { color: var(--my-chart-3); }
+.my-root .my-rt-cursor > i[data-alert='caution'] { color: var(--my-meter-caution); }
+.my-root .my-rt-cursor > i[data-alert='critical'] { color: var(--my-meter-critical); }
+
+.my-root .my-rt-cursor[data-state='open'] {
+  animation: my-rt-cursor-in var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+.my-root .my-rt-cursor[data-state='closing'] {
+  animation: my-rt-cursor-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+/* Bottom X-Axis Scrubbed Timestamp Pill (never overlaps curves or threshold line) */
+.my-root .my-rt-stamp {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 3;
+  padding: 0 var(--my-space-6);
+  height: 18px;
+  line-height: 16px;
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-raised-100);
+  color: var(--my-txt-primary);
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.my-root .my-rt-stamp[data-edge='left'] {
+  transform: translate(0, -50%);
+}
+
+.my-root .my-rt-stamp[data-edge='right'] {
+  transform: translate(-100%, -50%);
+}
+
+.my-root .my-rt-stamp[data-state='open'] {
+  animation: my-rt-stamp-in var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+.my-root .my-rt-stamp[data-state='closing'] {
+  animation: my-rt-stamp-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+.my-root .my-rt-tip {
+  position: absolute;
+  top: var(--my-space-6);
+  left: var(--my-space-8);
+  min-width: var(--my-space-112);
+  padding: var(--my-space-8) var(--my-space-10);
+  pointer-events: none;
+}
+
+.my-root .my-rt-tip[data-left='true'] {
+  left: auto;
+  right: var(--my-space-8);
+}
+
+.my-root .my-rt-tip b {
+  display: block;
+  margin-bottom: var(--my-space-4);
+  font-family: var(--my-font-mono);
+  font-weight: var(--my-weight-medium);
+}
+
+.my-root .my-rt-tip div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  line-height: var(--my-line-ui);
+}
+
+.my-root .my-rt-meta {
+  display: flex;
+  gap: var(--my-space-14);
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: var(--my-space-10);
+  padding-top: var(--my-space-8);
+  border-top: 1px solid var(--my-border-subtle);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.my-root .my-rt-meta b {
+  color: var(--my-txt-primary);
+  font-weight: var(--my-weight-medium);
+}
+
+.my-root .my-rt-empty {
+  position: absolute;
+  inset: 42% 0 auto;
+  text-align: center;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+}
+
+@keyframes my-rt-cursor-in {
+  from { opacity: 0; }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes my-rt-cursor-out {
+  from { opacity: 1; }
+  to { opacity: 0; transform: none; }
+}
+
+@keyframes my-rt-stamp-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes my-rt-stamp-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+/* Container-query responsive breakpoints (always keeps dial + title/details intact) */
+@container (max-width: 860px) {
+  .my-root .my-rt[data-compact='false'] .my-rt-dials {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (max-width: 460px) {
+  .my-root .my-rt[data-compact='false'] .my-rt-dials {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .my-rt * {
+    transition-duration: 0ms !important;
+    animation-duration: 0ms !important;
+  }
+}

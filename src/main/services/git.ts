@@ -1,8 +1,8 @@
-import { spawn } from 'child_process'
-import { errorText } from '../../shared/errors'
-import { existsSync } from 'fs'
-import { join } from 'path'
-import type { GitCommitInfo, TaskGitInfo } from '../../shared/types'
+import { spawn } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { errorText } from '@shared/errors'
+import type { GitCommitInfo, TaskGitInfo } from '@shared/types'
 
 const CACHE_TTL = 30_000
 const cache = new Map<string, { at: number; data: TaskGitInfo }>()
@@ -25,6 +25,9 @@ function git(root: string, args: string[], timeoutMs = 10_000): Promise<{ ok: bo
     })
   })
 }
+
+/** 供只读查看场景（C1 devtools）复用同一执行器；调用方自行保证参数只读。 */
+export const runGit = git
 
 export function isGitRepo(root: string): boolean {
   return existsSync(join(root, '.git'))

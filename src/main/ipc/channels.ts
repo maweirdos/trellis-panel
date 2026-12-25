@@ -1,8 +1,8 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
-import { listChannels, channelSend, channelAction, dispatchToChannel } from '../services/channels'
-import { getSettings } from '../services/store'
-import { getProjectRoot } from '../state'
+import { listChannels, channelSend, channelAction, dispatchToChannel } from '@main/services/channels'
+import { getSettings } from '@main/services/store'
+import { getProjectRoot } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 export function registerChannelsIpc(): void {
@@ -29,7 +29,7 @@ export function registerChannelsIpc(): void {
     return res
   })
 
-  /** 任务派发台：把一个 Trellis 任务 / 一句话需求派发给 AI worker（自动建频道 + 结构化指令） */
+  /** 任务派发台：把一个 项目任务 / 一句话需求派发给 AI worker（自动建频道 + 结构化指令） */
   handle(ipcInvoke.channel.dispatch, async (_e, input: { taskDir?: string; text?: string; channel?: string }) => {
     const root = getProjectRoot()
     if (!root) return noProject()

@@ -38,23 +38,28 @@ Read the specific guideline files referenced — the index is a pointer, not the
 
 ## Step 3: Run Project Checks
 
-Run the project's lint, type-check, and test commands. Fix any failures before proceeding.
+Run the applicable production checks for the changed layers (this repository has no standalone lint script):
+
+- `npm run typecheck`
+- `npm run check:ui` (frontend/design/token changes)
+- `npm run check:acpx` (ACP/runtime/dependency changes)
+- `npm run build` (when build/packaging/shared contracts are affected)
+
+Follow the root `AGENTS.md` local-only validation rule: run any behavior/regression validation scripts in OS TEMP and keep the repository free of tracked test files, fixtures, mocks, or test runners. Fix any check failures before proceeding.
 
 ## Step 4: Review Against Checklist
 
 ### Code Quality
 
-- [ ] Linter passes?
-- [ ] Type checker passes (if applicable)?
-- [ ] Tests pass?
+- [ ] Applicable production checks pass (`typecheck`, `check:ui`, `check:acpx`, `build`)?
 - [ ] No debug logging left in?
-- [ ] No suppressed warnings or type-safety bypasses?
+- [ ] No suppressed warnings, `any`, or non-null assertion (`!`) bypasses?
 
-### Test Coverage
+### Local Validation & Repo Cleanliness (per root `AGENTS.md`)
 
-- [ ] New function → unit test added?
-- [ ] Bug fix → regression test added?
-- [ ] Changed behavior → existing tests updated?
+- [ ] Behavior and failure/recovery paths verified locally in OS TEMP where warranted by change risk?
+- [ ] Zero project-authored test files, fixtures, mocks, snapshots, or temporary reports staged/left inside the repository?
+- [ ] Verification scope and any unverified native/GUI boundaries stated honestly?
 
 ### Spec Sync
 
@@ -105,7 +110,8 @@ Skip this step if your change is confined to a single layer.
 
 Report every violation you find. Then:
 
-- Mechanical and local (lint nit, missing type, wrong import, dead branch, failing assertion) → fix in place, then re-run project checks.
-- Design or judgment (naming a shared concept, moving a module boundary, changing a public interface, reassigning where behavior lives) → record the evidence and your recommendation, and stop. Do not rewrite it silently.
+- Mechanical and local (type issue, wrong import, dead branch, token/style violation, missing check) → fix in place, then re-run applicable production checks.
+- Interface or module changes already explicitly authorized by the current task's `prd.md` / `design.md` → align and fix in place.
+- Unplanned design or judgment calls (naming a new shared concept, moving an unapproved module boundary, breaking an unapproved public interface, reassigning behavior outside task scope) → record the evidence and your recommendation, and stop. Do not rewrite it silently.
 
 If a fix would touch files outside the current task's scope, say so and stop instead of widening the change.

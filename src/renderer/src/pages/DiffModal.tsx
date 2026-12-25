@@ -1,7 +1,8 @@
 import { GitCompare, Save, X } from 'lucide-react'
-import { statusLabel } from '../utils/labels'
-import type { JSX } from 'react'
-import type { TaskInfo, TaskPatch } from '../../../shared/types'
+import type { CSSProperties, JSX } from 'react'
+import { Button } from '@/my/ui'
+import { statusLabel } from '@/utils/labels'
+import type { TaskInfo, TaskPatch } from '@shared/types'
 
 const FIELD_LABEL: Record<string, string> = {
   title: '标题',
@@ -32,20 +33,22 @@ export function DiffModal({
   if (!r) return <></>
 
   return (
-    <div className="absolute inset-0 z-30 grid animate-fade-in place-items-center bg-black/50 p-4" onClick={onCancel}>
+    <div className="my-modal-backdrop absolute inset-0 z-30 grid place-items-center bg-my-backdrop p-4" data-state="open" onClick={onCancel}>
       <div
-        className="card flex max-h-[80%] w-full max-w-sm flex-col overflow-hidden !bg-ink-800 shadow-2xl"
+        className="my-modal-panel flex max-h-[80%] w-full max-w-sm flex-col overflow-hidden rounded-my-base border border-my-line bg-my-layer-2 shadow-[var(--my-shadow-raised-200)]"
+        data-placement="center"
+        data-state="open"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2 border-b border-ink-700 px-4 py-2.5">
-          <GitCompare size={13} className="text-leaf" />
-          <span className="text-xs font-semibold text-mist-100">保存预览 — {entries.length} 处修改</span>
-          <button onClick={onCancel} className="btn-ghost ml-auto px-1.5 py-1">
+        <div className="flex items-center gap-2 border-b border-my-line px-4 py-2.5">
+          <GitCompare size={13} className="text-my-icon-accent" />
+          <span className="text-my-xs font-medium text-my-primary tabular-nums">保存预览 — {entries.length} 处修改</span>
+          <button type="button" className="my-icon-control ml-auto" onClick={onCancel} aria-label="关闭保存预览">
             <X size={14} />
           </button>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-3">
-          {entries.map(([field, newVal]) => {
+        <div className="my-scrollbar min-h-0 flex-1 overflow-y-auto p-3">
+          {entries.map(([field, newVal], index) => {
             const oldVal = (r as unknown as Record<string, unknown>)[field]
             const fmt = (v: unknown): string => {
               if (v === null || v === undefined || v === '') return '（空）'
@@ -53,20 +56,24 @@ export function DiffModal({
               return String(v)
             }
             return (
-              <div key={String(field)} className="mb-2.5 rounded-lg border border-ink-700 bg-ink-850 px-3 py-2">
-                <div className="mb-1 text-[10.5px] font-medium text-mist-400">
+              <div
+                key={String(field)}
+                className="my-stagger-item mb-2.5 rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2"
+                style={{ '--my-stagger-delay': `${Math.min(index, 6) * 45}ms` } as CSSProperties}
+              >
+                <div className="mb-1 text-my-2xs font-medium text-my-secondary">
                   {FIELD_LABEL[String(field)] ?? String(field)}
                   {String(field) === 'status' && (
-                    <span className="ml-1.5 text-mist-600">
+                    <span className="ml-1.5 text-my-tertiary">
                       （{statusLabel(String(oldVal))} → {statusLabel(String(newVal))}）
                     </span>
                   )}
                 </div>
-                <div className="space-y-1 text-[11px] leading-5">
-                  <div className="rounded bg-rose-500/10 px-2 py-0.5 text-rose-300/90 line-through decoration-rose-400/50">
+                <div className="space-y-1 text-my-xs leading-5">
+                  <div className="rounded-my-base bg-my-danger-subtle px-2 py-0.5 text-my-danger-text line-through">
                     {fmt(oldVal)}
                   </div>
-                  <div className="whitespace-pre-wrap rounded bg-emerald-500/10 px-2 py-0.5 text-emerald-300">
+                  <div className="whitespace-pre-wrap rounded-my-base bg-my-success-subtle px-2 py-0.5 text-my-success-text">
                     {fmt(newVal)}
                   </div>
                 </div>
@@ -74,17 +81,17 @@ export function DiffModal({
             )
           })}
         </div>
-        <div className="flex justify-end gap-2 border-t border-ink-700 px-3 py-2.5">
-          <button onClick={onCancel} className="btn-ghost">继续编辑</button>
-          <button
+        <div className="flex justify-end gap-2 border-t border-my-line px-3 py-2.5">
+          <Button variant="ghost" onClick={onCancel}>继续编辑</Button>
+          <Button
+            variant="primary"
             onClick={() => {
               onSave()
               onCancel()
             }}
-            className="btn-primary"
           >
             <Save size={12} /> 确认写入
-          </button>
+          </Button>
         </div>
       </div>
     </div>

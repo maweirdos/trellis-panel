@@ -1,0 +1,1 @@
+export const PROPOSED_PLAN_LIMIT = 60_000

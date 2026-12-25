@@ -7,9 +7,11 @@ description: "Guides collaborative requirements discovery before implementation.
 
 ## Non-Negotiable Planning Contract
 
-A request to build, implement, fix, refactor, or "go ahead" is not approval to leave planning. Task-creation consent is also not implementation approval.
+For complex, multi-module, ambiguous, or high-risk tasks, a request to build, implement, fix, refactor, or "go ahead" is not approval to skip planning, and task-creation consent is not implementation approval.
 
-For every non-trivial task, the user must respond at least once after the initial request before implementation begins. If no clarification is needed, that response must approve the final planning summary described below.
+For complex tasks or any task with unresolved user-owned product, scope, UX, compatibility, risk, or acceptance decisions, the user must respond at least once to approve the final planning summary before `task.py start` and implementation begin.
+
+For lightweight, well-scoped tasks where the user has already provided clear requirements and acceptance criteria with zero unresolved decisions, do not invent artificial round-trips: inspect repository evidence, write the concise `prd.md`, and either proceed directly when the user explicitly asked to implement now or ask for one-shot confirmation only if an ambiguity remains.
 
 While any user-owned product, scope, UX, compatibility, risk, or acceptance decision remains unresolved, end the turn with exactly one highest-value question. Do not edit product code, dispatch implementation, or run `task.py start`.
 
@@ -77,9 +79,9 @@ Do not ask process questions such as whether to search, inspect files, or contin
 
 Recommendations are not default selections. Never choose a recommended product decision on the user's behalf merely because the user asked for implementation.
 
-Do not manufacture clarification questions when the request and repository evidence already resolve every decision. In that case, proceed directly to the final planning summary, which still requires a subsequent explicit approval.
+Do not manufacture clarification questions when the request and repository evidence already resolve every decision. For complex tasks, proceed directly to the final planning summary for explicit approval before `task.py start`. For lightweight tasks with explicit implementation intent and zero unresolved decisions, you may run `task.py start` and begin implementation after writing the converged `prd.md`.
 
-The final review is a required phase-transition gate, not a prohibited process question. Task-creation consent, the initial implementation request, and approval given before the latest final summary do not satisfy this gate.
+For complex tasks, the final review is a required phase-transition gate, not a prohibited process question. Task-creation consent and approval given before the latest final summary do not satisfy this gate.
 
 ## Thinking Framework: First Principles Analysis
 
@@ -135,7 +137,7 @@ Before final review, verify all of the following:
 - blocking open questions are empty
 - technical unknowns are researched or explicitly deferred without changing MVP behavior
 
-Lightweight tasks may omit `design.md` and `implement.md`; they may not skip evidence inspection, requirement convergence, final review, or fresh implementation approval.
+Lightweight tasks may omit `design.md` and `implement.md`; they may not skip evidence inspection or requirement convergence. Complex tasks require explicit final review approval before `task.py start`.
 
 The final planning summary must show Goal, In Scope, Out of Scope, Acceptance Criteria, Key Decisions, relevant Risks or Deferred Items, and artifact status.
 
@@ -197,4 +199,4 @@ Before declaring planning ready:
 - The latest final planning summary has been presented to the user.
 - In a subsequent message, the user explicitly approved that summary for implementation.
 
-Do not start implementation merely because the user originally asked for implementation.
+Do not start complex implementation before the latest planning summary is approved.

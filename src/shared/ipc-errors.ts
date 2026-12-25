@@ -6,7 +6,16 @@
  * 不应在新代码中出现。
  */
 
+import type { CommandRecoveryAction } from './daemon/envelope'
+import type { NativeTaskFailure } from './native-task-failure'
+
+export type { CommandRecoveryAction }
+
 export const IpcErrorCode = {
+  Unavailable: 'E_UNAVAILABLE',
+  Version: 'E_VERSION',
+  Busy: 'E_BUSY',
+  ResetRequired: 'E_RESET_REQUIRED',
   /** 未打开项目 */
   NoProject: 'E_NO_PROJECT',
   /** 目标资源不存在 */
@@ -36,6 +45,8 @@ export interface IpcFail {
   ok: false
   code: IpcErrorCode
   error: string
+  recovery?: CommandRecoveryAction
+  taskFailure?: NativeTaskFailure
 }
 
 export function ipcFail(code: IpcErrorCode, error: string, extra?: Record<string, unknown>): IpcFail & Record<string, unknown> {

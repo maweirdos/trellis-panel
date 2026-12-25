@@ -1,7 +1,8 @@
-import { net, safeStorage } from 'electron'
-import { randomBytes } from 'crypto'
-import { existsSync, readFileSync } from 'fs'
-import { basename, join, relative, sep } from 'path'
+import { randomBytes } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
+import { basename, join, relative, sep } from 'node:path'
+import { net } from 'electron'
+import { protectedStorage as safeStorage } from '@main/platform/protected-storage'
 import type {
   WeknoraConfig,
   WeknoraDocSummary,
@@ -9,7 +10,7 @@ import type {
   WeknoraKbSummary,
   WeknoraPushResult,
   WeknoraReadResult
-} from '../../shared/types'
+} from '@shared/types'
 
 /**
  * WeKnora REST 客户端（公司级知识库联动）。
@@ -27,7 +28,7 @@ import type {
 const TIMEOUT_MS = 8_000
 const PUSH_TIMEOUT_MS = 30_000
 /** 面板推送的知识统一打这个渠道标记，WeKnora 后台可按渠道过滤面板来源 */
-export const WEKNORA_CHANNEL = 'trellis-panel'
+export const WEKNORA_CHANNEL = 'crux'
 
 export class WeknoraError extends Error {}
 
@@ -102,7 +103,7 @@ interface WkInit {
 
 /** 手工构造 multipart/form-data（单文件 + 若干字符串字段），返回 Buffer 体与 Content-Type */
 function buildMultipart(fileBuf: Buffer, fileName: string, fields: Record<string, string>): { body: Buffer; contentType: string } {
-  const boundary = `----tpanel-${randomBytes(16).toString('hex')}`
+  const boundary = `----crux-${randomBytes(16).toString('hex')}`
   const parts: Buffer[] = []
   for (const [k, v] of Object.entries(fields)) {
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${k}"\r\n\r\n${v}\r\n`, 'utf-8'))
@@ -364,7 +365,7 @@ export async function weknoraTestMcp(url: string, token: string): Promise<{ ok: 
         jsonrpc: '2.0',
         id: 1,
         method: 'initialize',
-        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'trellis-panel', version: '1.0.0' } }
+        params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'crux', version: '1.0.0' } }
       })
     })
     if (!res.ok) {
@@ -411,7 +412,7 @@ export function buildArchiveDoc(input: ArchiveDocInput): { title: string; conten
   const head = [
     `# ${input.title}`,
     '',
-    `> 项目：${input.projectName} · Trellis 任务 \`${input.dirName}\` · 完成于 ${doneAt}`
+    `> 项目：${input.projectName} · 项目任务 \`${input.dirName}\` · 完成于 ${doneAt}`
   ]
   if (input.jiraKey) head.push('', `> 关联 Jira：${input.jiraKey}${input.jiraUrl ? `（${input.jiraUrl}）` : ''}`)
 

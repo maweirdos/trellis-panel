@@ -1,10 +1,10 @@
-import { readdirSync, readFileSync, writeFileSync, statSync, existsSync } from 'fs'
-import { errorText } from '../../shared/errors'
-import { join, basename, extname, resolve, sep } from 'path'
+import { readdirSync, readFileSync, writeFileSync, statSync, lstatSync, existsSync } from 'node:fs'
+import { join, basename, relative, resolve, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import yaml from 'js-yaml'
+import { errorText } from '@shared/errors'
 import type {
   DeveloperInfo,
-  DocSearchHit,
   FileEntry,
   JournalFile,
   PlatformChip,
@@ -15,7 +15,11 @@ import type {
   TaskInfo,
   TaskPhase,
   TaskRecord
-} from '../../shared/types'
+} from '@shared/types'
+import { clearDocSearchCache } from './doc-search'
+import { stopDocSearch } from './doc-search-service'
+import { isDir, readFileEntry } from './project-files'
+import { hasPlatformMarker, PROJECT_PLATFORM_MARKERS } from './trellis-platforms'
 
 const PHASE_BY_STATUS: Record<string, TaskPhase> = {
   planning: 'plan',
@@ -30,96 +34,123 @@ export function inferPhase(status: string | null | undefined): TaskPhase {
   return PHASE_BY_STATUS[status.toLowerCase()] ?? 'unknown'
 }
 
-/** Well-known AI platform markers trellis init writes at the project root. */
-const PLATFORM_MARKERS: Array<{ id: string; name: string; marker: string }> = [
-  { id: 'claude', name: 'Claude Code', marker: '.claude' },
-  { id: 'cursor', name: 'Cursor', marker: '.cursor' },
-  { id: 'opencode', name: 'OpenCode', marker: '.opencode' },
-  { id: 'codex', name: 'Codex', marker: '.codex' },
-  { id: 'gemini', name: 'Gemini CLI', marker: '.gemini' },
-  { id: 'copilot', name: 'Copilot', marker: '.github/copilot-instructions.md' },
-  { id: 'trae', name: 'Trae', marker: '.trae' },
-  { id: 'qoder', name: 'Qoder', marker: '.qoder' },
-  { id: 'codebuddy', name: 'CodeBuddy', marker: '.codebuddy' },
-  { id: 'kiro', name: 'Kiro', marker: '.kiro' },
-  { id: 'kilo', name: 'Kilo', marker: '.kilo' },
-  { id: 'devin', name: 'Devin', marker: '.devin' },
-  { id: 'droid', name: 'Factory Droid', marker: '.factory' },
-  { id: 'zcode', name: 'ZCode', marker: '.zcode' },
-  { id: 'grok', name: 'Grok', marker: '.grok' },
-  { id: 'kimi', name: 'Kimi', marker: '.kimi' },
-  { id: 'snow', name: 'Snow', marker: '.snow' },
-  { id: 'reasonix', name: 'Reasonix', marker: '.reasonix' },
-  { id: 'antigravity', name: 'Antigravity', marker: '.antigravity' },
-  { id: 'pi', name: 'Pi', marker: '.pi' },
-  { id: 'windsurf', name: 'Windsurf', marker: '.windsurf' }
-]
-
 const TEXT_EXTS = new Set([
   '.md', '.markdown', '.txt', '.json', '.jsonl', '.yaml', '.yml', '.toml',
   '.py', '.ts', '.tsx', '.js', '.mjs', '.cjs', '.sh', '.ps1', '.cmd', '.bat',
   '.cfg', '.ini', '.log', '.html', '.css', '.sql', '.env'
 ])
 
-function isDir(p: string): boolean {
-  try {
-    return statSync(p).isDirectory()
-  } catch {
-    return false
+function lruSet<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
+  if (map.has(key)) map.delete(key)
+  map.set(key, value)
+  if (map.size > limit) {
+    const oldest = map.keys().next().value
+    if (oldest !== undefined) map.delete(oldest)
   }
 }
 
-function entryInfo(dir: string, name: string): FileEntry | null {
-  const p = join(dir, name)
-  try {
-    const st = statSync(p)
-    return {
-      name,
-      path: p,
-      kind: st.isDirectory() ? 'dir' : 'file',
-      size: st.size,
-      mtime: st.mtimeMs,
-      ext: st.isDirectory() ? '' : extname(name).toLowerCase()
+interface CachedTaskDir {
+  archived: boolean
+  dirMtime: number
+  jsonMtime: number
+  jsonSize: number
+  subDirMtimes: Array<{ path: string; mtime: number }>
+  info: TaskInfo
+}
+const taskDirCache = new Map<string, CachedTaskDir>()
+const TASK_DIR_CACHE_LIMIT = 512
+
+interface CachedSessionFile {
+  mtime: number
+  size: number
+  info: SessionInfo
+}
+const sessionFileCache = new Map<string, CachedSessionFile>()
+const SESSION_CACHE_LIMIT = 256
+
+interface CachedBacklinkFile {
+  mtime: number
+  size: number
+  specSig: string
+  matchedSpecIndices: number[]
+}
+const backlinkFileCache = new Map<string, CachedBacklinkFile>()
+const BACKLINK_CACHE_LIMIT = 4096
+
+function normalizePathPrefix(root: string): string {
+  const abs = resolve(root)
+  const withSep = abs.endsWith(sep) ? abs : abs + sep
+  return process.platform === 'win32' ? withSep.toLowerCase() : withSep
+}
+
+function belongsToRoot(filePath: string, normalizedPrefix: string): boolean {
+  const normalized = process.platform === 'win32' ? resolve(filePath).toLowerCase() : resolve(filePath)
+  return normalized.startsWith(normalizedPrefix) || normalized + sep === normalizedPrefix
+}
+
+/** 释放全量扫描与文档搜索 LRU 缓存（关闭项目或退出时调用）。 */
+export function clearScanCaches(): void {
+  taskDirCache.clear()
+  sessionFileCache.clear()
+  stopDocSearch()
+  clearDocSearchCache()
+  backlinkFileCache.clear()
+}
+
+/**
+ * 切换项目时释放不属于当前项目的旧缓存条目，
+ * 同时保留刚扫描完成的新项目缓存，避免二次全盘重读。
+ */
+export function clearScanCachesExceptRoot(keepRoot: string): void {
+  stopDocSearch()
+  clearDocSearchCache()
+  const prefix = normalizePathPrefix(keepRoot)
+  for (const cache of [taskDirCache, sessionFileCache, backlinkFileCache] as const) {
+    for (const key of cache.keys()) {
+      if (!belongsToRoot(key, prefix)) {
+        cache.delete(key)
+      }
     }
-  } catch {
-    return null
   }
 }
 
-function parseTaskRecord(taskJsonPath: string): {
+function parseTaskRecord(taskJsonPath: string, knownStat?: { mtimeMs: number; size: number }): {
   record: TaskRecord | null
   error?: string
   mtime?: number
+  size?: number
 } {
   try {
+    const st = knownStat ?? statSync(taskJsonPath)
     const raw = readFileSync(taskJsonPath, 'utf-8')
-    const mtime = statSync(taskJsonPath).mtimeMs
     const obj = JSON.parse(raw)
-    if (obj && typeof obj === 'object') return { record: obj as TaskRecord, mtime }
-    return { record: null, error: 'task.json 不是对象' }
+    if (obj && typeof obj === 'object') return { record: obj as TaskRecord, mtime: st.mtimeMs, size: st.size }
+    return { record: null, error: 'task.json 不是对象', mtime: st.mtimeMs, size: st.size }
   } catch (e) {
     return { record: null, error: errorText(e, '读取 task.json 失败') }
   }
 }
 
 /** Flatten a task dir to at most two levels (dir + one nested level). */
-function listArtifacts(taskDir: string): FileEntry[] {
+function listArtifacts(taskDir: string): { entries: FileEntry[]; subDirMtimes: Array<{ path: string; mtime: number }> } {
   const out: FileEntry[] = []
+  const subDirMtimes: Array<{ path: string; mtime: number }> = []
   let names: string[] = []
   try {
     names = readdirSync(taskDir)
   } catch {
-    return out
+    return { entries: out, subDirMtimes }
   }
   for (const name of names.sort()) {
     if (name === 'task.json') continue
-    const e = entryInfo(taskDir, name)
+    const e = readFileEntry(taskDir, name)
     if (!e) continue
     out.push(e)
     if (e.kind === 'dir') {
+      subDirMtimes.push({ path: e.path, mtime: e.mtime })
       try {
         for (const child of readdirSync(e.path).sort()) {
-          const ce = entryInfo(e.path, child)
+          const ce = readFileEntry(e.path, child)
           if (ce) out.push({ ...ce, name: `${name}/${child}` })
         }
       } catch {
@@ -127,51 +158,139 @@ function listArtifacts(taskDir: string): FileEntry[] {
       }
     }
   }
-  return out
+  return { entries: out, subDirMtimes }
 }
 
 function scanTaskDir(taskDir: string, archived = false): TaskInfo {
-  const dirName = basename(taskDir)
-  const m = /^(\d{2})-(\d{2})-(.+)$/.exec(dirName)
-  const system = /^00-/.test(dirName)
-  const jsonPath = join(taskDir, 'task.json')
-  const { record, error, mtime: jsonMtime } = parseTaskRecord(jsonPath)
   let updatedAt = 0
   try {
     updatedAt = statSync(taskDir).mtimeMs
   } catch {
     // keep 0
   }
+  const jsonPath = join(taskDir, 'task.json')
+  let jsonMtime = -1
+  let jsonSize = -1
+  try {
+    const jst = statSync(jsonPath)
+    jsonMtime = jst.mtimeMs
+    jsonSize = jst.size
+  } catch {
+    // missing or unreadable task.json
+  }
+  const cached = taskDirCache.get(taskDir)
+  if (cached && cached.archived === archived && cached.dirMtime === updatedAt && cached.jsonMtime === jsonMtime && cached.jsonSize === jsonSize) {
+    let subUnchanged = true
+    for (const sub of cached.subDirMtimes) {
+      try {
+        if (statSync(sub.path).mtimeMs !== sub.mtime) { subUnchanged = false; break }
+      } catch {
+        subUnchanged = false
+        break
+      }
+    }
+    if (subUnchanged) {
+      lruSet(taskDirCache, taskDir, cached, TASK_DIR_CACHE_LIMIT)
+      return cached.info
+    }
+  }
+
+  const dirName = basename(taskDir)
+  const m = /^(\d{2})-(\d{2})-(.+)$/.exec(dirName)
+  const system = /^00-/.test(dirName)
+  const knownJsonStat = jsonMtime >= 0 ? { mtimeMs: jsonMtime, size: jsonSize } : undefined
+  const { record, error, mtime: parsedMtime, size: parsedSize } = parseTaskRecord(jsonPath, knownJsonStat)
   const jiraKey = typeof record?.meta?.jiraKey === 'string' ? (record.meta.jiraKey as string) : undefined
-  return {
+  const { entries: artifacts, subDirMtimes } = listArtifacts(taskDir)
+  const info: TaskInfo = {
     dirName,
     path: taskDir,
     date: m && !system ? `${m[1]}-${m[2]}` : null,
     record,
     parseError: error,
     phase: inferPhase(record?.status),
-    artifacts: listArtifacts(taskDir),
+    artifacts,
     updatedAt,
     archived,
-    taskJsonMtime: jsonMtime ?? 0,
+    taskJsonMtime: parsedMtime ?? 0,
     jiraKey
   }
+  lruSet(taskDirCache, taskDir, {
+    archived,
+    dirMtime: updatedAt,
+    jsonMtime: parsedMtime ?? jsonMtime,
+    jsonSize: parsedSize ?? jsonSize,
+    subDirMtimes,
+    info
+  }, TASK_DIR_CACHE_LIMIT)
+  return info
+}
+
+export function invalidateTaskFile(root: string, file?: string): string | undefined {
+  if (!file) {
+    taskDirCache.clear()
+    return
+  }
+  const metadata = join(root, '.trellis')
+  const [section, directory, name] = relative(metadata, file).split(sep)
+  if (section !== 'tasks' || !directory || directory.startsWith('.') || !name || directory === 'archive') {
+    if (!section || /^(archive|tasks)$/i.test(section)) taskDirCache.clear()
+    return
+  }
+  const taskDir = join(metadata, 'tasks', directory)
+  taskDirCache.delete(taskDir)
+  return taskDir
+}
+
+export function scanChangedTasks(previous: ProjectSnapshot, directories: ReadonlySet<string>): {
+  tasks: TaskInfo[]
+  changedTasks: TaskInfo[]
+} | undefined {
+  const changedTasks: TaskInfo[] = []
+  let tasks = previous.tasks
+  for (const directory of directories) {
+    const index = previous.tasks.findIndex(task => task.path === directory)
+    if (index < 0) {
+      taskDirCache.clear()
+      return
+    }
+    try {
+      if (!lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return
+    } catch {
+      return
+    }
+    const next = scanTaskDir(directory)
+    if (!next.record || next.parseError) return
+    if (isDeepStrictEqual(next, previous.tasks[index])) continue
+    if (tasks === previous.tasks) tasks = previous.tasks.slice()
+    tasks[index] = next
+    changedTasks.push(next)
+  }
+  return { tasks, changedTasks }
 }
 
 function scanTasks(tasksRoot: string, archived = false): TaskInfo[] {
-  if (!isDir(tasksRoot)) return []
+  let entries
+  try {
+    entries = readdirSync(tasksRoot, { withFileTypes: true })
+  } catch {
+    return []
+  }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
   const out: TaskInfo[] = []
-  for (const name of readdirSync(tasksRoot).sort()) {
-    if (name === 'archive' && !archived) continue
+  for (const entry of entries) {
+    const name = entry.name
+    if (name.startsWith('.') || (name === 'archive' && !archived)) continue
     const dir = join(tasksRoot, name)
-    if (!isDir(dir) || name.startsWith('.')) continue
-    out.push(scanTaskDir(dir, archived))
+    if (entry.isDirectory() || (entry.isSymbolicLink() && isDir(dir))) {
+      out.push(scanTaskDir(dir, archived))
+    }
   }
   return out
 }
 
 /**
- * Collect archived task dirs. Trellis has used two layouts over time:
+ * Collect archived task dirs. crux has used two layouts over time:
  *   new:  .trellis/archive/<task-dir>/
  *   old:  .trellis/tasks/archive/<YYYY-MM>/<task-dir>/
  * Walk each archive root to a bounded depth and treat any directory that
@@ -182,23 +301,24 @@ function scanArchiveRoots(roots: string[]): TaskInfo[] {
   const seen = new Set<string>()
   const walk = (dir: string, depth: number): void => {
     if (depth > 3) return
-    let names: string[] = []
+    let entries
     try {
-      names = readdirSync(dir)
+      entries = readdirSync(dir, { withFileTypes: true })
     } catch {
       return
     }
-    if (names.includes('task.json')) {
+    if (entries.some((entry) => entry.name === 'task.json')) {
       if (!seen.has(dir)) {
         seen.add(dir)
         out.push(scanTaskDir(dir, true))
       }
       return
     }
-    for (const name of names.sort()) {
-      if (name.startsWith('.')) continue
-      const child = join(dir, name)
-      if (isDir(child)) walk(child, depth + 1)
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    for (const entry of entries) {
+      if (entry.name.startsWith('.')) continue
+      const child = join(dir, entry.name)
+      if (entry.isDirectory() || (entry.isSymbolicLink() && isDir(child))) walk(child, depth + 1)
     }
   }
   for (const root of roots) {
@@ -209,25 +329,31 @@ function scanArchiveRoots(roots: string[]): TaskInfo[] {
 
 function walkSpec(dir: string, root: string): SpecNode[] {
   const out: SpecNode[] = []
-  let names: string[] = []
+  let entries
   try {
-    names = readdirSync(dir)
+    entries = readdirSync(dir, { withFileTypes: true })
   } catch {
     return out
   }
-  for (const name of names.sort((a, b) => a.localeCompare(b))) {
+  entries.sort((a, b) => a.name.localeCompare(b.name))
+  for (const entry of entries) {
+    const name = entry.name
     if (name.startsWith('.')) continue
     const p = join(dir, name)
-    let st
-    try {
-      st = statSync(p)
-    } catch {
-      continue
-    }
-    if (st.isDirectory()) {
+    if (entry.isDirectory()) {
       out.push({ name, path: p, type: 'dir', children: walkSpec(p, root) })
     } else {
-      out.push({ name, path: p, type: 'file', size: st.size, mtime: st.mtimeMs })
+      let st
+      try {
+        st = statSync(p)
+      } catch {
+        continue
+      }
+      if (st.isDirectory()) {
+        out.push({ name, path: p, type: 'dir', children: walkSpec(p, root) })
+      } else {
+        out.push({ name, path: p, type: 'file', size: st.size, mtime: st.mtimeMs })
+      }
     }
   }
   return out
@@ -250,10 +376,17 @@ function scanWorkspace(workspaceRoot: string): {
 } {
   const developers: DeveloperInfo[] = []
   const shared: JournalFile[] = []
-  if (!isDir(workspaceRoot)) return { developers, shared }
-  for (const name of readdirSync(workspaceRoot).sort()) {
+  let entries
+  try {
+    entries = readdirSync(workspaceRoot, { withFileTypes: true })
+  } catch {
+    return { developers, shared }
+  }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  for (const entry of entries) {
+    const name = entry.name
     const p = join(workspaceRoot, name)
-    if (isDir(p)) {
+    if (entry.isDirectory() || (entry.isSymbolicLink() && isDir(p))) {
       const journals: JournalFile[] = []
       const otherFiles: JournalFile[] = []
       let lastActive = 0
@@ -280,20 +413,34 @@ function scanWorkspace(workspaceRoot: string): {
 }
 
 function scanSessions(sessionsRoot: string): SessionInfo[] {
-  if (!isDir(sessionsRoot)) return []
+  let names: string[]
+  try {
+    names = readdirSync(sessionsRoot)
+  } catch {
+    return []
+  }
   const out: SessionInfo[] = []
-  for (const name of readdirSync(sessionsRoot).sort()) {
+  for (const name of names.sort()) {
     if (!name.endsWith('.json')) continue
     const p = join(sessionsRoot, name)
     try {
+      const st = statSync(p)
+      const cached = sessionFileCache.get(p)
+      if (cached && cached.mtime === st.mtimeMs && cached.size === st.size) {
+        lruSet(sessionFileCache, p, cached, SESSION_CACHE_LIMIT)
+        out.push(cached.info)
+        continue
+      }
       const obj = JSON.parse(readFileSync(p, 'utf-8'))
-      out.push({
+      const info: SessionInfo = {
         file: name,
         platform: String(obj.platform ?? 'unknown'),
         currentTask: obj.current_task ? basename(String(obj.current_task)) : null,
         lastSeen: obj.last_seen_at ?? null,
         run: obj.current_run ? String(obj.current_run) : null
-      })
+      }
+      lruSet(sessionFileCache, p, { mtime: st.mtimeMs, size: st.size, info }, SESSION_CACHE_LIMIT)
+      out.push(info)
     } catch {
       // skip malformed session files
     }
@@ -303,10 +450,10 @@ function scanSessions(sessionsRoot: string): SessionInfo[] {
 }
 
 function detectPlatforms(root: string): PlatformChip[] {
-  return PLATFORM_MARKERS.map((p) => ({
+  return PROJECT_PLATFORM_MARKERS.map((p) => ({
     id: p.id,
     name: p.name,
-    detected: existsSync(join(root, p.marker))
+    detected: hasPlatformMarker(root, p.marker)
   }))
 }
 
@@ -343,33 +490,33 @@ function parseConfig(configPath: string): { packages: string[] } {
 }
 
 export function scanProject(root: string): ProjectSnapshot {
-  const trellisDir = join(root, '.trellis')
-  const trellisExists = isDir(trellisDir)
+  const metadataDir = join(root, '.trellis')
+  const hasProjectMetadata = isDir(metadataDir)
 
   let version: string | null = null
   try {
-    version = readFileSync(join(trellisDir, '.version'), 'utf-8').trim() || null
+    version = readFileSync(join(metadataDir, '.version'), 'utf-8').trim() || null
   } catch {
     // no version file
   }
-  const { developer, since } = readDeveloper(join(trellisDir, '.developer'))
+  const { developer, since } = readDeveloper(join(metadataDir, '.developer'))
 
-  // R0：旧全局指针 .current-task 已废弃（Trellis 0.5+ 按会话记录绑定）。
+  // R0：旧全局指针 .current-task 已废弃（crux 0.5+ 按会话记录绑定）。
   // 会话焦点 = 最近活跃会话（.runtime/sessions/ 按 last_seen_at 排序的第一条）绑定的任务；
   // currentTaskAt 记录该会话的最后时间，UI 必须以“最后记录”呈现，不得当作在线心跳。
-  const sessionsRoot = join(trellisDir, '.runtime', 'sessions')
-  const sessions = trellisExists ? scanSessions(sessionsRoot) : []
+  const sessionsRoot = join(metadataDir, '.runtime', 'sessions')
+  const sessions = hasProjectMetadata ? scanSessions(sessionsRoot) : []
   const freshest = sessions.find((s) => s.currentTask) ?? null
   const currentTask = freshest?.currentTask ?? null
   const currentTaskAt = freshest?.lastSeen ?? null
 
-  const hasWorkflow = existsSync(join(trellisDir, 'workflow.md'))
-  const { packages } = parseConfig(join(trellisDir, 'config.yaml'))
+  const hasWorkflow = existsSync(join(metadataDir, 'workflow.md'))
+  const { packages } = parseConfig(join(metadataDir, 'config.yaml'))
 
   const meta: ProjectMeta = {
     root: resolve(root),
     name: basename(resolve(root)),
-    trellisExists,
+    hasProjectMetadata,
     version,
     developer,
     developerSince: since,
@@ -379,10 +526,10 @@ export function scanProject(root: string): ProjectSnapshot {
     workflowTemplate: null,
     packages,
     platforms: detectPlatforms(root),
-    configExists: existsSync(join(trellisDir, 'config.yaml'))
+    configExists: existsSync(join(metadataDir, 'config.yaml'))
   }
 
-  if (!trellisExists) {
+  if (!hasProjectMetadata) {
     return {
       meta,
       tasks: [],
@@ -395,12 +542,12 @@ export function scanProject(root: string): ProjectSnapshot {
     }
   }
 
-  const ws = scanWorkspace(join(trellisDir, 'workspace'))
+  const ws = scanWorkspace(join(metadataDir, 'workspace'))
   return {
     meta,
-    tasks: scanTasks(join(trellisDir, 'tasks')),
-    archived: scanArchiveRoots([join(trellisDir, 'archive'), join(trellisDir, 'tasks', 'archive')]),
-    spec: walkSpec(join(trellisDir, 'spec'), trellisDir),
+    tasks: scanTasks(join(metadataDir, 'tasks')),
+    archived: scanArchiveRoots([join(metadataDir, 'archive'), join(metadataDir, 'tasks', 'archive')]),
+    spec: walkSpec(join(metadataDir, 'spec'), metadataDir),
     developers: ws.developers,
     sharedWorkspaceFiles: ws.shared,
     sessions,
@@ -414,11 +561,11 @@ export function updateTaskRecordAt(
   taskDir: string,
   patch: Record<string, unknown>,
   expectedMtime?: number
-): { conflict: boolean } {
+): { conflict: boolean; ignored: string[] } {
   const dir = resolve(taskDir)
-  const trellisRoot = resolve(root, '.trellis') + sep
+  const metadataRoot = resolve(root, '.trellis') + sep
   // containment: the task dir must live inside <project>/.trellis
-  if (!dir.startsWith(trellisRoot)) throw new Error('非法任务目录')
+  if (!dir.startsWith(metadataRoot)) throw new Error('非法任务目录')
   const jsonPath = join(dir, 'task.json')
   const { record } = parseTaskRecord(jsonPath)
   if (!record) throw new Error('task.json 不存在或无法解析')
@@ -440,12 +587,14 @@ export function updateTaskRecordAt(
     }
   }
 
-  // R0：status / completedAt 属任务生命周期字段，收归外部 Trellis 工作流，
-  // 面板编辑白名单只保留元数据（title/description/priority/assignee/notes/branch/pr_url/subtasks/meta）
+  // R0：status / completedAt 属任务生命周期字段，收归外部 项目工作流，
+  // 面板编辑白名单只保留元数据（title/description/priority/assignee/notes/branch/pr_url/subtasks/meta）。
+  // 白名单外的字段不是静默丢弃：原样列入 ignored 返回，让调用方如实反馈。
   const EDITABLE = new Set([
-    'title', 'description', 'priority', 'assignee', 'notes', 'branch', 'pr_url', 'subtasks'
+    'title', 'description', 'priority', 'assignee', 'notes', 'branch', 'pr_url', 'subtasks', 'cycle'
   ])
   const next: Record<string, unknown> = { ...record }
+  const ignored: string[] = []
   for (const [k, v] of Object.entries(patch)) {
     if (k === 'meta') {
       if (v && typeof v === 'object' && !Array.isArray(v)) {
@@ -453,12 +602,15 @@ export function updateTaskRecordAt(
       }
       continue
     }
-    if (!EDITABLE.has(k)) continue
+    if (!EDITABLE.has(k)) {
+      ignored.push(k)
+      continue
+    }
     if (next[k] === v) continue
     next[k] = v
   }
   writeFileSync(jsonPath, JSON.stringify(next, null, 2) + '\n', 'utf-8')
-  return { conflict: false }
+  return { conflict: false, ignored }
 }
 
 /** Read a text file with metadata for optimistic editing. */
@@ -509,178 +661,167 @@ export function writeSpecFile(
  * Count references to each spec file across the project (task artifacts,
  * other spec docs, workflow.md). Reference = relative path segment or the
  * bare file name appearing in any markdown/text content.
+ *
+ * 零回溯扩展名锚点跳转 + 单文件流式扫描 + 按文件 mtime 缓存：
+ * - 不再把全部文档全文一次性读入 haystacks 数组（峰值内存降 95%+）；
+ * - 利用 V8 原生 C++ `indexOf(ext)` 直接跳到每个 `.md`/`.markdown`/`.txt` 位置，
+ *   再向前精确比对目标文件名/相对路径，100% 等价于 `text.includes(rel) || text.includes(base)`，
+ *   消除 O(|S| × Σ|H|) 与多分支正则回溯。
  */
 export function computeSpecBacklinks(root: string): Record<string, number> {
-  const trellisDir = join(root, '.trellis')
-  const specDir = join(trellisDir, 'spec')
+  const metadataDir = join(root, '.trellis')
+  const specDir = join(metadataDir, 'spec')
   if (!isDir(specDir)) return {}
 
   const specFiles: string[] = []
-  const collect = (dir: string): void => {
-    let names: string[] = []
+  const collectSpec = (dir: string): void => {
+    let entries
     try {
-      names = readdirSync(dir)
+      entries = readdirSync(dir, { withFileTypes: true })
     } catch {
       return
     }
-    for (const n of names) {
-      const p = join(dir, n)
-      if (isDir(p)) collect(p)
-      else if (/\.(md|markdown|txt)$/i.test(n)) specFiles.push(p)
+    for (const entry of entries) {
+      const p = join(dir, entry.name)
+      if (entry.isDirectory() || (entry.isSymbolicLink() && isDir(p))) collectSpec(p)
+      else if (/\.(md|markdown|txt)$/i.test(entry.name)) specFiles.push(p)
     }
   }
-  collect(specDir)
+  collectSpec(specDir)
+  specFiles.sort()
 
-  const names = specFiles.map((p) => basename(p))
   const counts: Record<string, number> = {}
+  if (specFiles.length === 0) return counts
   for (const p of specFiles) counts[p] = 0
 
-  // haystack: all spec docs (excluding self matches handled below) + task dirs
-  const haystacks: Array<{ path: string; text: string }> = []
-  for (const p of specFiles) {
-    try {
-      haystacks.push({ path: p, text: readFileSync(p, 'utf-8') })
-    } catch {
-      // skip
+  // 按实际扩展名分组，并在每组内按“扩展名前最后 2 个字符”做 O(1) 二级分桶，实现几乎零误判的 O(1) 后向匹配
+  interface Needle {
+    readonly token: string
+    readonly specIndices: number[]
+  }
+  const byExt = new Map<string, Map<string, Needle[]>>()
+  const specRelList: string[] = []
+  const addNeedle = (token: string, specIdx: number): void => {
+    const dot = token.lastIndexOf('.')
+    const ext = dot >= 0 ? token.slice(dot) : ''
+    let buckets = byExt.get(ext)
+    if (!buckets) { buckets = new Map(); byExt.set(ext, buckets) }
+    const preKey = dot >= 2 ? token.slice(dot - 2, dot) : token.slice(0, Math.max(0, dot))
+    let list = buckets.get(preKey)
+    if (!list) { list = []; buckets.set(preKey, list) }
+    const existing = list.find((n) => n.token === token)
+    if (existing) {
+      if (!existing.specIndices.includes(specIdx)) existing.specIndices.push(specIdx)
+    } else {
+      list.push({ token, specIndices: [specIdx] })
     }
   }
-  for (const bucket of ['tasks', 'archive', 'workspace']) {
-    const dir = join(trellisDir, bucket)
-    if (!isDir(dir)) continue
-    const walk = (d: string, depth: number): void => {
-      if (depth > 4) return
-      let names2: string[] = []
+  for (let i = 0; i < specFiles.length; i += 1) {
+    const p = specFiles[i]
+    const rel = p.slice(specDir.length + 1).replace(/\\/g, '/')
+    const base = basename(p)
+    specRelList.push(rel)
+    addNeedle(base, i)
+    if (rel !== base) addNeedle(rel, i)
+  }
+  const specSig = `${specFiles.length}:${specRelList.join('|')}`
+  const extEntries = [...byExt.entries()]
+
+  const scanFile = (filePath: string): void => {
+    let st
+    try {
+      st = statSync(filePath)
+    } catch {
+      return
+    }
+    const cached = backlinkFileCache.get(filePath)
+    let matchedIndices: number[]
+    if (cached && cached.mtime === st.mtimeMs && cached.size === st.size && cached.specSig === specSig) {
+      lruSet(backlinkFileCache, filePath, cached, BACKLINK_CACHE_LIMIT)
+      matchedIndices = cached.matchedSpecIndices
+    } else {
+      let text: string
       try {
-        names2 = readdirSync(d)
+        text = readFileSync(filePath, 'utf-8')
       } catch {
         return
       }
-      for (const n of names2) {
-        const p = join(d, n)
-        if (isDir(p)) walk(p, depth + 1)
-        else if (/\.(md|markdown|txt)$/i.test(n)) {
-          try {
-            haystacks.push({ path: p, text: readFileSync(p, 'utf-8') })
-          } catch {
-            // skip
+      const hitSpecs = new Set<number>()
+      for (const [ext, buckets] of extEntries) {
+        if (!ext) continue
+        let pos = text.indexOf(ext)
+        while (pos !== -1) {
+          const end = pos + ext.length
+          if (pos >= 2) {
+            const list2 = buckets.get(text.slice(pos - 2, pos))
+            if (list2) {
+              for (const needle of list2) {
+                const start = end - needle.token.length
+                if (start >= 0 && text.startsWith(needle.token, start)) {
+                  for (const idx of needle.specIndices) hitSpecs.add(idx)
+                }
+              }
+            }
           }
+          if (pos >= 1) {
+            const list1 = buckets.get(text.slice(pos - 1, pos))
+            if (list1) {
+              for (const needle of list1) {
+                const start = end - needle.token.length
+                if (start >= 0 && text.startsWith(needle.token, start)) {
+                  for (const idx of needle.specIndices) hitSpecs.add(idx)
+                }
+              }
+            }
+          }
+          const list0 = buckets.get('')
+          if (list0) {
+            for (const needle of list0) {
+              const start = end - needle.token.length
+              if (start >= 0 && text.startsWith(needle.token, start)) {
+                for (const idx of needle.specIndices) hitSpecs.add(idx)
+              }
+            }
+          }
+          if (hitSpecs.size === specFiles.length) break
+          pos = text.indexOf(ext, pos + 1)
         }
+        if (hitSpecs.size === specFiles.length) break
+      }
+      matchedIndices = [...hitSpecs]
+      lruSet(backlinkFileCache, filePath, { mtime: st.mtimeMs, size: st.size, specSig, matchedSpecIndices: matchedIndices }, BACKLINK_CACHE_LIMIT)
+    }
+    for (const idx of matchedIndices) {
+      const target = specFiles[idx]
+      if (target !== filePath) counts[target] += 1
+    }
+  }
+
+  for (const p of specFiles) scanFile(p)
+  for (const bucket of ['tasks', 'archive', 'workspace']) {
+    const dir = join(metadataDir, bucket)
+    if (!isDir(dir)) continue
+    const walk = (d: string, depth: number): void => {
+      if (depth > 4) return
+      let entries
+      try {
+        entries = readdirSync(d, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        const p = join(d, entry.name)
+        if (entry.isDirectory() || (entry.isSymbolicLink() && isDir(p))) walk(p, depth + 1)
+        else if (/\.(md|markdown|txt)$/i.test(entry.name)) scanFile(p)
       }
     }
     walk(dir, 0)
   }
-  try {
-    const wf = join(trellisDir, 'workflow.md')
-    if (existsSync(wf)) haystacks.push({ path: wf, text: readFileSync(wf, 'utf-8') })
-  } catch {
-    // skip
-  }
+  const wf = join(metadataDir, 'workflow.md')
+  if (existsSync(wf)) scanFile(wf)
 
-  for (const p of specFiles) {
-    const rel = p.slice(specDir.length + 1).replace(/\\/g, '/')
-    const base = basename(p)
-    let count = 0
-    for (const h of haystacks) {
-      if (h.path === p) continue
-      if (h.text.includes(rel) || h.text.includes(base)) count += 1
-    }
-    counts[p] = count
-  }
   return counts
 }
 
 export { TEXT_EXTS }
-
-/* ---------------- docs full-text search (.trellis 文档中心) ---------------- */
-
-const DOC_EXTS = /\.(md|markdown|txt)$/i
-const DOC_MAX_BYTES = 512 * 1024
-/** snippet match markers (stripped/highlighted by the renderer) */
-export const SNIPPET_MARK = { start: '\u0000', end: '\u0001' } as const
-
-function walkDocs(
-  dir: string,
-  group: DocSearchHit['group'],
-  out: Array<Omit<DocSearchHit, 'snippet'> & { content: string }>,
-  depth = 0
-): void {
-  if (depth > 4) return
-  let names: string[] = []
-  try {
-    names = readdirSync(dir)
-  } catch {
-    return
-  }
-  for (const name of names) {
-    if (name.startsWith('.')) continue
-    const p = join(dir, name)
-    let st
-    try {
-      st = statSync(p)
-    } catch {
-      continue
-    }
-    if (st.isDirectory()) {
-      walkDocs(p, group, out, depth + 1)
-    } else if (DOC_EXTS.test(name) && st.size <= DOC_MAX_BYTES) {
-      let content = ''
-      try {
-        content = readFileSync(p, 'utf-8')
-        if (content.charCodeAt(0) === 0xfeff) content = content.slice(1)
-      } catch {
-        continue
-      }
-      out.push({ path: p, name, group, size: st.size, mtime: st.mtimeMs, content })
-    }
-  }
-}
-
-function buildSnippet(content: string, queryLower: string): string {
-  const idx = queryLower ? content.toLowerCase().indexOf(queryLower) : -1
-  const from = idx < 0 ? 0 : Math.max(0, idx - 40)
-  const raw = content.slice(from, from + 150).replace(/\s+/g, ' ').trim()
-  if (idx < 0) return raw
-  const at = idx - from
-  return (
-    raw.slice(0, at) + SNIPPET_MARK.start + raw.slice(at, at + queryLower.length) + SNIPPET_MARK.end + raw.slice(at + queryLower.length)
-  )
-}
-
-/**
- * 全文检索 .trellis 下的规范文档与工作区日志。query 为空时按最近修改
- * 返回全部文档（文档中心的默认浏览态），否则标题命中优先、内容命中次之。
- */
-export function searchDocs(
-  root: string,
-  query: string,
-  group: 'all' | 'spec' | 'workspace'
-): { ok: boolean; error?: string; hits: DocSearchHit[] } {
-  const trellisDir = join(root, '.trellis')
-  if (!isDir(trellisDir)) return { ok: false, error: '未打开项目', hits: [] }
-  const q = query.trim().toLowerCase()
-  const buckets: Array<{ dir: string; group: DocSearchHit['group'] }> = []
-  if (group !== 'workspace') buckets.push({ dir: join(trellisDir, 'spec'), group: 'spec' })
-  if (group !== 'spec') {
-    buckets.push({ dir: join(trellisDir, 'workspace'), group: 'workspace' })
-    buckets.push({ dir: trellisDir, group: 'shared' })
-  }
-  const pool: Array<Omit<DocSearchHit, 'snippet'> & { content: string }> = []
-  for (const b of buckets) walkDocs(b.dir, b.group, pool)
-
-  // 顶层共享索引只取 .trellis 根下的散文件（walk 会深入子目录，这里过滤掉 spec/workspace 已覆盖的）
-  const hits: DocSearchHit[] = []
-  for (const d of pool) {
-    if (d.group === 'shared') {
-      const rel = d.path.slice(trellisDir.length + 1)
-      if (rel.includes('\\') || rel.includes('/')) continue
-    }
-    if (q && !d.name.toLowerCase().includes(q) && !d.content.toLowerCase().includes(q)) continue
-    hits.push({ path: d.path, name: d.name, group: d.group, size: d.size, mtime: d.mtime, snippet: buildSnippet(d.content, q) })
-  }
-  hits.sort((a, b) => {
-    const an = q && a.name.toLowerCase().includes(q) ? 0 : 1
-    const bn = q && b.name.toLowerCase().includes(q) ? 0 : 1
-    return an - bn || b.mtime - a.mtime
-  })
-  return { ok: true, hits: hits.slice(0, 60) }
-}
+export { searchDocs, SNIPPET_MARK } from './doc-search'

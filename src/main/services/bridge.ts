@@ -1,16 +1,24 @@
+import { existsSync, readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, watch, type FSWatcher } from 'node:fs'
+import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
-import { errorText } from '../../shared/errors'
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, existsSync, copyFileSync } from 'fs'
-import { join } from 'path'
-import { watch, type FSWatcher } from 'chokidar'
+import { profileRoot } from '@main/platform/storage-paths'
+import { errorText } from '@shared/errors'
+import { ipcEvent } from '@shared/ipc-channels'
+import { MAX_SNAPSHOT_CHANGES, snapshotCursor, type ProjectSnapshotCursor, type ProjectSnapshotDelta } from '@shared/project-snapshot'
+import type { ProjectSnapshot, TaskInfo } from '@shared/types'
+import { appCliPowerShell, appCliScript } from './access/app-cli'
+import { accessEndpointPath } from './access/endpoint'
+import { broadcastHostEvent, emitHostEventSink, installHostEventSink, installWindowBroadcaster } from './host-event-sink'
+
+export { installHostEventSink }
 
 /**
- * AI-tool bridge: lets codex / zcode / trellis hooks talk to the panel.
+ * AI-tool bridge: lets editor hooks talk to the panel.
  *
  * Three channels:
- *  1. Deep link  trellis-panel://open-task?dir=... | notify?text=... | task-event?path=...
- *  2. tpanel.cmd shim on PATH (writes deep links / spawns them)
- *  3. Trellis config.yaml hooks calling `tpanel task-event`
+ *  1. Deep link  crux://open-task?dir=... | notify?text=... | task-event?path=...
+ *  2. crux-cli.cmd shim on PATH (writes deep links / spawns them)
+ *  3. crux config.yaml hooks calling `crux-cli task-event`
  * A bridge inbox folder also accepts JSON events for tools that prefer files.
  */
 
@@ -21,9 +29,12 @@ export interface BridgeHandlers {
 }
 
 let inboxWatcher: FSWatcher | null = null
+const inboxDebounceTimers = new Map<string, ReturnType<typeof setTimeout>>()
+const INBOX_SETTLE_MS = 250
+const MAX_PENDING_INBOX_FILES = 256
 
 export function bridgeDir(): string {
-  return join(app.getPath('userData'), 'bridge')
+  return join(profileRoot(app), 'bridge')
 }
 
 export function inboxDir(): string {
@@ -31,6 +42,7 @@ export function inboxDir(): string {
 }
 
 export function startInbox(handlers: BridgeHandlers): void {
+  stopInbox()
   const dir = inboxDir()
   try {
     mkdirSync(dir, { recursive: true })
@@ -51,19 +63,58 @@ export function startInbox(handlers: BridgeHandlers): void {
       // best effort
     }
   }
+  const scheduleFile = (file: string): void => {
+    if (!file.endsWith('.json')) return
+    const existing = inboxDebounceTimers.get(file)
+    if (existing) clearTimeout(existing)
+    else if (inboxDebounceTimers.size >= MAX_PENDING_INBOX_FILES) return
+    const timer = setTimeout(() => {
+      inboxDebounceTimers.delete(file)
+      if (!existsSync(file)) return
+      processFile(file)
+    }, INBOX_SETTLE_MS)
+    timer.unref()
+    inboxDebounceTimers.set(file, timer)
+  }
+  const drainDirectory = (): void => {
+    try {
+      for (const f of readdirSync(dir)) scheduleFile(join(dir, f))
+    } catch {
+      // ignore
+    }
+  }
   // drain leftovers first
   try {
     for (const f of readdirSync(dir)) processFile(join(dir, f))
   } catch {
     // ignore
   }
-  inboxWatcher = watch(dir, { ignoreInitial: true, awaitWriteFinish: { stabilityThreshold: 250 } })
-  inboxWatcher.on('add', processFile)
+  try {
+    inboxWatcher = watch(dir, { persistent: false }, (_eventType, rawFilename) => {
+      if (!rawFilename) {
+        drainDirectory()
+        return
+      }
+      if (!rawFilename.endsWith('.json')) return
+      scheduleFile(join(dir, rawFilename))
+    })
+    inboxWatcher.on('error', () => {
+      stopInbox()
+    })
+  } catch {
+    inboxWatcher = null
+  }
 }
 
 export function stopInbox(): void {
+  for (const timer of inboxDebounceTimers.values()) clearTimeout(timer)
+  inboxDebounceTimers.clear()
   if (inboxWatcher) {
-    inboxWatcher.close().catch(() => undefined)
+    try {
+      inboxWatcher.close()
+    } catch {
+      // ignore
+    }
     inboxWatcher = null
   }
 }
@@ -88,10 +139,10 @@ function dispatch(type: unknown, rawEvt: unknown, handlers: BridgeHandlers): voi
   }
 }
 
-/** Parse a trellis-panel:// URL from argv (Windows passes it as argv[1] on second instance). */
+/** Parse a crux:// URL from argv (Windows passes it as argv[1] on second instance). */
 export function parseDeepLink(argv: string[]): { type: string; params: URLSearchParams } | null {
   for (const a of argv) {
-    if (a.startsWith('trellis-panel://')) {
+    if (a.startsWith('crux://')) {
       try {
         // For non-special schemes `new URL` puts "open-task" (the part after //)
         // into hostname; some forms land in pathname instead — accept both.
@@ -115,7 +166,7 @@ export function handleDeepLink(
   const { type, params } = link
   // every deep link must carry the per-install bridge token
   if (params.get('t') !== bridgeToken) {
-    handlers.onNotify('桥接请求被拒绝：令牌不匹配（请重新安装 tpanel 命令）')
+    handlers.onNotify('桥接请求被拒绝：令牌不匹配（请重新安装 crux-cli 命令）')
     return
   }
   if (type === 'open-task' || type === 'task-event') {
@@ -128,21 +179,30 @@ export function handleDeepLink(
   }
 }
 
-export function installTpanel(token: string): { ok: boolean; error?: string; path?: string } {
+export function installCruxCli(token: string): { ok: boolean; error?: string; path?: string } {
   const npmDir = join(app.getPath('appData'), 'npm')
   try {
     mkdirSync(npmDir, { recursive: true })
+    const client = join(bridgeDir(), 'crux-cli-app.cjs')
+    mkdirSync(bridgeDir(), { recursive: true })
+    writeFileSync(client, appCliScript(), 'utf-8')
+    // An ASCII PowerShell shim preserves Unicode installation/userData paths.
+    writeFileSync(join(npmDir, 'crux-cli-app.ps1'), appCliPowerShell(process.execPath, client, accessEndpointPath()), 'ascii')
     const urls = {
-      notify: `trellis-panel://notify?text=%MSG%&t=${token}`,
-      open: `trellis-panel://open-task?dir=%DIR%&t=${token}`,
-      openEmpty: `trellis-panel://open-task&t=${token}`,
-      taskEvent: `trellis-panel://task-event?path=%P%&t=${token}`
+      notify: `crux://notify?text=%MSG%&t=${token}`,
+      open: `crux://open-task?dir=%DIR%&t=${token}`,
+      openEmpty: `crux://open-task?t=${token}`,
+      taskEvent: `crux://task-event?path=%P%&t=${token}`
     }
     // NOTE: no parenthesized blocks — %VAR% set inside a block would expand
     // at parse time (classic batch pitfall). goto-flow keeps expansion correct.
     const cmd = `@echo off
-rem Trellis Panel bridge CLI (trellis hooks -> panel)
+rem crux bridge CLI (project hooks -> crux)
 rem NOTE: keep this file ASCII-only; cmd.exe parses it in the OEM codepage.
+:try_app
+if /i not "%~1"=="app" goto :try_notify
+"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0crux-cli-app.ps1" %*
+exit /b %errorlevel%
 :try_notify
 if /i not "%~1"=="notify" goto :try_open
 if "%~2"=="" goto :usage
@@ -168,10 +228,11 @@ set "P=%TASK_JSON_PATH%"
 start "" "${urls.taskEvent}"
 exit /b 0
 :usage
-echo Usage: tpanel notify "message" ^| tpanel open [taskDir] ^| tpanel task-event
+echo Usage: crux-cli app list^|status^|start^|stop^|restart^|logs [appId] --project root
+echo        crux-cli notify "message" ^| crux-cli open [taskDir] ^| crux-cli task-event
 exit /b 1
 `
-    const p = join(npmDir, 'tpanel.cmd')
+    const p = join(npmDir, 'crux-cli.cmd')
     writeFileSync(p, cmd, 'utf-8')
     return { ok: true, path: p }
   } catch (e) {
@@ -179,52 +240,125 @@ exit /b 1
   }
 }
 
-const HOOK_BLOCK = `# --- Trellis Panel bridge (auto-generated) ---
-hooks:
-  after_create:
-    - "tpanel task-event"
-  after_start:
-    - "tpanel task-event"
-  after_finish:
-    - "tpanel task-event"
-  after_archive:
-    - "tpanel task-event"
-`
+const AUXILIARY_SKIP_CHANNELS = new Set([
+  'snapshot:updated',
+  'acp:output',
+  'acp:state',
+  'workflow:output',
+  'workflow:done',
+  'observation:events',
+  'material:updated',
+  'crux:workspace-changed'
+])
 
-/** Append the panel bridge hooks to .trellis/config.yaml (idempotent). */
-export function installTrellisHooks(projectRoot: string): { ok: boolean; error?: string; message?: string } {
-  const cfgPath = join(projectRoot, '.trellis', 'config.yaml')
-  try {
-    let content = existsSync(cfgPath) ? readFileSync(cfgPath, 'utf-8') : ''
-    if (content.includes('tpanel task-event')) {
-      return { ok: true, message: '桥接 hooks 已存在，无需重复写入' }
-    }
-    if (/^hooks:\s*$/m.test(content)) {
-      // hooks section exists without our entries — append only missing sub-entries
-      const lines = [
-        '  after_create:',
-        '    - "tpanel task-event"',
-        '  after_start:',
-        '    - "tpanel task-event"',
-        '  after_finish:',
-        '    - "tpanel task-event"',
-        '  after_archive:',
-        '    - "tpanel task-event"'
-      ]
-      content = content.replace(/^hooks:\s*$/m, 'hooks:\n' + lines.join('\n'))
-    } else {
-      content = content.replace(/# --- Trellis Panel bridge[^\n]*\n/, '') // cleanup stale marker
-      content = content.trimEnd() + '\n\n' + HOOK_BLOCK
-    }
-    writeFileSync(cfgPath, content, 'utf-8')
-    return { ok: true, message: '已写入 .trellis/config.yaml — AI 工具的任务事件将实时推送到面板' }
-  } catch (e) {
-    return { ok: false, error: errorText(e, '写入 config.yaml 失败') }
+function shouldSkipWindowBroadcast(w: BrowserWindow, channel: string): boolean {
+  const url = w.webContents.getURL()
+  if (!url || url === 'about:blank' || url.startsWith('data:')) return true
+  if (url.includes('mode=tray')) return true
+  if (!AUXILIARY_SKIP_CHANNELS.has(channel)) return false
+  // 隐藏或非对话辅助窗（速记、文档小窗、生命周期弹窗）不需要接收高频流式与全量项目快照
+  if (url.includes('mode=quicktodo') || url.includes('mode=daemon-')) return true
+  if (url.includes('mode=doc') && channel !== 'snapshot:updated' && channel !== 'document:changed') return true
+  return false
+}
+
+function forEachRecipient(channel: string, send: (window: BrowserWindow) => void): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    if (!window.isDestroyed() && !shouldSkipWindowBroadcast(window, channel)) send(window)
   }
 }
 
+installWindowBroadcaster((channel, payload) => {
+  forEachRecipient(channel, window => window.webContents.send(channel, payload))
+})
+
 export function broadcastToWindows(channel: string, payload: unknown): void {
-  for (const w of BrowserWindow.getAllWindows()) {
-    if (!w.isDestroyed()) w.webContents.send(channel, payload)
+  broadcastHostEvent(channel, payload)
+}
+
+const MAX_SNAPSHOT_DELTA_BYTES = 256 * 1024
+const SNAPSHOT_ACK_TIMEOUT_MS = 2000
+type SnapshotSubscription = {
+  cursor?: ProjectSnapshotCursor
+  current: () => ProjectSnapshot | null
+  currentDocument: () => boolean
+}
+type SnapshotRecipient = SnapshotSubscription & {
+  documentUrl: string
+  pending?: ProjectSnapshot
+  timeout?: ReturnType<typeof setTimeout>
+}
+const snapshotRecipients = new WeakMap<BrowserWindow, SnapshotRecipient>()
+
+export function setProjectSnapshotRecipient(window: BrowserWindow, recipient?: SnapshotSubscription, mode?: 'read'): void {
+  const previous = snapshotRecipients.get(window)
+  if (mode === 'read' && previous?.currentDocument()) return
+  clearTimeout(previous?.timeout)
+  if (recipient) snapshotRecipients.set(window, { ...recipient, documentUrl: window.webContents.getURL().split('#')[0] })
+  else snapshotRecipients.delete(window)
+}
+
+function snapshotDelta(snapshot: ProjectSnapshot, changedTasks: TaskInfo[], cursor: ProjectSnapshotCursor): ProjectSnapshotDelta | null {
+  if (!changedTasks.length || changedTasks.length > MAX_SNAPSHOT_CHANGES ||
+    snapshot.meta.root !== cursor.projectRoot || snapshot.projectGeneration !== cursor.projectGeneration ||
+    snapshot.documentsRevision !== cursor.documentsRevision || snapshot.revision !== cursor.revision + 1) return null
+  const next = snapshotCursor(snapshot)
+  if (!next) return null
+  const changes = changedTasks.map(task => ({ index: snapshot.tasks.indexOf(task), task }))
+  if (changes.some(change => change.index < 0 || change.task.archived) || new Set(changedTasks).size !== changes.length) return null
+  const delta = { ...next, baseRevision: cursor.revision, scannedAt: snapshot.scannedAt, changes }
+  try {
+    return Buffer.byteLength(JSON.stringify(delta)) <= MAX_SNAPSHOT_DELTA_BYTES ? delta : null
+  } catch {
+    return null
   }
+}
+
+function sendFullSnapshot(window: BrowserWindow, snapshot: ProjectSnapshot): void {
+  try {
+    window.webContents.send(ipcEvent.snapshotUpdated, snapshot)
+  } catch (error) {
+    if (!window.isDestroyed()) console.warn('项目快照发送失败', errorText(error, '窗口不可用'))
+  }
+}
+
+function awaitSnapshotAck(window: BrowserWindow, recipient: SnapshotRecipient, snapshot: ProjectSnapshot): void {
+  recipient.pending = snapshot
+  recipient.timeout ??= setTimeout(() => {
+    if (snapshotRecipients.get(window) !== recipient) return
+    const latest = recipient.current()
+    const pending = recipient.pending
+    recipient.timeout = undefined
+    recipient.pending = undefined
+    recipient.cursor = undefined
+    if (latest && latest === pending && recipient.currentDocument() && !shouldSkipWindowBroadcast(window, ipcEvent.snapshotUpdated)) {
+      sendFullSnapshot(window, latest)
+    }
+  }, SNAPSHOT_ACK_TIMEOUT_MS).unref()
+}
+
+export function broadcastProjectSnapshot(snapshot: ProjectSnapshot, changedTasks?: TaskInfo[]): void {
+  emitHostEventSink(ipcEvent.snapshotUpdated, snapshot)
+  forEachRecipient(ipcEvent.snapshotUpdated, window => {
+    const recipient = snapshotRecipients.get(window)
+    if (!recipient) return sendFullSnapshot(window, snapshot)
+    if (recipient.current() !== snapshot) return
+    if (!recipient.currentDocument()) {
+      if (recipient.documentUrl === window.webContents.getURL().split('#')[0]) sendFullSnapshot(window, snapshot)
+      return
+    }
+    awaitSnapshotAck(window, recipient, snapshot)
+    const delta = changedTasks && recipient.cursor && snapshotDelta(snapshot, changedTasks, recipient.cursor)
+    if (!delta || !recipient.cursor) {
+      recipient.cursor = undefined
+      return sendFullSnapshot(window, snapshot)
+    }
+    try {
+      window.webContents.send(ipcEvent.snapshotDelta, delta)
+      recipient.cursor.revision = delta.revision
+    } catch {
+      recipient.cursor = undefined
+      sendFullSnapshot(window, snapshot)
+    }
+  })
 }

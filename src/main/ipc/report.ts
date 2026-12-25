@@ -1,8 +1,8 @@
-import { ipcInvoke } from '../../shared/ipc-channels'
-import { IpcErrorCode, ipcFail, noProject } from '../../shared/ipc-errors'
-import { getAnalytics } from '../services/activity'
-import { generateWeeklyReport, generateStandup, saveReport } from '../services/report'
-import { getSnapshot, getProjectRoot } from '../state'
+import { getAnalytics } from '@main/services/activity'
+import { generateWeeklyReport, generateStandup, saveReport } from '@main/services/report'
+import { getSnapshot, getProjectRoot } from '@main/state'
+import { ipcInvoke } from '@shared/ipc-channels'
+import { IpcErrorCode, ipcFail, noProject } from '@shared/ipc-errors'
 import { handle } from './registry'
 
 const EMPTY_REPORT = { markdown: '', suggestedFileName: '' }

@@ -13,7 +13,7 @@ export function statusLabelShared(status: string | null | undefined): string {
   return STATUS_LABEL[status.toLowerCase()] ?? status
 }
 
-/** Jira statusCategory.key -> trellis status (locale-independent fallback). */
+/** Jira statusCategory.key -> project status (locale-independent fallback). */
 export const JIRA_CATEGORY_STATUS: Record<string, string> = {
   new: 'planning',
   indeterminate: 'in_progress',

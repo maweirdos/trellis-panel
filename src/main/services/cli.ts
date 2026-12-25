@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { BrowserWindow } from 'electron'
 
 export interface CliRun {
@@ -55,7 +55,7 @@ export function abortCli(runId: number): void {
   if (!run) return
   abortedRuns.add(runId)
   if (process.platform === 'win32') {
-    // Kill the whole shell tree (cmd.exe -> trellis.cmd -> node/python).
+    // Kill the whole shell tree (cmd.exe -> CLI -> node/python).
     spawn('taskkill', ['/pid', String(run.proc.pid), '/T', '/F'], { windowsHide: true })
   } else {
     run.proc.kill('SIGTERM')

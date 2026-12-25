@@ -1,0 +1,146 @@
+/* 共享双行文件行（ChangedFileRow）：右侧工作区与 Diff 审查弹窗左栏共用 */
+
+.cfr-item {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  border-radius: var(--my-radius-base);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.cfr-item:hover {
+  background: var(--my-bg-navigation-hover);
+}
+
+.cfr-item[data-active='true'] {
+  background: var(--my-bg-navigation-selected);
+}
+
+.cfr-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--my-space-2);
+  width: 100%;
+  min-width: 0;
+  padding: var(--my-space-6) var(--my-space-8);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.cfr-btn:active {
+  background: var(--my-bg-layer-transparent-active);
+}
+
+.cfr-btn:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(var(--my-focus-width) * -1);
+}
+
+.cfr-top {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  width: 100%;
+  min-width: 0;
+}
+
+.cfr-status {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-medium);
+  line-height: 1;
+  color: var(--my-txt-warning-primary);
+}
+
+.cfr-status[data-kind='added'] { color: var(--my-txt-success-primary); }
+.cfr-status[data-kind='deleted'] { color: var(--my-txt-danger-primary); }
+.cfr-status[data-kind='renamed'] { color: var(--my-txt-info-primary); }
+
+.cfr-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1.35;
+  color: var(--my-txt-primary);
+}
+
+.cfr-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  flex-shrink: 0;
+  margin-inline-start: auto;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.cfr-stats .is-added { color: var(--my-txt-success-primary); }
+.cfr-stats .is-removed { color: var(--my-txt-danger-primary); }
+
+.cfr-dir {
+  display: block;
+  padding-inline-start: calc(14px + var(--my-space-8));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  line-height: 1.35;
+  color: var(--my-txt-tertiary);
+}
+
+/* 悬停快捷操作浮在右端统计位，平时零占位不挤压文件名与右对齐轴线 */
+.cfr-action {
+  position: absolute;
+  inset-block-start: var(--my-space-4);
+  inset-inline-end: var(--my-space-6);
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.cfr-item[data-has-action='true']:hover .cfr-action,
+.cfr-item[data-has-action='true']:focus-within .cfr-action {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.cfr-item[data-has-action='true']:hover .cfr-stats,
+.cfr-item[data-has-action='true']:focus-within .cfr-stats {
+  opacity: 0;
+}
+
+@media (hover: none) {
+  .cfr-action {
+    position: static;
+    align-self: center;
+    padding-inline-end: var(--my-space-6);
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cfr-item,
+  .cfr-stats,
+  .cfr-action {
+    transition: none;
+  }
+}

@@ -4,7 +4,75 @@ release/
 dist/
 *.log
 .shots/
+.cdp-shot*.png
 examples/demo-project
 .idea/
 /docs/todo
+/docs/proposals
 .tmp-*
+/tmp/
+/team-data/
+/backups/
+/.env
+/.env.*
+!/.env.example
+/scripts/smoke/
+/.omo/
+
+# Local verification code and artifacts
+test/
+tests/
+__tests__/
+fixture/
+fixtures/
+__fixtures__/
+mock/
+mocks/
+__mocks__/
+snapshot/
+snapshots/
+__snapshots__/
+*.test.[jt]s
+*.test.[jt]sx
+*.test.[cm][jt]s
+*.spec.[jt]s
+*.spec.[jt]sx
+*.spec.[cm][jt]s
+*-test.[jt]s
+*-test.[cm][jt]s
+*_test.py
+test_*.py
+*_test.go
+*.snap
+coverage/
+.nyc_output/
+.coverage
+coverage.xml
+lcov.info
+playwright-report/
+test-results/
+test-reports/
+test-report.*
+test-results.*
+junit*.xml
+
+# Python hooks 缓存（.codex/.zcode hooks 首次运行产生）
+__pycache__/
+
+# 观测 runtime（绑定/观测库/控制库，本机私有；设计 §4.1 精确忽略 runtime，此处保守忽略整个 .panel 目录——首批携带任务批准文件尚未存在，出现时再收窄）
+.trellis/.panel/
+
+# Local Trellis task plans, research and session-specific project records
+/.trellis/tasks/
+/.trellis/task/
+
+# ZCode 本机会话产物（可视化、临时脚本）
+.zcode/v2/
+.zcode/tmp-*/
+
+# Crux 调研资料（外部产品逆向 PRD，本机参考用）
+/prd-crux/
+/docs/prd-crux/
+
+# Local Lithe IDE configuration and generated run metadata
+/.lithe/
