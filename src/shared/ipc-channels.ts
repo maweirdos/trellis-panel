@@ -696,6 +696,20 @@ export const ipcInvoke = {
     rebuildCache: 'modelUsage:rebuildCache',
     pricingSync: 'modelUsage:pricingSync'
   },
+  terminal: {
+    getProfiles: 'terminal:getProfiles',
+    create: 'terminal:create',
+    list: 'terminal:list',
+    attach: 'terminal:attach',
+    detach: 'terminal:detach',
+    write: 'terminal:write',
+    ack: 'terminal:ack',
+    resize: 'terminal:resize',
+    clearScrollback: 'terminal:clearScrollback',
+    kill: 'terminal:kill',
+    restart: 'terminal:restart',
+    openExternal: 'terminal:openExternal'
+  },
   kbV2: KB_V2_IPC
 } as const
 
@@ -766,6 +780,11 @@ export const ipcEvent = {
   documentOriginReturn: 'doc:origin-return',
   /** 速记窗已显示（渲染层收到后重新聚焦编辑区） */
   quickTodoShown: 'quicktodo:shown',
+  /** 原生嵌入式终端流式输出与生命周期事件 */
+  terminalData: 'terminal:data',
+  terminalExit: 'terminal:exit',
+  terminalState: 'terminal:state',
+  terminalTitle: 'terminal:title',
   /**
    * 遗留通道：渲染层仍订阅，但主进程当前无发送方（新任务走系统通知）。
    * 保留常量以免 preload 断链；确认无消费方后可移除。

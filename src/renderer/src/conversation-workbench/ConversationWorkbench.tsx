@@ -53,6 +53,7 @@ import { useMy, type ChatWorkdirMode } from '@/my/store'
 import { Button, DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, SearchInput, Tooltip, useRetainedValue } from '@/my/ui'
 import type { OpenArtifactAskSelection, OpenArtifactFrameHandle, OpenArtifactViewportInsets } from '@/open-artifact/frame-types'
 import { useApp } from '@/store'
+import { useTerminalStore, type TerminalDirectoryOption } from '@/terminal/store'
 import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import type { PersonalAssistantIntent } from '@shared/bot-intent'
@@ -112,7 +113,7 @@ import { ChatProjectFileLinks, type ChatProjectFile } from './chatProjectFileLin
 import { conversationError } from './conversation-error'
 import { useConversationNavigation } from './conversation-navigation-store'
 import { savedWorkRoot } from './conversation-storage'
-import { conversationArtifactSurface, conversationChangesSurface, conversationFilesSurface, conversationFileSurface, conversationPanelKey, conversationPanelScope, conversationThreadSurface, useConversationRightPanel, type ConversationArtifactSurface, type ConversationChangesSurface, type ConversationRightPanelSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
+import { conversationArtifactSurface, conversationChangesSurface, conversationFilesSurface, conversationFileSurface, conversationPanelKey, conversationPanelScope, conversationTerminalSurface, conversationThreadSurface, useConversationRightPanel, type ConversationArtifactSurface, type ConversationChangesSurface, type ConversationRightPanelSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
 import { modelSettingsOwner } from './model-settings-navigation'
 import { modelPickerKey, readModelPickerPreferences } from './modelPickerPreferences'
 import { openChatProject, selectChatDirectory } from './open-chat-project'
@@ -160,6 +161,9 @@ const AssistantCompanionDrawer = lazy(() => import('@/bot-assistant/AssistantCom
 const OpenArtifactFrame = lazy(() => import('@/open-artifact/OpenArtifactFrame').then((m) => ({ default: m.OpenArtifactFrame })))
 const ConversationChangesPanel = lazy(() => import('./ConversationChangesPanel').then((m) => ({ default: m.ConversationChangesPanel })))
 const ConversationProjectSurfaces = lazy(() => import('./ConversationProjectSurfaces').then((m) => ({ default: m.ConversationProjectSurfaces })))
+const TerminalRightSurface = lazy(() => import('@/terminal/TerminalDockHost').then((m) => ({ default: m.TerminalRightSurface })))
+const TerminalRightToolbarActions = lazy(() => import('@/terminal/TerminalDockHost').then((m) => ({ default: m.TerminalRightToolbarActions })))
+const TerminalStageDock = lazy(() => import('@/terminal/TerminalDockHost').then((m) => ({ default: m.TerminalStageDock })))
 const ConversationQuickSearchModal = lazy(() => import('./ConversationQuickSearchModal').then((m) => ({ default: m.ConversationQuickSearchModal })))
 const PersonalPreferencesPanel = lazy(() => import('./PersonalPreferencesPanel').then((m) => ({ default: m.PersonalPreferencesPanel })))
 const CollaborationWorkbench = lazy(() => import('@/model-collaboration/Workbench').then(module => ({ default: module.CollaborationWorkbench })))
@@ -522,6 +526,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     })
   }, [])
   const renderPanelSurfaceActions = useCallback((surface: ConversationRightPanelSurface): ReactNode => {
+    if (surface.kind === 'terminal') {
+      return <Suspense fallback={null}><TerminalRightToolbarActions /></Suspense>
+    }
     if (surface.kind !== 'artifact') return null
     const handle = artifactHandles[surface.id]
     if (!handle) return null
@@ -746,6 +753,23 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   }
 
   function closePanelTab(surface: ConversationRightPanelSurface): void {
+    if (surface.kind === 'terminal') {
+      void useTerminalStore.getState().handleRightPanelSurfaceClosed().then(({ keptBusyCount }) => {
+        if (keptBusyCount > 0) {
+          useApp.getState().pushToast({
+            kind: 'info',
+            title: `${keptBusyCount} 个运行中终端已转入后台`,
+            action: {
+              label: '展开',
+              onClick: () => {
+                void useTerminalStore.getState().openTerminal({ source: 'conversation' })
+              },
+            },
+          })
+        }
+      })
+      return
+    }
     if (surface.kind !== 'thread' || !hostThreadId || !panelKey || sideCleanup?.owner === panelKey || pendingSideCleanup(sideCleanupKey)) return
     const relation = projection?.relations.children.find(item => item.childThreadId === surface.threadId)
     if (relation?.kind !== 'side-chat') return
@@ -2104,7 +2128,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       const mod = event.ctrlKey || event.metaKey
       if (!mod) return
       const targetEl = event.target instanceof HTMLElement ? event.target : null
-      if (targetEl?.closest('.conversation-queue-editor')) return
+      if (targetEl?.closest('.conversation-queue-editor, .xterm, [data-terminal-surface="true"]')) return
       const inEditor = Boolean(targetEl && (targetEl.isContentEditable || targetEl.closest('input, textarea, select, [role="textbox"]')))
       const key = event.key.toLowerCase()
       if (key === 'f' && !event.shiftKey) {
@@ -2202,6 +2226,245 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     () => (selectedThread ? executionSessions.find((item) => item.threadId === selectedThread.id) ?? null : null),
     [executionSessions, selectedThread],
   )
+  const terminalCurrentSpaceId = useCrux((state) => state.currentSpaceId)
+  const terminalSpaceId = agentContext?.spaceId ?? terminalCurrentSpaceId
+  const [spaceRepoState, setSpaceRepoState] = useState<{
+    readonly selectedRepoPath?: string | null
+    readonly defaultRepoPath?: string | null
+    readonly repos: readonly { readonly path: string; readonly name?: string }[]
+  } | null>(null)
+  useEffect(() => {
+    if (!terminalSpaceId || !interactive || !hasIpc) {
+      setSpaceRepoState(null)
+      return
+    }
+    const spaceContextApi = (api as unknown as {
+      readonly cruxSpaceContext?: {
+        readonly getRepos?: (input: { readonly scopeKey: string; readonly spaceId: string }) => Promise<{
+          readonly ok?: boolean
+          readonly data?: {
+            readonly selectedRepoPath?: string | null
+            readonly defaultRepoPath?: string | null
+            readonly repos: readonly { readonly path: string; readonly name?: string }[]
+          }
+        }>
+      }
+    }).cruxSpaceContext
+    if (typeof spaceContextApi?.getRepos !== 'function') {
+      setSpaceRepoState(null)
+      return
+    }
+    let cancelled = false
+    void spaceContextApi.getRepos({ scopeKey: workspaceContext.key, spaceId: terminalSpaceId }).then((res) => {
+      if (!cancelled) {
+        setSpaceRepoState(res?.ok && res.data ? res.data : null)
+      }
+    }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [interactive, terminalSpaceId, workspaceContext.key])
+
+  const terminalContext = useMemo(() => {
+    const options: TerminalDirectoryOption[] = []
+    const seen = new Set<string>()
+    const addOption = (option: TerminalDirectoryOption): void => {
+      const trimmedPath = option.path.trim()
+      if (!trimmedPath) return
+      const key = projectRootKey(trimmedPath) ?? trimmedPath.toLowerCase()
+      if (seen.has(key)) return
+      seen.add(key)
+      options.push({ ...option, path: trimmedPath })
+    }
+
+    const cleanedRoot = root.replace(/[\\/]+$/u, '')
+    const isInternalWorkRoot = source === 'work' || /conversation-v2-workspace$/iu.test(cleanedRoot)
+    const isInternalWorktreePath = (candidate?: string | null): boolean =>
+      Boolean(candidate && /[\\/]w-[a-f0-9]{6,}$/iu.test(candidate.replace(/[\\/]+$/u, '')))
+
+    if (linkedSession) {
+      const ws = linkedSession.workspace
+      const repoName = ws.repoName?.trim() || projectNameFromPath(ws.repoRoot) || '项目目录'
+      if (ws.repoRoot) {
+        addOption({
+          path: ws.repoRoot,
+          label: repoName,
+          badge: ws.isolation === 'worktree' ? '主项目' : undefined,
+          group: 'primary',
+        })
+      }
+      if (ws.isolation === 'worktree' && ws.worktreePath) {
+        addOption({
+          path: ws.worktreePath,
+          label: repoName,
+          badge: '任务工作树',
+          group: 'primary',
+          indicator: (linkedSession.delivery?.files.length ?? 0) > 0 ? 'info' : undefined,
+          worktreeSessionId: linkedSession.id,
+        })
+      }
+      for (const child of ws.childWorktrees ?? []) {
+        if (child.repoRoot) {
+          addOption({ path: child.repoRoot, label: child.relPath, badge: '子仓库', group: 'child' })
+        }
+        if (child.worktreePath) {
+          addOption({
+            path: child.worktreePath,
+            label: child.relPath,
+            badge: '子仓工作树',
+            group: 'child',
+            worktreeSessionId: linkedSession.id,
+          })
+        }
+      }
+      for (const member of ws.directMembers ?? []) {
+        if (member.repoRoot) {
+          addOption({ path: member.repoRoot, label: member.relPath, badge: '子仓库', group: 'child' })
+        }
+      }
+    } else if (!isInternalWorkRoot) {
+      const rootLabel = isInternalWorktreePath(root)
+        ? (projectNameFromPath(appRoot ?? '') || '当前目录')
+        : (projectNameFromPath(root) || '当前目录')
+      addOption({
+        path: root,
+        label: rootLabel,
+        badge: projection?.thread.worktreePath && projectRootKey(projection.thread.worktreePath) !== projectRootKey(root)
+          ? '主项目'
+          : undefined,
+      })
+      if (projection?.thread.worktreePath && projectRootKey(projection.thread.worktreePath) !== projectRootKey(root)) {
+        addOption({
+          path: projection.thread.worktreePath,
+          label: rootLabel,
+          badge: '会话工作树',
+        })
+      }
+    }
+
+    if (spaceRepoState) {
+      const preferredPaths = [
+        spaceRepoState.selectedRepoPath,
+        spaceRepoState.defaultRepoPath,
+        ...spaceRepoState.repos.map((item) => item.path),
+      ].filter((candidate): candidate is string => Boolean(candidate && candidate.trim()))
+      for (const repoPath of preferredPaths) {
+        const matched = spaceRepoState.repos.find((item) => projectRootKey(item.path) === projectRootKey(repoPath))
+        addOption({
+          path: repoPath,
+          label: matched?.name || projectNameFromPath(repoPath) || '空间项目',
+          badge: options.length > 0 ? '空间仓库' : undefined,
+        })
+      }
+    }
+
+    if (options.length === 0 && appRoot) {
+      addOption({
+        path: appRoot,
+        label: projectNameFromPath(appRoot) || '本地工程',
+      })
+    }
+
+    if (options.length === 0 && root) {
+      addOption({
+        path: root,
+        label: isInternalWorkRoot ? '工作区' : (projectNameFromPath(root) || '终端'),
+      })
+    }
+
+    const primary = options[0]
+    return {
+      cwd: primary?.path ?? root,
+      label: primary?.label ?? '终端',
+      options,
+    }
+  }, [appRoot, linkedSession, projection?.thread.worktreePath, root, source, spaceRepoState])
+
+  const terminalCwd = terminalContext.cwd
+  const terminalDisplayLabel = terminalContext.label
+  const terminalConversationKey = hostThreadId ? `${rootKey}:${hostThreadId}` : rootKey
+  const terminalBridgeId = useId()
+  const terminalStageDockMounted = useTerminalStore((s) => s.dockEverOpened && s.activeStageScope === 'conversation')
+  const terminalBottomOpen = useTerminalStore((s) => s.dockOpen && s.activeStageScope === 'conversation')
+  const terminalRightOpen = useTerminalStore((s) => s.rightPanelTerminalOpen)
+  const liveTerminalCount = useTerminalStore((s) =>
+    Object.values(s.panes).filter((pane) =>
+      pane.status === 'starting' || pane.status === 'running' || pane.status === 'closing',
+    ).length,
+  )
+  const busyTerminalCount = useTerminalStore((s) =>
+    Object.values(s.panes).filter((pane) => pane.status === 'running' && pane.busy).length,
+  )
+  const terminalPanelRef = useRef(panel)
+  terminalPanelRef.current = panel
+  const hidePanelRef = useRef(hidePanel)
+  hidePanelRef.current = hidePanel
+
+  const canRegisterRightPanelTerminal = Boolean(interactive && !read?.error && hostThreadId && projection?.thread.id === hostThreadId)
+  useEffect(() => {
+    if (!canRegisterRightPanelTerminal) return
+    const { setRightPanelHost, clearRightPanelHost } = useTerminalStore.getState()
+    setRightPanelHost({
+      id: terminalBridgeId,
+      openTerminalSurface: () => {
+        setAssistantDrawerOpen(false)
+        terminalPanelRef.current.open(conversationTerminalSurface())
+      },
+      closeTerminalSurface: () => {
+        terminalPanelRef.current.close('terminal')
+      },
+      hideRightPanel: () => {
+        hidePanelRef.current(false)
+      },
+      hasNonTerminalRightSurface: () => {
+        const current = terminalPanelRef.current.state
+        return Boolean(current.isOpen && current.activeSurfaceId && current.activeSurfaceId !== 'terminal')
+      },
+      isTerminalSurfaceVisible: () => {
+        const current = terminalPanelRef.current.state
+        return Boolean(current.isOpen && current.activeSurfaceId === 'terminal')
+      },
+    })
+    return () => clearRightPanelHost(terminalBridgeId)
+  }, [canRegisterRightPanelTerminal, terminalBridgeId])
+
+  useEffect(() => {
+    if (!interactive) return
+    const canQuote = Boolean(writable && !archivedThread)
+    const { setComposerBridge, clearComposerBridge } = useTerminalStore.getState()
+    setComposerBridge({
+      id: terminalBridgeId,
+      conversationKey: terminalConversationKey,
+      cwd: terminalCwd,
+      label: terminalDisplayLabel,
+      directoryOptions: terminalContext.options,
+      canQuote,
+      openExternalTerminal: async () => {
+        if (!hasIpc || !hostThreadId || typeof api.conversationProjectWorkbench !== 'function') return false
+        const res = await api.conversationProjectWorkbench({
+          cwd: root,
+          threadId: hostThreadId,
+          ...(task ? { task } : {}),
+          action: { kind: 'terminal.open' },
+        })
+        return res.ok
+      },
+      insertQuote: (text, options) => {
+        if (!canQuote || !canInteract() || !text.trim()) return false
+        updateComposerDraft(composer.draftKey, (current) => {
+          const nextText = !current.text.trim()
+            ? text
+            : `${current.text.trimEnd()}\n\n${text}`
+          return { ...current, text: nextText }
+        })
+        if (options?.focusComposer !== false) {
+          requestAnimationFrame(() => {
+            if (canInteract()) composerRef.current?.focus()
+          })
+        }
+        return true
+      },
+    })
+    return () => clearComposerBridge(terminalBridgeId)
+  }, [archivedThread, canInteract, composer.draftKey, hostThreadId, interactive, root, task, terminalBridgeId, terminalContext.options, terminalConversationKey, terminalCwd, terminalDisplayLabel, writable])
   const activeThreadRecord = useMemo(() => {
     const id = projection?.thread.id
     if (!id) return null
@@ -3341,6 +3604,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     && (!showFullscreenChrome || changesOwnsFullscreenHeader)
     && panel.state.surfaces.length === 1,
   )
+  const terminalOwnsRightHeader = Boolean(
+    panel.active?.kind === 'terminal'
+    && !showFullscreenChrome
+    && panel.state.surfaces.length === 1,
+  )
   const workspaceBadge = lockedThread?.workspacePopoverExtras?.badge ?? null
   const showWorkspaceBadgeDot = Boolean(
     workspaceBadge && (!workspaceCardOpen || workspaceBadge.tone === 'danger' || workspaceBadge.tone === 'warning'),
@@ -3407,6 +3675,39 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     />
   ) : null
   const rightPanelVisible = Boolean(panel.state.isOpen || diffModalSurface)
+  const terminalButtonLabel = (terminalBottomOpen || terminalRightOpen)
+    ? '收起终端 (Ctrl+`)'
+    : liveTerminalCount > 0
+      ? busyTerminalCount > 0
+        ? `终端 · ${liveTerminalCount} 个后台运行中 (Ctrl+\`)`
+        : `终端 · ${liveTerminalCount} 个后台待机 (Ctrl+\`)`
+      : '终端 (Ctrl+`)'
+  const terminalHeaderButton = hasIpc ? (
+    <Tooltip label={terminalButtonLabel} side="bottom">
+      <button
+        type="button"
+        className="my-icon-control relative"
+        aria-label={terminalButtonLabel}
+        aria-pressed={terminalBottomOpen}
+        onClick={() => {
+          if (!canInteract()) return
+          useTerminalStore.getState().toggleDock({
+            cwd: terminalCwd,
+            label: terminalDisplayLabel,
+            source: 'conversation',
+          })
+        }}
+      >
+        <Terminal size={15} aria-hidden="true" />
+        {!terminalBottomOpen && (terminalRightOpen || liveTerminalCount > 0) && (
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1 right-1 h-1.5 w-1.5 rounded-my-full bg-my-info"
+          />
+        )}
+      </button>
+    </Tooltip>
+  ) : null
   const panelButton = canToggleRightPanel && (
     <Tooltip
       label={rightPanelVisible ? '收起工作区' : '打开工作区'}
@@ -3453,18 +3754,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       label: '终端',
       icon: <Terminal size={15} />,
       shortcut: 'T',
-      disabled: !projectAvailable || !hostThreadId,
+      disabled: !hasIpc,
       onSelect: () => {
-        if (!hostThreadId) return
-        void api.conversationProjectWorkbench({
-          cwd: root,
-          threadId: hostThreadId,
-          ...(task ? { task } : {}),
-          action: { kind: 'terminal.open' },
-        }).then(res => {
-          if (!res.ok) useApp.getState().pushToast({ kind: 'warn', title: '未能打开终端', body: res.error })
-        }).catch(() => {
-          useApp.getState().pushToast({ kind: 'warn', title: '未能打开终端', body: '请检查本机终端环境后重试。' })
+        void useTerminalStore.getState().openTerminal({
+          cwd: terminalCwd,
+          label: terminalDisplayLabel,
+          source: 'conversation',
+          preferredSlot: 'right-panel',
         })
       },
     },
@@ -3905,6 +4201,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             activeArtifactHandle?.fitCanvas()
           }}
           threadTitle={threadId => projection.relations.children.find(item => item.childThreadId === threadId)?.title}
+          terminalLabel="终端"
           surfaceActions={renderPanelSurfaceActions}
         />
       )}
@@ -4004,6 +4301,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               </Tooltip>
             )}
             {workspacePopoverButton}
+            {terminalHeaderButton}
             {!lockedThread.hidePanelButton && panelButton}
             {(Boolean(lockedThread.overflowActions)
               || Boolean(activeAgentContext && embeddedCrux.onOpenSettings)
@@ -4190,6 +4488,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             </>
           )}
           {workspacePopoverButton}
+          {terminalHeaderButton}
           {panelButton}
         </>} />
       : <ConversationWorkspaceHeader leading={<>
@@ -4503,6 +4802,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             </>
           )}
           {workspacePopoverButton}
+          {terminalHeaderButton}
           {panelButton}
         </>} />}
       projectIntake={projectIntake && <ProjectConversationIntake root={root} enabled={writable}
@@ -4754,8 +5054,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         panel={panel}
         narrow={narrowPanel}
         expanded={showFullscreenChrome}
-        hideToolbar={showFullscreenChrome || (narrowPanel && panel.active?.kind === 'changes') || changesOwnsRightHeader}
+        hideToolbar={showFullscreenChrome || (narrowPanel && panel.active?.kind === 'changes') || changesOwnsRightHeader || terminalOwnsRightHeader}
         changesLabel="差异"
+        terminalLabel="终端"
         launcher={<ConversationWorkspaceLauncher options={workspaceLauncherOptions} />}
         onToggleExpand={togglePanelFullscreen}
         onHide={hidePanel}
@@ -4842,6 +5143,17 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             onSelectDirectory={dir => panel.open(conversationFilesSurface(dir))}
             onOpenFile={path => openProjectFile({ path })}
           /></Suspense>
+            : surface.kind === 'terminal' ? <Suspense fallback={null}><TerminalRightSurface
+              selected={selected}
+              ownsPanelHeader={terminalOwnsRightHeader}
+              conversationKey={terminalConversationKey}
+              defaultCwd={terminalCwd}
+              defaultLabel={terminalDisplayLabel}
+              directoryOptions={terminalContext.options}
+              onOpenLauncher={terminalOwnsRightHeader ? () => panel.openLauncher() : undefined}
+              onToggleExpand={!narrowPanel && terminalOwnsRightHeader ? togglePanelFullscreen : undefined}
+              onHide={terminalOwnsRightHeader ? () => hidePanel() : undefined}
+            /></Suspense>
             : null}
       </ConversationRightPanel>}
     {isPersonalBriefHost && assistantDrawerMountedRef.current && (
@@ -4877,6 +5189,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       </aside>
     )}
       </div>
+      {terminalStageDockMounted && (
+        <Suspense fallback={null}>
+          <TerminalStageDock scope="conversation" />
+        </Suspense>
+      )}
       {showFloatingComposer && projection && (() => {
         const currentAppThread = threads?.find((item) => item.id === projection.thread.id)
           ?? sidebarAggregatedItems.find((entry) => entry.thread.id === projection.thread.id)?.thread

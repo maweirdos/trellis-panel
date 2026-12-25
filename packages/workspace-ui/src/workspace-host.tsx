@@ -142,10 +142,18 @@ interface EmbeddedChatProps {
   embeddedCrux: EmbeddedCruxChatConfig
 }
 
+export interface WorkspaceTerminalOpenRequest {
+  readonly cwd?: string
+  readonly label?: string
+  readonly source?: string
+}
+
 interface WorkspaceHost {
   Chat?: ComponentType<EmbeddedChatProps>
   OpenArtifactFrame?: ComponentType<OpenArtifactFrameProps>
   WhiteboardEntry?: ComponentType<{ onBack(): void }>
+  openTerminal?: (request?: WorkspaceTerminalOpenRequest) => void
+  TerminalStageDock?: ComponentType<{ readonly scope: 'crux' }>
 }
 
 export const WorkspaceHostContext = createContext<WorkspaceHost>({})

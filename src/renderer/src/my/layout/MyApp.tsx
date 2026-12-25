@@ -3,6 +3,7 @@
 import './knowledge-discussion.css'
 import { ArrowUpRight, X } from 'lucide-react'
 import { lazy, useEffect, useLayoutEffect, Suspense, useState, useRef, useTransition, type JSX, type ReactNode } from "react"
+import { hasIpc } from '@/api'
 import { ErrorBoundary } from '@/components/ErrorBoundary'
 import { DevelopmentContextBar } from '@/crux/development/DevelopmentContextBar'
 import { observeDevelopmentNavigation } from '@/crux/local-work'
@@ -22,6 +23,7 @@ import { rememberVisit } from '@/my/personal-history'
 import { useMy } from '@/my/store'
 import { Button } from '@/my/ui'
 import { useApp, type Page } from '@/store'
+import { useTerminalStore } from '@/terminal/store'
 import { InteractionScope, useInteractionActive } from '@/utils/interaction-scope'
 import { isChatColdParkBlocked, registerColdParkHandler } from '@/utils/memory-hygiene'
 import { LazyStage } from '@workspace/controls/PageLoading'
@@ -53,9 +55,10 @@ import {
 
 const GuideCenterModal = lazy(() => import('@/my/guides/GuideCenterModal'))
 const GuideSpotlightOverlay = lazy(() => import('@/my/guides/GuideSpotlightOverlay'))
+const TerminalStageDock = lazy(() => import('@/terminal/TerminalDockHost').then((m) => ({ default: m.TerminalStageDock })))
 
 function isTextEditingTarget(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('input, textarea, select, [role="textbox"], .monaco-editor, .cm-editor')))
+  return target instanceof HTMLElement && (target.isContentEditable || Boolean(target.closest('input, textarea, select, [role="textbox"], .monaco-editor, .cm-editor, .xterm, [data-terminal-surface="true"]')))
 }
 
 
@@ -484,10 +487,25 @@ export function MyApp(): JSX.Element {
   const setCreateIssueOpen = useMy((s) => s.setCreateIssueOpen)
   const guideCenterOpen = useGuideStore((s) => s.centerOpen)
   const guideTourActive = useGuideStore((s) => s.tour !== null)
+  const terminalEverOpened = useTerminalStore((s) => s.dockEverOpened)
+  const activeStageScope = useTerminalStore((s) => s.activeStageScope)
+  const hasConversationHost = useTerminalStore((s) => s.rightPanelHost !== null)
+  const cruxModule = useCrux((s) => s.module)
   const [guideCenterMounted, setGuideCenterMounted] = useState(false)
   const [guideTourMounted, setGuideTourMounted] = useState(false)
   if (guideCenterOpen && !guideCenterMounted) setGuideCenterMounted(true)
   if (guideTourActive && !guideTourMounted) setGuideTourMounted(true)
+
+  // Keep a single deterministic stage owner so bottom terminal NEVER slices across sidebars
+  // (including empty draft conversations before a thread projection exists).
+  useEffect(() => {
+    const nextScope = (hasConversationHost || committedStage.page === 'chat' || committedStage.page === 'acp')
+      ? 'conversation'
+      : committedStage.page === 'crux'
+        ? 'crux'
+        : 'fallback'
+    useTerminalStore.getState().setActiveStageScope(nextScope)
+  }, [committedStage.page, cruxModule, hasConversationHost])
   const workspace = useApp((s) => s.taskExpandOrigin !== null)
   const sourceRef = useRef<HTMLDivElement>(null)
   const sourceFocus = useRef<HTMLElement | null>(null)
@@ -607,6 +625,13 @@ export function MyApp(): JSX.Element {
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || document.querySelector('[aria-modal="true"]')) return
+      if (hasIpc && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.code === 'Backquote' || e.key === '`')) {
+        e.preventDefault()
+        e.stopPropagation()
+        useTerminalStore.getState().toggleDock()
+        return
+      }
+      if (e.target instanceof HTMLElement && e.target.closest('.xterm, [data-terminal-surface="true"]')) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         e.stopPropagation()
@@ -696,6 +721,11 @@ export function MyApp(): JSX.Element {
           </div>
         )}
         </div>
+        {terminalEverOpened && activeStageScope === 'fallback' && (
+          <Suspense fallback={null}>
+            <TerminalStageDock scope="fallback" />
+          </Suspense>
+        )}
       </main>
       <IssuePeek key={`peek:${root}`} />
       <CreateIssueModal key={`create:${root}`} />

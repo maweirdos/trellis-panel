@@ -29,11 +29,16 @@ export type ConversationFilesSurface = {
   readonly kind: 'files'
   readonly directory?: string
 }
+export type ConversationTerminalSurface = {
+  readonly id: 'terminal'
+  readonly kind: 'terminal'
+}
 export type ConversationRightPanelSurface =
   | ConversationThreadSurface
   | ConversationArtifactSurface
   | ConversationChangesSurface
   | ConversationFilesSurface
+  | ConversationTerminalSurface
   | { readonly id: `file:${string}`; readonly kind: 'file'; readonly path: string; readonly line?: number }
 
 export interface ConversationRightPanelState {
@@ -72,6 +77,10 @@ export function conversationFileSurface(path: string, line?: number): Extract<Co
 export function conversationFilesSurface(directory?: string): ConversationFilesSurface {
   const cleaned = directory?.trim()
   return { id: 'files', kind: 'files', ...(cleaned ? { directory: cleaned } : {}) }
+}
+
+export function conversationTerminalSurface(): ConversationTerminalSurface {
+  return { id: 'terminal', kind: 'terminal' }
 }
 
 export function conversationChangesSurface(options?: {

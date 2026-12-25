@@ -414,7 +414,8 @@
 }
 
 .conversation-right-body[data-surface-kind='artifact']:not([hidden]),
-.conversation-right-body[data-surface-kind='changes']:not([hidden]) {
+.conversation-right-body[data-surface-kind='changes']:not([hidden]),
+.conversation-right-body[data-surface-kind='terminal']:not([hidden]) {
   display: flex;
   flex-direction: column;
   overflow: hidden;

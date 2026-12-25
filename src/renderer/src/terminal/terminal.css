@@ -1,0 +1,1048 @@
+/* Crux embedded terminal surface & motion layer (Paradigm C: Right Panel Native + Stage-Scoped Bottom Dock). */
+/* All colors, radii, spacing, and motion tokens come strictly from my-tokens.css. */
+
+/* ---------------- 1. Enter / Exit Keyframes (ClearType-safe transform: none) ---------------- */
+
+@keyframes my-terminal-dock-bottom-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-drawer), 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-terminal-dock-bottom-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-md), 0);
+  }
+}
+
+@keyframes my-terminal-find-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, calc(-1 * var(--my-motion-shift-xs)), 0) scale(var(--my-motion-tooltip-scale));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-terminal-find-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, calc(-1 * var(--my-motion-shift-xs)), 0) scale(var(--my-motion-tooltip-scale));
+  }
+}
+
+@keyframes my-terminal-size-pill-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes my-terminal-size-pill-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, var(--my-motion-shift-xs), 0);
+  }
+}
+
+/* ---------------- 2. Right Panel Native Terminal Surface ---------------- */
+
+.my-root .my-terminal-right-surface {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--my-term-bg);
+  color: var(--my-txt-primary);
+  overflow: hidden;
+  -webkit-app-region: no-drag;
+}
+
+/* ---------------- 3. Stage-Scoped Bottom Terminal Dock ---------------- */
+
+.my-root .my-terminal-dock {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  min-height: min(var(--my-term-dock-min-height), var(--my-term-dock-max-height));
+  height: var(--my-terminal-dock-size, var(--my-term-dock-default-height));
+  max-height: var(--my-term-dock-max-height);
+  border-top: 1px solid var(--my-border-subtle);
+  border-radius: 0;
+  background: var(--my-term-bg);
+  color: var(--my-txt-primary);
+  z-index: 10;
+  -webkit-app-region: no-drag;
+}
+
+.my-root .my-terminal-dock[data-maximized='true'] {
+  flex: 1 1 100%;
+  height: 100%;
+  min-height: 0;
+  max-height: none;
+  border-top: 0;
+}
+
+.my-root .my-terminal-dock[data-state='open']:not([data-maximized='true']) {
+  animation: my-terminal-dock-bottom-in var(--my-motion-normal) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-terminal-dock[data-state='closing'] {
+  pointer-events: none;
+  animation: my-terminal-dock-bottom-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+.my-root .my-terminal-dock.is-resizing {
+  user-select: none;
+}
+
+@media (max-height: 620px) {
+  .my-root .my-terminal-dock:not([data-maximized='true']) {
+    min-height: min(140px, 45dvh);
+    max-height: 55dvh;
+  }
+}
+
+/* ---------------- 4. Dock & Split-Pane Resizers ---------------- */
+
+.my-root .my-terminal-resizer {
+  position: absolute;
+  inset-inline: 0;
+  top: calc(-1 * var(--my-space-3));
+  height: var(--my-space-6);
+  z-index: var(--my-z-resize);
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.my-root .my-terminal-resizer::after {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: var(--my-space-2);
+  transform: translateY(-50%);
+  background: transparent;
+  pointer-events: none;
+  opacity: 0;
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-resizer:hover::after {
+  opacity: 1;
+  background-color: var(--my-border-strong-1);
+}
+
+.my-root .my-terminal-resizer:active::after,
+.my-root .my-terminal-resizer[data-resizing='true']::after,
+.my-root .my-terminal-resizer:focus-visible::after {
+  opacity: 1;
+  background-color: var(--my-focus-ring);
+}
+
+/* ---------------- 5. Crux-Native Unified Header, Context Bar & Multi-Tab Strip ---------------- */
+
+.my-root .my-terminal-unified-header {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-4);
+  height: var(--my-workspace-header-height);
+  min-height: var(--my-workspace-header-height);
+  padding-inline: var(--my-space-6) var(--my-space-8);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+  min-width: 0;
+}
+
+.my-root .my-terminal-context-bar,
+.my-root .my-terminal-bottom-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  height: var(--my-term-header-height);
+  min-height: var(--my-term-header-height);
+  padding-inline: var(--my-space-8) var(--my-space-10);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+  min-width: 0;
+}
+
+.my-root .my-terminal-context-leading,
+.my-root .my-terminal-header-leading {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--my-space-4);
+  min-width: 0;
+}
+
+.my-root .my-terminal-context-actions,
+.my-root .my-terminal-header-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-2);
+}
+
+.my-root .my-terminal-bar-divider {
+  width: 1px;
+  height: var(--my-space-14);
+  margin-inline: var(--my-space-2);
+  background: var(--my-border-subtle);
+  flex-shrink: 0;
+}
+
+.my-root .my-terminal-close-btn {
+  position: relative;
+}
+
+.my-root .my-terminal-close-btn[data-pressing='true'] {
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-danger-primary);
+}
+
+.my-root .my-terminal-close-btn.my-shake {
+  animation: my-shake-anim 260ms var(--my-ease-standard);
+}
+
+.my-root .my-terminal-close-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  fill: none;
+  stroke: var(--my-txt-danger-primary);
+  stroke-width: 1.5;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  opacity: 0;
+  transition:
+    stroke-dashoffset var(--my-motion-fast) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-close-btn[data-pressing='true'] .my-terminal-close-ring {
+  opacity: 1;
+  stroke-dashoffset: 0;
+  transition:
+    stroke-dashoffset var(--my-terminal-hold-ms, 420ms) linear,
+    opacity var(--my-motion-press) var(--my-ease-out);
+}
+
+.my-root .my-terminal-shell-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+
+.my-root .my-terminal-cwd-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  max-width: 100%;
+  height: var(--my-space-28);
+  padding-inline: var(--my-space-5);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1;
+  min-width: 0;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-cwd-trigger[data-variant='header'] {
+  font-size: var(--my-text-ui);
+}
+
+.my-root .my-terminal-cwd-trigger:hover,
+.my-root .my-terminal-cwd-trigger[aria-expanded='true'] {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.my-root .my-terminal-cwd-trigger:active {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .my-terminal-cwd-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(-1 * var(--my-focus-width));
+}
+
+.my-root .my-terminal-cwd-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-root .my-terminal-cwd-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  flex-shrink: 0;
+  height: var(--my-space-18);
+  padding-inline: var(--my-space-6);
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-2);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1;
+  transition:
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-cwd-trigger:hover .my-terminal-cwd-badge,
+.my-root .my-terminal-cwd-trigger[aria-expanded='true'] .my-terminal-cwd-badge {
+  border-color: var(--my-border-strong);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-terminal-cwd-dot {
+  width: var(--my-space-5);
+  height: var(--my-space-5);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-info-primary);
+  flex-shrink: 0;
+}
+
+.my-root .my-terminal-menu-trailing {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  flex-shrink: 0;
+}
+
+.my-root .my-terminal-shell-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  height: var(--my-space-24);
+  max-width: var(--my-space-144);
+  padding-inline: var(--my-space-6);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-shell-trigger:hover,
+.my-root .my-terminal-shell-trigger[aria-expanded='true'] {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-terminal-shell-trigger:active {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .my-terminal-shell-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(-1 * var(--my-focus-width));
+}
+
+.my-root .my-terminal-shell-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-root .my-terminal-caret {
+  flex-shrink: 0;
+  color: var(--my-txt-icon-tertiary);
+}
+
+.my-root .my-terminal-menu-badge {
+  flex-shrink: 0;
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .my-terminal-compact-bar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-6);
+  height: var(--my-space-32);
+  min-height: var(--my-space-32);
+  padding-inline: var(--my-space-8);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel-header);
+  min-width: 0;
+}
+
+.my-root .my-terminal-tabs {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: var(--my-space-4);
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  --my-scrollbar: none;
+}
+
+.my-root .my-terminal-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.my-root .my-terminal-tab {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  max-width: var(--my-space-208);
+  height: var(--my-space-24);
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-secondary);
+  background: transparent;
+  animation: my-chip-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-tab:hover:not([data-selected='true']) {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-terminal-tab[data-selected='true'] {
+  background: var(--my-bg-navigation-selected);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-terminal-tab[data-flash='done'] {
+  animation: my-diff-flash 420ms var(--my-ease-out);
+}
+
+.my-root .my-terminal-tab-trigger {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--my-space-5);
+  min-width: 0;
+  height: 100%;
+  padding-inline: var(--my-space-8) var(--my-space-4);
+  border-radius: var(--my-radius-base);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1;
+  color: inherit;
+  white-space: nowrap;
+}
+
+.my-root .my-terminal-tab-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(-1 * var(--my-focus-width));
+}
+
+.my-root .my-terminal-tab-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--my-space-14);
+  height: var(--my-space-14);
+  flex-shrink: 0;
+  color: var(--my-txt-icon-tertiary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-tab[data-selected='true'] .my-terminal-tab-icon,
+.my-root .my-terminal-tab:hover .my-terminal-tab-icon {
+  color: var(--my-txt-icon-secondary);
+}
+
+.my-root .my-terminal-tab-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-root .my-terminal-tab-meta {
+  flex-shrink: 0;
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.my-root .my-terminal-tab-exit-code {
+  flex-shrink: 0;
+  padding-inline: var(--my-space-4);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-danger-primary);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+}
+
+.my-root .my-terminal-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: var(--my-space-20);
+  height: var(--my-space-20);
+  margin-inline-end: var(--my-space-2);
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-icon-tertiary);
+  opacity: 0;
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-tab:hover .my-terminal-tab-close,
+.my-root .my-terminal-tab:focus-within .my-terminal-tab-close,
+.my-root .my-terminal-tab[data-selected='true'] .my-terminal-tab-close {
+  opacity: 1;
+}
+
+.my-root .my-terminal-tab-close:hover {
+  background: var(--my-bg-layer-transparent-active);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-terminal-micro-btn {
+  width: var(--my-space-24);
+  height: var(--my-space-24);
+  flex-basis: var(--my-space-24);
+}
+
+/* Progressive-disclosure floating quote pill (visible ONLY when text is selected) */
+.my-root .my-terminal-quote-pill {
+  position: absolute;
+  bottom: var(--my-space-12);
+  inset-inline-end: var(--my-space-14);
+  z-index: 14;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  height: var(--my-control-height-sm);
+  padding-inline: var(--my-space-10);
+  border: 1px solid var(--my-border-strong);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-overlay-100);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-quote-pill:hover {
+  background: var(--my-bg-layer-3);
+  border-color: var(--my-border-strong-1);
+}
+
+.my-root .my-terminal-quote-pill:active {
+  background: var(--my-bg-layer-3-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .my-terminal-quote-pill:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: 1px;
+}
+
+.my-root .my-terminal-quote-pill[data-state='open'] {
+  animation: my-terminal-size-pill-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-terminal-quote-pill[data-state='closing'] {
+  pointer-events: none;
+  animation: my-terminal-size-pill-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+/* ---------------- 6. Stage, Split Panes & Viewport ---------------- */
+
+.my-root .my-terminal-stage {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  background: var(--my-term-bg);
+  overflow: hidden;
+}
+
+.my-root .my-terminal-tab-panel {
+  display: flex;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.my-root .my-terminal-tab-panel[hidden] {
+  display: none;
+}
+
+.my-root .my-terminal-split-node {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0%;
+}
+
+.my-root .my-terminal-split-node[data-direction='horizontal'] {
+  flex-direction: row;
+}
+
+.my-root .my-terminal-split-node[data-direction='vertical'] {
+  flex-direction: column;
+}
+
+.my-root .my-terminal-split-branch {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.my-root .my-terminal-split-gutter {
+  position: relative;
+  flex: 0 0 1px;
+  background: var(--my-border-subtle);
+  z-index: 4;
+}
+
+.my-root .my-terminal-split-gutter-hit {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.my-root .my-terminal-split-gutter[data-direction='horizontal'] > .my-terminal-split-gutter-hit {
+  inset-block: 0;
+  left: calc(-1 * var(--my-space-3));
+  width: var(--my-space-7);
+  cursor: col-resize;
+}
+
+.my-root .my-terminal-split-gutter[data-direction='vertical'] > .my-terminal-split-gutter-hit {
+  inset-inline: 0;
+  top: calc(-1 * var(--my-space-3));
+  height: var(--my-space-7);
+  cursor: row-resize;
+}
+
+.my-root .my-terminal-split-gutter-hit::after {
+  content: '';
+  position: absolute;
+  opacity: 0;
+  background: transparent;
+  pointer-events: none;
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-split-gutter[data-direction='horizontal'] > .my-terminal-split-gutter-hit::after {
+  inset-block: 0;
+  left: 50%;
+  width: var(--my-space-2);
+  transform: translateX(-50%);
+}
+
+.my-root .my-terminal-split-gutter[data-direction='vertical'] > .my-terminal-split-gutter-hit::after {
+  inset-inline: 0;
+  top: 50%;
+  height: var(--my-space-2);
+  transform: translateY(-50%);
+}
+
+.my-root .my-terminal-split-gutter-hit:hover::after {
+  opacity: 1;
+  background: var(--my-border-strong-1);
+}
+
+.my-root .my-terminal-split-gutter-hit:active::after,
+.my-root .my-terminal-split-gutter-hit[data-resizing='true']::after,
+.my-root .my-terminal-split-gutter-hit:focus-visible::after {
+  opacity: 1;
+  background: var(--my-focus-ring);
+}
+
+.my-root .my-terminal-pane {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--my-term-bg);
+  animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+/* Active pane top neutral focus hairline (never a colored left stripe). */
+.my-root .my-terminal-pane[data-multi='true']::before {
+  content: '';
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 1.5px;
+  z-index: 3;
+  background: transparent;
+  pointer-events: none;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-pane[data-multi='true'][data-focused='true']::before {
+  background: var(--my-border-strong-1);
+}
+
+.my-root .my-terminal-pane-microbar {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--my-space-6);
+  height: var(--my-term-pane-header-height);
+  padding-inline: var(--my-space-10) var(--my-space-6);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel-header);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-normal);
+  min-width: 0;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-pane[data-focused='true'] > .my-terminal-pane-microbar {
+  color: var(--my-txt-secondary);
+}
+
+.my-root .my-terminal-pane-microbar-label {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-root .my-terminal-pane-microbar-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--my-space-18);
+  height: var(--my-space-18);
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-icon-tertiary);
+  opacity: 0;
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-pane:hover .my-terminal-pane-microbar-close,
+.my-root .my-terminal-pane:focus-within .my-terminal-pane-microbar-close,
+.my-root .my-terminal-pane[data-focused='true'] .my-terminal-pane-microbar-close {
+  opacity: 1;
+}
+
+.my-root .my-terminal-pane-microbar-close:hover {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .my-terminal-viewport-wrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--my-term-padding-y) var(--my-term-padding-x);
+  background: var(--my-term-bg);
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .my-terminal-pane[data-multi='true'][data-focused='false'] > .my-terminal-viewport-wrap {
+  opacity: 0.78;
+}
+
+.my-root .my-terminal-viewport {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+
+.my-root .my-terminal-viewport .xterm {
+  height: 100%;
+  width: 100%;
+}
+
+/* Harmonized Crux slim 6px scrollbar inside xterm without altering overflow/scrollbar-* on hover. */
+.my-root .my-terminal-viewport .xterm-viewport {
+  --my-scrollbar: none;
+  background-color: var(--my-term-bg) !important;
+}
+
+.my-root .my-terminal-viewport .xterm-viewport::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.my-root .my-terminal-viewport .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.my-root .my-terminal-viewport .xterm-viewport::-webkit-scrollbar-thumb {
+  border-radius: var(--my-radius-full);
+  background: transparent;
+}
+
+.my-root .my-terminal-viewport:hover .xterm-viewport::-webkit-scrollbar-thumb {
+  background: var(--my-scrollbar-thumb);
+}
+
+.my-root .my-terminal-viewport .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: var(--my-scrollbar-thumb-hover);
+}
+
+.my-root .my-terminal-viewport .xterm-viewport::-webkit-scrollbar-thumb:active {
+  background: var(--my-scrollbar-thumb-active);
+}
+
+/* ---------------- 7. Inline Exit / Error Recovery Bars ---------------- */
+
+.my-root .my-terminal-pane-status-bar {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-8);
+  padding: var(--my-space-6) var(--my-space-12);
+  border-top: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel-header);
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-secondary);
+  animation: my-reveal-in var(--my-motion-reveal) var(--my-ease-standard) backwards;
+}
+
+.my-root .my-terminal-pane-status-bar[data-tone='danger'] {
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-danger-primary);
+}
+
+.my-root .my-terminal-pane-error {
+  display: flex;
+  flex: 1 1 0%;
+  align-items: center;
+  justify-content: center;
+  padding: var(--my-space-16);
+  background: var(--my-term-bg);
+  animation: my-reveal-in var(--my-motion-reveal) var(--my-ease-standard) backwards;
+}
+
+.my-root .my-terminal-pane-error-card {
+  width: min(460px, 100%);
+}
+
+/* ---------------- 8. Floating Inline Search Bar (Ctrl+F) & Resize Pill ---------------- */
+
+.my-root .my-terminal-find-bar {
+  position: absolute;
+  top: var(--my-space-8);
+  inset-inline-end: var(--my-space-12);
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-control-height);
+  max-width: calc(100% - var(--my-space-24));
+  padding-inline: var(--my-space-8) var(--my-space-4);
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-overlay-100);
+}
+
+.my-root .my-terminal-find-bar[data-state='open'] {
+  animation: my-terminal-find-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-terminal-find-bar[data-state='open'].my-shake {
+  animation: my-shake-anim 260ms var(--my-ease-standard);
+}
+
+.my-root .my-terminal-find-bar[data-state='closing'] {
+  pointer-events: none;
+  animation: my-terminal-find-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+.my-root .my-terminal-find-input {
+  width: var(--my-space-176);
+  min-width: var(--my-space-96);
+  flex: 1 1 auto;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  outline: none;
+}
+
+.my-root .my-terminal-find-input::placeholder {
+  color: var(--my-txt-placeholder);
+  opacity: 1;
+}
+
+.my-root .my-terminal-find-counter {
+  flex-shrink: 0;
+  padding-inline: var(--my-space-4);
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.my-root .my-terminal-find-counter[data-empty='true'] {
+  color: var(--my-txt-warning-primary);
+}
+
+.my-root .my-terminal-find-toggle {
+  width: var(--my-space-24);
+  height: var(--my-space-24);
+  flex-basis: var(--my-space-24);
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+}
+
+.my-root .my-terminal-size-pill {
+  position: absolute;
+  bottom: var(--my-space-10);
+  inset-inline-start: var(--my-space-12);
+  z-index: 14;
+  display: inline-flex;
+  align-items: center;
+  height: var(--my-space-22);
+  padding-inline: var(--my-space-8);
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-200);
+  color: var(--my-txt-secondary);
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.my-root .my-terminal-size-pill[data-state='open'] {
+  animation: my-terminal-size-pill-in var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
+.my-root .my-terminal-size-pill[data-state='closing'] {
+  animation: my-terminal-size-pill-out var(--my-motion-exit) var(--my-ease-exit) both;
+}
+
+/* ---------------- 9. Reduced Motion Guard ---------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .my-terminal-dock[data-state='open'],
+  .my-root .my-terminal-dock[data-state='closing'],
+  .my-root .my-terminal-tab,
+  .my-root .my-terminal-tab[data-flash='done'],
+  .my-root .my-terminal-pane,
+  .my-root .my-terminal-pane-status-bar,
+  .my-root .my-terminal-pane-error,
+  .my-root .my-terminal-find-bar[data-state='open'],
+  .my-root .my-terminal-find-bar[data-state='open'].my-shake,
+  .my-root .my-terminal-find-bar[data-state='closing'],
+  .my-root .my-terminal-size-pill[data-state='open'],
+  .my-root .my-terminal-size-pill[data-state='closing'],
+  .my-root .my-terminal-quote-pill[data-state='open'],
+  .my-root .my-terminal-quote-pill[data-state='closing'],
+  .my-root .my-terminal-close-btn.my-shake {
+    animation: none;
+  }
+
+  .my-root .my-terminal-close-ring,
+  .my-root .my-terminal-close-btn[data-pressing='true'] .my-terminal-close-ring,
+  .my-root .my-terminal-resizer::after,
+  .my-root .my-terminal-split-gutter-hit::after,
+  .my-root .my-terminal-cwd-trigger,
+  .my-root .my-terminal-cwd-badge,
+  .my-root .my-terminal-shell-trigger,
+  .my-root .my-terminal-tab,
+  .my-root .my-terminal-tab-icon,
+  .my-root .my-terminal-tab-close,
+  .my-root .my-terminal-pane[data-multi='true']::before,
+  .my-root .my-terminal-pane-microbar,
+  .my-root .my-terminal-pane-microbar-close,
+  .my-root .my-terminal-viewport-wrap,
+  .my-root .my-terminal-quote-pill {
+    transition: none;
+  }
+}

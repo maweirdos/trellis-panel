@@ -218,7 +218,7 @@
 .my-root .my-window-header { height: auto; min-width: 0; border-bottom-color: transparent; }
 .my-root .my-global-header-row {
   display: flex; align-items: center; gap: var(--my-space-4);
-  width: 100%; min-width: 0; height: var(--my-workspace-header-height); flex-shrink: 0;
+  width: 100%; min-width: 0; height: var(--my-shell-chrome-size); flex-shrink: 0;
 }
 .my-root .my-desktop-view-switcher { flex-shrink: 0; }
 .my-root .my-desktop-view-trigger {

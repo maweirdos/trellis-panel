@@ -636,7 +636,7 @@ const desktopConfig = (command: 'serve' | 'build', output: string): UserConfig =
         },
         // Sibling role bundles emitted in closeBundle are resolved at runtime from out/main.
         // gui-scope + gui + desktop-runtime-deps are code-split by Rollup so module singletons stay unified.
-        external: ['electron', './daemon-host.js', './daemon-control.js', './daemon-maintenance.js'],
+        external: ['electron', 'node-pty', './daemon-host.js', './daemon-control.js', './daemon-maintenance.js'],
         // V8 stores an entire script as UTF-16 if any character is above U+00FF; ASCII escaping keeps sources one-byte.
         output: { format: 'cjs', charset: 'ascii', comments: command === 'build' ? false : undefined, entryFileNames: '[name].js', chunkFileNames: 'gui-shared-[name]-[hash].js' }
       }
@@ -775,7 +775,7 @@ const desktopConfig = (command: 'serve' | 'build', output: string): UserConfig =
           let totalBytes = 0
           for (const href of preloads) {
             const rel = href.replace(/^\.\//, '')
-            if (/(?:^|\/)(?:vendor-effect|vendor-zod|vendor-tiptap|vendor-markdown|vendor-legend-list|vendor-base-ui|daemon)-[^/]+\.js$/.test(rel)) {
+            if (/(?:^|\/)(?:vendor-effect|vendor-zod|vendor-tiptap|vendor-markdown|vendor-legend-list|vendor-base-ui|vendor-xterm|daemon)-[^/]+\.js$/.test(rel)) {
               throw new Error(`[renderer-artifact gate] out/renderer/index.html must not modulepreload heavy/protocol chunk "${href}".`)
             }
             const chunkPath = resolve(output, 'renderer', rel)
@@ -844,6 +844,11 @@ const desktopConfig = (command: 'serve' | 'build', output: string): UserConfig =
                 name: 'vendor-legend-list',
                 priority: 20,
                 test: /[\\/]node_modules[\\/]@legendapp[\\/]list[\\/]/
+              },
+              {
+                name: 'vendor-xterm',
+                priority: 20,
+                test: /[\\/]node_modules[\\/]@xterm[\\/]/
               }
             ]
           }

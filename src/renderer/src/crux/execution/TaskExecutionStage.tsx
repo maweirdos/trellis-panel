@@ -9,9 +9,10 @@ import {
   ShieldAlert,
   Square,
   X,
+  Terminal,
   XCircle,
 } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
 import { hasIpc } from '@/api'
 import { assessApprovalRisk } from '@/conversation-workbench/approval-risk'
@@ -47,7 +48,7 @@ import {
   type TaskExecutionSession,
 } from '@shared/task-execution-session'
 import { executorDisplayName, isSessionActive, statusToneLabel, toAvatarId } from '@workspace/collaboration/execution/helpers'
-import { EmbeddedChat, type EmbeddedCruxChatConfig, type WorkspaceDeliveryModel } from '@workspace/workspace-host'
+import { EmbeddedChat, WorkspaceHostContext, type EmbeddedCruxChatConfig, type WorkspaceDeliveryModel } from '@workspace/workspace-host'
 import { ContextReceiptStrip } from './ContextReceiptStrip'
 import { TaskDeliveryWorkspace, type WorkspacePopoverBadge } from './DeliveryVerificationCard'
 import { type AdoptionConflictMember } from './TaskAdoptionDialog'
@@ -143,6 +144,7 @@ export function TaskExecutionStage({
   const workspaceKey = useCrux(state => state.workspaceContext.key)
   const setInspectAgentId = useAgentChatBridge((state) => state.setInspectAgentId)
   const setModule = useCrux((state) => state.setModule)
+  const { openTerminal } = useContext(WorkspaceHostContext)
 
   const [hydrating, setHydrating] = useState(false)
   const [notFoundError, setNotFoundError] = useState<string | null>(null)
@@ -741,17 +743,36 @@ export function TaskExecutionStage({
 
   const showDevelopment = !active && !!session.threadId && !historyReason && hasIpc
 
-  const overflowActions = session.threadId && !historyReason
+  const overflowActions = (session.threadId && !historyReason) || (openTerminal && executionCwd)
     ? (close: () => void) => (
-        <DropdownItem
-          icon={<ExternalLink size={14} aria-hidden="true" />}
-          onClick={() => {
-            close()
-            openExecutionSessionConversation(session, 'global')
-          }}
-        >
-          在全局对话页打开
-        </DropdownItem>
+        <>
+          {openTerminal && (session.workspace.repoRoot || executionCwd) && (
+            <DropdownItem
+              icon={<Terminal size={14} aria-hidden="true" />}
+              onClick={() => {
+                close()
+                openTerminal({
+                  cwd: session.workspace.repoRoot || executionCwd,
+                  label: session.workspace.repoName || resolvedTaskKey,
+                  source: 'task-execution',
+                })
+              }}
+            >
+              打开终端
+            </DropdownItem>
+          )}
+          {session.threadId && !historyReason && (
+            <DropdownItem
+              icon={<ExternalLink size={14} aria-hidden="true" />}
+              onClick={() => {
+                close()
+                openExecutionSessionConversation(session, 'global')
+              }}
+            >
+              在全局对话页打开
+            </DropdownItem>
+          )}
+        </>
       )
     : undefined
 

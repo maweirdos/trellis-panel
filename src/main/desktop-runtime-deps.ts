@@ -90,6 +90,10 @@ export function disposePrivateConversations(): void {
   runLazySyncCleanup('private-conversations')
 }
 
+export function disposeTerminals(): Promise<void> {
+  return runLazyAsyncCleanup('terminal')
+}
+
 /* ---------------- TPAP 本地接入服务按需代理（默认关闭时不静态拉入） ---------------- */
 
 type AccessServerModule = typeof import('./services/access/server')

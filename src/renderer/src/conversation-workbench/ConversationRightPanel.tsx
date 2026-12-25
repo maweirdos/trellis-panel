@@ -11,6 +11,7 @@ import {
   Minimize2,
   PanelRightClose,
   Plus,
+  Terminal,
   X,
 } from 'lucide-react'
 import {
@@ -78,6 +79,7 @@ const surfaceTypes = {
   changes: { label: '差异', icon: FileDiff },
   thread: { label: '侧聊', icon: MessageSquare },
   artifact: { label: '产物', icon: Layers },
+  terminal: { label: '终端', icon: Terminal },
 }
 
 type Panel = ReturnType<typeof useConversationRightPanel>
@@ -90,9 +92,11 @@ function resolveSurfaceTitle(
   surface: ConversationRightPanelSurface,
   threadTitle: (threadId: string) => string | undefined,
   changesLabel?: string,
+  terminalLabel?: string,
 ): string {
   const { label } = surfaceTypes[surface.kind]
   if (surface.kind === 'changes' && changesLabel) return changesLabel
+  if (surface.kind === 'terminal') return terminalLabel || label
   if (surface.kind === 'file') {
     const parts = surface.path.replace(/\\/g, '/').split('/').filter(Boolean)
     return parts.at(-1) ?? surface.path
@@ -107,9 +111,10 @@ function resolveSurfaceTooltip(
   surface: ConversationRightPanelSurface,
   threadTitle: (threadId: string) => string | undefined,
   changesLabel?: string,
+  terminalLabel?: string,
 ): string {
   if (surface.kind === 'file') return surface.path
-  return resolveSurfaceTitle(surface, threadTitle, changesLabel)
+  return resolveSurfaceTitle(surface, threadTitle, changesLabel, terminalLabel)
 }
 
 export interface ConversationFullscreenToolbarProps {
@@ -123,6 +128,7 @@ export interface ConversationFullscreenToolbarProps {
   readonly onCloseSurface?: (surface: ConversationRightPanelSurface) => void
   readonly onExitFullscreen: () => void
   readonly threadTitle: (threadId: string) => string | undefined
+  readonly terminalLabel?: string
   readonly surfaceActions?: (surface: ConversationRightPanelSurface) => ReactNode
 }
 
@@ -137,6 +143,7 @@ export function ConversationFullscreenToolbar({
   onCloseSurface,
   onExitFullscreen,
   threadTitle,
+  terminalLabel,
   surfaceActions,
 }: ConversationFullscreenToolbarProps): JSX.Element {
   const movingTab = useRef<string>()
@@ -229,8 +236,8 @@ export function ConversationFullscreenToolbar({
         </div>
         {surfaces.map((surface, index) => {
           const { icon: Icon } = surfaceTypes[surface.kind]
-          const title = resolveSurfaceTitle(surface, threadTitle)
-          const tooltip = resolveSurfaceTooltip(surface, threadTitle)
+          const title = resolveSurfaceTitle(surface, threadTitle, undefined, terminalLabel)
+          const tooltip = resolveSurfaceTooltip(surface, threadTitle, undefined, terminalLabel)
           const selected = activeTab === 'panel' && surface.id === activeSurface?.id
           return (
             <div
@@ -310,6 +317,7 @@ export function ConversationRightPanel({
   expanded = false,
   hideToolbar = false,
   changesLabel,
+  terminalLabel,
   surfaceMode,
   launcher,
   onToggleExpand,
@@ -324,6 +332,7 @@ export function ConversationRightPanel({
   expanded?: boolean
   hideToolbar?: boolean
   changesLabel?: string
+  terminalLabel?: string
   surfaceMode?: 'inspector'
   launcher?: ReactNode
   onToggleExpand?(): void
@@ -606,8 +615,8 @@ export function ConversationRightPanel({
             <div className="conversation-right-tabs" role="tablist" aria-label="工作区面板标签">
               {renderedSurfaces.map((surface, index) => {
                 const { icon: Icon } = surfaceTypes[surface.kind]
-                const title = resolveSurfaceTitle(surface, threadTitle, changesLabel)
-                const tooltip = resolveSurfaceTooltip(surface, threadTitle, changesLabel)
+                const title = resolveSurfaceTitle(surface, threadTitle, changesLabel, terminalLabel)
+                const tooltip = resolveSurfaceTooltip(surface, threadTitle, changesLabel, terminalLabel)
                 const selected = surface.id === renderedActive?.id
                 return <div key={surface.id} role="presentation" className="conversation-right-tab" data-selected={selected} draggable
                   onDragStart={event => {
@@ -678,6 +687,7 @@ export function ConversationRightPanel({
       || renderedActive?.kind === 'file'
       || renderedActive?.kind === 'files'
       || renderedActive?.kind === 'artifact'
+      || renderedActive?.kind === 'terminal'
     return (
       <Modal
         open={isOpen}

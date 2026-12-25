@@ -16,6 +16,15 @@ files:
   - "!node_modules/@transcribe-cpp/**"
   - "!node_modules/koffi/**"
   - "!node_modules/@koromix/koffi-*/**"
+  - "!node_modules/node-pty/prebuilds/darwin-*/**"
+  - "!node_modules/node-pty/prebuilds/win32-arm64/**"
+  - "!node_modules/node-pty/prebuilds/**/*.pdb"
+  - "!node_modules/node-pty/src/**"
+  - "!node_modules/node-pty/deps/**"
+  - "!node_modules/node-pty/build/**"
+  - "!node_modules/node-pty/third_party/**"
+  - "!node_modules/node-pty/node_modules/node-addon-api/**"
+  - "!node_modules/node-pty/lib/*.test.js"
   - "!node_modules/**/*.map"
   - "!node_modules/**/*.d.ts"
   - "!node_modules/**/*.d.cts"
@@ -104,6 +113,7 @@ asarUnpack:
   - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-codex-app-server.js"
   - "dist/desktop/${env.CRUX_BUILD_ID}/out/main/daemon-acp-core.js"
   - "node_modules/@anthropic-ai/claude-agent-sdk-win32-*/claude.exe"
+  - "node_modules/node-pty/**"
 win:
   icon: resources/brand/icon.ico
   target:

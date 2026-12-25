@@ -24,6 +24,7 @@ import { LazyStage, Modal } from './my/ui'
 import { attachDocumentChangedSource } from './reader/document-session-hub'
 import { useApp } from './store'
 import { subscribeProjectSnapshots } from './store/project-snapshot'
+import { useTerminalStore } from './terminal/store'
 import { useTrayWorkspace } from './tray/useTrayWorkspace'
 import { installRendererTidalGovernance } from './utils/memory-hygiene'
 import { getReading } from './utils/reading'
@@ -160,10 +161,22 @@ function MainApp(): JSX.Element {
   )
 }
 
+const LazyTerminalStageDock = lazy(() => import('./terminal/TerminalDockHost').then(module => ({ default: module.TerminalStageDock })))
+
+function DesktopCruxTerminalSlot({ scope }: { readonly scope: 'crux' }): JSX.Element | null {
+  const mounted = useTerminalStore((s) => s.dockEverOpened && s.activeStageScope === scope)
+  if (!mounted) return null
+  return <Suspense fallback={null}><LazyTerminalStageDock scope={scope} /></Suspense>
+}
+
 const desktopWorkspace = {
   Chat: lazy(() => import('./pages/Chat').then(module => ({ default: module.ChatPage }))),
   OpenArtifactFrame: lazy(() => import('./open-artifact/OpenArtifactFrame').then(module => ({ default: module.OpenArtifactFrame }))),
-  WhiteboardEntry: lazy(() => import('./creations/WhiteboardEntry').then(module => ({ default: module.WhiteboardEntry })))
+  WhiteboardEntry: lazy(() => import('./creations/WhiteboardEntry').then(module => ({ default: module.WhiteboardEntry }))),
+  openTerminal: (request?: { readonly cwd?: string; readonly label?: string; readonly source?: string }) => {
+    void useTerminalStore.getState().openTerminal(request)
+  },
+  TerminalStageDock: DesktopCruxTerminalSlot,
 }
 
 export default function App(): JSX.Element {
@@ -290,6 +303,15 @@ function AppWindow(): JSX.Element {
     if (docMode || capsuleMode || quickTodoMode) return
     const onEsc = (e: KeyboardEvent): void => {
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229 || e.repeat) return
+      if (
+        e.key === 'Escape'
+        && e.target instanceof HTMLElement
+        && e.target.closest('.xterm, [data-terminal-surface="true"]')
+        && !e.target.closest('[data-terminal-find-bar="true"]')
+        && !document.querySelector('[aria-modal="true"], .my-menu')
+      ) {
+        return
+      }
       if (e.key === 'Escape' && dispatchEscKey()) e.preventDefault()
     }
     const onKeyDown = (e: KeyboardEvent): void => {

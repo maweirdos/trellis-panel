@@ -2,6 +2,7 @@ import { lstatSync } from 'node:fs'
 import { lstat, opendir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { directoryIdentity, hash, readRegular } from '@main/services/private-conversations/files'
+import { listActiveTerminalsInDirectory } from '@main/services/terminal/worktree-coordinator'
 import { inspectWorkcopyUse } from '@main/services/workcopy-use/client'
 import { isActiveTaskExecutionStatus, type TaskExecutionSession } from '@shared/task-execution-session'
 import { pendingPlatformRecords } from '@shared/task-release'
@@ -212,6 +213,8 @@ export async function inspectResources(session: TaskExecutionSession, days: Work
   }
   const entries: Entry[] = []
   const revisions: string[] = []
+  let hasNonTerminalUsers = false
+  let hasActiveTerminals = false
   if (progress?.completedAt) {
     view.members = progress.members.map(item => ({ key: item.key, removed: true, users: [], bytes: 0 }))
   } else {
@@ -232,7 +235,13 @@ export async function inspectResources(session: TaskExecutionSession, days: Work
             inspectWorkcopyUse(repo.source),
             directoryBytes(repo),
           ])
-          row.users = [...new Set(uses.uses.map(use => use.owner.label + (use.state === 'unknown' ? ' · 待核对' : '')))]
+          const activeTerminals = listActiveTerminalsInDirectory(repo.source)
+          if (uses.uses.length > 0) hasNonTerminalUsers = true
+          if (activeTerminals.length > 0) hasActiveTerminals = true
+          row.users = [...new Set([
+            ...uses.uses.map(use => use.owner.label + (use.state === 'unknown' ? ' · 待核对' : '')),
+            ...activeTerminals.map(item => item.label),
+          ])]
           row.bytes = bytes
           if (row.users.length || view.problem) return { row }
         }
@@ -253,7 +262,7 @@ export async function inspectResources(session: TaskExecutionSession, days: Work
     if (!view.problem && entries.length === view.members.length && !progress) view.state = 'available'
   }
   view.revision = hash(JSON.stringify([session.id, session.updatedAt, session.workspace, progress, view, entries, revisions]))
-  return { view, entries, revisions }
+  return { view, entries, revisions, hasNonTerminalUsers, hasActiveTerminals }
 }
 
 async function removeBranch(repo: Member, entry: Entry, guard: () => void): Promise<void> {

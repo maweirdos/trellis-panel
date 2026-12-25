@@ -47,6 +47,13 @@ import type { TaskExecutionApi, TaskExecutionEvent } from '@shared/task-executio
 import type { TaskRemoteRuntimeApi } from '@shared/task-remote-runtime'
 import type { TaskRuntimeGroupApi } from '@shared/task-runtime-group'
 import type {
+  TerminalApi,
+  TerminalDataEvent,
+  TerminalExitEvent,
+  TerminalStateEvent,
+  TerminalTitleEvent
+} from '@shared/terminal'
+import type {
   DesktopApi,
   AiConfig,
   ChatMessage,
@@ -184,6 +191,24 @@ const api = {
     remove: (input) => ipcRenderer.invoke(ipcInvoke.taskExecution.remove, input),
     onEvent: (listener) => subscribe<TaskExecutionEvent>(ipcEvent.taskExecutionEvent, listener)
   } satisfies TaskExecutionApi,
+  terminal: {
+    getProfiles: (input) => ipcRenderer.invoke(ipcInvoke.terminal.getProfiles, input),
+    create: (input) => ipcRenderer.invoke(ipcInvoke.terminal.create, input ?? {}),
+    list: () => ipcRenderer.invoke(ipcInvoke.terminal.list),
+    attach: (input) => ipcRenderer.invoke(ipcInvoke.terminal.attach, input),
+    detach: (input) => ipcRenderer.invoke(ipcInvoke.terminal.detach, input),
+    write: (input) => ipcRenderer.invoke(ipcInvoke.terminal.write, input),
+    ack: (input) => ipcRenderer.invoke(ipcInvoke.terminal.ack, input),
+    resize: (input) => ipcRenderer.invoke(ipcInvoke.terminal.resize, input),
+    clearScrollback: (sessionId) => ipcRenderer.invoke(ipcInvoke.terminal.clearScrollback, sessionId),
+    kill: (sessionId) => ipcRenderer.invoke(ipcInvoke.terminal.kill, sessionId),
+    restart: (input) => ipcRenderer.invoke(ipcInvoke.terminal.restart, input),
+    openExternal: (input) => ipcRenderer.invoke(ipcInvoke.terminal.openExternal, input),
+    onData: (listener) => subscribe<TerminalDataEvent>(ipcEvent.terminalData, listener),
+    onExit: (listener) => subscribe<TerminalExitEvent>(ipcEvent.terminalExit, listener),
+    onState: (listener) => subscribe<TerminalStateEvent>(ipcEvent.terminalState, listener),
+    onTitle: (listener) => subscribe<TerminalTitleEvent>(ipcEvent.terminalTitle, listener)
+  } satisfies TerminalApi,
   designWorkspace: {
     list: () => ipcRenderer.invoke(ipcInvoke.designWorkspace.list),
     get: input => ipcRenderer.invoke(ipcInvoke.designWorkspace.get, input),

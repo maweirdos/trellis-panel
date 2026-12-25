@@ -1018,6 +1018,7 @@ export interface DesktopApi extends ApplicationRuntimeApi, ApplicationInstanceAp
   whiteboardV2?: import('./whiteboard-v2-api').WhiteboardV2Api
   openArtifact?: import('./open-artifact').OpenArtifactApi
   taskExecution?: import('./task-execution-session').TaskExecutionApi
+  terminal?: import('./terminal').TerminalApi
   integrations: import('./integrations').IntegrationApi
   /** Feature guards still detect an older loaded preload independently. */
   jiraIntegration?: import('./jira-integration').JiraIntegrationApi

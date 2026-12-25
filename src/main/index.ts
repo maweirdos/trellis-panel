@@ -752,6 +752,7 @@ if (!gotLock) {
       const results = deps ? await Promise.allSettled([
         deps.closeCreationService(),
         deps.disposeOpenArtifactService(),
+        deps.disposeTerminals(),
         deps.closeCruxWorkspace(),
         deps.closeDesktopTeamService(),
         ...(guiApplicationsStarted ? [deps.appRuntime.shutdown()] : [])
@@ -849,7 +850,7 @@ if (!gotLock) {
         const primaryFocus = restored.includes(win as BrowserWindow) ? win : restored[0]
         if (primaryFocus && !primaryFocus.isDestroyed()) primaryFocus.focus()
       },
-      stopGuiWork: async () => { await Promise.all([deps.appRuntime.shutdown(), deps.closeDesktopTeamService()]) },
+      stopGuiWork: async () => { await Promise.all([deps.appRuntime.shutdown(), deps.disposeTerminals(), deps.closeDesktopTeamService()]) },
       detach: async () => {
         pushResourceTierToDaemon('background')
         deps.detachRuntimeObservers()

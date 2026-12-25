@@ -1,5 +1,5 @@
 import './collaboration.css'
-import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { lazy, Suspense, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { StartupContentCommit } from '@/daemon/StartupContext'
 import { useActiveExternalRefresh } from '@/external-work/useActiveExternalRefresh'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
@@ -11,6 +11,7 @@ import { BrandLoader, Button, LazyStage, Modal, SkeletonBlock, SkeletonGroup } f
 import { useApp } from '@/store'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
 import { computeCrossSpaceInboxSummary } from '@workspace/collaboration/inbox-model'
+import { WorkspaceHostContext } from '@workspace/workspace-host'
 import { WorkspaceNavigation } from './WorkspaceNavigation'
 import type { WebInvitationCapability } from './pages/MembersPage'
 import { observeCollaborationWorkspace, useCrux } from './store'
@@ -164,6 +165,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   const setCurrentSpace = useCrux((state) => state.setCurrentSpace)
   const setModule = useCrux((state) => state.setModule)
   const workspaceContext = useCrux((state) => state.workspaceContext)
+  const { TerminalStageDock } = useContext(WorkspaceHostContext)
   const activeRoute = useApp((state) => state.page)
   const collapsed = useMy((s) => s.sidebarCollapsed)
   const sidebarStyle = useSidebarWidthStyle()
@@ -368,6 +370,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
             />
           </Suspense>
         )}
+        {host === 'desktop' && TerminalStageDock && <TerminalStageDock scope="crux" />}
       </fieldset>
 
       <Modal open={needsSpaceInit} placement="center" onClose={() => {}} width={760} ariaLabel="初始化默认空间">
