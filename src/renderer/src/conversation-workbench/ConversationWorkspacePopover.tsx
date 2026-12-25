@@ -1,27 +1,36 @@
 import './conversation-workspace-popover.css'
 import {
+  AlertTriangle,
   ArrowUpFromLine,
   Check,
   ChevronDown,
   ChevronRight,
+  CloudUpload,
   CodeXml,
+  Copy,
   ExternalLink,
+  Eye,
   FileDiff,
+  FileText,
   FolderGit2,
   FolderOpen,
   GitBranch,
   GitCommitHorizontal,
+  GitMerge,
   GitPullRequest,
-  HardDrive,
   History,
   Loader2,
   Minus,
-  Monitor,
   Play,
   Plus,
-  ShieldCheck,
+  RefreshCw,
+  RotateCcw,
+  Send,
+  Server,
+  Sparkles,
   Square,
   Terminal,
+  Trash2,
   X,
 } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
@@ -29,15 +38,15 @@ import { api } from '@/api'
 import { Select } from '@/components/Select'
 import type { DeliveryTabMode } from '@/crux/execution/TaskCodeDeliveryDialog'
 import { usePresence } from '@/my/motion'
-import { projectRootKey } from '@/my/navigation'
 import {
   Button,
   Checkbox,
-  CopyMorphIcon,
-  DisclosureGrid,
+  Dropdown,
+  DropdownDivider,
+  DropdownHeader,
+  DropdownItem,
   Modal,
   ModalPresence,
-  Tooltip,
   useRetainedValue,
 } from '@/my/ui'
 import { useApp } from '@/store'
@@ -53,12 +62,14 @@ import type { GitWorkspaceBranch } from '@shared/git-workspace'
 import { projectExecutionEvidence } from '@shared/task-execution-evidence'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import type { GitLabTaskStatus } from '@shared/types'
+import type {
+  WorkspaceDeliveryHoverPreview,
+  WorkspaceDeliveryModel,
+} from '@workspace/workspace-host'
+import { WorktreeFlowSchematic } from './WorktreeFlowSchematic'
 import { conversationError } from './conversation-error'
 import type { ConversationChangesScope } from './conversationRightPanelStore'
 
-const ApplicationConfigDialog = lazy(() =>
-  import('@/applications/ApplicationConfigDialog').then(m => ({ default: m.ApplicationConfigDialog })),
-)
 const CommitHistoryModal = lazy(() =>
   import('@/my/git/CommitHistoryModal').then(m => ({ default: m.CommitHistoryModal })),
 )
@@ -105,9 +116,8 @@ export function prewarmConversationWorkspace(target: {
   inspectInFlight.set(key, promise)
 }
 
-type CardSubSection = 'ide' | 'branch' | 'commit' | null
-
 type CardDialog =
+  | { readonly kind: 'commit' }
   | { readonly kind: 'create-branch' }
   | { readonly kind: 'push' }
   | { readonly kind: 'create-pr' }
@@ -118,12 +128,49 @@ function shortDirName(rawPath: string): string {
   return parts.at(-1) ?? rawPath
 }
 
-function shortBranchName(branch?: string): string | undefined {
+function shortBranchName(branch?: string | null): string | undefined {
   if (!branch) return undefined
   return branch.replace(/^refs\/(?:heads|remotes\/origin)\//, '')
 }
 
-function EditorIcon({ ide, size = 14 }: { readonly ide?: ProjectWorkbenchIde; readonly size?: number }): JSX.Element {
+/**
+ * 按当前选中的子仓库精确解析目标分支（根治多仓硬编码 targetBranches?.['.'] 错显 develop 的问题）。
+ */
+function resolveRepoTargetBranch(
+  session: TaskExecutionSession | null | undefined,
+  effectiveRepoPath: string | undefined,
+  gitBranch: string | null | undefined,
+): string | undefined {
+  const memberKey = effectiveRepoPath || '.'
+  const mapped = shortBranchName(session?.workspace.targetBranches?.[memberKey])
+  if (mapped && mapped !== 'multi-repo') return mapped
+  if (memberKey !== '.') {
+    const child =
+      session?.workspace.childWorktrees?.find(item => item.relPath === memberKey)
+      ?? session?.workspace.directMembers?.find(item => item.relPath === memberKey)
+    const childBase = shortBranchName(child?.baseBranch)
+    if (childBase && childBase !== 'multi-repo') return childBase
+  }
+  const rootBase = shortBranchName(session?.workspace.baseBranch)
+  if (rootBase && rootBase !== 'multi-repo') return rootBase
+  return shortBranchName(gitBranch)
+}
+
+function resolveRepoWorktreeBranch(
+  session: TaskExecutionSession | null | undefined,
+  effectiveRepoPath: string | undefined,
+  gitBranch: string | null | undefined,
+): string | undefined {
+  const memberKey = effectiveRepoPath || '.'
+  if (memberKey !== '.') {
+    const child = session?.workspace.childWorktrees?.find(item => item.relPath === memberKey)
+    const branch = shortBranchName(child?.worktreeBranch)
+    if (branch) return branch
+  }
+  return shortBranchName(session?.workspace.worktreeBranch ?? gitBranch)
+}
+
+function EditorIcon({ ide, size = 15 }: { readonly ide?: ProjectWorkbenchIde; readonly size?: number }): JSX.Element {
   if (ide?.iconDataUrl) {
     return (
       <img
@@ -158,13 +205,14 @@ export interface ConversationWorkspacePopoverProps {
   readonly onOpenWorktree?: () => void
   readonly onOpenGitHistory?: (targetRoot?: string, initialTab?: 'workspace' | 'history') => void
   readonly onOpenParentSession?: () => void
+  readonly deliveryModel?: WorkspaceDeliveryModel
   readonly extraFooter?: (close: () => void) => ReactNode
   readonly onRequestClose?: () => void
 }
 
 /**
- * 固定悬浮在对话右上角的工作区与源码控制卡片：
- * 由顶栏图标按钮显式开关，点击对话其它区域不会自动消失。
+ * 固定悬浮在对话右上角的工作区与源码控制卡片（v8 瑞士网格定稿）：
+ * 单纵轴等高对齐 · 全浮层下拉零高度跳动 · 语言无关通用原语 · 三地标因果流向预演。
  */
 export function ConversationWorkspacePopover({
   open,
@@ -181,18 +229,22 @@ export function ConversationWorkspacePopover({
   onOpenWorktree,
   onOpenGitHistory,
   onOpenParentSession,
+  deliveryModel,
   extraFooter,
   onRequestClose,
 }: ConversationWorkspacePopoverProps): JSX.Element | null {
   const canInteract = useInteractionGuard()
-  const appRoot = useApp(state => state.snapshot?.meta.root)
   const copyFeedback = useCopyFeedback(`${cwd}:${threadId}`)
   const logsSeqRef = useRef(0)
   const presence = usePresence(open)
 
-  const [subSection, setSubSection] = useState<CardSubSection>(null)
+  const repoRowRef = useRef<HTMLDivElement | null>(null)
+  const ideRowRef = useRef<HTMLDivElement | null>(null)
+  const branchRowRef = useRef<HTMLDivElement | null>(null)
+
   const [localRepoPath, setLocalRepoPath] = useState<string | undefined>(activeRepoPath)
   const [refreshNonce, setRefreshNonce] = useState(0)
+  const [hoverPreview, setHoverPreview] = useState<WorkspaceDeliveryHoverPreview | null>(null)
   const [inspectState, setInspectState] = useState<{
     readonly key: string
     readonly loading: boolean
@@ -213,7 +265,6 @@ export function ConversationWorkspacePopover({
   const [actionError, setActionError] = useState<string | null>(null)
   const [activeDialog, setActiveDialog] = useState<CardDialog | null>(null)
   const retainedDialog = useRetainedValue(activeDialog)
-  const [scriptConfigOpen, setScriptConfigOpen] = useState(false)
   const [historyModalOpen, setHistoryModalOpen] = useState(false)
 
   const [newBranchName, setNewBranchName] = useState('')
@@ -235,13 +286,13 @@ export function ConversationWorkspacePopover({
 
   useEffect(() => {
     if (!open) {
-      setSubSection(null)
+      setHoverPreview(null)
       setActionError(null)
     }
   }, [open])
 
   useEffect(() => {
-    setSubSection(null)
+    setHoverPreview(null)
     setActionError(null)
     const cached = PROJECT_INSPECT_CACHE.get(inspectCacheKey(cwd, threadId, activeRepoPath))
     setInspectState(cached ? { key: '', loading: false, project: cached } : { key: '', loading: false })
@@ -254,7 +305,7 @@ export function ConversationWorkspacePopover({
   const inspectKey = `${cacheKey}|${refreshNonce}`
 
   useEffect(() => {
-    if ((!open && !activeDialog && !scriptConfigOpen) || !canInteract()) return
+    if ((!open && !activeDialog) || !canInteract()) return
     let cancelled = false
     const cached = PROJECT_INSPECT_CACHE.get(cacheKey)
     setInspectState(prev => (
@@ -287,14 +338,13 @@ export function ConversationWorkspacePopover({
       setInspectState(prev => ({ key: inspectKey, loading: false, project: prev.project, error: conversationError(error) }))
     })
     return () => { cancelled = true }
-  }, [activeDialog, cacheKey, canInteract, inspectKey, open, refreshNonce, scriptConfigOpen, selectedRepoPath, target])
+  }, [activeDialog, cacheKey, canInteract, inspectKey, open, refreshNonce, selectedRepoPath, target])
 
   const project = inspectState.project
   const effectiveRepoPath = selectedRepoPath !== undefined ? (selectedRepoPath || undefined) : (project?.activeRepo ?? undefined)
   const gitSnapshot = project?.git.available ? project.git.snapshot : undefined
   const isWorktree = linkedSession?.workspace.isolation === 'worktree'
   const isReadOnly = linkedSession?.workspace.isolation === 'readonly'
-  const baseBranch = shortBranchName(linkedSession?.workspace.targetBranches?.['.'] ?? linkedSession?.workspace.baseBranch)
 
   const defaultRemote = useMemo(() => {
     if (!gitSnapshot) return ''
@@ -305,7 +355,7 @@ export function ConversationWorkspacePopover({
     return tracked?.name ?? gitSnapshot.remotes[0]?.name ?? ''
   }, [gitSnapshot])
 
-  const gitlabKey = gitSnapshot?.branch && defaultRemote
+  const gitlabKey = !deliveryModel && gitSnapshot?.branch && defaultRemote
     ? `${cwd}|${effectiveRepoPath ?? ''}|${gitSnapshot.branch}|${defaultRemote}|${refreshNonce}`
     : ''
 
@@ -353,29 +403,70 @@ export function ConversationWorkspacePopover({
     return { stagedPaths, unstagedPaths, files: seen.size, additions, deletions }
   }, [project])
 
-  const taskRepoRows = useMemo(() => {
-    if (!linkedSession) return null
-    const evidence = projectExecutionEvidence(linkedSession)
-    if (evidence.services.length <= 1) return null
-    const map = new Map<string, string>()
-    map.set('.', cwd || linkedSession.workspace.repoRoot)
-    for (const child of linkedSession.workspace.childWorktrees ?? []) {
-      map.set(child.relPath, child.worktreePath)
+  const repoChoices = useMemo(() => {
+    if (linkedSession) {
+      const evidence = projectExecutionEvidence(linkedSession)
+      if (evidence.services.length > 1) {
+        const pathMap = new Map<string, string>()
+        pathMap.set('.', cwd || linkedSession.workspace.repoRoot)
+        for (const child of linkedSession.workspace.childWorktrees ?? []) {
+          pathMap.set(child.relPath, child.worktreePath)
+        }
+        for (const member of linkedSession.workspace.directMembers ?? []) {
+          if (!pathMap.has(member.relPath)) pathMap.set(member.relPath, member.repoRoot)
+        }
+        return evidence.services.map(svc => ({
+          key: svc.key,
+          repoPath: svc.key === '.' ? '' : svc.key,
+          name: svc.name,
+          fileCount: svc.fileCount,
+          failed: svc.status === 'failed',
+          targetPath: pathMap.get(svc.key) ?? cwd,
+        }))
+      }
     }
-    for (const member of linkedSession.workspace.directMembers ?? []) {
-      if (!map.has(member.relPath)) map.set(member.relPath, member.repoRoot)
+    if (project?.gitRepos && project.gitRepos.length > 1) {
+      return project.gitRepos.map(repo => ({
+        key: repo || '.',
+        repoPath: repo,
+        name: repo || shortDirName(project.cwd),
+        fileCount: 0,
+        failed: false,
+        targetPath: repo ? `${project.cwd}/${repo}` : project.cwd,
+      }))
     }
-    return evidence.services.map(svc => ({
-      key: svc.key,
-      repoPath: svc.key === '.' ? '' : svc.key,
-      name: svc.name,
-      fileCount: svc.fileCount,
-      status: svc.status,
-      targetPath: map.get(svc.key) ?? cwd,
-    }))
-  }, [cwd, linkedSession])
+    return null
+  }, [cwd, linkedSession, project])
 
-  const projectRepos = project?.gitRepos && project.gitRepos.length > 1 ? project.gitRepos : null
+  const activeRepoChoice = repoChoices?.find(item => item.repoPath === (effectiveRepoPath ?? ''))
+  const activeRepoDisplayName = activeRepoChoice?.name
+    ?? (effectiveRepoPath ? shortDirName(effectiveRepoPath) : undefined)
+    ?? linkedSession?.workspace.repoName
+    ?? project?.machine
+    ?? shortDirName(cwd)
+
+  const envBadge = useMemo<{ readonly text: string; readonly tone?: 'success' } | null>(() => {
+    if (isReadOnly) return { text: '只读记录' }
+    if (!isWorktree) return null
+    if (deliveryModel?.flow.state === 'delivered') return { text: '已交付', tone: 'success' }
+    if (deliveryModel?.flow.state === 'adopted' || deliveryModel?.flow.state === 'check_failed') {
+      return { text: '已合回', tone: 'success' }
+    }
+    return { text: '隔离副本' }
+  }, [deliveryModel?.flow.state, isReadOnly, isWorktree])
+
+  const targetBranchLabel = useMemo(() => {
+    const resolved = resolveRepoTargetBranch(linkedSession, effectiveRepoPath, gitSnapshot?.branch)
+    if (resolved) return resolved
+    if (!gitSnapshot) return '读取分支…'
+    if (gitSnapshot.detached) return `HEAD · ${gitSnapshot.head?.slice(0, 7) ?? ''}`
+    return gitSnapshot.branch ?? 'HEAD'
+  }, [effectiveRepoPath, gitSnapshot, linkedSession])
+
+  const worktreeBranchLabel = useMemo(
+    () => (isWorktree ? resolveRepoWorktreeBranch(linkedSession, effectiveRepoPath, gitSnapshot?.branch) : undefined),
+    [effectiveRepoPath, gitSnapshot?.branch, isWorktree, linkedSession],
+  )
 
   const refreshAll = useCallback(() => {
     setRefreshNonce(v => v + 1)
@@ -433,6 +524,13 @@ export function ConversationWorkspacePopover({
       },
     }), { refresh: setDefault })
   }, [runAction, target])
+
+  const handleCopyPath = useCallback(() => {
+    const pathToCopy = activeRepoChoice?.targetPath ?? project?.cwd ?? cwd
+    void copyFeedback.copy(pathToCopy).then(() => {
+      useApp.getState().pushToast({ kind: 'info', title: '已复制工作区路径' })
+    })
+  }, [activeRepoChoice?.targetPath, copyFeedback, cwd, project?.cwd])
 
   const handleToggleScript = useCallback((script: ProjectWorkbenchScript) => {
     const running = script.canStop || script.processState === 'running' || script.processState === 'starting'
@@ -544,7 +642,7 @@ export function ConversationWorkspacePopover({
         return
       }
       setCommitMessage('')
-      setSubSection(null)
+      setActiveDialog(null)
       useApp.getState().pushToast({ kind: 'info', title: '已提交更改' })
       refreshAll()
     } catch (error) {
@@ -657,17 +755,16 @@ export function ConversationWorkspacePopover({
 
   const handleSelectRepo = useCallback((repoPath: string) => {
     setLocalRepoPath(repoPath)
-    setSubSection(null)
     onSelectRepoPath?.(repoPath)
   }, [onSelectRepoPath])
 
   const ides = project?.ides ?? []
   const activeIde = ides.find(item => item.saved) ?? ides[0]
-  const scripts = project?.scripts.available ? project.scripts.items : []
-  const canConfigureScripts = Boolean(!isReadOnly && appRoot && projectRootKey(appRoot) === projectRootKey(project?.cwd ?? cwd))
-  const openMr = gitlabState.key === gitlabKey && gitlabState.available ? gitlabState.status?.mr : null
+  const standaloneScripts = !deliveryModel && project?.scripts.available ? project.scripts.items : []
+  const openMr = !deliveryModel && gitlabState.key === gitlabKey && gitlabState.available ? gitlabState.status?.mr : null
   const canCreatePr = Boolean(
     !openMr
+    && !deliveryModel
     && gitlabState.key === gitlabKey
     && gitlabState.available
     && canWriteGit
@@ -675,591 +772,1034 @@ export function ConversationWorkspacePopover({
     && gitSnapshot.head
     && defaultRemote,
   )
-  const branchLabel = !gitSnapshot
-    ? (shortBranchName(linkedSession?.workspace.worktreeBranch ?? linkedSession?.workspace.baseBranch) ?? '读取分支…')
-    : gitSnapshot.detached
-      ? `HEAD · ${gitSnapshot.head?.slice(0, 7) ?? ''}`
-      : gitSnapshot.branch ?? 'HEAD'
-  const effectiveGitRoot = project ? (effectiveRepoPath ? `${project.cwd}/${effectiveRepoPath}` : project.cwd) : cwd
+  const canPushStandalone = Boolean(
+    !deliveryModel
+    && canWriteGit
+    && gitSnapshot
+    && gitSnapshot.remotes.length > 0
+    && gitSnapshot.branch
+    && gitSnapshot.head,
+  )
+  const effectiveGitRoot = activeRepoChoice?.targetPath
+    ?? (project ? (effectiveRepoPath ? `${project.cwd}/${effectiveRepoPath}` : project.cwd) : cwd)
   const showGitSection = Boolean(project ? project.git.available : true) || Boolean(linkedSession)
-  const canOpenCommit = Boolean(canWriteGit && workspaceStats.files > 0 && !gitSnapshot?.conflicts)
-  const showCommitRow = Boolean(!isReadOnly && showGitSection)
+  const canOpenCommit = Boolean(!deliveryModel && canWriteGit && workspaceStats.files > 0 && !gitSnapshot?.conflicts)
   const canSubmitDirectCommit = Boolean(commitMessage.trim() && workspaceStats.stagedPaths.length > 0 && !busyAction)
   const canStageAndCommit = Boolean(commitMessage.trim() && workspaceStats.stagedPaths.length === 0 && workspaceStats.unstagedPaths.length > 0 && !busyAction)
   const canOpenTerminal = Boolean(!isReadOnly && (project ? project.terminal.available : Boolean(threadId && cwd)))
-  const noopClose = useCallback(() => {
+
+  const closePopover = useCallback(() => {
     onRequestClose?.()
   }, [onRequestClose])
+
+  const launchModal = useCallback((fn: () => void) => {
+    setHoverPreview(null)
+    closePopover()
+    fn()
+  }, [closePopover])
+
+  const hasSection3 = Boolean(
+    deliveryModel?.conditionalAlert
+    || deliveryModel?.ticketRow
+    || standaloneScripts.length > 0
+    || extraFooter,
+  )
+
+  const displayError = actionError ?? deliveryModel?.errorText ?? null
+
+  const renderPrimaryRowIcon = () => {
+    const primary = deliveryModel?.primaryAction
+    if (!primary) return null
+    if (primary.statusTone === 'danger') {
+      return <AlertTriangle size={15} className="text-my-danger-text" aria-hidden="true" />
+    }
+    if (primary.statusTone === 'warning') {
+      return <AlertTriangle size={15} className="text-my-warning-text" aria-hidden="true" />
+    }
+    if (primary.hoverPreview === 'push') {
+      return <CloudUpload size={15} aria-hidden="true" />
+    }
+    return <GitMerge size={15} aria-hidden="true" />
+  }
+
+  const branchMenuHasContent = Boolean(
+    (isWorktree && worktreeBranchLabel && worktreeBranchLabel !== targetBranchLabel)
+    || (!isWorktree && canWriteGit && gitSnapshot)
+    || gitSnapshot
+    || onOpenGitHistory
+    || (canManageWorktree && onOpenWorktree)
+    || deliveryModel?.branchMenuExtras
+    || onOpenParentSession,
+  )
+
+  const openHistory = () => {
+    if (onOpenGitHistory) {
+      launchModal(() => onOpenGitHistory(effectiveGitRoot, 'history'))
+    } else if (gitSnapshot) {
+      setHistoryModalOpen(true)
+    }
+  }
 
   return (
     <>
       {presence.mounted && (
         <aside
-          className="cwp-floating-card my-scrollbar"
+          className="cwp-floating-card"
           data-state={presence.state}
-          aria-label="工作区环境与源码控制"
+          aria-label="工作区与交付"
           aria-hidden={presence.state === 'closing' || undefined}
         >
           <div className="cwp-panel">
-            {/* 1. 环境 / 隔离副本头 + 目录 / 复制 / 终端 */}
-            <div className="cwp-env-row">
-              <div className="cwp-env-meta" title={project?.cwd ?? cwd}>
-                {isWorktree ? (
-                  <>
-                    <ShieldCheck size={14} className="shrink-0 text-my-success-text" aria-hidden="true" />
-                    <span className="cwp-env-title">隔离副本</span>
-                    {baseBranch && (
-                      <>
-                        <span className="text-my-tertiary" aria-hidden="true">·</span>
-                        <span className="cwp-env-sub">基于 {baseBranch}</span>
-                      </>
-                    )}
-                  </>
-                ) : isReadOnly ? (
-                  <>
-                    <FolderGit2 size={14} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-                    <span className="cwp-env-title">只读记录</span>
-                  </>
-                ) : (
-                  <>
-                    <Monitor size={14} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-                    <span className="cwp-env-title">{project?.machine || shortDirName(cwd)}</span>
-                  </>
-                )}
-              </div>
-              <div className="cwp-env-actions">
-                {!isReadOnly && (
-                  <Tooltip label="在文件夹中打开" side="bottom">
+            {/* ==============================================================
+                SECTION 1: 仓库定位 & 打开方式（严格等高单行，零顶栏杂碎图标）
+               ============================================================== */}
+            <div ref={repoRowRef} className="cwp-row-wrap">
+              {repoChoices ? (
+                <Dropdown
+                  positionAnchorRef={repoRowRef}
+                  width={300}
+                  trigger={({ open: menuOpen, toggle }) => (
                     <button
                       type="button"
-                      className="my-icon-control cwp-mini-icon"
-                      aria-label="在文件夹中打开"
-                      disabled={Boolean(busyAction)}
-                      onClick={handleOpenDirectory}
+                      className="cwp-grid-row cwp-clickable"
+                      data-menu-open={menuOpen ? 'true' : undefined}
+                      aria-expanded={menuOpen}
+                      title={activeRepoChoice?.targetPath ?? project?.cwd ?? cwd}
+                      onClick={toggle}
                     >
-                      <FolderOpen size={13} aria-hidden="true" />
-                    </button>
-                  </Tooltip>
-                )}
-                <Tooltip label={copyFeedback.status === 'copied' ? '已复制路径' : `复制路径：${project?.cwd ?? cwd}`} side="bottom">
-                  <button
-                    type="button"
-                    className="my-icon-control cwp-mini-icon"
-                    aria-label="复制目录路径"
-                    onClick={() => void copyFeedback.copy(project?.cwd ?? cwd)}
-                  >
-                    <CopyMorphIcon copied={copyFeedback.status === 'copied'} error={copyFeedback.status === 'error'} size={12} />
-                  </button>
-                </Tooltip>
-                {canOpenTerminal && (
-                  <Tooltip label="打开终端" side="bottom">
-                    <button
-                      type="button"
-                      className="my-icon-control cwp-mini-icon"
-                      aria-label="在工作目录打开终端"
-                      disabled={Boolean(busyAction)}
-                      onClick={handleOpenTerminal}
-                    >
-                      {busyAction === 'open-term'
-                        ? <Loader2 size={13} className="motion-safe:animate-spin" aria-hidden="true" />
-                        : <Terminal size={13} aria-hidden="true" />}
-                    </button>
-                  </Tooltip>
-                )}
-              </div>
-            </div>
-
-            {/* 2. 多仓库状态列表 */}
-            {taskRepoRows ? (
-              <div className="cwp-repo-list" role="list" aria-label="工作区仓库">
-                {taskRepoRows.map(row => {
-                  const isSelected = (effectiveRepoPath ?? '') === row.repoPath
-                  const dotState = row.status === 'failed' ? 'failed' : row.fileCount > 0 ? 'changed' : 'idle'
-                  return (
-                    <button
-                      key={row.key}
-                      type="button"
-                      role="listitem"
-                      className="cwp-repo-row"
-                      data-selected={isSelected ? 'true' : undefined}
-                      title={row.targetPath}
-                      onClick={() => handleSelectRepo(row.repoPath)}
-                    >
-                      <span className="cwp-repo-dot" data-state={dotState} aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate font-mono text-my-xs text-my-primary">{row.name}</span>
-                      <span className="shrink-0 text-my-2xs tabular-nums">
-                        {row.status === 'failed' ? (
-                          <span className="text-my-danger-text">检查未通过</span>
-                        ) : row.fileCount > 0 ? (
-                          <span className="text-my-secondary">已修改</span>
-                        ) : (
-                          <span className="text-my-tertiary">未修改</span>
+                      <span className="cwp-row-left">
+                        <span className="cwp-row-icon">
+                          <Server size={15} aria-hidden="true" />
+                        </span>
+                        <span className="cwp-row-title cwp-strong truncate">{activeRepoDisplayName}</span>
+                      </span>
+                      <span className="cwp-row-right">
+                        {envBadge && (
+                          <span className="cwp-inline-meta" data-tone={envBadge.tone}>
+                            {envBadge.text}
+                          </span>
                         )}
+                        <ChevronDown size={13} className="cwp-chev" data-open={menuOpen ? 'true' : undefined} aria-hidden="true" />
                       </span>
-                    </button>
-                  )
-                })}
-              </div>
-            ) : projectRepos ? (
-              <div className="cwp-repo-list" role="list" aria-label="工作区仓库">
-                {projectRepos.map(repo => {
-                  const isSelected = (effectiveRepoPath ?? '') === repo
-                  return (
-                    <button
-                      key={repo || '__root__'}
-                      type="button"
-                      role="listitem"
-                      className="cwp-repo-row"
-                      data-selected={isSelected ? 'true' : undefined}
-                      onClick={() => handleSelectRepo(repo)}
-                    >
-                      <FolderGit2 size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate font-mono text-my-xs text-my-primary">
-                        {repo || '主目录'}
-                      </span>
-                      {isSelected && <Check size={12} className="shrink-0 text-my-primary" aria-hidden="true" />}
-                    </button>
-                  )
-                })}
-              </div>
-            ) : null}
-
-            {/* 3. IDE 与项目脚本 */}
-            {!isReadOnly && (
-              <>
-                <div className="cwp-divider" role="separator" />
-                <div className="cwp-row-split">
-                  <button
-                    type="button"
-                    className="cwp-row"
-                    disabled={Boolean(busyAction)}
-                    onClick={() => handleOpenIde(activeIde, false)}
-                  >
-                    {busyAction === 'open-ide'
-                      ? <Loader2 size={14} className="shrink-0 motion-safe:animate-spin text-my-icon-secondary" aria-hidden="true" />
-                      : <EditorIcon ide={activeIde} size={14} />}
-                    <span className="min-w-0 flex-1 truncate">
-                      {activeIde ? `在 ${activeIde.label} 中打开` : '在 IDE 中打开'}
-                    </span>
-                  </button>
-                  {ides.length > 1 && (
-                    <button
-                      type="button"
-                      className="my-icon-control cwp-mini-icon"
-                      aria-label="切换本机 IDE"
-                      aria-expanded={subSection === 'ide'}
-                      disabled={Boolean(busyAction)}
-                      onClick={() => setSubSection(cur => (cur === 'ide' ? null : 'ide'))}
-                    >
-                      <ChevronDown size={12} aria-hidden="true" />
                     </button>
                   )}
+                >
+                  {(close) => (
+                    <>
+                      {repoChoices.map(choice => {
+                        const selected = (effectiveRepoPath ?? '') === choice.repoPath
+                        const dotTone = choice.failed ? 'danger' : choice.fileCount > 0 ? 'info' : 'muted'
+                        return (
+                          <DropdownItem
+                            key={choice.key}
+                            selected={selected}
+                            icon={<span className="cwp-live-dot" data-tone={dotTone} aria-hidden="true" />}
+                            trailing={
+                              choice.failed
+                                ? <span className="text-my-danger-text">失败</span>
+                                : choice.fileCount > 0
+                                  ? <span className="tabular-nums">{choice.fileCount} 文件</span>
+                                  : <span>干净</span>
+                            }
+                            onClick={() => {
+                              close()
+                              handleSelectRepo(choice.repoPath)
+                            }}
+                          >
+                            <span className="truncate font-mono">{choice.name}</span>
+                          </DropdownItem>
+                        )
+                      })}
+                    </>
+                  )}
+                </Dropdown>
+              ) : (
+                <div className="cwp-grid-row" title={project?.cwd ?? cwd}>
+                  <span className="cwp-row-left">
+                    <span className="cwp-row-icon">
+                      {isReadOnly ? <FolderGit2 size={15} aria-hidden="true" /> : <Server size={15} aria-hidden="true" />}
+                    </span>
+                    <span className="cwp-row-title cwp-strong truncate">{activeRepoDisplayName}</span>
+                  </span>
+                  {envBadge && (
+                    <span className="cwp-row-right">
+                      <span className="cwp-inline-meta" data-tone={envBadge.tone}>
+                        {envBadge.text}
+                      </span>
+                    </span>
+                  )}
                 </div>
+              )}
+            </div>
 
-                {ides.length > 1 && (
-                  <DisclosureGrid mode="flow" open={subSection === 'ide'}>
-                    <div className="cwp-subdrawer" role="listbox" aria-label="已检测本机 IDE">
+            {!isReadOnly && (
+              <div ref={ideRowRef} className="cwp-row-wrap">
+                <Dropdown
+                  positionAnchorRef={ideRowRef}
+                  width={300}
+                  trigger={({ open: menuOpen, toggle }) => (
+                    <div className="cwp-ide-split" data-menu-open={menuOpen ? 'true' : undefined}>
+                      <button
+                        type="button"
+                        className="cwp-ide-main"
+                        disabled={Boolean(busyAction)}
+                        onClick={() => handleOpenIde(activeIde, false)}
+                      >
+                        <span className="cwp-row-icon">
+                          {busyAction === 'open-ide'
+                            ? <Loader2 size={15} className="motion-safe:animate-spin" aria-hidden="true" />
+                            : <EditorIcon ide={activeIde} size={15} />}
+                        </span>
+                        <span className="truncate">
+                          {activeIde ? `在 ${activeIde.label} 中打开` : '在编辑器中打开'}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        className="cwp-ide-caret"
+                        aria-label="其他打开方式"
+                        aria-expanded={menuOpen}
+                        disabled={Boolean(busyAction)}
+                        onClick={toggle}
+                      >
+                        <ChevronDown size={13} className="cwp-chev" data-open={menuOpen ? 'true' : undefined} aria-hidden="true" />
+                      </button>
+                    </div>
+                  )}
+                >
+                  {(close) => (
+                    <>
                       {ides.map(ide => {
                         const selected = Boolean(ide.saved || ide === activeIde)
                         return (
-                          <button
+                          <DropdownItem
                             key={ide.executable ?? ide.id}
-                            type="button"
-                            className="cwp-subopt"
-                            data-selected={selected ? 'true' : undefined}
+                            selected={selected}
+                            icon={<EditorIcon ide={ide} size={14} />}
+                            trailing={selected ? '默认' : undefined}
                             onClick={() => {
-                              setSubSection(null)
+                              close()
                               handleOpenIde(ide, true)
                             }}
                           >
-                            <span className="cwp-subopt-main">
-                              <EditorIcon ide={ide} size={13} />
-                              <span className="truncate">{ide.label}</span>
-                            </span>
-                            {selected && <Check size={12} className="shrink-0 text-my-primary" aria-hidden="true" />}
-                          </button>
+                            {ide.label}
+                          </DropdownItem>
                         )
                       })}
-                    </div>
-                  </DisclosureGrid>
-                )}
-
-                {scripts.map(script => {
-                  const running = script.canStop || script.processState === 'running' || script.processState === 'starting'
-                  const scriptBusy = busyAction === `script:${script.appId}`
-                  return (
-                    <div key={script.appId} className="cwp-row-split">
-                      <button
-                        type="button"
-                        className="cwp-row"
-                        disabled={Boolean(busyAction) || (!running && !script.canStart)}
-                        onClick={() => handleToggleScript(script)}
+                      {ides.length > 0 && <DropdownDivider />}
+                      <DropdownItem
+                        icon={<FolderOpen size={14} aria-hidden="true" />}
+                        onClick={() => {
+                          close()
+                          handleOpenDirectory()
+                        }}
                       >
-                        {scriptBusy ? (
-                          <Loader2 size={13} className="shrink-0 motion-safe:animate-spin text-my-icon-secondary" aria-hidden="true" />
-                        ) : running ? (
-                          <Square size={12} className="shrink-0 text-my-danger-text" aria-hidden="true" />
-                        ) : (
-                          <Play size={12} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-                        )}
-                        <span className="min-w-0 flex-1 truncate">{script.name}</span>
-                        {running && <span className="cwp-live-dot" aria-hidden="true" />}
-                      </button>
-                      {script.runId && (
-                        <Tooltip label="查看输出" side="bottom">
-                          <button
-                            type="button"
-                            className="my-icon-control cwp-mini-icon"
-                            aria-label={`查看 ${script.name} 输出`}
-                            onClick={() => openScriptLogs(script)}
-                          >
-                            <Terminal size={12} aria-hidden="true" />
-                          </button>
-                        </Tooltip>
+                        文件资源管理器
+                      </DropdownItem>
+                      {canOpenTerminal && (
+                        <DropdownItem
+                          icon={<Terminal size={14} aria-hidden="true" />}
+                          onClick={() => {
+                            close()
+                            handleOpenTerminal()
+                          }}
+                        >
+                          终端
+                        </DropdownItem>
                       )}
-                    </div>
-                  )
-                })}
-
-                {canConfigureScripts && (
-                  <button
-                    type="button"
-                    className="cwp-row cwp-row-muted"
-                    onClick={() => setScriptConfigOpen(true)}
-                  >
-                    <Plus size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                    <span>{scripts.length > 0 ? '管理项目脚本' : '添加项目脚本'}</span>
-                  </button>
-                )}
-              </>
+                      <DropdownItem
+                        icon={<Copy size={14} aria-hidden="true" />}
+                        onClick={() => {
+                          close()
+                          handleCopyPath()
+                        }}
+                      >
+                        复制工作区路径
+                      </DropdownItem>
+                    </>
+                  )}
+                </Dropdown>
+              </div>
             )}
 
-            {/* 4. 源码控制 */}
+            {/* ==============================================================
+                SECTION 2: 目标分支 · 三地标流向图 · 代码交付 · 改动文件
+               ============================================================== */}
             {showGitSection && (
               <>
                 <div className="cwp-divider" role="separator" />
 
-                <div className="cwp-row-split">
-                  <button
-                    type="button"
-                    className="cwp-row"
-                    aria-expanded={gitSnapshot ? subSection === 'branch' : undefined}
-                    disabled={!gitSnapshot}
-                    title={branchLabel}
-                    onClick={() => gitSnapshot && setSubSection(cur => (cur === 'branch' ? null : 'branch'))}
-                  >
-                    <GitBranch size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-                    <span className="min-w-0 flex-1 truncate font-mono text-my-xs">{branchLabel}</span>
-                    {gitSnapshot && <ChevronDown size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />}
-                  </button>
-
-                  {canDeliverSession && linkedSession && onOpenDeliveryDialog ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="shrink-0"
-                      onClick={() => onOpenDeliveryDialog(undefined, effectiveRepoPath)}
-                    >
-                      <GitCommitHorizontal size={12} aria-hidden="true" />
-                      <span>交付</span>
-                    </Button>
-                  ) : canCreatePr ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="shrink-0"
-                      disabled={Boolean(busyAction)}
-                      onClick={openCreatePrDialog}
-                    >
-                      <span>创建 PR</span>
-                    </Button>
-                  ) : canWriteGit && gitSnapshot && gitSnapshot.remotes.length > 0 && gitSnapshot.branch && gitSnapshot.head && !openMr ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="shrink-0"
-                      disabled={Boolean(busyAction)}
-                      onClick={openPushDialog}
-                    >
-                      <ArrowUpFromLine size={12} aria-hidden="true" />
-                      <span>推送</span>
-                    </Button>
-                  ) : null}
-                </div>
-
-                {gitSnapshot && (
-                  <DisclosureGrid mode="flow" open={subSection === 'branch'}>
-                    <div className="cwp-subdrawer">
-                      {canWriteGit && (
+                {/* Row 3: 唯一目标分支行 + 浮层下拉（切分支 / 历史 / 清理副本 / 长按撤销） */}
+                <div ref={branchRowRef} className="cwp-row-wrap">
+                  {branchMenuHasContent ? (
+                    <Dropdown
+                      positionAnchorRef={branchRowRef}
+                      width={300}
+                      trigger={({ open: menuOpen, toggle }) => (
                         <button
                           type="button"
-                          className="cwp-subopt"
-                          disabled={!gitSnapshot.head}
-                          onClick={openCreateBranchDialog}
+                          className="cwp-grid-row cwp-clickable"
+                          data-menu-open={menuOpen ? 'true' : undefined}
+                          aria-expanded={menuOpen}
+                          title={targetBranchLabel}
+                          onClick={toggle}
                         >
-                          <span className="cwp-subopt-main">
-                            <Plus size={12} aria-hidden="true" />
-                            <span>新建分支…</span>
+                          <span className="cwp-row-left">
+                            <span className="cwp-row-icon">
+                              <GitBranch size={15} aria-hidden="true" />
+                            </span>
+                            <span className="cwp-row-title cwp-mono truncate">{targetBranchLabel}</span>
+                          </span>
+                          <span className="cwp-row-right">
+                            <ChevronDown size={13} className="cwp-chev" data-open={menuOpen ? 'true' : undefined} aria-hidden="true" />
                           </span>
                         </button>
                       )}
-                      {canWriteGit && gitSnapshot.remotes.length > 0 && gitSnapshot.branch && gitSnapshot.head && (
-                        <button
-                          type="button"
-                          className="cwp-subopt"
-                          onClick={openPushDialog}
-                        >
-                          <span className="cwp-subopt-main">
-                            <ArrowUpFromLine size={12} aria-hidden="true" />
-                            <span>推送到远端…</span>
-                          </span>
-                        </button>
-                      )}
-                      {gitSnapshot.branches.length > 0 && (
-                        <div className="cwp-subdrawer-scroll my-scrollbar">
-                          {gitSnapshot.branches.map(branch => (
-                            <button
-                              key={branch.name}
-                              type="button"
-                              className="cwp-subopt"
-                              data-selected={branch.current ? 'true' : undefined}
-                              disabled={branch.current || !canWriteGit || !gitSnapshot.clean || Boolean(branch.worktree)}
+                    >
+                      {(close) => (
+                        <>
+                          {isWorktree && worktreeBranchLabel && worktreeBranchLabel !== targetBranchLabel && (
+                            <>
+                              <DropdownHeader>
+                                <span className="cwp-branch-header">
+                                  <span className="truncate font-mono">{worktreeBranchLabel}</span>
+                                  <span className="shrink-0">副本</span>
+                                </span>
+                              </DropdownHeader>
+                              <DropdownDivider />
+                            </>
+                          )}
+
+                          {!isWorktree && canWriteGit && gitSnapshot && (
+                            <>
+                              <DropdownItem
+                                icon={<Plus size={14} aria-hidden="true" />}
+                                disabled={!gitSnapshot.head}
+                                onClick={() => {
+                                  close()
+                                  openCreateBranchDialog()
+                                }}
+                              >
+                                新建分支…
+                              </DropdownItem>
+                              {gitSnapshot.branches.length > 1 && (
+                                <div className="cwp-menu-scroll my-scrollbar">
+                                  {gitSnapshot.branches.map(branch => (
+                                    <DropdownItem
+                                      key={branch.name}
+                                      selected={branch.current}
+                                      disabled={branch.current || !gitSnapshot.clean || Boolean(branch.worktree)}
+                                      icon={branch.current ? <Check size={13} aria-hidden="true" /> : <GitBranch size={13} aria-hidden="true" />}
+                                      trailing={branch.worktree ? '工作树' : undefined}
+                                      onClick={() => {
+                                        close()
+                                        handleSwitchBranch(branch)
+                                      }}
+                                    >
+                                      <span className="truncate font-mono">{branch.name}</span>
+                                    </DropdownItem>
+                                  ))}
+                                </div>
+                              )}
+                              <DropdownDivider />
+                            </>
+                          )}
+
+                          {(gitSnapshot || onOpenGitHistory) && (
+                            <DropdownItem
+                              icon={<History size={14} aria-hidden="true" />}
                               onClick={() => {
-                                setSubSection(null)
-                                handleSwitchBranch(branch)
+                                close()
+                                openHistory()
                               }}
                             >
-                              <span className="min-w-0 flex-1 truncate font-mono">{branch.name}</span>
-                              {branch.current ? (
-                                <Check size={12} className="shrink-0 text-my-primary" aria-hidden="true" />
-                              ) : branch.worktree ? (
-                                <span className="shrink-0 text-my-2xs text-my-tertiary">工作树</span>
-                              ) : null}
-                            </button>
-                          ))}
-                        </div>
+                              Git 提交历史
+                            </DropdownItem>
+                          )}
+
+                          {deliveryModel?.branchMenuExtras?.nonCodeArtifactCount
+                            && deliveryModel.branchMenuExtras.onOpenArtifacts ? (
+                              <DropdownItem
+                                icon={<FolderOpen size={14} aria-hidden="true" />}
+                                trailing={<span className="tabular-nums">{deliveryModel.branchMenuExtras.nonCodeArtifactCount}</span>}
+                                onClick={() => {
+                                  close()
+                                  launchModal(deliveryModel.branchMenuExtras!.onOpenArtifacts!)
+                                }}
+                              >
+                                非代码产物
+                              </DropdownItem>
+                            ) : null}
+
+                          {deliveryModel?.branchMenuExtras?.onOpenReviewSession && (
+                            <DropdownItem
+                              icon={<Eye size={14} aria-hidden="true" />}
+                              onClick={() => {
+                                close()
+                                launchModal(deliveryModel.branchMenuExtras!.onOpenReviewSession!)
+                              }}
+                            >
+                              打开独立复核
+                            </DropdownItem>
+                          )}
+
+                          {onOpenParentSession && (
+                            <DropdownItem
+                              icon={<History size={14} aria-hidden="true" />}
+                              onClick={() => {
+                                close()
+                                launchModal(onOpenParentSession)
+                              }}
+                            >
+                              返回主执行
+                            </DropdownItem>
+                          )}
+
+                          {canManageWorktree && onOpenWorktree && (
+                            <>
+                              <DropdownDivider />
+                              <DropdownItem
+                                icon={<Trash2 size={14} aria-hidden="true" />}
+                                onClick={() => {
+                                  close()
+                                  launchModal(onOpenWorktree)
+                                }}
+                              >
+                                清理隔离副本…
+                              </DropdownItem>
+                            </>
+                          )}
+
+                          {deliveryModel?.branchMenuExtras?.canRevertTurn && deliveryModel.branchMenuExtras.onRevertTurn && (
+                            <>
+                              {!(canManageWorktree && onOpenWorktree) && <DropdownDivider />}
+                              <DropdownItem
+                                danger
+                                holdToConfirm
+                                icon={<RotateCcw size={14} aria-hidden="true" />}
+                                trailing="长按"
+                                onClick={() => {
+                                  close()
+                                  deliveryModel.branchMenuExtras!.onRevertTurn!()
+                                }}
+                              >
+                                按住撤销本轮改动
+                              </DropdownItem>
+                            </>
+                          )}
+                        </>
                       )}
-                    </div>
-                  </DisclosureGrid>
-                )}
-
-                {openMr && (
-                  <button
-                    type="button"
-                    className="cwp-row"
-                    title={`${openMr.title} (!${openMr.iid})`}
-                    onClick={() => void api.openExternal?.(openMr.webUrl)}
-                  >
-                    <GitPullRequest size={13} className="shrink-0 text-my-info-text" aria-hidden="true" />
-                    <span className="min-w-0 flex-1 truncate">{openMr.title}</span>
-                    <span className="shrink-0 font-mono text-my-2xs text-my-tertiary">!{openMr.iid}</span>
-                    <ExternalLink size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                  </button>
-                )}
-
-                {showCommitRow && (
-                  <>
-                    <button
-                      type="button"
-                      className="cwp-row"
-                      aria-expanded={canOpenCommit ? subSection === 'commit' : undefined}
-                      disabled={!canOpenCommit}
-                      onClick={() => canOpenCommit && setSubSection(cur => (cur === 'commit' ? null : 'commit'))}
-                    >
-                      <GitCommitHorizontal size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-                      <span className="min-w-0 flex-1 truncate">
-                        {workspaceStats.stagedPaths.length > 0 ? `提交已暂存 (${workspaceStats.stagedPaths.length})` : '提交更改'}
+                    </Dropdown>
+                  ) : (
+                    <div className="cwp-grid-row" title={targetBranchLabel}>
+                      <span className="cwp-row-left">
+                        <span className="cwp-row-icon">
+                          <GitBranch size={15} aria-hidden="true" />
+                        </span>
+                        <span className="cwp-row-title cwp-mono truncate">{targetBranchLabel}</span>
                       </span>
-                      <ChevronRight
-                        size={12}
-                        className="my-disclosure-chevron shrink-0 text-my-icon-tertiary"
-                        data-open={(canOpenCommit && subSection === 'commit') || undefined}
-                        aria-hidden="true"
-                      />
-                    </button>
-                    {canOpenCommit && (
-                      <DisclosureGrid mode="flow" open={subSection === 'commit'}>
-                        <div className="cwp-subdrawer cwp-commit-box">
-                          <textarea
-                            className="my-input my-scrollbar cwp-commit-input"
-                            rows={2}
-                            value={commitMessage}
-                            disabled={Boolean(busyAction)}
-                            aria-label="提交说明"
-                            placeholder="输入提交说明…"
-                            onKeyDown={(event) => {
-                              if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                                event.preventDefault()
-                                if (canSubmitDirectCommit) void handleCommit(false)
-                                else if (canStageAndCommit) void handleCommit(true)
+                    </div>
+                  )}
+                </div>
+
+                {/* 对称三地标因果流向图（仅隔离工作树会话展示，支持悬停主按钮与浮层项实时预演） */}
+                {deliveryModel?.flow.isWorktree && (
+                  <WorktreeFlowSchematic
+                    state={
+                      activeRepoChoice && activeRepoChoice.fileCount === 0 && workspaceStats.files === 0
+                        ? 'clean'
+                        : deliveryModel.flow.state
+                    }
+                    hoverPreview={hoverPreview}
+                    hasChanges={workspaceStats.files > 0 || (activeRepoChoice ? activeRepoChoice.fileCount > 0 : deliveryModel.flow.state !== 'clean')}
+                  />
+                )}
+
+                {/* Row 4: 代码交付主行（统一 26px 精雕键帽 [ 动作 | ▾ ]） */}
+                {deliveryModel ? (
+                  deliveryModel.primaryAction ? (
+                    <div className="cwp-grid-row">
+                      <span className="cwp-row-left">
+                        <span className="cwp-row-icon">{renderPrimaryRowIcon()}</span>
+                        <span
+                          className="cwp-row-title truncate"
+                          data-tone={deliveryModel.primaryAction.statusTone}
+                        >
+                          {deliveryModel.primaryAction.statusLabel}
+                        </span>
+                        {deliveryModel.primaryAction.statusMeta && (
+                          <span
+                            className="cwp-inline-meta tabular-nums"
+                            data-tone={deliveryModel.primaryAction.statusTone}
+                          >
+                            {deliveryModel.primaryAction.statusMeta}
+                          </span>
+                        )}
+                      </span>
+                      <span className="cwp-row-right">
+                        <div className="cwp-keycap-group" data-tone={deliveryModel.primaryAction.buttonTone}>
+                          <button
+                            type="button"
+                            className="cwp-kc-main"
+                            disabled={deliveryModel.primaryAction.busy}
+                            onPointerEnter={() => {
+                              if (deliveryModel.primaryAction?.hoverPreview) {
+                                setHoverPreview(deliveryModel.primaryAction.hoverPreview)
                               }
                             }}
-                            onChange={event => setCommitMessage(event.target.value)}
+                            onPointerLeave={() => setHoverPreview(null)}
+                            onFocus={() => {
+                              if (deliveryModel.primaryAction?.hoverPreview) {
+                                setHoverPreview(deliveryModel.primaryAction.hoverPreview)
+                              }
+                            }}
+                            onBlur={() => setHoverPreview(null)}
+                            onClick={() => launchModal(deliveryModel.primaryAction!.onExecute)}
+                          >
+                            {deliveryModel.primaryAction.busy && (
+                              <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />
+                            )}
+                            <span>{deliveryModel.primaryAction.buttonLabel}</span>
+                          </button>
+                          {deliveryModel.primaryAction.alternatives && deliveryModel.primaryAction.alternatives.length > 0 && (
+                            <Dropdown
+                              align="right"
+                              width={212}
+                              onOpenChange={(isOpen) => {
+                                if (!isOpen) setHoverPreview(null)
+                              }}
+                              trigger={({ open: menuOpen, toggle }) => (
+                                <button
+                                  type="button"
+                                  className="cwp-kc-caret"
+                                  aria-label="更多交付方式"
+                                  aria-expanded={menuOpen}
+                                  disabled={deliveryModel.primaryAction?.busy}
+                                  onClick={toggle}
+                                >
+                                  <ChevronDown size={11} aria-hidden="true" />
+                                </button>
+                              )}
+                            >
+                              {(close) => (
+                                <>
+                                  {deliveryModel.primaryAction!.alternatives!.map(alt => (
+                                    <DropdownItem
+                                      key={alt.id}
+                                      icon={
+                                        alt.hoverPreview === 'direct_push'
+                                          ? <CloudUpload size={14} aria-hidden="true" />
+                                          : alt.hoverPreview === 'mr'
+                                            ? <GitPullRequest size={14} aria-hidden="true" />
+                                            : <FileDiff size={14} aria-hidden="true" />
+                                      }
+                                      trailing={alt.trailing}
+                                      onPointerEnter={() => {
+                                        if (alt.hoverPreview) setHoverPreview(alt.hoverPreview)
+                                      }}
+                                      onPointerLeave={() => setHoverPreview(null)}
+                                      onFocus={() => {
+                                        if (alt.hoverPreview) setHoverPreview(alt.hoverPreview)
+                                      }}
+                                      onClick={() => {
+                                        close()
+                                        launchModal(alt.onSelect)
+                                      }}
+                                    >
+                                      {alt.label}
+                                    </DropdownItem>
+                                  ))}
+                                </>
+                              )}
+                            </Dropdown>
+                          )}
+                        </div>
+                      </span>
+                    </div>
+                  ) : deliveryModel.settledStatus ? (
+                    <div className="cwp-grid-row">
+                      <span className="cwp-row-left">
+                        <span className="cwp-row-icon">
+                          <Check
+                            size={14}
+                            className={deliveryModel.settledStatus.tone === 'success' ? 'my-check-draw text-my-success-text' : 'text-my-icon-secondary'}
+                            aria-hidden="true"
                           />
-                          <div className="cwp-commit-actions">
-                            {workspaceStats.stagedPaths.length > 0 ? (
-                              <>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  disabled={Boolean(busyAction)}
-                                  onClick={() => handleUnstagePaths(Array.from(new Set(workspaceStats.stagedPaths)))}
-                                >
-                                  <Minus size={12} aria-hidden="true" />
-                                  <span>取消暂存</span>
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  disabled={!canSubmitDirectCommit}
-                                  onClick={() => void handleCommit(false)}
-                                >
-                                  {busyAction === 'git-commit' && <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />}
-                                  <span className="tabular-nums">提交 ({workspaceStats.stagedPaths.length})</span>
-                                </Button>
-                              </>
-                            ) : (
-                              <>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  disabled={Boolean(busyAction) || workspaceStats.unstagedPaths.length === 0}
-                                  onClick={() => handleStagePaths(Array.from(new Set(workspaceStats.unstagedPaths)))}
-                                >
-                                  <Plus size={12} aria-hidden="true" />
-                                  <span>全部暂存</span>
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  disabled={!canStageAndCommit}
-                                  onClick={() => void handleCommit(true)}
-                                >
-                                  {busyAction === 'git-commit' && <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />}
-                                  <span>暂存并提交</span>
-                                </Button>
-                              </>
+                        </span>
+                        <span className="cwp-row-title truncate">{deliveryModel.settledStatus.label}</span>
+                      </span>
+                      {deliveryModel.settledStatus.trailing && (
+                        <span className="cwp-row-right">
+                          <span className={deliveryModel.settledStatus.trailingMono ? 'cwp-inline-meta cwp-mono' : 'cwp-inline-meta'}>
+                            {deliveryModel.settledStatus.trailing}
+                          </span>
+                        </span>
+                      )}
+                    </div>
+                  ) : null
+                ) : (
+                  /* 独立普通对话：保持同一瑞士网格语法，零回归 */
+                  <>
+                    {openMr && (
+                      <button
+                        type="button"
+                        className="cwp-grid-row cwp-clickable"
+                        title={`${openMr.title} (!${openMr.iid})`}
+                        onClick={() => void api.openExternal?.(openMr.webUrl)}
+                      >
+                        <span className="cwp-row-left">
+                          <span className="cwp-row-icon">
+                            <GitPullRequest size={15} className="text-my-info-text" aria-hidden="true" />
+                          </span>
+                          <span className="cwp-row-title truncate">{openMr.title}</span>
+                        </span>
+                        <span className="cwp-row-right">
+                          <span className="cwp-inline-meta cwp-mono">!{openMr.iid}</span>
+                          <ExternalLink size={12} className="text-my-icon-tertiary" aria-hidden="true" />
+                        </span>
+                      </button>
+                    )}
+
+                    {!isReadOnly && (canOpenCommit || canPushStandalone || canCreatePr || (canDeliverSession && linkedSession && onOpenDeliveryDialog)) && (
+                      <div className="cwp-grid-row">
+                        <span className="cwp-row-left">
+                          <span className="cwp-row-icon">
+                            <GitCommitHorizontal size={15} aria-hidden="true" />
+                          </span>
+                          <span className="cwp-row-title truncate">
+                            {workspaceStats.stagedPaths.length > 0
+                              ? `已暂存 ${workspaceStats.stagedPaths.length} 个文件`
+                              : workspaceStats.files > 0
+                                ? '待提交本地改动'
+                                : '代码同步'}
+                          </span>
+                        </span>
+                        <span className="cwp-row-right">
+                          <div className="cwp-keycap-group" data-tone={canOpenCommit ? 'primary' : 'soft'}>
+                            <button
+                              type="button"
+                              className="cwp-kc-main"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => {
+                                if (canOpenCommit) {
+                                  setActionError(null)
+                                  setActiveDialog({ kind: 'commit' })
+                                } else if (canDeliverSession && linkedSession && onOpenDeliveryDialog) {
+                                  launchModal(() => onOpenDeliveryDialog(undefined, effectiveRepoPath))
+                                } else if (canCreatePr) {
+                                  openCreatePrDialog()
+                                } else if (canPushStandalone) {
+                                  openPushDialog()
+                                }
+                              }}
+                            >
+                              <span>
+                                {canOpenCommit
+                                  ? '提交'
+                                  : canDeliverSession && linkedSession && onOpenDeliveryDialog
+                                    ? '交付'
+                                    : canCreatePr
+                                      ? '创建 PR'
+                                      : '推送'}
+                              </span>
+                            </button>
+                            {(canPushStandalone || canCreatePr) && (
+                              <Dropdown
+                                align="right"
+                                width={192}
+                                trigger={({ open: menuOpen, toggle }) => (
+                                  <button
+                                    type="button"
+                                    className="cwp-kc-caret"
+                                    aria-label="更多提交与推送操作"
+                                    aria-expanded={menuOpen}
+                                    disabled={Boolean(busyAction)}
+                                    onClick={toggle}
+                                  >
+                                    <ChevronDown size={11} aria-hidden="true" />
+                                  </button>
+                                )}
+                              >
+                                {(close) => (
+                                  <>
+                                    {canPushStandalone && (
+                                      <DropdownItem
+                                        icon={<ArrowUpFromLine size={14} aria-hidden="true" />}
+                                        onClick={() => {
+                                          close()
+                                          openPushDialog()
+                                        }}
+                                      >
+                                        推送到远端…
+                                      </DropdownItem>
+                                    )}
+                                    {canCreatePr && (
+                                      <DropdownItem
+                                        icon={<GitPullRequest size={14} aria-hidden="true" />}
+                                        onClick={() => {
+                                          close()
+                                          openCreatePrDialog()
+                                        }}
+                                      >
+                                        创建合并请求…
+                                      </DropdownItem>
+                                    )}
+                                  </>
+                                )}
+                              </Dropdown>
                             )}
                           </div>
-                        </div>
-                      </DisclosureGrid>
+                        </span>
+                      </div>
                     )}
                   </>
                 )}
 
+                {/* Row 5: 改动文件（唯一真相源，诚实展示当前选中仓库的改动数与增删行） */}
                 <button
                   type="button"
-                  className="cwp-row"
-                  disabled={!gitSnapshot && !onOpenGitHistory}
+                  className="cwp-grid-row cwp-clickable"
+                  data-empty={workspaceStats.files === 0 ? 'true' : undefined}
                   onClick={() => {
-                    if (onOpenGitHistory) {
-                      onOpenGitHistory(effectiveGitRoot, 'history')
-                    } else if (gitSnapshot) {
-                      setHistoryModalOpen(true)
-                    }
+                    onOpenChanges({
+                      scope: project?.git.available === false ? 'turn' : 'workspace',
+                      ...(effectiveRepoPath !== undefined ? { repoPath: effectiveRepoPath } : {}),
+                    })
                   }}
                 >
-                  <History size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-                  <span>Git 提交历史</span>
+                  <span className="cwp-row-left">
+                    <span className="cwp-row-icon">
+                      <FileDiff size={15} aria-hidden="true" />
+                    </span>
+                    <span className="cwp-row-title">改动</span>
+                    <span className="cwp-inline-meta tabular-nums">
+                      {inspectState.loading && !project
+                        ? '读取中…'
+                        : workspaceStats.files > 0
+                          ? `${workspaceStats.files} 个文件`
+                          : project?.git.available === false
+                            ? '查看本轮'
+                            : '0 文件'}
+                    </span>
+                  </span>
+                  <span className="cwp-row-right">
+                    {workspaceStats.files > 0 ? (
+                      <span className="cwp-stats tabular-nums">
+                        {workspaceStats.additions > 0 && <span className="is-added">+{workspaceStats.additions}</span>}
+                        {workspaceStats.deletions > 0 && <span className="is-removed">−{workspaceStats.deletions}</span>}
+                      </span>
+                    ) : (
+                      <span className="cwp-inline-meta">干净</span>
+                    )}
+                    <ChevronRight size={12} className="text-my-icon-tertiary" aria-hidden="true" />
+                  </span>
                 </button>
+              </>
+            )}
 
-                {canManageWorktree && onOpenWorktree && (
-                  <button
-                    type="button"
-                    className="cwp-row cwp-row-muted"
-                    onClick={onOpenWorktree}
-                  >
-                    <HardDrive size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                    <span>清理隔离副本…</span>
-                  </button>
+            {/* ==============================================================
+                SECTION 3: 条件异常行 + 关联任务单收口行（无语言相关常驻项）
+               ============================================================== */}
+            {hasSection3 && (
+              <>
+                <div className="cwp-divider" role="separator" />
+
+                {/* 仅当本轮真实跑出失败检查 / 规划待选方案 / 结果待核对时才条件出现；常规态 0 占位 */}
+                {deliveryModel?.conditionalAlert && (
+                  <div className="cwp-grid-row">
+                    <span className="cwp-row-left">
+                      <span className="cwp-row-icon">
+                        {deliveryModel.conditionalAlert.tone === 'danger' ? (
+                          <AlertTriangle size={15} className="text-my-danger-text" aria-hidden="true" />
+                        ) : deliveryModel.conditionalAlert.tone === 'warning' ? (
+                          <AlertTriangle size={15} className="text-my-warning-text" aria-hidden="true" />
+                        ) : (
+                          <Sparkles size={15} aria-hidden="true" />
+                        )}
+                      </span>
+                      <span
+                        className="cwp-row-title truncate"
+                        data-tone={deliveryModel.conditionalAlert.tone}
+                      >
+                        {deliveryModel.conditionalAlert.label}
+                      </span>
+                      {deliveryModel.conditionalAlert.meta && (
+                        <span className="cwp-inline-meta tabular-nums">
+                          {deliveryModel.conditionalAlert.meta}
+                        </span>
+                      )}
+                    </span>
+                    <span className="cwp-row-right">
+                      <div
+                        className="cwp-keycap-group"
+                        data-tone={deliveryModel.conditionalAlert.tone === 'danger' ? 'danger' : 'soft'}
+                      >
+                        <button
+                          type="button"
+                          className="cwp-kc-main"
+                          disabled={deliveryModel.conditionalAlert.busy}
+                          onClick={() => launchModal(deliveryModel.conditionalAlert!.onAction)}
+                        >
+                          {deliveryModel.conditionalAlert.busy && (
+                            <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />
+                          )}
+                          <span>{deliveryModel.conditionalAlert.actionLabel}</span>
+                        </button>
+                        {(deliveryModel.conditionalAlert.failedDetails?.length || deliveryModel.conditionalAlert.onOpenLogs) && (
+                          <Dropdown
+                            align="right"
+                            width={228}
+                            trigger={({ open: menuOpen, toggle }) => (
+                              <button
+                                type="button"
+                                className="cwp-kc-caret"
+                                aria-label="查看失败详情"
+                                aria-expanded={menuOpen}
+                                onClick={toggle}
+                              >
+                                <ChevronDown size={11} aria-hidden="true" />
+                              </button>
+                            )}
+                          >
+                            {(close) => (
+                              <>
+                                {deliveryModel.conditionalAlert!.failedDetails?.map((item, idx) => (
+                                  <DropdownHeader key={`${item.command}:${idx}`}>
+                                    <span className="cwp-fail-detail">
+                                      <span className="truncate font-mono">{item.command}</span>
+                                      <span className="shrink-0 text-my-danger-text">
+                                        {item.exitCode === null ? '中断' : `码 ${item.exitCode}`}
+                                      </span>
+                                    </span>
+                                  </DropdownHeader>
+                                ))}
+                                {deliveryModel.conditionalAlert!.failedDetails?.length && deliveryModel.conditionalAlert!.onOpenLogs ? (
+                                  <DropdownDivider />
+                                ) : null}
+                                {deliveryModel.conditionalAlert!.onOpenLogs && (
+                                  <DropdownItem
+                                    icon={<FileText size={14} aria-hidden="true" />}
+                                    onClick={() => {
+                                      close()
+                                      launchModal(deliveryModel.conditionalAlert!.onOpenLogs!)
+                                    }}
+                                  >
+                                    查看失败日志
+                                  </DropdownItem>
+                                )}
+                              </>
+                            )}
+                          </Dropdown>
+                        )}
+                      </div>
+                    </span>
+                  </div>
                 )}
 
-                {onOpenParentSession && (
-                  <button
-                    type="button"
-                    className="cwp-row cwp-row-muted"
-                    onClick={onOpenParentSession}
-                  >
-                    <History size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                    <span>返回主执行</span>
-                  </button>
+                {/* 关联任务单收口行（对象 -> 动作：HONSKY-2356 -> [ 提测 | ▾ ]） */}
+                {deliveryModel?.ticketRow && (() => {
+                  const ticket = deliveryModel.ticketRow
+                  const hasTicketMenu = Boolean(
+                    (ticket.canSync && ticket.onSync)
+                    || ticket.externalUrl
+                    || (ticket.commandCount && ticket.commandCount > 0 && ticket.onOpenLogs),
+                  )
+                  const renderTicketMenu = (close: () => void) => (
+                    <>
+                      {ticket.canSync && ticket.onSync && (
+                        <DropdownItem
+                          icon={<RefreshCw size={14} aria-hidden="true" />}
+                          trailing={ticket.synced ? '已同步' : undefined}
+                          onClick={() => {
+                            close()
+                            launchModal(ticket.onSync!)
+                          }}
+                        >
+                          {ticket.syncLabel || '同步进展'}
+                        </DropdownItem>
+                      )}
+                      {ticket.externalUrl && (
+                        <DropdownItem
+                          icon={<ExternalLink size={14} aria-hidden="true" />}
+                          trailing={<span className="font-mono">{ticket.keyLabel}</span>}
+                          onClick={() => {
+                            close()
+                            void api.openExternal?.(ticket.externalUrl!)
+                          }}
+                        >
+                          在浏览器中打开
+                        </DropdownItem>
+                      )}
+                      {ticket.commandCount && ticket.commandCount > 0 && ticket.onOpenLogs ? (
+                        <>
+                          {((ticket.canSync && ticket.onSync) || ticket.externalUrl) && <DropdownDivider />}
+                          <DropdownItem
+                            icon={<FileText size={14} aria-hidden="true" />}
+                            trailing={<span className="tabular-nums">{ticket.commandCount} 条</span>}
+                            onClick={() => {
+                              close()
+                              launchModal(ticket.onOpenLogs!)
+                            }}
+                          >
+                            本轮命令记录
+                          </DropdownItem>
+                        </>
+                      ) : null}
+                    </>
+                  )
+
+                  return (
+                    <div className="cwp-grid-row">
+                      <span className="cwp-row-left">
+                        <span className="cwp-row-icon">
+                          {ticket.submitted ? (
+                            <Check size={14} className="my-check-draw text-my-success-text" aria-hidden="true" />
+                          ) : (
+                            <Send size={15} aria-hidden="true" />
+                          )}
+                        </span>
+                        <span className="cwp-row-title cwp-mono truncate">{ticket.keyLabel}</span>
+                        {ticket.submitted && (
+                          <span className="cwp-inline-meta" data-tone="success">已提测</span>
+                        )}
+                      </span>
+                      <span className="cwp-row-right">
+                        {ticket.submitted || !ticket.canSubmit || !ticket.onSubmit ? (
+                          hasTicketMenu ? (
+                            <Dropdown
+                              align="right"
+                              width={216}
+                              trigger={({ open: menuOpen, toggle }) => (
+                                <button
+                                  type="button"
+                                  className="cwp-quiet-caret"
+                                  aria-label="单据与日志操作"
+                                  aria-expanded={menuOpen}
+                                  onClick={toggle}
+                                >
+                                  <ChevronDown size={12} aria-hidden="true" />
+                                </button>
+                              )}
+                            >
+                              {renderTicketMenu}
+                            </Dropdown>
+                          ) : null
+                        ) : (
+                          <div className="cwp-keycap-group" data-tone={ticket.primaryHighlight ? 'primary' : 'soft'}>
+                            <button
+                              type="button"
+                              className="cwp-kc-main"
+                              disabled={ticket.busy}
+                              onClick={() => launchModal(ticket.onSubmit!)}
+                            >
+                              {ticket.busy && (
+                                <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />
+                              )}
+                              <span>提测</span>
+                            </button>
+                            {hasTicketMenu && (
+                              <Dropdown
+                                align="right"
+                                width={216}
+                                trigger={({ open: menuOpen, toggle }) => (
+                                  <button
+                                    type="button"
+                                    className="cwp-kc-caret"
+                                    aria-label="单据与日志操作"
+                                    aria-expanded={menuOpen}
+                                    disabled={ticket.busy}
+                                    onClick={toggle}
+                                  >
+                                    <ChevronDown size={11} aria-hidden="true" />
+                                  </button>
+                                )}
+                              >
+                                {renderTicketMenu}
+                              </Dropdown>
+                            )}
+                          </div>
+                        )}
+                      </span>
+                    </div>
+                  )
+                })()}
+
+                {/* 仅独立非任务会话下且用户显式配置过脚本时保留脚本快捷控制 */}
+                {standaloneScripts.map(script => {
+                  const running = script.canStop || script.processState === 'running' || script.processState === 'starting'
+                  const scriptBusy = busyAction === `script:${script.appId}`
+                  return (
+                    <div key={script.appId} className="cwp-grid-row">
+                      <span className="cwp-row-left">
+                        <span className="cwp-row-icon">
+                          {scriptBusy ? (
+                            <Loader2 size={14} className="motion-safe:animate-spin" aria-hidden="true" />
+                          ) : running ? (
+                            <Square size={13} className="text-my-danger-text" aria-hidden="true" />
+                          ) : (
+                            <Play size={13} aria-hidden="true" />
+                          )}
+                        </span>
+                        <span className="cwp-row-title truncate">{script.name}</span>
+                        {running && <span className="cwp-live-dot" data-tone="success" aria-hidden="true" />}
+                      </span>
+                      <span className="cwp-row-right">
+                        <div className="cwp-keycap-group" data-tone="soft">
+                          <button
+                            type="button"
+                            className="cwp-kc-main"
+                            disabled={Boolean(busyAction) || (!running && !script.canStart)}
+                            onClick={() => handleToggleScript(script)}
+                          >
+                            <span>{running ? '停止' : '启动'}</span>
+                          </button>
+                          {script.runId && (
+                            <button
+                              type="button"
+                              className="cwp-kc-caret"
+                              aria-label={`查看 ${script.name} 输出`}
+                              onClick={() => openScriptLogs(script)}
+                            >
+                              <Terminal size={11} aria-hidden="true" />
+                            </button>
+                          )}
+                        </div>
+                      </span>
+                    </div>
+                  )
+                })}
+
+                {extraFooter && (
+                  <div className="cwp-extra-footer">
+                    {extraFooter(closePopover)}
+                  </div>
                 )}
               </>
             )}
 
-            {gitSnapshot?.conflicts && (
+            {gitSnapshot?.conflicts && !deliveryModel && (
               <div className="cwp-inline-alert" role="alert">存在未解决的合并冲突</div>
             )}
-            {actionError && (
+
+            {displayError && (
               <div className="cwp-inline-alert" role="alert">
-                <span className="min-w-0 flex-1 break-words">{actionError}</span>
+                <span className="min-w-0 flex-1 break-words">{displayError}</span>
                 <button
                   type="button"
                   className="my-icon-control cwp-mini-icon shrink-0"
                   aria-label="关闭提示"
-                  onClick={() => setActionError(null)}
+                  onClick={() => {
+                    setActionError(null)
+                    deliveryModel?.onDismissError?.()
+                  }}
                 >
                   <X size={11} aria-hidden="true" />
                 </button>
               </div>
             )}
-
-            {extraFooter && (
-              <div className="cwp-extra-footer">
-                {extraFooter(noopClose)}
-              </div>
-            )}
-
-            {/* 5. 底部变更摘要直达右侧工作区的差异面板 */}
-            <div className="cwp-divider" role="separator" />
-            <button
-              type="button"
-              className="cwp-changes-entry"
-              data-empty={workspaceStats.files === 0 ? 'true' : undefined}
-              onClick={() => {
-                onOpenChanges({
-                  scope: project?.git.available === false ? 'turn' : 'workspace',
-                  ...(effectiveRepoPath !== undefined ? { repoPath: effectiveRepoPath } : {}),
-                })
-              }}
-            >
-              <FileDiff size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-              <span className="min-w-0 flex-1 truncate">
-                {inspectState.loading && !project
-                  ? '查看代码变更'
-                  : workspaceStats.files > 0
-                    ? `未提交改动 · ${workspaceStats.files} 个文件`
-                    : project?.git.available === false
-                      ? '查看本轮变更'
-                      : '工作区干净'}
-              </span>
-              {workspaceStats.files > 0 && (
-                <span className="cwp-stats tabular-nums">
-                  {workspaceStats.additions > 0 && <span className="is-added">+{workspaceStats.additions}</span>}
-                  {workspaceStats.deletions > 0 && <span className="is-removed">−{workspaceStats.deletions}</span>}
-                </span>
-              )}
-              <ChevronRight size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-            </button>
           </div>
         </aside>
       )}
-
-      {/* 按需懒加载：项目脚本配置弹窗 */}
-      <ModalPresence value={scriptConfigOpen && project ? project.cwd : null}>
-        {(configRoot) => (
-          <Suspense fallback={null}>
-            <ApplicationConfigDialog
-              root={configRoot}
-              npm
-              onClose={() => {
-                setScriptConfigOpen(false)
-                refreshAll()
-              }}
-            />
-          </Suspense>
-        )}
-      </ModalPresence>
 
       {/* 按需懒加载：Git 提交历史弹窗 */}
       {!onOpenGitHistory && (
@@ -1277,28 +1817,30 @@ export function ConversationWorkspacePopover({
         </ModalPresence>
       )}
 
-      {/* 轻量按需操作弹窗：新建分支 / 推送 / 创建 PR / 脚本输出 */}
+      {/* 轻量按需操作弹窗：提交更改 / 新建分支 / 推送 / 创建 PR / 脚本输出 */}
       <Modal
         open={activeDialog !== null}
         onClose={() => setActiveDialog(null)}
         placement="center"
         width={retainedDialog?.kind === 'script-logs' ? 640 : 440}
         ariaLabel={
-          retainedDialog?.kind === 'create-branch' ? '新建分支'
-            : retainedDialog?.kind === 'push' ? '推送到远端'
-              : retainedDialog?.kind === 'create-pr' ? '创建合并请求'
-                : retainedDialog?.kind === 'script-logs' ? `${retainedDialog.name} 输出`
-                  : '工作区操作'
+          retainedDialog?.kind === 'commit' ? '提交更改'
+            : retainedDialog?.kind === 'create-branch' ? '新建分支'
+              : retainedDialog?.kind === 'push' ? '推送到远端'
+                : retainedDialog?.kind === 'create-pr' ? '创建合并请求'
+                  : retainedDialog?.kind === 'script-logs' ? `${retainedDialog.name} 输出`
+                    : '工作区操作'
         }
       >
         <div className="cwp-modal">
           <header className="cwp-modal-head">
             <h2 className="my-item-title text-my-md">
-              {retainedDialog?.kind === 'create-branch' ? '新建分支'
-                : retainedDialog?.kind === 'push' ? '推送到远端'
-                  : retainedDialog?.kind === 'create-pr' ? '创建合并请求'
-                    : retainedDialog?.kind === 'script-logs' ? retainedDialog.name
-                      : ''}
+              {retainedDialog?.kind === 'commit' ? '提交更改'
+                : retainedDialog?.kind === 'create-branch' ? '新建分支'
+                  : retainedDialog?.kind === 'push' ? '推送到远端'
+                    : retainedDialog?.kind === 'create-pr' ? '创建合并请求'
+                      : retainedDialog?.kind === 'script-logs' ? retainedDialog.name
+                        : ''}
             </h2>
             <button
               type="button"
@@ -1309,6 +1851,72 @@ export function ConversationWorkspacePopover({
               <X size={15} aria-hidden="true" />
             </button>
           </header>
+
+          {retainedDialog?.kind === 'commit' && (
+            <form
+              className="cwp-modal-form"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (canSubmitDirectCommit) void handleCommit(false)
+                else if (canStageAndCommit) void handleCommit(true)
+              }}
+            >
+              <label className="cwp-field">
+                <span>提交说明</span>
+                <textarea
+                  className="my-input my-scrollbar resize-none"
+                  rows={3}
+                  value={commitMessage}
+                  disabled={Boolean(busyAction)}
+                  placeholder="输入提交说明…"
+                  onKeyDown={(event) => {
+                    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                      event.preventDefault()
+                      if (canSubmitDirectCommit) void handleCommit(false)
+                      else if (canStageAndCommit) void handleCommit(true)
+                    }
+                  }}
+                  onChange={e => setCommitMessage(e.target.value)}
+                />
+              </label>
+              {actionError && <p role="alert" className="m-0 text-my-xs text-my-danger-text">{actionError}</p>}
+              <div className="cwp-modal-footer">
+                {workspaceStats.stagedPaths.length > 0 ? (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={Boolean(busyAction)}
+                      onClick={() => handleUnstagePaths(Array.from(new Set(workspaceStats.stagedPaths)))}
+                    >
+                      <Minus size={12} aria-hidden="true" />
+                      <span>取消暂存</span>
+                    </Button>
+                    <Button size="sm" variant="primary" type="submit" disabled={!canSubmitDirectCommit}>
+                      {busyAction === 'git-commit' && <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />}
+                      <span className="tabular-nums">提交 ({workspaceStats.stagedPaths.length})</span>
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={Boolean(busyAction) || workspaceStats.unstagedPaths.length === 0}
+                      onClick={() => handleStagePaths(Array.from(new Set(workspaceStats.unstagedPaths)))}
+                    >
+                      <Plus size={12} aria-hidden="true" />
+                      <span>全部暂存</span>
+                    </Button>
+                    <Button size="sm" variant="primary" type="submit" disabled={!canStageAndCommit}>
+                      {busyAction === 'git-commit' && <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />}
+                      <span>暂存并提交</span>
+                    </Button>
+                  </>
+                )}
+              </div>
+            </form>
+          )}
 
           {retainedDialog?.kind === 'create-branch' && (
             <form

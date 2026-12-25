@@ -646,6 +646,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   currentPanelOwner.current = panelKey
   const currentSurface = useRef(panel.active)
   currentSurface.current = panel.active
+  const currentPanelOpen = useRef(panel.state.isOpen)
+  currentPanelOpen.current = panel.state.isOpen
   const comparisonModels = useMemo(() => catalog.models.filter(model => model.instanceId === 'codex'), [catalog.models])
 
   async function loadComparisonModels(): Promise<void> {
@@ -672,17 +674,32 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const sideChat = useSideChat({ controller, root, task, threadId: hostThreadId,
     enabled: writable && Boolean(projection) && !archivedThread, onOpenRelatedThread: openRelatedThread })
 
-  function hidePanel(restoreFocus = true): void {
-    panel.hide()
-    if (restoreFocus) requestAnimationFrame(() => {
-      if (currentPanelOwner.current !== panelKey || currentSurface.current || !canInteract()) return
+  function restorePanelFocus(): void {
+    requestAnimationFrame(() => {
+      if (currentPanelOwner.current !== panelKey || currentPanelOpen.current || !canInteract()) return
       const previous = panelReturnFocus.current
       if (previous?.isConnected && !previous.closest('[inert]')) previous.focus({ preventScroll: true })
       else panelTrigger.current?.focus({ preventScroll: true })
     })
   }
 
-  useEscLayer(interactive && Boolean(projection && panel.active) && !narrowPanel, {
+  function hidePanel(restoreFocus = true): void {
+    panel.hide()
+    if (restoreFocus) restorePanelFocus()
+  }
+
+  function closePanelSurface(surface: ConversationRightPanelSurface): void {
+    const closingLast = panel.state.surfaces.length <= 1
+    if (closingLast && panelExpanded) {
+      setPanelExpanded(false)
+      setFullscreenTab('panel')
+    }
+    panel.close(surface.id)
+    closePanelTab(surface)
+    if (closingLast) restorePanelFocus()
+  }
+
+  useEscLayer(interactive && Boolean(projection && panel.state.isOpen) && !narrowPanel, {
     kind: 'overlay',
     id: panelId,
     onClose: () => {
@@ -3324,12 +3341,19 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     && (!showFullscreenChrome || changesOwnsFullscreenHeader)
     && panel.state.surfaces.length === 1,
   )
+  const workspaceBadge = lockedThread?.workspacePopoverExtras?.badge ?? null
+  const showWorkspaceBadgeDot = Boolean(
+    workspaceBadge && (!workspaceCardOpen || workspaceBadge.tone === 'danger' || workspaceBadge.tone === 'warning'),
+  )
+  const workspacePopoverTooltip = workspaceCardOpen
+    ? '收起工作区卡片'
+    : (workspaceBadge?.tooltip || '工作区卡片')
   const workspacePopoverButton = canShowWorkspacePopover && hostThreadId ? (
-    <Tooltip label={workspaceCardOpen ? '收起工作区卡片' : '工作区卡片'} side="bottom">
+    <Tooltip label={workspacePopoverTooltip} side="bottom">
       <button
         type="button"
-        className="my-icon-control"
-        aria-label={workspaceCardOpen ? '收起工作区卡片' : '工作区卡片'}
+        className="my-icon-control cwp-trigger-btn"
+        aria-label={workspacePopoverTooltip}
         aria-expanded={workspaceCardOpen}
         aria-pressed={workspaceCardOpen}
         onPointerEnter={() => prewarmConversationWorkspace({ cwd: root, threadId: hostThreadId, task, repoPath: activeChangesRepoPath })}
@@ -3337,6 +3361,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         onClick={() => setWorkspaceCardOpen(value => !value)}
       >
         <SquareMenu size={15} aria-hidden="true" />
+        {showWorkspaceBadgeDot && workspaceBadge && (
+          <span className="cwp-trigger-dot" data-tone={workspaceBadge.tone} aria-hidden="true" />
+        )}
       </button>
     </Tooltip>
   ) : null
@@ -3374,6 +3401,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       }
       onOpenGitHistory={lockedThread?.workspacePopoverExtras?.onOpenGitHistory}
       onOpenParentSession={lockedThread?.workspacePopoverExtras?.onOpenParentSession}
+      deliveryModel={lockedThread?.workspacePopoverExtras?.deliveryModel}
       extraFooter={lockedThread?.workspacePopoverExtras?.extraFooter}
       onRequestClose={() => setWorkspaceCardOpen(false)}
     />
@@ -3870,7 +3898,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             panel.activate(surfaceId)
             setFullscreenTab('panel')
           }}
-          onCloseTab={closePanelTab}
+          onCloseSurface={closePanelSurface}
           onExitFullscreen={() => {
             setPanelExpanded(false)
             setFullscreenTab('panel')
@@ -4731,7 +4759,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         launcher={<ConversationWorkspaceLauncher options={workspaceLauncherOptions} />}
         onToggleExpand={togglePanelFullscreen}
         onHide={hidePanel}
-        onCloseTab={closePanelTab}
+        onCloseSurface={closePanelSurface}
         surfaceActions={renderPanelSurfaceActions}
         threadTitle={threadId => projection.relations.children.find(item => item.childThreadId === threadId)?.title}
       >
@@ -4755,14 +4783,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               onToggleExpand={!narrowPanel && changesOwnsRightHeader ? togglePanelFullscreen : undefined}
               onClose={narrowPanel
                 ? () => hidePanel()
-                : changesOwnsFullscreenHeader
-                  ? () => setPanelExpanded(false)
-                  : changesOwnsRightHeader
-                    ? () => {
-                        panel.close(surface.id)
-                        closePanelTab(surface)
-                      }
-                    : undefined}
+                : changesOwnsRightHeader
+                  ? () => closePanelSurface(surface)
+                  : undefined}
               onOpenFile={projectAvailable ? path => openProjectFile({ path }) : undefined}
               onOpenArtifact={(artifactId, title) => {
                 void openArtifact.openArtifactUrl(`open-artifact://artifact/${artifactId}`, title)

@@ -242,7 +242,7 @@ export function closeConversationSurface(state: ConversationRightPanelState, sur
   const fallback = surfaces[Math.min(index, surfaces.length - 1)]
   return {
     surfaces,
-    isOpen: state.isOpen,
+    isOpen: surfaces.length > 0 ? state.isOpen : false,
     activeSurfaceId: state.activeSurfaceId === surfaceId ? (fallback?.id ?? null) : state.activeSurfaceId,
   }
 }
@@ -256,7 +256,7 @@ function visiblePanel(state: ConversationRightPanelState, relatedThreads: Readon
   return {
     surfaces,
     activeSurfaceId: state.activeSurfaceId === null ? null : (selected?.id ?? null),
-    isOpen: state.isOpen,
+    isOpen: surfaces.length > 0 ? state.isOpen : false,
   }
 }
 
@@ -306,7 +306,15 @@ export function useConversationRightPanel(
     update(current => current.surfaces.some(surface => surface.id === surfaceId)
       ? { ...current, activeSurfaceId: surfaceId, isOpen: true } : current)
   }
-  const close = (surfaceId: string): void => update(current => closeConversationSurface(current, surfaceId))
+  const close = (surfaceId: string): void => {
+    let closedAll = false
+    update(current => {
+      const next = closeConversationSurface(current, surfaceId)
+      closedAll = !next.isOpen
+      return next
+    })
+    if (closedAll && !restoreOpen) setAllowedOwner(null)
+  }
   const hide = (): void => {
     if (!restoreOpen) setAllowedOwner(null)
     update(current => current.isOpen ? { ...current, isOpen: false } : current)

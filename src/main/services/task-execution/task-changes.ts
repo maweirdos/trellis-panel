@@ -8,6 +8,7 @@ import {
   assertSnapshotRoot, changedFiles, checkedPatch, fingerprint, snapshot, writePatch, type AdoptionSnapshot,
 } from './adoption-snapshot'
 import { assertPanelDirectories } from './panel-admission'
+import { OID_RE, resolveEffectiveBaseForBranch, resolveTargetBranchName } from './worktree-baseline'
 import { changeBudget, collectTreeDiff } from './worktree-manager'
 
 type Point = TaskTurnChanges['before'][number]
@@ -18,6 +19,7 @@ interface Repository {
   root: string
   exclude: string[]
   base?: string
+  targetBranch?: string
 }
 
 export function comparisonChildren(workspace: TaskExecutionWorkspace) {
@@ -44,14 +46,24 @@ export function comparisonChildren(workspace: TaskExecutionWorkspace) {
 function repositories(workspace: TaskExecutionWorkspace, base?: string): Repository[] {
   const root = assertPanelDirectories(workspace)
   const children = comparisonChildren(workspace)
+  const isWorktree = workspace.isolation === 'worktree'
   const repos: Repository[] = []
   const umbrella = children.length > 0 && !base && !existsSync(join(root, '.git')) &&
     (workspace.isolation === 'direct' || workspace.baseBranch === 'multi-repo')
   if (!umbrella) {
-    repos.push({ key: '.', name: workspace.repoName, root, base, exclude: children.map(child => child.relPath) })
+    repos.push({
+      key: '.', name: workspace.repoName, root, base,
+      targetBranch: isWorktree ? (resolveTargetBranchName(workspace, '.', workspace.baseBranch) ?? undefined) : undefined,
+      exclude: children.map(child => child.relPath),
+    })
   }
   for (const child of children) {
-    repos.push({ key: child.relPath, name: child.relPath, root: child.worktreePath, base: child.baseSha, exclude: [] })
+    const fallbackBranch = 'baseBranch' in child ? child.baseBranch : undefined
+    repos.push({
+      key: child.relPath, name: child.relPath, root: child.worktreePath, base: child.baseSha,
+      targetBranch: isWorktree ? (resolveTargetBranchName(workspace, child.relPath, fallbackBranch) ?? undefined) : undefined,
+      exclude: [],
+    })
   }
   return repos
 }
@@ -81,7 +93,7 @@ export async function captureTurnPoints(workspace: TaskExecutionWorkspace, befor
 }
 
 function hasBaseline(repo: Repository): boolean {
-  return Boolean(repo.base && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(repo.base))
+  return Boolean(repo.base && OID_RE.test(repo.base))
 }
 
 function turnRange(session: TaskExecutionSession, repo: Repository) {
@@ -143,7 +155,11 @@ export async function taskChanges(session: TaskExecutionSession, scope: TaskChan
         continue
       }
       const live = await snapshot(repo.root, repo.exclude)
-      const from = scope === 'uncommitted' ? live.head : repo.base
+      const from = scope === 'uncommitted'
+        ? live.head
+        : (repo.base && repo.targetBranch
+          ? await resolveEffectiveBaseForBranch(repo.root, repo.base, live.head, repo.targetBranch)
+          : repo.base)
       if (!from) throw new Error('缺少起点。')
       const diff = await collectTreeDiff(repo.root, from, live.tree, repo.exclude, budget)
       member.files = diff.files

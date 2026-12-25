@@ -380,8 +380,9 @@ async function execGitText(
     timeoutMs?: number
     maxBuffer?: number
     quotePathFalse?: boolean
+    allowedExitCodes?: readonly number[]
   },
-): Promise<{ stdout: string; stderr: string }> {
+): Promise<{ code: number; stdout: string; stderr: string }> {
   assertAllowedGitCommand(args)
   const dynamicOverrides = args[0] === 'config' ? [] : await resolveDynamicSafeGitOverrides(options.cwd)
   const fullArgs = [
@@ -405,11 +406,18 @@ async function execGitText(
       },
       (error, stdout, stderr) => {
         if (error) {
+          const exitCode = typeof (error as { code?: unknown }).code === 'number'
+            ? (error as { code: number }).code
+            : undefined
+          if (exitCode !== undefined && options.allowedExitCodes?.includes(exitCode)) {
+            resolvePromise({ code: exitCode, stdout: stdout ?? '', stderr: stderr ?? '' })
+            return
+          }
           const detail = (stderr || error.message || '').trim()
           rejectPromise(new Error(detail || 'Git 命令执行失败'))
           return
         }
-        resolvePromise({ stdout: stdout ?? '', stderr: stderr ?? '' })
+        resolvePromise({ code: 0, stdout: stdout ?? '', stderr: stderr ?? '' })
       },
     )
 
@@ -2086,6 +2094,7 @@ async function collectSingleRepoDiff(
   excludeRelPaths: readonly string[],
   pathPrefix: string,
   budget: ReturnType<typeof changeBudget>,
+  effectiveBaseSha?: string,
 ): Promise<Pick<TaskExecutionDelivery, 'baseSha' | 'comparison' | 'files' | 'artifacts'>> {
   const unavailable = { baseSha, comparison: 'unavailable' as const, files: [], artifacts: [] }
   if (!baseSha || baseSha === 'HEAD') return { ...unavailable, comparison: 'no-baseline' }
@@ -2097,7 +2106,7 @@ async function collectSingleRepoDiff(
     if (!existsSync(join(topLevel, '.git'))) return unavailable
     const current = await captureWorkspaceBaselineTree(topLevel, excludeRelPaths)
     if (!current.treeSha) return unavailable
-    diff = await collectTreeDiff(topLevel, baseSha, current.treeSha, excludeRelPaths, budget)
+    diff = await collectTreeDiff(topLevel, effectiveBaseSha ?? baseSha, current.treeSha, excludeRelPaths, budget)
   } catch {
     return unavailable
   }
@@ -2125,8 +2134,9 @@ export async function collectDelivery(
   worktreePath: string,
   baseSha?: string,
   isBaselineTree = false,
-  childWorktrees?: readonly { relPath: string; worktreePath: string; baseSha?: string }[],
+  childWorktrees?: readonly { relPath: string; worktreePath: string; baseSha?: string; effectiveBaseSha?: string }[],
   directArtifacts: readonly Pick<TaskExecutionArtifact, 'path' | 'sourceRunId'>[] = [],
+  effectiveBaseSha?: string,
 ): Promise<TaskExecutionDelivery> {
   if (!existsSync(worktreePath)) {
     return { baseSha, comparison: 'unavailable', files: [], checks: [], artifacts: [] }
@@ -2154,6 +2164,7 @@ export async function collectDelivery(
     childRelPaths,
     '',
     budget,
+    effectiveBaseSha,
   )
 
   const files: TaskExecutionDiffFile[] = [...parentDiff.files]
@@ -2168,6 +2179,7 @@ export async function collectDelivery(
       [],
       `${normalizeRelPath(child.relPath)}/`,
       budget,
+      child.effectiveBaseSha,
     )
     files.push(...childDiff.files)
     artifacts.push(...childDiff.artifacts.filter(artifact => !directFiles.some(file => file.path === artifact.path)))

@@ -29,6 +29,7 @@ export interface GitDeliveryGraphProps {
   readonly phase: GitDeliveryGraphPhase
   readonly statusText?: string
   readonly originLabel?: string
+  readonly localOnly?: boolean
   readonly compact?: boolean
   readonly loopPreview?: boolean
   readonly className?: string
@@ -119,6 +120,7 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
   phase,
   statusText,
   originLabel,
+  localOnly = false,
   compact = false,
   loopPreview = true,
   className,
@@ -160,10 +162,10 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
       const yTop = 9
       const yBot = 31
       const xBase = 16
-      const xWtNode1 = 48
-      const xHead = Math.round(W * 0.35)
-      const xWtTip = Math.round(W * 0.47)
-      const xMerge = Math.round(W * 0.65)
+      const xWtNode1 = localOnly ? Math.max(48, Math.round(W * 0.14)) : 48
+      const xHead = Math.round(W * (localOnly ? 0.44 : 0.35))
+      const xWtTip = Math.round(W * (localOnly ? 0.57 : 0.47))
+      const xMerge = localOnly ? W - 22 : Math.round(W * 0.65)
       const xPrRemote = Math.min(Math.round(W * 0.80), xCloud - 46)
       const xPushStart = xMerge + 10
       const xPushEnd = xCloud - 16
@@ -235,7 +237,7 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
       xWork,
       yMid,
     }
-  }, [isDirect, railWidth])
+  }, [isDirect, localOnly, railWidth])
 
   // Derive visual states from phase
   const isWorktreeSettled = !isDirect && (phase === 'in-local' || phase === 'hover-push-local' || phase === 'running-push-local' || phase === 'pushed')
@@ -456,38 +458,42 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
                 d={geom.mergeD}
               />
 
-              {/* Push rail */}
-              <path
-                className={clsx(
-                  'crux-gdg-lane-guide',
-                  isPushMode && 'is-hidden',
-                  (isLocalOnly || isPrMode || isConflict) && 'is-dim',
-                )}
-                d={geom.pushD}
-              />
-              <path
-                className={clsx(
-                  'crux-gdg-draw-push',
-                  isPushMode && 'is-active',
-                  (phase === 'hover-push-local' || phase === 'running-push-local' || phase === 'pushed') && 'is-instant',
-                )}
-                pathLength={100}
-                d={geom.pushD}
-              />
-              <path className={clsx('crux-gdg-guard', isConflict && 'is-visible')} d={geom.guardD} />
+              {/* Push rail & PR remote (omitted in local-only adoption view) */}
+              {!localOnly && (
+                <>
+                  <path
+                    className={clsx(
+                      'crux-gdg-lane-guide',
+                      isPushMode && 'is-hidden',
+                      (isLocalOnly || isPrMode || isConflict) && 'is-dim',
+                    )}
+                    d={geom.pushD}
+                  />
+                  <path
+                    className={clsx(
+                      'crux-gdg-draw-push',
+                      isPushMode && 'is-active',
+                      (phase === 'hover-push-local' || phase === 'running-push-local' || phase === 'pushed') && 'is-instant',
+                    )}
+                    pathLength={100}
+                    d={geom.pushD}
+                  />
+                  <path className={clsx('crux-gdg-guard', isConflict && 'is-visible')} d={geom.guardD} />
 
-              {/* PR / MR straight upper push + violet review arc */}
-              <path
-                className={clsx('crux-gdg-draw', isPrMode && 'is-active')}
-                stroke={`url(#${gradPrPushId})`}
-                pathLength={100}
-                d={geom.prPushD}
-              />
-              <path className={clsx('crux-gdg-pr-arc', isPrMode && 'is-visible')} d={geom.prArcD} />
-              <path className={clsx('crux-gdg-pr-arrow', isPrMode && 'is-visible')} d={geom.prArrowD} />
-              <text className={clsx('crux-gdg-pr-label', isPrMode && 'is-visible')} x={geom.prMidX} y={geom.prMidY} textAnchor="middle">
-                PR
-              </text>
+                  {/* PR / MR straight upper push + violet review arc */}
+                  <path
+                    className={clsx('crux-gdg-draw', isPrMode && 'is-active')}
+                    stroke={`url(#${gradPrPushId})`}
+                    pathLength={100}
+                    d={geom.prPushD}
+                  />
+                  <path className={clsx('crux-gdg-pr-arc', isPrMode && 'is-visible')} d={geom.prArcD} />
+                  <path className={clsx('crux-gdg-pr-arrow', isPrMode && 'is-visible')} d={geom.prArrowD} />
+                  <text className={clsx('crux-gdg-pr-label', isPrMode && 'is-visible')} x={geom.prMidX} y={geom.prMidY} textAnchor="middle">
+                    PR
+                  </text>
+                </>
+              )}
 
               {/* Synced comet tails */}
               <g key={`comets-${phase}`}>
@@ -565,12 +571,14 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
               </g>
 
               {/* Remote PR branch node */}
-              <g className={clsx('crux-gdg-pr-node', isPrMode && 'is-visible')}>
-                <circle className="crux-gdg-pr-ripple" cx={geom.xPrRemote} cy={geom.yTop} r={6} />
-                <circle className="crux-gdg-pr-halo" cx={geom.xPrRemote} cy={geom.yTop} r={8.5} />
-                <circle className="crux-gdg-pr-disc" cx={geom.xPrRemote} cy={geom.yTop} r={5.2} />
-                <path className={clsx('crux-gdg-check', phase === 'pr-opened' && 'is-drawn')} d={geom.prCheckD} />
-              </g>
+              {!localOnly && (
+                <g className={clsx('crux-gdg-pr-node', isPrMode && 'is-visible')}>
+                  <circle className="crux-gdg-pr-ripple" cx={geom.xPrRemote} cy={geom.yTop} r={6} />
+                  <circle className="crux-gdg-pr-halo" cx={geom.xPrRemote} cy={geom.yTop} r={8.5} />
+                  <circle className="crux-gdg-pr-disc" cx={geom.xPrRemote} cy={geom.yTop} r={5.2} />
+                  <path className={clsx('crux-gdg-check', phase === 'pr-opened' && 'is-drawn')} d={geom.prCheckD} />
+                </g>
+              )}
             </g>
           ) : (
             <g>
@@ -661,21 +669,23 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
             </g>
           </g>
 
-          {/* Remote Cloud Endpoint */}
-          <g className={cloudClass} transform={`translate(${geom.xCloud}, ${geom.yCloud})`}>
-            <circle className="crux-gdg-cloud-ripple" cx={0} cy={0} r={11.5} />
-            <circle className="crux-gdg-cloud-ring" cx={0} cy={0} r={11.5} />
-            <g transform="translate(-8, -8)">
-              <svg width={16} height={16} viewBox="0 0 24 24">
-                <path className="crux-gdg-cloud-glyph" d="M6.5 18.5h11a4.2 4.2 0 0 0 .85-8.32A5.6 5.6 0 0 0 7.1 8.4a4.2 4.2 0 0 0-.6 10.1Z" />
-                <g className="crux-gdg-cloud-glyph crux-gdg-cloud-up">
-                  <path d="M12 15.8v-5" />
-                  <path d="M9.8 12.9L12 10.7l2.2 2.2" />
-                </g>
-                <path className="crux-gdg-cloud-ok" d="M9.2 13.4l1.9 1.9 3.7-3.9" />
-              </svg>
+          {/* Remote Cloud Endpoint (hidden in local-only adoption view) */}
+          {!localOnly && (
+            <g className={cloudClass} transform={`translate(${geom.xCloud}, ${geom.yCloud})`}>
+              <circle className="crux-gdg-cloud-ripple" cx={0} cy={0} r={11.5} />
+              <circle className="crux-gdg-cloud-ring" cx={0} cy={0} r={11.5} />
+              <g transform="translate(-8, -8)">
+                <svg width={16} height={16} viewBox="0 0 24 24">
+                  <path className="crux-gdg-cloud-glyph" d="M6.5 18.5h11a4.2 4.2 0 0 0 .85-8.32A5.6 5.6 0 0 0 7.1 8.4a4.2 4.2 0 0 0-.6 10.1Z" />
+                  <g className="crux-gdg-cloud-glyph crux-gdg-cloud-up">
+                    <path d="M12 15.8v-5" />
+                    <path d="M9.8 12.9L12 10.7l2.2 2.2" />
+                  </g>
+                  <path className="crux-gdg-cloud-ok" d="M9.2 13.4l1.9 1.9 3.7-3.9" />
+                </svg>
+              </g>
             </g>
-          </g>
+          )}
         </svg>
       </div>
 
@@ -689,7 +699,7 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
           </span>
           <span className="crux-gdg-pill is-head">当前分支</span>
         </div>
-        <span className={originClass}>{resolvedOriginText}</span>
+        {!localOnly && <span className={originClass}>{resolvedOriginText}</span>}
       </div>
     </div>
   )

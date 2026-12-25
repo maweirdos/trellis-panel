@@ -465,7 +465,7 @@ export function projectExecutionEvidence(session: TaskExecutionSession): TaskExe
   if (delivery?.mergeReadiness?.state === 'conflict') {
     uncoveredRisks.push('与目标分支存在合并冲突')
   } else if (delivery?.mergeReadiness?.state === 'branch_drifted') {
-    uncoveredRisks.push('目标分支已有新提交，合回前需重新核对')
+    uncoveredRisks.push(delivery.mergeReadiness.problem ?? '原项目分支与目标分支不一致')
   } else if (delivery?.mergeReadiness?.state === 'unknown') {
     uncoveredRisks.push('合回或交付结果待核对')
   }
@@ -603,9 +603,12 @@ export function projectDeliverySummary(
     mergeReadiness?.targetBranch ??
     session.workspace.targetBranches?.['.'] ??
     session.workspace.baseBranch
-  const driftCount = mergeReadiness?.driftCount ?? session.workspace.baseDriftCommits?.length ?? 0
-  const targetDrifted =
-    mergeReadiness?.state === 'branch_drifted' || (!adopted && hasChanges && driftCount > 0)
+  const driftCount = mergeReadiness
+    ? (mergeReadiness.driftCount ?? 0)
+    : (session.workspace.baseDriftCommits?.length ?? 0)
+  const targetDrifted = mergeReadiness
+    ? mergeReadiness.state === 'branch_drifted'
+    : false
   const conflictFiles = mergeReadiness?.conflictFiles ?? []
   const hasConflict = mergeReadiness?.state === 'conflict' || conflictFiles.length > 0
 
@@ -646,7 +649,7 @@ export function projectDeliverySummary(
     blockerReason = mergeReadiness?.problem ?? '与目标分支存在合并冲突'
   } else if (targetDrifted && isWorktree && hasChanges && !adopted) {
     recommendedAction = 'recheck_target'
-    blockerReason = mergeReadiness?.problem ?? '目标分支已有新提交，合回前请重新核对'
+    blockerReason = mergeReadiness?.problem ?? '原项目分支与目标分支不一致，请切换后重新核对'
   } else if (canCheck && hasChanges && checks.length === 0 && verifiedState !== 'passed') {
     recommendedAction = 'run_checks'
   } else if (isWorktree && hasChanges && !adopted) {

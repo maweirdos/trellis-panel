@@ -128,6 +128,7 @@ import {
 } from './task-command-policy'
 import { directFileWrites, isDirectPersonalDelivery, observeTurnDelivery, settledTaskStatus, taskRun } from './turn-continuity'
 import { adoptWorktreeChanges, previewAdoption } from './worktree-adoption'
+import { resolveTargetBranchName, resolveWorktreeComparisonBase } from './worktree-baseline'
 import { dueForReclamation, manageWorktree } from './worktree-management'
 import {
   captureWorkspaceBaselineTree,
@@ -198,8 +199,35 @@ async function refreshDelivery(session: TaskExecutionSession, writes?: ReturnTyp
   const candidates = isDirectPersonalDelivery(session)
     ? writes ?? previous?.artifacts.filter(artifact => artifact.verifiedExists)
     : undefined
-  const collected = await collectDelivery(cwd, previous?.baseSha, session.workspace.isolation !== 'worktree',
-    comparisonChildren(session.workspace), candidates)
+  const isWorktree = session.workspace.isolation === 'worktree'
+  const parentTargetBranch = isWorktree
+    ? resolveTargetBranchName(session.workspace, '.', session.workspace.baseBranch)
+    : null
+  const parentEffectiveBase = isWorktree
+    ? await resolveWorktreeComparisonBase(cwd, previous?.baseSha, parentTargetBranch)
+    : previous?.baseSha
+  const children = await Promise.all(
+    comparisonChildren(session.workspace).map(async (child) => {
+      const childTargetBranch = isWorktree
+        ? resolveTargetBranchName(session.workspace, child.relPath, 'baseBranch' in child ? child.baseBranch : undefined)
+        : null
+      const effectiveBaseSha = isWorktree
+        ? await resolveWorktreeComparisonBase(child.worktreePath, child.baseSha, childTargetBranch)
+        : child.baseSha
+      return {
+        ...child,
+        effectiveBaseSha,
+      }
+    }),
+  )
+  const collected = await collectDelivery(
+    cwd,
+    previous?.baseSha,
+    !isWorktree,
+    children,
+    candidates,
+    parentEffectiveBase,
+  )
   return {
     ...previous,
     ...collected,
@@ -279,16 +307,6 @@ function summarizeMergeReadiness(
       checkedAt,
     }
   }
-  const driftedMembers = members.filter((m) => !m.applied && m.files.length > 0 && (m.state === 'target_drifted' || m.targetDrifted))
-  if (driftedMembers.length > 0) {
-    const maxDrift = Math.max(0, ...driftedMembers.map((m) => m.driftCount ?? 0))
-    return {
-      state: 'branch_drifted',
-      ...(targetBranch ? { targetBranch } : {}),
-      ...(maxDrift > 0 ? { driftCount: maxDrift } : {}),
-      checkedAt,
-    }
-  }
   if (members.some((m) => !m.applied && m.files.length > 0)) {
     return {
       state: 'ready_to_adopt',
@@ -322,6 +340,31 @@ function sameMergeReadiness(
     && a.problem === b.problem
     && JSON.stringify(a.conflictFiles ?? []) === JSON.stringify(b.conflictFiles ?? [])
   )
+}
+
+function normalizeDeliveryPath(rawPath: string): string {
+  return rawPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '')
+}
+
+function deliveryFilesOutOfSync(
+  delivery: TaskExecutionDelivery | undefined,
+  members: readonly TaskAdoptionMember[],
+): boolean {
+  const livePaths = new Set<string>()
+  for (const member of members) {
+    for (const file of member.files) {
+      const fullPath = member.key === '.' ? file : `${member.key}/${file}`
+      livePaths.add(normalizeDeliveryPath(fullPath))
+    }
+  }
+  const storedPaths = new Set<string>(
+    (delivery?.files ?? []).map(file => normalizeDeliveryPath(file.path)),
+  )
+  if (livePaths.size !== storedPaths.size) return true
+  for (const filePath of livePaths) {
+    if (!storedPaths.has(filePath)) return true
+  }
+  return false
 }
 
 function summarizeDirectMergeReadiness(
@@ -3298,6 +3341,22 @@ export class TaskExecutionOrchestrator {
         inspectJiraTargetMismatches(session),
       ])
       guard()
+      const membersReliable = preview.members.every(member => member.state !== 'unverified')
+      if (membersReliable && deliveryFilesOutOfSync(persisted.delivery, preview.members)) {
+        const collected = await refreshDelivery(persisted)
+        guard()
+        const now = new Date().toISOString()
+        const nextReadiness = summarizeMergeReadiness(preview.members, persisted, now)
+        persisted = {
+          ...persisted,
+          delivery: {
+            ...collected,
+            mergeReadiness: nextReadiness,
+          },
+          updatedAt: now,
+        }
+        save(persisted)
+      }
       if (jiraMismatches.size > 0) {
         return {
           ...preview,

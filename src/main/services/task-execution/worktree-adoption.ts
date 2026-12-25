@@ -19,6 +19,7 @@ import {
   writePatch,
   type AdoptionSnapshot,
 } from './adoption-snapshot'
+import { isAncestorCommit, OID_RE, resolveEffectiveBase, resolveTargetBranchName } from './worktree-baseline'
 import { adoptionGit, isEphemeralWorktreeNoisePath } from './worktree-manager'
 
 interface Repository {
@@ -35,6 +36,7 @@ interface Repository {
 interface Plan {
   repo: Repository
   member: TaskAdoptionMember
+  effectiveBase?: string
   source?: AdoptionSnapshot
   target?: AdoptionSnapshot
   targetRevision?: string
@@ -55,16 +57,12 @@ export function worktreeRepositories(session: TaskExecutionSession): Repository[
   const parent = workspace.worktreePath
   if (!parent || workspace.isolation !== 'worktree') throw new Error('请选择隔离工作树中的任务。')
   const children = workspace.childWorktrees ?? []
-  const target = (key: string, fallback?: string): string | null => {
-    const pinned = workspace.targetBranches
-    const branch = pinned && Object.hasOwn(pinned, key) ? pinned[key] : fallback?.replace(/^refs\/remotes\/[^/]+\//, '')
-    return branch && branch !== 'HEAD' ? branch : null
-  }
   const repos: Repository[] = []
   if (workspace.baseBranch !== 'multi-repo' || existsSync(join(workspace.repoRoot, '.git'))) {
     repos.push({
       key: '.', name: workspace.repoName, source: parent, root: workspace.repoRoot,
-      base: session.delivery?.baseSha, branch: workspace.worktreeBranch, target: target('.', workspace.baseBranch),
+      base: session.delivery?.baseSha, branch: workspace.worktreeBranch,
+      target: resolveTargetBranchName(workspace, '.', workspace.baseBranch),
       exclude: children.map(child => child.relPath),
     })
   }
@@ -79,7 +77,8 @@ export function worktreeRepositories(session: TaskExecutionSession): Repository[
     keys.add(pathKey(key))
     repos.push({
       key, name: key, source: child.worktreePath, root: child.repoRoot, exclude: [],
-      base: child.baseSha, branch: child.worktreeBranch, target: target(key, child.baseBranch),
+      base: child.baseSha, branch: child.worktreeBranch,
+      target: resolveTargetBranchName(workspace, key, child.baseBranch),
     })
   }
   return repos
@@ -183,12 +182,14 @@ async function prepare(
     member.dirty = lightTarget.localFiles.length > 0
     member.files = source.localFiles
     const identity = repositoryPair(session, repo, source, lightTarget)
-    if (!repo.base || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(repo.base)) {
+    if (!repo.base || !OID_RE.test(repo.base)) {
       throw new Error('缺少任务起点提交，请先核对改动范围。')
     }
-    const cumulative = source.head === repo.base && source.partial.length === 0
+    const effectiveBase = await resolveEffectiveBase(repo.root, repo.base, source.head, lightTarget.head)
+    plan.effectiveBase = effectiveBase
+    const cumulative = source.head === effectiveBase && source.partial.length === 0
       ? (source.tree === source.headTree ? [] : source.localFiles)
-      : await changedFiles(repo.source, repo.base, source.tree, repo.exclude)
+      : await changedFiles(repo.source, effectiveBase, source.tree, repo.exclude)
     member.files = cumulative
     const hasPriorRecord = (session.adoptionRecords ?? []).some(
       record => record.key === repo.key && record.state !== 'rolled-back',
@@ -202,7 +203,7 @@ async function prepare(
     if (lightTarget.branch !== member.target) {
       throw new BranchMismatchError(`原项目当前为 ${lightTarget.branch ?? '分离 HEAD'}，请切换到 ${member.target} 后重新预览。`)
     }
-    const drift = await targetDriftCount(repo.root, repo.base, lightTarget.head)
+    const drift = await targetDriftCount(repo.root, effectiveBase, lightTarget.head)
     member.targetDrifted = drift.drifted
     if (drift.count > 0) member.driftCount = drift.count
     const target = await materializeSnapshot(lightTarget)
@@ -214,10 +215,16 @@ async function prepare(
     const previous = prior.record
     plan.previous = previous
     plan.healedPending = prior.healedPending
-    let from = previous?.sourceTree ?? repo.base
-    if (previous) {
+    const priorCoversEffectiveBase = Boolean(
+      previous && (
+        effectiveBase === repo.base
+        || await isAncestorCommit(repo.root, effectiveBase, previous.sourceHead)
+      ),
+    )
+    let from = priorCoversEffectiveBase ? previous!.sourceTree : effectiveBase
+    if (previous && priorCoversEffectiveBase) {
       const [priorFiles, changes, delta] = await Promise.all([
-        changedFiles(repo.source, repo.base, previous.sourceTree, repo.exclude),
+        changedFiles(repo.source, effectiveBase, previous.sourceTree, repo.exclude),
         changedFilesIgnoreEol(repo.root, previous.afterTree, target.tree, repo.exclude),
         changedFilesIgnoreEol(repo.source, from, source.tree, repo.exclude),
       ])
@@ -228,12 +235,12 @@ async function prepare(
         throw new Error('原项目已改写上次恢复或删除的文件，请先核对变更。')
       }
       if (changes.some(file => priorFiles.includes(file))) {
-        const restored = await mergedTree(repo.root, repo.base, previous.sourceTree, target.tree, repo.exclude)
+        const restored = await mergedTree(repo.root, effectiveBase, previous.sourceTree, target.tree, repo.exclude)
         if (restored !== target.tree) {
           if (restored !== previous.afterTree && target.tree !== previous.beforeTree) {
             throw new Error('原项目已改写上次应用的内容，请先核对变更。')
           }
-          from = repo.base
+          from = effectiveBase
         }
       }
       if (from === previous.sourceTree && !delta.length) {
@@ -246,10 +253,15 @@ async function prepare(
         return plan
       }
     } else if (!cumulative.length) {
-      member.state = 'no_changes'
+      if (previous) {
+        member.applied = true
+        member.state = 'applied'
+      } else {
+        member.state = 'no_changes'
+      }
       return plan
     }
-    await adoptionGit.text(['merge-base', '--is-ancestor', repo.base, source.head], { cwd: repo.source })
+    await adoptionGit.text(['merge-base', '--is-ancestor', effectiveBase, source.head], { cwd: repo.source })
     const afterTree = await mergedTree(repo.root, from, source.tree, target.tree, repo.exclude)
     if (afterTree === target.tree || (await changedFilesIgnoreEol(repo.root, target.tree, afterTree, repo.exclude)).length === 0) {
       member.applied = true
@@ -262,7 +274,8 @@ async function prepare(
     const sourceDigest = fingerprint(repo.source, member.files)
     const input = await checkedPatch(repo.root, target.tree, afterTree, repo.exclude)
     plan.write = { input, afterTree, files, beforeDigest, sourceDigest, identity }
-    member.state = member.targetDrifted ? 'target_drifted' : 'ready'
+    // ORT 三方合并与补丁校验均已零冲突通过，直接进入可合回就绪态（不再把目标分支正常的无冲突推进标为阻断告警）。
+    member.state = 'ready'
   } catch (error) {
     if (error instanceof MergeConflictError) {
       member.state = 'conflict'
@@ -383,7 +396,7 @@ export async function inspectWorktreeDeletion(session: TaskExecutionSession): Pr
     pending.push(...files.map(file => name === '.' ? file : `${name}/${file}`))
   }
   let received = false
-  for (const { repo, source, target, member, previous } of plans) {
+  for (const { repo, effectiveBase, source, target, member, previous } of plans) {
     if (!source || !target) throw new Error(member.problem ?? '工作树归属无法核对，请保留原目录。')
     repositoryPair(session, repo, source, target)
     directories.set(repo.source, directoryIdentity(repo.source))
@@ -392,7 +405,8 @@ export async function inspectWorktreeDeletion(session: TaskExecutionSession): Pr
     const applied = member.applied && previous?.sourceTree === source.tree && previous.sourceHead === source.head
     received ||= applied
     const paths = applied ? [...source.partial] : unique([...member.files, ...source.localFiles])
-    if (!applied && !paths.length && (!repo.base || source.head !== repo.base)) {
+    const base = effectiveBase ?? repo.base
+    if (!applied && !paths.length && (!base || source.head !== base)) {
       paths.push(`待核对提交 ${source.head.slice(0, 12)}`)
     }
     remember(repo.key, paths)

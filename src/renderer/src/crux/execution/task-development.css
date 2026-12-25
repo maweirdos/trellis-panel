@@ -220,9 +220,17 @@
   user-select: text;
 }
 
+.te-adoption .te-dev-content {
+  padding: var(--my-space-14) var(--my-space-24);
+}
+
+.te-adoption .te-dev-footer {
+  padding: var(--my-space-12) var(--my-space-24);
+}
+
 .te-apply-detail {
   display: grid;
-  gap: var(--my-space-8);
+  gap: var(--my-space-10);
   padding: var(--my-space-8) var(--my-space-10) var(--my-space-10);
   font-size: var(--my-text-xs);
   color: var(--my-txt-secondary);
@@ -243,7 +251,10 @@
 }
 
 .te-apply-notice {
-  padding: var(--my-space-8) var(--my-space-10);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--my-space-8);
+  padding: var(--my-space-8) var(--my-space-12);
   border: 1px solid var(--my-border-warning-subtle);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-warning-subtle);
@@ -258,28 +269,28 @@
   color: var(--my-txt-danger-primary);
 }
 
-.te-apply-conflict-panel {
-  padding: var(--my-space-8) var(--my-space-10);
-  border: 1px solid var(--my-border-danger-subtle);
-  border-radius: var(--my-radius-base);
-  background: var(--my-bg-danger-subtle);
-}
-
-.te-apply-conflict-panel .te-apply-file-row {
-  padding-inline: 0;
-}
-
-.te-apply-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--my-space-8);
-  min-width: 0;
-}
-
 .te-apply-section-title {
-  font-size: var(--my-text-2xs);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+  color: var(--my-txt-secondary);
+}
+
+.te-apply-section-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 var(--my-space-6);
+  border-radius: var(--my-radius-full);
+  background: color-mix(in oklab, var(--my-txt-primary) 7%, transparent);
   color: var(--my-txt-tertiary);
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
 }
 
 .te-apply-disclosure-trigger {
@@ -295,35 +306,143 @@
   color: var(--my-txt-primary);
 }
 
+.te-apply-file-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: color-mix(in oklab, var(--my-txt-primary) 2.5%, transparent);
+  overflow: hidden;
+}
+
+.te-apply-file-card[data-tone='danger'] {
+  border-color: var(--my-border-danger-subtle);
+  background: var(--my-bg-danger-subtle);
+}
+
+.te-apply-file-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  min-width: 0;
+  padding: var(--my-space-8) var(--my-space-12);
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+
+.te-apply-file-card[data-tone='danger'] .te-apply-file-card-head {
+  border-bottom-color: var(--my-border-danger-subtle);
+}
+
+.te-apply-file-card-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  flex-shrink: 0;
+}
+
 .te-apply-files {
-  display: grid;
-  gap: var(--my-space-2);
-  max-height: 180px;
-  margin-top: var(--my-space-4);
+  display: flex;
+  flex-direction: column;
+  max-height: 260px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
 
+.te-apply-file-item {
+  min-width: 0;
+}
+
+.te-apply-file-item + .te-apply-file-item {
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.te-apply-file-card[data-tone='danger'] .te-apply-file-item + .te-apply-file-item {
+  border-top-color: var(--my-border-danger-subtle);
+}
+
 .te-apply-file-row {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  width: 100%;
+  min-width: 0;
+  min-height: 32px;
+  padding: var(--my-space-6) var(--my-space-12);
+  border: 0;
+  background: transparent;
+  text-align: left;
+  line-height: 1.4;
+  user-select: text;
+}
+
+.te-apply-file-row.is-interactive {
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.te-apply-file-row.is-interactive:hover {
+  background: var(--my-bg-navigation-hover);
+}
+
+.te-apply-file-row.is-interactive:active {
+  background: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
+.te-apply-file-row.is-interactive:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(-1 * var(--my-focus-width));
+}
+
+.te-apply-file-badge {
+  flex: none;
+  width: 14px;
+  text-align: center;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-medium);
+  line-height: 1;
+  color: var(--my-txt-warning-primary);
+}
+
+.te-apply-file-badge[data-kind='added'] {
+  color: var(--my-txt-success-primary);
+}
+
+.te-apply-file-badge[data-kind='deleted'],
+.te-apply-file-badge[data-kind='danger'] {
+  color: var(--my-txt-danger-primary);
+}
+
+.te-apply-file-badge[data-kind='renamed'] {
+  color: var(--my-txt-info-primary);
+}
+
+.te-apply-file-ident {
   display: flex;
   align-items: baseline;
   gap: var(--my-space-6);
   min-width: 0;
-  padding: var(--my-space-2) var(--my-space-4);
-  border-radius: var(--my-radius-base);
-  line-height: 1.45;
-  user-select: text;
+  flex: 1 1 0;
 }
 
 .te-apply-file-name {
-  flex: 0 0 auto;
-  max-width: 66%;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--my-txt-primary);
   font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
 }
 
 .te-apply-file-row[data-tone='danger'] .te-apply-file-name {
@@ -339,6 +458,31 @@
   font-family: var(--my-font-mono);
   font-size: var(--my-text-2xs);
   color: var(--my-txt-tertiary);
+}
+
+.te-apply-file-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  flex-shrink: 0;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
+}
+
+.te-apply-file-meta {
+  flex-shrink: 0;
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+}
+
+.te-apply-file-diff {
+  padding: 0 var(--my-space-10) var(--my-space-10);
+  min-width: 0;
+}
+
+.te-apply-file-diff .my-git-line-number {
+  white-space: nowrap;
 }
 
 /* ---------------- 工作树资源维护弹层（按需深层入口） ---------------- */
@@ -435,7 +579,9 @@
   .te-dev-trigger,
   .te-apply-row,
   .te-run-row,
-  .te-chevron-flip {
+  .te-chevron-flip,
+  .te-apply-disclosure-trigger,
+  .te-apply-file-row.is-interactive {
     transition: none;
   }
 

@@ -31,6 +31,7 @@ import { checkRelease, localTarget } from './code-delivery-worktree'
 import { memberDirectories } from './member-context'
 import { reviewPage } from './review-links'
 import { inspectDeliveryVerification } from './verification'
+import { resolveEffectiveBase, resolveEffectiveBaseForBranch, resolveTargetBranchName } from './worktree-baseline'
 import { changeBudget, collectTreeDiff } from './worktree-manager'
 
 export interface DeliveryPlan {
@@ -78,8 +79,12 @@ function repositories(session: TaskExecutionSession, versionId?: string) {
   }
   return entries.filter(entry => !additional || !children?.length || entry.key !== '.').map(entry => ({
     ...entry, additional: Boolean(additional), turnId: session.turnDelivery?.commandId,
-    target: targets && Object.hasOwn(targets, entry.key) ? targets[entry.key] :
-      additional ? undefined : entry.baseBranch?.replace(/^refs\/remotes\/[^/]+\//, ''),
+    target: resolveTargetBranchName(
+      workspace,
+      entry.key,
+      additional ? undefined : entry.baseBranch,
+      additional ? (targets ?? null) : targets,
+    ) ?? undefined,
     versionId: versionId ?? session.externalRef?.selectedFixVersionId,
   }))
 }
@@ -113,7 +118,7 @@ function initialMember(session: TaskExecutionSession, repo: Repository, requeste
 
 async function chooseSource(
   session: TaskExecutionSession, member: CodeDeliveryMember, repo: Repository,
-  task: DeliveryCopy, original: DeliveryCopy, changed: string[],
+  task: DeliveryCopy, original: DeliveryCopy, changed: string[], effectiveBase: string,
 ): Promise<DeliveryCopy> {
   const choice = member.choice
   if (task === original) {
@@ -135,15 +140,14 @@ async function chooseSource(
   let sameFiles = false
   if (changed.length && onTarget) {
     const differences = new Set(await changedFilesIgnoreEol(task.root, task.state.tree, original.state.tree, repo.exclude))
-    // An added file already present on both sides can make `git apply --3way` report a conflict.
     sameFiles = changed.every(path => !differences.has(path))
     if (!sameFiles && applied) {
-      sameFiles = await mergedTree(task.root, repo.base!, task.state.tree, original.state.tree, repo.exclude)
+      sameFiles = await mergedTree(task.root, effectiveBase, task.state.tree, original.state.tree, repo.exclude)
         .then(async tree => tree === original.state.tree ||
           (await changedFilesIgnoreEol(task.root, tree, original.state.tree, repo.exclude)).length === 0, () => false)
     }
   }
-  const integrated = onTarget && !task.state.localFiles.length && task.state.head !== repo.base &&
+  const integrated = onTarget && !task.state.localFiles.length && task.state.head !== effectiveBase &&
     await contains(task.root, original.state.head, task.state.head)
   const taskChanged = applied && applied.sourceTree !== task.state.tree &&
     (await changedFilesIgnoreEol(task.root, applied.sourceTree, task.state.tree, repo.exclude)).length > 0
@@ -247,7 +251,7 @@ async function readRemoteFacts(plan: DeliveryPlan, repo: Repository, turnId?: st
   if (choice.isolated && !plan.copy && (plan.additional || choice.fixCommits)) return
   const facts = await divergence(root, member.remoteHead, destination.state.head)
   Object.assign(member, facts)
-  if (!pushed && !facts.outgoing && destination.state.head !== repo.base && member.location === (choice.mode === 'direct' ? 'original' : 'task')) {
+  if (!pushed && !facts.outgoing && destination.state.head !== plan.base && member.location === (choice.mode === 'direct' ? 'original' : 'task')) {
     const relevant = member.records.findLast(record => record.turnId === turnId && record.target === target && record.status === 'succeeded' &&
       (record.action === 'commit' || record.action === 'integrate') && record.head === destination.state.head)
     if (relevant) member.effect = await deliveryEffect(root, relevant, member.remoteHead, repo.exclude)
@@ -272,8 +276,8 @@ async function canPublish(plan: DeliveryPlan, repo: Repository): Promise<boolean
   if (plan.externalCommit) approved.add(plan.externalCommit)
   for (const commit of member.commits) {
     if (approved.has(commit.head)) continue
-    if (!plan.additional && !member.choice.fixCommits && task !== plan.original && repo.base && await contains(root, task.state.head, commit.head) &&
-        await contains(root, commit.head, repo.base) && commit.head !== repo.base) continue
+    if (!plan.additional && !member.choice.fixCommits && task !== plan.original && plan.base && await contains(root, task.state.head, commit.head) &&
+        await contains(root, commit.head, plan.base) && commit.head !== plan.base) continue
     member.problem = '原项目含独立提交，请先在 IDE 中核对并推送。'
     return false
   }
@@ -324,7 +328,7 @@ async function actionsFor(plan: DeliveryPlan, repo: Repository): Promise<void> {
     member.integration = 'update'
     plan.integrateHead = member.remoteHead
   } else if (!review && source === task && task !== original && !await contains(task.root, original.state.head, task.state.head)) {
-    if (!repo.base || !await contains(task.root, task.state.head, repo.base) || !await contains(task.root, original.state.head, repo.base)) {
+    if (!plan.base || !await contains(task.root, task.state.head, plan.base) || !await contains(task.root, original.state.head, plan.base)) {
       member.problem = '任务与目标的起点不一致，请在 IDE 中核对。'
       return
     }
@@ -525,13 +529,17 @@ async function buildPlan(session: TaskExecutionSession, member: CodeDeliveryMemb
   if (!target || target === 'HEAD') throw new Error('请先核对交付目标。')
   if (member.choice.isolated) {
     if (repo.branch && task.state.branch !== repo.branch) throw new Error('请切回任务开始时的分支。')
-    const plan = await isolatedPlan(session, member, repo, task, originalRoot, repo.base, target)
+    const isolatedBase = await resolveEffectiveBaseForBranch(root, repo.base, task.state.head, target)
+    const plan = await isolatedPlan(session, member, repo, task, originalRoot, isolatedBase, target)
     return finishPlan(session, repo, plan)
   }
+  const effectiveBase = isolated
+    ? await resolveEffectiveBase(root, repo.base, task.state.head, originalLight?.light.head)
+    : repo.base
   // When HEAD === base and there are no partially staged files, `localFiles` is provably identical to `diff(base, tree)`.
-  const changed = task.state.head === repo.base && task.state.partial.length === 0
+  const changed = task.state.head === effectiveBase && task.state.partial.length === 0
     ? (task.state.tree === task.state.headTree ? [] : task.state.localFiles)
-    : await changedFiles(root, repo.base, task.state.tree, repo.exclude)
+    : await changedFiles(root, effectiveBase, task.state.tree, repo.exclude)
 
   let original: DeliveryCopy
   if (!isolated) {
@@ -547,8 +555,8 @@ async function buildPlan(session: TaskExecutionSession, member: CodeDeliveryMemb
       originalLight.light.materialized
       || member.choice.location === 'original'
       || applied
-      || (changed.length > 0 && (originalLight.light.clean || touched || (onTarget && originalLight.light.head !== repo.base)))
-      || (!task.state.localFiles.length && task.state.head !== repo.base),
+      || (changed.length > 0 && (originalLight.light.clean || touched || (onTarget && originalLight.light.head !== effectiveBase)))
+      || (!task.state.localFiles.length && task.state.head !== effectiveBase),
     )
     original = needsMaterialize
       ? await materializeDeliveryCopy(originalLight)
@@ -556,7 +564,7 @@ async function buildPlan(session: TaskExecutionSession, member: CodeDeliveryMemb
   }
 
   const source = original.state.tree
-    ? await chooseSource(session, member, repo, task, original, changed)
+    ? await chooseSource(session, member, repo, task, original, changed, effectiveBase)
     : (() => {
       member.needsSource = false
       member.location = 'task'
@@ -565,16 +573,16 @@ async function buildPlan(session: TaskExecutionSession, member: CodeDeliveryMemb
   const destination = member.choice.mode === 'review' ? source : original
   const branch = member.choice.mode === 'direct' ? target : source.state.branch!
   member.head = source.state.head
-  const plan: DeliveryPlan = { member, task, original, source, destination, target, branch, exclude: repo.exclude, tree: source.state.tree, base: repo.base }
-  if (!destination.state.localFiles.length && destination.state.head !== repo.base && changed.length) {
+  const plan: DeliveryPlan = { member, task, original, source, destination, target, branch, exclude: repo.exclude, tree: source.state.tree, base: effectiveBase }
+  if (!destination.state.localFiles.length && destination.state.head !== effectiveBase && changed.length) {
     const turn = session.delivery?.turnChanges?.after?.find(item => item.key === repo.key)
     const applied = session.adoptionRecords?.findLast(item => item.key === repo.key && item.state === 'applied' && item.target === target)
     // A matching task snapshot can identify an external commit. An arbitrary clean checkout cannot.
     if (turn?.tree === destination.state.tree || applied?.afterTree === destination.state.tree ||
-        isolated && task.state.head === destination.state.head && await contains(root, task.state.head, repo.base)) {
+        isolated && task.state.head === destination.state.head && await contains(root, task.state.head, effectiveBase)) {
       plan.externalCommit = destination.state.head
-    } else if (isolated && !task.state.localFiles.length && task.state.head !== repo.base &&
-        await contains(root, task.state.head, repo.base) && await contains(root, destination.state.head, task.state.head)) {
+    } else if (isolated && !task.state.localFiles.length && task.state.head !== effectiveBase &&
+        await contains(root, task.state.head, effectiveBase) && await contains(root, destination.state.head, task.state.head)) {
       plan.externalCommit = task.state.head
     }
   }

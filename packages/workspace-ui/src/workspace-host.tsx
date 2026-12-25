@@ -3,6 +3,90 @@ import { LazyStage } from './controls/PageLoading'
 import { EmptyState } from './controls/ui'
 import type { OpenArtifactFrameProps } from './frame-types'
 
+export type WorkspaceDeliveryFlowState =
+  | 'ready_adopt'
+  | 'conflict'
+  | 'branch_mismatch'
+  | 'check_failed'
+  | 'adopted'
+  | 'delivered'
+  | 'direct_dirty'
+  | 'clean'
+
+export type WorkspaceDeliveryHoverPreview =
+  | 'adopt'
+  | 'push'
+  | 'direct_push'
+  | 'mr'
+  | 'conflict'
+
+export interface WorkspaceDeliveryAlternative {
+  readonly id: string
+  readonly label: string
+  readonly trailing?: string
+  readonly hoverPreview?: WorkspaceDeliveryHoverPreview
+  readonly onSelect: () => void
+}
+
+export interface WorkspaceDeliveryModel {
+  readonly flow: {
+    readonly isWorktree: boolean
+    readonly state: WorkspaceDeliveryFlowState
+    readonly conflictFileCount?: number
+  }
+  readonly primaryAction?: {
+    readonly statusLabel: string
+    readonly statusMeta?: string
+    readonly statusTone?: 'neutral' | 'danger' | 'warning' | 'success'
+    readonly buttonLabel: string
+    readonly buttonTone: 'primary' | 'soft' | 'danger'
+    readonly busy?: boolean
+    readonly hoverPreview?: WorkspaceDeliveryHoverPreview
+    readonly onExecute: () => void
+    readonly alternatives?: readonly WorkspaceDeliveryAlternative[]
+  }
+  readonly settledStatus?: {
+    readonly label: string
+    readonly trailing?: string
+    readonly trailingMono?: boolean
+    readonly tone: 'success' | 'neutral'
+  }
+  readonly conditionalAlert?: {
+    readonly tone: 'danger' | 'warning' | 'info' | 'neutral'
+    readonly label: string
+    readonly meta?: string
+    readonly actionLabel: string
+    readonly busy?: boolean
+    readonly onAction: () => void
+    readonly failedDetails?: readonly { readonly command: string; readonly exitCode: number | null }[]
+    readonly onOpenLogs?: () => void
+  }
+  readonly ticketRow?: {
+    readonly keyLabel: string
+    readonly submitted?: boolean
+    readonly primaryHighlight?: boolean
+    readonly busy?: boolean
+    readonly canSubmit: boolean
+    readonly onSubmit?: () => void
+    readonly canSync?: boolean
+    readonly synced?: boolean
+    readonly syncLabel?: string
+    readonly onSync?: () => void
+    readonly externalUrl?: string
+    readonly commandCount?: number
+    readonly onOpenLogs?: () => void
+  }
+  readonly branchMenuExtras?: {
+    readonly canRevertTurn?: boolean
+    readonly onRevertTurn?: () => void
+    readonly nonCodeArtifactCount?: number
+    readonly onOpenArtifacts?: () => void
+    readonly onOpenReviewSession?: () => void
+  }
+  readonly errorText?: string | null
+  readonly onDismissError?: () => void
+}
+
 export interface EmbeddedCruxChatConfig {
   onClose: () => void
   onOpenSettings?: (agentId: string) => void
@@ -36,8 +120,13 @@ export interface EmbeddedCruxChatConfig {
     readonly composerDock?: ReactNode
     readonly taskResult?: ReactNode
     readonly headerActions?: ReactNode
-    /** 统一顶栏工作区浮层的任务执行扩展钩子（隔离副本清理、提交历史、协作动作等） */
+    /** 统一顶栏工作区浮层的任务执行扩展钩子（结构化交付模型、隔离副本清理、提交历史、协作动作等） */
     readonly workspacePopoverExtras?: {
+      readonly badge?: {
+        readonly tone: 'danger' | 'warning' | 'info' | 'success'
+        readonly tooltip?: string
+      } | null
+      readonly deliveryModel?: WorkspaceDeliveryModel
       readonly onOpenGitHistory?: (targetRoot?: string, initialTab?: 'workspace' | 'history') => void
       readonly onOpenWorktree?: () => void
       readonly onOpenParentSession?: () => void

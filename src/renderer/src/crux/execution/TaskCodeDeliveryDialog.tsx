@@ -9,7 +9,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { api, hasIpc } from '@/api'
 import { TaskMemberApplications } from '@/applications/TaskMemberApplications'
 import { Select } from '@/components/Select'
-import { splitDisplayFilePath } from '@/conversation-workbench/turnChangedFiles'
 import { Button, Checkbox, DisclosureGrid, LazyStage, Modal, Segmented, SummaryDisclosure, Tooltip } from '@/my/ui'
 import { useInteractionActive, useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
 import type { TaskAdoptionMember, TaskAdoptionPreview } from '@shared/task-adoption'
@@ -19,6 +18,7 @@ import type {
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { currentPush, unresolvedReleases, type TaskReleaseRecord } from '@shared/task-release'
 import { GitDeliveryGraph, type GitDeliveryGraphPhase } from './GitDeliveryGraph'
+import { AdoptionFileList, buildMemberDiffLookup } from './TaskAdoptionDialog'
 import { TaskCodeDeliveryReview } from './TaskCodeDeliveryReview'
 import { TaskEditorActions } from './TaskEditorActions'
 import { TaskRelease } from './TaskRelease'
@@ -219,35 +219,6 @@ function resolveGraphPhase(params: {
   return 'hover-commit-local'
 }
 
-function AdoptFilePathList({
-  title,
-  paths,
-  tone,
-}: {
-  title: string
-  paths: readonly string[]
-  tone?: 'danger'
-}): JSX.Element {
-  return (
-    <div className="min-w-0">
-      <span className={tone === 'danger' ? 'te-apply-section-title text-my-danger-text' : 'te-apply-section-title'}>
-        {title}
-      </span>
-      <ul className="te-apply-files my-scrollbar">
-        {paths.map(path => {
-          const { fileName, compactDirectory } = splitDisplayFilePath(path)
-          return (
-            <li key={path} className="te-apply-file-row" data-tone={tone} title={path}>
-              <span className="te-apply-file-name">{fileName}</span>
-              {compactDirectory && <span className="te-apply-file-dir">{compactDirectory}</span>}
-            </li>
-          )
-        })}
-      </ul>
-    </div>
-  )
-}
-
 function DeliveryRoute({
   session,
   member,
@@ -304,6 +275,7 @@ function DeliveryRoute({
         fileCount={fileCount}
         phase={graphPhase}
         loopPreview={loopPreview}
+        localOnly={isAdoptTab}
         statusText={isAdoptTab ? (adoptProblem ? '待核对' : undefined) : (member.problem ? '待核对' : undefined)}
       />
     )}
@@ -393,10 +365,20 @@ function DeliveryRoute({
     {isAdoptTab && Boolean(adoptConflictFiles?.length || adoptLocalFiles?.length) && (
       <div className="flex min-w-0 flex-col gap-2">
         {adoptConflictFiles && adoptConflictFiles.length > 0 && (
-          <AdoptFilePathList title="冲突文件" paths={adoptConflictFiles} tone="danger" />
+          <AdoptionFileList
+            title="冲突文件"
+            count={adoptConflictFiles.length}
+            paths={adoptConflictFiles}
+            diffLookup={buildMemberDiffLookup(session.delivery?.files, member.key)}
+            tone="danger"
+          />
         )}
         {adoptLocalFiles && adoptLocalFiles.length > 0 && (
-          <AdoptFilePathList title="原项目未提交" paths={adoptLocalFiles} />
+          <AdoptionFileList
+            title="原项目未提交"
+            count={adoptLocalFiles.length}
+            paths={adoptLocalFiles}
+          />
         )}
       </div>
     )}
@@ -686,7 +668,6 @@ function resolveRepoRowMeta(params: {
     const fileCount = adoptMember ? adoptMember.files.length : (item.files.length || item.availablePaths.length)
     const unverified = adoptMember?.state === 'unverified' || Boolean(adoptMember?.pendingRecordAt)
     const conflict = adoptMember?.state === 'conflict' || Boolean(adoptMember?.conflictFiles?.length)
-    const drifted = adoptMember?.state === 'target_drifted' || Boolean(adoptMember?.targetDrifted)
     const adopted = !unverified && Boolean(adoptMember?.applied || adoptedKeys.has(item.key) || (!adoptMember && item.location === 'original' && !item.needsSource))
     const mismatch = adoptMember?.state === 'branch_mismatch' || Boolean(adoptMember
       ? (adoptMember.branch && adoptMember.target && adoptMember.branch !== adoptMember.target)
@@ -697,11 +678,9 @@ function resolveRepoRowMeta(params: {
     if (mismatch) return { lead: 'warning', label: '分支不符', tone: 'warning', fileCount }
     if (adoptMember?.problem) return { lead: 'warning', label: '待核对', tone: 'warning', fileCount }
     if (eligibleSet.has(item.key)) {
-      if (drifted) return { lead: 'checkbox', label: '目标已更新', tone: 'warning', fileCount }
       if (adoptMember?.jiraMismatch) return { lead: 'checkbox', label: '版本不同', tone: 'warning', fileCount }
       return { lead: 'checkbox', label: '待合回', tone: 'default', fileCount }
     }
-    if (drifted) return { lead: 'warning', label: '目标已更新', tone: 'warning', fileCount }
     if (adoptionLoading && !adoptMember) return { lead: 'idle', label: '', tone: 'muted', fileCount }
     if (adoptionError && !adoptMember && fileCount > 0) return { lead: 'warning', label: '核对失败', tone: 'warning', fileCount }
     return { lead: 'idle', label: fileCount > 0 ? '待核对' : '无改动', tone: fileCount > 0 ? 'warning' : 'muted', fileCount }

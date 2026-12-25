@@ -1,11 +1,12 @@
 import './task-execution.css'
 import './task-development.css'
 import { ArrowRight, Check, ChevronRight, FileDiff, GitBranch, GitCommitHorizontal, Loader2, RefreshCw, Sparkles, TriangleAlert, X } from 'lucide-react'
-import { useEffect, useLayoutEffect, useState, type JSX } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useState, type JSX } from 'react'
 import { splitDisplayFilePath } from '@/conversation-workbench/turnChangedFiles'
+import { UnifiedDiff } from '@/my/git/UnifiedDiff'
 import { Button, Checkbox, DisclosureGrid, LazyStage, Modal, SummaryDisclosure, Tooltip } from '@/my/ui'
 import type { TaskAdoptionMember, TaskAdoptionPreview } from '@shared/task-adoption'
-import type { TaskExecutionResult, TaskExecutionSession } from '@shared/task-execution-session'
+import type { TaskExecutionDiffFile, TaskExecutionResult, TaskExecutionSession } from '@shared/task-execution-session'
 import { GitDeliveryGraph, type GitDeliveryGraphPhase } from './GitDeliveryGraph'
 import { TaskEditorActions } from './TaskEditorActions'
 import { taskExecutionApi } from './api'
@@ -45,39 +46,194 @@ function resolveWorktreeHint(session: TaskExecutionSession, memberKey: string): 
   return raw.replace(/\\/g, '/').split('/').filter(Boolean).at(-1) ?? null
 }
 
-function FilePathList({
+const DIFF_STATUS_LETTER: Record<TaskExecutionDiffFile['status'], string> = {
+  added: 'A',
+  modified: 'M',
+  deleted: 'D',
+  renamed: 'R',
+}
+
+export function buildMemberDiffLookup(
+  deliveryFiles: readonly TaskExecutionDiffFile[] | undefined,
+  memberKey: string,
+): ReadonlyMap<string, TaskExecutionDiffFile> {
+  const map = new Map<string, TaskExecutionDiffFile>()
+  if (!deliveryFiles?.length) return map
+  const normalizedPrefix = memberKey !== '.' ? `${memberKey.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')}/` : ''
+  for (const file of deliveryFiles) {
+    const normalizedPath = file.path.replace(/\\/g, '/').replace(/^\.\//, '')
+    if (normalizedPrefix) {
+      if (normalizedPath.startsWith(normalizedPrefix)) {
+        map.set(normalizedPath.slice(normalizedPrefix.length), file)
+      }
+    } else {
+      map.set(normalizedPath, file)
+    }
+  }
+  return map
+}
+
+function AdoptionFileRow({
+  path,
+  file,
+  tone,
+  animated,
+}: {
+  path: string
+  file?: TaskExecutionDiffFile
+  tone?: 'danger'
+  animated: boolean
+}): JSX.Element {
+  const [expanded, setExpanded] = useState(false)
+  const diffId = useId()
+  const { fileName, compactDirectory } = splitDisplayFilePath(path)
+  const canInspect = Boolean(file && (file.patch || file.binary))
+  const statusKind = file?.status
+  const statusLetter = statusKind ? DIFF_STATUS_LETTER[statusKind] : null
+
+  const rowInner = (
+    <>
+      {canInspect && (
+        <ChevronRight
+          size={12}
+          className="my-disclosure-chevron shrink-0 text-my-icon-tertiary"
+          data-open={expanded || undefined}
+          aria-hidden="true"
+        />
+      )}
+      {statusLetter ? (
+        <span
+          className="te-apply-file-badge"
+          data-kind={tone === 'danger' ? 'danger' : statusKind}
+          aria-hidden="true"
+        >
+          {statusLetter}
+        </span>
+      ) : (
+        <FileDiff
+          size={12}
+          className={tone === 'danger' ? 'shrink-0 text-my-danger-text' : 'shrink-0 text-my-icon-tertiary'}
+          aria-hidden="true"
+        />
+      )}
+      <span className="te-apply-file-ident">
+        <span className="te-apply-file-name">{fileName}</span>
+        {compactDirectory && <span className="te-apply-file-dir">{compactDirectory}</span>}
+      </span>
+      {file && (
+        file.binary ? (
+          <span className="te-apply-file-meta">二进制</span>
+        ) : (file.additions > 0 || file.deletions > 0) ? (
+          <span className="te-apply-file-stats tabular-nums">
+            {file.additions > 0 && <span className="te-stat-add">+{file.additions}</span>}
+            {file.deletions > 0 && <span className="te-stat-del">−{file.deletions}</span>}
+          </span>
+        ) : null
+      )}
+    </>
+  )
+
+  return (
+    <li className="te-apply-file-item" data-tone={tone} data-open={expanded || undefined}>
+      {canInspect ? (
+        <button
+          type="button"
+          className="te-apply-file-row is-interactive"
+          data-tone={tone}
+          aria-expanded={expanded}
+          aria-controls={expanded ? diffId : undefined}
+          title={path}
+          onClick={() => setExpanded(prev => !prev)}
+        >
+          {rowInner}
+        </button>
+      ) : (
+        <div className="te-apply-file-row" data-tone={tone} title={path}>
+          {rowInner}
+        </div>
+      )}
+      {canInspect && file && (
+        <DisclosureGrid mode="flow" open={expanded} animated={animated}>
+          <div id={diffId} className="te-apply-file-diff">
+            <UnifiedDiff
+              hideStatsBar
+              value={{
+                diff: file.patch ?? '',
+                added: file.additions,
+                removed: file.deletions,
+                binary: Boolean(file.binary),
+                truncated: false,
+              }}
+            />
+          </div>
+        </DisclosureGrid>
+      )}
+    </li>
+  )
+}
+
+export function AdoptionFileList({
   title,
+  count,
   paths,
+  diffLookup,
   tone,
   headerExtra,
 }: {
   title?: string
+  count?: number
   paths: readonly string[]
+  diffLookup?: ReadonlyMap<string, TaskExecutionDiffFile>
   tone?: 'danger'
   headerExtra?: JSX.Element
 }): JSX.Element {
+  const totals = useMemo(() => {
+    if (!diffLookup?.size) return null
+    let additions = 0
+    let deletions = 0
+    let matched = 0
+    for (const path of paths) {
+      const item = diffLookup.get(path)
+      if (!item) continue
+      matched += 1
+      additions += item.additions
+      deletions += item.deletions
+    }
+    return matched > 0 && (additions > 0 || deletions > 0) ? { additions, deletions } : null
+  }, [diffLookup, paths])
+
+  const animated = paths.length <= 40
   return (
-    <div className="min-w-0">
-      {(title || headerExtra) && (
-        <div className="te-apply-section-head">
+    <div className="te-apply-file-card" data-tone={tone}>
+      {(title || totals || headerExtra) && (
+        <div className="te-apply-file-card-head">
           {title && (
             <span className={tone === 'danger' ? 'te-apply-section-title text-my-danger-text' : 'te-apply-section-title'}>
               {title}
+              {count !== undefined && <span className="te-apply-section-count tabular-nums">{count}</span>}
             </span>
           )}
-          {headerExtra}
+          <div className="te-apply-file-card-meta">
+            {totals && (
+              <span className="te-apply-file-stats tabular-nums">
+                {totals.additions > 0 && <span className="te-stat-add">+{totals.additions}</span>}
+                {totals.deletions > 0 && <span className="te-stat-del">−{totals.deletions}</span>}
+              </span>
+            )}
+            {headerExtra}
+          </div>
         </div>
       )}
       <ul className="te-apply-files my-scrollbar">
-        {paths.map(path => {
-          const { fileName, compactDirectory } = splitDisplayFilePath(path)
-          return (
-            <li key={path} className="te-apply-file-row" data-tone={tone} title={path}>
-              <span className="te-apply-file-name">{fileName}</span>
-              {compactDirectory && <span className="te-apply-file-dir">{compactDirectory}</span>}
-            </li>
-          )
-        })}
+        {paths.map(path => (
+          <AdoptionFileRow
+            key={path}
+            path={path}
+            file={diffLookup?.get(path)}
+            tone={tone}
+            animated={animated}
+          />
+        ))}
       </ul>
     </div>
   )
@@ -99,16 +255,17 @@ function splitConflictFiles(item: TaskAdoptionMember): {
 function SingleRepositoryBody({
   sessionId,
   item,
+  diffLookup,
   received,
 }: {
   sessionId: string
   item: TaskAdoptionMember
+  diffLookup: ReadonlyMap<string, TaskExecutionDiffFile>
   received: boolean
 }): JSX.Element {
   const mismatch = item.state === 'branch_mismatch' || Boolean(item.branch && item.target && item.target !== item.branch)
   const isUnverified = item.state === 'unverified' || Boolean(item.pendingRecordAt)
   const isConflict = item.state === 'conflict' || Boolean(item.conflictFiles?.length)
-  const isDrifted = item.state === 'target_drifted' || Boolean(item.targetDrifted)
   const blocked = !item.applied && !selectable(item)
   const { conflictFiles, cleanFiles } = splitConflictFiles(item)
   const localFiles = item.localFiles ?? []
@@ -122,8 +279,7 @@ function SingleRepositoryBody({
             <span className="my-item-title truncate" title={item.name}>{item.name}</span>
             {item.applied && !isUnverified ? <span className="shrink-0 text-my-xs text-my-success-text">已合回</span>
               : isUnverified ? <span className="shrink-0 text-my-xs text-my-warning-text">待核对</span>
-                : isDrifted && !isConflict ? <span className="shrink-0 text-my-xs text-my-warning-text">目标已更新</span>
-                  : item.dirty && !isConflict && <span className="shrink-0 text-my-xs text-my-secondary">本地有修改</span>}
+                : item.dirty && !isConflict && <span className="shrink-0 text-my-xs text-my-tertiary">本地有修改</span>}
           </div>
           {branchText && (
             <div className="mt-1 flex min-w-0 items-center gap-1.5 text-my-xs text-my-tertiary">
@@ -148,28 +304,40 @@ function SingleRepositoryBody({
 
       {mismatch && item.target && (
         <div className="te-apply-notice" data-tone="warning" role="status">
-          原项目当前在 {item.branch ?? '分离 HEAD'}，请切回 {item.target}
+          <TriangleAlert size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            原项目当前在 <code className="font-mono text-my-2xs">{item.branch ?? '分离 HEAD'}</code>，请切回 <code className="font-mono text-my-2xs">{item.target}</code>
+          </span>
         </div>
       )}
       {!mismatch && !isConflict && blocked && item.problem && (
         <div className="te-apply-notice" data-tone="warning" role="status">
-          {item.problem}
+          <TriangleAlert size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">{item.problem}</span>
         </div>
       )}
       {!blocked && !item.applied && item.jiraMismatch && (
         <div className="te-apply-notice" data-tone="warning" role="status">
-          Jira 修复版本 {item.jiraMismatch.jiraVersion} ≠ 当前目标 {item.jiraMismatch.targetBranch}
+          <TriangleAlert size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">
+            Jira 修复版本 <code className="font-mono text-my-2xs">{item.jiraMismatch.jiraVersion}</code> ≠ 当前目标 <code className="font-mono text-my-2xs">{item.jiraMismatch.targetBranch}</code>
+          </span>
         </div>
       )}
 
       {isConflict && conflictFiles.length > 0 && (
-        <div className="te-apply-conflict-panel">
-          <FilePathList title={`冲突文件 (${conflictFiles.length})`} paths={conflictFiles} tone="danger" />
-        </div>
+        <AdoptionFileList
+          title="冲突文件"
+          count={conflictFiles.length}
+          paths={conflictFiles}
+          diffLookup={diffLookup}
+          tone="danger"
+        />
       )}
       {isConflict && conflictFiles.length === 0 && item.problem && (
         <div className="te-apply-notice" data-tone="danger" role="status">
-          {item.problem}
+          <TriangleAlert size={13} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span className="min-w-0 flex-1">{item.problem}</span>
         </div>
       )}
 
@@ -180,14 +348,16 @@ function SingleRepositoryBody({
             summaryClassName="te-apply-disclosure-trigger"
             summary={`其余 ${cleanFiles.length} 个无冲突文件`}
           >
-            <FilePathList paths={cleanFiles} />
+            <AdoptionFileList paths={cleanFiles} diffLookup={diffLookup} />
           </SummaryDisclosure>
         )
       ) : (
         cleanFiles.length > 0 && (
-          <FilePathList
-            title={item.applied && !isUnverified ? `已合回文件 (${cleanFiles.length})` : `待合回改动 (${cleanFiles.length})`}
+          <AdoptionFileList
+            title={item.applied && !isUnverified ? '已合回文件' : '待合回改动'}
+            count={cleanFiles.length}
             paths={cleanFiles}
+            diffLookup={diffLookup}
           />
         )
       )}
@@ -198,16 +368,17 @@ function SingleRepositoryBody({
           summaryClassName="te-apply-disclosure-trigger"
           summary={`原项目未提交 (${localFiles.length})`}
         >
-          <FilePathList paths={localFiles} />
+          <AdoptionFileList paths={localFiles} />
         </SummaryDisclosure>
       )}
     </div>
   )
 }
 
-function RepositoryRow({ sessionId, item, checked, disabled, onChange, received }: {
+function RepositoryRow({ sessionId, item, diffLookup, checked, disabled, onChange, received }: {
   sessionId: string
   item: TaskAdoptionMember
+  diffLookup: ReadonlyMap<string, TaskExecutionDiffFile>
   checked: boolean
   disabled: boolean
   onChange: (checked: boolean) => void
@@ -217,7 +388,6 @@ function RepositoryRow({ sessionId, item, checked, disabled, onChange, received 
   const mismatch = item.state === 'branch_mismatch' || Boolean(item.branch && item.target && item.target !== item.branch)
   const isUnverified = item.state === 'unverified' || Boolean(item.pendingRecordAt)
   const isConflict = item.state === 'conflict' || Boolean(item.conflictFiles?.length)
-  const isDrifted = item.state === 'target_drifted' || Boolean(item.targetDrifted)
   const blocked = !item.applied && !selectable(item)
   const { conflictFiles, cleanFiles } = splitConflictFiles(item)
   const totalFiles = conflictFiles.length + cleanFiles.length + (item.localFiles?.length ?? 0)
@@ -245,8 +415,7 @@ function RepositoryRow({ sessionId, item, checked, disabled, onChange, received 
             {item.applied && !isUnverified ? <span className="shrink-0 text-my-xs text-my-success-text">已合回</span>
               : isUnverified ? <span className="shrink-0 text-my-xs text-my-warning-text">待核对</span>
                 : isConflict ? <span className="shrink-0 text-my-xs text-my-danger-text">{conflictFiles.length > 0 ? `${conflictFiles.length} 个冲突` : '合并冲突'}</span>
-                  : isDrifted ? <span className="shrink-0 text-my-xs text-my-warning-text">目标已更新</span>
-                    : item.dirty && <span className="shrink-0 text-my-xs text-my-secondary">本地有修改</span>}
+                  : item.dirty && <span className="shrink-0 text-my-xs text-my-tertiary">本地有修改</span>}
           </span>
           {item.branch && <span className="flex min-w-0 items-center gap-x-1.5 text-my-xs">
             <GitBranch size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
@@ -273,21 +442,21 @@ function RepositoryRow({ sessionId, item, checked, disabled, onChange, received 
       <div className="te-apply-detail">
         {!item.branch && item.target && <p className="truncate font-mono text-my-2xs" title={item.target}>目标分支 {item.target}</p>}
         {conflictFiles.length > 0 && (
-          <div className="te-apply-conflict-panel">
-            <FilePathList
-              title={`冲突文件 (${conflictFiles.length})`}
-              paths={conflictFiles}
-              tone="danger"
-              headerExtra={(
-                <TaskEditorActions
-                  sessionId={sessionId}
-                  memberKey={item.key}
-                  location="original"
-                  alternateLocation={{ location: 'task', label: '在 IDE 中打开任务副本' }}
-                />
-              )}
-            />
-          </div>
+          <AdoptionFileList
+            title="冲突文件"
+            count={conflictFiles.length}
+            paths={conflictFiles}
+            diffLookup={diffLookup}
+            tone="danger"
+            headerExtra={(
+              <TaskEditorActions
+                sessionId={sessionId}
+                memberKey={item.key}
+                location="original"
+                alternateLocation={{ location: 'task', label: '在 IDE 中打开任务副本' }}
+              />
+            )}
+          />
         )}
         {mismatch && conflictFiles.length === 0 && (
           <div className="flex justify-end">
@@ -306,14 +475,16 @@ function RepositoryRow({ sessionId, item, checked, disabled, onChange, received 
               summaryClassName="te-apply-disclosure-trigger"
               summary={`其余 ${cleanFiles.length} 个无冲突文件`}
             >
-              <FilePathList paths={cleanFiles} />
+              <AdoptionFileList paths={cleanFiles} diffLookup={diffLookup} />
             </SummaryDisclosure>
           )
         ) : (
           cleanFiles.length > 0 && (
-            <FilePathList
-              title={item.applied && !isUnverified ? `已合回文件 (${cleanFiles.length})` : `待合回改动 (${cleanFiles.length})`}
+            <AdoptionFileList
+              title={item.applied && !isUnverified ? '已合回文件' : '待合回改动'}
+              count={cleanFiles.length}
               paths={cleanFiles}
+              diffLookup={diffLookup}
             />
           )
         )}
@@ -323,7 +494,7 @@ function RepositoryRow({ sessionId, item, checked, disabled, onChange, received 
             summaryClassName="te-apply-disclosure-trigger"
             summary={`原项目未提交 (${item.localFiles.length})`}
           >
-            <FilePathList paths={item.localFiles} />
+            <AdoptionFileList paths={item.localFiles} />
           </SummaryDisclosure>
         )}
       </div>
@@ -501,10 +672,10 @@ export function TaskAdoptionDialog({
           </Tooltip>
         </div>
       </header>
-      <div className="te-dev-content my-scrollbar py-3" aria-busy={busy}>
+      <div className="te-dev-content my-scrollbar" aria-busy={busy}>
         <LazyStage layout="flow" variant="subview" loading={!preview && loading} label="核对分支">
           {!hasConflict && heroRow && (
-            <div className="pb-2">
+            <div className="pb-3">
               <GitDeliveryGraph
                 isolation="worktree"
                 sourceBranch={resolveWorktreeBranch(session, heroRow.key)}
@@ -513,17 +684,32 @@ export function TaskAdoptionDialog({
                 fileCount={selectedFiles || heroRow.files.length}
                 phase={graphPhase}
                 loopPreview={hoverApply}
+                localOnly
                 compact
               />
             </div>
           )}
           {preview && !rows.length && <p role="status" className="py-4 text-center text-my-xs">暂无改动</p>}
           {rows.length === 1 ? (
-            <SingleRepositoryBody sessionId={session.id} item={rows[0]} received={receipt.includes(rows[0].key)} />
+            <SingleRepositoryBody
+              sessionId={session.id}
+              item={rows[0]}
+              diffLookup={buildMemberDiffLookup(session.delivery?.files, rows[0].key)}
+              received={receipt.includes(rows[0].key)}
+            />
           ) : (
-            rows.map(item => <RepositoryRow key={item.key} sessionId={session.id} item={item} disabled={busy}
-              checked={selected.includes(item.key)} received={receipt.includes(item.key)}
-              onChange={checked => setSelected(keys => checked ? [...keys, item.key] : keys.filter(key => key !== item.key))} />)
+            rows.map(item => (
+              <RepositoryRow
+                key={item.key}
+                sessionId={session.id}
+                item={item}
+                diffLookup={buildMemberDiffLookup(session.delivery?.files, item.key)}
+                disabled={busy}
+                checked={selected.includes(item.key)}
+                received={receipt.includes(item.key)}
+                onChange={checked => setSelected(keys => checked ? [...keys, item.key] : keys.filter(key => key !== item.key))}
+              />
+            ))
           )}
           {error && <p className="te-alert-inline my-decision-enter" role="alert">{error}</p>}
         </LazyStage>

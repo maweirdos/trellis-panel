@@ -120,7 +120,7 @@ export interface ConversationFullscreenToolbarProps {
   readonly activeTab: 'conversation' | 'panel'
   readonly onSelectConversation: () => void
   readonly onSelectSurface: (surfaceId: string) => void
-  readonly onCloseTab?: (surface: ConversationRightPanelSurface) => void
+  readonly onCloseSurface?: (surface: ConversationRightPanelSurface) => void
   readonly onExitFullscreen: () => void
   readonly threadTitle: (threadId: string) => string | undefined
   readonly surfaceActions?: (surface: ConversationRightPanelSurface) => ReactNode
@@ -134,7 +134,7 @@ export function ConversationFullscreenToolbar({
   activeTab,
   onSelectConversation,
   onSelectSurface,
-  onCloseTab,
+  onCloseSurface,
   onExitFullscreen,
   threadTitle,
   surfaceActions,
@@ -146,12 +146,15 @@ export function ConversationFullscreenToolbar({
   const activeActions = activeTab === 'panel' && activeSurface ? surfaceActions?.(activeSurface) : null
 
   const closeSurface = (surface: ConversationRightPanelSurface): void => {
+    if (onCloseSurface) {
+      onCloseSurface(surface)
+      return
+    }
     if (surfaces.length === 1) {
       onExitFullscreen()
       panel.hide()
     }
     panel.close(surface.id)
-    onCloseTab?.(surface)
   }
 
   const focusTabKey = (key: string): void => {
@@ -311,7 +314,7 @@ export function ConversationRightPanel({
   launcher,
   onToggleExpand,
   onHide,
-  onCloseTab,
+  onCloseSurface,
   threadTitle,
   surfaceActions,
   children,
@@ -325,7 +328,7 @@ export function ConversationRightPanel({
   launcher?: ReactNode
   onToggleExpand?(): void
   onHide(): void
-  onCloseTab?(surface: ConversationRightPanelSurface): void
+  onCloseSurface?(surface: ConversationRightPanelSurface): void
   threadTitle(threadId: string): string | undefined
   surfaceActions?(surface: ConversationRightPanelSurface): ReactNode
   children(surface: ConversationRightPanelSurface, selected: boolean): ReactNode
@@ -347,10 +350,15 @@ export function ConversationRightPanel({
   const { state, active } = panel
   const isOpen = state.isOpen
   const presence = usePresence(isOpen)
-  const lastSnapshotRef = useRef<{ active: ConversationRightPanelSurface | undefined; surfaces: readonly ConversationRightPanelSurface[] } | null>(null)
-  if (isOpen) lastSnapshotRef.current = { active, surfaces: state.surfaces }
+  const lastSnapshotRef = useRef<{
+    active: ConversationRightPanelSurface | undefined
+    surfaces: readonly ConversationRightPanelSurface[]
+    hideToolbar: boolean
+  } | null>(null)
+  if (isOpen) lastSnapshotRef.current = { active, surfaces: state.surfaces, hideToolbar }
   const renderedActive = isOpen ? active : lastSnapshotRef.current?.active
   const renderedSurfaces = isOpen ? state.surfaces : (lastSnapshotRef.current?.surfaces ?? state.surfaces)
+  const effectiveHideToolbar = isOpen ? hideToolbar : (lastSnapshotRef.current?.hideToolbar ?? hideToolbar)
 
   useEffect(() => () => {
     dragCleanupRef.current?.()
@@ -540,10 +548,15 @@ export function ConversationRightPanel({
     panel.activate(surfaceId)
   }
   const close = (surface: ConversationRightPanelSurface): void => {
-    if (surface.id === active?.id) focusTabs.current = true
-    panel.close(surface.id)
+    const closingLast = state.surfaces.length <= 1
+    if (!closingLast && surface.id === active?.id) focusTabs.current = true
     positions.current.delete(surface.id)
-    onCloseTab?.(surface)
+    if (onCloseSurface) {
+      onCloseSurface(surface)
+    } else {
+      panel.close(surface.id)
+      if (closingLast) onHide()
+    }
   }
   const onKey = (event: KeyboardEvent<HTMLButtonElement>, surface: ConversationRightPanelSurface, index: number): void => {
     const last = renderedSurfaces.length - 1
@@ -565,7 +578,7 @@ export function ConversationRightPanel({
   const hasMultipleTabs = renderedSurfaces.length > 1
   const activeSurfaceActions = renderedActive ? surfaceActions?.(renderedActive) : null
   const showLauncher = !renderedActive
-  const toolbarHidden = hideToolbar && !showLauncher
+  const toolbarHidden = effectiveHideToolbar && !showLauncher
 
   const content = (renderedActive || launcher) ? <div className="conversation-right-surface">
     {!toolbarHidden && (

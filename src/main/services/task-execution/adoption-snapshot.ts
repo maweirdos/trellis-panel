@@ -3,12 +3,12 @@ import { lstat, open, readlink, realpath } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { ensureNoActiveWorktreeFilters } from '@main/services/git-filter-safety'
 import { checkedDirectory, directoryIdentity, hash, pathKey, readRegular } from '@main/services/private-conversations/files'
+import { OID_RE } from './worktree-baseline'
 import { adoptionGit as git, isEphemeralWorktreeNoisePath } from './worktree-manager'
 
 const environment = { GIT_NO_REPLACE_OBJECTS: '1', GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0' }
 const diffOptions = ['diff', '--no-ext-diff', '--no-textconv', '--no-renames']
 const blockingOperationMarkers = ['MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'sequencer']
-const OID_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
 const COMMIT_TREE_CACHE_MAX = 512
 const commitTreeCache = new Map<string, string>()
 const inFlightCommitTrees = new Map<string, Promise<string>>()
@@ -785,38 +785,39 @@ export class MergeConflictError extends Error {
   }
 }
 
-function collectGitErrorOutput(error: unknown): string {
-  const parts: string[] = []
-  const seen = new Set<unknown>()
-  let cursor: unknown = error
-  while (cursor && typeof cursor === 'object' && !seen.has(cursor)) {
-    seen.add(cursor)
-    const rec = cursor as { message?: unknown; stderr?: unknown; stdout?: unknown; cause?: unknown }
-    if (typeof rec.stderr === 'string') parts.push(rec.stderr)
-    else if (Buffer.isBuffer(rec.stderr)) parts.push(rec.stderr.toString('utf8'))
-    if (typeof rec.stdout === 'string') parts.push(rec.stdout)
-    else if (Buffer.isBuffer(rec.stdout)) parts.push(rec.stdout.toString('utf8'))
-    if (typeof rec.message === 'string') parts.push(rec.message)
-    cursor = rec.cause
+function isExcludedPath(relPath: string, exclude: readonly string[]): boolean {
+  if (!exclude.length) return false
+  const normalized = relPath.replace(/\\/g, '/').replace(/^\/+/, '')
+  for (const raw of exclude) {
+    const prefix = raw.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    if (!prefix) continue
+    if (normalized === prefix || normalized.startsWith(`${prefix}/`)) return true
   }
-  return parts.join('\n')
+  return false
 }
 
-function parseConflictPathsFromGitOutput(output: string): string[] {
-  const files = new Set<string>()
-  for (const rawLine of output.split(/\r?\n/)) {
-    const line = rawLine.trim()
-    if (!line) continue
-    let match = /^error:\s*patch failed:\s*(.+?):\d+$/.exec(line)
-    if (match?.[1]) { files.add(match[1].trim()); continue }
-    match = /^error:\s*(.+?):\s*(?:patch does not apply|already exists in index|does not exist in index|cannot read the current contents)/.exec(line)
-    if (match?.[1]) { files.add(match[1].trim()); continue }
-    match = /^U\s+(.+)$/.exec(line)
-    if (match?.[1]) { files.add(match[1].trim()); continue }
-    match = /^CONFLICT \([^)]*\):.*?\sin\s+(.+)$/.exec(line)
-    if (match?.[1]) { files.add(match[1].trim()); continue }
+async function resolveTreeOid(root: string, treeish: string): Promise<string> {
+  const oid = (await git.text(['rev-parse', '--verify', `${treeish}^{tree}`], {
+    cwd: root,
+    envExtra: environment,
+  })).stdout.trim()
+  if (!OID_RE.test(oid)) throw new Error('无法确认三方合并基线树对象，请重新预览。')
+  return oid
+}
+
+async function assertNoSpecialModes(root: string, from: string, to: string, exclude: string[]): Promise<void> {
+  if (from === to) return
+  const args = [...diffOptions, '--raw', '-z', from, to, '--', '.', ...git.buildExcludePathspecs(exclude)]
+  const raw = await git.buffer(args, { cwd: root, envExtra: environment })
+  const tokens = new TextDecoder('utf-8', { fatal: true }).decode(raw).split('\0')
+  for (let i = 0; i + 1 < tokens.length; i += 2) {
+    const meta = tokens[i]
+    if (!meta?.startsWith(':')) continue
+    const [oldMode, newMode] = meta.slice(1).split(' ')
+    if (oldMode === '120000' || newMode === '120000' || oldMode === '160000' || newMode === '160000') {
+      throw new Error('改动涉及链接或子模块指针，请手动核对。')
+    }
   }
-  return [...files].filter(path => path.length > 0 && !path.startsWith('('))
 }
 
 export async function targetDriftCount(
@@ -840,46 +841,49 @@ export async function targetDriftCount(
   }
 }
 
-/** Merge the source delta into a private index containing the *working* target, including local edits. */
+/**
+ * 基于 Git 原生 ORT 引擎（`git merge-tree --write-tree --merge-base`）在对象库内无副作用计算三方合并树：
+ * - 不触碰工作区与真实索引，无需临时索引文件或脆弱的补丁重放；
+ * - 原生正确处理双向同内容新增（add/add）、双向删除（delete/delete）、重命名并改及目录/文件冲突；
+ * - 冲突时直接以 NUL 分隔机读列表返回冲突路径，彻底摆脱 stderr 文本正则解析。
+ */
 export async function mergedTree(root: string, from: string, to: string, current: string, exclude: string[]): Promise<string> {
-  const input = await patch(root, from, to, exclude)
-  if (!input.length) return current
-  return withIndex(root, async options => {
-    await git.text(['read-tree', current], options)
-    try {
-      await git.buffer(['apply', '--cached', '--3way', '--whitespace=nowarn', '-'], { ...options, input })
-      return (await git.text(['write-tree'], options)).stdout.trim()
-    } catch (error) {
-      const files = new Set<string>(parseConflictPathsFromGitOutput(collectGitErrorOutput(error)))
-      try {
-        const unmerged = await git.buffer(['ls-files', '-u', '-z'], options)
-        for (const entry of unmerged.toString('utf8').split('\0')) {
-          const tab = entry.indexOf('\t')
-          if (tab >= 0) {
-            const rel = entry.slice(tab + 1).trim()
-            if (rel) files.add(rel)
-          }
-        }
-      } catch {
-        // 临时索引未写入 unmerged 条目时继续回退到差异交集计算。
-      }
-      if (files.size === 0) {
-        try {
-          const [sourceFiles, targetFiles] = await Promise.all([
-            changedFiles(root, from, to, exclude),
-            changedFiles(root, from, current, exclude),
-          ])
-          const targetSet = new Set(targetFiles)
-          for (const file of sourceFiles) {
-            if (targetSet.has(file)) files.add(file)
-          }
-        } catch {
-          // 忽略交集计算失败，保留通用冲突错误。
-        }
-      }
-      throw new MergeConflictError([...files], { cause: error })
+  if (from === to) return resolveTreeOid(root, current)
+  let mergeSource = to
+  if (exclude.length > 0) {
+    const [nonExcluded, allChanged] = await Promise.all([
+      changedFiles(root, from, to, exclude),
+      changedFiles(root, from, to, []),
+    ])
+    if (nonExcluded.length === 0) return resolveTreeOid(root, current)
+    if (allChanged.length > nonExcluded.length) {
+      // 仅当被排除子目录在树对象内存在差异时，将源树投影为“保留排除区与基线一致”，防止子仓污染主仓合并。
+      mergeSource = await withIndex(root, async options => {
+        await git.text(['read-tree', from], options)
+        const input = nonExcluded.map(file => `:(literal)${file}\0`).join('')
+        await git.text(['restore', '--staged', `--source=${to}`, '--pathspec-from-file=-', '--pathspec-file-nul'],
+          { ...options, input })
+        return (await git.text(['write-tree'], options)).stdout.trim()
+      })
     }
-  })
+  }
+  await assertNoSpecialModes(root, from, mergeSource, exclude)
+  const result = await git.text(
+    ['merge-tree', '--write-tree', '--no-messages', '--name-only', '-z', `--merge-base=${from}`, current, mergeSource],
+    { cwd: root, envExtra: environment, allowedExitCodes: [1] },
+  )
+  const tokens = result.stdout.split('\0')
+  const tree = (tokens[0] ?? '').trim()
+  if (result.code === 1) {
+    const conflictFiles = Array.from(new Set(tokens.slice(1).filter(Boolean)))
+      .filter(file => !isExcludedPath(file, exclude))
+    throw new MergeConflictError(conflictFiles)
+  }
+  if (!OID_RE.test(tree)) {
+    throw new Error('无法核实三方合并结果，请重新预览。')
+  }
+  await assertNoSpecialModes(root, current, tree, exclude)
+  return tree
 }
 
 export async function checkedPatch(root: string, from: string, to: string, exclude: string[]): Promise<Buffer> {

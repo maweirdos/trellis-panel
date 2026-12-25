@@ -33,6 +33,7 @@ import {
   ShimmerText,
   Tooltip,
 } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import type { CruxTask } from '@shared/crux'
 import {
   TASK_EXECUTION_INTENT_META,
@@ -46,12 +47,13 @@ import {
   type TaskExecutionSession,
 } from '@shared/task-execution-session'
 import { executorDisplayName, isSessionActive, statusToneLabel, toAvatarId } from '@workspace/collaboration/execution/helpers'
-import { EmbeddedChat, type EmbeddedCruxChatConfig } from '@workspace/workspace-host'
+import { EmbeddedChat, type EmbeddedCruxChatConfig, type WorkspaceDeliveryModel } from '@workspace/workspace-host'
 import { ContextReceiptStrip } from './ContextReceiptStrip'
-import { DeliveryVerificationCard } from './DeliveryVerificationCard'
+import { TaskDeliveryWorkspace, type WorkspacePopoverBadge } from './DeliveryVerificationCard'
 import { type AdoptionConflictMember } from './TaskAdoptionDialog'
 import { TaskCollaborationActions } from './TaskCollaboration'
 import { TaskWorktreeResources, WorktreeRepair } from './TaskWorktreeResources'
+import { taskExecutionApi } from './api'
 import { RUNTIME_MODE_OPTIONS, rerunPanelSession } from './launch-helpers'
 import { openExecutionSessionConversation } from './navigation'
 import { useTaskExecutions } from './useTaskExecutions'
@@ -73,6 +75,7 @@ export interface TaskExecutionStageProps {
 }
 
 const ANSI_ESCAPE_RE = new RegExp(String.raw`\u001b\[[0-9;]*[A-Za-z]`, 'gu')
+const READINESS_REVALIDATE_COOLDOWN_MS = 3_000
 
 function shortBranchName(branch?: string): string | undefined {
   if (!branch) return undefined
@@ -163,6 +166,12 @@ export function TaskExecutionStage({
   const highRiskConfirmRef = useRef<HTMLDivElement | null>(null)
   const approvalFlightRef = useRef(false)
   const reconcileFlightRef = useRef(false)
+  const readinessFlightRef = useRef(new Set<string>())
+  const readinessLastCheckRef = useRef(new Map<string, number>())
+  const latestReadinessCheckedAtRef = useRef<string | undefined>(undefined)
+  latestReadinessCheckedAtRef.current = session?.delivery?.mergeReadiness?.checkedAt
+
+  const interactionActive = useInteractionActive()
 
   useEffect(() => ensureSubscribed(), [ensureSubscribed])
 
@@ -170,6 +179,62 @@ export function TaskExecutionStage({
   useEffect(() => {
     if (active || !verificationRequest) setPreviousVerificationRequest(verificationRequest)
   }, [active, verificationRequest])
+
+  const canRevalidateMergeReadiness = Boolean(
+    interactionActive
+    && session
+    && !active
+    && !session.stopIntent
+    && session.botDelegation?.state !== 'driving'
+    && !gitModalOpen
+    && session.workspace.isolation === 'worktree'
+    && session.workspace.worktreePath
+    && session.workspace.repoIdentity
+    && session.workspace.worktreeIdentity
+    && session.delivery,
+  )
+  const readinessSessionId = session?.id
+  const readinessFinishedAt = session?.finishedAt
+
+  useEffect(() => {
+    if (!canRevalidateMergeReadiness || !readinessSessionId) return
+    let cancelled = false
+
+    const revalidate = (respectServerTimestamp: boolean): void => {
+      if (cancelled || readinessFlightRef.current.has(readinessSessionId)) return
+      const now = Date.now()
+      const lastLocalAt = readinessLastCheckRef.current.get(readinessSessionId) ?? 0
+      if (now - lastLocalAt < READINESS_REVALIDATE_COOLDOWN_MS) return
+      if (respectServerTimestamp) {
+        const checkedAtMs = Date.parse(latestReadinessCheckedAtRef.current ?? '')
+        if (Number.isFinite(checkedAtMs) && now - checkedAtMs < READINESS_REVALIDATE_COOLDOWN_MS) {
+          return
+        }
+      }
+      const client = taskExecutionApi()
+      if (!client?.previewAdoption) return
+      readinessFlightRef.current.add(readinessSessionId)
+      readinessLastCheckRef.current.set(readinessSessionId, now)
+      void client.previewAdoption({ sessionId: readinessSessionId }).catch(() => {
+        // 静默重算仅刷新工作树合回就绪度，不打断当前界面操作
+      }).finally(() => {
+        readinessFlightRef.current.delete(readinessSessionId)
+      })
+    }
+
+    revalidate(true)
+    const onFocus = (): void => revalidate(false)
+    const onVisibilityChange = (): void => {
+      if (document.visibilityState === 'visible') revalidate(false)
+    }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      cancelled = true
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [canRevalidateMergeReadiness, readinessSessionId, readinessFinishedAt])
 
   useEffect(() => {
     setChangesOpen(false)
@@ -900,42 +965,15 @@ export function TaskExecutionStage({
   )
 
   const isReadOnlyStage = Boolean(historyReason) || !hasIpc
-  const hasEmptyFailedDelivery = Boolean(
-    session.status === 'failed'
-    && (session.delivery?.files?.length ?? 0) === 0
-    && (session.delivery?.checks?.length ?? 0) === 0
-    && (session.delivery?.artifacts?.length ?? 0) === 0
-    && !session.delivery?.mergeReadiness?.conflictFiles?.length
-    && !['conflict', 'branch_drifted', 'unknown'].includes(session.delivery?.mergeReadiness?.state ?? '')
-    && !session.adoptionRecords?.some(item => item.state === 'pending')
-    && !session.codeDelivery?.records.some(item => item.status === 'pending' || item.status === 'unknown'),
-  )
-  const composerDock = !active && !hasEmptyFailedDelivery && (session.threadId || (historyReason && session.messages.length > 0)) ? (
-    <DeliveryVerificationCard
-      key={JSON.stringify([session.id, session.turnDelivery?.commandId, session.finishedAt])}
-      task={liveTask}
-      session={session}
-      readOnly={isReadOnlyStage}
-      verificationRequest={verificationRequest === previousVerificationRequest ? undefined : verificationRequest}
-      onOpenChanges={session.threadId && !historyReason ? handleOpenUnifiedChanges : undefined}
-      onOpenGit={showDevelopment ? () => setGitModalOpen(true) : undefined}
-      onReconcile={() => fetchSession(session.id)}
-      onRunChecks={runChecks}
-      onRevertTurn={revertTurn}
-      onSyncOutputs={syncOutputs}
-      onContinueFix={!isReadOnlyStage ? handleContinueFix : undefined}
-      onFixFailedChecks={!isReadOnlyStage && session.threadId ? handleFixFailedChecks : undefined}
-      onResolveConflict={!isReadOnlyStage && session.threadId ? handleResolveConflict : undefined}
-      onContinueLatest={changes.length && !isReadOnlyStage ? () => steer({
+  const deliveryVerificationReq = verificationRequest === previousVerificationRequest ? undefined : verificationRequest
+  const handleContinueLatest = changes.length && !isReadOnlyStage
+    ? () => steer({
         sessionId: session.id,
         text: '按最新要求继续，保留符合要求的修改，补做有变化的部分并复查。',
         acceptanceCriteria: liveTask?.acceptanceCriteria?.filter(item => item.trim()) ?? [],
         confirmedNotes: liveTask?.clarifications?.filter(item => !item.withdrawn && item.body.trim()).map(item => item.body.trim()) ?? [],
-      }) : undefined}
-      onLaunchImplementFromPlan={!isReadOnlyStage && (session.workspaceKey === 'local' || isExternalPanelTask(session)) ? handleLaunchImplementFromPlan : undefined}
-      onOpenSession={onOpenSession}
-    />
-  ) : undefined
+      })
+    : undefined
 
   const standaloneHeader = (
     <header className="te-stage-header">
@@ -1015,22 +1053,39 @@ export function TaskExecutionStage({
 
   if (historyReason) {
     return (
-      <div className="te-stage">
-        {standaloneHeader}
-        {urgentAlerts}
-        <p className="te-modal-hint px-4 py-2" role="status">{historyReason}</p>
-        {session.worktreeReclamation && session.workspaceKey === workspaceKey && (
-          <WorktreeRepair session={session} onOpenSession={onOpenSession} />
+      <TaskDeliveryWorkspace
+        key={session.id}
+        task={liveTask}
+        session={session}
+        active={active}
+        readOnly={isReadOnlyStage}
+        verificationRequest={deliveryVerificationReq}
+        onReconcile={() => fetchSession(session.id)}
+        onRunChecks={runChecks}
+        onRevertTurn={revertTurn}
+        onSyncOutputs={syncOutputs}
+        onOpenSession={onOpenSession}
+      >
+        {(delivery) => (
+          <div className="te-stage">
+            {standaloneHeader}
+            {urgentAlerts}
+            <p className="te-modal-hint px-4 py-2" role="status">{historyReason}</p>
+            {session.worktreeReclamation && session.workspaceKey === workspaceKey && (
+              <WorktreeRepair session={session} onOpenSession={onOpenSession} />
+            )}
+            <div className="my-scrollbar min-h-0 flex-1 overflow-auto px-4">
+              {transcriptHeader}
+              {session.messages.map(message => (
+                <p key={message.id} className="whitespace-pre-wrap break-words text-my-sm text-my-primary">{message.text}</p>
+              ))}
+            </div>
+            {delivery.urgentBar && <div className="px-4 pb-3">{delivery.urgentBar}</div>}
+            {sharedModals}
+            {delivery.modals}
+          </div>
         )}
-        <div className="my-scrollbar min-h-0 flex-1 overflow-auto px-4">
-          {transcriptHeader}
-          {session.messages.map(message => (
-            <p key={message.id} className="whitespace-pre-wrap break-words text-my-sm text-my-primary">{message.text}</p>
-          ))}
-        </div>
-        {composerDock && <div className="px-4 pb-3">{composerDock}</div>}
-        {sharedModals}
-      </div>
+      </TaskDeliveryWorkspace>
     )
   }
 
@@ -1184,38 +1239,64 @@ export function TaskExecutionStage({
   }
 
   return (
-    <>
-      <PreConfiguredLockedChat
-        executionCwd={executionCwd}
-        threadId={session.threadId}
-        lockedAgentId={lockedAgentId}
-        headerLeading={headerLeading}
-        headerTaskKey={resolvedTaskKey}
-        headerTitle={resolvedTaskTitle}
-        headerInlineMeta={headerInlineMeta}
-        headerTrailingActions={headerStatusPill}
-        headerStageControls={headerStageControls}
-        overflowActions={overflowActions}
-        headerExtra={urgentAlerts}
-        transcriptHeader={transcriptHeader}
-        composerDock={composerDock}
-        openChangesRequest={openChangesRequest}
-        hideCloseButton={hideCloseButton}
-        hideDuplicateTitle={resolvedHideDuplicateTitle}
-        onOpenGitHistory={canOpenGit ? (targetRoot, initialTab) => {
-          setGitModalTarget({ root: targetRoot, tab: initialTab })
-          setGitModalOpen(true)
-        } : undefined}
-        onOpenWorktree={canManageWorktree ? () => setWorktreeModalOpen(true) : undefined}
-        onOpenParentSession={session.parentSessionId && onOpenSession ? () => onOpenSession(session.parentSessionId!) : undefined}
-        workspacePopoverFooter={liveTask ? () => (
-          <TaskCollaborationActions task={liveTask} session={session} disabled={actionBusy} />
-        ) : undefined}
-        onClose={handleClose}
-        onOpenSettings={handleOpenSettings}
-      />
-      {sharedModals}
-    </>
+    <TaskDeliveryWorkspace
+      key={session.id}
+      task={liveTask}
+      session={session}
+      active={active}
+      readOnly={isReadOnlyStage}
+      verificationRequest={deliveryVerificationReq}
+      onOpenChanges={session.threadId && !historyReason ? handleOpenUnifiedChanges : undefined}
+      onOpenGit={showDevelopment ? () => setGitModalOpen(true) : undefined}
+      onReconcile={() => fetchSession(session.id)}
+      onRunChecks={runChecks}
+      onRevertTurn={revertTurn}
+      onSyncOutputs={syncOutputs}
+      onContinueFix={!isReadOnlyStage ? handleContinueFix : undefined}
+      onFixFailedChecks={!isReadOnlyStage && session.threadId ? handleFixFailedChecks : undefined}
+      onResolveConflict={!isReadOnlyStage && session.threadId ? handleResolveConflict : undefined}
+      onContinueLatest={handleContinueLatest}
+      onLaunchImplementFromPlan={!isReadOnlyStage && (session.workspaceKey === 'local' || isExternalPanelTask(session)) ? handleLaunchImplementFromPlan : undefined}
+      onOpenSession={onOpenSession}
+    >
+      {(delivery) => (
+        <>
+          <PreConfiguredLockedChat
+            executionCwd={executionCwd}
+            threadId={session.threadId!}
+            lockedAgentId={lockedAgentId}
+            headerLeading={headerLeading}
+            headerTaskKey={resolvedTaskKey}
+            headerTitle={resolvedTaskTitle}
+            headerInlineMeta={headerInlineMeta}
+            headerTrailingActions={headerStatusPill}
+            headerStageControls={headerStageControls}
+            overflowActions={overflowActions}
+            headerExtra={urgentAlerts}
+            transcriptHeader={transcriptHeader}
+            composerDock={delivery.urgentBar}
+            openChangesRequest={openChangesRequest}
+            hideCloseButton={hideCloseButton}
+            hideDuplicateTitle={resolvedHideDuplicateTitle}
+            workspacePopoverBadge={delivery.popoverBadge}
+            workspacePopoverDeliveryModel={delivery.deliveryModel}
+            onOpenGitHistory={canOpenGit ? (targetRoot, initialTab) => {
+              setGitModalTarget({ root: targetRoot, tab: initialTab })
+              setGitModalOpen(true)
+            } : undefined}
+            onOpenWorktree={canManageWorktree ? () => setWorktreeModalOpen(true) : undefined}
+            onOpenParentSession={session.parentSessionId && onOpenSession ? () => onOpenSession(session.parentSessionId!) : undefined}
+            workspacePopoverFooter={liveTask && session.workspaceKey !== 'local' ? () => (
+              <TaskCollaborationActions task={liveTask} session={session} disabled={actionBusy} />
+            ) : undefined}
+            onClose={handleClose}
+            onOpenSettings={handleOpenSettings}
+          />
+          {sharedModals}
+          {delivery.modals}
+        </>
+      )}
+    </TaskDeliveryWorkspace>
   )
 }
 
@@ -1236,6 +1317,8 @@ function PreConfiguredLockedChat({
   openChangesRequest,
   hideCloseButton,
   hideDuplicateTitle,
+  workspacePopoverBadge,
+  workspacePopoverDeliveryModel,
   onOpenGitHistory,
   onOpenWorktree,
   onOpenParentSession,
@@ -1259,6 +1342,8 @@ function PreConfiguredLockedChat({
   openChangesRequest?: { readonly nonce: number; readonly scope?: 'turn' | 'workspace' | 'branch' }
   hideCloseButton: boolean
   hideDuplicateTitle: boolean
+  workspacePopoverBadge?: WorkspacePopoverBadge | null
+  workspacePopoverDeliveryModel?: WorkspaceDeliveryModel
   onOpenGitHistory?: (targetRoot?: string, initialTab?: 'workspace' | 'history') => void
   onOpenWorktree?: () => void
   onOpenParentSession?: () => void
@@ -1288,6 +1373,8 @@ function PreConfiguredLockedChat({
         transcriptHeader,
         composerDock,
         workspacePopoverExtras: {
+          badge: workspacePopoverBadge,
+          deliveryModel: workspacePopoverDeliveryModel,
           onOpenGitHistory,
           onOpenWorktree,
           onOpenParentSession,
@@ -1318,6 +1405,8 @@ function PreConfiguredLockedChat({
       overflowActions,
       threadId,
       transcriptHeader,
+      workspacePopoverBadge,
+      workspacePopoverDeliveryModel,
       workspacePopoverFooter,
     ],
   )

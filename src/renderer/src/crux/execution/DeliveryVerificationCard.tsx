@@ -2,29 +2,18 @@ import {
   AlertTriangle,
   Check,
   ChevronRight,
-  ClipboardCheck,
   Code2,
-  Eye,
-  FileCheck2,
-  FileCode2,
-  FolderOpen,
-  GitCommitHorizontal,
   GitMerge,
   MessageSquare,
-  MoreHorizontal,
   Play,
   RefreshCw,
-  RotateCcw,
   RotateCw,
   Send,
   Sparkles,
-  SquareArrowOutUpRight,
-  Terminal,
   X,
   XCircle,
 } from 'lucide-react'
 import { lazy, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
-import { confirmDialog } from '@/components/Dialogs'
 import { Select } from '@/components/Select'
 import { externalVerification, manualVerificationRevision } from '@/external-work/delivery-receipts'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
@@ -33,16 +22,11 @@ import {
   ContentClamp,
   CopyMorphIcon,
   DisclosureGrid,
-  Dropdown,
-  DropdownDivider,
-  DropdownHeader,
-  DropdownItem,
   LazyStage,
   Modal,
   ModalPresence,
   NumberTicker,
   Tooltip,
-  useGlideHighlight,
   useRetainedValue,
 } from '@/my/ui'
 import { fmtBytes } from '@/utils/format'
@@ -63,9 +47,11 @@ import type {
 } from '@shared/task-execution-session'
 import { deliveryRequirements } from '@shared/task-release'
 import { formatClockTime, formatDurationCompact } from '@workspace/collaboration/execution/helpers'
+import type { WorkspaceDeliveryModel } from '@workspace/workspace-host'
 import { type AdoptionConflictMember } from './TaskAdoptionDialog'
 import { TaskCheckEvidence } from './TaskCheckEvidence'
-import { LocalSessionReview, useTaskCollaboration } from './TaskCollaboration'
+import type { DeliveryTabMode } from './TaskCodeDeliveryDialog'
+import { useTaskCollaboration } from './TaskCollaboration'
 import { TaskDevelopmentActions } from './TaskDevelopmentActions'
 import { TaskEvidenceCard } from './TaskEvidenceCard'
 import { taskExecutionApi } from './api'
@@ -73,16 +59,43 @@ import { taskExecutionApi } from './api'
 const TaskExternalDeliveryAction = lazy(() => import('@/external-work/TaskExternalDeliveryAction'))
 
 type FocusedModalKind = 'checks' | 'artifacts' | 'plan'
-type PrimaryActionKind =
-  | 'plan'
-  | 'reconcile'
-  | 'fix'
-  | 'latest'
-  | 'run_checks'
-  | 'adopt'
-  | 'code'
-  | 'submit'
-  | 'none'
+
+export interface WorkspacePopoverBadge {
+  readonly tone: 'danger' | 'warning' | 'info' | 'success'
+  readonly tooltip?: string
+}
+
+export interface TaskDeliveryWorkspaceSlot {
+  /** 仅在发生需要立刻驱动下一轮对话或强阻断的 4 类异常时渲染（常规状态为 undefined，编写器上方保持 0px） */
+  readonly urgentBar?: JSX.Element
+  /** 顶栏右上角工作区图标的语义微点与悬停摘要 */
+  readonly popoverBadge: WorkspacePopoverBadge | null
+  /** 传给右上角悬浮工作区卡片的结构化交付模型（与 UI 单纵轴渲染解耦，零重复入口） */
+  readonly deliveryModel?: WorkspaceDeliveryModel
+  /** 独立挂载于任务舞台根部的受控弹窗宿主（悬浮卡收起后弹窗仍可平滑完成进退场） */
+  readonly modals: JSX.Element
+}
+
+export interface TaskDeliveryWorkspaceProps {
+  readonly task?: CruxTask
+  readonly session: TaskExecutionSession
+  readonly active?: boolean
+  readonly readOnly?: boolean
+  readonly verificationRequest?: number
+  readonly onOpenChanges?: (scope?: 'turn' | 'workspace' | 'branch') => void
+  readonly onOpenGit?: () => void
+  readonly onReconcile?: () => Promise<TaskExecutionResult<TaskExecutionSession>>
+  readonly onContinueLatest?: () => Promise<TaskExecutionResult<TaskExecutionSession>>
+  readonly onRunChecks: (input: { sessionId: string; commands?: string[] }) => Promise<TaskExecutionResult<TaskExecutionSession>>
+  readonly onRevertTurn: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
+  readonly onSyncOutputs: (input: TaskExecutionSyncOutputsInput) => Promise<TaskExecutionResult<TaskExecutionSession>>
+  readonly onContinueFix?: () => Promise<TaskExecutionResult<TaskExecutionSession>>
+  readonly onFixFailedChecks?: (failedChecks: readonly TaskExecutionCheckResult[]) => Promise<TaskExecutionResult<TaskExecutionSession>>
+  readonly onResolveConflict?: (members: readonly AdoptionConflictMember[]) => Promise<TaskExecutionResult<TaskExecutionSession>>
+  readonly onLaunchImplementFromPlan?: (selected: TaskExecutionMessage) => Promise<void>
+  readonly onOpenSession?: (sessionId: string) => void
+  readonly children: (slot: TaskDeliveryWorkspaceSlot) => JSX.Element
+}
 
 function normalizePathKey(rawPath: string): string {
   return rawPath.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '').toLowerCase()
@@ -131,25 +144,6 @@ function buildCommentPreviewDraft(
     lines.push(summaryParts.join(' · '))
   }
   return lines.join('\n\n').trim() || `${session.brief.taskTitle || session.taskId} 已完成本轮处理。`
-}
-
-export interface DeliveryVerificationCardProps {
-  task?: CruxTask
-  session: TaskExecutionSession
-  readOnly?: boolean
-  verificationRequest?: number
-  onOpenChanges?: (scope?: 'turn' | 'workspace' | 'branch') => void
-  onOpenGit?: () => void
-  onReconcile?: () => Promise<TaskExecutionResult<TaskExecutionSession>>
-  onContinueLatest?: () => Promise<TaskExecutionResult<TaskExecutionSession>>
-  onRunChecks: (input: { sessionId: string; commands?: string[] }) => Promise<TaskExecutionResult<TaskExecutionSession>>
-  onRevertTurn: (sessionId: string) => Promise<TaskExecutionResult<TaskExecutionSession>>
-  onSyncOutputs: (input: TaskExecutionSyncOutputsInput) => Promise<TaskExecutionResult<TaskExecutionSession>>
-  onContinueFix?: () => Promise<TaskExecutionResult<TaskExecutionSession>>
-  onFixFailedChecks?: (failedChecks: readonly TaskExecutionCheckResult[]) => Promise<TaskExecutionResult<TaskExecutionSession>>
-  onResolveConflict?: (members: readonly AdoptionConflictMember[]) => Promise<TaskExecutionResult<TaskExecutionSession>>
-  onLaunchImplementFromPlan?: (selected: TaskExecutionMessage) => Promise<void>
-  onOpenSession?: (sessionId: string) => void
 }
 
 function ArtifactPreview({ sessionId, runId, path }: { sessionId: string; runId: string; path: string }): JSX.Element {
@@ -259,231 +253,10 @@ function CheckResultRow({
   )
 }
 
-function CapsuleOverflowMenu({
-  showInspectChecks,
-  checksBadge,
-  showRunChecks,
-  showFixFailed,
-  retryFailedCount,
-  hasChecks,
-  nonCodeArtifactsCount,
-  showCodeDelivery,
-  codeDeliveryMeta,
-  showVerification,
-  verificationMeta,
-  showSubmit,
-  submitTargetLabel,
-  canSync,
-  syncActionLabel,
-  syncedAt,
-  canRevertTurn,
-  hasReviewSession,
-  extraActions,
-  busy,
-  onOpenChecks,
-  onOpenArtifacts,
-  onRunChecks,
-  onRetryFailed,
-  onFixFailed,
-  onOpenCodeDelivery,
-  onOpenTest,
-  onOpenSubmit,
-  onOpenCommentPreview,
-  onRevertTurn,
-  onOpenReview,
-  close,
-}: {
-  showInspectChecks: boolean
-  checksBadge?: string
-  showRunChecks: boolean
-  showFixFailed: boolean
-  retryFailedCount: number
-  hasChecks: boolean
-  nonCodeArtifactsCount: number
-  showCodeDelivery: boolean
-  codeDeliveryMeta?: string
-  showVerification: boolean
-  verificationMeta?: string
-  showSubmit: boolean
-  submitTargetLabel: string
-  canSync: boolean
-  syncActionLabel: string
-  syncedAt?: string
-  canRevertTurn: boolean
-  hasReviewSession: boolean
-  extraActions?: ReactNode
-  busy: boolean
-  onOpenChecks: () => void
-  onOpenArtifacts: () => void
-  onRunChecks: () => void
-  onRetryFailed: () => void
-  onFixFailed: () => void
-  onOpenCodeDelivery: () => void
-  onOpenTest: () => void
-  onOpenSubmit: () => void
-  onOpenCommentPreview: () => void
-  onRevertTurn: () => void
-  onOpenReview?: () => void
-  close: () => void
-}): JSX.Element {
-  const containerRef = useRef<HTMLDivElement>(null)
-  const activeRef = useRef<HTMLElement | null>(null)
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null)
-  const glide = useGlideHighlight(containerRef, activeRef, hoveredKey)
-
-  const trackGlide = (eventTarget: EventTarget | null): void => {
-    const container = containerRef.current
-    const item = (eventTarget as HTMLElement | null)?.closest<HTMLElement>('.my-menu-item:not(:disabled)')
-    if (!container || !item) return
-    const index = Array.from(container.querySelectorAll('.my-menu-item')).indexOf(item)
-    activeRef.current = item
-    setHoveredKey(index >= 0 ? String(index) : item.textContent?.trim() || 'item')
-  }
-
-  const clearGlide = (): void => {
-    activeRef.current = null
-    setHoveredKey(null)
-  }
-
-  const hasInspectGroup = showInspectChecks || showFixFailed || retryFailedCount > 0 || showRunChecks || nonCodeArtifactsCount > 0
-  const hasDeliveryGroup = showCodeDelivery || showVerification || showSubmit || canSync || hasReviewSession || Boolean(extraActions)
-
-  return (
-    <div
-      ref={containerRef}
-      data-glide={glide.visible ? 'true' : undefined}
-      className="my-glide-list flex flex-col gap-0.5"
-      onMouseOver={(event) => trackGlide(event.target)}
-      onFocusCapture={(event) => trackGlide(event.target)}
-      onMouseLeave={clearGlide}
-      onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) clearGlide()
-      }}
-    >
-      <div
-        className="my-glide-pill"
-        data-visible={glide.visible ? 'true' : undefined}
-        data-instant={glide.instant ? 'true' : undefined}
-        style={glide.style}
-        aria-hidden="true"
-      />
-      {hasInspectGroup && <DropdownHeader>核查与记录</DropdownHeader>}
-      {showInspectChecks && (
-        <DropdownItem
-          icon={<Terminal size={14} aria-hidden="true" />}
-          trailing={checksBadge ? <span className="text-my-2xs tabular-nums text-my-tertiary">{checksBadge}</span> : undefined}
-          onClick={() => { close(); onOpenChecks() }}
-        >
-          检查与命令日志
-        </DropdownItem>
-      )}
-      {showFixFailed && (
-        <DropdownItem
-          icon={<RotateCw size={14} aria-hidden="true" />}
-          disabled={busy}
-          onClick={() => { close(); onFixFailed() }}
-        >
-          继续修复失败项
-        </DropdownItem>
-      )}
-      {retryFailedCount > 0 && (
-        <DropdownItem
-          icon={<Play size={14} aria-hidden="true" />}
-          disabled={busy}
-          onClick={() => { close(); onRetryFailed() }}
-        >
-          重试失败检查（{retryFailedCount}）
-        </DropdownItem>
-      )}
-      {showRunChecks && (
-        <DropdownItem
-          icon={<Play size={14} aria-hidden="true" />}
-          disabled={busy}
-          onClick={() => { close(); onRunChecks() }}
-        >
-          {hasChecks ? '重新运行全部检查' : '运行项目检查'}
-        </DropdownItem>
-      )}
-      {nonCodeArtifactsCount > 0 && (
-        <DropdownItem
-          icon={<FolderOpen size={14} aria-hidden="true" />}
-          trailing={<span className="text-my-2xs tabular-nums text-my-tertiary">{nonCodeArtifactsCount}</span>}
-          onClick={() => { close(); onOpenArtifacts() }}
-        >
-          非代码产物
-        </DropdownItem>
-      )}
-      {hasInspectGroup && hasDeliveryGroup && <DropdownDivider />}
-      {hasDeliveryGroup && <DropdownHeader>交付</DropdownHeader>}
-      {showCodeDelivery && (
-        <DropdownItem
-          icon={<GitCommitHorizontal size={14} aria-hidden="true" />}
-          trailing={codeDeliveryMeta ? <span className="text-my-2xs text-my-tertiary">{codeDeliveryMeta}</span> : undefined}
-          disabled={busy}
-          onClick={() => { close(); onOpenCodeDelivery() }}
-        >
-          合回与提交代码
-        </DropdownItem>
-      )}
-      {showVerification && (
-        <DropdownItem
-          icon={<ClipboardCheck size={14} aria-hidden="true" />}
-          trailing={verificationMeta ? <span className="text-my-2xs text-my-tertiary">{verificationMeta}</span> : undefined}
-          disabled={busy}
-          onClick={() => { close(); onOpenTest() }}
-        >
-          启动服务与人工验证
-        </DropdownItem>
-      )}
-      {showSubmit && (
-        <DropdownItem
-          icon={<Send size={14} aria-hidden="true" />}
-          trailing={<span className="font-mono text-my-2xs text-my-tertiary">{submitTargetLabel}</span>}
-          disabled={busy}
-          onClick={() => { close(); onOpenSubmit() }}
-        >
-          提测
-        </DropdownItem>
-      )}
-      {canSync && (
-        <DropdownItem
-          icon={<MessageSquare size={14} aria-hidden="true" />}
-          trailing={syncedAt ? <span className="text-my-2xs text-my-tertiary">已同步</span> : undefined}
-          disabled={busy}
-          onClick={() => { close(); onOpenCommentPreview() }}
-        >
-          {syncActionLabel}
-        </DropdownItem>
-      )}
-      {hasReviewSession && onOpenReview && (
-        <DropdownItem
-          icon={<Eye size={14} aria-hidden="true" />}
-          onClick={() => { close(); onOpenReview() }}
-        >
-          打开独立复核
-        </DropdownItem>
-      )}
-      {extraActions && <div className="px-2 py-1 flex flex-wrap gap-1.5">{extraActions}</div>}
-      {canRevertTurn && (
-        <>
-          <DropdownDivider />
-          <DropdownItem
-            danger
-            icon={<RotateCcw size={14} aria-hidden="true" />}
-            disabled={busy}
-            onClick={() => { close(); onRevertTurn() }}
-          >
-            撤销本轮改动
-          </DropdownItem>
-        </>
-      )}
-    </div>
-  )
-}
-
-export function DeliveryVerificationCard({
+export function TaskDeliveryWorkspace({
   task,
   session,
+  active = false,
   readOnly = false,
   verificationRequest,
   onOpenChanges,
@@ -498,7 +271,8 @@ export function DeliveryVerificationCard({
   onResolveConflict,
   onLaunchImplementFromPlan,
   onOpenSession,
-}: DeliveryVerificationCardProps): JSX.Element {
+  children,
+}: TaskDeliveryWorkspaceProps): JSX.Element {
   const [focusedModal, setFocusedModal] = useState<FocusedModalKind | null>(null)
   const retainedFocusedModal = useRetainedValue(focusedModal)
   const [expandedArtifact, setExpandedArtifact] = useState<string | null>(null)
@@ -506,7 +280,7 @@ export function DeliveryVerificationCard({
   const [errorText, setErrorText] = useState<string | null>(null)
   const [selection, setSelection] = useState<TaskExecutionMessage>()
   const [deliverySession, setDeliverySession] = useState<string>()
-  const [requestedDialog, setRequestedDialog] = useState<{ kind: 'apply' | 'code' | 'test'; nonce: number }>()
+  const [requestedDialog, setRequestedDialog] = useState<{ kind: 'apply' | 'code' | 'test'; mode?: DeliveryTabMode; nonce: number }>()
   const [commentPreviewOpen, setCommentPreviewOpen] = useState(false)
   const [commentDraft, setCommentDraft] = useState('')
   const [commentError, setCommentError] = useState<string | null>(null)
@@ -540,7 +314,6 @@ export function DeliveryVerificationCard({
     : undefined
   const verificationReturned = currentVerification?.result === 'failed'
 
-  // 严格去重：剔除已在代码改动列表里的文件，避免「改动文件」与「已核实产物」重复列出同一批代码
   const nonCodeArtifacts = useMemo(() => {
     const verified = (delivery?.artifacts ?? []).filter(item => item.verifiedExists)
     if (verified.length === 0) return []
@@ -562,16 +335,17 @@ export function DeliveryVerificationCard({
     : `同步进展评论至 ${syncTargetLabel}`
   const replies = session.messages.filter(message => message.role === 'assistant' && message.text.trim())
   const hasAssistantOutput = replies.length > 0
-  const isPlan = session.intent === 'plan' && session.status === 'completed' && hasAssistantOutput
+  const isPlan = !active && session.intent === 'plan' && session.status === 'completed' && hasAssistantOutput
   const selected = isPlan && selection && replies.filter(reply => reply.id === selection.id).length === 1 &&
     replies.some(reply => reply.id === selection.id && reply.text === selection.text && reply.createdAt === selection.createdAt)
     ? selection
     : undefined
 
-  const canCheck = !readOnly && session.intent === 'implement' && !session.worktreeReclamation && session.workspace.isolation !== 'readonly'
-  const canSubmit = !readOnly && session.intent === 'implement' && Boolean(session.externalRef)
-  const canSync = !readOnly && !delivery?.syncedToTaskAt && (files.length > 0 || hasAssistantOutput || nonCodeArtifacts.length > 0)
-  const canRevertTurn = !readOnly && Boolean(delivery?.turnChanges?.after?.length)
+  const isWorktree = session.workspace.isolation === 'worktree'
+  const canCheck = !readOnly && !active && session.intent === 'implement' && !session.worktreeReclamation && session.workspace.isolation !== 'readonly'
+  const canSubmit = !readOnly && !active && session.intent === 'implement' && Boolean(session.externalRef)
+  const canSync = !readOnly && !active && !delivery?.syncedToTaskAt && (files.length > 0 || hasAssistantOutput || nonCodeArtifacts.length > 0)
+  const canRevertTurn = !readOnly && !active && Boolean(delivery?.turnChanges?.after?.length)
   const verification = canSubmit ? externalVerification(session) : undefined
   const readyToSubmit = verification === 'passed' && deliveryRequirements(session).every(item => item.ready)
   const recommended = isPlan ? 'none' : deliverySummary.recommendedAction
@@ -579,16 +353,15 @@ export function DeliveryVerificationCard({
   const hasChecksOrCommands = checks.length > 0 || evidence.commands.length > 0 || Boolean(session.verifications?.length)
   const busy = busyAction !== null
 
-  const openDevDialog = (kind: 'apply' | 'code' | 'test'): void => {
-    setRequestedDialog({ kind, nonce: Date.now() + Math.random() })
-  }
+  // 严格区分真实分支不符与历史陈旧的 driftCount 记录：只有显式带有分支切换阻断问题时才视为分支不符。
+  const isBranchMismatch = Boolean(
+    !deliverySummary.hasConflict
+    && deliverySummary.targetDrifted
+    && session.delivery?.mergeReadiness?.problem,
+  )
 
-  const openUnifiedChanges = (): void => {
-    if (onOpenChanges) {
-      onOpenChanges('workspace')
-      return
-    }
-    if (onOpenGit) onOpenGit()
+  const openDevDialog = (kind: 'apply' | 'code' | 'test', mode?: DeliveryTabMode): void => {
+    setRequestedDialog({ kind, mode, nonce: Date.now() + Math.random() })
   }
 
   const openCommentPreview = (): void => {
@@ -683,47 +456,38 @@ export function DeliveryVerificationCard({
     void runAction('fix-checks', () => onFixFailedChecks(failedChecks))
   }
 
-  const handleRevertTurn = async (): Promise<void> => {
+  const handleRevertTurnDirect = (): void => {
     if (!canRevertTurn || busy) return
-    const confirmed = await confirmDialog({
-      title: '撤销本轮改动？',
-      message: '将恢复本轮执行前的文件状态，未提交的本轮修改将被丢弃。',
-      confirmText: '撤销本轮',
-      danger: true,
-    })
-    if (!confirmed) return
     void runAction('revert', () => onRevertTurn(session.id))
   }
 
   const hasUnknownTurn = session.status === 'reconciling' || session.turnDelivery?.state === 'unknown'
   const hasPendingAdoption =
     Boolean(session.adoptionRecords?.some(item => item.state === 'pending')) ||
-    (session.workspace.isolation === 'worktree' && session.delivery?.mergeReadiness?.state === 'unknown')
+    (isWorktree && session.delivery?.mergeReadiness?.state === 'unknown')
   const hasUnknownCodeDelivery = Boolean(
     session.codeDelivery?.records.some(item => item.status === 'pending' || item.status === 'unknown'),
   )
 
-  const diffStats = files.length > 0 && (evidence.changeStats.additions > 0 || evidence.changeStats.deletions > 0)
-    ? { additions: evidence.changeStats.additions, deletions: evidence.changeStats.deletions }
-    : undefined
-
-  // 单一控制轴胶囊：1 个真实状态摘要 + 1 枚推荐主动作 + 1 个统一变更入口（或聚焦检查/方案入口）+ 1 个交付溢出菜单
-  const capsuleState: {
-    tone: 'neutral' | 'info' | 'warning' | 'success' | 'danger'
+  // -------------------------------------------------------------------------
+  // 1. 编写器正上方（方案 1）：仅保留 4 类“必须立即驱动对话或阻断继续”的瞬时态；
+  //    常规有改动 / 已合回 / 待交付 / 目标分支无冲突推进全部为 undefined（0px）！
+  // -------------------------------------------------------------------------
+  const urgentCapsule: {
+    tone: 'neutral' | 'info' | 'warning' | 'danger'
     statusKey: string
-    primaryKind: PrimaryActionKind
     icon: JSX.Element
     label: ReactNode
-    diffStats?: { additions: number; deletions: number }
     onStatusClick?: () => void
     statusTitle?: string
     primary: JSX.Element | null
-  } = (() => {
+  } | null = (() => {
+    if (active) return null
+
     if (isPlan) {
       return {
-        tone: 'neutral' as const,
+        tone: 'neutral',
         statusKey: `plan:${replies.length}`,
-        primaryKind: 'plan' as const,
         icon: <Sparkles size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />,
         label: (
           <>
@@ -764,14 +528,11 @@ export function DeliveryVerificationCard({
         label = hasPendingAdoption ? '合回结果待核对' : hasUnknownCodeDelivery ? '交付结果待核对' : '结果待核对'
         actionLabel = '核对结果'
         onClick = () => void runAction('reconcile', onReconcile)
-      } else {
-        label = hasPendingAdoption ? '合回结果待核对' : hasUnknownCodeDelivery ? '交付结果待核对' : '结果待核对'
       }
 
       return {
-        tone: 'warning' as const,
+        tone: 'warning',
         statusKey: `reconcile:${label}`,
-        primaryKind: onClick ? ('reconcile' as const) : ('none' as const),
         icon: <AlertTriangle size={13} className="shrink-0 text-my-warning-text" aria-hidden="true" />,
         label: <span className="text-my-warning-text">{label}</span>,
         primary: onClick ? (
@@ -785,9 +546,8 @@ export function DeliveryVerificationCard({
 
     if (recommended === 'continue_fix' && onContinueFix) {
       return {
-        tone: 'danger' as const,
+        tone: 'danger',
         statusKey: `continue-fix:${files.length}`,
-        primaryKind: 'fix' as const,
         icon: <span className="te-status-dot" data-tone="danger" aria-hidden="true" />,
         label: <span className="text-my-danger-text">人工验证未通过</span>,
         onStatusClick: onOpenGit ? () => openDevDialog('test') : undefined,
@@ -809,9 +569,8 @@ export function DeliveryVerificationCard({
 
     if (recommended === 'continue_latest' && onContinueLatest) {
       return {
-        tone: 'info' as const,
+        tone: 'info',
         statusKey: 'continue-latest',
-        primaryKind: 'latest' as const,
         icon: <RefreshCw size={13} className="shrink-0 text-my-info-text" aria-hidden="true" />,
         label: <span>任务要求已更新</span>,
         primary: (
@@ -824,12 +583,9 @@ export function DeliveryVerificationCard({
     }
 
     if (failedChecks.length > 0) {
-      const hasPrimaryFix = Boolean(onFixFailedChecks)
-      const hasPrimaryRetry = !hasPrimaryFix && canCheck && retryFailedCommands.length > 0
       return {
-        tone: 'danger' as const,
+        tone: 'danger',
         statusKey: `failed-checks:${files.length}:${failedChecks.length}`,
-        primaryKind: hasPrimaryFix ? ('fix' as const) : hasPrimaryRetry ? ('run_checks' as const) : ('none' as const),
         icon: <span className="te-status-dot" data-tone="danger" aria-hidden="true" />,
         label: (
           <span className="text-my-danger-text">
@@ -849,374 +605,396 @@ export function DeliveryVerificationCard({
             <RotateCw size={12} className={busyAction === 'fix-checks' ? 'motion-safe:animate-spin' : undefined} aria-hidden="true" />
             <span>{busyAction === 'fix-checks' ? '发送中…' : '继续修复'}</span>
           </Button>
-        ) : hasPrimaryRetry ? (
+        ) : (canCheck && retryFailedCommands.length > 0 ? (
           <Button size="sm" variant="soft" disabled={busy} onClick={() => handleRetryFailedChecks()}>
             <Play size={12} aria-hidden="true" />
             <span>{busyAction === 'retry-checks' ? '重试中…' : '重试失败项'}</span>
           </Button>
-        ) : null,
+        ) : null),
       }
     }
 
-    if (recommended === 'recheck_target' && onOpenGit) {
-      const isBranchMismatch = !deliverySummary.hasConflict
-        && deliverySummary.driftCount === 0
-        && Boolean(deliverySummary.blockerReason?.includes('切换到'))
-      const statusText = deliverySummary.hasConflict
-        ? (deliverySummary.conflictFiles.length > 0
-            ? `${deliverySummary.conflictFiles.length} 个文件合回冲突`
-            : '合回存在冲突')
-        : isBranchMismatch
-          ? '原项目分支不符'
-          : (deliverySummary.driftCount > 0
-              ? `目标分支新增 ${deliverySummary.driftCount} 个提交`
-              : '目标分支已更新')
-      const actionLabel = deliverySummary.hasConflict
-        ? '处理冲突'
-        : isBranchMismatch
-          ? '合回核对'
-          : '合回改动'
+    if (deliverySummary.hasConflict && onOpenGit) {
+      const statusText = deliverySummary.conflictFiles.length > 0
+        ? `${deliverySummary.conflictFiles.length} 个文件合回冲突`
+        : '合回存在冲突'
       return {
-        tone: 'warning' as const,
-        statusKey: deliverySummary.hasConflict ? 'conflict' : isBranchMismatch ? 'branch-mismatch' : 'target-drifted',
-        primaryKind: 'adopt' as const,
+        tone: 'warning',
+        statusKey: `conflict:${deliverySummary.conflictFiles.length}`,
         icon: <AlertTriangle size={13} className="shrink-0 text-my-warning-text" aria-hidden="true" />,
         label: <span className="text-my-warning-text">{statusText}</span>,
         primary: (
           <Button size="sm" variant="soft" disabled={busy} onClick={() => openDevDialog('apply')}>
-            {deliverySummary.hasConflict
-              ? <GitMerge size={12} aria-hidden="true" />
-              : isBranchMismatch
-                ? <RefreshCw size={12} aria-hidden="true" />
-                : <SquareArrowOutUpRight size={12} aria-hidden="true" />}
-            <span>{actionLabel}</span>
+            <GitMerge size={12} aria-hidden="true" />
+            <span>处理冲突</span>
           </Button>
         ),
       }
     }
 
-    if (recommended === 'run_checks' && canCheck) {
+    if (isBranchMismatch && onOpenGit) {
       return {
-        tone: 'neutral' as const,
-        statusKey: `run-checks:${files.length}`,
-        primaryKind: 'run_checks' as const,
-        icon: <FileCode2 size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />,
-        label: <span><NumberTicker value={files.length} /> 个改动</span>,
-        diffStats,
-        onStatusClick: files.length > 0 && (onOpenChanges || onOpenGit) ? openUnifiedChanges : undefined,
-        statusTitle: '查看代码变更',
-        primary: (
-          <Button size="sm" variant="soft" disabled={busy} onClick={handleRunAllChecks}>
-            <Play size={12} aria-hidden="true" />
-            <span>{busyAction === 'checks' ? '检查中…' : '运行检查'}</span>
-          </Button>
-        ),
-      }
-    }
-
-    if (recommended === 'adopt_worktree' && onOpenGit) {
-      return {
-        tone: checks.length > 0 ? ('success' as const) : ('neutral' as const),
-        statusKey: `adopt:${files.length}:${checks.length > 0}`,
-        primaryKind: 'adopt' as const,
-        icon: checks.length > 0
-          ? <Check size={13} className="my-check-draw shrink-0 text-my-success-text" aria-hidden="true" />
-          : <FileCheck2 size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />,
-        label: checks.length > 0 ? (
-          <>
-            <span><NumberTicker value={files.length} /> 个改动</span>
-            <span className="te-capsule-sep" aria-hidden="true">·</span>
-            <span className="text-my-success-text">检查通过</span>
-          </>
-        ) : (
-          <span><NumberTicker value={files.length} /> 个改动</span>
-        ),
-        diffStats,
-        onStatusClick: files.length > 0 ? openUnifiedChanges : undefined,
-        statusTitle: '查看代码变更',
+        tone: 'warning',
+        statusKey: 'branch-mismatch',
+        icon: <AlertTriangle size={13} className="shrink-0 text-my-warning-text" aria-hidden="true" />,
+        label: <span className="text-my-warning-text">原项目分支不符</span>,
         primary: (
           <Button size="sm" variant="soft" disabled={busy} onClick={() => openDevDialog('apply')}>
-            <SquareArrowOutUpRight size={12} aria-hidden="true" />
-            <span>合回改动</span>
+            <RefreshCw size={12} aria-hidden="true" />
+            <span>合回核对</span>
           </Button>
         ),
       }
     }
 
-    if (canSubmit && readyToSubmit && (recommended === 'review_delivery' || recommended === 'sync_outputs' || recommended === 'inspect_checks')) {
-      return {
-        tone: 'success' as const,
-        statusKey: `ready-submit:${files.length}`,
-        primaryKind: 'submit' as const,
-        icon: <Check size={13} className="my-check-draw shrink-0 text-my-success-text" aria-hidden="true" />,
-        label: files.length > 0 ? (
-          <>
-            <span><NumberTicker value={files.length} /> 个改动</span>
-            <span className="te-capsule-sep" aria-hidden="true">·</span>
-            <span className="text-my-success-text">验证通过</span>
-          </>
-        ) : (
-          <span className="text-my-success-text">验证通过</span>
-        ),
-        diffStats,
-        onStatusClick: files.length > 0 && (onOpenChanges || onOpenGit) ? openUnifiedChanges : undefined,
-        statusTitle: '查看代码变更',
-        primary: (
-          <Button size="sm" variant="soft" disabled={busy} onClick={() => setDeliverySession(session.id)}>
-            <Send size={12} aria-hidden="true" />
-            <span>提测</span>
-          </Button>
-        ),
-      }
-    }
-
-    if (recommended === 'review_delivery' && onOpenGit) {
-      return {
-        tone: checks.length > 0 ? ('success' as const) : ('neutral' as const),
-        statusKey: `review-delivery:${files.length}:${checks.length > 0}`,
-        primaryKind: 'code' as const,
-        icon: checks.length > 0
-          ? <Check size={13} className="my-check-draw shrink-0 text-my-success-text" aria-hidden="true" />
-          : <FileCheck2 size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />,
-        label: checks.length > 0 ? (
-          <>
-            <span><NumberTicker value={files.length} /> 个改动</span>
-            <span className="te-capsule-sep" aria-hidden="true">·</span>
-            <span className="text-my-success-text">检查通过</span>
-          </>
-        ) : (
-          <span><NumberTicker value={files.length} /> 个改动</span>
-        ),
-        diffStats,
-        onStatusClick: files.length > 0 ? openUnifiedChanges : undefined,
-        statusTitle: '查看代码变更',
-        primary: (
-          <Button size="sm" variant="soft" disabled={busy} onClick={() => openDevDialog('code')}>
-            <GitCommitHorizontal size={12} aria-hidden="true" />
-            <span>交付代码</span>
-          </Button>
-        ),
-      }
-    }
-
-    const fallbackLabel: ReactNode = files.length > 0
-      ? <span><NumberTicker value={files.length} /> 个改动</span>
-      : checks.length > 0
-        ? <span className="text-my-success-text">检查通过 (<NumberTicker value={checks.length} />)</span>
-        : session.status === 'stopped'
-          ? <span>已停止</span>
-          : delivery?.comparison === 'compared'
-            ? <span>无文件改动</span>
-            : <span>已完成</span>
-
-    return {
-      tone: checks.length > 0 && failedChecks.length === 0
-        ? ('success' as const)
-        : ('neutral' as const),
-      statusKey: `fallback:${session.status}:${files.length}:${checks.length}`,
-      primaryKind: 'none' as const,
-      icon: checks.length > 0
-        ? <Check size={13} className="my-check-draw shrink-0 text-my-success-text" aria-hidden="true" />
-        : <FileCheck2 size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />,
-      label: fallbackLabel,
-      diffStats,
-      onStatusClick: files.length > 0 && (onOpenChanges || onOpenGit)
-        ? openUnifiedChanges
-        : checks.length > 0
-          ? () => setFocusedModal('checks')
-          : undefined,
-      statusTitle: files.length > 0 ? '查看代码变更' : checks.length > 0 ? '查看检查结果' : undefined,
-      primary: null,
-    }
+    return null
   })()
 
-  const showChecksShortcut = Boolean(
-    !isPlan
-    && failedChecks.length > 0
-    && capsuleState.onStatusClick === undefined,
-  )
-
-  const overflowShowRunChecks = canCheck && capsuleState.primaryKind !== 'run_checks'
-  const overflowShowFixFailed = failedChecks.length > 0 && Boolean(onFixFailedChecks) && capsuleState.primaryKind !== 'fix'
-  const overflowShowRetryFailed = canCheck && retryFailedCommands.length > 0 && capsuleState.primaryKind !== 'run_checks'
-  const overflowShowCodeDelivery = Boolean(onOpenGit) && capsuleState.primaryKind !== 'code'
-  const overflowShowVerification = Boolean(onOpenGit)
-  const overflowShowSubmit = canSubmit && capsuleState.primaryKind !== 'submit'
-  const overflowShowReview = Boolean(reviewSessionId && onOpenSession)
-
-  const reviewExtraActions = (isPlan || (session.intent === 'implement' && (files.length > 0 || hasAssistantOutput))) ? (
-    <>
-      {session.workspaceKey === 'local'
-        ? <LocalSessionReview session={session} selected={selected} disabled={busy} />
-        : collaboration.button('review', selected)}
-      {collaboration.button('runs')}
-    </>
-  ) : null
-
-  const hasOverflowActions = Boolean(
-    hasChecksOrCommands
-    || overflowShowRunChecks
-    || overflowShowFixFailed
-    || overflowShowRetryFailed
-    || nonCodeArtifacts.length > 0
-    || overflowShowCodeDelivery
-    || overflowShowVerification
-    || overflowShowSubmit
-    || canSync
-    || overflowShowReview
-    || canRevertTurn
-    || reviewExtraActions,
-  )
-
-  const checksBadge = checks.length > 0
-    ? (failedChecks.length > 0 ? `${failedChecks.length} 失败` : `${checks.length} 通过`)
-    : evidence.commands.length > 0
-      ? `${evidence.commands.length} 条命令`
-      : undefined
-  const codeDeliveryMeta = deliverySummary.adopted
-    ? '已合回'
-    : deliverySummary.published
-      ? '已交付'
-      : deliverySummary.targetDrifted
-        ? '需核对'
-        : undefined
-  const verificationMeta = latestVerification
-    ? (latestVerification.result === 'passed' ? '已通过' : '未通过')
-    : undefined
-
-  const statusContent = (
-    <>
-      {capsuleState.icon}
-      <span key={capsuleState.statusKey} className="te-action-capsule-label my-phase-swap tabular-nums">
-        {capsuleState.label}
-      </span>
-      {capsuleState.diffStats && (capsuleState.diffStats.additions > 0 || capsuleState.diffStats.deletions > 0) && (
-        <span className="te-action-capsule-stats tabular-nums">
-          {capsuleState.diffStats.additions > 0 && <span className="te-stat-add">+{capsuleState.diffStats.additions}</span>}
-          {capsuleState.diffStats.deletions > 0 && <span className="te-stat-del">-{capsuleState.diffStats.deletions}</span>}
-        </span>
+  const urgentBar = urgentCapsule ? (
+    <div className="te-dock-wrap" data-tone={urgentCapsule.tone} aria-label="需要处理的任务状态">
+      {errorText && (
+        <div className="te-dock-error" role="alert">
+          <span className="min-w-0 flex-1 truncate" title={errorText}>{errorText}</span>
+          <button
+            type="button"
+            className="my-icon-control shrink-0"
+            aria-label="关闭错误提示"
+            onClick={() => setErrorText(null)}
+          >
+            <X size={12} aria-hidden="true" />
+          </button>
+        </div>
       )}
-      {deliverySummary.adopted && (
-        <span className="te-action-capsule-meta text-my-success-text">
-          · 已合回{deliverySummary.adoptTargetBranch ? ` ${deliverySummary.adoptTargetBranch}` : ''}
-        </span>
-      )}
-      {deliverySummary.published && (
-        <span className="te-action-capsule-meta text-my-success-text">· 已交付</span>
-      )}
-      {delivery?.syncedToTaskAt && (
-        <span className="te-action-capsule-meta text-my-tertiary" title={formatClockTime(delivery.syncedToTaskAt)}>
-          · 已同步
-        </span>
-      )}
-    </>
-  )
-
-  return (
-    <>
-      <div className="te-dock-wrap" data-tone={capsuleState.tone} aria-label="本轮结果操作条">
-        {errorText && (
-          <div className="te-dock-error" role="alert">
-            <span className="min-w-0 flex-1 truncate" title={errorText}>{errorText}</span>
-            <button
-              type="button"
-              className="my-icon-control shrink-0"
-              aria-label="关闭错误提示"
-              onClick={() => setErrorText(null)}
-            >
-              <X size={12} aria-hidden="true" />
-            </button>
+      <div className="te-action-capsule" data-tone={urgentCapsule.tone}>
+        {urgentCapsule.onStatusClick ? (
+          <button
+            type="button"
+            className="te-action-capsule-status te-action-capsule-status-btn"
+            title={urgentCapsule.statusTitle}
+            disabled={busy}
+            onClick={urgentCapsule.onStatusClick}
+          >
+            {urgentCapsule.icon}
+            <span key={urgentCapsule.statusKey} className="te-action-capsule-label my-phase-swap tabular-nums">
+              {urgentCapsule.label}
+            </span>
+          </button>
+        ) : (
+          <div className="te-action-capsule-status">
+            {urgentCapsule.icon}
+            <span key={urgentCapsule.statusKey} className="te-action-capsule-label my-phase-swap tabular-nums">
+              {urgentCapsule.label}
+            </span>
           </div>
         )}
-
-        <div className="te-action-capsule" data-tone={capsuleState.tone}>
-          {capsuleState.onStatusClick ? (
-            <button
-              type="button"
-              className="te-action-capsule-status te-action-capsule-status-btn"
-              title={capsuleState.statusTitle}
-              disabled={busy}
-              onClick={capsuleState.onStatusClick}
-            >
-              {statusContent}
-            </button>
-          ) : (
-            <div className="te-action-capsule-status">
-              {statusContent}
-            </div>
-          )}
-
-          <div className="te-action-capsule-actions">
-            {showChecksShortcut && (
-              <Button size="sm" variant="ghost" className="te-capsule-detail-btn" disabled={busy} onClick={() => setFocusedModal('checks')}>
-                <Terminal size={12} aria-hidden="true" />
-                <span>检查详情</span>
-              </Button>
-            )}
-            {capsuleState.primary}
-            {hasOverflowActions && (
-              <Dropdown
-                align="right"
-                placement="top"
-                width={236}
-                trigger={({ open, toggle }) => (
-                  <Tooltip label="更多核查与交付操作">
-                    <button
-                      type="button"
-                      className="my-icon-control te-capsule-more-btn"
-                      aria-label="更多核查与交付操作"
-                      aria-expanded={open}
-                      aria-haspopup="menu"
-                      onClick={toggle}
-                    >
-                      <MoreHorizontal size={14} aria-hidden="true" />
-                    </button>
-                  </Tooltip>
-                )}
-              >
-                {(close) => (
-                  <CapsuleOverflowMenu
-                    showInspectChecks={hasChecksOrCommands}
-                    checksBadge={checksBadge}
-                    showRunChecks={overflowShowRunChecks}
-                    showFixFailed={overflowShowFixFailed}
-                    retryFailedCount={overflowShowRetryFailed ? retryFailedCommands.length : 0}
-                    hasChecks={checks.length > 0}
-                    nonCodeArtifactsCount={nonCodeArtifacts.length}
-                    showCodeDelivery={overflowShowCodeDelivery}
-                    codeDeliveryMeta={codeDeliveryMeta}
-                    showVerification={overflowShowVerification}
-                    verificationMeta={verificationMeta}
-                    showSubmit={overflowShowSubmit}
-                    submitTargetLabel={syncTargetLabel}
-                    canSync={canSync}
-                    syncActionLabel={syncActionLabel}
-                    syncedAt={delivery?.syncedToTaskAt}
-                    canRevertTurn={canRevertTurn}
-                    hasReviewSession={overflowShowReview}
-                    extraActions={reviewExtraActions}
-                    busy={busy}
-                    onOpenChecks={() => setFocusedModal('checks')}
-                    onOpenArtifacts={() => setFocusedModal('artifacts')}
-                    onRunChecks={handleRunAllChecks}
-                    onRetryFailed={() => handleRetryFailedChecks()}
-                    onFixFailed={handleFixFailed}
-                    onOpenCodeDelivery={() => openDevDialog('code')}
-                    onOpenTest={() => openDevDialog('test')}
-                    onOpenSubmit={() => setDeliverySession(session.id)}
-                    onOpenCommentPreview={openCommentPreview}
-                    onRevertTurn={() => void handleRevertTurn()}
-                    onOpenReview={reviewSessionId && onOpenSession ? () => onOpenSession(reviewSessionId) : undefined}
-                    close={close}
-                  />
-                )}
-              </Dropdown>
-            )}
-          </div>
+        <div className="te-action-capsule-actions">
+          {urgentCapsule.primary}
         </div>
       </div>
+    </div>
+  ) : undefined
 
-      {/* 聚焦按需弹窗：仅展示当前点开的单一项（检查日志 / 非代码产物 / 方案选择），不再堆叠 3-Tab 大弹窗 */}
+  // -------------------------------------------------------------------------
+  // 2. 顶栏右上角工作区图标的 6px 语义微点与动态 Tooltip
+  // -------------------------------------------------------------------------
+  const popoverBadge: WorkspacePopoverBadge | null = (() => {
+    if (active) return null
+    if (deliverySummary.hasConflict) {
+      return {
+        tone: 'danger',
+        tooltip: deliverySummary.conflictFiles.length > 0
+          ? `工作区 · ${deliverySummary.conflictFiles.length} 个文件合回冲突`
+          : '工作区 · 存在合回冲突',
+      }
+    }
+    if (failedChecks.length > 0) {
+      return {
+        tone: 'danger',
+        tooltip: `工作区 · ${failedChecks.length} 项检查未通过`,
+      }
+    }
+    if (verificationReturned) {
+      return {
+        tone: 'danger',
+        tooltip: '工作区 · 人工验证未通过',
+      }
+    }
+    if (isBranchMismatch) {
+      return {
+        tone: 'warning',
+        tooltip: '工作区 · 原项目分支不符',
+      }
+    }
+    if (recommended === 'reconcile_unknown') {
+      return {
+        tone: 'warning',
+        tooltip: '工作区 · 存在待核对结果',
+      }
+    }
+    if (isWorktree && files.length > 0 && !deliverySummary.adopted) {
+      return {
+        tone: 'info',
+        tooltip: `工作区 · ${files.length} 个改动待合回`,
+      }
+    }
+    if (canSubmit && readyToSubmit) {
+      return {
+        tone: 'success',
+        tooltip: `工作区 · 验证通过，可提测 ${syncTargetLabel}`,
+      }
+    }
+    if (files.length > 0 && !deliverySummary.published) {
+      return {
+        tone: 'info',
+        tooltip: `工作区 · ${files.length} 个改动待交付`,
+      }
+    }
+    return null
+  })()
+
+  // -------------------------------------------------------------------------
+  // 3. 右上角悬浮工作区卡片的结构化交付模型（v8 通用版：无语言相关检查行与启动服务行）
+  // -------------------------------------------------------------------------
+  const publishedShortSha = (() => {
+    const rec = session.codeDelivery?.records
+      .filter(record => record.status === 'succeeded' && (record.remoteHead || record.head))
+      .at(-1)
+    return (rec?.remoteHead ?? rec?.head)?.slice(0, 8)
+  })()
+
+  const deliveryModel: WorkspaceDeliveryModel | undefined = !active ? (() => {
+    // 3.1 三地标流向图状态（副本 -> 本地 -> 远端）
+    const flowState: WorkspaceDeliveryModel['flow']['state'] = (() => {
+      if (deliverySummary.hasConflict) return 'conflict'
+      if (isBranchMismatch) return 'branch_mismatch'
+      if (deliverySummary.published) return 'delivered'
+      if (isWorktree) {
+        if (deliverySummary.adopted) {
+          return failedChecks.length > 0 ? 'check_failed' : 'adopted'
+        }
+        return files.length > 0 ? 'ready_adopt' : 'clean'
+      }
+      return files.length > 0 ? 'direct_dirty' : 'clean'
+    })()
+
+    // 3.2 代码交付主行（严格 左状态 -> 右 26px 键帽动作，无回声文案）
+    let primaryAction: WorkspaceDeliveryModel['primaryAction']
+    let settledStatus: WorkspaceDeliveryModel['settledStatus']
+
+    if (onOpenGit) {
+      if (deliverySummary.hasConflict) {
+        primaryAction = {
+          statusLabel: '冲突',
+          statusMeta: deliverySummary.conflictFiles.length > 0 ? `${deliverySummary.conflictFiles.length} 文件` : undefined,
+          statusTone: 'danger',
+          buttonLabel: '处理冲突',
+          buttonTone: 'danger',
+          busy,
+          hoverPreview: 'conflict',
+          onExecute: () => openDevDialog('apply'),
+          alternatives: [
+            {
+              id: 'open-diff',
+              label: '查看变更差异',
+              onSelect: () => onOpenChanges?.('workspace'),
+            },
+          ],
+        }
+      } else if (isBranchMismatch) {
+        primaryAction = {
+          statusLabel: '分支不符',
+          statusTone: 'warning',
+          buttonLabel: '合回核对',
+          buttonTone: 'soft',
+          busy,
+          hoverPreview: 'conflict',
+          onExecute: () => openDevDialog('apply'),
+        }
+      } else if (deliverySummary.published) {
+        settledStatus = {
+          label: '代码已交付',
+          trailing: publishedShortSha,
+          trailingMono: Boolean(publishedShortSha),
+          tone: 'success',
+        }
+      } else if (isWorktree && files.length > 0 && !deliverySummary.adopted) {
+        primaryAction = {
+          statusLabel: '待合回本地',
+          statusTone: 'neutral',
+          buttonLabel: '合回',
+          buttonTone: 'primary',
+          busy,
+          hoverPreview: 'adopt',
+          onExecute: () => openDevDialog('apply'),
+          alternatives: [
+            {
+              id: 'direct-push',
+              label: '直接提交并推送',
+              trailing: '至远端',
+              hoverPreview: 'direct_push',
+              onSelect: () => openDevDialog('code', 'direct'),
+            },
+            {
+              id: 'create-mr',
+              label: '创建 Merge Request',
+              trailing: 'MR',
+              hoverPreview: 'mr',
+              onSelect: () => openDevDialog('code', 'review'),
+            },
+          ],
+        }
+      } else if (deliverySummary.adopted) {
+        if (failedChecks.length > 0 || verificationReturned) {
+          settledStatus = {
+            label: '已合回本地',
+            trailing: '待修复后推送',
+            tone: 'neutral',
+          }
+        } else {
+          primaryAction = {
+            statusLabel: '已合回本地',
+            statusTone: 'neutral',
+            buttonLabel: '推送',
+            buttonTone: 'primary',
+            busy,
+            hoverPreview: 'push',
+            onExecute: () => openDevDialog('code', 'direct'),
+            alternatives: [
+              {
+                id: 'create-mr',
+                label: '创建 Merge Request',
+                trailing: 'MR',
+                hoverPreview: 'mr',
+                onSelect: () => openDevDialog('code', 'review'),
+              },
+            ],
+          }
+        }
+      } else if (files.length > 0) {
+        primaryAction = {
+          statusLabel: '本地改动',
+          statusTone: 'neutral',
+          buttonLabel: '提交推送',
+          buttonTone: 'primary',
+          busy,
+          hoverPreview: 'push',
+          onExecute: () => openDevDialog('code', 'direct'),
+          alternatives: [
+            {
+              id: 'create-mr',
+              label: '创建 Merge Request',
+              trailing: 'MR',
+              hoverPreview: 'mr',
+              onSelect: () => openDevDialog('code', 'review'),
+            },
+          ],
+        }
+      }
+    }
+
+    // 3.3 条件异常行（仅当本轮真实存在失败检查 / 规划待选方案 / 结果待核对时才出现；常规态与 Java/Python 恒为 undefined！）
+    let conditionalAlert: WorkspaceDeliveryModel['conditionalAlert']
+    if (failedChecks.length > 0) {
+      conditionalAlert = {
+        tone: 'danger',
+        label: '检查失败',
+        meta: `${failedChecks.length} 项`,
+        actionLabel: onFixFailedChecks ? '修复' : '看日志',
+        busy: busyAction === 'fix-checks',
+        onAction: onFixFailedChecks ? handleFixFailed : () => setFocusedModal('checks'),
+        failedDetails: failedChecks.slice(0, 4).map(item => ({
+          command: item.command,
+          exitCode: item.exitCode,
+        })),
+        onOpenLogs: () => setFocusedModal('checks'),
+      }
+    } else if (recommended === 'continue_fix' && onContinueFix) {
+      conditionalAlert = {
+        tone: 'danger',
+        label: '验收未通过',
+        actionLabel: '修复',
+        busy: busyAction === 'fix',
+        onAction: () => void runAction('fix', onContinueFix),
+      }
+    } else if (recommended === 'reconcile_unknown') {
+      const onRec = hasUnknownTurn && onReconcile
+        ? () => void runAction('reconcile', onReconcile)
+        : hasPendingAdoption && onOpenGit
+          ? () => openDevDialog('apply')
+          : hasUnknownCodeDelivery && onOpenGit
+            ? () => openDevDialog('code')
+            : onReconcile
+              ? () => void runAction('reconcile', onReconcile)
+              : undefined
+      if (onRec) {
+        conditionalAlert = {
+          tone: 'warning',
+          label: '结果待核对',
+          actionLabel: '核对',
+          busy: busyAction === 'reconcile',
+          onAction: onRec,
+        }
+      }
+    } else if (isPlan) {
+      conditionalAlert = {
+        tone: 'neutral',
+        label: '规划完成',
+        meta: `${replies.length} 版`,
+        actionLabel: '选方案',
+        busy,
+        onAction: () => setFocusedModal('plan'),
+      }
+    }
+
+    // 3.4 关联任务单收口行（仅当有关联外部任务单时出现；同步进展与本轮命令记录收口在其 ▾ 浮层内）
+    const hasDeliveryFocus = Boolean(primaryAction || conditionalAlert)
+    const ticketRow: WorkspaceDeliveryModel['ticketRow'] = session.externalRef ? {
+      keyLabel: syncTargetLabel,
+      submitted: Boolean(delivery?.syncedToTaskAt && deliverySummary.published),
+      primaryHighlight: Boolean(canSubmit && (readyToSubmit || (!hasDeliveryFocus && deliverySummary.published))),
+      busy,
+      canSubmit,
+      onSubmit: canSubmit ? () => setDeliverySession(session.id) : undefined,
+      canSync,
+      synced: Boolean(delivery?.syncedToTaskAt),
+      syncLabel: session.externalRef.providerId === 'jira' ? '同步进展到 Jira' : `同步进展至 ${syncTargetLabel}`,
+      onSync: canSync ? openCommentPreview : undefined,
+      externalUrl: session.externalRef.url,
+      commandCount: evidence.commands.length + checks.length,
+      onOpenLogs: hasChecksOrCommands ? () => setFocusedModal('checks') : undefined,
+    } : undefined
+
+    const branchMenuExtras: WorkspaceDeliveryModel['branchMenuExtras'] = (
+      canRevertTurn || nonCodeArtifacts.length > 0 || (reviewSessionId && onOpenSession)
+    ) ? {
+        canRevertTurn,
+        onRevertTurn: canRevertTurn ? handleRevertTurnDirect : undefined,
+        nonCodeArtifactCount: nonCodeArtifacts.length,
+        onOpenArtifacts: nonCodeArtifacts.length > 0 ? () => setFocusedModal('artifacts') : undefined,
+        onOpenReviewSession: reviewSessionId && onOpenSession ? () => onOpenSession(reviewSessionId) : undefined,
+      } : undefined
+
+    return {
+      flow: {
+        isWorktree,
+        state: flowState,
+        conflictFileCount: deliverySummary.conflictFiles.length,
+      },
+      primaryAction,
+      settledStatus,
+      conditionalAlert,
+      ticketRow,
+      branchMenuExtras,
+      errorText,
+      onDismissError: () => setErrorText(null),
+    }
+  })() : undefined
+
+  // -------------------------------------------------------------------------
+  // 4. 独立受控弹窗宿主（与悬浮卡、编写器解耦，保证 160–220ms 进 / 130ms 退场完整）
+  // -------------------------------------------------------------------------
+  const modals = (
+    <>
       <Modal
         open={focusedModal !== null}
         onClose={() => setFocusedModal(null)}
@@ -1541,4 +1319,11 @@ export function DeliveryVerificationCard({
       </ModalPresence>
     </>
   )
+
+  return children({
+    urgentBar,
+    popoverBadge,
+    deliveryModel,
+    modals,
+  })
 }

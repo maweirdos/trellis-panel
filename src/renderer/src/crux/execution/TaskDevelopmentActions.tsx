@@ -17,7 +17,7 @@ import { Button, Dropdown, DropdownItem, LazyStage, Modal, Segmented, SummaryDis
 import type { TaskExecutionResult, TaskExecutionSession } from '@shared/task-execution-session'
 import type { TaskVerificationRecord, TaskVerificationSnapshot } from '@shared/task-verification'
 import { TaskAdoptionDialog, type AdoptionConflictMember } from './TaskAdoptionDialog'
-import { TaskCodeDeliveryDialog } from './TaskCodeDeliveryDialog'
+import { TaskCodeDeliveryDialog, type DeliveryTabMode } from './TaskCodeDeliveryDialog'
 import { TaskEditorActions } from './TaskEditorActions'
 import { taskExecutionApi } from './api'
 import { useTaskExecutions } from './useTaskExecutions'
@@ -231,7 +231,7 @@ export function TaskDevelopmentActions({ session, expanded, toggle, inline = fal
   headless?: boolean
   onOpenGit?: () => void
   onResolveConflict?: (members: readonly AdoptionConflictMember[]) => Promise<TaskExecutionResult<TaskExecutionSession>>
-  requestedDialog?: { kind: 'apply' | 'code' | 'test'; nonce: number }
+  requestedDialog?: { kind: 'apply' | 'code' | 'test'; mode?: DeliveryTabMode; nonce: number }
 }): JSX.Element {
   const { workspace, delivery } = session
   const members = [
@@ -352,6 +352,7 @@ export function TaskDevelopmentActions({ session, expanded, toggle, inline = fal
     <TaskCodeDeliveryDialog
       open={dialog === 'code'}
       session={session}
+      initialMode={requestedDialog?.kind === 'code' ? requestedDialog.mode : undefined}
       close={close}
     />
     <Modal open={dialog === 'test'} onClose={close} width={grouped ? 620 : 540} placement="top" ariaLabel="运行测试">
