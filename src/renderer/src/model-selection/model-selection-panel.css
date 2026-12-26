@@ -721,10 +721,10 @@
 .acp-eff-glyph i:nth-child(3) { height: 10px; }
 
 .acp-eff-glyph i.on {
-  background: var(--mc-tone-accent, var(--my-txt-primary));
+  background: var(--ef-tone);
 }
 
-/* 外层思考强度快选弹层（复用与内部完全一致的 EffortDetentFader 与排印节奏） */
+/* 外层思考强度快选弹层（与内部共用同一滑块区块） */
 .my-root .my-menu.acp-outer-effort-popover {
   padding: 0;
   gap: 0;
@@ -747,24 +747,6 @@
   flex-shrink: 0;
 }
 
-.acp-unified-tuning-dock .ef-quiet-trigger {
-  width: var(--my-space-20);
-  height: var(--my-space-20);
-}
-
-.acp-unified-tuning-dock .mc-ktrack {
-  height: var(--my-space-32);
-}
-
-.acp-unified-tuning-dock-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--my-space-8);
-  font-size: var(--my-text-xs);
-  color: var(--my-txt-secondary);
-}
-
 .acp-unified-tuning-dock-title {
   display: inline-flex;
   align-items: center;
@@ -776,13 +758,6 @@
   font-size: var(--my-text-xs);
   font-weight: var(--my-weight-medium);
   color: var(--my-txt-secondary);
-}
-
-.acp-unified-tuning-readout {
-  min-width: 48px;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  flex: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

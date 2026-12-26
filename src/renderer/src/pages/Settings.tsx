@@ -2,7 +2,7 @@ import { FolderOpen, X } from 'lucide-react'
 import { lazy, useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { ProviderEcosystemPanel } from '@/acp/ProviderEcosystemPanel'
 import { api, hasIpc } from '@/api'
-import { EffortFaderPreferences } from '@/components/effort/EffortDetentFader'
+import { EffortLook } from '@/components/effort/EffortLook'
 import { EditorBridgeSettings } from '@/crux/EditorBridge'
 import { DaemonSettings } from '@/daemon/DaemonSettings'
 import { AppearancePreferences, ThemePreferences } from '@/my/AppearancePreferences'
@@ -93,7 +93,9 @@ export function SettingsPage(): JSX.Element {
               <ThemePreferences theme={previewTheme} onChange={(next) => { setPreviewTheme(next); if (next !== 'system') setTheme(next) }} />
               <AppearancePreferences />
             </PreferenceSection>
-            <EffortFaderPreferences />
+            <PreferenceSection id="preferences-effort-fader" title="思考强度滑块">
+          <PreferenceRow label="外观" detail={<EffortLook role="radio" />}>{null}</PreferenceRow>
+        </PreferenceSection>
           </>}
           {hasIpc ? (
             <EmptyState
@@ -191,7 +193,9 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
             onChange={(theme) => void perform('theme', () => saveSettings({ theme }))} />
           <AppearancePreferences />
         </PreferenceSection>
-        <EffortFaderPreferences />
+        <PreferenceSection id="preferences-effort-fader" title="思考强度滑块">
+          <PreferenceRow label="外观" detail={<EffortLook role="radio" />}>{null}</PreferenceRow>
+        </PreferenceSection>
       </>}
 
       {view === 'preferences' && <PreferenceSection id="preferences-desktop" title="启动与窗口">

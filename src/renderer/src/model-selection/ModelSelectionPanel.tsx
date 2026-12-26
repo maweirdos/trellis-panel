@@ -3,9 +3,10 @@ import { Check, ChevronDown, History, LayoutGrid, Loader2, Palette, RefreshCw, S
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent, type ReactNode, type Ref, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { ToolBrandIcon } from '@/components/ToolBrandIcon'
-import { EffortDetentFader, EffortStylePickerPopover } from '@/components/effort/EffortDetentFader'
-import { EFFORT_TRACK_TONES, findEffortStyleOption, isClassicMinimalStyle, useIsDarkTheme } from '@/components/effort/effort-catalog'
-import { useCollaborationPlatform, type EffortEmblemStyle, type EffortTrackTone } from '@/crux/collaboration-platform-store'
+import { EffortLook } from '@/components/effort/EffortLook'
+import { EffortAxis, EffortSlider } from '@/components/effort/EffortSlider'
+import { effortToneStyle } from '@/components/effort/effort-catalog'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
 import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
 import { Dropdown, Tooltip } from '@/my/ui'
 import { useEscLayer } from '@/utils/use-esc-layer'
@@ -189,108 +190,32 @@ function TuningControls({
 
 /* ---------------- 共享思考强度滑块区块（弹窗内部与外层快选共用一套外观与交互） ---------------- */
 
-function EffortTuningSection({
-  tuning,
-  modelName,
-  emblemStyle,
-  trackTone,
-  isDark,
-  onSelectStyle,
-  onSelectTone,
-  styleAnchorRef,
-  onStyleMenuOpenChange,
-  onDragStateChange,
-  className
-}: {
+function EffortTuningSection({ tuning, styleAnchorRef, onStyleMenuOpenChange, onDragStateChange, className }: {
   tuning: ModelSelectionTuning
-  modelName: string
-  emblemStyle: EffortEmblemStyle
-  trackTone: EffortTrackTone
-  isDark: boolean
-  onSelectStyle: (style: EffortEmblemStyle) => void
-  onSelectTone: (tone: EffortTrackTone) => void
   styleAnchorRef?: RefObject<HTMLElement | null>
   onStyleMenuOpenChange?: (open: boolean) => void
   onDragStateChange?: (dragging: boolean) => void
   className: string
 }): JSX.Element {
-  const [effortHover, setEffortHover] = useState<{ label: string; isPeak: boolean } | null>(null)
-  const selectedIndex = Math.max(0, tuning.options.findIndex((opt) => opt.value === tuning.value))
-  const currentChoice = tuning.options[selectedIndex] ?? tuning.options[0]
-  const toneSpec = EFFORT_TRACK_TONES[trackTone] ?? EFFORT_TRACK_TONES.obsidian
-  const toneAccent = isDark ? toneSpec.accentDark : toneSpec.accentLight
-  const currentStyleMeta = findEffortStyleOption(emblemStyle)
-  const showReadout = !isClassicMinimalStyle(emblemStyle)
-  const readoutLabel = effortHover?.label ?? currentChoice?.label ?? ''
-  const readoutPeak = effortHover
-    ? effortHover.isPeak
-    : tuning.options.length > 1 && selectedIndex === tuning.options.length - 1
-
+  const [hover, setHover] = useState<number | null>(null)
+  const [preview, setPreview] = useState<number | null>(null)
+  const selected = Math.max(0, tuning.options.findIndex((option) => option.value === tuning.value))
   return (
-    <div
-      className={className}
-      style={{ '--mc-tone-accent': toneAccent } as JSX.IntrinsicElements['div']['style']}
-    >
-      <div className="acp-unified-tuning-dock-head">
-        <div className="acp-unified-tuning-dock-title">
-          <span className="acp-unified-tuning-label">{tuning.label}</span>
-          <Dropdown
-            placement="left"
-            align="right"
-            width={316}
-            gap={8}
-            positionAnchorRef={styleAnchorRef}
-            onOpenChange={onStyleMenuOpenChange}
-            className="inline-flex"
-            trigger={({ toggle, open }) => (
-              <Tooltip label={`滑块外观：${currentStyleMeta.name}`} side="top">
-                <button
-                  type="button"
-                  className="ef-quiet-trigger"
-                  aria-expanded={open}
-                  aria-haspopup="menu"
-                  aria-label={`自定义${tuning.label}滑块外观（当前：${currentStyleMeta.name}）`}
-                  onClick={toggle}
-                >
-                  <Palette size={13} aria-hidden="true" />
-                </button>
-              </Tooltip>
-            )}
-          >
-            {(closeStyleMenu) => (
-              <EffortStylePickerPopover
-                emblemStyle={emblemStyle}
-                trackTone={trackTone}
-                isDark={isDark}
-                onSelectStyle={onSelectStyle}
-                onSelectTone={onSelectTone}
-                onClose={closeStyleMenu}
-              />
-            )}
-          </Dropdown>
-        </div>
-        {showReadout && (
-          <span
-            className={`mc-kreadout is-active acp-unified-tuning-readout${effortHover ? ' is-preview' : ''}${readoutPeak ? ' is-peak' : ''}`}
-          >
-            {readoutLabel}
-          </span>
-        )}
+    <div className={className}>
+      <div className="acp-unified-tuning-dock-title">
+        <span className="acp-unified-tuning-label">{tuning.label}</span>
+        <Dropdown placement="left" align="right" width={336} gap={8} positionAnchorRef={styleAnchorRef} onOpenChange={onStyleMenuOpenChange}
+          className="inline-flex" trigger={({ toggle, open }) => (
+            <Tooltip label="滑块外观" side="top">
+              <button type="button" className="ef-look-trigger" aria-expanded={open} aria-haspopup="menu" aria-label="滑块外观" onClick={toggle}>
+                <Palette size={13} aria-hidden="true" />
+              </button>
+            </Tooltip>
+          )}>{() => <EffortLook />}</Dropdown>
       </div>
-      <EffortDetentFader
-        modelName={modelName}
-        ariaLabel={tuning.label}
-        choices={tuning.options}
-        selectedIndex={selectedIndex}
-        active={!tuning.disabled}
-        disabled={Boolean(tuning.disabled)}
-        emblemStyle={emblemStyle}
-        trackTone={trackTone}
-        isDark={isDark}
-        onSelect={(nextValue) => tuning.onChange(nextValue)}
-        onHoverPreview={(label, isPeak) => setEffortHover(label ? { label, isPeak } : null)}
-        onDragStateChange={onDragStateChange}
-      />
+      <EffortSlider label={tuning.label} choices={tuning.options} value={tuning.value} active={!tuning.disabled} disabled={tuning.disabled}
+        onSelect={tuning.onChange} onHover={setHover} onPreview={setPreview} onDragStateChange={onDragStateChange} />
+      <EffortAxis choices={tuning.options} lit={preview ?? hover ?? selected} />
     </div>
   )
 }
@@ -308,11 +233,6 @@ function SplitTriggerWithEffortPopover({
   triggerStatusHint,
   descriptionId,
   tuning,
-  emblemStyle,
-  trackTone,
-  isDark,
-  onSelectStyle,
-  onSelectTone,
   onToggleModelMenu
 }: {
   modelMenuOpen: boolean
@@ -325,11 +245,6 @@ function SplitTriggerWithEffortPopover({
   triggerStatusHint?: string
   descriptionId: string
   tuning: ModelSelectionTuning
-  emblemStyle: EffortEmblemStyle
-  trackTone: EffortTrackTone
-  isDark: boolean
-  onSelectStyle: (style: EffortEmblemStyle) => void
-  onSelectTone: (tone: EffortTrackTone) => void
   onToggleModelMenu: () => void
 }): JSX.Element {
   const pillRef = useRef<HTMLDivElement | null>(null)
@@ -339,6 +254,7 @@ function SplitTriggerWithEffortPopover({
   const closeTimerRef = useRef<number | null>(null)
   const lockedSideRef = useRef<'top' | 'bottom' | null>(null)
   const keyboardOpenedRef = useRef(false)
+  const pointerInsideRef = useRef(false)
   const escId = useId()
 
   const [hoverOpen, setHoverOpen] = useState(false)
@@ -483,6 +399,7 @@ function SplitTriggerWithEffortPopover({
   }, [closeOuter, outerOpen])
 
   const scheduleHoverOpen = (): void => {
+    pointerInsideRef.current = true
     if (modelMenuOpen || disabled) return
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current)
@@ -497,6 +414,7 @@ function SplitTriggerWithEffortPopover({
   }
 
   const scheduleHoverClose = (): void => {
+    pointerInsideRef.current = false
     if (openTimerRef.current !== null) {
       window.clearTimeout(openTimerRef.current)
       openTimerRef.current = null
@@ -510,25 +428,29 @@ function SplitTriggerWithEffortPopover({
   }
 
   const cancelHoverClose = (): void => {
+    pointerInsideRef.current = true
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current)
       closeTimerRef.current = null
     }
   }
 
+  useEffect(() => {
+    if (hoverOpen && !dragging && !pointerInsideRef.current) scheduleHoverClose()
+  }, [dragging])
+
   const currentChoice = tuning.options.find((opt) => opt.value === tuning.value) ?? tuning.options[0]
   const shortLabel = currentChoice?.label ?? ''
   const glyphLevel = tuningGlyphLevel(tuning.options, currentChoice?.value, shortLabel)
-  const toneSpec = EFFORT_TRACK_TONES[trackTone] ?? EFFORT_TRACK_TONES.obsidian
-  const toneAccent = isDark ? toneSpec.accentDark : toneSpec.accentLight
+  const tone = useCollaborationPlatform((state) => state.effortTrackTone)
 
   return (
     <div
       ref={pillRef}
-      className="acp-model-trigger my-composer-control acp-split-trigger-pill"
+      className="acp-model-trigger my-composer-control acp-split-trigger-pill ef-tone"
       aria-expanded={modelMenuOpen || outerOpen}
       data-disabled={disabled ? 'true' : undefined}
-      style={{ '--mc-tone-accent': toneAccent } as JSX.IntrinsicElements['div']['style']}
+      style={effortToneStyle(tone)}
     >
       {(() => {
         const leftButton = (
@@ -632,12 +554,6 @@ function SplitTriggerWithEffortPopover({
         >
           <EffortTuningSection
             tuning={tuning}
-            modelName={triggerLabel}
-            emblemStyle={emblemStyle}
-            trackTone={trackTone}
-            isDark={isDark}
-            onSelectStyle={onSelectStyle}
-            onSelectTone={onSelectTone}
             styleAnchorRef={popoverRef}
             onStyleMenuOpenChange={setStyleMenuOpen}
             onDragStateChange={setDragging}
@@ -722,12 +638,6 @@ export function ModelSelectionPanel({
   const panelRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
-  const isDarkTheme = useIsDarkTheme()
-  const effortEmblemStyle = useCollaborationPlatform((s) => s.effortEmblemStyle)
-  const effortTrackTone = useCollaborationPlatform((s) => s.effortTrackTone)
-  const setEffortEmblemStyle = useCollaborationPlatform((s) => s.setEffortEmblemStyle)
-  const setEffortTrackTone = useCollaborationPlatform((s) => s.setEffortTrackTone)
-
   const activeTuning = tuning && tuning.options.length > 0 ? tuning : undefined
   const secondaryTunings = useMemo(
     () => extraTunings.filter((item) => item.options.length > 0),
@@ -931,11 +841,6 @@ export function ModelSelectionPanel({
               triggerStatusHint={triggerStatusHint}
               descriptionId={descriptionId}
               tuning={activeTuning}
-              emblemStyle={effortEmblemStyle}
-              trackTone={effortTrackTone}
-              isDark={isDarkTheme}
-              onSelectStyle={setEffortEmblemStyle}
-              onSelectTone={setEffortTrackTone}
               onToggleModelMenu={handleToggle}
             />
           )
@@ -1217,12 +1122,6 @@ export function ModelSelectionPanel({
             {activeTuning && (
               <EffortTuningSection
                 tuning={activeTuning}
-                modelName={triggerLabel}
-                emblemStyle={effortEmblemStyle}
-                trackTone={effortTrackTone}
-                isDark={isDarkTheme}
-                onSelectStyle={setEffortEmblemStyle}
-                onSelectTone={setEffortTrackTone}
                 styleAnchorRef={panelRef}
                 className="acp-unified-tuning-dock"
               />

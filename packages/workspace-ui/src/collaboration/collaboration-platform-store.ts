@@ -5,51 +5,27 @@ export type IsolationMode = 'worktree' | 'in_place'
 export type AgentVisibility = 'space' | 'personal'
 export type WorkflowMode = 'simple' | 'strict'
 export type EffortEmblemStyle =
-  | 'classic'
-  | 'tachometer'
-  | 'tourbillon'
-  | 'turbine'
-  | 'radar'
-  | 'arc-reactor'
-  | 'camera-lens'
-  | 'vinyl'
-  | 'orrery'
-  | 'compass'
-  | 'holo-globe'
-  | 'vault-dial'
-  | 'ufo'
-  | 'pixel-lighthouse'
-  | 'crux'
-  | 'eclipse'
-  | 'logo'
-  | 'moon'
-  | 'sun'
-  | 'star'
+  | 'logo' | 'crux' | 'moon' | 'tachometer' | 'layers' | 'classic'
+  | 'fluid' | 'aurora' | 'strings' | 'movement' | 'gravity' | 'prism'
 export type EffortTrackTone = 'obsidian' | 'amber' | 'jade' | 'glacier'
 const EFFORT_TRACK_TONES: ReadonlySet<EffortTrackTone> = new Set(['obsidian', 'amber', 'jade', 'glacier'])
 
 const EFFORT_EMBLEM_STYLES: ReadonlySet<EffortEmblemStyle> = new Set([
-  'classic',
-  'tachometer',
-  'tourbillon',
-  'turbine',
-  'radar',
-  'arc-reactor',
-  'camera-lens',
-  'vinyl',
-  'orrery',
-  'compass',
-  'holo-globe',
-  'vault-dial',
-  'ufo',
-  'pixel-lighthouse',
-  'crux',
-  'eclipse',
-  'logo',
-  'moon',
-  'sun',
-  'star'
+  'logo', 'crux', 'moon', 'tachometer', 'layers', 'classic', 'fluid', 'aurora', 'strings', 'movement', 'gravity', 'prism'
 ])
+
+/** craft-ok: contract 已落盘的旧滑块图案，全部用户升级到统一图案后移除 */
+const RETIRED_EMBLEM_STYLES: Readonly<Record<string, EffortEmblemStyle>> = {
+  radar: 'movement', compass: 'movement', 'vault-dial': 'movement', tourbillon: 'movement', turbine: 'movement',
+  'arc-reactor': 'aurora', sun: 'aurora', 'camera-lens': 'prism', eclipse: 'prism', vinyl: 'strings',
+  'holo-globe': 'gravity', orrery: 'gravity', ufo: 'gravity',
+  star: 'crux', 'pixel-lighthouse': 'logo'
+}
+
+function readEmblemStyle(saved: string | undefined, fallback: EffortEmblemStyle): EffortEmblemStyle {
+  const style = saved ? RETIRED_EMBLEM_STYLES[saved] ?? saved as EffortEmblemStyle : fallback
+  return EFFORT_EMBLEM_STYLES.has(style) ? style : fallback
+}
 
 export interface EnvPair {
   key: string
@@ -600,8 +576,8 @@ function defaultState(): PersistedPlatformState {
     },
     crewQuickReplies: {},
     projectRepoMemory: {},
-    effortEmblemStyle: 'classic',
-    effortTrackTone: 'obsidian'
+    effortEmblemStyle: 'logo',
+    effortTrackTone: 'glacier'
   }
 }
 
@@ -639,7 +615,7 @@ function loadPlatformState(): PersistedPlatformState {
       orgInviteLink: parsed.orgInviteLink ? { ...base.orgInviteLink, ...parsed.orgInviteLink } : base.orgInviteLink,
       crewQuickReplies: parsed.crewQuickReplies && typeof parsed.crewQuickReplies === 'object' ? parsed.crewQuickReplies : base.crewQuickReplies,
       projectRepoMemory: parsed.projectRepoMemory && typeof parsed.projectRepoMemory === 'object' ? parsed.projectRepoMemory : base.projectRepoMemory,
-      effortEmblemStyle: parsed.effortEmblemStyle && EFFORT_EMBLEM_STYLES.has(parsed.effortEmblemStyle) ? parsed.effortEmblemStyle : base.effortEmblemStyle,
+      effortEmblemStyle: readEmblemStyle(parsed.effortEmblemStyle, base.effortEmblemStyle),
       effortTrackTone: parsed.effortTrackTone && EFFORT_TRACK_TONES.has(parsed.effortTrackTone) ? parsed.effortTrackTone : base.effortTrackTone
     }
   } catch {

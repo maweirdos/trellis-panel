@@ -1,10 +1,10 @@
 import './machines.css'
 import {
-  Activity, AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronRight, CircleAlert, CircleCheck, CircleDashed, Coffee, Copy,
+  Activity, AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronRight, CircleAlert, CircleArrowUp, CircleCheck, CircleDashed, Coffee, Copy,
   Download, ExternalLink, Eye, EyeOff, FolderOpen, Globe, HardDrive, Layers, Loader2, LocateFixed, Lock, Monitor,
-  Play, Plus, Redo2, RefreshCw, RotateCcw, Search, Server, Settings2, Square, Star, Terminal, Trash2, Undo2, UsersRound, X, Zap
+  Palette, Play, Plus, Redo2, RefreshCw, RotateCcw, Search, Server, Settings2, Square, Star, Terminal, Trash2, Undo2, UsersRound, X, Zap
 } from 'lucide-react'
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { cleanRuntimeConfig, runtimeConfigError } from '@/acp/runtime-config'
 import {
@@ -24,6 +24,8 @@ import { api, hasIpc } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
 import { Select } from '@/components/Select'
 import { ToolBrandIcon } from '@/components/ToolBrandIcon'
+import { EffortLook } from '@/components/effort/EffortLook'
+import { EffortAxis, EffortSlider } from '@/components/effort/EffortSlider'
 import { AgentAvatar } from '@/crux/AgentAvatar'
 import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
 import {
@@ -47,7 +49,8 @@ import { useDaemonRecoveryEffect } from '@/daemon/useDaemonHealth'
 import { FeedbackNotice, normalizeFeedbackDiagnostic } from '@/my/FeedbackNotice'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
 import { ContextSidebarPane } from '@/my/layout/ContextRegion'
-import { Button, Dropdown, EmptyState, Modal, ModalPresence, Switch, Tooltip } from '@/my/ui'
+import { MOTION_NORMAL_MS, MOTION_SLOW_MS, prefersReducedMotion } from '@/my/motion'
+import { Button, Dropdown, EmptyState, Modal, ModalPresence, Switch, Tooltip, useGlideHighlight } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionActive, useInteractionSignal } from '@/utils/interaction-scope'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
@@ -57,8 +60,9 @@ import { isDaemonVersionError } from '@shared/daemon/health-errors'
 import { isActiveTaskExecutionStatus } from '@shared/task-execution-session'
 import type { DesktopTeamConnection } from '@shared/team-desktop'
 import type { AcpAgentStatus, AcpProfileArg, AcpProfileEnvVar, AcpRuntimeDefaults, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress } from '@shared/types'
-import { RuntimeEffort, RuntimeEffortPicker, useRuntimeAppearance } from './RuntimeEffort'
-import { RuntimeChip, RuntimeSignal, RuntimeDiagnostics, type RuntimeProbe } from './RuntimeSignal'
+import { formatRelativeTime } from '@/acp/conversation-selection'
+import { RuntimeElapsed, RuntimeLink } from './RuntimeLink'
+import { RuntimeChip, RuntimeDiagnostics, type RuntimeProbe } from './RuntimeSignal'
 
 interface DaemonSummary {
   running: boolean
@@ -83,6 +87,7 @@ interface UnifiedRuntimeItem {
   awaitingVerification: boolean
   needsAttention: boolean
   updateAvailable: boolean
+  hasUpdate: boolean
   version?: string
   railStatus: string
   statusText: string
@@ -436,6 +441,95 @@ function useRuntimeRoles(runtime: UnifiedRuntimeItem | null, models: readonly Mo
   })
 }
 
+function EffortLevel({ index, label }: { index: number; label: string }): JSX.Element {
+  const [shown, setShown] = useState({ index, direction: 0 })
+  if (shown.index !== index) setShown({ index, direction: Math.sign(index - shown.index) })
+  return <span className="mc-level"><span key={index} data-direction={shown.direction}>{label}</span></span>
+}
+
+/** Shared selection background for the positioned list it is rendered into. */
+function GlidePill({ target, activeKey, insetX }: { target: string; activeKey: string; insetX?: number }): JSX.Element {
+  const [pill, setPill] = useState<HTMLElement | null>(null)
+  const list = useRef<HTMLElement | null>(null)
+  const row = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    list.current = pill?.parentElement ?? null
+    row.current = list.current?.querySelector<HTMLElement>(target) ?? null
+  })
+  const glide = useGlideHighlight(list, row, activeKey, { enabled: pill !== null, insetX })
+  return <span ref={setPill} className="my-glide-pill" data-visible={glide.visible} data-instant={glide.instant} style={glide.style} aria-hidden="true" />
+}
+
+type SeatMap = Map<string, DOMRect>
+
+/** Follows the pointer across model rows as one continuous surface; owns its state so hovering never re-renders the page. */
+function HoverPill({ layoutKey }: { layoutKey: string }): JSX.Element {
+  const [pill, setPill] = useState<HTMLElement | null>(null)
+  const [hovered, setHovered] = useState<{ row: HTMLElement; order: number } | null>(null)
+  const list = useRef<HTMLElement | null>(null)
+  const row = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    list.current = pill?.parentElement ?? null
+    row.current = hovered?.row ?? null
+    if (hovered && !hovered.row.isConnected) setHovered(null)
+  })
+  useEffect(() => {
+    const area = pill?.parentElement
+    if (!area) return
+    const enter = (event: PointerEvent): void => {
+      const next = event.pointerType === 'mouse' && event.target instanceof Element ? event.target.closest<HTMLElement>('.mc-model-row') : null
+      setHovered(previous => previous?.row === next ? previous : next && { row: next, order: (previous?.order ?? 0) + 1 })
+    }
+    const leave = (): void => setHovered(null)
+    area.addEventListener('pointerover', enter)
+    area.addEventListener('pointerleave', leave)
+    return () => {
+      area.removeEventListener('pointerover', enter)
+      area.removeEventListener('pointerleave', leave)
+    }
+  }, [pill])
+  const glide = useGlideHighlight(list, row, hovered && `${hovered.order}|${layoutKey}`, { enabled: pill !== null })
+  return <span ref={setPill} className="my-glide-pill mc-hover-pill" data-visible={glide.visible} data-instant={glide.instant} style={glide.style} aria-hidden="true" />
+}
+
+/** Leaves its screen position behind on unmount, so the same Agent can travel from there when another model picks it up. */
+function SeatedAvatar({ agent, order, seats }: { agent: CruxAgent; order: number; seats: SeatMap }): JSX.Element {
+  const seat = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const element = seat.current
+    if (!element) return
+    const origin = seats.get(agent.id)
+    const home = element.getBoundingClientRect()
+    const travel = prefersReducedMotion() ? null : element.animate(
+      origin?.width ? { transform: [`translate(${origin.left - home.left}px, ${origin.top - home.top}px)`, 'none'] } : { opacity: [0, 1] },
+      {
+        duration: origin?.width ? MOTION_SLOW_MS : MOTION_NORMAL_MS,
+        delay: order * 30,
+        easing: getComputedStyle(element).getPropertyValue('--my-ease-spring').trim(),
+        fill: 'backwards'
+      })
+    return () => {
+      seats.set(agent.id, element.getBoundingClientRect())
+      travel?.cancel()
+    }
+  }, [agent.id, seats])
+  return <span ref={seat} className="mc-model-seat"><AgentAvatar avatarId={agent.avatarId} size={22} /></span>
+}
+
+function ModelRoles({ roles, seats }: { roles: readonly RuntimeRole[]; seats: SeatMap }): JSX.Element {
+  const names = roles.map(role => role.agent.name).join('、')
+  const visible = roles.length > 4 ? roles.slice(0, 3) : roles
+  return (
+    <Tooltip label={names} wrap>
+      <span className="mc-model-roles" role="img" aria-label={`${roles.length} 个 Agent 在用：${names}`}>
+        {visible.map(({ agent }, index) => <SeatedAvatar key={agent.id} agent={agent} order={index} seats={seats} />)}
+        {(roles.length === 1 || roles.length > visible.length) &&
+          <span className="mc-model-roles-note">{roles.length === 1 ? names : `+${roles.length - visible.length}`}</span>}
+      </span>
+    </Tooltip>
+  )
+}
+
 function RuntimeRoles({ runtime, roles, onPreview, onManage }: {
   runtime: UnifiedRuntimeItem
   roles: readonly RuntimeRole[]
@@ -549,7 +643,6 @@ export function MachineRuntimeConsole({
     clearConflictNotice
   } = useLocalExecutionSlot(useShallow((s) => ({ defaultSlot: s.defaultSlot, machineVisibility: s.machineVisibility, allowedSpaceIds: s.allowedSpaceIds, conflictNotice: s.conflictNotice, setDefaultSlot: s.setDefaultSlot, setMachineVisibility: s.setMachineVisibility, clearConflictNotice: s.clearConflictNotice })))
 
-  const appearance = useRuntimeAppearance()
   const {
     customRuntimes,
     runtimeLaunchConfigs,
@@ -634,9 +727,14 @@ export function MachineRuntimeConsole({
   const [previewAgentId, setPreviewAgentId] = useState<string | null>(null)
   const [addingModel, setAddingModel] = useState(false)
   const [savingDefaults, setSavingDefaults] = useState(false)
+  /** The model just clicked, shown as chosen while it is being saved. */
+  const [chosenModel, setChosenModel] = useState<{ runtimeId: string; modelId: string } | null>(null)
+  const saveQueue = useRef<Promise<unknown>>(Promise.resolve())
   const [history, setHistory] = useState<Record<string, ModelHistory>>({})
   const [locatingModel, setLocatingModel] = useState(false)
   const modelListRef = useRef<HTMLDivElement>(null)
+  const [seats] = useState<SeatMap>(() => new Map())
+  useLayoutEffect(() => { seats.clear() })
   const [argDraft, setArgDraft] = useState('')
   const [envKeyDraft, setEnvKeyDraft] = useState('')
   const [envValDraft, setEnvValDraft] = useState('')
@@ -754,7 +852,7 @@ export function MachineRuntimeConsole({
       const updateAvailable = canInstallRuntime(agent) && agent.available && agent.updateStatus === 'available'
       const cliUpdateAvailable = Boolean(agent.cliUpdate && agent.cliUpdate.status === 'available' && agent.cliUpdate.latestVersion)
       const probeError = probeErrors[id]?.source === probeSource(agent) ? probeErrors[id].message : undefined
-      const needsAttention = details.needsAttention || updateAvailable || cliUpdateAvailable || Boolean(probeError)
+      const needsAttention = details.needsAttention || Boolean(probeError)
       const awaitingVerification = !details.modelReady && !needsAttention
       const community = id === 'zcode' && agent.launchKind === 'bundled' && zcodeAdapter === 'community'
       const rawCmd = community ? `${MANAGED_ADAPTERS.zcode.packageName}@${MANAGED_ADAPTERS.zcode.version}` : agent.executable || agent.command || id
@@ -772,6 +870,7 @@ export function MachineRuntimeConsole({
         awaitingVerification,
         needsAttention,
         updateAvailable,
+        hasUpdate: updateAvailable || cliUpdateAvailable,
         version: agent.adapterVersion,
         railStatus: details.status,
         statusText: [details.source, details.detection, details.status].join(' · '),
@@ -793,7 +892,7 @@ export function MachineRuntimeConsole({
         builtins.push({
           id, name: driver?.displayName?.trim() || name, brand: id === 'pi-acp' ? 'pi' : id,
           kind: 'builtin', protocolLabel: driver ? conversationSource(id, driver) : status,
-          awaitingVerification: true, needsAttention: false, updateAvailable: false,
+          awaitingVerification: true, needsAttention: false, updateAvailable: false, hasUpdate: false,
           railStatus: status, statusText: status, commandDisplay: '', binaryLabel: '', nodeLabel: ''
         })
       }
@@ -810,6 +909,7 @@ export function MachineRuntimeConsole({
         awaitingVerification: true,
         needsAttention: !rt.command.trim(),
         updateAvailable: false,
+        hasUpdate: false,
         railStatus: rt.command.trim() ? '仅命令模板' : '待补命令',
         statusText: '命令模板未登记为对话引擎',
         commandDisplay: rt.command,
@@ -854,10 +954,12 @@ export function MachineRuntimeConsole({
   const piEntry = selectedPi ? selectedId : piChoice ?? (preferPiCli ? 'pi-acp' : 'pi')
   const showTemplates = templatesOpen || selected?.kind === 'custom'
   const templateCount = unifiedRuntimes.filter(item => item.kind === 'custom').length
+  const listedRuntimes = useMemo(() => piSdk && piCli
+    ? unifiedRuntimes.filter(item => item !== piCli).map(item => item === piSdk && piEntry === 'pi-acp' ? piCli : item)
+    : unifiedRuntimes, [unifiedRuntimes, piSdk, piCli, piEntry])
   const filteredRuntimes = useMemo(() => {
     const tokens = searchQuery.normalize('NFKC').trim().toLowerCase().split(/\s+/)
-    const grouped = !searchQuery.trim() && statusFilter === 'all' && piSdk && piCli
-    const items = grouped ? unifiedRuntimes.filter(item => item !== piCli).map(item => item === piSdk && piEntry === 'pi-acp' ? piCli : item) : unifiedRuntimes
+    const items = searchQuery.trim() ? unifiedRuntimes : listedRuntimes
     return items.filter((item) => {
       if (item.kind === 'custom' && !showTemplates && !searchQuery.trim() && statusFilter === 'all') return false
       if (statusFilter === 'attention' && !item.needsAttention) return false
@@ -865,9 +967,9 @@ export function MachineRuntimeConsole({
       const names = `${item.name} ${item.id} ${item.protocolLabel} ${item.commandDisplay} ${model}`.normalize('NFKC').toLowerCase()
       return tokens.every(token => names.includes(token))
     })
-  }, [searchQuery, settings?.acp?.runtimeDefaults, statusFilter, unifiedRuntimes, piSdk, piCli, piEntry, showTemplates])
+  }, [searchQuery, settings?.acp?.runtimeDefaults, statusFilter, unifiedRuntimes, listedRuntimes, showTemplates])
 
-  const attentionCount = unifiedRuntimes.filter((item) => item.needsAttention).length
+  const attentionCount = listedRuntimes.filter((item) => item.needsAttention).length
   const activeRunCount = sessions.filter((session) => isActiveTaskExecutionStatus(session.status)).length
   const activeConnections = connections.filter((item) => item.state === 'active' && !item.accessLocked)
   const availableSpaces = snapshot?.spaces.filter((space) => !space.archived) ?? []
@@ -1453,11 +1555,19 @@ export function MachineRuntimeConsole({
     }
   }
 
-  const persistBuiltinDefaults = async (
+  /** Saves run one after another, each on top of what the previous one stored. */
+  const persistBuiltinDefaults = (item: UnifiedRuntimeItem, patch: Partial<AcpRuntimeDefaults>): Promise<boolean> => {
+    const saved = saveQueue.current.then(() => storeBuiltinDefaults(item, patch))
+    saveQueue.current = saved.catch(() => undefined)
+    return saved
+  }
+
+  const storeBuiltinDefaults = async (
     item: UnifiedRuntimeItem,
     patch: Partial<AcpRuntimeDefaults>
   ): Promise<boolean> => {
-    if (item.kind !== 'builtin' || savingDefaults) return false
+    if (item.kind !== 'builtin') return false
+    const launchChanges = 'args' in patch || 'env' in patch
     const current = useApp.getState().settings?.acp?.runtimeDefaults?.[item.id] ?? {}
     const merged: AcpRuntimeDefaults = { ...current, ...patch }
     const err = runtimeConfigError(merged, item.agent?.launchKind)
@@ -1476,7 +1586,7 @@ export function MachineRuntimeConsole({
       pushToast({ kind: 'info', title: '预览模式下已更新当前视图状态' })
       return true
     }
-    setSavingDefaults(true)
+    if (launchChanges) setSavingDefaults(true)
     try {
       if (!await saveSettings({ acp: { runtimeDefaults: { [item.id]: nextDefaults } } })) return false
       triggerCmdFlash()
@@ -1485,7 +1595,7 @@ export function MachineRuntimeConsole({
       pushToast({ kind: 'error', title: '保存配置失败', body: cause instanceof Error ? cause.message : '请稍后重试' })
       return false
     } finally {
-      if (liveRef.current) setSavingDefaults(false)
+      if (launchChanges && liveRef.current) setSavingDefaults(false)
     }
   }
 
@@ -1510,8 +1620,9 @@ export function MachineRuntimeConsole({
   const selectedModelId = useMemo(() => {
     if (!selected) return ''
     if (selected.kind === 'custom') return selected.custom?.manualModels[0] ?? ''
+    if (chosenModel?.runtimeId === selected.id) return chosenModel.modelId
     return selectedBuiltinDefaults?.modelId ?? ''
-  }, [selected, selectedBuiltinDefaults?.modelId])
+  }, [selected, selectedBuiltinDefaults?.modelId, chosenModel])
 
   const selectedArgs = useMemo<AcpProfileArg[]>(() => {
     if (!selected) return []
@@ -1706,6 +1817,10 @@ export function MachineRuntimeConsole({
   )
   const runtimeRoles = useRuntimeRoles(selected, selectedModelCards, effectiveModel)
   const roleModelId = runtimeRoles.find(role => role.agent.id === previewAgentId)?.target?.id
+  const effortAxis = useMemo(() => selectedModelCards.reduce<readonly ModelEffortChoice[]>((longest, { effortChoices = [] }) =>
+    effortChoices.length > longest.length ? effortChoices : longest, []), [selectedModelCards])
+  const onEffortAxis = (item: ModelCatalogCardItem | undefined): boolean =>
+    Boolean(item?.effortChoices?.length && item.effortChoices.every((choice, index) => choice.label === effortAxis[index].label))
 
   const modelQualifiers = useMemo(() => {
     const groups = new Map<string, ModelCatalogCardItem[]>()
@@ -1811,6 +1926,11 @@ export function MachineRuntimeConsole({
   currentEngine.current = selected?.id
 
   useLayoutEffect(() => {
+    const list = modelListRef.current?.querySelector('.mc-model-list')
+    if (list) list.scrollTop = 0
+  }, [modelSearchQuery, modelSourceFilter])
+
+  useLayoutEffect(() => {
     if (!locatingModel || stageTab !== 'models' || isModelCatalogLoading || defaultsLocked) return
     const list = modelListRef.current
     const target = list?.querySelector<HTMLElement>('[data-selected=true] .mc-model-name:enabled')
@@ -1821,23 +1941,36 @@ export function MachineRuntimeConsole({
     setLocatingModel(false)
   }, [locatingModel, stageTab, isModelCatalogLoading, defaultsLocked])
 
+  const placedList = useRef<{ panel: Element; source: string } | null>(null)
+  useLayoutEffect(() => {
+    const panel = modelListRef.current?.querySelector('.mc-model-list')
+    if (!panel?.clientHeight || !selected || isModelCatalogLoading || !panel.querySelector('.mc-model-row')) return
+    const source = `${selected.id}|${Boolean(selectedDescriptor)}`
+    if (placedList.current?.panel === panel && placedList.current.source === source) return
+    placedList.current = { panel, source }
+    const row = panel.querySelector('.mc-model-row[data-selected=true]')
+    if (!row || panel.scrollTop > 0) return
+    const frame = panel.getBoundingClientRect()
+    const bounds = row.getBoundingClientRect()
+    const top = frame.top + (row.parentElement?.querySelector('.mc-group-heading')?.clientHeight ?? 0)
+    if (bounds.top < top || bounds.bottom > frame.bottom) panel.scrollTop += (bounds.top + bounds.bottom - top - frame.bottom) / 2
+  })
+
+  const latestChoice = useRef<{ runtimeId: string; modelId: string } | null>(null)
+  const storeModelPreferences = (runtimeId: string, state: ModelState): void => setRuntimeLaunchConfig(runtimeId, {
+    manualModels: state.manual,
+    reasoningEffortByModel: state.efforts,
+    defaultReasoningEffort: state.defaultEffort
+  })
+
+  /** Shows the change at once; a model choice is then saved in the background and taken back if that fails. */
   const writeModels = async (next: ModelState, operation: 'edit' | 'undo' | 'redo' = 'edit'): Promise<boolean> => {
     if (!selected || modelLocked) return false
     if (sameModelState(next, modelState)) return true
     if (selected.custom) {
       upsertCustomRuntime({ ...selected.custom, manualModels: next.manual })
-    } else {
-      if (next.modelId !== modelState.modelId) {
-        const ok = await persistBuiltinDefaults(selected, { modelId: next.modelId || undefined })
-        if (!ok) return false
-      }
-      if (next.manual !== modelState.manual || next.efforts !== modelState.efforts || next.defaultEffort !== modelState.defaultEffort) {
-        setRuntimeLaunchConfig(selected.id, {
-          manualModels: next.manual,
-          reasoningEffortByModel: next.efforts,
-          defaultReasoningEffort: next.defaultEffort
-        })
-      }
+    } else if (next.manual !== modelState.manual || next.efforts !== modelState.efforts || next.defaultEffort !== modelState.defaultEffort) {
+      storeModelPreferences(selected.id, next)
     }
     setHistory(previous => ({
       ...previous,
@@ -1847,7 +1980,20 @@ export function MachineRuntimeConsole({
         after: operation === 'undo' ? [...edits.after, modelState] : operation === 'redo' ? edits.after.slice(0, -1) : []
       }
     }))
-    return true
+    if (selected.custom || next.modelId === modelState.modelId) return true
+    const choice = { runtimeId: selected.id, modelId: next.modelId }
+    latestChoice.current = choice
+    setChosenModel(choice)
+    const saved = await persistBuiltinDefaults(selected, { modelId: next.modelId || undefined })
+    if (latestChoice.current !== choice) return saved
+    latestChoice.current = null
+    if (!liveRef.current) return saved
+    setChosenModel(null)
+    if (!saved) {
+      storeModelPreferences(selected.id, modelState)
+      setHistory(previous => ({ ...previous, [selected.id]: edits }))
+    }
+    return saved
   }
 
   const replayModelChange = (redo: boolean): void => {
@@ -1988,6 +2134,7 @@ export function MachineRuntimeConsole({
 
   const isSelectedPrimary = Boolean(selected && selected.id === defaultRuntimeId)
   const selectedCliUpdate = selected?.agent?.cliUpdate
+  const canUpgradeCli = selectedCliUpdate?.status === 'available' && Boolean(selectedCliUpdate.latestVersion) && selectedCliUpdate.canAutoUpdate
   const selectedCliTargetId = selectedCliUpdate?.targetId
   const selectedCenterTask = selected
     ? updateCenter.activeTasks.find((task) => task.targetId === selected.id || (selectedCliTargetId !== undefined && task.targetId === selectedCliTargetId))
@@ -2011,6 +2158,7 @@ export function MachineRuntimeConsole({
   const customRuntime = selected?.custom
   const lastVerification = selected?.agent?.lastVerification
   const samples = selected ? latencyHistory[selected.id] ?? [] : []
+  const lastCheck = verification ?? lastVerification
   const selectedSamples = samples.at(-1)?.at === (verification ?? lastVerification)?.checkedAt ? samples : []
   const lastProbe = selectedSamples.at(-1)
   const probeError = selected?.probeError ?? (verification?.ok === false ? lastProbe?.error : undefined)
@@ -2021,12 +2169,27 @@ export function MachineRuntimeConsole({
   const modelSearch = (selectedModelCards.length > 6 || modelSearchQuery) && (
     <label className="mc-model-search">
       <Search size={14} />
-      <input type="search" aria-label="搜索模型" placeholder="搜索模型" value={modelSearchQuery}
+      <input type="search" aria-label="搜索模型" placeholder={`搜索 ${selectedModelCards.length} 个模型`} value={modelSearchQuery}
         onChange={event => setModelSearchQuery(event.target.value)} />
     </label>
   )
   const canAddModel = Boolean(selected?.custom || details?.canRead && selected?.agent?.launchKind !== 'sdk') && !modelCatalogDaemonOffline
   const hasEffort = selectedModelCards.some(item => (item.effortChoices?.length ?? 0) > 1)
+  const soleGroup = groupedModelSections.length === 1 ? groupedModelSections[0] : null
+  const visibleRows = groupedModelSections.flatMap(group => group.items.map(item => item.id)).join('|')
+  const hasOwnAxis = (group: typeof groupedModelSections[number]): boolean =>
+    group !== soleGroup && !group.items.some(onEffortAxis) && group.items.some(item => item.effortChoices?.length)
+  const renderAxis = (items: readonly ModelCatalogCardItem[], title?: string): JSX.Element => {
+    const preview = items.find(item => item.id === effortPreview?.modelId)
+    const hover = items.find(item => item.id === hoverModelId)
+    const ownScale = [preview, hover].find(item => item?.effortChoices?.length && !onEffortAxis(item))
+    const choices = ownScale?.effortChoices ?? (items.some(onEffortAxis) ? effortAxis : items.find(item => item.effortChoices?.length)?.effortChoices)
+    return (
+      <EffortAxis choices={choices ?? []} lit={preview && effortPreview ? effortPreview.index : null}>
+        {title && <span className="mc-level">{title}</span>}
+      </EffortAxis>
+    )
+  }
   const statusLabel = daemonStopped ? '已停止' : isSelectedSettingUp ? '处理中' : isSelectedTesting ? '检测中'
     : selected?.id === 'opencode' && selected.agent && !selected.agent.available ? details?.detection
     : details?.account === '需登录' ? '需登录'
@@ -2120,6 +2283,7 @@ export function MachineRuntimeConsole({
           </button>
         </header>
         <nav className="mc-engine-list my-scrollbar" aria-label="本机引擎" {...guideAnchorProps(GUIDE_ANCHORS.machinesRuntimeList)}>
+          <GlidePill target=".mc-engine[aria-pressed=true]" activeKey={[selected?.id, ...filteredRuntimes.map(item => item.id)].join('|')} insetX={12} />
           {filteredRuntimes.map((item, index) => {
             const current = selected?.id === item.id
             const cliTargetId = item.agent?.cliUpdate?.targetId
@@ -2133,8 +2297,9 @@ export function MachineRuntimeConsole({
             const qualifier = item.kind === 'custom' ? '模板' : unifiedRuntimes.some(other => other.kind === 'builtin' && other.id !== item.id && other.name === item.name)
               ? item.agent?.launchKind === 'local' ? item.id : item.protocolLabel : ''
             const Icon = busy ? Loader2 : failed || item.needsAttention ? CircleAlert
-              : daemonStopped || item.awaitingVerification ? CircleDashed : CircleCheck
-            const status = busy ? '处理中' : daemonStopped ? '后台已停止' : item.details?.account === '需登录' ? '需登录' : failed ? '握手失败' : item.railStatus
+              : daemonStopped ? CircleDashed : item.hasUpdate ? CircleArrowUp : item.awaitingVerification ? CircleDashed : CircleCheck
+            const status = busy ? '处理中' : daemonStopped ? '后台已停止' : item.details?.account === '需登录' ? '需登录' : failed ? '握手失败'
+              : item.hasUpdate ? `${item.railStatus}，可升级` : item.railStatus
             const model = defaultModelName(item, settings?.acp?.runtimeDefaults)
             return (
               <button type="button" key={item.id} className="mc-engine" aria-pressed={current}
@@ -2164,7 +2329,8 @@ export function MachineRuntimeConsole({
                   {qualifier && <span className="my-item-description truncate">{qualifier}</span>}
                   {!current && item.id === defaultRuntimeId && <Zap size={11} fill="currentColor" />}
                 </span>
-                <Icon size={13} aria-hidden="true" className={busy ? 'motion-safe:animate-spin' : failed ? 'is-warn' : runtimeIndicator(item, daemonStopped)} />
+                <Icon size={13} aria-hidden="true" className={busy ? 'motion-safe:animate-spin' : failed ? 'is-warn'
+                  : Icon === CircleArrowUp ? undefined : runtimeIndicator(item, daemonStopped)} />
               </button>
             )
           })}
@@ -2174,6 +2340,8 @@ export function MachineRuntimeConsole({
               setTemplatesOpen(!showTemplates)
             }}>
               {showTemplates ? <ChevronDown size={13} /> : <ChevronRight size={13} />}命令模板（{templateCount}）
+              {!showTemplates && unifiedRuntimes.some(item => item.kind === 'custom' && item.needsAttention)
+                && <CircleAlert size={13} className="is-warn" aria-label="有待处理模板" />}
             </Button>
           )}
           {!filteredRuntimes.length && (
@@ -2560,31 +2728,64 @@ export function MachineRuntimeConsole({
                           <button type="button" className="mc-main-badge" onClick={() => handleSetPrimary(selected)}><Star size={12} />设为主力</button>
                         )}
                       </div>
-                      <button type="button" className="mc-binary" title="查看环境与参数" onClick={() => setStageTab('env')}>
-                        <span className="truncate">{selected.protocolLabel}</span>
-                        {sourceVersion && <span className="mc-version">v{sourceVersion.replace(/^v/, '')}</span>}
-                        <ChevronRight size={13} />
-                      </button>
+                      <div className="mc-engine-source">
+                        <button type="button" className="mc-binary" title="查看环境与参数" onClick={() => setStageTab('env')}>
+                          <span className="truncate">{selected.protocolLabel}</span>
+                          {sourceVersion ? <span className="mc-version">v{sourceVersion.replace(/^v/, '')}</span>
+                            : !canUpgradeCli && selectedCliUpdate?.currentVersion && <span className="mc-version">CLI {selectedCliUpdate.currentVersion}</span>}
+                          <ChevronRight size={13} />
+                        </button>
+                        {selectedCliUpdate && canUpgradeCli && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className="mc-upgrade"
+                            title={`本机 CLI ${selectedCliUpdate.currentVersion} → ${selectedCliUpdate.latestVersion}`}
+                            disabled={!hasIpc || daemonStopped || isSelectedSettingUp || updateCenter.queued.some((item) => item.targetId === selectedCliUpdate.targetId)}
+                            onClick={() => startAgentUpdate({
+                              targetId: selectedCliUpdate.targetId,
+                              runtimeId: selected.id,
+                              name: selectedCliUpdate.name,
+                              brand: selected.brand ?? selected.id,
+                              currentVersion: selectedCliUpdate.currentVersion,
+                              latestVersion: selectedCliUpdate.latestVersion ?? '',
+                              packageName: selectedCliUpdate.packageName,
+                              canAutoUpdate: selectedCliUpdate.canAutoUpdate,
+                              blockedReason: selectedCliUpdate.blockedReason,
+                            })}
+                          >
+                            <Download size={13} />{updateCenter.queued.some((item) => item.targetId === selectedCliUpdate.targetId) ? '排队中' : `升级 ${selectedCliUpdate.latestVersion}`}
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   </div>
                   <RuntimeRoles runtime={selected} roles={runtimeRoles}
                     onPreview={setPreviewAgentId} onManage={onManageAgents} />
                   <div className="mc-telemetry">
                     <div className="mc-meter" data-busy={active && isSelectedTesting} data-testable={canTestSelected}>
-                      <button type="button" className="mc-reading" title={canTestSelected ? '连接检测耗时包含程序启动、握手和清理，点击查看记录' : '查看诊断记录'} onClick={() => setStageTab('diag')}>
+                      <button type="button" className="mc-reading" title="查看诊断记录"
+                        onClick={() => { setStageTab('diag'); if (lastProbe) setFocusSample(lastProbe.at) }}>
+                        {canTestSelected && <RuntimeLink brand={selected.brand} state={active && isSelectedTesting ? 'busy' : daemonStopped ? 'off'
+                          : failedProbe ? 'failed' : verification?.ok ? 'open' : 'idle'} />}
+                        <span className="mc-reading-lines">
                         <span className={isSelectedTesting || isSelectedSettingUp ? 'is-busy' : failedProbe ? 'is-warn' : runtimeIndicator(selected, daemonStopped)} role="status">
-                          {isSelectedTesting ? <Activity size={13} /> : <StatusIcon size={13} className={isSelectedSettingUp ? 'motion-safe:animate-spin' : undefined} />}
-                          {statusLabel}
+                          <span key={statusLabel} className="mc-reading-state my-phase-swap">
+                            {isSelectedTesting ? <Activity size={13} /> : <StatusIcon size={13} className={isSelectedSettingUp ? 'motion-safe:animate-spin'
+                              : StatusIcon === CircleCheck ? 'my-check-draw' : undefined} />}
+                            {statusLabel}
+                          </span>
                         </span>
-                        {selectedLatestMs != null && canTestSelected && (
-                          <strong key={lastProbe?.at} aria-live="polite"><small>检测 </small>{selectedLatestMs} <small>ms</small></strong>
+                        {active && isSelectedTesting && canTestSelected && <RuntimeElapsed />}
+                        {lastCheck && canTestSelected && !isSelectedTesting && !isSelectedSettingUp && (
+                          <small key={lastCheck.checkedAt} className="mc-measured" title={new Date(lastCheck.checkedAt).toLocaleString()}>
+                            {formatRelativeTime(lastCheck.checkedAt)}{selectedLatestMs != null ? ` · ${selectedLatestMs} ms` : verification ? '' : lastCheck.ok ? '通过' : '失败'}
+                          </small>
                         )}
-                        {!verification && lastVerification && canTestSelected && <small title={new Date(lastVerification.checkedAt).toLocaleString()}>上次{lastVerification.ok ? '通过' : '失败'}</small>}
+                        </span>
                       </button>
                       {canTestSelected && (
                         <>
-                          <RuntimeSignal samples={selectedSamples} busy={active && isSelectedTesting} time={sampleTime}
-                            onTime={setSampleTime} onLocate={time => { setStageTab('diag'); setFocusSample(time) }} />
                           <Button variant="soft" className="mc-action" disabled={!hasIpc || (!!pendingAction && !isSelectedTesting) || daemonStopped || isSelectedSettingUp}
                             aria-label={`${selected.name} · ${failedProbe ? '重试' : '验证'} ACP 连接`} aria-disabled={isSelectedTesting} aria-busy={isSelectedTesting}
                             title="仅验证 ACP 握手，不发送模型请求"
@@ -2595,7 +2796,7 @@ export function MachineRuntimeConsole({
                               <path className="mc-needle" d="M12 15l4-4" />
                               <circle cx="12" cy="15" r="1.5" fill="currentColor" stroke="none" />
                             </svg>
-                            {isSelectedTesting ? '检测中' : failedProbe ? '重试' : '验证'}
+                            {failedProbe && !isSelectedTesting ? '重试' : '验证'}
                           </Button>
                         </>
                       )}
@@ -2603,26 +2804,6 @@ export function MachineRuntimeConsole({
                     {selected.agent && (needsInstall || selected.updateAvailable || isSelectedSettingUp) && canInstallRuntime(selected.agent) && (
                       <Button size="sm" variant="outline" disabled={!hasIpc || !!pendingAction || daemonStopped || isSelectedSettingUp} onClick={() => void handleSetupRuntime(selected)}>
                         <Download size={14} />{selected.updateAvailable ? '升级' : '安装'}
-                      </Button>
-                    )}
-                    {selectedCliUpdate && selectedCliUpdate.status === 'available' && selectedCliUpdate.latestVersion && selectedCliUpdate.canAutoUpdate && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        disabled={!hasIpc || daemonStopped || isSelectedSettingUp || updateCenter.queued.some((item) => item.targetId === selectedCliUpdate.targetId)}
-                        onClick={() => startAgentUpdate({
-                          targetId: selectedCliUpdate.targetId,
-                          runtimeId: selected.id,
-                          name: selectedCliUpdate.name,
-                          brand: selected.brand ?? selected.id,
-                          currentVersion: selectedCliUpdate.currentVersion,
-                          latestVersion: selectedCliUpdate.latestVersion ?? '',
-                          packageName: selectedCliUpdate.packageName,
-                          canAutoUpdate: selectedCliUpdate.canAutoUpdate,
-                          blockedReason: selectedCliUpdate.blockedReason,
-                        })}
-                      >
-                        <Download size={14} />{updateCenter.queued.some((item) => item.targetId === selectedCliUpdate.targetId) ? '排队中' : `升级 CLI ${selectedCliUpdate.latestVersion}`}
                       </Button>
                     )}
                     {migration && (
@@ -2642,7 +2823,7 @@ export function MachineRuntimeConsole({
                     )}
                   </div>
                 </header>
-                <div className="flex flex-wrap items-center gap-2 pt-2">
+                <div className="flex flex-wrap items-center gap-2 pt-2 empty:hidden">
                   {selected.agent?.launchKind === 'bundled' && selected.id === 'zcode' && (
                     <>
                       <Select size="sm" ariaLabel="ZCode 适配器" value={zcodeAdapter}
@@ -2663,12 +2844,13 @@ export function MachineRuntimeConsole({
                   {selected.id === 'pi' && <span className="my-item-description">使用 Crux 中启用的供应商和模型</span>}
                   {selected.id === 'pi-acp' && <span className="my-item-description">{needsInstall && selected.agent && canInstallRuntime(selected.agent)
                     ? '将通过 npm 全局安装缺少的 pi-acp 和 Pi CLI' : '使用 Pi CLI 的账号和模型'}</span>}
-                  {details && (details.native || !verification?.ok) && details.detection !== statusLabel && !(selected.id === 'pi' && selected.agent?.available) && (
+                  {details && selected.agent?.health !== 'ready' && !verification?.ok && details.detection !== statusLabel
+                    && (!selected.agent?.available || details.needsAttention && selected.id !== 'pi') && (
                     <span className="my-item-description">
                       {details.native && selected.id !== 'opencode' ? 'ACP 适配器 · ' : ''}{details.detection}
                     </span>
                   )}
-                  {selectedCliUpdate && selectedCliUpdate.currentVersion && (
+                  {selectedCliUpdate?.currentVersion && (selectedCliUpdate.blockedReason || selectedCliUpdate.status === 'available' && !selectedCliUpdate.canAutoUpdate) && (
                     <span className="my-item-description">
                       本机 CLI {selectedCliUpdate.currentVersion}
                       {selectedCliUpdate.status === 'available' && selectedCliUpdate.latestVersion
@@ -2677,7 +2859,8 @@ export function MachineRuntimeConsole({
                       {selectedCliUpdate.blockedReason ? `（${selectedCliUpdate.blockedReason}）` : ''}
                     </span>
                   )}
-                  {details?.taskAccess && <span className="my-item-description">{details.taskAccess}</span>}
+                  {details?.driver && !(details.driver.taskAccess && Object.values(details.driver.taskAccess).every(Boolean)) &&
+                    <span className="my-item-description">{details.taskAccess}</span>}
                   {customRuntime && <span className="my-item-description">仅保存命令和模型名称。用于对话前，请登记本地 ACP 程序。</span>}
                   {(customRuntime || selected.agent?.launchKind === 'local') && hasIpc && (
                     <Button size="sm" variant="ghost" onClick={openLocalProviders}>管理本地 Provider</Button>
@@ -2949,19 +3132,24 @@ export function MachineRuntimeConsole({
                       </Button>}
                       {selected.agent?.launchKind === 'sdk' && onOpenModels &&
                         <Button variant="outline" size="sm" onClick={onOpenModels}>配置供应商</Button>}
-                      {hasEffort && <RuntimeEffortPicker appearance={appearance} />}
+                      {hasEffort && (
+                        <Dropdown align="right" width={336} trigger={({ open, toggle }) => (
+                          <button type="button" className="mc-icon" title="滑块外观" aria-haspopup="menu" aria-expanded={open} onClick={toggle}><Palette size={16} /></button>
+                        )}>{() => <EffortLook />}</Dropdown>
+                      )}
                       {canAddModel && <Button variant={needsLiveCatalog ? 'ghost' : 'soft'} className="mc-action" disabled={modelLocked} onClick={() => setAddingModel(true)}>
                         <Plus size={15} />添加模型
                       </Button>}
                     </div>
                   )}
                 </div>
-                <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${stageTab}`} className="mc-tab-panel">
+                <div key={stageTab} id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${stageTab}`}
+                  className={stageTab === 'models' ? 'mc-tab-panel' : 'mc-tab-panel mc-tab-scroll my-scrollbar my-subview-stage'}>
                 {stageTab === 'models' && (
                   <div ref={modelListRef} className="mc-models">
                     {details && !daemonStopped && (
-                      <div className="flex flex-wrap items-center gap-2 pb-2" role="status">
-                        {selectedModelCards.length > 0 && <span className="my-item-description">{details.status}</span>}
+                      <div className="flex flex-wrap items-center gap-2 pb-2 empty:hidden" role="status">
+                        {selectedModelCards.length > 0 && !details.modelReady && <span className="my-item-description">{details.status}</span>}
                         {details.driver?.driverKind === 'acp' && details.canRead &&
                           <span className="my-item-description">手动获取或刷新模型可能创建临时会话。</span>}
                         {modelCatalogError && selectedDescriptor && <span className="my-item-description">仅显示上次读取的目录</span>}
@@ -2985,6 +3173,24 @@ export function MachineRuntimeConsole({
                     )}
                     <div className="mc-model-panel" hidden={!groupedModelSections.length && Boolean(modelCatalogError)}
                       aria-busy={defaultsLocked || isModelCatalogLoading || refreshingCatalog}>
+                      {groupedModelSections.length > 0 && (
+                        <div className="mc-model-grid mc-model-heading">
+                          <div className="mc-model-source">
+                            {selected.custom ? <span>默认模型</span> : !selectedModelId ? <span>自动选模</span> : (
+                              <button type="button" className="mc-model-auto" disabled={modelLocked}
+                                title="恢复自动选模" aria-label="恢复自动选模" onClick={() => void selectModel('')}>
+                                默认模型<RotateCcw size={11} />
+                              </button>
+                            )}
+                            {soleGroup && <><span aria-hidden="true">·</span><span className="truncate" title={soleGroup.label}>{soleGroup.label}</span></>}
+                          </div>
+                          {effortAxis.length > 0 && renderAxis(groupedModelSections.filter(group => !hasOwnAxis(group)).flatMap(group => group.items), '思考强度')}
+                        </div>
+                      )}
+                      <div className="mc-model-list my-scrollbar">
+                      <div className="mc-model-rows">
+                      <HoverPill layoutKey={visibleRows} />
+                      <GlidePill target=".mc-model-row[data-selected=true]" activeKey={`${effectiveModel?.id}|${visibleRows}`} />
                       {groupedModelSections.length === 0 && !modelCatalogError && (
                         <div className="mc-empty" role="status">
                           {modelCatalogDaemonOffline ? '后台服务已停止' : isModelCatalogLoading ? selected.id === 'dsh' && details?.driver?.read ? '正在读取 DSH 模型和思考档位…' : '正在读取模型…'
@@ -2999,36 +3205,20 @@ export function MachineRuntimeConsole({
                         </div>
                       )}
                       {groupedModelSections.map((group, groupIndex) => {
-                        const preview = group.items.find(item => item.id === effortPreview?.modelId)
-                        const hover = group.items.find(item => item.id === hoverModelId)
-                        const currentGroupModel = group.items.find(item => item === effectiveModel)
-                        const choices = preview?.effortChoices ?? hover?.effortChoices ?? currentGroupModel?.effortChoices
-                          ?? group.items.find(item => item.effortChoices?.length)?.effortChoices
-                        const mixed = group.items.some(item => item.effortChoices?.length &&
-                          (item.effortChoices.length !== choices?.length || item.effortChoices.some((choice, index) => choice.label !== choices[index].label)))
+                        const [origin, ...channel] = group.label.split(' · ')
+                        const channelName = channel.join(' · ')
                         return (
                           <section key={group.key} className="mc-model-group" aria-label={group.label}>
-                            <div className="mc-model-grid mc-model-heading">
-                              <div className="mc-model-source">
-                                {groupIndex === 0 && (
-                                  selected.custom ? <span>默认模型</span> : !selectedModelId ? <span>自动选模</span> :
-                                  <button type="button" className="mc-model-auto" disabled={modelLocked}
-                                    title="恢复自动选模" aria-label="恢复自动选模" onClick={() => void selectModel('')}>
-                                    默认模型<RotateCcw size={11} />
-                                  </button>
-                                )}
-                                {groupIndex === 0 && <span aria-hidden="true">·</span>}
-                                <span className="truncate" title={group.label}>{group.label}</span>
-                              </div>
-                              {choices?.length ? (
-                                <div className="mc-axis">
-                                  <span className="mc-level">思考强度</span>
-                                  {appearance.look.style !== 'classic' && choices.map((choice, index) =>
-                                    <span className="mc-stop" data-lit={Boolean(preview && effortPreview?.index === index)} key={choice.value}>{choice.label}</span>)}
+                            {!soleGroup && (
+                              <div className="mc-model-grid mc-group-heading">
+                                <div className="mc-model-source" title={group.label}>
+                                  <span className="mc-group-name truncate">{channelName || origin}</span>
+                                  {channelName && <span className="truncate">{origin}</span>}
                                 </div>
-                              ) : null}
-                            </div>
-                            {group.items.map(item => {
+                                {hasOwnAxis(group) && renderAxis(group.items)}
+                              </div>
+                            )}
+                            {group.items.map((item, itemIndex) => {
                               const checked = item.id === selectedModelId
                               const automatic = !selectedModelId && item === effectiveModel
                               const qualifier = modelQualifiers.get(item.id)
@@ -3036,13 +3226,16 @@ export function MachineRuntimeConsole({
                               const unavailable = !selected.custom && (item.sourceKind === 'manual' || !details?.canRead || Boolean(modelCatalogError)
                                 || selectedDescriptor?.actions.chat.state === 'unsupported')
                               const levels = item.effortChoices
+                              const aligned = onEffortAxis(item)
+                              const users = runtimeRoles.filter(role => role.target === item)
                               const current = resolveEffortForModel(item)
                               const readout = item.id === effortPreview?.modelId ? levels?.[effortPreview.index] : levels?.find(level => level.value === current)
                               const detail = [item.id, item.contextTag, item.isEngineDefault && '引擎默认'].filter(Boolean).join(' · ')
                               return (
                                 <div className="mc-model-grid mc-model-row" key={item.id} data-selected={checked || automatic}
-                                  data-role-preview={item.id === roleModelId || undefined}>
-                                  <div className="mc-model-cell">
+                                  data-role-preview={item.id === roleModelId || undefined}
+                                  style={{ '--my-stagger-delay': `${Math.min(groupIndex + itemIndex, 8) * 12}ms` } as CSSProperties}>
+                                  <div className="mc-model-cell my-stagger-item">
                                     <button type="button" className="mc-model-name" aria-pressed={checked} aria-current={automatic || undefined}
                                       aria-label={automatic ? `${modelLabel}，引擎默认` : modelLabel}
                                       aria-disabled={modelLocked || unavailable}
@@ -3051,6 +3244,7 @@ export function MachineRuntimeConsole({
                                       <span className="my-item-title truncate">{item.displayName}</span>
                                       {qualifier && <span className="truncate text-my-xs text-my-tertiary">{qualifier}</span>}
                                     </button>
+                                    {users.length > 0 && <ModelRoles roles={users} seats={seats} />}
                                     {item.isManual && <button type="button" className="mc-icon mc-remove" disabled={modelLocked}
                                       title={`移除 ${item.displayName}`} onClick={() => removeModel(item.id)}><Trash2 size={14} /></button>}
                                   </div>
@@ -3058,13 +3252,13 @@ export function MachineRuntimeConsole({
                                     <div className="mc-adjust"><span className="mc-level" title="DSH 未返回此模型的思考档位">未提供</span></div>
                                   )}
                                   {!!levels?.length && (
-                                    <div className="mc-adjust"
-                                      onPointerEnter={mixed ? () => setHoverModelId(item.id) : undefined}
-                                      onPointerLeave={mixed ? () => setHoverModelId(null) : undefined}>
-                                      {(appearance.look.style !== 'classic' || levels.length === 1) && <span className="mc-level">{readout?.label}</span>}
-                                      {levels.length > 1 && <RuntimeEffort key={levels.map(level => level.value).join('|')}
-                                        label={modelLabel} choices={levels} value={current} active={checked || automatic}
-                                        disabled={modelLocked || unavailable} appearance={appearance} onSelect={value => changeEffort(item, value)}
+                                    <div className="mc-adjust my-stagger-item"
+                                      onPointerEnter={aligned ? undefined : () => setHoverModelId(item.id)}
+                                      onPointerLeave={aligned ? undefined : () => setHoverModelId(null)}>
+                                      {readout && <EffortLevel index={levels.indexOf(readout)} label={readout.label} />}
+                                      {levels.length > 1 && <EffortSlider key={levels.map(level => level.value).join('|')}
+                                        label={`${modelLabel}思考强度`} choices={levels} span={aligned ? levels.length / effortAxis.length : 1} value={current} active={checked || automatic}
+                                        disabled={modelLocked || unavailable} onSelect={value => changeEffort(item, value)}
                                         onPreview={index => setEffortPreview(previous => index !== null ? { modelId: item.id, index }
                                           : previous?.modelId === item.id ? null : previous)} />}
                                     </div>
@@ -3075,6 +3269,8 @@ export function MachineRuntimeConsole({
                           </section>
                         )
                       })}
+                      </div>
+                      </div>
                     </div>
                   </div>
                 )}

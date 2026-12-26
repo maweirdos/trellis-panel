@@ -5,16 +5,25 @@ import { useCrux } from '@/crux/store'
 import { useMy } from '@/my/store'
 import { useApp } from '@/store'
 import type { ConversationDriverSummary } from '@shared/conversation/driverCatalog'
-import type { AcpAgentStatus } from '@shared/types'
+import type { AcpAgentStatus, Settings } from '@shared/types'
 import { runtimeConnectionState, runtimeHealthLabel as inventoryLabel } from './runtime-status'
 
 export function runtimeInstanceId(agent: AcpAgentStatus): string {
   return agent.runtimeId ?? agent.id
 }
 
+/** Settings a model catalog can depend on. Which model is the default never changes what an engine offers. */
+function catalogSettings(settings: Settings | null): string {
+  const launches = Object.entries(settings?.acp?.runtimeDefaults ?? {})
+    .map(([id, { modelId: _chosen, ...launch }]) => [id, launch] as const)
+    .filter(([, launch]) => Object.keys(launch).length > 0)
+  return JSON.stringify({ ...settings, acp: { ...settings?.acp, runtimeDefaults: Object.fromEntries(launches) } })
+}
+
 export function useRuntimeSettingsCatalog(root: string, active: boolean, agents: readonly AcpAgentStatus[], purpose: 'runtime-console' | 'runtime-panel') {
   const workspace = useCrux(state => state.workspaceContext)
-  const settingsRevision = useApp(state => state.settingsRevision)
+  const settings = useApp(state => state.settings)
+  const settingsKey = useMemo(() => catalogSettings(settings), [settings])
   const generation = useApp(state => state.snapshot?.projectGeneration)
   const project = useApp(state => state.snapshot?.meta.root)
   const inventory = useMemo(() => !agents.length ? null : JSON.stringify(agents.map(agent => [
@@ -27,7 +36,7 @@ export function useRuntimeSettingsCatalog(root: string, active: boolean, agents:
     setDiscovery({ inventory, revision: firstRead ? 0 : discovery.revision + 1 })
   }
   const scope = JSON.stringify([purpose, project, generation, workspace.key, workspace.actorId, workspace.instanceId,
-    workspace.epoch, workspace.authorizationRevision, workspace.state === 'access-revoked', settingsRevision, discovery.revision])
+    workspace.epoch, workspace.authorizationRevision, workspace.state === 'access-revoked', settingsKey, discovery.revision])
   const enabled = active && hasIpc && Boolean(root)
   const catalog = useConversationModelCatalog(root, enabled, scope)
   useEffect(() => {

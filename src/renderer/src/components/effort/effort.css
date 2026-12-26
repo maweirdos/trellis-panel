@@ -1,0 +1,205 @@
+/* 思考强度滑块：全应用唯一的凹槽、滑块、图案与外观选择样式 */
+
+@property --ef-power {
+  syntax: '<number>';
+  inherits: true;
+  initial-value: 0;
+}
+@property --ef-ink { syntax: '<color>'; inherits: true; initial-value: transparent; }
+@property --ef-glow { syntax: '<color>'; inherits: true; initial-value: transparent; }
+
+.ef-tone { --ef-tone: var(--ef-light); }
+:is([data-my-theme='dark'], [data-my-theme='midnight']) .ef-tone { --ef-tone: var(--ef-dark); }
+
+.ef-rail, .ef-look {
+  --ef-porcelain: var(--my-bg-elevated);
+  --ef-paper: var(--ef-porcelain);
+  --ef-knob-size: calc(var(--my-control-height) - var(--my-space-4));
+  --ef-step: calc((100% - var(--my-control-height)) / max(1, var(--ef-count) - 1));
+  --ef-well: color-mix(in oklab, var(--my-txt-primary) 4.5%, var(--my-bg-panel));
+  --ef-well-shade: inset 0 1px 3px rgba(20, 28, 44, .1), inset 0 0 0 1px rgba(20, 28, 44, .035), 0 1px 0 rgba(255, 255, 255, .85);
+  --ef-knob-shade: 0 0 0 .5px rgba(20, 28, 44, .14), 0 1px 2px rgba(20, 28, 44, .14), 0 3px 6px -2px rgba(20, 28, 44, .14);
+}
+:is([data-my-theme='dark'], [data-my-theme='midnight']) :is(.ef-rail, .ef-look) {
+  --ef-porcelain: color-mix(in oklab, var(--my-txt-primary) 13%, var(--my-bg-elevated));
+  --ef-well: color-mix(in oklab, var(--my-bg-shell) 70%, var(--my-bg-panel));
+  --ef-well-shade: inset 0 1px 3px rgba(0, 0, 0, .45), inset 0 0 0 1px rgba(0, 0, 0, .12), 0 1px 0 rgba(255, 255, 255, .055);
+  --ef-knob-shade: 0 0 0 .5px rgba(0, 0, 0, .5), inset 0 .5px 0 rgba(255, 255, 255, .16), 0 2px 5px rgba(0, 0, 0, .4);
+}
+
+.ef-rail {
+  --ef-ink: color-mix(in oklab, var(--ef-tone) calc(20% + var(--ef-power) * 60%), var(--my-txt-tertiary));
+  --ef-glow: color-mix(in oklab, var(--ef-mist) calc(20% + var(--ef-power) * 70%), var(--my-txt-tertiary));
+  --ef-position: 0;
+  --ef-scale: var(--ef-count);
+  position: relative;
+  display: grid;
+  align-items: center;
+  width: calc(var(--my-control-height) + (100% - var(--my-control-height)) * (var(--ef-count) - 1) / max(1, var(--ef-scale) - 1));
+  height: var(--my-space-36);
+  min-width: 0;
+  color: var(--ef-ink);
+  cursor: pointer;
+  user-select: none;
+  touch-action: pan-y;
+  outline: none;
+  transition: --ef-ink var(--my-motion-normal) var(--my-ease-standard), --ef-glow var(--my-motion-normal) var(--my-ease-standard);
+}
+.ef-rail[data-live=true] { --ef-ink: var(--ef-tone); --ef-glow: var(--ef-mist); }
+.ef-rail[aria-disabled=true] { opacity: .55; cursor: default; }
+.ef-rail[data-dragging=true], .ef-rail[data-dragging=true] .ef-knob { cursor: grabbing; }
+
+.ef-groove {
+  position: absolute;
+  inset-inline: 0;
+  height: var(--my-control-height);
+  border-radius: var(--my-radius-full);
+  background: var(--ef-well);
+  overflow: clip;
+  pointer-events: none;
+}
+.ef-groove::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--ef-well-shade);
+}
+.ef-groove::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  --ef-dot: color-mix(in oklab, var(--my-txt-primary) 26%, transparent) 1.25px, transparent 1.75px;
+  padding-inline: calc(var(--my-control-height) / 2);
+  background: radial-gradient(circle at 0 50%, var(--ef-dot)), radial-gradient(circle at 100% 50%, var(--ef-dot));
+  background-size: calc(100% / max(1, var(--ef-count) - 1)) 100%;
+  background-origin: content-box;
+}
+.ef-field { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--ef-ink); }
+.ef-glyph { display: block; width: 100%; height: 100%; border-radius: inherit; }
+.ef-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in oklab, var(--ef-glow) calc(18% + var(--ef-power) * 14%), transparent), color-mix(in oklab, var(--ef-glow) calc(24% + var(--ef-power) * 28%), transparent));
+  transform: translateX(calc(var(--my-control-height) - 100% + var(--ef-position) * var(--ef-step)));
+  transition: opacity var(--my-motion-normal) var(--my-ease-standard);
+}
+.ef-runner {
+  position: absolute;
+  z-index: 1;
+  left: calc((var(--my-control-height) - var(--ef-knob-size)) / 2);
+  display: flex;
+  width: var(--ef-step);
+  transform: translateX(calc(var(--ef-position) * 100%));
+  pointer-events: none;
+}
+.ef-knob {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--ef-knob-size);
+  height: var(--ef-knob-size);
+  color: var(--ef-ink);
+  border-radius: var(--my-radius-round);
+  background: var(--ef-porcelain);
+  box-shadow: var(--ef-knob-shade);
+  transition: color var(--my-motion-normal) var(--my-ease-standard), box-shadow var(--my-motion-fast) var(--my-ease-out);
+}
+.ef-rail .ef-knob { pointer-events: auto; cursor: grab; transition: background-color var(--my-motion-normal) var(--my-ease-standard), box-shadow var(--my-motion-fast) var(--my-ease-out); }
+.ef-rail[data-active=true] .ef-knob { color: var(--ef-porcelain); background: var(--ef-ink); }
+.ef-runner[data-solid=true] .ef-knob { background: transparent; }
+.ef-rail[data-dragging=true] .ef-knob { box-shadow: 0 0 0 1px color-mix(in oklab, var(--ef-ink) 55%, transparent), var(--ef-knob-shade); }
+.ef-rail[data-keyboard=true] .ef-knob { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: var(--my-space-2); }
+
+.ef-axis {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  isolation: isolate;
+  min-width: 0;
+}
+.ef-stop {
+  flex: none;
+  width: var(--my-space-44);
+  margin-inline: calc((var(--my-control-height) - var(--my-space-44)) / 2);
+  line-height: var(--my-space-22);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+.ef-stop[data-lit=true] { color: var(--my-txt-primary); }
+.ef-stop-glide {
+  position: absolute;
+  z-index: -1;
+  inset: 0 auto 0 calc((var(--my-control-height) - var(--my-space-44)) / 2);
+  display: flex;
+  align-items: center;
+  width: calc((100% - var(--my-control-height)) / max(1, var(--ef-stops) - 1));
+  transform: translateX(calc(var(--ef-lit) * 100%));
+  animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+  transition: transform var(--my-motion-fast) var(--my-ease-spring), opacity var(--my-motion-exit) var(--my-ease-exit);
+}
+.ef-stop-glide[data-state=closing] { opacity: 0; }
+.ef-stop-glide::before {
+  content: '';
+  flex: none;
+  width: var(--my-space-44);
+  height: var(--my-space-22);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-layer-transparent-active);
+}
+
+.ef-look { --ef-ink: var(--ef-tone); display: grid; gap: var(--my-space-8); padding: var(--my-space-4); }
+.ef-look-styles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--my-space-2) var(--my-space-4); }
+.ef-look-family { grid-column: 1 / -1; padding-inline: var(--my-space-8); color: var(--my-txt-tertiary); font-size: var(--my-text-xs); }
+.ef-look-style + .ef-look-family { margin-top: var(--my-space-4); }
+.ef-look-style {
+  display: grid;
+  padding: var(--my-space-2) var(--my-space-8) var(--my-space-4);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  border-radius: var(--my-radius-base);
+  transition: color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
+}
+.ef-look-style :is(.ef-rail, .ef-knob) { cursor: pointer; }
+.ef-look :is(.ef-look-style, .ef-look-tone):hover { background: var(--my-bg-layer-transparent-hover); color: var(--my-txt-primary); }
+.ef-look :is(.ef-look-style, .ef-look-tone)[aria-checked=true] { background: var(--my-bg-layer-transparent-active); color: var(--my-txt-primary); }
+.ef-look button:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: calc(-1 * var(--my-focus-width)); }
+.ef-look-tones { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--my-space-4); }
+.ef-look-tone {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--my-space-6);
+  height: var(--my-control-height);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  white-space: nowrap;
+  border-radius: var(--my-radius-base);
+  transition: color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
+}
+.ef-look-tone i { flex: none; width: var(--my-space-12); height: var(--my-space-12); border-radius: var(--my-radius-round); background: var(--ef-tone); }
+
+.ef-look[data-wide=true] { gap: var(--my-space-12); padding: 0; max-width: calc(var(--my-space-384) + var(--my-space-224)); container-type: inline-size; }
+@container (min-width: 540px) { .ef-look-styles { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+
+.ef-look-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: var(--my-space-22);
+  height: var(--my-space-22);
+  color: var(--my-txt-tertiary);
+  border-radius: var(--my-radius-base);
+  transition: color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
+}
+.ef-look-trigger:is(:hover, [aria-expanded=true]) { color: var(--my-txt-primary); background: var(--my-bg-layer-transparent-hover); }
+.ef-look-trigger:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: 1px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ef-rail, .ef-fill, .ef-knob, .ef-stop, .ef-stop-glide, .ef-look-style, .ef-look-tone { transition: none; animation: none; }
+}
