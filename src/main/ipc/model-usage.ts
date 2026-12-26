@@ -52,7 +52,7 @@ const overviewSchema = z.object({
 const quotasSchema = z.object({
   refresh: z.boolean().optional(),
   cachedOnly: z.boolean().optional(),
-  providerIds: z.array(z.string().trim().min(1).max(80)).max(32).optional(),
+  target: z.string().trim().min(1).max(128).optional(),
 }).strict().optional()
 
 const customSourceInputSchema = z.object({

@@ -27,7 +27,7 @@ export interface UsageQuotasViewProps {
   readonly report: UsageQuotasReport | null
   readonly localSources?: readonly LocalUsageSourceSummary[]
   readonly loading: boolean
-  readonly refreshingId: string | null
+  readonly refreshingTargets: readonly string[]
   readonly onRefreshProvider: (providerId: string) => void
   readonly onRetryAll: () => void
   readonly onAddCustomSource: () => void
@@ -468,7 +468,7 @@ function ProviderQuotaSection({
   )
 }
 
-/** 按量计费 / 无订阅窗口的厂商自动收拢为单行紧凑摘要条 */
+/** 无订阅窗口的厂商自动收拢为单行紧凑摘要条 */
 function CompactProviderStrip({
   snapshot,
   localSource,
@@ -492,7 +492,7 @@ function CompactProviderStrip({
         </span>
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="text-my-sm font-medium text-my-primary">{snapshot.label}</span>
-          <span className="usage-pill">按量计费</span>
+          {snapshot.plan && <span className="usage-pill">{snapshot.plan}</span>}
           {badge && badge.label !== '部分可用' && (
             <span className="usage-pill" data-tone={badge.tone}>{badge.label}</span>
           )}
@@ -602,7 +602,7 @@ export function UsageQuotasView({
   report,
   localSources = [],
   loading,
-  refreshingId,
+  refreshingTargets,
   onRefreshProvider,
   onRetryAll,
   onAddCustomSource,
@@ -618,14 +618,14 @@ export function UsageQuotasView({
     [localSources],
   )
 
-  const { subscriptionProviders, paygProviders } = useMemo(() => {
+  const { subscriptionProviders, compactProviders } = useMemo(() => {
     const subs: ProviderQuotaSnapshot[] = []
-    const payg: ProviderQuotaSnapshot[] = []
+    const compact: ProviderQuotaSnapshot[] = []
     for (const snap of report?.officialProviders ?? []) {
       if (snap.windows.length > 0) subs.push(snap)
-      else payg.push(snap)
+      else compact.push(snap)
     }
-    return { subscriptionProviders: subs, paygProviders: payg }
+    return { subscriptionProviders: subs, compactProviders: compact }
   }, [report?.officialProviders])
 
   const extraBalances = useMemo(
@@ -798,15 +798,13 @@ export function UsageQuotasView({
 
               <div className="usage-quota-kpi-card">
                 <div className="usage-quota-kpi-label">
-                  <span>按量与余额源</span>
-                  <span>{paygProviders.length + extraBalances.length} 项</span>
+                  <span>API 余额与中转站</span>
                 </div>
                 <div className="usage-quota-kpi-val-row">
                   <span className="usage-quota-kpi-val">{extraBalances.length}</span>
-                  <span className="usage-quota-kpi-unit">中转站 / 余额 · {paygProviders.length} 按量</span>
+                  <span className="usage-quota-kpi-unit">项</span>
                 </div>
                 <div className="usage-quota-kpi-foot">
-                  <span>无订阅窗口不占主视图</span>
                   <button type="button" className="usage-quota-kpi-link" onClick={onAddCustomSource}>
                     + 添加
                   </button>
@@ -889,21 +887,21 @@ export function UsageQuotasView({
                   snapshot={snapshot}
                   displayMode={displayMode}
                   nowMs={nowMs}
-                  busy={refreshingId === snapshot.providerId || refreshingId === 'all'}
-                  onRefresh={() => onRefreshProvider(snapshot.providerId)}
+                  busy={refreshingTargets.includes(snapshot.id)}
+                  onRefresh={() => onRefreshProvider(snapshot.id)}
                   onInspectCycle={onInspectCycle}
                 />
               ))}
 
-              {paygProviders.length > 0 && (
+              {compactProviders.length > 0 && (
                 <div className="flex flex-col gap-2">
-                  {paygProviders.map((snapshot) => (
+                  {compactProviders.map((snapshot) => (
                     <CompactProviderStrip
                       key={snapshot.id}
                       snapshot={snapshot}
                       localSource={localSourceMap.get(snapshot.providerId)}
-                      busy={refreshingId === snapshot.providerId || refreshingId === 'all'}
-                      onRefresh={() => onRefreshProvider(snapshot.providerId)}
+                      busy={refreshingTargets.includes(snapshot.id)}
+                      onRefresh={() => onRefreshProvider(snapshot.id)}
                     />
                   ))}
                 </div>
@@ -925,7 +923,7 @@ export function UsageQuotasView({
                   <BalanceCard
                     key={snapshot.id}
                     snapshot={snapshot}
-                    busy={refreshingId === snapshot.id || refreshingId === 'all'}
+                    busy={refreshingTargets.includes(snapshot.id) || refreshingTargets.includes('balances')}
                     onRefresh={() => onRefreshProvider(snapshot.id)}
                   />
                 ))}

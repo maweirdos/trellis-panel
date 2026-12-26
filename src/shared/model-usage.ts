@@ -420,10 +420,12 @@ export interface ModelUsageOverviewRequest {
   readonly cycleWindow?: UsageCycleWindowSpec | null
 }
 
+export const OFFICIAL_QUOTA_PROVIDERS = ['codex', 'claude', 'antigravity'] as const
+
 export interface ModelUsageQuotasRequest {
   readonly refresh?: boolean
   readonly cachedOnly?: boolean
-  readonly providerIds?: readonly string[]
+  readonly target?: string
 }
 
 export interface PriceableRequest {

@@ -1,22 +1,22 @@
 import '@/my/my-primary-quota-rail.css'
 import { clsx } from 'clsx'
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useEffect, useMemo, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
 import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '@/crux/local-execution-slot'
 import { useMy } from '@/my/store'
 import { Tooltip } from '@/my/ui'
 import { formatResetCountdown } from '@/pages/settings/usage/format'
 import {
-  getCachedQuotas,
+  useCachedQuotas,
   quotaMeterFillVar,
   resolveQuotaMeterTone,
   setCachedQuotas,
 } from '@/pages/settings/usage/usage-cache'
 import { useApp } from '@/store'
-import type { ProviderQuotaSnapshot, UsageQuotasReport, UsageQuotaWindow } from '@shared/model-usage'
+import { OFFICIAL_QUOTA_PROVIDERS, type ProviderQuotaSnapshot, type UsageQuotaWindow } from '@shared/model-usage'
 import { preloadPage } from './page-registry'
 
-const SUPPORTED_SUBSCRIPTION_PROVIDERS = new Set(['codex', 'claude', 'antigravity'])
+const SUPPORTED_SUBSCRIPTION_PROVIDERS = new Set<string>(OFFICIAL_QUOTA_PROVIDERS)
 const REFRESH_INTERVAL_MS = 5 * 60_000
 const STALE_CACHE_MS = 5 * 60_000
 
@@ -100,26 +100,7 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
   const primaryProviderId = mapRuntimeToQuotaProviderId(primaryRuntimeId)
   const bridge = hasIpc && api.modelUsage ? api.modelUsage : null
 
-  const [report, setReport] = useState<UsageQuotasReport | null>(() => getCachedQuotas())
-  const mountedRef = useRef(true)
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => { mountedRef.current = false }
-  }, [])
-
-  // 监听「设置 -> 用量统计 -> 配额」刷新事件，实时同步零重复 IPC
-  useEffect(() => {
-    const onUpdated = (event: Event): void => {
-      const detail = (event as CustomEvent<UsageQuotasReport | undefined>).detail
-      if (detail && mountedRef.current) {
-        setCachedQuotas(detail)
-        setReport(detail)
-      }
-    }
-    window.addEventListener('crux-model-usage-quotas-updated', onUpdated)
-    return () => window.removeEventListener('crux-model-usage-quotas-updated', onUpdated)
-  }, [])
+  const report = useCachedQuotas()
 
   // 优先 0ms 读取磁盘缓存；仅在无缓存或缓存过期且主力引擎支持官方订阅查询时静默刷新
   useEffect(() => {
@@ -131,11 +112,10 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
     const hydrate = async (allowProbe: boolean): Promise<void> => {
       try {
         const cached = await bridge.quotas({ cachedOnly: true })
-        if (cancelled || !mountedRef.current) return
+        if (cancelled) return
         let needsProbe = allowProbe
         if (cached.ok) {
-          const changed = setCachedQuotas(cached.report)
-          setReport((prev) => (changed || prev === null ? cached.report : prev))
+          setCachedQuotas(cached.report)
           const match = cached.report.officialProviders.find((p) => p.providerId === primaryProviderId)
           if (match) {
             const ageMs = Date.now() - Date.parse(match.fetchedAt)
@@ -145,14 +125,8 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
           }
         }
         if (needsProbe) {
-          const fresh = await bridge.quotas({ refresh: false, providerIds: [primaryProviderId] })
-          if (!cancelled && mountedRef.current && fresh.ok) {
-            const changed = setCachedQuotas(fresh.report)
-            if (changed) {
-              setReport(fresh.report)
-              window.dispatchEvent(new CustomEvent('crux-model-usage-quotas-updated', { detail: fresh.report }))
-            }
-          }
+          const fresh = await bridge.quotas({ target: `official:${primaryProviderId}` })
+          if (!cancelled && fresh.ok) setCachedQuotas(fresh.report)
         }
       } catch {
         // 左侧栏状态图标静默降级，不打扰日常使用

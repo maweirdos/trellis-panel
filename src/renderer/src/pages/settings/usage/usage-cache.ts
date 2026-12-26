@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from 'react'
 import type {
   ModelUsageConfigProjection,
   ProviderQuotaSnapshot,
@@ -76,11 +77,11 @@ function providerQuotaSignature(snap: ProviderQuotaSnapshot): string {
   const life = snap.lifetime
     ? `${snap.lifetime.lifetimeTokens ?? ''}:${snap.lifetime.peakDailyTokens ?? ''}:${snap.lifetime.currentStreakDays ?? ''}`
     : ''
-  return `${snap.id}#${snap.status}#${snap.accountLabel ?? ''}#${snap.plan ?? ''}#${snap.message ?? ''}#${credits}#${life}#${wins}`
+  return `${snap.id}#${snap.fetchedAt}#${snap.status}#${snap.accountLabel ?? ''}#${snap.plan ?? ''}#${snap.message ?? ''}#${credits}#${life}#${wins}`
 }
 
 /** 计算配额快照业务签名（忽略纯 cached 标记与无实质变化的重复推送，用于静默刷新防抖） */
-export function buildQuotasSignature(report: UsageQuotasReport): string {
+function buildQuotasSignature(report: UsageQuotasReport): string {
   return [
     report.officialProviders.map(providerQuotaSignature).join(';'),
     report.apiBalances.map(providerQuotaSignature).join(';'),
@@ -128,21 +129,28 @@ export function setCachedOverview(key: string, report: UsageOverviewReport): boo
   return true
 }
 
-export function getCachedQuotas(): UsageQuotasReport | null {
+function getCachedQuotas(): UsageQuotasReport | null {
   return getStore().quotas?.report ?? null
 }
 
-/** 返回 true 表示配额发生实质变更 */
-export function setCachedQuotas(report: UsageQuotasReport): boolean {
+const quotaUpdateEvent = 'crux-model-usage-quotas-updated'
+
+function subscribeQuotas(listener: () => void): () => void {
+  window.addEventListener(quotaUpdateEvent, listener)
+  return () => window.removeEventListener(quotaUpdateEvent, listener)
+}
+
+export function useCachedQuotas(): UsageQuotasReport | null {
+  return useSyncExternalStore(subscribeQuotas, getCachedQuotas)
+}
+
+export function setCachedQuotas(report: UsageQuotasReport): void {
   const store = getStore()
+  if (store.quotas && store.quotas.report.collectedAt > report.collectedAt) return
   const sig = buildQuotasSignature(report)
-  if (store.quotas && store.quotas.sig === sig) {
-    // 即使核心数值未变，若刷新时间前进了，仍静默保留最新 fetchedAt 供下次读取但不强制重渲染
-    store.quotas = { report, sig }
-    return false
-  }
+  if (store.quotas?.sig === sig) return
   store.quotas = { report, sig }
-  return true
+  window.dispatchEvent(new CustomEvent(quotaUpdateEvent, { detail: report }))
 }
 
 export function getCachedUsageConfig(): ModelUsageConfigProjection | null {

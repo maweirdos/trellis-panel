@@ -67,10 +67,6 @@ function normalizeCachedSnapshot(snapshot: ProviderQuotaSnapshot): ProviderQuota
       ? { ...next.credits, remaining: 0 }
       : next.credits
     next = { ...next, plan, credits }
-  } else if (next.providerId === 'claude') {
-    if (next.status === 'partial' && next.message && next.message.length > 36) {
-      next = { ...next, message: 'API Key 模式 · 无订阅限额' }
-    }
   } else if (next.providerId === 'antigravity') {
     const windows = next.windows.map((win) => ({
       ...win,
@@ -95,6 +91,7 @@ function loadDiskQuotaCache(baseUserDataDir?: string): void {
     if (!parsed || typeof parsed !== 'object') return
     for (const [key, entry] of Object.entries(parsed)) {
       if (entry && typeof entry.fetchedAtMs === 'number' && entry.snapshot) {
+        if (key === 'official:claude' && entry.snapshot.status === 'partial') continue
         memoryQuotaCache.set(key, {
           ...entry,
           snapshot: normalizeCachedSnapshot(entry.snapshot),
@@ -696,13 +693,20 @@ async function probeClaudeOfficialQuota(): Promise<ProviderQuotaSnapshot> {
         tools: [],
         mcpServers: {},
         strictMcpConfig: true,
-        settingSources: ['user'],
+        // 官方订阅查询独立于用户为日常对话配置的中转站。
+        settingSources: [],
         settings: { disableAllHooks: true },
         // 自定义静默启动器，确保 Windows 下始终附带 windowsHide: true，避免闪现 CMD 窗口
         spawnClaudeCodeProcess: (opts: SpawnOptions): SpawnedProcess => {
+          const env = { ...buildCliSubprocessEnv(), ...opts.env }
+          for (const key of Object.keys(env)) {
+            if (/^ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)$|^CLAUDE_CODE_USE_(BEDROCK|VERTEX|FOUNDRY)$/i.test(key)) {
+              delete env[key]
+            }
+          }
           const child = spawn(opts.command, opts.args, {
             cwd: opts.cwd ?? probeCwd,
-            env: { ...buildCliSubprocessEnv(), ...opts.env },
+            env,
             stdio: ['pipe', 'pipe', 'ignore'],
             windowsHide: true,
             signal: opts.signal,
@@ -714,19 +718,13 @@ async function probeClaudeOfficialQuota(): Promise<ProviderQuotaSnapshot> {
     queryHandle = q
 
     const accountInfo = await q.accountInfo()
-    const usageFn = q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET
-    const usageResp = typeof usageFn === 'function'
-      ? await usageFn.call(q, { skipBehaviors: true }).catch(() => null)
-      : null
+    const usageResp = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })
 
     const plan = formatClaudePlan(usageResp?.subscription_type ?? accountInfo.subscriptionType)
     const email = maskEmail(accountInfo.email)
-    const tokenMode = accountInfo.tokenSource || accountInfo.apiKeySource
     const accountLabel = email
       ? `本机 Claude 账号 · ${email}${accountInfo.organization ? ` (${accountInfo.organization})` : ''}`
-      : tokenMode
-        ? `自定义 API 认证 · ${tokenMode}`
-        : '本机 Claude Code'
+      : '本机 Claude Code'
 
     const windows: UsageQuotaWindow[] = []
     let credits: UsageCreditBalance | null = null
@@ -790,7 +788,7 @@ async function probeClaudeOfficialQuota(): Promise<ProviderQuotaSnapshot> {
       category: 'official-cli',
       label: 'Claude Code',
       brand: 'claude-code',
-      status: available ? 'available' : 'partial',
+      status: available ? 'available' : 'error',
       channel: 'official-sdk',
       channelLabel: '官方 SDK · Claude Code',
       complianceNote,
@@ -800,9 +798,7 @@ async function probeClaudeOfficialQuota(): Promise<ProviderQuotaSnapshot> {
       credits,
       fetchedAt,
       cached: false,
-      message: available
-        ? undefined
-        : 'API Key 模式 · 无订阅限额',
+      message: available ? undefined : '未获取到订阅额度',
     }
   } catch (error) {
     return {
@@ -1823,7 +1819,7 @@ export async function collectAllUsageQuotas(
   options?: {
     readonly refresh?: boolean
     readonly cachedOnly?: boolean
-    readonly providerIds?: readonly string[]
+    readonly target?: string
     readonly baseUserDataDir?: string
   },
 ): Promise<{
@@ -1833,55 +1829,18 @@ export async function collectAllUsageQuotas(
 }> {
   const forceRefresh = options?.refresh === true
   const cachedOnly = options?.cachedOnly === true
-  const filterSet = options?.providerIds?.length ? new Set(options.providerIds) : null
-  const shouldFetch = (id: string): boolean => !filterSet || filterSet.has(id)
+  const target = options?.target
   const baseDir = options?.baseUserDataDir
   const nowIso = new Date().toISOString()
+  loadDiskQuotaCache(baseDir)
 
-  if (cachedOnly) {
-    loadDiskQuotaCache(baseDir)
-    const nowMs = Date.now()
-    const pickCached = (key: string): ProviderQuotaSnapshot | null => {
-      const entry = memoryQuotaCache.get(key)
-      if (!entry) return null
-      const ageMs = nowMs - entry.fetchedAtMs
-      return {
-        ...entry.snapshot,
-        cached: true,
-        nextRefreshAllowedAt: ageMs < entry.cooldownMs
-          ? new Date(entry.fetchedAtMs + entry.cooldownMs).toISOString()
-          : null,
-      }
-    }
-    const officialProviders: ProviderQuotaSnapshot[] = []
-    for (const [id, enabled] of [
-      ['official:codex', config.enableOfficialQuotaProbes.codex],
-      ['official:claude', config.enableOfficialQuotaProbes.claude],
-      ['official:antigravity', config.enableOfficialQuotaProbes.antigravity],
-    ] as const) {
-      if (!enabled) continue
-      const snap = pickCached(id)
-      if (snap) officialProviders.push(snap)
-    }
-    const apiBalances: ProviderQuotaSnapshot[] = []
-    if (config.enableOfficialQuotaProbes.configuredApiProviders) {
-      for (const provider of getSettings().ai.providers ?? []) {
-        if (!provider.enabled || !detectSupportedApiBalanceKind(provider)) continue
-        const snap = pickCached(`api:${provider.id}`)
-        if (snap) apiBalances.push(snap)
-      }
-    }
-    const customSources: ProviderQuotaSnapshot[] = []
-    for (const source of config.customSources) {
-      if (!source.enabled) continue
-      const snap = pickCached(`custom:${source.id}`)
-      if (snap) customSources.push(snap)
-    }
-    return { officialProviders, apiBalances, customSources }
-  }
-
-  // 1. 官方 CLI / SDK / RPC 配额（并发执行，受单飞 + 冷却保护）
-  const officialTasks: Array<Promise<ProviderQuotaSnapshot>> = []
+  // 每个请求只等待指定通道，其他通道在返回时读取最新值，避免慢请求覆盖新结果。
+  const pending: Promise<ProviderQuotaSnapshot>[] = []
+  const official: (string | ProviderQuotaSnapshot)[] = []
+  const api: string[] = []
+  const custom: (string | ProviderQuotaSnapshot)[] = []
+  const shouldFetch = (key: string): boolean =>
+    !cachedOnly && (!target || target === key || (target === 'balances' && !key.startsWith('official:')))
 
   const pushOfficial = (
     id: string,
@@ -1897,7 +1856,7 @@ export async function collectAllUsageQuotas(
     probe: () => Promise<ProviderQuotaSnapshot>,
   ): void => {
     if (!enabled) {
-      officialTasks.push(Promise.resolve({
+      official.push({
         id,
         providerId,
         category: 'official-cli',
@@ -1911,12 +1870,13 @@ export async function collectAllUsageQuotas(
         fetchedAt: nowIso,
         cached: false,
         message: '已在「数据源」中关闭官方配额探测。',
-      }))
+      })
       return
     }
-    officialTasks.push(
-      resolveWithCache(id, ttlMs, cooldownMs, forceRefresh && shouldFetch(providerId), probe, baseDir),
-    )
+    official.push(id)
+    if (shouldFetch(id)) {
+      pending.push(resolveWithCache(id, ttlMs, cooldownMs, forceRefresh, probe, baseDir))
+    }
   }
 
   pushOfficial(
@@ -1960,7 +1920,6 @@ export async function collectAllUsageQuotas(
   )
 
   // 2. 已配置的官方 API 供应商余额
-  const apiTasks: Array<Promise<ProviderQuotaSnapshot | null>> = []
   if (config.enableOfficialQuotaProbes.configuredApiProviders) {
     const aiProviders = getSettings().ai.providers ?? []
     for (const provider of aiProviders) {
@@ -1968,12 +1927,14 @@ export async function collectAllUsageQuotas(
       const kind = detectSupportedApiBalanceKind(provider)
       if (!kind) continue
       const key = `api:${provider.id}`
-      apiTasks.push(
+      api.push(key)
+      if (!shouldFetch(key)) continue
+      pending.push(
         resolveWithCache(
           key,
           API_BALANCE_TTL_MS,
           API_BALANCE_COOLDOWN_MS,
-          forceRefresh && shouldFetch(key),
+          forceRefresh,
           async () => (await probeConfiguredApiProviderBalance(provider)) ?? {
             id: key,
             providerId: kind,
@@ -1996,11 +1957,10 @@ export async function collectAllUsageQuotas(
   }
 
   // 3. 用户自定义中转站 / 官方 Admin API
-  const customTasks: Array<Promise<ProviderQuotaSnapshot>> = []
   for (const source of config.customSources) {
     const key = `custom:${source.id}`
     if (!source.enabled) {
-      customTasks.push(Promise.resolve({
+      custom.push({
         id: key,
         providerId: source.id,
         category: 'custom-source',
@@ -2014,31 +1974,44 @@ export async function collectAllUsageQuotas(
         fetchedAt: nowIso,
         cached: false,
         message: '已停用。',
-      }))
+      })
       continue
     }
-    customTasks.push(
+    custom.push(key)
+    if (!shouldFetch(key)) continue
+    pending.push(
       resolveWithCache(
         key,
         API_BALANCE_TTL_MS,
         API_BALANCE_COOLDOWN_MS,
-        forceRefresh && shouldFetch(key),
+        forceRefresh,
         () => probeCustomUsageSource(source),
         baseDir,
       ),
     )
   }
 
-  const [officialProviders, apiRaw, customSources] = await Promise.all([
-    Promise.all(officialTasks),
-    Promise.all(apiTasks),
-    Promise.all(customTasks),
-  ])
+  const resolved = await Promise.all(pending)
+  const readings = new Map(resolved.map(snapshot => [snapshot.id, snapshot]))
+  const nowMs = Date.now()
+  function current(item: string | ProviderQuotaSnapshot): ProviderQuotaSnapshot[] {
+    if (typeof item !== 'string') return [item]
+    const reading = readings.get(item)
+    if (reading) return [reading]
+    const entry = memoryQuotaCache.get(item)
+    if (!entry) return []
+    const allowedAt = entry.fetchedAtMs + entry.cooldownMs
+    return [{
+      ...entry.snapshot,
+      cached: true,
+      nextRefreshAllowedAt: allowedAt > nowMs ? new Date(allowedAt).toISOString() : null,
+    }]
+  }
 
   return {
-    officialProviders,
-    apiBalances: apiRaw.filter((item): item is ProviderQuotaSnapshot => item !== null),
-    customSources,
+    officialProviders: official.flatMap(current),
+    apiBalances: api.flatMap(current),
+    customSources: custom.flatMap(current),
   }
 }
 

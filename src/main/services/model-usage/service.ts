@@ -302,7 +302,7 @@ export async function getUsageQuotas(
   const result = await collectAllUsageQuotas(config, {
     refresh: input?.refresh,
     cachedOnly: input?.cachedOnly,
-    providerIds: input?.providerIds,
+    target: input?.target,
     baseUserDataDir,
   })
   return {

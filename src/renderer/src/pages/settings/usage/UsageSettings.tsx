@@ -9,6 +9,7 @@ import { Button, EmptyState, ErrorState, Segmented, Tooltip } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionSignal } from '@/utils/interaction-scope'
 import {
+  OFFICIAL_QUOTA_PROVIDERS,
   USAGE_TIME_RANGES,
   type CustomModelPricingEntry,
   type CustomModelPricingInput,
@@ -19,7 +20,6 @@ import {
   type ProviderQuotaSnapshot,
   type UsageCycleWindowSpec,
   type UsageOverviewReport,
-  type UsageQuotasReport,
   type UsageTimeRange,
 } from '@shared/model-usage'
 import { UsageContextHealthView } from './UsageContextHealthView'
@@ -42,7 +42,7 @@ import {
 } from './format'
 import {
   getCachedOverview,
-  getCachedQuotas,
+  useCachedQuotas,
   getCachedUsageConfig,
   setCachedOverview,
   setCachedQuotas,
@@ -112,10 +112,9 @@ export function UsageSettings(): JSX.Element {
   const [overviewLoading, setOverviewLoading] = useState(false)
   const [overviewError, setOverviewError] = useState<string | null>(null)
 
-  const [quotas, setQuotas] = useState<UsageQuotasReport | null>(() => getCachedQuotas())
-  const [quotasLoading, setQuotasLoading] = useState(false)
-  const [refreshingQuotaId, setRefreshingQuotaId] = useState<string | null>(null)
-  const quotasAutoLoadedRef = useRef(false)
+  const quotas = useCachedQuotas()
+  const [refreshingTargets, setRefreshingTargets] = useState<readonly string[]>([])
+  const quotasLoading = refreshingTargets.length > 0
 
   const [config, setConfig] = useState<ModelUsageConfigProjection | null>(() => getCachedUsageConfig())
   const [busyKey, setBusyKey] = useState<string | null>(null)
@@ -188,42 +187,33 @@ export function UsageSettings(): JSX.Element {
 
   const loadQuotas = useCallback(async (opts?: {
     refresh?: boolean
-    providerIds?: readonly string[]
     targetKey?: string
     silent?: boolean
   }): Promise<void> => {
     if (!bridge) return
     const silent = opts?.silent === true && quotasRef.current !== null
-    if (!silent) {
-      setQuotasLoading(true)
-      if (opts?.targetKey) setRefreshingQuotaId(opts.targetKey)
-    }
-    try {
-      const res = await bridge.quotas({
-        refresh: opts?.refresh === true,
-        providerIds: opts?.providerIds,
-      })
-      if (!mountedRef.current) return
-      if (res.ok) {
-        const changed = setCachedQuotas(res.report)
-        if (changed || quotasRef.current === null || !silent) {
-          setQuotas(res.report)
+    const targets = opts?.targetKey
+      ? [opts.targetKey]
+      : [...OFFICIAL_QUOTA_PROVIDERS.map(id => `official:${id}`), 'balances']
+    if (!silent) setRefreshingTargets(prev => [...prev, ...targets])
+    const results = await Promise.allSettled(targets.map(async target => {
+      try {
+        const res = await bridge.quotas({ refresh: opts?.refresh === true, target })
+        if (!res.ok) throw new Error(res.error)
+        const { officialProviders, apiBalances, customSources } = res.report
+        if (officialProviders.length || apiBalances.length || customSources.length) {
+          setCachedQuotas(res.report)
         }
-        if (changed) {
-          window.dispatchEvent(new CustomEvent('crux-model-usage-quotas-updated', { detail: res.report }))
+      } finally {
+        if (mountedRef.current && !silent) {
+          setRefreshingTargets(prev => prev.filter((_, index) => index !== prev.indexOf(target)))
         }
-      } else if (!silent) {
-        pushToast({ kind: 'error', title: '官方配额读取失败', body: res.error })
       }
-    } catch (error) {
-      if (mountedRef.current && !silent) {
-        pushToast({ kind: 'error', title: '官方配额读取失败', body: error instanceof Error ? error.message : String(error) })
-      }
-    } finally {
-      if (mountedRef.current && !silent) {
-        setQuotasLoading(false)
-        setRefreshingQuotaId(null)
-      }
+    }))
+    const failure = results.find(result => result.status === 'rejected')
+    if (failure && mountedRef.current && !silent) {
+      const error = failure.reason
+      pushToast({ kind: 'error', title: '配额读取失败', body: error instanceof Error ? error.message : String(error) })
     }
   }, [bridge, pushToast])
 
@@ -284,7 +274,6 @@ export function UsageSettings(): JSX.Element {
             || cachedRes.report.customSources.length > 0
           if (hasAny) {
             setCachedQuotas(cachedRes.report)
-            setQuotas((prev) => prev ?? cachedRes.report)
           }
         }
       } catch {
@@ -294,50 +283,9 @@ export function UsageSettings(): JSX.Element {
     return () => { cancelled = true }
   }, [bridge])
 
-  // 监听左侧栏等外部静默同步事件，仅在业务签名变化时原地更新（零闪烁、不切 Tab）
   useEffect(() => {
-    const onExternalQuotas = (event: Event): void => {
-      const detail = (event as CustomEvent<UsageQuotasReport | undefined>).detail
-      if (!detail || !mountedRef.current) return
-      const changed = setCachedQuotas(detail)
-      if (changed || quotasRef.current === null) {
-        setQuotas(detail)
-      }
-    }
-    window.addEventListener('crux-model-usage-quotas-updated', onExternalQuotas)
-    return () => window.removeEventListener('crux-model-usage-quotas-updated', onExternalQuotas)
-  }, [])
-
-  // 切入「配额」时优先秒显缓存，并在后台静默核验过期项（绝不让按钮闪烁转圈）
-  useEffect(() => {
-    if (activeTab !== 'quotas' || quotasAutoLoadedRef.current || !bridge) return
-    quotasAutoLoadedRef.current = true
-    let cancelled = false
-    void (async () => {
-      let hasLocal = quotasRef.current !== null
-      if (!hasLocal) {
-        try {
-          const cachedRes = await bridge.quotas({ cachedOnly: true })
-          if (!cancelled && mountedRef.current && cachedRes.ok) {
-            const hasAny = cachedRes.report.officialProviders.length > 0
-              || cachedRes.report.apiBalances.length > 0
-              || cachedRes.report.customSources.length > 0
-            if (hasAny) {
-              setCachedQuotas(cachedRes.report)
-              setQuotas(cachedRes.report)
-              hasLocal = true
-            }
-          }
-        } catch {
-          // 缓存读取失败时直接走常规探测
-        }
-      }
-      if (!cancelled && mountedRef.current) {
-        void loadQuotas({ refresh: false, silent: hasLocal })
-      }
-    })()
-    return () => { cancelled = true }
-  }, [activeTab, bridge, loadQuotas])
+    if (activeTab === 'quotas') void loadQuotas({ silent: true })
+  }, [activeTab, loadQuotas])
 
   // 停留在页面且窗口可见时的静默后台刷新：不切 Tab、不转圈、仅在数据变化时原地平滑更新
   useEffect(() => {
@@ -394,7 +342,7 @@ export function UsageSettings(): JSX.Element {
 
   const handleGlobalRefresh = (): void => {
     if (activeTab === 'quotas') {
-      void loadQuotas({ refresh: true, targetKey: 'all' })
+      void loadQuotas({ refresh: true })
     } else {
       void loadOverview({ refreshLocal: true })
     }
@@ -432,7 +380,7 @@ export function UsageSettings(): JSX.Element {
         return
       }
       setConfig(res.config)
-      if (enabled && quotas) void loadQuotas({ refresh: false })
+      if (quotas) void loadQuotas({ targetKey: key === 'configuredApiProviders' ? 'balances' : `official:${key}` })
     } finally {
       if (mountedRef.current) setBusyKey(null)
     }
@@ -841,9 +789,9 @@ export function UsageSettings(): JSX.Element {
             report={quotas}
             localSources={overview?.sources ?? []}
             loading={quotasLoading}
-            refreshingId={refreshingQuotaId}
-            onRefreshProvider={(providerId) => void loadQuotas({ refresh: true, providerIds: [providerId], targetKey: providerId })}
-            onRetryAll={() => void loadQuotas({ refresh: true, targetKey: 'all' })}
+            refreshingTargets={refreshingTargets}
+            onRefreshProvider={(providerId) => void loadQuotas({ refresh: true, targetKey: providerId })}
+            onRetryAll={() => void loadQuotas({ refresh: true })}
             onAddCustomSource={() => { setEditingSource(null); setSourceModalOpen(true) }}
             onOpenSources={() => setActiveTab('sources')}
             onInspectCycle={handleInspectCycle}
