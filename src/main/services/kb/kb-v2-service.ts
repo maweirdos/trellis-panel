@@ -73,6 +73,7 @@ import {
 import {
   getPublicEmbeddingSettings,
   isWeknoraConnected,
+  kbDatabasePath,
   saveEmbeddingSettings
 } from './kb-v2-settings'
 import {
@@ -983,3 +984,179 @@ export class KbV2DesktopService {
 }
 
 export const kbV2Service = new KbV2DesktopService()
+
+export interface SpaceExecutionKbContextInput {
+  readonly spaceId?: string | null
+  readonly taskId?: string | null
+  readonly query: string
+  readonly collectionIds?: string[]
+  readonly knowledgeScope?: 'none' | 'space' | 'collections'
+  readonly maxChars?: number
+}
+
+export interface SpaceExecutionKbLinkedDoc {
+  readonly id: string
+  readonly title: string
+  readonly snippet: string
+}
+
+export interface SpaceExecutionKbContextResult {
+  readonly linkedDocs: SpaceExecutionKbLinkedDoc[]
+  readonly ragBlock: string
+  readonly hitCount: number
+}
+
+const DEFAULT_EXECUTION_KB_MAX_CHARS = 4500
+const MAX_EXECUTION_LINKED_DOCS = 6
+
+function clipSnippet(text: string, maxChars: number): string {
+  const normalized = text.trim()
+  if (!normalized || maxChars <= 0) return ''
+  if (normalized.length <= maxChars) return normalized
+  return `${normalized.slice(0, Math.max(1, maxChars - 1))}…`
+}
+
+/**
+ * 为空间任务执行与自动化运行构建非抛错的知识库上下文：
+ * 1. 当 `taskId` 存在时，始终优先读取显式关联到该任务的 KB 文档（即使 `knowledgeScope === 'none'`）；
+ * 2. 当 `knowledgeScope !== 'none'` 且具备有效 `spaceId` / `collectionIds` 与检索词时，
+ *    调用现有 `kbV2` 混合检索引擎构建严格受字符预算约束的 RAG 证据块；
+ * 3. 若本机 `kb.sqlite` 尚未初始化或任何阶段发生异常，安全降级返回空结果，绝不阻塞任务/自动化启动。
+ */
+export async function buildSpaceExecutionKbContext(
+  input: SpaceExecutionKbContextInput
+): Promise<SpaceExecutionKbContextResult> {
+  try {
+    const spaceId = input.spaceId?.trim() || undefined
+    const taskId = input.taskId?.trim() || undefined
+    const query = input.query.trim()
+    const knowledgeScope = input.knowledgeScope ?? 'space'
+    const rawCollectionIds = Array.from(
+      new Set((input.collectionIds ?? []).map((id) => id.trim()).filter(Boolean))
+    )
+    const totalBudget = Math.max(400, Math.min(Math.trunc(input.maxChars ?? DEFAULT_EXECUTION_KB_MAX_CHARS), 16_000))
+
+    const wantsRag =
+      knowledgeScope !== 'none' &&
+      query.length > 0 &&
+      (knowledgeScope === 'collections' ? rawCollectionIds.length > 0 : Boolean(spaceId))
+
+    if (!taskId && !wantsRag) {
+      return { linkedDocs: [], ragBlock: '', hitCount: 0 }
+    }
+
+    const hasLocalDb = Boolean(getLoadedKbEngine() || existsSync(kbDatabasePath()))
+    const linkedDocs: SpaceExecutionKbLinkedDoc[] = []
+    const fullyCapturedDocIds = new Set<string>()
+    let usedLinkedChars = 0
+
+    // 1. 显式关联到 taskId 的知识文档（不受 knowledgeScope === 'none' 屏蔽）
+    if (taskId && hasLocalDb) {
+      try {
+        const engine = await getKbEngine()
+        const matched = engine
+          .listDocuments({ enabled: true, limit: 5000 })
+          .filter(
+            (doc) =>
+              doc.status !== 'disabled' &&
+              doc.linkedTaskIds.includes(taskId) &&
+              (!spaceId || !doc.spaceId || doc.spaceId === spaceId)
+          )
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .slice(0, MAX_EXECUTION_LINKED_DOCS)
+
+        if (matched.length > 0) {
+          const linkedBudget = wantsRag ? Math.floor(totalBudget * 0.45) : totalBudget
+          const perDocMax = Math.max(160, Math.min(900, Math.floor(linkedBudget / matched.length) - 48))
+
+          for (const doc of matched) {
+            const remaining = linkedBudget - usedLinkedChars
+            if (remaining < 80) break
+            const detail = engine.getDocument(doc.id)
+            const rawBody = (detail?.content || doc.excerpt || '').trim()
+            const snippetLimit = Math.min(perDocMax, Math.max(60, remaining - doc.title.length - 24))
+            const snippet = clipSnippet(rawBody, snippetLimit)
+            if (rawBody.length > 0 && rawBody.length <= snippetLimit) {
+              fullyCapturedDocIds.add(doc.id)
+            }
+            linkedDocs.push({
+              id: doc.id,
+              title: doc.title,
+              snippet
+            })
+            usedLinkedChars += doc.title.length + snippet.length + 24
+          }
+        }
+      } catch {
+        // 关联文档读取失败时静默降级，不阻塞后续 RAG 或执行启动
+      }
+    }
+
+    // 2. 空间级或指定合集 RAG 混合检索（受剩余字符预算严格约束）
+    let ragBlock = ''
+    let ragHitCount = 0
+    const ragBudget = Math.max(0, totalBudget - usedLinkedChars)
+
+    if (wantsRag && ragBudget >= 240) {
+      try {
+        let allowedCollectionIds: string[] = []
+        if (knowledgeScope === 'collections') {
+          if (hasLocalDb && spaceId) {
+            const engine = await getKbEngine()
+            allowedCollectionIds = rawCollectionIds.filter((colId) => {
+              const col = engine.getCollection(colId)
+              return col ? col.spaceId === spaceId : (colId.startsWith('team:') || colId.startsWith('team-col:'))
+            })
+          } else if (spaceId) {
+            allowedCollectionIds = rawCollectionIds.filter(
+              (colId) => colId.startsWith('team:') || colId.startsWith('team-col:')
+            )
+          } else {
+            allowedCollectionIds = rawCollectionIds
+          }
+        }
+
+        if (knowledgeScope !== 'collections' || allowedCollectionIds.length > 0) {
+          const ragQuery: KbBuildRagContextInput = {
+            query,
+            mode: 'hybrid',
+            scope: 'all',
+            ...(spaceId ? { spaceId } : {}),
+            ...(knowledgeScope === 'collections' && allowedCollectionIds.length > 0
+              ? { collectionIds: allowedCollectionIds }
+              : {}),
+            topK: 6,
+            minScore: 0.15,
+            maxChars: ragBudget
+          }
+
+          if (hasLocalDb) {
+            const searchRes = await kbV2Service.search(ragQuery)
+            const dedupedHits = searchRes.hits.filter((hit) => !fullyCapturedDocIds.has(hit.documentId))
+            const pack = formatRagContext(query, dedupedHits, ragBudget)
+            ragBlock = clipSnippet(pack.formattedContext, ragBudget)
+            ragHitCount = pack.citations.length
+          } else {
+            // 本机尚无 kb.sqlite 时不触发建库，但在线团队模式仍可补充远端团队知识库检索
+            const remoteHits = await searchRemoteTeamKb(ragQuery)
+            if (remoteHits.length > 0) {
+              const pack = formatRagContext(query, remoteHits, ragBudget)
+              ragBlock = clipSnippet(pack.formattedContext, ragBudget)
+              ragHitCount = pack.citations.length
+            }
+          }
+        }
+      } catch {
+        // 检索异常时保留已获取的 linkedDocs，绝不抛错
+      }
+    }
+
+    return {
+      linkedDocs,
+      ragBlock,
+      hitCount: linkedDocs.length + ragHitCount
+    }
+  } catch {
+    return { linkedDocs: [], ragBlock: '', hitCount: 0 }
+  }
+}

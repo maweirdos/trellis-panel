@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
+import type { SpaceExecutionKbContextResult } from '@main/services/kb/kb-v2-service'
 import { CONVERSATION_AGENT_WIRE_PREFIX_HEADER } from '@shared/conversation/agent-binding'
+import type { SpaceKnowledgeScope } from '@shared/space-context'
 import type {
   TaskExecutionContextSnapshot,
   TaskExecutionEngine,
@@ -16,6 +18,9 @@ const EVIDENCE_END_DELIMITER = '--- END CRUX TASK EVIDENCE ---'
 const MAX_DESCRIPTION_CHARS = 16_000
 const MAX_EXCERPT_CHARS = 4_000
 const MAX_SKILL_CHARS = 6_000
+const MAX_KB_CONTEXT_CHARS = 4_500
+const MAX_KB_LINKED_SNIPPET_CHARS = 1_200
+const MAX_KB_QUERY_CHARS = 900
 
 const INTENT_DISCIPLINE_PROMPTS: Record<TaskExecutionIntent, string> = {
   plan: [
@@ -169,9 +174,52 @@ function formatWorkspaceIsolationNotice(workspace: TaskExecutionWorkspace): stri
   return lines.join('\n')
 }
 
+function formatKbContextSections(kbContext?: SpaceExecutionKbContextResult): string[] {
+  if (!kbContext) return []
+  const linkedDocs = kbContext.linkedDocs ?? []
+  const ragBlock = kbContext.ragBlock?.trim() ?? ''
+  if (linkedDocs.length === 0 && !ragBlock) return []
+
+  const sections: string[] = []
+  let remaining = MAX_KB_CONTEXT_CHARS
+
+  if (linkedDocs.length > 0 && remaining >= 120) {
+    const lines: string[] = ['', '[任务关联知识文档]']
+    for (const doc of linkedDocs) {
+      if (remaining < 80) break
+      const header = `- [${sanitizeUntrustedBlockText(doc.id)}] ${sanitizeUntrustedBlockText(doc.title)}`
+      lines.push(header)
+      remaining -= header.length + 1
+      const snippet = doc.snippet.trim()
+      if (snippet && remaining >= 60) {
+        const cleanSnippet = truncateBounded(
+          sanitizeUntrustedBlockText(snippet),
+          Math.min(MAX_KB_LINKED_SNIPPET_CHARS, remaining),
+          `知识文档 ${doc.title}`,
+        )
+        lines.push(`  ${cleanSnippet.replace(/\n/g, '\n  ')}`)
+        remaining -= cleanSnippet.length + 4
+      }
+    }
+    if (lines.length > 2) sections.push(...lines)
+  }
+
+  if (ragBlock && remaining >= 160) {
+    const cleanRag = truncateBounded(
+      sanitizeUntrustedBlockText(ragBlock),
+      remaining,
+      '空间知识库检索参考',
+    )
+    sections.push('', '[空间知识库检索参考]', cleanRag)
+  }
+
+  return sections
+}
+
 function buildEvidenceBlock(
   req: TaskExecutionLaunchRequest,
   workspace: TaskExecutionWorkspace,
+  kbContext?: SpaceExecutionKbContextResult,
 ): string {
   const sections: string[] = [
     EVIDENCE_BEGIN_DELIMITER,
@@ -265,9 +313,65 @@ function buildEvidenceBlock(
     }
   }
 
+  sections.push(...formatKbContextSections(kbContext))
   sections.push('', '[工作区与隔离说明]', formatWorkspaceIsolationNotice(workspace))
   sections.push(EVIDENCE_END_DELIMITER)
   return sections.join('\n')
+}
+
+export interface TaskExecutionKbContextOptions {
+  readonly spaceId?: string | null
+  readonly taskId?: string | null
+  readonly knowledgeScope?: SpaceKnowledgeScope
+  readonly kbCollectionIds?: readonly string[]
+  readonly maxChars?: number
+}
+
+function buildTaskKbQuery(req: TaskExecutionLaunchRequest): string {
+  const parts: string[] = [req.taskTitle.trim()]
+  const description = req.taskDescription?.trim()
+  if (description) parts.push(description.slice(0, 420))
+  const criteria = normalizeStringList(req.acceptanceCriteria)
+  if (criteria.length > 0) parts.push(criteria.join(' ').slice(0, 260))
+  const note = req.userNote?.trim()
+  if (note) parts.push(note.slice(0, 180))
+  return parts.filter(Boolean).join(' ').slice(0, MAX_KB_QUERY_CHARS)
+}
+
+/**
+ * 为任务执行异步拉取空间知识库 v2 上下文（显式关联文档 + 空间混合检索），
+ * 尊重执行 Agent 的 `knowledgeScope` / `kbCollectionIds`，空库或异常时静默返回空上下文。
+ */
+export async function resolveTaskExecutionKbContext(
+  req: TaskExecutionLaunchRequest,
+  options?: TaskExecutionKbContextOptions,
+): Promise<SpaceExecutionKbContextResult> {
+  try {
+    const rawSpaceId = options?.spaceId !== undefined ? options.spaceId : req.spaceId
+    const effectiveSpaceId =
+      rawSpaceId && !rawSpaceId.startsWith('external:') ? rawSpaceId.trim() || null : null
+    const effectiveTaskId =
+      options?.taskId !== undefined ? options.taskId?.trim() || null : req.taskId.trim() || null
+    const knowledgeScope: SpaceKnowledgeScope = options?.knowledgeScope ?? 'space'
+    const collectionIds = options?.kbCollectionIds ? [...options.kbCollectionIds] : undefined
+    const query = buildTaskKbQuery(req)
+
+    if (!effectiveSpaceId && !effectiveTaskId && knowledgeScope !== 'collections') {
+      return { linkedDocs: [], ragBlock: '', hitCount: 0 }
+    }
+
+    const { buildSpaceExecutionKbContext } = await import('@main/services/kb/kb-v2-service')
+    return await buildSpaceExecutionKbContext({
+      spaceId: effectiveSpaceId,
+      taskId: effectiveTaskId,
+      query,
+      collectionIds,
+      knowledgeScope,
+      maxChars: options?.maxChars ?? MAX_KB_CONTEXT_CHARS,
+    })
+  } catch {
+    return { linkedDocs: [], ragBlock: '', hitCount: 0 }
+  }
 }
 
 export interface InitialWirePayload {
@@ -282,11 +386,12 @@ export interface InitialWirePayload {
  * 构建首轮双轨上下文信封：
  * - Track 1 (`userPrompt` / `displayText`): 仅保留纯净人话，落库与聊天气泡零污染
  * - Track 2 (`standingInstructions`): 岗位指令 + 技能约束 + 执行模式纪律（走原生 developer/system 通道）
- * - Track 3 (`hiddenContext`): 以不可信数据围栏包裹的结构化任务证据与工作区约束（仅在发往模型前注入，绝不污染气泡）
+ * - Track 3 (`hiddenContext`): 以不可信数据围栏包裹的结构化任务证据、空间知识库参考与工作区约束（仅在发往模型前注入，绝不污染气泡）
  */
 export function buildInitialWirePayload(
   req: TaskExecutionLaunchRequest,
   workspace: TaskExecutionWorkspace,
+  kbContext?: SpaceExecutionKbContextResult,
 ): InitialWirePayload {
   const displayText = req.userNote?.trim() ?? ''
   const contextDigest = computeTaskBriefDigest(req.acceptanceCriteria, req.confirmedNotes)
@@ -297,7 +402,7 @@ export function buildInitialWirePayload(
     INTENT_DISCIPLINE_PROMPTS[req.intent],
   ].join('\n')
 
-  const hiddenContext = buildEvidenceBlock(req, workspace)
+  const hiddenContext = buildEvidenceBlock(req, workspace, kbContext)
   const cleanTitle = sanitizeUntrustedBlockText(req.taskTitle)
   const userPrompt = displayText
     ? displayText
@@ -315,6 +420,18 @@ export function buildInitialWirePayload(
     standingInstructions,
     hiddenContext,
     contextDigest,
+  }
+}
+
+export async function buildInitialWirePayloadWithKb(
+  req: TaskExecutionLaunchRequest,
+  workspace: TaskExecutionWorkspace,
+  kbOptions?: TaskExecutionKbContextOptions,
+): Promise<{ readonly wire: InitialWirePayload; readonly kbContext: SpaceExecutionKbContextResult }> {
+  const kbContext = await resolveTaskExecutionKbContext(req, kbOptions)
+  return {
+    wire: buildInitialWirePayload(req, workspace, kbContext),
+    kbContext,
   }
 }
 

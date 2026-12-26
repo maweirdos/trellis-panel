@@ -88,6 +88,7 @@ function itemCategoryLabel(
     case 'skill':
       return '技能规范'
     case 'material':
+      if (item.source === 'workspace') return '空间文档'
       return IMAGE_EXT_RE.test(item.title) ? '图片附件' : '参考材料'
     case 'criteria':
       return item.detail || '验收条件'

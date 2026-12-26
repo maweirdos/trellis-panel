@@ -10,6 +10,7 @@ import {
   Power,
   PowerOff,
   RefreshCw,
+  StickyNote,
   Trash2,
   Upload,
   X
@@ -29,9 +30,7 @@ import {
 import { api, hasIpc } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
 import { useCrux } from '@/crux/store'
-import { SpaceKnowledgeHub } from '@/knowledge/SpaceKnowledgeHub'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
-import { preloadPage } from '@/my/layout/page-registry'
 import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
 import { useMy } from '@/my/store'
 import {
@@ -47,6 +46,7 @@ import {
   useRetainedValue
 } from '@/my/ui'
 import { useApp } from '@/store'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import {
   kbFormatLabel,
@@ -86,6 +86,7 @@ import {
   formatsForTab,
   handOffKbToAgent,
   useKbV2Ui,
+  type KbFilterState,
   type KbFormatTab,
   type KbSection,
   type KbViewMode
@@ -99,6 +100,7 @@ const FORMAT_FILTER_OPTIONS: readonly KbDocumentFormat[] = [
   'md', 'pdf', 'docx', 'xlsx', 'csv', 'txt', 'code', 'json', 'spec', 'material'
 ]
 const STATUS_FILTER_OPTIONS: readonly KbDocumentStatus[] = ['ready', 'indexing', 'error', 'disabled']
+const EMPTY_LOCAL_FILTERS: KbFilterState = { formats: [] }
 
 function isEditableFocus(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (
@@ -109,11 +111,20 @@ function isEditableFocus(target: EventTarget | null): boolean {
 
 export function KnowledgeWorkspace({
   initialMode,
+  lockedSpaceId,
+  lockedSpaceName,
+  embeddedInSpace = false,
   sidebarFooter
 }: {
   initialMode?: 'spec'
+  lockedSpaceId?: string
+  lockedSpaceName?: string
+  embeddedInSpace?: boolean
   sidebarFooter?: ReactNode
 }): JSX.Element {
+  const isLockedSpace = Boolean(lockedSpaceId)
+  const interactionActive = useInteractionActive()
+
   const snapshot = useApp((s) => s.snapshot)
   const specDocumentTarget = useApp((s) => s.specDocumentTarget)
   const pushToast = useApp((s) => s.pushToast)
@@ -125,39 +136,189 @@ export function KnowledgeWorkspace({
   const workspaceContext = useCrux((s) => s.workspaceContext)
   const isTeamConnected = workspaceContext.state === 'connected'
 
-  const section = useKbV2Ui((s) => s.section)
-  const scopeFilter = useKbV2Ui((s) => s.scopeFilter)
-  const selectedCollectionId = useKbV2Ui((s) => s.selectedCollectionId)
+  // 全局共享视图状态（独立“资料空间”使用；空间内嵌模式使用独立局部状态避免与保活页串态）
+  const storeSection = useKbV2Ui((s) => s.section)
+  const storeScopeFilter = useKbV2Ui((s) => s.scopeFilter)
+  const storeSelectedCollectionId = useKbV2Ui((s) => s.selectedCollectionId)
   const viewMode = useKbV2Ui((s) => s.viewMode)
-  const formatTab = useKbV2Ui((s) => s.formatTab)
-  const searchQuery = useKbV2Ui((s) => s.searchQuery)
-  const retrievalMode = useKbV2Ui((s) => s.retrievalMode)
-  const filters = useKbV2Ui((s) => s.filters)
-  const selectedDocId = useKbV2Ui((s) => s.selectedDocId)
+  const storeFormatTab = useKbV2Ui((s) => s.formatTab)
+  const storeSearchQuery = useKbV2Ui((s) => s.searchQuery)
+  const storeRetrievalMode = useKbV2Ui((s) => s.retrievalMode)
+  const storeFilters = useKbV2Ui((s) => s.filters)
+  const storeSelectedDocId = useKbV2Ui((s) => s.selectedDocId)
+  const storeActiveChunkSeq = useKbV2Ui((s) => s.activeChunkSeq)
+  const storeCheckedDocIds = useKbV2Ui((s) => s.checkedDocIds)
+
+  const storeSetSection = useKbV2Ui((s) => s.setSection)
+  const storeSetScopeFilter = useKbV2Ui((s) => s.setScopeFilter)
+  const storeSelectCollection = useKbV2Ui((s) => s.selectCollection)
+  const setViewMode = useKbV2Ui((s) => s.setViewMode)
+  const storeSetFormatTab = useKbV2Ui((s) => s.setFormatTab)
+  const storeSetSearchQuery = useKbV2Ui((s) => s.setSearchQuery)
+  const storeSetRetrievalMode = useKbV2Ui((s) => s.setRetrievalMode)
+  const storeSetFilters = useKbV2Ui((s) => s.setFilters)
+  const storeToggleFormatFilter = useKbV2Ui((s) => s.toggleFormatFilter)
+  const storeClearFilters = useKbV2Ui((s) => s.clearFilters)
+  const storeOpenDoc = useKbV2Ui((s) => s.openDoc)
+  const storeSetActiveChunkSeq = useKbV2Ui((s) => s.setActiveChunkSeq)
+  const storeToggleCheckDoc = useKbV2Ui((s) => s.toggleCheckDoc)
+  const storeClearCheckedDocs = useKbV2Ui((s) => s.clearCheckedDocs)
+
+  // 空间锁定模式独立视图状态
+  const [localSection, setLocalSection] = useState<KbSection>('kb')
+  const [localSelectedCollectionId, setLocalSelectedCollectionId] = useState<string | null>(null)
+  const [localFormatTab, setLocalFormatTab] = useState<KbFormatTab>('all')
+  const [localSearchQuery, setLocalSearchQuery] = useState('')
+  const [localRetrievalMode, setLocalRetrievalMode] = useState<KbRetrievalMode>('hybrid')
+  const [localFilters, setLocalFilters] = useState<KbFilterState>(EMPTY_LOCAL_FILTERS)
+  const [localSelectedDocId, setLocalSelectedDocId] = useState<string | null>(null)
+  const [localActiveChunkSeq, setLocalActiveChunkSeq] = useState<number | null>(null)
+  const [localCheckedDocIds, setLocalCheckedDocIds] = useState<string[]>([])
+  const localLastCheckedRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!lockedSpaceId) return
+    metaSeqRef.current += 1
+    listSeqRef.current += 1
+    searchSeqRef.current += 1
+    setLocalSection('kb')
+    setLocalSelectedCollectionId(null)
+    setLocalFormatTab('all')
+    setLocalSearchQuery('')
+    setLocalFilters(EMPTY_LOCAL_FILTERS)
+    setLocalSelectedDocId(null)
+    setLocalActiveChunkSeq(null)
+    setLocalCheckedDocIds([])
+    localLastCheckedRef.current = null
+  }, [lockedSpaceId])
+
+  const section: KbSection = isLockedSpace
+    ? (localSection === 'hit-test' ? 'hit-test' : 'kb')
+    : (storeSection === 'team-docs' ? 'kb' : storeSection)
+  const scopeFilter: KbScope | 'all' = isLockedSpace ? 'team' : storeScopeFilter
+  const selectedCollectionId = isLockedSpace ? localSelectedCollectionId : storeSelectedCollectionId
+  const formatTab = isLockedSpace ? localFormatTab : storeFormatTab
+  const searchQuery = isLockedSpace ? localSearchQuery : storeSearchQuery
+  const retrievalMode = isLockedSpace ? localRetrievalMode : storeRetrievalMode
+  const filters = isLockedSpace ? localFilters : storeFilters
+  const selectedDocId = isLockedSpace ? localSelectedDocId : storeSelectedDocId
+  const activeChunkSeq = isLockedSpace ? localActiveChunkSeq : storeActiveChunkSeq
+  const checkedDocIds = isLockedSpace ? localCheckedDocIds : storeCheckedDocIds
+
+  const setSection = useCallback((next: KbSection): void => {
+    if (isLockedSpace) setLocalSection(next === 'hit-test' ? 'hit-test' : 'kb')
+    else storeSetSection(next)
+  }, [isLockedSpace, storeSetSection])
+
+  const setScopeFilter = useCallback((next: KbScope | 'all'): void => {
+    if (isLockedSpace) return
+    storeSetScopeFilter(next)
+  }, [isLockedSpace, storeSetScopeFilter])
+
+  const selectCollection = useCallback((collectionId: string | null): void => {
+    if (isLockedSpace) {
+      setLocalSection('kb')
+      setLocalSelectedCollectionId(collectionId)
+      setLocalCheckedDocIds([])
+      localLastCheckedRef.current = null
+    } else {
+      storeSelectCollection(collectionId)
+    }
+  }, [isLockedSpace, storeSelectCollection])
+
+  const setFormatTab = useCallback((next: KbFormatTab): void => {
+    if (isLockedSpace) {
+      setLocalFormatTab(next)
+      setLocalCheckedDocIds([])
+      localLastCheckedRef.current = null
+    } else {
+      storeSetFormatTab(next)
+    }
+  }, [isLockedSpace, storeSetFormatTab])
+
+  const setSearchQuery = useCallback((next: string): void => {
+    if (isLockedSpace) setLocalSearchQuery(next)
+    else storeSetSearchQuery(next)
+  }, [isLockedSpace, storeSetSearchQuery])
+
+  const setRetrievalMode = useCallback((next: KbRetrievalMode): void => {
+    if (isLockedSpace) setLocalRetrievalMode(next)
+    else storeSetRetrievalMode(next)
+  }, [isLockedSpace, storeSetRetrievalMode])
+
+  const setFilters = useCallback((patch: Partial<KbFilterState>): void => {
+    if (isLockedSpace) setLocalFilters((prev) => ({ ...prev, ...patch }))
+    else storeSetFilters(patch)
+  }, [isLockedSpace, storeSetFilters])
+
+  const toggleFormatFilter = useCallback((format: KbDocumentFormat): void => {
+    if (isLockedSpace) {
+      setLocalFilters((prev) => ({
+        ...prev,
+        formats: prev.formats.includes(format)
+          ? prev.formats.filter((item) => item !== format)
+          : [...prev.formats, format]
+      }))
+    } else {
+      storeToggleFormatFilter(format)
+    }
+  }, [isLockedSpace, storeToggleFormatFilter])
+
+  const clearFilters = useCallback((): void => {
+    if (isLockedSpace) setLocalFilters(EMPTY_LOCAL_FILTERS)
+    else storeClearFilters()
+  }, [isLockedSpace, storeClearFilters])
+
+  const openDoc = useCallback((docId: string | null, chunkSeq: number | null = null): void => {
+    if (isLockedSpace) {
+      setLocalSelectedDocId(docId)
+      setLocalActiveChunkSeq(chunkSeq)
+    } else {
+      storeOpenDoc(docId, chunkSeq)
+    }
+  }, [isLockedSpace, storeOpenDoc])
+
+  const setActiveChunkSeq = useCallback((chunkSeq: number | null): void => {
+    if (isLockedSpace) setLocalActiveChunkSeq(chunkSeq)
+    else storeSetActiveChunkSeq(chunkSeq)
+  }, [isLockedSpace, storeSetActiveChunkSeq])
+
+  const toggleCheckDoc = useCallback((docId: string, orderedIds?: string[], shiftKey?: boolean): void => {
+    if (!isLockedSpace) {
+      storeToggleCheckDoc(docId, orderedIds, shiftKey)
+      return
+    }
+    setLocalCheckedDocIds((prev) => {
+      if (shiftKey && orderedIds && localLastCheckedRef.current) {
+        const a = orderedIds.indexOf(localLastCheckedRef.current)
+        const b = orderedIds.indexOf(docId)
+        if (a >= 0 && b >= 0) {
+          const [start, end] = a < b ? [a, b] : [b, a]
+          localLastCheckedRef.current = docId
+          return Array.from(new Set([...prev, ...orderedIds.slice(start, end + 1)]))
+        }
+      }
+      localLastCheckedRef.current = docId
+      return prev.includes(docId) ? prev.filter((id) => id !== docId) : [...prev, docId]
+    })
+  }, [isLockedSpace, storeToggleCheckDoc])
+
+  const clearCheckedDocs = useCallback((): void => {
+    if (isLockedSpace) {
+      setLocalCheckedDocIds([])
+      localLastCheckedRef.current = null
+    } else {
+      storeClearCheckedDocs()
+    }
+  }, [isLockedSpace, storeClearCheckedDocs])
+
   const inspectorPresence = usePresence(Boolean(selectedDocId), MOTION_EXIT_MS)
   const retainedSelectedDocId = useRetainedValue(selectedDocId)
   const renderedDocId = selectedDocId ?? retainedSelectedDocId
-  const activeChunkSeq = useKbV2Ui((s) => s.activeChunkSeq)
-  const checkedDocIds = useKbV2Ui((s) => s.checkedDocIds)
-
-  const setSection = useKbV2Ui((s) => s.setSection)
-  const setScopeFilter = useKbV2Ui((s) => s.setScopeFilter)
-  const selectCollection = useKbV2Ui((s) => s.selectCollection)
-  const setViewMode = useKbV2Ui((s) => s.setViewMode)
-  const setFormatTab = useKbV2Ui((s) => s.setFormatTab)
-  const setSearchQuery = useKbV2Ui((s) => s.setSearchQuery)
-  const setRetrievalMode = useKbV2Ui((s) => s.setRetrievalMode)
-  const setFilters = useKbV2Ui((s) => s.setFilters)
-  const toggleFormatFilter = useKbV2Ui((s) => s.toggleFormatFilter)
-  const clearFilters = useKbV2Ui((s) => s.clearFilters)
-  const openDoc = useKbV2Ui((s) => s.openDoc)
-  const setActiveChunkSeq = useKbV2Ui((s) => s.setActiveChunkSeq)
-  const toggleCheckDoc = useKbV2Ui((s) => s.toggleCheckDoc)
-  const clearCheckedDocs = useKbV2Ui((s) => s.clearCheckedDocs)
 
   const projectRoot = snapshot?.meta.root
   const hasProject = Boolean(projectRoot)
-  const kbApi = hasIpc ? api?.kbV2 : undefined
+  const kbApi = hasIpc && api && Object.hasOwn(api, 'kbV2') && typeof api.kbV2?.listCollections === 'function' ? api.kbV2 : undefined
 
   const [stats, setStats] = useState<KbWorkspaceStats | null>(null)
   const [collections, setCollections] = useState<KbCollection[]>([])
@@ -182,12 +343,14 @@ export function KnowledgeWorkspace({
   const [editingCollection, setEditingCollection] = useState<KbCollection | null>(null)
   const [captureOpen, setCaptureOpen] = useState(false)
   const [captureMode, setCaptureMode] = useState<'note' | 'url'>('note')
+  const [captureCollectionId, setCaptureCollectionId] = useState<string | null>(null)
   const [adoptTarget, setAdoptTarget] = useState<{ doc: KbDocument; chunkSeq?: number; note?: string } | null>(null)
   const [sharePayload, setSharePayload] = useState<{ docs: readonly KbDocument[]; targetCollection?: KbCollection | null } | null>(null)
   const [connectorsOpen, setConnectorsOpen] = useState(false)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const searchWrapRef = useRef<HTMLDivElement>(null)
+  const metaSeqRef = useRef(0)
   const listSeqRef = useRef(0)
   const searchSeqRef = useRef(0)
   const syncedRootRef = useRef<string | null>(null)
@@ -223,26 +386,34 @@ export function KnowledgeWorkspace({
     if (!cruxSnapshot) void cruxBootstrap()
   }, [cruxSnapshot, cruxBootstrap])
 
-  // 同步外部 knowledgeView 到内部 section（兼容 creations/navigation.ts 与老路由）
+  // 同步外部 knowledgeView 到内部 section（仅独立资料空间生效，旧 team 视图直接映射至 kbV2 团队范围）
   useEffect(() => {
+    if (isLockedSpace || embeddedInSpace) return
     if (initialMode === 'spec') {
-      setSection('kb')
+      storeSetSection('kb')
       return
     }
-    if (knowledgeView === 'team') setSection('team-docs')
-    else if (knowledgeView === 'personal') setSection('personal')
-    else if (section === 'team-docs' || section === 'personal') setSection('kb')
-  }, [knowledgeView, initialMode])
+    if (knowledgeView === 'team') {
+      storeSetScopeFilter('team')
+      storeSetSection('kb')
+    } else if (knowledgeView === 'personal') {
+      storeSetSection('personal')
+    } else if (storeSection === 'team-docs' || storeSection === 'personal') {
+      storeSetSection('kb')
+    }
+  }, [knowledgeView, initialMode, isLockedSpace, embeddedInSpace])
 
   const handleSelectSection = useCallback((next: KbSection, collectionId?: string | null): void => {
+    if (isLockedSpace || embeddedInSpace) {
+      if (next === 'hit-test') {
+        setSection('hit-test')
+      } else {
+        selectCollection(collectionId ?? null)
+      }
+      return
+    }
     const leaveSpecPage = (): void => {
       if (useApp.getState().page === 'spec') useApp.getState().setPage('knowledge')
-    }
-    if (next === 'team-docs') {
-      setSection('team-docs')
-      if (useMy.getState().knowledgeView !== 'team') setKnowledgeView('team')
-      leaveSpecPage()
-      return
     }
     if (next === 'personal') {
       setSection('personal')
@@ -258,16 +429,18 @@ export function KnowledgeWorkspace({
       selectCollection(collectionId ?? null)
       leaveSpecPage()
     }
-  }, [setSection, setKnowledgeView, selectCollection])
+  }, [isLockedSpace, embeddedInSpace, setSection, setKnowledgeView, selectCollection])
 
-  const effectiveSpaceId = scopeFilter === 'team' ? (currentSpaceId ?? undefined) : undefined
+  const effectiveSpaceId = lockedSpaceId ?? (scopeFilter === 'team' ? (currentSpaceId ?? undefined) : undefined)
 
   const refreshMetadata = useCallback(async (): Promise<KbCollection[]> => {
     if (!kbApi) return []
+    const seq = ++metaSeqRef.current
     const [statsRes, colsRes] = await Promise.all([
       kbApi.getStats({ scope: scopeFilter, spaceId: effectiveSpaceId }),
       kbApi.listCollections({ scope: scopeFilter, spaceId: effectiveSpaceId, includeEmpty: true })
     ])
+    if (seq !== metaSeqRef.current) return []
     if (statsRes.ok) setStats(statsRes.data)
     if (colsRes.ok) {
       setCollections(colsRes.data)
@@ -336,9 +509,9 @@ export function KnowledgeWorkspace({
     void refreshAll()
   }, [kbApi, section, refreshAll])
 
-  // 打开本机项目时静默触发一次项目规范与文档索引同步
+  // 打开本机项目时静默触发一次项目规范与文档索引同步（仅独立资料空间）
   const handleSyncProject = useCallback(async (silent = false): Promise<void> => {
-    if (!kbApi || !projectRoot || syncingProject) return
+    if (isLockedSpace || !kbApi || !projectRoot || syncingProject) return
     setSyncingProject(true)
     try {
       const res = await kbApi.syncProject({
@@ -362,15 +535,15 @@ export function KnowledgeWorkspace({
     } finally {
       setSyncingProject(false)
     }
-  }, [kbApi, projectRoot, syncingProject, refreshAll, pushToast])
+  }, [isLockedSpace, kbApi, projectRoot, syncingProject, refreshAll, pushToast])
 
   useEffect(() => {
-    if (!kbApi || !projectRoot || syncedRootRef.current === projectRoot) return
+    if (isLockedSpace || !kbApi || !projectRoot || syncedRootRef.current === projectRoot) return
     syncedRootRef.current = projectRoot
     void handleSyncProject(true)
-  }, [kbApi, projectRoot, handleSyncProject])
+  }, [isLockedSpace, kbApi, projectRoot, handleSyncProject])
 
-  // 连接团队空间时静默同步团队知识库（支持手动触发）
+  // 连接团队空间时静默同步团队知识库（本地单人空间无需团队连接即可直接本地读写）
   const handleSyncTeamSpace = useCallback(async (silent = false): Promise<void> => {
     if (!kbApi || !isTeamConnected || syncingTeam) return
     setSyncingTeam(true)
@@ -404,7 +577,7 @@ export function KnowledgeWorkspace({
 
   // 兼容 SpecPage / openSpecDocument(path) 直达对应项目规范文档
   useEffect(() => {
-    if ((initialMode !== 'spec' && !specDocumentTarget) || !kbApi) return
+    if (isLockedSpace || (initialMode !== 'spec' && !specDocumentTarget) || !kbApi) return
     const target = useApp.getState().consumeSpecDocumentTarget()
     void (async () => {
       const cols = await refreshMetadata()
@@ -430,13 +603,14 @@ export function KnowledgeWorkspace({
         }
       }
     })()
-  }, [initialMode, specDocumentTarget, kbApi, projectRoot])
+  }, [isLockedSpace, initialMode, specDocumentTarget, kbApi, projectRoot])
 
   // 实时监听索引进度事件
   useEffect(() => {
-    if (!kbApi) return
+    if (!kbApi || typeof kbApi.onIndexProgress !== 'function') return
     let clearTimer: number | null = null
     const off = kbApi.onIndexProgress((event) => {
+      if (lockedSpaceId && event.spaceId && event.spaceId !== lockedSpaceId) return
       if (clearTimer !== null) {
         window.clearTimeout(clearTimer)
         clearTimer = null
@@ -455,7 +629,7 @@ export function KnowledgeWorkspace({
       off()
       if (clearTimer !== null) window.clearTimeout(clearTimer)
     }
-  }, [kbApi, refreshAll])
+  }, [kbApi, lockedSpaceId, refreshAll])
 
   // 实时混合搜索（防抖 220ms）
   useEffect(() => {
@@ -505,14 +679,21 @@ export function KnowledgeWorkspace({
       const current = collections.find((c) => c.id === selectedCollectionId)
       if (current && !current.readonly) return current.id
     }
+    if (lockedSpaceId) {
+      // 空间锁定态优先写入归属本空间的可写合集，避免写入无 spaceId 的项目合集导致跨空间可见
+      return collections.find((c) => !c.readonly && c.spaceId === lockedSpaceId)?.id ?? ''
+    }
     return collections.find((c) => !c.readonly)?.id ?? ''
-  }, [selectedCollectionId, collections])
+  }, [selectedCollectionId, collections, lockedSpaceId])
 
   const ensureCollectionId = useCallback(async (): Promise<string | null> => {
     if (defaultTargetCollectionId) return defaultTargetCollectionId
     if (!kbApi) return null
+    const defaultName = lockedSpaceId
+      ? (lockedSpaceName ? `${lockedSpaceName} 文档库` : '空间知识库')
+      : (scopeFilter === 'team' ? '空间知识库' : '我的知识库')
     const created = await kbApi.createCollection({
-      name: scopeFilter === 'team' ? '空间知识库' : '我的知识库',
+      name: defaultName,
       scope: scopeFilter === 'team' ? 'team' : 'personal',
       spaceId: effectiveSpaceId,
       visibility: scopeFilter === 'team' ? 'team' : 'personal'
@@ -521,8 +702,17 @@ export function KnowledgeWorkspace({
       await refreshMetadata()
       return created.data.id
     }
+    pushToast({ kind: 'error', title: '创建知识合集失败', body: created.error })
     return null
-  }, [defaultTargetCollectionId, kbApi, scopeFilter, effectiveSpaceId, refreshMetadata])
+  }, [defaultTargetCollectionId, kbApi, lockedSpaceId, lockedSpaceName, scopeFilter, effectiveSpaceId, refreshMetadata, pushToast])
+
+  const openQuickCapture = useCallback(async (mode: 'note' | 'url'): Promise<void> => {
+    const colId = await ensureCollectionId()
+    if (!colId) return
+    setCaptureCollectionId(colId)
+    setCaptureMode(mode)
+    setCaptureOpen(true)
+  }, [ensureCollectionId])
 
   const handleImportFiles = useCallback(async (): Promise<void> => {
     if (!kbApi) return
@@ -754,7 +944,7 @@ export function KnowledgeWorkspace({
               }
               await refreshAll()
               if (restored > 0) {
-                pushToast({ kind: 'info', title: '已撤销移动，文档已还原到原合集' })
+                pushToast({ kind: 'info', title: '已撤销移动' })
               }
             })()
           }
@@ -770,12 +960,12 @@ export function KnowledgeWorkspace({
     const targetCol = collectionsRef.current.find((c) => c.id === targetColId)
     if (!targetCol) return
     if (targetCol.readonly) {
-      pushToast({ kind: 'warn', title: `「${targetCol.name}」为只读同步合集，不能移入文档` })
+      pushToast({ kind: 'warn', title: `「${targetCol.name}」为只读同步合集` })
       return
     }
     const movingDocs = sourceDocs.filter((item) => item.collectionId !== targetCol.id)
     if (movingDocs.length === 0) {
-      pushToast({ kind: 'info', title: `所选文档已在「${targetCol.name}」中` })
+      pushToast({ kind: 'info', title: `已在「${targetCol.name}」中` })
       return
     }
     // 权限红线（PRODUCT.md:43）：个人文档拖入团队合集绝不静默共享，必须拉起确认弹窗
@@ -786,7 +976,7 @@ export function KnowledgeWorkspace({
     await executeMoveWithUndo(movingDocs, targetCol)
   }, [executeMoveWithUndo, pushToast])
 
-  // 拖放外部文件导入（覆盖整个资料空间：侧栏定向投放 + 合集快捷卡 + 主区兜底）
+  // 拖放外部文件导入
   const handleRootDragEnter = useCallback((event: DragEvent<HTMLDivElement>): void => {
     if (section !== 'kb' || !event.dataTransfer.types.includes('Files')) return
     event.preventDefault()
@@ -841,7 +1031,7 @@ export function KnowledgeWorkspace({
     await ingestFilePathsIntoCollection(paths, targetColId)
   }, [section, clearPeek, kbApi, pushToast, ingestFilePathsIntoCollection])
 
-  // 应用内文档 Pointer 拖拽（支持单篇或已勾选多篇一起拖入侧栏合集 / 快捷卡）
+  // 应用内文档 Pointer 拖拽
   const finishPointerDrag = useCallback((commit: boolean): void => {
     const pending = pointerPendingRef.current
     pointerPendingRef.current = null
@@ -980,12 +1170,12 @@ export function KnowledgeWorkspace({
     }
   }
 
-  // 分层 Escape（抽屉 → 多选 → 搜索）
+  // 分层 Escape（抽屉 → 多选 → 搜索），受 InteractionScope 隔离避免隐藏保活槽位抢占
   useEscLayer(
-    section === 'kb' && (Boolean(selectedDocId) || checkedDocIds.length > 0 || Boolean(searchQuery)),
+    interactionActive && section === 'kb' && (Boolean(selectedDocId) || checkedDocIds.length > 0 || Boolean(searchQuery)),
     {
       kind: 'modal',
-      id: 'kb2-layered-esc',
+      id: lockedSpaceId ? `kb2-space-esc:${lockedSpaceId}` : 'kb2-layered-esc',
       onClose: () => {
         if (selectedDocId) openDoc(null)
         else if (checkedDocIds.length > 0) clearCheckedDocs()
@@ -994,11 +1184,12 @@ export function KnowledgeWorkspace({
     }
   )
 
-  // 全局快捷键：/ 或 Mod+K 聚焦搜索、N 快速笔记、↑/↓ 切换、Enter 打开、Space 预览
+  // 全局快捷键：/ 或 Mod+K 聚焦搜索、N 快速笔记、↑/↓ 切换、Space 预览
   useEffect(() => {
-    if (section !== 'kb') return
+    if (!interactionActive || section !== 'kb') return
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return
+      if (!rootRef.current || rootRef.current.closest('[hidden], [inert]')) return
       const modalOpen = collectionModalOpen || captureOpen || Boolean(adoptTarget) || Boolean(sharePayload) || connectorsOpen
       if (modalOpen) return
 
@@ -1021,8 +1212,7 @@ export function KnowledgeWorkspace({
         }
       } else if (event.key.toLowerCase() === 'n' && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault()
-        setCaptureMode('note')
-        setCaptureOpen(true)
+        void openQuickCapture('note')
       } else if (event.key === 'ArrowDown' && docs.length > 0) {
         event.preventDefault()
         const idx = selectedDocId ? docs.findIndex((d) => d.id === selectedDocId) : -1
@@ -1041,7 +1231,7 @@ export function KnowledgeWorkspace({
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [section, docs, selectedDocId, openDoc, collectionModalOpen, captureOpen, adoptTarget, sharePayload, connectorsOpen])
+  }, [interactionActive, section, docs, selectedDocId, openDoc, openQuickCapture, collectionModalOpen, captureOpen, adoptTarget, sharePayload, connectorsOpen])
 
   const activeCollection = useMemo(
     () => (selectedCollectionId ? collections.find((c) => c.id === selectedCollectionId) ?? null : null),
@@ -1055,8 +1245,8 @@ export function KnowledgeWorkspace({
 
   const dropFallbackCollectionName = useMemo(() => {
     const col = collections.find((c) => c.id === defaultTargetCollectionId)
-    return col?.name ?? '知识库'
-  }, [collections, defaultTargetCollectionId])
+    return col?.name ?? (lockedSpaceName ? `${lockedSpaceName} 文档库` : '知识库')
+  }, [collections, defaultTargetCollectionId, lockedSpaceName])
 
   const activeFilterCount = countActiveFilters(filters)
   const inspectorOpen = Boolean(selectedDocId)
@@ -1123,10 +1313,16 @@ export function KnowledgeWorkspace({
       <KbSidebar
         collections={collections}
         stats={stats}
-        hasProject={hasProject}
+        hasProject={isLockedSpace ? false : hasProject}
         canSyncTeam={isTeamConnected}
         syncingProject={syncingProject}
         syncingTeam={syncingTeam}
+        lockedSpaceId={lockedSpaceId}
+        lockedSpaceName={lockedSpaceName}
+        embeddedInSpace={embeddedInSpace}
+        section={section}
+        scopeFilter={scopeFilter}
+        selectedCollectionId={selectedCollectionId}
         draggingActive={Boolean(activeDrag)}
         hoveredDropColId={hoveredDropColId}
         peekColId={peekState?.collection.id ?? null}
@@ -1134,8 +1330,8 @@ export function KnowledgeWorkspace({
         onSelectSection={handleSelectSection}
         onScopeChange={(scope: KbScope | 'all') => setScopeFilter(scope)}
         onCreateCollection={() => { setEditingCollection(null); setCollectionModalOpen(true) }}
-        onQuickNote={() => { setCaptureMode('note'); setCaptureOpen(true) }}
-        onQuickUrl={() => { setCaptureMode('url'); setCaptureOpen(true) }}
+        onQuickNote={() => void openQuickCapture('note')}
+        onQuickUrl={() => void openQuickCapture('url')}
         onImportFiles={() => void handleImportFiles()}
         onSyncProject={() => void handleSyncProject(false)}
         onSyncTeamSpace={() => void handleSyncTeamSpace(false)}
@@ -1143,16 +1339,12 @@ export function KnowledgeWorkspace({
         onRenameCollection={(col) => { setEditingCollection(col); setCollectionModalOpen(true) }}
         onDeleteCollection={(col) => void handleDeleteCollection(col)}
         onOpenConnectors={() => setConnectorsOpen(true)}
-        onPersonalIntent={() => preloadPage('creations')}
+        onPersonalIntent={() => { void import('@/creations/CreationWorkspace') }}
         sidebarFooter={sidebarFooter}
       />
 
       <main className="kb2-main">
-        {section === 'team-docs' ? (
-          <div key="team-docs" className="my-subview-stage flex min-h-0 min-w-0 flex-1 flex-col">
-            <SpaceKnowledgeHub host="desktop" showSpaceSwitcher />
-          </div>
-        ) : section === 'personal' ? (
+        {section === 'personal' && !isLockedSpace && !embeddedInSpace ? (
           <LazyStage variant="subview">
             <CreationWorkspace scope="personal" />
           </LazyStage>
@@ -1394,6 +1586,18 @@ export function KnowledgeWorkspace({
 
                 <span className="my-toolbar-divider" aria-hidden="true" />
 
+                {embeddedInSpace && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!kbApi}
+                    onClick={() => void openQuickCapture('note')}
+                  >
+                    <StickyNote size={13} />
+                    新建笔记
+                  </Button>
+                )}
+
                 <Button
                   size="sm"
                   variant={inspectorOpen ? 'outline' : 'soft'}
@@ -1502,7 +1706,7 @@ export function KnowledgeWorkspace({
                         })
                       }}
                       onDeleteDoc={(doc) => void handleDeleteSingleDoc(doc)}
-                      onRevealDoc={typeof api?.revealInExplorer === 'function'
+                      onRevealDoc={hasIpc && api && Object.hasOwn(api, 'revealInExplorer') && typeof api.revealInExplorer === 'function'
                         ? (doc) => { if (isLocalFileUri(doc.sourceUri)) void api.revealInExplorer(doc.sourceUri) }
                         : undefined}
                       onImport={() => void handleImportFiles()}
@@ -1518,8 +1722,7 @@ export function KnowledgeWorkspace({
                 {draggingOver && (
                   <div className="kb2-drop-overlay" aria-live="polite">
                     <Upload size={22} className="text-my-icon-primary" />
-                    <span className="my-item-title">松开导入到「{dropFallbackCollectionName}」</span>
-                    <span className="my-item-description">也可直接拖到左侧任意可写合集上定向投放</span>
+                    <span className="my-item-title">导入到「{dropFallbackCollectionName}」</span>
                     <div className="flex flex-wrap items-center justify-center gap-1.5">
                       {['MD', 'PDF', 'DOCX', 'XLSX', 'CSV', 'JSON', '代码'].map((fmt) => (
                         <span key={fmt} className="kb2-format-chip">{fmt}</span>
@@ -1575,8 +1778,11 @@ export function KnowledgeWorkspace({
         open={captureOpen}
         initialMode={captureMode}
         collections={collections}
-        defaultCollectionId={defaultTargetCollectionId || null}
-        onClose={() => setCaptureOpen(false)}
+        defaultCollectionId={captureCollectionId ?? (defaultTargetCollectionId || null)}
+        onClose={() => {
+          setCaptureOpen(false)
+          setCaptureCollectionId(null)
+        }}
         onCreated={(doc) => {
           void refreshAll()
           openDoc(doc.id)

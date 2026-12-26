@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import type { SpaceExecutionKbContextResult } from '@main/services/kb/kb-v2-service'
 import type {
   TaskExecutionContextReceipt,
   TaskExecutionContextReceiptBasis,
@@ -101,6 +102,7 @@ function buildBaselineItems(
   req: TaskExecutionLaunchRequest,
   workspace: TaskExecutionWorkspace,
   adopted: boolean,
+  kbContext?: SpaceExecutionKbContextResult,
 ): TaskExecutionContextReceiptItem[] {
   const stage: TaskExecutionContextReceiptStage = adopted ? 'adopted' : 'discovered'
   const basis: TaskExecutionContextReceiptBasis = adopted ? 'envelope_packed' : 'snapshot'
@@ -187,6 +189,40 @@ function buildBaselineItems(
     })
   }
 
+  for (const doc of kbContext?.linkedDocs ?? []) {
+    const snippet = doc.snippet.trim()
+    const bytes = utf8Bytes(snippet)
+    items.push({
+      id: `kb-doc:${doc.id}`,
+      kind: 'material',
+      title: doc.title,
+      source: 'task',
+      stage,
+      basis,
+      coverage: snippet ? 'full' : 'index-only',
+      ...(bytes > 0 ? { bytes } : {}),
+      ...(adopted && bytes > 0 ? { deliveredBytes: bytes } : {}),
+      detail: '任务关联知识',
+    })
+  }
+
+  const ragBlock = kbContext?.ragBlock?.trim() ?? ''
+  if (ragBlock) {
+    const ragBytes = utf8Bytes(ragBlock)
+    items.push({
+      id: 'kb:space-rag',
+      kind: 'material',
+      title: '空间文档库检索参考',
+      source: 'workspace',
+      stage,
+      basis,
+      coverage: 'partial',
+      ...(ragBytes > 0 ? { bytes: ragBytes } : {}),
+      ...(adopted && ragBytes > 0 ? { deliveredBytes: ragBytes } : {}),
+      ...(kbContext?.hitCount ? { detail: `命中 ${kbContext.hitCount} 条` } : { detail: '空间文档库' }),
+    })
+  }
+
   const criteria = normalizeList(req.acceptanceCriteria)
   const notes = normalizeList(req.confirmedNotes)
   if (criteria.length > 0 || notes.length > 0) {
@@ -239,6 +275,7 @@ export function markContextReceiptAdopted(
   now: string,
   manualReady: boolean,
   connectionGeneration?: number,
+  kbContext?: SpaceExecutionKbContextResult,
 ): TaskExecutionContextReceipt {
   const deliveryChannel: TaskExecutionContextReceipt['deliveryChannel'] =
     driverKind === 'codex' || driverKind === 'claudeCode' || driverKind === 'claude'
@@ -255,7 +292,7 @@ export function markContextReceiptAdopted(
     envelopeDigest,
     ...(gen !== undefined ? { connectionGeneration: gen } : {}),
     updatedAt: now,
-    items: buildBaselineItems(req, workspace, true),
+    items: buildBaselineItems(req, workspace, true, kbContext),
   }
 }
 

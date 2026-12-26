@@ -3,7 +3,6 @@ import {
   BookOpen,
   Crosshair,
   Database,
-  FileText,
   FolderPlus,
   Globe,
   Lock,
@@ -34,6 +33,12 @@ export interface KbSidebarProps {
   canSyncTeam: boolean
   syncingProject: boolean
   syncingTeam: boolean
+  lockedSpaceId?: string
+  lockedSpaceName?: string
+  embeddedInSpace?: boolean
+  section?: KbSection
+  scopeFilter?: KbScope | 'all'
+  selectedCollectionId?: string | null
   draggingActive?: boolean
   hoveredDropColId?: string | null
   peekColId?: string | null
@@ -61,6 +66,12 @@ export function KbSidebar({
   canSyncTeam,
   syncingProject,
   syncingTeam,
+  lockedSpaceId,
+  lockedSpaceName,
+  embeddedInSpace = false,
+  section: sectionProp,
+  scopeFilter: scopeFilterProp,
+  selectedCollectionId: selectedCollectionIdProp,
   draggingActive = false,
   hoveredDropColId = null,
   peekColId = null,
@@ -80,9 +91,13 @@ export function KbSidebar({
   onPersonalIntent,
   sidebarFooter
 }: KbSidebarProps): JSX.Element {
-  const section = useKbV2Ui((s) => s.section)
-  const scopeFilter = useKbV2Ui((s) => s.scopeFilter)
-  const selectedCollectionId = useKbV2Ui((s) => s.selectedCollectionId)
+  const storeSection = useKbV2Ui((s) => s.section)
+  const storeScopeFilter = useKbV2Ui((s) => s.scopeFilter)
+  const storeSelectedCollectionId = useKbV2Ui((s) => s.selectedCollectionId)
+
+  const section = sectionProp ?? storeSection
+  const scopeFilter = lockedSpaceId ? 'team' : (scopeFilterProp ?? storeScopeFilter)
+  const selectedCollectionId = selectedCollectionIdProp !== undefined ? selectedCollectionIdProp : storeSelectedCollectionId
 
   const snapshot = useCrux((s) => s.snapshot)
   const currentSpaceId = useCrux((s) => s.currentSpaceId)
@@ -97,6 +112,7 @@ export function KbSidebar({
 
   const totalDocs = stats?.totalDocuments ?? collections.reduce((sum, item) => sum + item.documentCount, 0)
   const isAllKb = section === 'kb' && selectedCollectionId === null
+  const isSpaceLocked = Boolean(lockedSpaceId)
 
   const buildCollectionMenu = (collection: KbCollection): ActionMenuEntry[] => {
     const entries: ActionMenuEntry[] = [
@@ -138,10 +154,18 @@ export function KbSidebar({
     return entries
   }
 
-  return (
-    <ContextSidebarPane ariaLabel="资料空间导航" hideUpdateDock>
+  const showSyncAction = (!isSpaceLocked && hasProject) || canSyncTeam
+
+  const content = (
+    <>
       <header className="kb2-sidebar-header">
-        <h1 className="my-sidebar-heading flex-1 truncate">资料空间</h1>
+        {embeddedInSpace ? (
+          <h2 className="my-sidebar-heading flex-1 truncate" title={lockedSpaceName}>
+            文档库
+          </h2>
+        ) : (
+          <h1 className="my-sidebar-heading flex-1 truncate">资料空间</h1>
+        )}
         <Dropdown
           align="right"
           width={176}
@@ -179,49 +203,51 @@ export function KbSidebar({
         </Dropdown>
       </header>
 
-      <div className="kb2-sidebar-scope">
-        <Segmented size="sm" value={scopeFilter === 'project' ? 'all' : scopeFilter} ariaLabel="资料范围">
-          {([
-            ['all', '全部'],
-            ['team', '团队'],
-            ['personal', '个人']
-          ] as const).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className="my-segment my-segment-label"
-              aria-pressed={(scopeFilter === 'project' ? 'all' : scopeFilter) === id}
-              onClick={() => onScopeChange(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </Segmented>
+      {!isSpaceLocked && (
+        <div className="kb2-sidebar-scope">
+          <Segmented size="sm" value={scopeFilter === 'project' ? 'all' : scopeFilter} ariaLabel="资料范围">
+            {([
+              ['all', '全部'],
+              ['team', '团队'],
+              ['personal', '个人']
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                className="my-segment my-segment-label"
+                aria-pressed={(scopeFilter === 'project' ? 'all' : scopeFilter) === id}
+                onClick={() => onScopeChange(id)}
+              >
+                {label}
+              </button>
+            ))}
+          </Segmented>
 
-        {scopeFilter === 'team' && accessibleSpaces.length > 0 && (
-          <Select
-            size="sm"
-            className="w-full"
-            ariaLabel="团队空间"
-            value={currentSpaceId ?? accessibleSpaces[0]?.id ?? ''}
-            onChange={(nextId) => {
-              if (nextId) setCurrentSpace(nextId)
-            }}
-            options={accessibleSpaces.map((space) => ({
-              value: space.id,
-              label: space.name
-            }))}
-          />
-        )}
-      </div>
+          {scopeFilter === 'team' && accessibleSpaces.length > 0 && (
+            <Select
+              size="sm"
+              className="w-full"
+              ariaLabel="团队空间"
+              value={currentSpaceId ?? accessibleSpaces[0]?.id ?? ''}
+              onChange={(nextId) => {
+                if (nextId) setCurrentSpace(nextId)
+              }}
+              options={accessibleSpaces.map((space) => ({
+                value: space.id,
+                label: space.name
+              }))}
+            />
+          )}
+        </div>
+      )}
 
-      <nav className="kb2-sidebar-scroll my-scrollbar my-fade-scroll" aria-label="知识库与文档导航" {...guideAnchorProps(GUIDE_ANCHORS.knowledgeSidebar)}>
+      <nav className="kb2-sidebar-scroll my-scrollbar my-fade-scroll" aria-label="知识库导航" {...guideAnchorProps(GUIDE_ANCHORS.knowledgeSidebar)}>
         <div className="kb2-nav-group">
           <div className="kb2-nav-group-head">
-            <span>知识库</span>
-            {(hasProject || canSyncTeam) && (() => {
-              const syncTeamOnly = scopeFilter === 'team' && canSyncTeam
-              const syncBoth = hasProject && canSyncTeam && scopeFilter !== 'team'
+            <span>{isSpaceLocked ? '知识合集' : '知识库'}</span>
+            {showSyncAction && (() => {
+              const syncTeamOnly = (isSpaceLocked || scopeFilter === 'team') && canSyncTeam
+              const syncBoth = !isSpaceLocked && hasProject && canSyncTeam && scopeFilter !== 'team'
               const label = syncTeamOnly
                 ? '同步团队空间知识'
                 : syncBoth
@@ -290,7 +316,7 @@ export function KbSidebar({
                     <span className="kb2-nav-badge" title="只读同步合集">
                       <Lock size={11} aria-hidden="true" />
                     </span>
-                  ) : scopeFilter === 'all' && collection.scope === 'team' ? (
+                  ) : !isSpaceLocked && scopeFilter === 'all' && collection.scope === 'team' ? (
                     <span className="kb2-nav-badge" data-tone="team">团队</span>
                   ) : null}
                   <span className="kb2-nav-count kb2-nav-count-hide-on-hover">{collection.documentCount}</span>
@@ -316,34 +342,26 @@ export function KbSidebar({
           </button>
         </div>
 
-        <div className="kb2-nav-group">
-          <div className="kb2-nav-group-head">
-            <span>文档与产物</span>
+        {!embeddedInSpace && !isSpaceLocked && (
+          <div className="kb2-nav-group">
+            <div className="kb2-nav-group-head">
+              <span>产物</span>
+            </div>
+
+            <button
+              type="button"
+              aria-current={section === 'personal' ? 'page' : undefined}
+              className={clsx('kb2-nav-row my-nav-item', section === 'personal' && 'is-selected')}
+              onMouseEnter={onPersonalIntent}
+              onFocus={onPersonalIntent}
+              onClick={() => onSelectSection('personal')}
+              {...guideAnchorProps(GUIDE_ANCHORS.knowledgePersonal)}
+            >
+              <PanelsTopLeft size={15} aria-hidden="true" />
+              <span className="kb2-nav-label">个人产物</span>
+            </button>
           </div>
-
-          <button
-            type="button"
-            aria-current={section === 'team-docs' ? 'page' : undefined}
-            className={clsx('kb2-nav-row my-nav-item', section === 'team-docs' && 'is-selected')}
-            onClick={() => onSelectSection('team-docs')}
-          >
-            <FileText size={15} aria-hidden="true" />
-            <span className="kb2-nav-label">空间文档</span>
-          </button>
-
-          <button
-            type="button"
-            aria-current={section === 'personal' ? 'page' : undefined}
-            className={clsx('kb2-nav-row my-nav-item', section === 'personal' && 'is-selected')}
-            onMouseEnter={onPersonalIntent}
-            onFocus={onPersonalIntent}
-            onClick={() => onSelectSection('personal')}
-            {...guideAnchorProps(GUIDE_ANCHORS.knowledgePersonal)}
-          >
-            <PanelsTopLeft size={15} aria-hidden="true" />
-            <span className="kb2-nav-label">个人产物</span>
-          </button>
-        </div>
+        )}
       </nav>
 
       <div className="kb2-sidebar-footer">
@@ -363,6 +381,23 @@ export function KbSidebar({
       </div>
 
       {sidebarFooter}
+    </>
+  )
+
+  if (embeddedInSpace) {
+    return (
+      <aside
+        aria-label={lockedSpaceName ? `${lockedSpaceName} 文档导航` : '空间文档导航'}
+        className="flex h-full w-52 shrink-0 flex-col border-r border-my-line bg-my-sidebar"
+      >
+        {content}
+      </aside>
+    )
+  }
+
+  return (
+    <ContextSidebarPane ariaLabel="资料空间导航" hideUpdateDock>
+      {content}
     </ContextSidebarPane>
   )
 }
