@@ -193,6 +193,7 @@ export function ConversationRelations({ relations, onOpenRelatedThread, onStopSu
   readonly stoppingChildThreadId?: string | null
 }): JSX.Element | null {
   const historyId = useId()
+  const [historyOpen, setHistoryOpen] = useState(false)
   const children = relations?.children ?? []
   const current = children.filter(item => isAgent(item) && !isTerminal(item.status))
   const previous = children.filter(item => isAgent(item) && isTerminal(item.status))
@@ -206,7 +207,6 @@ export function ConversationRelations({ relations, onOpenRelatedThread, onStopSu
         onStopSubagent={onStopSubagent} stoppingChildThreadId={stoppingChildThreadId} />
     </li>)}
   </ul>
-  const [historyOpen, setHistoryOpen] = useState(false)
   return <section aria-label="会话关系" className="conversation-relations">
     {current.length > 0 && list(current)}
     {previous.length > 0 && <div className="conversation-related-history">

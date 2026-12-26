@@ -1,6 +1,9 @@
 import './dispatch-preview.css'
 import { Check, Pause, Play, RotateCcw, StepForward } from 'lucide-react'
 import { useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { BrandMotion, type BrandMotionState } from '@/my/BrandMotion'
+import { NumberTicker, Tooltip, useRetainedValue } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import type { GovernanceFields } from '@shared/resource-monitor'
 import {
   MOTION_NORMAL_MS,
@@ -9,9 +12,6 @@ import {
   prefersReducedMotion,
   usePresence
 } from '@workspace/controls/presence'
-import { BrandMotion, type BrandMotionState } from '@/my/BrandMotion'
-import { NumberTicker, Tooltip, useRetainedValue } from '@/my/ui'
-import { useInteractionActive } from '@/utils/interaction-scope'
 
 const COMMANDS = 32
 const BATCH_MS = 10 * MOTION_NORMAL_MS

@@ -36,8 +36,8 @@ import {
   Tooltip,
   useFlipList,
 } from '@/my/ui'
-import { countPanes, listPaneIds, MAX_PANES_PER_TAB } from './split-tree'
 import { TerminalShellIcon } from './TerminalShellIcon'
+import { countPanes, listPaneIds, MAX_PANES_PER_TAB } from './split-tree'
 import {
   formatTerminalQuoteBlock,
   getTerminalViewportHandle,
