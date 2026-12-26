@@ -54,6 +54,10 @@ const FRIENDLY_ERROR_RULES: ReadonlyArray<{ readonly pattern: RegExp; readonly s
     pattern: /daemon returned an invalid result|acknowledgement refers to a different command/i,
     summary: '后台返回结果异常，请核对后重试。',
   },
+  {
+    pattern: /daemon operation failed/i,
+    summary: '后台服务执行异常，请重试或重启应用后核对。',
+  },
 ]
 
 export function isDaemonOutdatedError(value: string | undefined): boolean {
