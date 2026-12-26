@@ -151,13 +151,13 @@ export function createFeishuTaskAssistant(options: Options) {
 
   return {
     async validateTarget(input: FeishuInput<'beginRegistration'>, workspace: WorkspaceGrant | null): Promise<string> {
-      if (!input.scopeKey) throw new DaemonError('E_DENIED', '请在 crux 中选择已配对的团队空间。')
+      if (!input.scopeKey || !input.spaceId) throw new DaemonError('E_DENIED', '请在 crux 中选择已配对的团队空间。')
       try {
         if (workspace) options.assertWorkspace(workspace)
         const current = await sender(input.scopeKey).feishuOwnerSnapshot(input.scopeKey, input.spaceId)
         if (workspace) options.assertWorkspace(workspace)
         if (input.kind === 'agent') {
-          const agent = activeAgent(current, input.spaceId, input.agentId)
+          const agent = activeAgent(current, input.spaceId, input.agentId ?? null)
           if (!agent) throw new DaemonError('E_DENIED', '所选 Agent 已停用或不属于原空间。')
           return input.scopeKey
         }

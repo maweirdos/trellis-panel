@@ -4,6 +4,8 @@ import { ipcFail, IpcErrorCode, type IpcFail } from './ipc-errors'
 const id = z.string().min(1).max(256).regex(/^[^\u0000-\u001f\u007f]+$/)
 const uuid = z.string().uuid()
 export const feishuAppIdSchema = z.string().regex(/^cli_[0-9a-fA-F]{16}$/)
+export const feishuBrandSchema = z.enum(['feishu', 'lark'])
+export type FeishuBrand = z.infer<typeof feishuBrandSchema>
 const revision = z.number().int().positive().safe()
 const kind = z.enum(['organization', 'assistant', 'agent'])
 const scope = z.object({ expectedRoot: z.string().min(1).max(4096).nullable() }).strict()
@@ -23,7 +25,7 @@ export const feishuReceiptSchema = z.object({
 }).strict()
 
 export const feishuConnectionSchema = z.object({
-  id: uuid, revision, kind, name: z.string().min(1).max(120), appId: id,
+  id: uuid, revision, kind, brand: feishuBrandSchema.optional(), name: z.string().min(1).max(120), appId: id,
   spaceId: id.nullable(), agentId: id.nullable(), scopeKey: id.nullable(),
   allowedChatIds: chatIds, enabled: z.boolean(),
   state: z.enum(['verified', 'connecting', 'connected', 'blocked', 'failed', 'stopped']),
@@ -41,15 +43,22 @@ export const feishuAttemptSchema = z.object({
 export const feishuAccountSchema = z.object({
   state: z.enum(['unlinked', 'linked']),
   displayName: z.string().max(256),
-  docsReadGranted: z.boolean().optional()
+  docsReadGranted: z.boolean().optional(),
+  tokenExpired: z.boolean().optional()
 }).strict()
 
 export const feishuRequests = {
   snapshot: scope.extend(selectedTeam),
-  connectOrganization: scope.extend({ appId: feishuAppIdSchema, appSecret: z.string().min(1).max(512) }),
+  connectOrganization: scope.extend({
+    appId: feishuAppIdSchema,
+    appSecret: z.string().min(1).max(512),
+    brand: feishuBrandSchema.optional()
+  }),
   beginRegistration: scope.extend({
-    kind: z.enum(['assistant', 'agent']), spaceId: id, agentId: id.nullable(), name: z.string().trim().min(1).max(120),
-    scopeKey: z.string().min(1).max(1024).optional(), runtimeId: runtimeId.optional(), ...modelFields
+    kind, spaceId: id.nullable().optional(), agentId: id.nullable().optional(), name: z.string().trim().min(1).max(120),
+    scopeKey: z.string().min(1).max(1024).optional(), runtimeId: runtimeId.optional(),
+    brand: feishuBrandSchema.optional(), appId: feishuAppIdSchema.optional(), createOnly: z.boolean().optional(),
+    ...modelFields
   }),
   registrationStatus: attempt.extend(selectedTeam), cancelRegistration: attempt.extend({ ...selectedTeam, discardUnconfirmed: z.boolean().optional() }),
   configure: connection.extend({ allowedChatIds: chatIds, enabled: z.boolean(), ...modelFields }),

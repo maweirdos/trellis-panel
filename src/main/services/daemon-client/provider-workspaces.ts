@@ -80,8 +80,9 @@ export function createFeishuWorkspaceClient(selection: ProviderWorkspaceSelectio
   const responses: ProviderSchemaParsers<typeof feishuResults> = feishuResults
   return async <M extends FeishuMethod>(method: M, input: FeishuInput<M>): Promise<FeishuOutput<M>> => {
     if (method !== 'beginRegistration') {
-      const scopedMethod = ['configure', 'retry', 'disconnect', 'chats', 'reconcile', 'registrationStatus', 'cancelRegistration'].includes(method)
-        || method === 'snapshot' && 'selectedScopeKey' in input && Boolean(input.selectedScopeKey)
+      const hasTeamScope = 'selectedScopeKey' in input && Boolean(input.selectedScopeKey)
+      const scopedMethod = ['configure', 'retry', 'disconnect', 'chats', 'reconcile'].includes(method)
+        || (['snapshot', 'registrationStatus', 'cancelRegistration'].includes(method) && hasTeamScope)
       if (!scopedMethod) return forward(FEISHU_DAEMON[method], requests[method], responses[method], input)
       const generation = cruxStableWorkspaceGeneration()
       const workspace = await cruxWorkspaceStatus().catch(() => null)
@@ -94,7 +95,11 @@ export function createFeishuWorkspaceClient(selection: ProviderWorkspaceSelectio
       return result
     }
     const request = feishuRequests.beginRegistration.safeParse(input)
-    if (!request.success || !request.data.scopeKey) throw new DaemonError('E_DENIED', '请先选择已配对的团队空间。')
+    if (!request.success) throw new DaemonError('E_INVALID_ARG', '飞书注册请求参数无效。')
+    if (request.data.kind === 'organization') {
+      return forward(FEISHU_DAEMON[method], requests[method], responses[method], input)
+    }
+    if (!request.data.scopeKey) throw new DaemonError('E_DENIED', '请先选择已配对的团队空间。')
     const nativeScope = capture(selection, request.data.expectedRoot)
     const before = cruxStableWorkspaceGeneration()
     if (!Number.isFinite(before)) throw new DaemonError('E_CONFLICT', '正在切换团队空间，请稍后再试。')

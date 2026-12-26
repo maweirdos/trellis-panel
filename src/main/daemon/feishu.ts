@@ -119,7 +119,7 @@ export function installFeishu(options: FeishuOptions) {
     if (closed || probing) throw new DaemonError('E_BUSY', '飞书后台正在停止接入，请稍后再试。')
   }
 
-  const credentials = (row: StoredFeishuConnection) => ({ appId: row.view.appId, appSecret: row.secret })
+  const credentials = (row: StoredFeishuConnection) => ({ appId: row.view.appId, appSecret: row.secret, brand: row.view.brand ?? 'feishu' })
 
   function visible(row: StoredFeishuConnection, grant: WorkspaceGrant | null, scopeKey?: string): boolean {
     if (row.view.kind === 'organization') return true
@@ -430,7 +430,7 @@ export function installFeishu(options: FeishuOptions) {
     }
     const state = store.read()
     const eligible = state.connections.filter(row => {
-      if (!row.view.enabled) return false
+      if (row.view.kind === 'organization' || !row.view.enabled) return false
       try { if (row.grant) options.assertGrant(row.grant); return true } catch { return false }
     })
     for (const [id, worker] of workers) {
@@ -486,8 +486,8 @@ export function installFeishu(options: FeishuOptions) {
   function publicAttempt(input: { expectedRoot: string | null; attemptId: string; selectedScopeKey?: string }, account: boolean): Attempt {
     const attempt = attempts.get(input.attemptId)
     const grant = grantOf(input)
-    if (!attempt || !sameGrant(attempt.grant, grant) || (attempt.target === 'account') !== account || (!account && input.selectedScopeKey !== attempt.scopeKey)) {
-      throw new DaemonError('E_CONFLICT', '请回到原团队空间核对飞书授权。')
+    if (!attempt || !sameGrant(attempt.grant, grant) || (attempt.target === 'account') !== account || (!account && attempt.scopeKey !== undefined && input.selectedScopeKey !== attempt.scopeKey)) {
+      throw new DaemonError('E_CONFLICT', '请回到原工作区核对飞书授权。')
     }
     if (attempt.grant) options.assertGrant(attempt.grant)
     if (isPending(attempt) && Date.now() >= attempt.until) expire(attempt)
@@ -560,6 +560,31 @@ export function installFeishu(options: FeishuOptions) {
     return attempt.view
   }
 
+  function cancelPendingOrgRegistrations(appIds: Array<string | null | undefined>): void {
+    const targets = new Set<string>([digest(['organization', 'new'])])
+    for (const appId of appIds) {
+      if (appId) targets.add(digest(['organization', appId]))
+    }
+    for (const attempt of attempts.values()) {
+      if (attempt.registrationInput?.kind === 'organization') {
+        targets.add(attempt.target)
+        if (isPending(attempt)) cancel(attempt)
+      }
+    }
+    const stale = [...targets].filter(target => {
+      const marker = store.read().pendingRegistrations[target]
+      return Boolean(marker && !requiresRegistrationReview(marker))
+    })
+    if (stale.length) {
+      store.update(state => {
+        for (const target of stale) {
+          const marker = state.pendingRegistrations[target]
+          if (marker && !requiresRegistrationReview(marker)) delete state.pendingRegistrations[target]
+        }
+      })
+    }
+  }
+
   function startAttempt(target: string, grant: WorkspaceGrant | null, scopeKey: string | undefined,
     registrationInput: FeishuInput<'beginRegistration'> | undefined,
     run: (attempt: Attempt, onQr: (url: string, expiresAt: number) => void) => Promise<void>): FeishuAttempt {
@@ -620,7 +645,7 @@ export function installFeishu(options: FeishuOptions) {
     void Promise.resolve().then(() => run(attempt, (raw, expiresAt) => {
       if (!isPending(attempt) || attempt.controller.signal.aborted) return
       const url = new URL(raw)
-      if (url.protocol !== 'https:' || url.port || url.username || url.password || !['open.feishu.cn', 'accounts.feishu.cn'].includes(url.hostname) || raw.length > 4096) {
+      if (url.protocol !== 'https:' || url.port || url.username || url.password || !['open.feishu.cn', 'accounts.feishu.cn', 'open.larksuite.com', 'accounts.larksuite.com'].includes(url.hostname) || raw.length > 4096) {
         throw new DaemonError('E_DENIED', '飞书返回的授权地址不受信任。')
       }
       if (!Number.isSafeInteger(expiresAt) || expiresAt <= Date.now()) throw new DaemonError('E_INVALID_ARG', '飞书授权时间无效。')
@@ -657,13 +682,22 @@ export function installFeishu(options: FeishuOptions) {
   const actions: FeishuActions = {
     async snapshot(input) {
       const grant = grantOf(input), state = store.read(), organization = org(state)
+      const now = Date.now()
+      const tokenExpired = Boolean(
+        state.account && (
+          !state.account.accessToken ||
+          (state.account.expiresAt && state.account.expiresAt <= now &&
+            (!state.account.refreshToken || (state.account.refreshExpiresAt && state.account.refreshExpiresAt <= now)))
+        )
+      )
       return {
         organization: organization ? projection(organization) : null,
         runtimes: await options.runtimes?.() ?? [],
         account: state.account ? {
           state: 'linked',
           displayName: state.account.displayName,
-          docsReadGranted: Boolean(state.account.accessToken && hasFeishuDocReadScope(state.account.scope))
+          docsReadGranted: Boolean(state.account.accessToken && hasFeishuDocReadScope(state.account.scope)),
+          ...(tokenExpired ? { tokenExpired: true } : {})
         } : null,
         accountAvailable: Boolean(organization?.view.enabled && vendor.authorizeAccount),
         connections: state.connections.filter(row => row.view.kind !== 'organization' && visible(row, grant, input.selectedScopeKey)).map(row => observed(row, state))
@@ -675,12 +709,13 @@ export function installFeishu(options: FeishuOptions) {
       if (savingOrg) throw new DaemonError('E_BUSY', '正在验证组织应用。')
       savingOrg = true
       try {
-        const previous = org(), verified = await vendor.verify({ appId: input.appId, appSecret: input.appSecret })
+        const brand = input.brand ?? 'feishu'
+        const previous = org(), verified = await vendor.verifyOrganization({ appId: input.appId, appSecret: input.appSecret, brand })
         assertOpen()
         const view: FeishuConnection = {
           id: previous?.view.id ?? randomUUID(), revision: (previous?.view.revision ?? 0) + 1,
-          kind: 'organization', name: verified.name, appId: input.appId, spaceId: null, agentId: null, scopeKey: null,
-          allowedChatIds: [], enabled: true, state: 'verified', detail: '凭证已验证，等待连接。', providerId: null, modelId: null
+          kind: 'organization', brand, name: verified.name, appId: input.appId, spaceId: null, agentId: null, scopeKey: null,
+          allowedChatIds: [], enabled: true, state: 'verified', detail: '已验证', providerId: null, modelId: null
         }
         store.update(state => {
           if (org(state)?.view.revision !== previous?.view.revision) throw new DaemonError('E_CONFLICT', '组织应用已变更。')
@@ -689,25 +724,101 @@ export function installFeishu(options: FeishuOptions) {
           state.connections.push({ view, secret: input.appSecret, botOpenId: verified.botOpenId, grant: null })
           if (previous?.view.appId !== view.appId || previous.secret !== input.appSecret) state.account = null
         })
+        cancelPendingOrgRegistrations([previous?.view.appId, view.appId])
         stopWorker(view.id)
-        void poll().catch(() => undefined)
         return view
       } finally { savingOrg = false }
     },
     async beginRegistration(input) {
+      if (input.kind === 'organization') {
+        grantOf(input)
+        assertOpen()
+        const previous = org()
+        if (input.appId) {
+          if (!previous || previous.view.appId !== input.appId) throw new DaemonError('E_CONFLICT', '组织应用已变更，请刷新。')
+        } else if (previous) {
+          throw new DaemonError('E_CONFLICT', '已绑定组织应用，请更新权限或先断开原连接。')
+        }
+        const target = digest(['organization', input.appId ?? 'new'])
+        return startAttempt(target, null, undefined, input, async (attempt, onQr) => {
+          const registered = await vendor.register({
+            name: input.name,
+            kind: 'organization',
+            brand: input.brand ?? previous?.view.brand,
+            appId: input.appId,
+            createOnly: input.createOnly,
+            signal: attempt.controller.signal,
+            onQr
+          })
+          attempt.controller.signal.throwIfAborted()
+          if (!isPending(attempt)) throw new DaemonError('E_CONFLICT', '原飞书注册已改变。')
+          markRegistration(attempt, 'committing')
+          attempt.view = { ...attempt.view, status: 'starting', url: null, detail: '正在验证应用凭据…' }
+          const verified = await vendor.verifyOrganization(registered, AbortSignal.timeout(20_000), input.name)
+          attempt.controller.signal.throwIfAborted()
+          if (!isPending(attempt) || Date.now() >= attempt.until) throw new DaemonError('E_CONFLICT', '原飞书注册已改变。')
+          assertOpen()
+          if (store.read().connections.some(row => row.view.kind !== 'organization' && row.view.appId === registered.appId)) {
+            forgetRegistration(target, attempt.view.id)
+            attempt.view = { ...attempt.view, status: 'failed', url: null, detail: '该应用已用于任务助手或 Agent，请选择其他应用。' }
+            return
+          }
+          const view: FeishuConnection = {
+            id: previous?.view.id ?? randomUUID(),
+            revision: (previous?.view.revision ?? 0) + 1,
+            kind: 'organization',
+            brand: registered.brand,
+            name: verified.name,
+            appId: registered.appId,
+            spaceId: null,
+            agentId: null,
+            scopeKey: null,
+            allowedChatIds: [],
+            enabled: true,
+            state: 'verified',
+            detail: '已验证',
+            providerId: null,
+            modelId: null
+          }
+          store.update(state => {
+            if (state.pendingRegistrations[target]?.id !== attempt.view.id) throw new DaemonError('E_CONFLICT', '原飞书注册记录已改变。')
+            if (org(state)?.view.revision !== previous?.view.revision) throw new DaemonError('E_CONFLICT', '组织应用已变更。')
+            if (state.connections.some(row => row.view.kind !== 'organization' && row.view.appId === registered.appId)) {
+              throw new DaemonError('E_CONFLICT', '该应用已绑定其他连接。')
+            }
+            state.connections = state.connections.filter(row => row.view.kind !== 'organization')
+            state.connections.push({ view, secret: registered.appSecret, botOpenId: verified.botOpenId, grant: null })
+            if (previous?.view.appId !== view.appId || previous.secret !== registered.appSecret) state.account = null
+            delete state.pendingRegistrations[target]
+          })
+          stopWorker(view.id)
+        })
+      }
       const grant = grantOf(input)
       assertOpen()
+      const spaceId = input.spaceId ?? null
+      const agentId = input.agentId ?? null
       if (!grant && !input.scopeKey) throw new DaemonError('E_DENIED', '请选择任务助手对应的团队空间。')
-      if ((input.kind === 'agent') !== Boolean(input.agentId)) throw new DaemonError('E_INVALID_ARG', '请选择适用的飞书助手目标。')
+      if (!spaceId) throw new DaemonError('E_INVALID_ARG', '请选择任务助手对应的团队空间。')
+      if ((input.kind === 'agent') !== Boolean(agentId)) throw new DaemonError('E_INVALID_ARG', '请选择适用的飞书助手目标。')
       const scopeKey = await options.validateTarget(input, grant)
       assertOpen()
       if (grant) options.assertGrant(grant)
       const sameTarget = (row: StoredFeishuConnection) =>
-        row.view.kind === input.kind && row.view.scopeKey === scopeKey && row.view.spaceId === input.spaceId && row.view.agentId === input.agentId
+        row.view.kind === input.kind && row.view.scopeKey === scopeKey && row.view.spaceId === spaceId && row.view.agentId === agentId
       if (store.read().connections.some(sameTarget)) throw new DaemonError('E_CONFLICT', '该目标已有飞书连接。')
-      const target = digest([input.kind, scopeKey, input.spaceId, input.agentId])
+      const target = digest([input.kind, scopeKey, spaceId, agentId])
+      const existingOrg = org()
       return startAttempt(target, grant, scopeKey, input, async (attempt, onQr) => {
-        const registered = await vendor.register({ name: input.name, kind: input.kind, signal: attempt.controller.signal, onQr })
+        const registered = await vendor.register({
+          name: input.name,
+          kind: input.kind,
+          brand: input.brand ?? existingOrg?.view.brand,
+          appId: input.appId,
+          createOnly: input.createOnly ?? Boolean(existingOrg),
+          signal: attempt.controller.signal,
+          onQr
+        })
         attempt.controller.signal.throwIfAborted()
         if (!isPending(attempt)) throw new DaemonError('E_CONFLICT', '原飞书注册已改变。')
         markRegistration(attempt, 'committing')
@@ -726,8 +837,8 @@ export function installFeishu(options: FeishuOptions) {
           if (state.pendingRegistrations[target]?.id !== attempt.view.id) throw new DaemonError('E_CONFLICT', '原飞书注册记录已改变。')
           if (state.connections.some(row => sameTarget(row) || row.view.appId === registered.appId)) throw new DaemonError('E_CONFLICT', '该目标或应用已绑定。')
           state.connections.push({
-            view: { id: randomUUID(), revision: 1, kind: input.kind, name: input.name, appId: registered.appId,
-              spaceId: input.spaceId, agentId: input.agentId, scopeKey, allowedChatIds: [], enabled: true, state: 'connecting',
+            view: { id: randomUUID(), revision: 1, kind: input.kind, brand: registered.brand, name: input.name, appId: registered.appId,
+              spaceId, agentId, scopeKey, allowedChatIds: [], enabled: true, state: 'connecting',
               detail: '飞书已返回应用，正在核对机器人状态。',
               providerId: input.kind === 'assistant' ? input.providerId ?? null : null,
               modelId: input.kind === 'assistant' ? input.modelId ?? null : null,
@@ -746,12 +857,18 @@ export function installFeishu(options: FeishuOptions) {
         assertOpen()
         const registrationInput = attempt.registrationInput
         const originalGrant = attempt.grant
-        if (!registrationInput || !attempt.scopeKey) throw new DaemonError('E_CONFLICT', '原飞书授权目标不可用。')
-        const scopeKey = await options.validateTarget(registrationInput, originalGrant)
-        assertOpen()
-        if (scopeKey !== attempt.scopeKey || publicAttempt(input, false) !== attempt ||
-            !sameGrant(attempt.grant, originalGrant) || attempt.view.status !== 'unknown') {
-          throw new DaemonError('E_CONFLICT', '原飞书授权目标已改变。')
+        if (registrationInput?.kind === 'organization') {
+          if (publicAttempt(input, false) !== attempt || !sameGrant(attempt.grant, originalGrant) || attempt.view.status !== 'unknown') {
+            throw new DaemonError('E_CONFLICT', '原飞书授权目标已改变。')
+          }
+        } else {
+          if (!registrationInput || !attempt.scopeKey) throw new DaemonError('E_CONFLICT', '原飞书授权目标不可用。')
+          const scopeKey = await options.validateTarget(registrationInput, originalGrant)
+          assertOpen()
+          if (scopeKey !== attempt.scopeKey || publicAttempt(input, false) !== attempt ||
+              !sameGrant(attempt.grant, originalGrant) || attempt.view.status !== 'unknown') {
+            throw new DaemonError('E_CONFLICT', '原飞书授权目标已改变。')
+          }
         }
         attempt.controller.abort()
         forgetRegistration(attempt.target, input.attemptId)
@@ -780,14 +897,13 @@ export function installFeishu(options: FeishuOptions) {
         if (savingOrg) throw new DaemonError('E_BUSY', '正在验证组织应用。')
         savingOrg = true
         try {
-          const verified = await vendor.verify(credentials(row), AbortSignal.timeout(20_000))
+          const verified = await vendor.verifyOrganization(credentials(row), AbortSignal.timeout(20_000), row.view.name)
           assertOpen()
           selected(input)
-          const view = { ...row.view, revision: row.view.revision + 1, name: verified.name }
+          const view: FeishuConnection = { ...row.view, revision: row.view.revision + 1, name: verified.name, state: 'verified', detail: '已验证' }
           const next = { ...row, view, botOpenId: verified.botOpenId }
           store.update(state => { state.connections = state.connections.map(item => item.view.id === view.id ? next : item) })
           stopWorker(view.id)
-          void poll().catch(() => undefined)
           return projection(next)
         } finally { savingOrg = false }
       }
@@ -802,6 +918,7 @@ export function installFeishu(options: FeishuOptions) {
         state.connections = state.connections.filter(item => item.view.id !== row.view.id)
         if (state.account?.appId === row.view.appId) state.account = null
       })
+      if (row.view.kind === 'organization') cancelPendingOrgRegistrations([row.view.appId])
       stopWorker(row.view.id)
       return null
     },
@@ -973,7 +1090,7 @@ export function installFeishu(options: FeishuOptions) {
         configured: true as const,
         hasAccount: Boolean(state.account && state.account.appId === organization.view.appId),
         docsReadGranted,
-        http: vendor.http,
+        http: vendor.httpFor(organization.view.brand),
         userAccessToken,
         getTenantToken: () => vendor.tenantAccessToken(creds, signal)
       }

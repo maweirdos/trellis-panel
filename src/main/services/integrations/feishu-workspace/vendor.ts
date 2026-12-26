@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { IntegrationError } from '@main/services/integrations/types'
 import { getSettings } from '@main/services/store'
+import type { FeishuBrand } from '@shared/feishu-integration'
 import { authorizeDevice, refreshUserAccessToken, registerApplication, type FeishuRegistrationInput } from './vendor-auth'
 import {
   assertCredentials, assertNotAborted, FeishuHttp, openIdSchema, parseResponse,
@@ -31,7 +32,9 @@ export function createFeishuVendor(options: { http?: FeishuHttp; proxy?: FeishuP
   const http = options.http ?? new FeishuHttp()
   const proxy = options.proxy ?? (() => getSettings().proxy)
   const tokens = new Map<string, { token: string; expiresAt: number }>()
-  const cacheKey = (credentials: FeishuCredentials) => createHash('sha256').update(`${credentials.appId}:${credentials.appSecret}`).digest('hex')
+  const cacheKey = (credentials: FeishuCredentials) => createHash('sha256')
+    .update(`${credentials.brand ?? 'feishu'}:${credentials.appId}:${credentials.appSecret}`)
+    .digest('hex')
 
   async function tenantToken(credentials: FeishuCredentials, signal?: AbortSignal, recheck = false): Promise<string> {
     assertCredentials(credentials)
@@ -41,7 +44,9 @@ export function createFeishuVendor(options: { http?: FeishuHttp; proxy?: FeishuP
     if (!recheck && cached && cached.expiresAt > Date.now() + 60_000) return cached.token
     tokens.delete(key)
     const response = await http.api('/open-apis/auth/v3/tenant_access_token/internal', {
-      payload: { app_id: credentials.appId, app_secret: credentials.appSecret }, signal
+      payload: { app_id: credentials.appId, app_secret: credentials.appSecret },
+      brand: credentials.brand,
+      signal
     })
     assertNotAborted(signal)
     const result = parseResponse(tokenResponse, response)
@@ -55,13 +60,16 @@ export function createFeishuVendor(options: { http?: FeishuHttp; proxy?: FeishuP
 
   return {
     http,
+    httpFor(brand?: FeishuBrand): FeishuHttp {
+      return http.withBrand(brand)
+    },
     tenantAccessToken(credentials: FeishuCredentials, signal?: AbortSignal): Promise<string> {
       return tenantToken(credentials, signal)
     },
     refreshUserToken(credentials: FeishuCredentials, refreshToken: string, signal?: AbortSignal) {
       return refreshUserAccessToken(http, credentials, refreshToken, signal)
     },
-    register(input: FeishuRegistrationInput): Promise<FeishuCredentials> {
+    register(input: FeishuRegistrationInput): Promise<FeishuCredentials & { brand: FeishuBrand }> {
       return registerApplication(http, input)
     },
     authorizeAccount(credentials: FeishuCredentials, input: FeishuAuthorizationInput) {
@@ -69,8 +77,18 @@ export function createFeishuVendor(options: { http?: FeishuHttp; proxy?: FeishuP
     },
     async verify(credentials: FeishuCredentials, signal?: AbortSignal): Promise<{ name: string; botOpenId: string }> {
       const token = await tenantToken(credentials, signal, true)
-      const { bot } = parseResponse(botResponse, await http.api('/open-apis/bot/v3/info', { token, signal }))
-      return { name: bot.app_name ?? '飞书机器人', botOpenId: bot.open_id }
+      const { bot } = parseResponse(botResponse, await http.api('/open-apis/bot/v3/info', { token, brand: credentials.brand, signal }))
+      return { name: bot.app_name ?? (credentials.brand === 'lark' ? 'Lark 机器人' : '飞书机器人'), botOpenId: bot.open_id }
+    },
+    async verifyOrganization(credentials: FeishuCredentials, signal?: AbortSignal, fallbackName?: string): Promise<{ name: string; botOpenId: string | null }> {
+      const token = await tenantToken(credentials, signal, true)
+      try {
+        const { bot } = parseResponse(botResponse, await http.api('/open-apis/bot/v3/info', { token, brand: credentials.brand, signal }))
+        return { name: bot.app_name ?? fallbackName ?? (credentials.brand === 'lark' ? 'Lark 应用' : '飞书应用'), botOpenId: bot.open_id }
+      } catch {
+        assertNotAborted(signal)
+        return { name: fallbackName || (credentials.brand === 'lark' ? 'Lark 应用' : '飞书应用'), botOpenId: null }
+      }
     },
     async listen(credentials: FeishuCredentials, callbacks: FeishuStreamCallbacks): Promise<{ close(): void }> {
       const listener = await listenForMessages(http, credentials, callbacks, proxy)
@@ -84,7 +102,7 @@ export function createFeishuVendor(options: { http?: FeishuHttp; proxy?: FeishuP
     async listChats(credentials: FeishuCredentials, signal?: AbortSignal): Promise<Array<{ id: string; name: string }>> {
       const token = await tenantToken(credentials, signal)
       const params = new URLSearchParams({ page_size: String(CHAT_PAGE_SIZE), sort_type: 'ByCreateTimeAsc' })
-      const readPage = async () => parseResponse(chatsResponse, await http.api(`${CHATS_PATH}?${params}`, { token, signal })).data
+      const readPage = async () => parseResponse(chatsResponse, await http.api(`${CHATS_PATH}?${params}`, { token, brand: credentials.brand, signal })).data
       const first = await readPage()
       const rooms = new Map<string, { id: string; name: string }>()
       const add = (items: typeof first.items) => {
@@ -104,7 +122,7 @@ export function createFeishuVendor(options: { http?: FeishuHttp; proxy?: FeishuP
     async history(credentials: FeishuCredentials, message: FeishuMessage, signal?: AbortSignal): Promise<FeishuHistoryMessage[]> {
       if (!message.isGroup) return []
       const token = await tenantToken(credentials, signal)
-      const readItems = async (path: string) => parseResponse(historyPage, await http.api(path, { token, signal })).data.items
+      const readItems = async (path: string) => parseResponse(historyPage, await http.api(path, { token, brand: credentials.brand, signal })).data.items
       const [recent, quoted] = await Promise.allSettled([
         readItems(`${MESSAGES_PATH}?${historyQuery(message)}`),
         message.parentId && messageIdSchema.safeParse(message.parentId).success
@@ -121,7 +139,7 @@ export function createFeishuVendor(options: { http?: FeishuHttp; proxy?: FeishuP
       }
       const token = await tenantToken(credentials, signal)
       const result = await http.api(`${MESSAGES_PATH}/${messageId}/reply`, {
-        token, signal, mutates: true, payload: { msg_type: 'text', content: JSON.stringify({ text }), uuid }
+        token, brand: credentials.brand, signal, mutates: true, payload: { msg_type: 'text', content: JSON.stringify({ text }), uuid }
       })
       if (!replyResponse.safeParse(result).success) throw new IntegrationError('飞书回复结果无法确认', 'uncertain')
     },
@@ -132,6 +150,7 @@ export function createFeishuVendor(options: { http?: FeishuHttp; proxy?: FeishuP
       const token = await tenantToken(credentials, signal)
       const result = await http.api(`${MESSAGES_PATH}?receive_id_type=open_id`, {
         token,
+        brand: credentials.brand,
         signal,
         mutates: true,
         payload: { receive_id: openId, msg_type: 'text', content: JSON.stringify({ text }), uuid },
@@ -142,7 +161,7 @@ export function createFeishuVendor(options: { http?: FeishuHttp; proxy?: FeishuP
       if (!messageIdSchema.safeParse(messageId).success || !emojiType.trim()) return
       const token = await tenantToken(credentials, signal)
       await http.api(`${MESSAGES_PATH}/${messageId}/reactions`, {
-        token, signal, mutates: true, payload: { reaction_type: { emoji_type: emojiType.trim() } }
+        token, brand: credentials.brand, signal, mutates: true, payload: { reaction_type: { emoji_type: emojiType.trim() } }
       })
     }
   }
