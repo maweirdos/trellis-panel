@@ -117,6 +117,7 @@ export class CodexDriver implements ConversationDriverSession {
     private readonly managedExecution = false,
     private readonly ownerScope?: string,
     private readonly env: NodeJS.ProcessEnv = process.env,
+    private readonly ephemeral = false,
   ) {}
 
   static readonly open = (input: ConversationDriverOpenInput): Effect.Effect<CodexDriver, Error> =>
@@ -137,7 +138,7 @@ export class CodexDriver implements ConversationDriverSession {
       const scope = yield* Scope.make()
       const child = owned.child
       const driver = new CodexDriver(owned, scope, stoppedSignal, codexConfigurationKey(environment, input.fingerprintKey),
-        input.cwd, input.ordinaryTask, input.managedExecution, input.ownerScope, environment)
+        input.cwd, input.ordinaryTask, input.managedExecution, input.ownerScope, environment, input.ephemeral)
       let stderr = ''
       child.stderr.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString('utf8')).slice(-16_384) })
       child.on('error', error => driver.stopTransport(error))
@@ -427,6 +428,7 @@ export class CodexDriver implements ConversationDriverSession {
         model, cwd, approvalPolicy: policy.approvalPolicy, sandbox: policy.sandbox, ...(config && { config }),
         ...(instructions ? { developerInstructions: instructions } : {}),
         ...(!this.ordinaryTask && !this.managedExecution && { dynamicTools: [...codexDelegationTools, ...codexArtifactTools] }),
+        ...(this.ephemeral && { ephemeral: true }),
       }))),
       Effect.timeout(REQUEST_TIMEOUT),
       Effect.flatMap(response => Effect.try({

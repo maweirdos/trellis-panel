@@ -11,6 +11,7 @@ import { ConversationRuntimeRequests } from './ConversationRuntimeRequests'
 import type { ConversationCitationNavigation } from './ConversationTimeline'
 import { ConversationTranscript } from './ConversationTranscript'
 import { ChatProjectFileLinks } from './chatProjectFileLinks'
+import { ReasoningTranslationContext } from './reasoning-translation'
 import { isActiveRun, partitionQueuedRuns, queuedRunsWithText, runStartIso, useConversationThread, type ConversationApplyResult, type ConversationThreadController } from './useConversationThread'
 
 export interface ParentDraftThreadReference {
@@ -101,6 +102,8 @@ export function SideThreadPane(props: SideThreadPaneProps): JSX.Element {
     }
   }
 
+  const translationScope = useMemo(() => ({ cwd: root, threadId, task }), [root, threadId, task])
+
   return <section className="my-conversation-frame conversation-side-thread" aria-label={title}>
     <header className="conversation-side-thread-heading">
       <strong className="my-item-title">{title}</strong>
@@ -136,6 +139,7 @@ export function SideThreadPane(props: SideThreadPaneProps): JSX.Element {
     {result?.error && <p className="my-item-description conversation-side-thread-error" role="alert">{result.error}</p>}
     {projection && !belongsToHost && <p className="my-item-description conversation-side-thread-error" role="status">此会话与当前父会话无关联。</p>}
     <ChatProjectFileLinks.Provider value={fileLinks}>
+    <ReasoningTranslationContext.Provider value={translationScope}>
     <ConversationTranscript key={timelineKey} threadId={timelineKey} rows={rows}
       sourceThreadId={citationReadable ? threadId : undefined}
       citationRef={citationRef} onOpenCitation={onOpenCitation}
@@ -157,6 +161,7 @@ export function SideThreadPane(props: SideThreadPaneProps): JSX.Element {
           ? projection.runtimeRequests.filter(request => request.runId === relation.childRunId) : projection.runtimeRequests} disabled={!canOperate}
           cwd={root} threadId={threadId} task={task} />}
       </>} />
+    </ReasoningTranslationContext.Provider>
     </ChatProjectFileLinks.Provider>
     {childrenReady && nativeChild && <p className="my-item-description conversation-side-thread-bar">{projection.thread.modelSelection.model} · 引擎子会话仅供阅读</p>}
     {childrenReady && delegated && <div className="conversation-side-thread-bar">

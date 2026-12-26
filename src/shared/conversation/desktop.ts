@@ -125,6 +125,11 @@ export interface ConversationCheckpointArtifactDiffSummary {
   readonly deletions: number
 }
 
+export interface ConversationReasoningTranslation {
+  readonly text: string
+  readonly model: string
+}
+
 export interface ConversationCheckpointDiffResult {
   readonly threadId: string
   readonly runId: string

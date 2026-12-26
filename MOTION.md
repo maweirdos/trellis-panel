@@ -139,7 +139,7 @@ tactile:
 | 场景原语 | 动效机制与参数 | 共享原语 / 类名 | 约束与融合边界 |
 | --- | --- | --- | --- |
 | **AI 思考与阶段切换** | 保留 Crux 品牌 `AgentActivityMark`；运行态文案施加 `1900ms linear` 柔光扫过，阶段文案切换时执行 `my-phase-in`（`185ms spring`，`6px → none`）无布局跳动衔接 | `<ShimmerText>`、`.my-shimmer-text`、`.my-phase-swap` | 等待人工确认态（`data-waiting`）关闭扫光以免分散决策注意力 |
-| **工具调用与执行轨迹** | 运行态头部施加克制 `1550ms standard` 横向微扫光；由 `running → completed` 切换时播放一笔对勾绘制（`my-check-draw` `160ms spring`）与 `420ms` 淡绿确认微闪 | `.my-work-running-sweep`、`.my-work-done-flash`、`.my-check-draw` | 虚拟列表顶层行严禁动画高度，只做纯合成层扫光与底色渐变 |
+| **工具调用与执行轨迹** | 运行态头部施加克制 `1550ms standard` 横向微扫光；由 `running → completed` 切换时播放一笔对勾绘制（`my-check-draw` `160ms spring`）与 `420ms` 淡绿确认微闪；轨道随新步骤向下绘出（`220ms out`），实时窗口内留存步骤由 `useFlipList` 上移 | `.my-work-running-sweep`、`.my-work-done-flash`、`.my-check-draw` | 虚拟列表顶层行严禁动画高度，只做纯合成层扫光与底色渐变 |
 | **里程表滚动数字 & 平滑插值** | 数字变化按位竖向滚轮翻转（`320ms spring` + `tabular-nums`）；连续指标条使用临界阻尼弹簧插值（`useSmoothValue`），高频更新或中途反向时自然继承当前速度 | `<NumberTicker>`、`useSmoothValue`、`.my-ticker` | 超过 12 位的长哈希/编号禁用滚轮；`reduced-motion` 下直出文本 |
 | **全局同步扫光骨架屏** | 整组局部骨架块共享同一道容器级 `1550ms standard` 光波横扫，避免各块独立闪烁造成视觉噪点 | `<SkeletonGroup>`、`<SkeletonBlock>`、`.my-skeleton-group` | 整页冷加载仍优先使用品牌 `<PageLoading>` + `<LazyStage>` |
 | **审批确认与通知栈** | 审批卡片入场 `210ms standard` 轻升定焦，提交决策后保留短促语义确认态再交接；前台通知沿用现有 `my-toast-slot`（`1fr ↔ 0fr` 收拢 + 倒计时条 + 悬停暂停） | `.my-decision-enter`、`.my-toast-slot`、`.my-notification-progress` | 不采用遮挡点击的强制重叠隐藏栈，确保键盘焦点与详情展开稳定 |

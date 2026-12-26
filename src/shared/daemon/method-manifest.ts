@@ -72,6 +72,7 @@ export const CONVERSATION_CAP_METHODS = [
   'runtime.conversationSearch',
   'runtime.conversationSearchAll',
   'runtime.conversationCheckpointDiff',
+  'runtime.conversationTranslateReasoning',
   'runtime.conversationRead',
   'runtime.conversationCommand',
   'runtime.conversationEvents',

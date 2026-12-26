@@ -124,6 +124,7 @@ import {
   type OptimisticUserMessage,
 } from './optimisticUserMessages'
 import { deriveNextPromptSuggestion } from './promptSuggestion'
+import { ReasoningTranslationContext } from './reasoning-translation'
 import { hasBlockingRuntimeRequest, selectActiveRunHasVisibleActivity } from './threadControlState'
 import { findThreadMatches } from './threadFindHighlights'
 import { userMessageText, type TimelineModelSwitchInfo } from './threadProjectionModel'
@@ -2804,6 +2805,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       : null
   ), [fileLinks, openArtifact.artifactLinkHandler])
 
+  const translationThreadId = projection?.thread.id
+  const translationScope = useMemo(
+    () => (translationThreadId ? { cwd: root, threadId: translationThreadId, task } : undefined),
+    [root, translationThreadId, task],
+  )
+
   const retainedManagement = useRetainedValue(management)
 
   useEffect(() => {
@@ -3812,7 +3819,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     },
   ]
 
-  return <ChatProjectFileLinks.Provider value={chatLinks}><div ref={workbenchRootRef} className="acp-workspace conversation-workbench" style={sidebarWidth}>
+  return <ChatProjectFileLinks.Provider value={chatLinks}><ReasoningTranslationContext.Provider value={translationScope}><div ref={workbenchRootRef} className="acp-workspace conversation-workbench" style={sidebarWidth}>
     {workTask.dialog}
     {code && codeTask.dialog}
     {isPersonalAssistantHost && projection && (
@@ -5236,5 +5243,5 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         )
       })()}
     </div>
-  </div></ChatProjectFileLinks.Provider>
+  </div></ReasoningTranslationContext.Provider></ChatProjectFileLinks.Provider>
 }

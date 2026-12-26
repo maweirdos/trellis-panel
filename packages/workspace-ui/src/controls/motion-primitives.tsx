@@ -167,6 +167,11 @@ export function useSmoothValue(
 
 /* ---------------- 4. 非虚拟列表 FLIP 空间让位 (useFlipList) ---------------- */
 
+interface FlipPosition {
+  readonly left: number
+  readonly top: number
+}
+
 /**
  * 轻量零依赖 FLIP 空间让位钩子：记录重排前后子元素位置并执行 `translate3d(dx, dy, 0) → none`。
  * 仅用于常规文档流容器（如看板列、置顶会话分组、任务卡片）；严禁用于 `LegendList` 虚拟列表顶层行。
@@ -185,43 +190,48 @@ export function useFlipList(
   const idAttribute = options?.idAttribute ?? 'flipId'
   const durationMs = options?.durationMs ?? MOTION_NORMAL_MS
   const enabled = options?.enabled ?? true
-  const prevRectsRef = useRef<Map<string, DOMRect>>(new Map())
+  const prevRectsRef = useRef<Map<string, FlipPosition>>(new Map())
+  const runningRef = useRef<WeakMap<HTMLElement, Animation>>(new WeakMap())
 
   useLayoutEffect(() => {
     const container = containerRef.current
     if (!container) return
 
-    const elements = Array.from(container.querySelectorAll<HTMLElement>(itemSelector))
-    const nextRects = new Map<string, DOMRect>()
-    for (const el of elements) {
-      const id = el.dataset[idAttribute]
-      if (id) nextRects.set(id, el.getBoundingClientRect())
+    // 坐标相对容器，滚动或整块位移不会被误认为重排。
+    const origin = container.getBoundingClientRect()
+    const positionOf = (el: HTMLElement): FlipPosition => {
+      const rect = el.getBoundingClientRect()
+      return { left: rect.left - origin.left, top: rect.top - origin.top }
     }
-
     const prevRects = prevRectsRef.current
-    if (enabled && prevRects.size > 0 && !prefersReducedMotion()) {
-      for (const el of elements) {
-        const id = el.dataset[idAttribute]
-        if (!id) continue
-        const before = prevRects.get(id)
-        const after = nextRects.get(id)
-        if (!before || !after) continue
-        const dx = before.left - after.left
-        const dy = before.top - after.top
-        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
-        if (typeof el.animate === 'function') {
-          el.animate(
-            [
-              { transform: `translate3d(${dx}px, ${dy}px, 0)` },
-              { transform: 'none' }
-            ],
-            {
-              duration: durationMs,
-              easing: SPRING_EASE
-            }
-          )
+    const nextRects = new Map<string, FlipPosition>()
+    const animates = enabled && prevRects.size > 0 && !prefersReducedMotion()
+    for (const el of container.querySelectorAll<HTMLElement>(itemSelector)) {
+      const id = el.dataset[idAttribute]
+      if (!id) continue
+      const visual = positionOf(el)
+      const running = runningRef.current.get(el)
+      running?.cancel()
+      const after = running ? positionOf(el) : visual
+      nextRects.set(id, after)
+      const before = prevRects.get(id)
+      if (!animates || !before || typeof el.animate !== 'function') continue
+      // 上一段位移还没走完时，从当前画面位置接续。
+      const dx = before.left - after.left + visual.left - after.left
+      const dy = before.top - after.top + visual.top - after.top
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
+      const animation = el.animate(
+        [
+          { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+          { transform: 'none' }
+        ],
+        {
+          duration: durationMs,
+          easing: SPRING_EASE
         }
-      }
+      )
+      animation.onfinish = () => runningRef.current.delete(el)
+      runningRef.current.set(el, animation)
     }
 
     prevRectsRef.current = nextRects

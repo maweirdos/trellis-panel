@@ -74,7 +74,7 @@ function DrawerRow({ row }: { readonly row: ConversationTimelineRow }): JSX.Elem
     return <WorkLogDisclosure row={row} view={view} onViewChange={setView} />
   }
   if (row.kind === 'reasoning') {
-    return <ReasoningDisclosureRow text={row.text} streaming={row.streaming} durationMs={row.durationMs} />
+    return <ReasoningDisclosureRow entryId={row.id} text={row.text} streaming={row.streaming} startedAtMs={row.startedAtMs} durationMs={row.durationMs} />
   }
   if (row.kind === 'notice') {
     return (

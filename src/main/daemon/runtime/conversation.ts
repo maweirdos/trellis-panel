@@ -34,6 +34,7 @@ import {
 import { decideProviderSessionTransition } from '@main/services/conversation/orchestration/ProviderSessionTransitionPolicy'
 import { ProviderTurnControlService } from '@main/services/conversation/orchestration/ProviderTurnControlService'
 import { ProviderTurnStartService } from '@main/services/conversation/orchestration/ProviderTurnStartService'
+import { ReasoningTranslationService } from '@main/services/conversation/orchestration/ReasoningTranslationService'
 import {
   RESTART_CONTINUATION_EFFECT_TYPE,
   buildManualContinuationText,
@@ -109,6 +110,7 @@ import type {
   ConversationCheckpointDiffResult,
   ConversationCommandState,
   ConversationEventPage,
+  ConversationReasoningTranslation,
   ConversationRunEvidence,
   ConversationSearchMatch,
 } from '@shared/conversation/desktop'
@@ -241,6 +243,7 @@ export class ConversationRuntime {
   private readonly searchIndex: ConversationSearchIndex
   private readonly searchService: ThreadSearchService
   private readonly titleService: ThreadTitleService
+  private readonly reasoningTranslation: ReasoningTranslationService
   private readonly turnStart: ProviderTurnStartService
   private readonly commandRouter: CommandRouter<ActiveTurn, CommandAuthority>
   private readonly storageId: string
@@ -417,6 +420,14 @@ export class ConversationRuntime {
     this.searchIndex.ensureBackfilled()
     this.searchService = new ThreadSearchService(this.database, this.searchIndex)
     this.titleService = new ThreadTitleService(this.database, this.eventSink, this.commands, this.searchIndex, ports.generateTitle)
+    this.reasoningTranslation = new ReasoningTranslationService({
+      database: this.database,
+      sessions: this.sessions,
+      directory: ports.directory,
+      deadlines: this.deadlines,
+      shutdownSignal: this.shutdownController.signal,
+      getDriver: instanceId => this.driverRegistry.get(instanceId),
+    })
     this.turnStart = new ProviderTurnStartService({
       projections: this.projections,
       sessions: this.sessions,
@@ -3152,6 +3163,18 @@ export class ConversationRuntime {
       throw new DaemonError('E_CONFLICT', '会话不存在或不属于当前工程。')
     }
     return this.checkpoints.readCheckpointDiff(input)
+  }
+
+  async translateReasoning(
+    input: { readonly threadId: string; readonly itemId: string },
+    authority: ConversationAuthority,
+    assertCurrent: () => void,
+  ): Promise<ConversationReasoningTranslation> {
+    this.ports.assertOwner()
+    if (!this.commands.hasThread(input.threadId, authority)) {
+      throw new DaemonError('E_CONFLICT', '会话不存在或不属于当前工程。')
+    }
+    return this.reasoningTranslation.translate(input, assertCurrent)
   }
 
   readThread(threadId: string, ownerId: string, spaceId: string, projectId: string, cwd?: string): ConversationThreadSnapshot | null {

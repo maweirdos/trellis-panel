@@ -246,6 +246,8 @@ export interface ConversationDriverOpenInput {
   readonly cwd: string
   readonly env?: NodeJS.ProcessEnv
   readonly ordinaryTask?: true
+  /** 原生会话只存在于内存，不写入引擎自己的历史。 */
+  readonly ephemeral?: true
   assertCanSpawn(): void
   onSpawn(session: ConversationDriverSession): void
 }
@@ -265,6 +267,8 @@ export interface ConversationDriverRegistration {
   readonly turnModelOptions?: true
   readonly capabilities?: DriverCapabilityContract
   readonly ordinaryTaskAccess?: 'native-read-only' | 'tools-disabled'
+  /** 可在禁用工具、不保存会话的进程中完成单次文字任务。 */
+  readonly textTasks?: true
   readonly planningAccess?: 'native-read-only'
   readonly executionAccess?: 'native-workspace-write'
   readonly executionAdapterVersion?: string
@@ -323,6 +327,7 @@ const codex: ConversationDriverRegistration = {
     personalToolApproval: true,
   },
   ordinaryTaskAccess: 'native-read-only',
+  textTasks: true,
   planningAccess: 'native-read-only',
   executionAccess: 'native-workspace-write',
   executionAdapterVersion: BUILTINS.codex.version,
@@ -353,6 +358,7 @@ const claude: ConversationDriverRegistration = {
     structuredFileDiff: true,
     personalToolApproval: true,
   },
+  textTasks: true,
   promptAttachments: RASTER_ATTACHMENTS,
   open: input => Effect.tryPromise({
     try: () => import('./claude/ClaudeAdapterV2'),

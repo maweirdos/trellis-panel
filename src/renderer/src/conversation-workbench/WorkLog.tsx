@@ -23,12 +23,15 @@ import {
 } from 'lucide-react'
 import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type JSX, type ReactNode, type RefObject } from 'react'
 import { ChatCodeText } from '@/components/ChatCodeBlock'
-import { Button, ContentClamp, DisclosureGrid, Tooltip, useRetainedValue } from '@/my/ui'
+import { Button, ContentClamp, DisclosureGrid, Tooltip, useFlipList, useRetainedValue } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import { readCommandFile, stripShellWrapper, tokenizeSimpleShell } from '@shared/conversation/command-summary'
 import { ChatMarkdown } from './ChatMarkdown'
+import { ReasoningTranslationAction, ReasoningTranslationError } from './ReasoningTranslationControls'
 import { AssistantTimelineRow } from './TimelineMessageRows'
 import { formatCompactDuration, formatDuration } from './chatTimestamp'
+import { useReasoningTranslation, type ReasoningTranslation } from './reasoning-translation'
 import type {
   ConversationTimelineProcessEntry,
   ConversationTimelineReasoningEntry,
@@ -51,8 +54,8 @@ type RowContent = {
 
 type LineProps = Omit<ComponentProps<'div'>, 'className' | 'style' | 'children'>
 
-export type ToolCategory = 'artifact' | 'command' | 'search' | 'file' | 'edit' | 'tool'
-export type ActionGlyphKind = ToolCategory | 'thinking'
+type ToolCategory = 'artifact' | 'command' | 'search' | 'file' | 'edit' | 'tool'
+type ActionGlyphKind = ToolCategory | 'thinking'
 
 interface PresentedWorkEntry {
   readonly category: ToolCategory
@@ -193,7 +196,7 @@ function extractSearchSummary(command: string): { pattern?: string; scope?: stri
   return { pattern, scope }
 }
 
-export function presentWorkEntry(entry: ConversationTimelineWorkEntry): PresentedWorkEntry {
+function presentWorkEntry(entry: ConversationTimelineWorkEntry): PresentedWorkEntry {
   const baseCat = classifyWorkEntry(entry)
   const cleanDetail = baseCat === 'command' ? stripShellWrapper(entry.detail) : entry.detail?.trim()
   if (baseCat === 'command' && cleanDetail) {
@@ -249,7 +252,7 @@ export function presentWorkEntry(entry: ConversationTimelineWorkEntry): Presente
   }
 }
 
-export function classifyWorkEntry(entry: Pick<ConversationTimelineWorkEntry, 'toolName' | 'text'>): ToolCategory {
+function classifyWorkEntry(entry: Pick<ConversationTimelineWorkEntry, 'toolName' | 'text'>): ToolCategory {
   const source = `${entry.toolName ?? ''} ${entry.text}`.toLowerCase()
   if (/\bartifact\b|artifactdata|artifactcomments|产物/.test(source)) return 'artifact'
   if (/运行命令|\b(?:exec|shell|bash|command|terminal|pwsh|powershell|run_command)\b/.test(source)) return 'command'
@@ -283,7 +286,7 @@ function WorkIconCluster({
   return (
     <span className="conversation-work-icon-cluster" aria-hidden="true">
       {running ? (
-        <span className="conversation-work-summary-icon">
+        <span key="running" className="conversation-work-summary-icon">
           <LoaderCircle size={13} className="conversation-work-spinner animate-spin motion-reduce:animate-none" />
         </span>
       ) : (
@@ -297,7 +300,7 @@ function WorkIconCluster({
   )
 }
 
-export function workEntryIcon(
+function workEntryIcon(
   entry: ConversationTimelineWorkEntry,
   override?: { readonly category?: ToolCategory; readonly state?: ConversationTimelineWorkEntry['state'] },
 ): JSX.Element {
@@ -375,7 +378,7 @@ function formatCompoundCategorySummary(categories: readonly ToolCategory[], allW
     .join('、')
 }
 
-export function summarizeWorkEntries(entries: readonly ConversationTimelineWorkEntry[]): {
+function summarizeWorkEntries(entries: readonly ConversationTimelineWorkEntry[]): {
   readonly summary: string
   readonly category: ToolCategory
   readonly categories: readonly ToolCategory[]
@@ -424,17 +427,17 @@ export function summarizeWorkEntries(entries: readonly ConversationTimelineWorkE
   }
 }
 
-export function extractReasoningHeadline(text: string): string {
-  const cleaned = text
-    .split(/\r?\n/)
-    .map(line => line.trim())
-    .find(Boolean)
-  if (!cleaned) return '思考过程'
-  return cleaned
-    .replace(/^#{1,6}\s+/, '')
-    .replace(/^\*{1,2}([^*]+)\*{1,2}$/, '$1')
-    .replace(/`([^`]+)`/g, '$1')
-    .trim() || '思考过程'
+const HEADLINE_MAX_CHARS = 240
+
+/** 思考正文的第一行，去掉行内标记后作为单行摘要；没有正文时为空。 */
+function extractReasoningHeadline(text: string): string {
+  const firstLine = text.split(/\r?\n/).map(line => line.trim()).find(Boolean) ?? ''
+  return firstLine
+    .replace(/^(?:#{1,6}|[-*>])\s+/, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/\*\*|__|`/g, '')
+    .slice(0, HEADLINE_MAX_CHARS)
+    .trim()
 }
 
 const STATE_LABELS: Record<ConversationTimelineWorkEntry['state'], string> = {
@@ -447,37 +450,55 @@ const STATE_LABELS: Record<ConversationTimelineWorkEntry['state'], string> = {
   stopping: '正在停止',
 }
 
-interface CompactWorkItem {
+type StepEntry = Extract<ConversationTimelineRow, { kind: 'work-fold' }>['entries'][number]
+
+interface CompactStep<Entry extends StepEntry> {
   readonly id: string
-  readonly entry: ConversationTimelineWorkEntry
+  readonly entry: Entry
   readonly count: number
 }
 
-function compactWorkEntries(entries: readonly ConversationTimelineWorkEntry[], highlightedId?: string): readonly CompactWorkItem[] {
-  const result: CompactWorkItem[] = []
+function isRepeatedStep(prev: StepEntry, entry: StepEntry): boolean {
+  if (prev.kind !== 'work' || entry.kind !== 'work') return false
+  return !entry.detail &&
+    !prev.detail &&
+    !entry.output &&
+    !prev.output &&
+    !entry.outputOmitted &&
+    !prev.outputOmitted &&
+    entry.exitCode === undefined &&
+    prev.exitCode === undefined &&
+    entry.state !== 'running' &&
+    prev.state === entry.state &&
+    prev.text === entry.text
+}
+
+function compactSteps<Entry extends StepEntry>(entries: readonly Entry[], highlightedId?: string): readonly CompactStep<Entry>[] {
+  const result: CompactStep<Entry>[] = []
   for (const entry of entries) {
     const prev = result.at(-1)
-    if (
-      prev &&
-      entry.id !== highlightedId &&
-      !entry.detail &&
-      !prev.entry.detail &&
-      !entry.output &&
-      !prev.entry.output &&
-      !entry.outputOmitted &&
-      !prev.entry.outputOmitted &&
-      entry.exitCode === undefined &&
-      prev.entry.exitCode === undefined &&
-      entry.state !== 'running' &&
-      prev.entry.state === entry.state &&
-      prev.entry.text === entry.text
-    ) {
+    if (prev && entry.id !== highlightedId && isRepeatedStep(prev.entry, entry)) {
       result[result.length - 1] = { ...prev, count: prev.count + 1 }
     } else {
       result.push({ id: entry.id, entry, count: 1 })
     }
   }
   return result
+}
+
+/** 进行中步骤的真实已用时间；页面隐藏时停表。 */
+function LiveDuration({ startedAtMs }: { readonly startedAtMs: number }): JSX.Element | null {
+  const active = useInteractionActive()
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    if (!active) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000)
+    return () => window.clearInterval(timer)
+  }, [active])
+  const seconds = Math.floor((now - startedAtMs) / 1_000)
+  if (seconds < 1) return null
+  return <span className="conversation-work-duration tabular-nums">{formatCompactDuration(seconds * 1_000)}</span>
 }
 
 function WorkLogLine({ icon, label, chip, chipMono, meta, duration, wrapLabel }: RowContent) {
@@ -712,7 +733,7 @@ function WorkCommandTaskRow({
   const statusBadge = presented.isSearchNoMatch
     ? '无匹配'
     : entry.state !== 'done' && entry.state !== 'failed'
-      ? (standalone && isRunning ? undefined : STATE_LABELS[entry.state])
+      ? (isRunning ? undefined : STATE_LABELS[entry.state])
       : entry.outputOmitted ? '输出已省略'
         : entry.state === 'done' && hasOutput && !renderAsProse && !durationText ? `${trimmedOutput.split(/\r?\n/).length} 行`
           : undefined
@@ -807,6 +828,8 @@ function WorkCommandTaskRow({
                 <span className="conversation-work-dot" aria-hidden="true">·</span>
               )}
               {durationText && <span className="conversation-work-duration tabular-nums">{durationText}</span>}
+              {isRunning && <span className="sr-only">{STATE_LABELS.running}</span>}
+              {isRunning && entry.startedAtMs !== undefined && <LiveDuration startedAtMs={entry.startedAtMs} />}
             </span>
           </span>
           {canExpand && (
@@ -903,95 +926,116 @@ function CopyCommandText({ text, target }: { text: string; target: keyof typeof 
   </Tooltip>
 }
 
-function WorkTaskItems({
-  entries,
+function WorkStepContent({
+  entry,
+  count,
   revealOutput = false,
-  inRail = false,
-  stagger = false,
 }: {
-  readonly entries: readonly ConversationTimelineWorkEntry[]
+  readonly entry: ConversationTimelineWorkEntry
+  readonly count: number
   readonly revealOutput?: boolean
-  readonly inRail?: boolean
-  readonly stagger?: boolean
 }): JSX.Element {
   const search = useContext(WorkSearchQuery)
-  const compacted = compactWorkEntries(entries, search?.entryId)
-  const canStagger = stagger && !search && compacted.length <= 40
+  const presented = presentWorkEntry(entry)
+  const chipText = presented.chip ?? (count > 1 ? `${count} 次` : undefined)
+  const hasExpandableCommand =
+    Boolean(entry.output?.trim())
+    || Boolean(entry.outputOmitted)
+    || entry.toolName === 'command_execution'
+    || (entry.exitCode !== undefined && entry.exitCode !== 0)
+    || presented.category === 'command'
+    || presented.isSearchNoMatch
+    || Boolean(presented.rawCommand && presented.rawCommand !== chipText)
+
+  if (hasExpandableCommand) {
+    return <WorkCommandTaskRow entry={entry} presented={presented} chipText={chipText} revealOutput={revealOutput} />
+  }
   return (
-    <>
-      {compacted.map(({ id, entry, count }, index) => {
-        const presented = presentWorkEntry(entry)
-        const chipText = presented.chip ?? (count > 1 ? `${count} 次` : undefined)
-        const durationText = entry.durationMs ? formatCompactDuration(entry.durationMs) : undefined
-        const hasExpandableCommand =
-          Boolean(entry.output?.trim())
-          || Boolean(entry.outputOmitted)
-          || entry.toolName === 'command_execution'
-          || (entry.exitCode !== undefined && entry.exitCode !== 0)
-          || presented.category === 'command'
-          || presented.isSearchNoMatch
-          || Boolean(presented.rawCommand && presented.rawCommand !== chipText)
-
-        const content = hasExpandableCommand ? (
-          <WorkCommandTaskRow
-            entry={entry}
-            presented={presented}
-            chipText={chipText}
-            revealOutput={revealOutput}
-          />
-        ) : (
-          <WorkLogRow
-            data-state={presented.effectiveState}
-            data-find-entry={search?.entryId === id || undefined}
-            role="group"
-            aria-label={`${presented.label}${chipText ? ` ${chipText}` : ''}，${STATE_LABELS[presented.effectiveState]}`}
-            label={presented.label}
-            chip={chipText}
-            chipMono={presented.isMono}
-            meta={entry.state === 'done' || entry.state === 'running' || entry.state === 'failed' ? undefined : STATE_LABELS[entry.state]}
-            duration={durationText}
-            icon={workEntryIcon(entry, { category: presented.category, state: presented.effectiveState })}
-          />
-        )
-
-        if (!inRail) return <div key={id} className="conversation-work-task-item">{content}</div>
-        const staggerStep = canStagger && index < 6
-        return (
-          <div
-            key={id}
-            className="conversation-work-step"
-            data-state={presented.effectiveState}
-            data-empty={presented.isSearchNoMatch ? 'true' : undefined}
-            data-stagger={staggerStep ? 'true' : undefined}
-            style={staggerStep ? ({ '--my-stagger-delay': `${index * 32}ms` } as CSSProperties) : undefined}
-          >
-            {content}
-          </div>
-        )
-      })}
-    </>
+    <WorkLogRow
+      data-state={presented.effectiveState}
+      data-find-entry={search?.entryId === entry.id || undefined}
+      role="group"
+      aria-label={`${presented.label}${chipText ? ` ${chipText}` : ''}，${STATE_LABELS[presented.effectiveState]}`}
+      label={presented.label}
+      chip={chipText}
+      chipMono={presented.isMono}
+      meta={entry.state === 'done' || entry.state === 'running' || entry.state === 'failed' ? undefined : STATE_LABELS[entry.state]}
+      duration={entry.durationMs ? formatCompactDuration(entry.durationMs) : undefined}
+      icon={workEntryIcon(entry, { category: presented.category, state: presented.effectiveState })}
+    />
   )
 }
 
-export function WorkTaskList({
-  entries,
-  revealOutput = false,
-  inRail = false,
-}: {
-  readonly entries: readonly ConversationTimelineWorkEntry[]
-  readonly revealOutput?: boolean
-  readonly inRail?: boolean
-}): JSX.Element {
+export function WorkTaskList({ entries }: { readonly entries: readonly ConversationTimelineWorkEntry[] }): JSX.Element {
+  const search = useContext(WorkSearchQuery)
   return (
-    <div className={inRail ? 'conversation-work-steps' : 'conversation-work-task-list'}>
-      <WorkTaskItems entries={entries} revealOutput={revealOutput} inRail={inRail} />
+    <div className="conversation-work-task-list">
+      {compactSteps(entries, search?.entryId).map(({ id, entry, count }) => (
+        <div key={id} className="conversation-work-task-item">
+          <WorkStepContent entry={entry} count={count} />
+        </div>
+      ))}
     </div>
   )
 }
 
-function formatReasoningDurationLabel(durationMs?: number): string {
-  if (!durationMs || !Number.isFinite(durationMs) || durationMs < 1_000) return ''
-  return `持续了 ${formatDuration(durationMs)}`
+/**
+ * 轨道步骤列表。`cascade` 用于展开回看的错峰入场；`live` 用于实时窗口，
+ * 新步骤从底部接入，留存步骤平滑上移。
+ */
+function TraceSteps({
+  entries,
+  sourceThreadId,
+  revealOutput = false,
+  motion,
+}: {
+  readonly entries: readonly StepEntry[]
+  readonly sourceThreadId?: string
+  readonly revealOutput?: boolean
+  readonly motion?: 'cascade' | 'live'
+}): JSX.Element {
+  const search = useContext(WorkSearchQuery)
+  const listRef = useRef<HTMLDivElement>(null)
+  const steps = compactSteps(entries, search?.entryId)
+  useFlipList(listRef, steps.map(step => step.id).join('|'), { enabled: motion === 'live' && !search })
+  return (
+    <div ref={listRef} className="conversation-work-steps">
+      {steps.map(({ id, entry, count }, index) => {
+        const state = entry.kind === 'work' ? entry.state : entry.kind === 'reasoning' && entry.streaming ? 'running' : 'done'
+        const staggered = motion === 'cascade' && !search && index < 6
+        return (
+          <div
+            key={id}
+            className="conversation-work-step"
+            data-flip-id={id}
+            data-state={state}
+            data-empty={entry.kind === 'work' && entry.noMatch ? 'true' : undefined}
+            data-stagger={staggered ? 'true' : undefined}
+            data-find-entry={entry.kind === 'message' && search?.entryId === id || undefined}
+            style={staggered ? ({ '--my-stagger-delay': `${index * 32}ms` } as CSSProperties) : undefined}
+          >
+            <span className="conversation-work-node my-signal-pulse" data-pulse={state === 'running' ? 'online' : undefined} aria-hidden="true" />
+            <div className="conversation-work-step-body">
+              {entry.kind === 'work' ? (
+                <WorkStepContent entry={entry} count={count} revealOutput={revealOutput} />
+              ) : entry.kind === 'message' ? (
+                <AssistantTimelineRow row={entry} sourceThreadId={sourceThreadId} />
+              ) : (
+                <ReasoningDisclosureRow
+                  entryId={entry.id}
+                  text={entry.text}
+                  streaming={entry.streaming}
+                  startedAtMs={entry.startedAtMs}
+                  durationMs={entry.durationMs}
+                  nested
+                />
+              )}
+            </div>
+          </div>
+        )
+      })}
+    </div>
+  )
 }
 
 function formatLiveReasoningStream(text: string): string {
@@ -1077,10 +1121,47 @@ function LiveReasoningTicker({ text }: { readonly text: string }): JSX.Element |
   )
 }
 
+function ReasoningProse({ text, streaming, translation }: {
+  readonly text: string
+  readonly streaming: boolean
+  readonly translation?: ReasoningTranslation
+}): JSX.Element {
+  const record = translation?.record
+  const translated = record?.status === 'done' && record.view === 'translation'
+  return (
+    <>
+      <ReasoningTranslationError translation={translation} />
+      <div
+        key={translated ? 'translation' : 'original'}
+        className="conversation-message-body conversation-work-prose conversation-reasoning-prose"
+        data-swapped={record?.status === 'done' ? 'true' : undefined}
+        lang={translated ? 'zh-CN' : undefined}
+      >
+        <ChatMarkdown text={translated ? record.text : text} isStreaming={streaming} />
+      </div>
+    </>
+  )
+}
+
+/** 整个折叠只有一段思考时直接铺开正文，不再套一层卡片。 */
+function DirectReasoning({ entry, query }: { readonly entry: ConversationTimelineReasoningEntry; readonly query?: string }): JSX.Element {
+  const available = useReasoningTranslation(entry.id, entry.text, entry.streaming)
+  const translation = query ? undefined : available
+  return (
+    <div className="conversation-reasoning-direct" data-find-entry={query ? true : undefined}>
+      <ContentClamp forceExpanded={Boolean(query)} surface="canvas">
+        <ReasoningProse text={entry.text} streaming={entry.streaming} translation={translation} />
+      </ContentClamp>
+      {translation && <ReasoningTranslationAction translation={translation} />}
+    </div>
+  )
+}
+
 export function ReasoningDisclosureRow({
   text,
   streaming = false,
   entryId,
+  startedAtMs,
   durationMs,
   nested = false,
   leadingIdentity,
@@ -1088,6 +1169,7 @@ export function ReasoningDisclosureRow({
   readonly text: string
   readonly streaming?: boolean
   readonly entryId?: string
+  readonly startedAtMs?: number
   readonly durationMs?: number
   readonly nested?: boolean
   readonly leadingIdentity?: ReactNode
@@ -1101,7 +1183,13 @@ export function ReasoningDisclosureRow({
   const { sentinelRef, stuck } = useStickySentinel(open)
   const normalizedText = text.trim()
   const hasBody = normalizedText.length > 0
-  const durationLabel = !streaming ? formatReasoningDurationLabel(durationMs) : ''
+  // 查找命中的是原文，查找期间固定显示原文。
+  const available = useReasoningTranslation(entryId, normalizedText, streaming)
+  const translation = query ? undefined : available
+  const record = translation?.record
+  const headlineSource = record?.status === 'done' && record.view === 'translation' ? record.text : normalizedText
+  const headline = useMemo(() => (streaming ? '' : extractReasoningHeadline(headlineSource)), [streaming, headlineSource])
+  const durationText = !streaming && durationMs ? formatCompactDuration(durationMs) : ''
   const showBottomCollapse = normalizedText.length > 1_600
   const collapse = (): void => {
     setManual({ query, open: false })
@@ -1110,10 +1198,10 @@ export function ReasoningDisclosureRow({
 
   return (
     <div
-      className="conversation-reasoning-row"
+      className="conversation-work-cmd-card conversation-reasoning-row"
       data-open={open ? 'true' : undefined}
-      data-streaming={streaming ? 'true' : undefined}
-      data-nested={nested ? 'true' : undefined}
+      data-state={streaming ? 'running' : 'done'}
+      data-standalone={nested ? undefined : 'true'}
       data-find-entry={query && entryId ? true : undefined}
       onKeyDown={event => {
         if (event.key !== 'Escape' || !open || event.defaultPrevented || event.nativeEvent.isComposing) return
@@ -1122,62 +1210,61 @@ export function ReasoningDisclosureRow({
         collapse()
       }}
     >
-      <div ref={sentinelRef} className="conversation-work-sticky-sentinel" aria-hidden="true" />
-      <div className="conversation-reasoning-heading" data-stuck={stuck ? 'true' : undefined}>
-        {leadingIdentity && (
-          <span className="conversation-work-leading-identity">{leadingIdentity}</span>
-        )}
+      <div ref={sentinelRef} className="conversation-work-cmd-sticky-sentinel" aria-hidden="true" />
+      <div className="conversation-work-cmd-heading" data-stuck={stuck ? 'true' : undefined}>
         <button
           ref={triggerRef}
           type="button"
-          className={clsx(
-            'conversation-reasoning-trigger',
-            streaming && 'is-streaming',
-          )}
+          className="conversation-work-cmd-trigger"
           data-transcript-disclosure={hasBody || undefined}
           aria-expanded={hasBody ? open : undefined}
           aria-controls={hasBody && open ? panelId : undefined}
           disabled={!hasBody}
           onClick={() => { if (hasBody) setManual({ query, open: !open }) }}
         >
-          <span className="conversation-work-summary-icon" data-glyph="thinking" aria-hidden="true">
-            <Brain size={14} />
+          <span className="conversation-work-cmd-summary">
+            {leadingIdentity && (
+              <span className="conversation-work-leading-identity">{leadingIdentity}</span>
+            )}
+            <span className="conversation-work-icon" aria-hidden="true">
+              <span><Brain size={13} /></span>
+            </span>
+            <span className={clsx('conversation-work-text', streaming && 'my-shimmer-text')}>
+              {streaming ? '正在思考' : '思考'}
+            </span>
+            {streaming && !open && <LiveReasoningTicker text={normalizedText} />}
+            {headline && !query && (
+              <span className="conversation-reasoning-headline" aria-hidden={open || undefined}>{headline}</span>
+            )}
+            <span className="conversation-work-cmd-right">
+              {durationText && <span className="conversation-work-duration tabular-nums">{durationText}</span>}
+              {streaming && startedAtMs !== undefined && <LiveDuration startedAtMs={startedAtMs} />}
+            </span>
           </span>
-          <span className={clsx('conversation-reasoning-label', streaming && 'my-shimmer-text')}>
-            {streaming ? '正在思考' : '思考'}
-          </span>
-          {streaming && !open && <LiveReasoningTicker text={normalizedText} />}
-          {!streaming && durationLabel && (
-            <span className="conversation-reasoning-duration tabular-nums">{durationLabel}</span>
-          )}
-          {hasBody && (!streaming || open) && (
-            <ChevronRight
-              className="conversation-work-chevron conversation-work-chevron-end"
-              data-open={open || undefined}
-              size={12}
-              aria-hidden="true"
-            />
+          {hasBody && (
+            <ChevronRight size={12} className="conversation-work-cmd-chevron" data-open={open || undefined} aria-hidden="true" />
           )}
         </button>
+        {open && translation && (
+          <div className="conversation-work-cmd-tools">
+            <ReasoningTranslationAction translation={translation} />
+          </div>
+        )}
       </div>
       {hasBody && (
         <DisclosureGrid mode={nested ? 'flow' : 'reveal'} open={open} animated={!query}>
           <div id={panelId} className="conversation-reasoning-panel">
-            <div className="conversation-reasoning-rail">
-              <ContentClamp forceExpanded={Boolean(query)} surface="canvas">
-                <div className="conversation-message-body conversation-work-prose conversation-reasoning-prose">
-                  <ChatMarkdown text={normalizedText} isStreaming={streaming} />
-                </div>
-              </ContentClamp>
-              {showBottomCollapse && (
-                <div className="conversation-work-item-footer">
-                  <button type="button" className="conversation-work-collapse-btn" onClick={collapse}>
-                    <ChevronUp size={12} aria-hidden="true" />
-                    <span>收起</span>
-                  </button>
-                </div>
-              )}
-            </div>
+            <ContentClamp forceExpanded={Boolean(query)} surface="panel">
+              <ReasoningProse text={normalizedText} streaming={streaming} translation={translation} />
+            </ContentClamp>
+            {showBottomCollapse && (
+              <div className="conversation-work-item-footer">
+                <button type="button" className="conversation-work-collapse-btn" onClick={collapse}>
+                  <ChevronUp size={12} aria-hidden="true" />
+                  <span>收起</span>
+                </button>
+              </div>
+            )}
           </div>
         </DisclosureGrid>
       )}
@@ -1185,23 +1272,17 @@ export function ReasoningDisclosureRow({
   )
 }
 
-function selectRollingWorkPreview(
-  workEntries: readonly ConversationTimelineWorkEntry[],
-  maxSlots: number,
-): readonly ConversationTimelineWorkEntry[] {
-  if (workEntries.length <= maxSlots) return workEntries
-  const tail = workEntries.slice(-maxSlots)
-  const tailHasRunning = tail.some(entry => entry.state === 'running')
-  // 参考 Cindy 慢并发置顶规则：最新窗口里没有进行中的步骤，但更早有慢并行调用仍在跑时，将其置顶第 1 行
-  if (!tailHasRunning && maxSlots >= 2) {
-    const olderRunning = workEntries
-      .slice(0, workEntries.length - maxSlots)
-      .find(entry => entry.state === 'running')
-    if (olderRunning) {
-      return [olderRunning, ...workEntries.slice(-(maxSlots - 1))]
-    }
-  }
-  return tail
+const LIVE_WINDOW_STEPS = 3
+
+/** 实时窗口：最近几步；窗口内没有进行中的步骤而更早的并行步骤仍在跑时，把它置顶。 */
+function selectLiveWindow(entries: readonly ConversationTimelineProcessEntry[]): readonly ConversationTimelineProcessEntry[] {
+  if (entries.length <= LIVE_WINDOW_STEPS) return entries
+  const isRunningEntry = (entry: ConversationTimelineProcessEntry): boolean =>
+    entry.kind === 'work' ? entry.state === 'running' : entry.streaming
+  const tail = entries.slice(-LIVE_WINDOW_STEPS)
+  if (tail.some(isRunningEntry)) return tail
+  const olderRunning = entries.slice(0, -LIVE_WINDOW_STEPS).find(isRunningEntry)
+  return olderRunning ? [olderRunning, ...tail.slice(1)] : tail
 }
 
 export function WorkLogGroup({
@@ -1317,20 +1398,16 @@ export function WorkLogGroup({
     )
   }
 
-  // 运行中活跃阶段：3 步滑动窗口（若有实时思考链，留 1 槽给底行横向滚动思考链，总可见行 ≤ 3）
-  const workWindowSlots = activeReasoning ? 2 : 3
-  const previewWorkEntries = selectRollingWorkPreview(workEntries, workWindowSlots)
-  const hiddenWorkCount = Math.max(0, workEntries.length - previewWorkEntries.length)
-  const hiddenReasoningCount = Math.max(0, reasoningEntries.length - (activeReasoning ? 1 : 0))
-  const hasHiddenSteps = hiddenWorkCount > 0 || hiddenReasoningCount > 0
-  const showLiveRollingWindow = isActivePhase && (previewWorkEntries.length > 0 || Boolean(activeReasoning))
-  const canToggleAll = !showLiveRollingWindow || hasHiddenSteps || open
+  const liveWindow = selectLiveWindow(entries)
+  const hasHiddenSteps = liveWindow.length < entries.length
+  const canToggleAll = !isActivePhase || hasHiddenSteps || open
 
-  const primaryGlyph: ActionGlyphKind = activeReasoning && !runningWorkEntry
-    ? 'thinking'
-    : workSummary
-      ? workSummary.category
-      : 'thinking'
+  // 进行中固定一枚图标，步骤间隙不改变头部宽度；收口后叠放本段出现过的动作。
+  const glyphs: readonly ActionGlyphKind[] = activeReasoning || !workSummary
+    ? ['thinking']
+    : isActivePhase
+      ? [workSummary.category]
+      : [...(reasoningEntries.length > 0 ? ['thinking' as const] : []), ...workSummary.categories.slice(0, 2)]
   const heading = runningWorkEntry
     ? `正在${runningPresented?.label ?? '执行工具'}`
     : activeReasoning
@@ -1339,8 +1416,9 @@ export function WorkLogGroup({
         ? workSummary.summary
         : `思考了 ${reasoningEntries.length} 次`
   const isThinkingHeading = !runningWorkEntry && Boolean(activeReasoning)
+  const headline = isActivePhase ? '' : extractReasoningHeadline(reasoningEntries.at(-1)?.text ?? '')
   const durationText = !isActivePhase && durationMs ? formatCompactDuration(durationMs) : ''
-  const showStepCount = workEntries.length > 0 && (isActivePhase || Boolean(workSummary?.isCompound))
+  const showStepCount = workEntries.length > 0 && (isActivePhase || reasoningEntries.length > 0 || Boolean(workSummary?.isCompound))
 
   return (
     <div
@@ -1378,7 +1456,7 @@ export function WorkLogGroup({
           disabled={!canToggleAll}
           onClick={() => { if (canToggleAll) onOpenChange(!open) }}
         >
-          <WorkIconCluster glyphs={[primaryGlyph]} running={Boolean(runningWorkEntry)} />
+          <WorkIconCluster glyphs={glyphs} running={Boolean(runningWorkEntry)} />
           {isRunning ? (
             <span key={heading} className="conversation-live-label my-phase-swap">
               <span className={isThinkingHeading ? 'my-shimmer-text' : undefined}>
@@ -1390,11 +1468,17 @@ export function WorkLogGroup({
               {heading}
             </span>
           )}
+          {headline && (
+            <span className="conversation-work-summary-hint">
+              <span className="conversation-work-dot" aria-hidden="true">· </span>
+              {headline}
+            </span>
+          )}
           {showStepCount && (
             <>
               <span className="conversation-work-dot" aria-hidden="true">·</span>
               <span className="conversation-work-trigger-meta tabular-nums">
-                {showLiveRollingWindow && hasHiddenSteps && !open ? `共 ${workEntries.length} 步` : `${workEntries.length} 步`}
+                {isActivePhase && hasHiddenSteps && !open ? `共 ${entries.length} 步` : `${entries.length} 步`}
               </span>
             </>
           )}
@@ -1409,23 +1493,9 @@ export function WorkLogGroup({
           )}
         </button>
       </div>
-      {showLiveRollingWindow && !open ? (
-        <div className="conversation-work-trace conversation-work-trace-live">
-          <div className="conversation-work-steps">
-            {previewWorkEntries.length > 0 && (
-              <WorkTaskItems entries={previewWorkEntries} inRail />
-            )}
-            {activeReasoning && (
-              <div key={activeReasoning.id} className="conversation-work-step" data-state="running">
-                <ReasoningDisclosureRow
-                  entryId={activeReasoning.id}
-                  text={activeReasoning.text}
-                  streaming
-                  nested
-                />
-              </div>
-            )}
-          </div>
+      {isActivePhase && !open ? (
+        <div className="conversation-work-trace conversation-work-trace-live" data-clipped={hasHiddenSteps ? 'true' : undefined}>
+          <TraceSteps entries={liveWindow} motion="live" />
         </div>
       ) : (
         <DisclosureGrid
@@ -1435,7 +1505,7 @@ export function WorkLogGroup({
           animated={!search && entries.length <= 40}
         >
           <div id={panelId} className="conversation-work-trace">
-            <WorkFoldEntries entries={entries} stagger={!search && entries.length <= 40} />
+            <TraceSteps entries={entries} motion={entries.length <= 40 ? 'cascade' : undefined} />
             {(!isNested || entries.length > 5) && (
               <div className="conversation-work-footer">
                 <button
@@ -1447,7 +1517,7 @@ export function WorkLogGroup({
                   }}
                 >
                   <ChevronUp size={12} aria-hidden="true" />
-                  <span>{showLiveRollingWindow ? '回到最近步骤' : '收起'}</span>
+                  <span>{isActivePhase ? '回到最近步骤' : '收起'}</span>
                 </button>
               </div>
             )}
@@ -1478,44 +1548,6 @@ function computeSegmentDurationMs(entries: readonly ConversationTimelineProcessE
     return latest - earliest
   }
   return sum
-}
-
-function WorkFoldEntries({
-  entries,
-  sourceThreadId,
-  stagger = false,
-}: {
-  entries: WorkFold['entries']
-  sourceThreadId?: string
-  stagger?: boolean
-}): JSX.Element {
-  const search = useContext(WorkSearchQuery)
-  const blocks: JSX.Element[] = []
-  let commands: ConversationTimelineWorkEntry[] = []
-  const flush = (): void => {
-    if (!commands.length) return
-    blocks.push(<WorkTaskItems key={commands[0].id} entries={commands} inRail stagger={stagger && blocks.length === 0} />)
-    commands = []
-  }
-  for (const entry of entries) {
-    if (entry.kind === 'work') {
-      commands.push(entry)
-      continue
-    }
-    flush()
-    blocks.push(entry.kind === 'message'
-      ? (
-        <div key={entry.id} className="conversation-work-step" data-state="done" data-find-entry={search?.entryId === entry.id || undefined}>
-          <AssistantTimelineRow row={entry} sourceThreadId={sourceThreadId} />
-        </div>
-      ) : (
-        <div key={entry.id} className="conversation-work-step" data-state={entry.streaming ? 'running' : 'done'}>
-          <ReasoningDisclosureRow entryId={entry.id} text={entry.text} streaming={entry.streaming} durationMs={entry.durationMs} nested />
-        </div>
-      ))
-  }
-  flush()
-  return <div className="conversation-work-steps">{blocks}</div>
 }
 
 type SettledFlowBlock =
@@ -1624,24 +1656,21 @@ export function WorkLogDisclosure({
   sourceThreadId,
   view,
   onViewChange,
-  leadingIdentity,
   justSettled = false,
 }: {
   readonly row: WorkFold
   readonly sourceThreadId?: string
   readonly view?: WorkLogView
   readonly onViewChange: (view?: WorkLogView) => void
-  readonly leadingIdentity?: ReactNode
   readonly justSettled?: boolean
 }) {
   const entriesId = useId()
   const query = useContext(WorkSearchQuery)
-  const isSettledTurn = Boolean(row.settledTurn)
-  const { outcomes, workEntries, reasoningEntries, messageEntries } = useMemo(() => {
+  const { outcomes, workEntries, reasoningEntries, messageCount } = useMemo(() => {
     const groups: Record<WorkOutcome, ConversationTimelineWorkEntry[]> = { failed: [], unknown: [], cancelled: [] }
     const work: ConversationTimelineWorkEntry[] = []
-    const reasoning: Extract<WorkFold['entries'][number], { kind: 'reasoning' }>[] = []
-    const messages: Extract<WorkFold['entries'][number], { kind: 'message' }>[] = []
+    const reasoning: ConversationTimelineReasoningEntry[] = []
+    let messages = 0
     for (const entry of row.entries) {
       if (entry.kind === 'work') {
         work.push(entry)
@@ -1651,10 +1680,10 @@ export function WorkLogDisclosure({
       } else if (entry.kind === 'reasoning') {
         reasoning.push(entry)
       } else {
-        messages.push(entry)
+        messages += 1
       }
     }
-    return { outcomes: groups, workEntries: work, reasoningEntries: reasoning, messageEntries: messages }
+    return { outcomes: groups, workEntries: work, reasoningEntries: reasoning, messageCount: messages }
   }, [row.entries])
 
   const activeView = view && view !== 'all' && !outcomes[view].length ? 'all' : view
@@ -1664,61 +1693,22 @@ export function WorkLogDisclosure({
   const selected = displayed && displayed !== 'all' ? outcomes[displayed] : undefined
   const toggle = (next: WorkLogView): void => onViewChange(activeView === next ? undefined : next)
 
-  const workSummary = useMemo(
-    () => (workEntries.length > 0 ? summarizeWorkEntries(workEntries) : undefined),
-    [workEntries],
-  )
-  const singleReasoning = workEntries.length === 0 && messageEntries.length === 0 && reasoningEntries.length === 1
+  const singleReasoning = workEntries.length === 0 && messageCount === 0 && reasoningEntries.length === 1
     ? reasoningEntries[0]
     : undefined
-  const hasSettledFlow = isSettledTurn && messageEntries.length > 0
-
-  const glyphs = useMemo<readonly ActionGlyphKind[]>(() => {
-    if (isSettledTurn) return []
-    if (workSummary) return [workSummary.category]
-    if (reasoningEntries.length > 0) return ['thinking']
-    return []
-  }, [isSettledTurn, workSummary, reasoningEntries.length])
-
-  const settledDurationLabel = isSettledTurn && row.durationMs > 0
+  const hasSettledFlow = messageCount > 0
+  const primaryLabel = row.durationMs > 0
     ? `用时 ${formatDuration(Math.max(1_000, row.durationMs))}`
-    : undefined
-
-  const primaryLabel = isSettledTurn
-    ? (settledDurationLabel ?? workSummary?.summary ?? (reasoningEntries.length > 0 ? `思考了 ${reasoningEntries.length} 次` : '处理过程'))
-    : singleReasoning
-      ? '思考'
-      : workSummary
-        ? workSummary.summary
-        : reasoningEntries.length > 0
-          ? `思考了 ${reasoningEntries.length} 次`
-          : row.durationMs > 0 ? `用时 ${formatDuration(row.durationMs)}` : '处理过程'
-
-  const summaryHint = isSettledTurn || singleReasoning
-    ? undefined
-    : workSummary && workEntries.length === 1 && workSummary.singleHint
-      ? workSummary.singleHint
-      : undefined
-  const compoundStepLabel = !isSettledTurn && !singleReasoning && workSummary?.isCompound ? `${workSummary.stepCount} 步` : undefined
-
-  const durationText = isSettledTurn
-    ? ''
-    : singleReasoning
-      ? formatReasoningDurationLabel(row.durationMs)
-      : row.durationMs > 0
-        ? formatCompactDuration(row.durationMs)
-        : ''
-  const collapseAll = (): void => {
-    onViewChange(undefined)
-    headerRef.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true })
-  }
+    : workEntries.length > 0
+      ? summarizeWorkEntries(workEntries).summary
+      : reasoningEntries.length > 0 ? `思考了 ${reasoningEntries.length} 次` : '处理过程'
 
   return (
     <div
       ref={containerRef}
       className="conversation-work-fold"
       data-open={isOpen ? 'true' : undefined}
-      data-settled-turn={isSettledTurn ? 'true' : undefined}
+      data-settled-turn="true"
       data-just-settled={justSettled ? 'true' : undefined}
       onKeyDown={event => {
         if (event.key !== 'Escape' || !isOpen || event.defaultPrevented || event.nativeEvent.isComposing) return
@@ -1730,44 +1720,19 @@ export function WorkLogDisclosure({
     >
       <div ref={sentinelRef} className="conversation-work-sticky-sentinel" aria-hidden="true" />
       <div className="conversation-work-heading" ref={headerRef} data-stuck={stuck ? 'true' : undefined}>
-        {!isSettledTurn && leadingIdentity && (
-          <span className="conversation-work-leading-identity">{leadingIdentity}</span>
-        )}
         <button
           type="button"
           className="conversation-work-trigger"
           data-transcript-disclosure
-          aria-label={`${primaryLabel}${summaryHint ? ` ${summaryHint}` : ''}${durationText ? `，${durationText}` : ''}${outcomes.failed.length > 0 ? `，含 ${outcomes.failed.length} 项异常步骤` : ''}，${activeView === 'all' ? '收起' : '查看'}完整过程`}
+          aria-label={`${primaryLabel}${outcomes.failed.length > 0 ? `，含 ${outcomes.failed.length} 项异常步骤` : ''}，${activeView === 'all' ? '收起' : '查看'}完整过程`}
           aria-expanded={activeView === 'all'}
           aria-controls={activeView === 'all' ? entriesId : undefined}
           onClick={() => toggle('all')}
         >
-          {glyphs.length > 0 && <WorkIconCluster glyphs={glyphs} />}
           <span className="conversation-work-trigger-label">{primaryLabel}</span>
-          {summaryHint && (
-            <>
-              <span className="conversation-work-dot" aria-hidden="true">·</span>
-              <span className="conversation-work-summary-hint">{summaryHint}</span>
-            </>
-          )}
-          {compoundStepLabel && (
-            <>
-              <span className="conversation-work-dot" aria-hidden="true">·</span>
-              <span className="conversation-work-trigger-meta tabular-nums">{compoundStepLabel}</span>
-            </>
-          )}
-          {singleReasoning && durationText && (
-            <span className="conversation-reasoning-duration tabular-nums">{durationText}</span>
-          )}
-          {!singleReasoning && durationText && (
-            <>
-              <span className="conversation-work-dot" aria-hidden="true">·</span>
-              <span className="conversation-work-duration tabular-nums">{durationText}</span>
-            </>
-          )}
           <ChevronRight
             className="conversation-work-chevron conversation-work-chevron-end"
-            size={isSettledTurn ? 13 : 12}
+            size={13}
             aria-hidden="true"
           />
         </button>
@@ -1804,33 +1769,22 @@ export function WorkLogDisclosure({
           id={entriesId}
           className="conversation-work-trace"
           data-single-prose={singleReasoning && !selected ? 'true' : undefined}
-          data-settled-turn={isSettledTurn ? 'true' : undefined}
+          data-settled-turn="true"
           data-settled-flow={hasSettledFlow && !selected ? 'true' : undefined}
         >
           {selected ? (
-            <WorkTaskList key={displayed} entries={selected} revealOutput={selected.length === 1} inRail />
+            <TraceSteps key={displayed} entries={selected} revealOutput={selected.length === 1} />
           ) : hasSettledFlow ? (
             <SettledFoldFlow entries={row.entries} sourceThreadId={sourceThreadId} animateItems={!query} />
           ) : singleReasoning ? (
-            <div className="conversation-reasoning-direct" data-find-entry={query?.entryId === singleReasoning.id || undefined}>
-              <ContentClamp forceExpanded={Boolean(query)} surface="canvas">
-                <div className="conversation-message-body conversation-work-prose conversation-reasoning-prose">
-                  <ChatMarkdown text={singleReasoning.text} isStreaming={singleReasoning.streaming} />
-                </div>
-              </ContentClamp>
-            </div>
-          ) : workEntries.length === 1 && reasoningEntries.length === 0 && messageEntries.length === 0 ? (
-            <WorkTaskList entries={workEntries} revealOutput inRail />
+            <DirectReasoning entry={singleReasoning} query={query?.entryId === singleReasoning.id ? query.query : undefined} />
           ) : (
-            <WorkFoldEntries entries={row.entries} sourceThreadId={sourceThreadId} stagger={!query && row.entries.length <= 40} />
-          )}
-          {!isSettledTurn && (selected ? selected.length > 1 : row.entries.length > 1 || (Boolean(singleReasoning) && singleReasoning!.text.length > 1_600)) && (
-            <div className="conversation-work-footer">
-              <button type="button" className="conversation-work-collapse-btn" onClick={collapseAll}>
-                <ChevronUp size={12} aria-hidden="true" />
-                <span>收起</span>
-              </button>
-            </div>
+            <TraceSteps
+              entries={row.entries}
+              sourceThreadId={sourceThreadId}
+              revealOutput={row.entries.length === 1}
+              motion={row.entries.length <= 40 ? 'cascade' : undefined}
+            />
           )}
         </div>
       </DisclosureGrid>

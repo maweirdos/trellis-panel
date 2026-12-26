@@ -847,7 +847,6 @@ export const ConversationTimeline = memo(function ConversationTimeline({
               {item.kind === 'work-fold' ? <WorkLogDisclosure
                 row={item}
                 sourceThreadId={sourceThreadId}
-                leadingIdentity={item.settledTurn ? undefined : replyIdentity}
                 justSettled={justSettledFold}
                 view={revealRowId === item.id ? 'all' : workLogViews.get(item.id)}
                 onViewChange={view => setWorkLogView(item.id, view)}
@@ -977,7 +976,7 @@ function ConversationRow({
   }
   if (row.kind === 'relation') return <ConversationTimelineRelationRow item={row.item} onOpenRelatedThread={onOpenRelatedThread}
     onStopSubagent={onStopSubagent} stoppingChildThreadId={stoppingChildThreadId} />
-  if (row.kind === 'reasoning') return <ReasoningDisclosureRow entryId={row.id} text={row.text} streaming={row.streaming} durationMs={row.durationMs} leadingIdentity={leadingIdentity} />
+  if (row.kind === 'reasoning') return <ReasoningDisclosureRow entryId={row.id} text={row.text} streaming={row.streaming} startedAtMs={row.startedAtMs} durationMs={row.durationMs} leadingIdentity={leadingIdentity} />
   if (row.kind === 'notice') {
     if (row.variant === 'model-switch') {
       return (

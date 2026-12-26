@@ -14,7 +14,7 @@ import {
   applyConversationCommand, createConversationThread, describeConversationDriver, listAllConversationThreads, listConversationDrivers, listConversationModels,
   listConversationThreads, readConversationCommand, readConversationEventDelta, readConversationEvents, readConversationHistory,
   readConversationThread, readConversationThreadCommand, listConversationAttachments, readConversationAttachment,
-  readConversationTaskScope, releaseConversationAttachment, readConversationCheckpointDiff, searchAllConversationThreads, searchConversationThreads, stageConversationAttachment,
+  readConversationTaskScope, releaseConversationAttachment, readConversationCheckpointDiff, searchAllConversationThreads, searchConversationThreads, stageConversationAttachment, translateConversationReasoning,
 } from '@main/services/daemon-client/conversation'
 import { parseArtifactsSlashCommand } from '@main/services/open-artifact/intent'
 import { openArtifactService } from '@main/services/open-artifact/service'
@@ -59,6 +59,7 @@ const listSchema = runtimeBodies['runtime.conversationList'].extend(desktopConve
 const listAllSchema = z.object({ archived: z.boolean().optional(), query: z.string().trim().max(160).optional() }).strict()
 const searchSchema = runtimeBodies['runtime.conversationSearch'].extend(desktopConversationTaskFields)
 const checkpointDiffSchema = runtimeBodies['runtime.conversationCheckpointDiff'].extend(desktopTaskScope)
+const translateReasoningSchema = runtimeBodies['runtime.conversationTranslateReasoning'].extend(desktopTaskScope)
 const searchAllSchema = z.object({
   query: z.string().trim().min(1).max(160),
   archived: z.boolean().optional(),
@@ -377,6 +378,14 @@ export function registerConversationIpc(getMain: () => BrowserWindow | null): vo
     const { cwd, ...body } = parsed.data
     if (!scope.matchesRoot(cwd)) return changed()
     return inScope(scope, () => readConversationCheckpointDiff(scope.root, withTask(scope, body), scope.isCurrent))
+  }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
+
+  register(ipcInvoke.conversation.translateReasoning, (scope, [input, ...extra]) => {
+    const parsed = translateReasoningSchema.safeParse(input)
+    if (extra.length || !parsed.success) return invalid()
+    const { cwd, ...body } = parsed.data
+    if (!scope.matchesRoot(cwd)) return changed()
+    return inScope(scope, () => translateConversationReasoning(scope.root, withTask(scope, body), scope.isCurrent))
   }, 0, 0, true, ([input]) => Boolean(input && typeof input === 'object' && (!('task' in input) || input.task === undefined)))
 
   type ListAllResult = { ok: true; items: readonly ConversationAggregatedThread[] } | IpcFail

@@ -604,6 +604,7 @@ export const ipcInvoke = {
     search: 'conversation:search',
     searchAll: 'conversation:search-all',
     checkpointDiff: 'conversation:checkpoint-diff',
+    translateReasoning: 'conversation:translate-reasoning',
     usageLimits: 'conversation:usage-limits',
     read: 'conversation:read',
     command: 'conversation:command',

@@ -483,7 +483,8 @@ export class ClaudeDriver implements ConversationDriverSession {
       mcpServers,
       ...(artifactMcp ? { allowedTools: ['mcp__open-artifact__*'] } : {}),
       strictMcpConfig: true,
-      persistSession: id !== undefined,
+      persistSession: id !== undefined && !this.opts.ephemeral,
+      ...(this.opts.ephemeral ? { thinking: { type: 'disabled' as const } } : {}),
       includePartialMessages: true,
       extraArgs: { 'replay-user-messages': null },
       ...(id ? (resume ? { resume: id } : { sessionId: id }) : {}),
@@ -679,7 +680,7 @@ export class ClaudeDriver implements ConversationDriverSession {
       interactionMode: context?.interactionMode,
     })
     const thinkingBudget = mapEffortToClaudeThinkingBudget(turnConfig.reasoningEffort)
-    if (thinkingBudget !== undefined) {
+    if (thinkingBudget !== undefined && !this.opts.ephemeral) {
       await thread.query.setMaxThinkingTokens(thinkingBudget).catch(() => undefined)
     }
     if (!this.opts.ordinaryTask && !this.opts.managedExecution) {

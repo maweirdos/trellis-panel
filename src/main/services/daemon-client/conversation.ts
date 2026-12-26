@@ -2,7 +2,7 @@
 import type { ConversationAggregatedThread, ConversationThreadSummary } from '@shared/conversation/agent-binding'
 import type { ConversationAttachmentBytesInput, ConversationAttachmentContent, StagedConversationAttachment } from '@shared/conversation/attachments'
 import type { ConversationThreadCommandState, ConversationThreadEventPage, ConversationThreadHistoryPage, ConversationThreadSnapshot } from '@shared/conversation/command-runtime'
-import type { ConversationAggregatedSearchMatch, ConversationCheckpointDiffResult, ConversationCommandState, ConversationEventPage, ConversationSearchMatch } from '@shared/conversation/desktop'
+import type { ConversationAggregatedSearchMatch, ConversationCheckpointDiffResult, ConversationCommandState, ConversationEventPage, ConversationReasoningTranslation, ConversationSearchMatch } from '@shared/conversation/desktop'
 import type { ConversationDriverDescriptor } from '@shared/conversation/driverCatalog'
 import type { ConversationKnowledgeAttachment } from '@shared/conversation/knowledge-reference'
 import type { NativeConversationTask } from '@shared/conversation/task-native'
@@ -119,6 +119,23 @@ export const readConversationCheckpointDiff = async (
       isCurrent,
     )
     return { ok: true, result }
+  } catch (error) { return failure(error) }
+}
+
+export const translateConversationReasoning = async (
+  root: string,
+  input: RuntimeBody<'runtime.conversationTranslateReasoning'>,
+  isCurrent?: () => boolean,
+): Promise<Awaited<ReturnType<DesktopApi['conversationTranslateReasoning']>>> => {
+  try {
+    const translation = await runtimeCall<ConversationReasoningTranslation, 'runtime.conversationTranslateReasoning'>(
+      root,
+      'runtime.conversationTranslateReasoning',
+      input,
+      undefined,
+      isCurrent,
+    )
+    return { ok: true, translation }
   } catch (error) { return failure(error) }
 }
 

@@ -794,6 +794,7 @@ const api = {
   conversationSearch: (root: string, input: Parameters<DesktopApi['conversationSearch']>[1]) => ipcRenderer.invoke(ipcInvoke.conversation.search, root, input),
   conversationSearchAll: (input: Parameters<DesktopApi['conversationSearchAll']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.searchAll, input),
   conversationCheckpointDiff: (input: Parameters<DesktopApi['conversationCheckpointDiff']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.checkpointDiff, input),
+  conversationTranslateReasoning: (input: Parameters<DesktopApi['conversationTranslateReasoning']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.translateReasoning, input),
   conversationUsageLimits: (options?: Parameters<DesktopApi['conversationUsageLimits']>[0]) => ipcRenderer.invoke(ipcInvoke.conversation.usageLimits, options),
   conversationRead: (threadId: string, root: string, task?: Parameters<DesktopApi['conversationTaskScope']>[0], observationId?: string) =>
     ipcRenderer.invoke(ipcInvoke.conversation.read, threadId, root, ...(observationId !== undefined ? [task, observationId] : task === undefined ? [] : [task])),

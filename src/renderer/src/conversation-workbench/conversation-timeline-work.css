@@ -512,7 +512,7 @@
   margin-block: var(--my-space-2) var(--my-space-4);
 }
 
-.conversation-work-single > .conversation-work-cmd-card:not([data-open='true']) > .conversation-work-cmd-heading .conversation-work-cmd-summary {
+.conversation-work-cmd-card[data-standalone='true'] > .conversation-work-cmd-heading .conversation-work-cmd-summary {
   padding-inline-start: var(--my-space-6);
   gap: var(--my-space-7);
 }
@@ -647,10 +647,7 @@
   margin-inline-start: 0;
 }
 
-.conversation-work-trigger:focus-visible,
-.conversation-work-outcome:focus-visible,
-.conversation-work-summary-trigger:focus-visible,
-.conversation-work-collapse-btn:focus-visible {
+.my-root :is(.conversation-work-trigger, .conversation-work-outcome, .conversation-work-summary-trigger, .conversation-work-cmd-trigger, .conversation-work-collapse-btn)[type='button']:focus-visible {
   outline: var(--my-focus-width) solid var(--my-focus-ring);
   outline-offset: calc(-1 * var(--my-focus-width));
 }
@@ -697,24 +694,26 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: var(--my-space-4);
-  margin-inline: 0;
+  margin-inline-start: calc(-1 * var(--my-space-4));
 }
 
+/* Stacked step marks: each tile overlaps the previous one and hides the line beneath it. */
 .conversation-work-summary-icon {
   display: inline-flex;
   flex: none;
-  width: 1rem;
-  height: 1rem;
+  width: var(--my-space-24);
+  height: var(--my-space-24);
   align-items: center;
   justify-content: center;
-  color: var(--my-txt-tertiary);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: inset 0 0 0 1px var(--my-border-subtle);
+  color: var(--my-txt-secondary);
+  animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) backwards;
 }
 
-.conversation-work-summary-kind {
-  flex: none;
-  color: var(--my-txt-secondary);
-  font-weight: var(--my-weight-medium);
+.conversation-work-summary-icon + .conversation-work-summary-icon {
+  margin-inline-start: calc(-1 * var(--my-space-6));
 }
 
 .conversation-work-dot {
@@ -722,6 +721,10 @@
   color: var(--my-txt-tertiary);
   opacity: 0.65;
   user-select: none;
+}
+
+.conversation-work-summary-hint > .conversation-work-dot {
+  margin-inline-end: var(--my-space-4);
 }
 
 .conversation-work-summary-hint {
@@ -732,6 +735,17 @@
   white-space: nowrap;
   color: var(--my-txt-tertiary);
   font-weight: var(--my-weight-normal);
+}
+
+/* A header too narrow for a readable phrase keeps the counts and drops the hint. */
+.conversation-work-group-header {
+  container: conversation-work-header / inline-size;
+}
+
+@container conversation-work-header (max-width: 34rem) {
+  .conversation-work-summary-hint {
+    display: none;
+  }
 }
 
 .conversation-work-duration {
@@ -825,113 +839,68 @@
 }
 
 .conversation-work-trigger:hover:not([aria-expanded='true']) > .conversation-work-chevron,
-.conversation-work-summary-trigger:hover:not(:disabled):not([aria-expanded='true']) > .conversation-work-chevron,
-.conversation-reasoning-trigger:hover:not(:disabled):not([aria-expanded='true']) > .conversation-work-chevron {
+.conversation-work-summary-trigger:hover:not(:disabled):not([aria-expanded='true']) > .conversation-work-chevron {
   transform: translateX(2px);
 }
 
 .conversation-work-trigger[aria-expanded='true'] > .conversation-work-chevron,
-.conversation-work-summary-trigger[aria-expanded='true'] > .conversation-work-chevron,
-.conversation-reasoning-trigger[aria-expanded='true'] > .conversation-work-chevron {
+.conversation-work-summary-trigger[aria-expanded='true'] > .conversation-work-chevron {
   transform: rotate(90deg);
 }
 
-/* Reasoning Disclosure: quiet collapsed header, live scrolling streaming ticker, vertical guide rail on expand */
-.conversation-reasoning-heading {
+/* Thinking step: shares the tool card; its first line stands in for the body while folded. */
+.conversation-reasoning-headline {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--my-txt-tertiary);
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-reasoning-row[data-open='true'] .conversation-reasoning-headline {
+  opacity: 0;
+}
+
+/* Original and translation swap in place. */
+.conversation-reasoning-prose[data-swapped='true'] {
+  animation: my-fade-enter var(--my-motion-page) var(--my-ease-out) backwards;
+}
+
+.conversation-reasoning-translation-error {
   display: flex;
   align-items: center;
   gap: var(--my-space-4);
-  min-width: 0;
-  padding-block: var(--my-space-1);
-  border-bottom: 1px solid transparent;
-  transition: border-color var(--my-motion-fast) var(--my-ease-out);
+  margin-block-end: calc(-1 * var(--my-space-6));
+  padding: var(--my-space-6) var(--my-space-12) 0;
+  color: var(--my-txt-danger-primary);
+  font-size: var(--my-text-xs);
+  animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) backwards;
 }
 
-.conversation-reasoning-row[data-open='true'] > .conversation-reasoning-heading {
-  position: sticky;
-  top: var(--conversation-work-sticky-top, 0px);
-  z-index: 2;
-  background: var(--conversation-canvas, var(--my-bg-canvas));
+.conversation-reasoning-direct .conversation-reasoning-translation-error {
+  padding-inline: 0;
 }
 
-.conversation-reasoning-row[data-open='true'] > .conversation-reasoning-heading[data-stuck='true'] {
-  border-bottom-color: var(--my-border-subtle);
+/* Lighter than the header strip it sits in. */
+.my-root .conversation-reasoning-language {
+  margin-inline-start: var(--my-space-4);
+  padding: 1px;
 }
 
-.conversation-reasoning-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--my-space-7);
-  min-width: 0;
-  max-width: 100%;
-  min-height: var(--my-space-28);
-  padding: var(--my-space-3) var(--my-space-8) var(--my-space-3) var(--my-space-6);
-  border: 0;
-  border-radius: var(--my-radius-base);
-  background: transparent;
-  color: var(--my-txt-secondary);
-  cursor: pointer;
-  font-size: var(--my-text-activity);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.45;
-  text-align: start;
-  user-select: none;
-  transition: color var(--my-motion-fast) var(--my-ease-out),
-    background-color var(--my-motion-fast) var(--my-ease-out);
+.my-root .conversation-reasoning-language .my-segment.my-segment-label {
+  height: var(--my-space-20);
+  padding-inline: var(--my-space-6);
+  font-size: var(--my-text-2xs);
 }
 
-.conversation-reasoning-trigger.is-streaming {
-  width: 100%;
+.conversation-reasoning-direct > .my-tooltip-anchor {
+  margin-inline-start: calc(-1 * var(--my-space-6));
 }
 
-.conversation-reasoning-row[data-nested='true'] .conversation-reasoning-trigger {
-  padding-inline: var(--my-space-10);
-}
-
-.conversation-reasoning-trigger:hover:not(:disabled) {
-  background: var(--my-bg-layer-transparent-hover);
-  color: var(--my-txt-primary);
-}
-
-.conversation-reasoning-trigger:active:not(:disabled) {
-  background: var(--my-bg-layer-transparent-active);
-}
-
-.conversation-reasoning-trigger:focus-visible {
-  outline: var(--my-focus-width) solid var(--my-focus-ring);
-  outline-offset: calc(-1 * var(--my-focus-width));
-}
-
-.conversation-reasoning-trigger:disabled {
-  cursor: default;
-}
-
-.conversation-reasoning-label {
-  flex: none;
-  color: var(--my-txt-secondary);
-  font-weight: var(--my-weight-normal);
-}
-
-.conversation-reasoning-trigger:hover:not(:disabled) .conversation-reasoning-label,
-.conversation-reasoning-row[data-open='true'] .conversation-reasoning-label {
-  color: var(--my-txt-primary);
-}
-
-.conversation-reasoning-duration {
-  flex: none;
-  color: var(--my-txt-tertiary);
-  font-size: var(--my-text-activity);
-  font-weight: var(--my-weight-normal);
-  white-space: nowrap;
-}
-
-.conversation-reasoning-trigger .conversation-work-chevron {
-  opacity: 0.45;
-}
-
-.conversation-reasoning-trigger:is(:hover, :focus-visible, [aria-expanded='true']) .conversation-work-chevron {
-  color: var(--my-txt-secondary);
-  opacity: 1;
+.conversation-reasoning-direct > .conversation-reasoning-language {
+  margin-inline-start: 0;
 }
 
 /* Live streaming horizontal scrolling reasoning ticker with dynamic left edge fade */
@@ -961,19 +930,9 @@
 
 .conversation-reasoning-panel {
   min-width: 0;
-  padding: var(--my-space-2) 0 var(--my-space-8);
-}
-
-/* Calm 1.5px vertical thread line centered mathematically under the 16px Brain icon (6px + 8px = 14px) */
-.conversation-reasoning-rail {
-  min-width: 0;
-  margin-inline-start: 13px;
-  padding-inline-start: var(--my-space-14);
-  border-inline-start: 1.5px solid var(--my-border-subtle-1);
-}
-
-.conversation-reasoning-row[data-nested='true'] .conversation-reasoning-rail {
-  margin-inline-start: 17px;
+  margin: 0 1px 1px;
+  overflow: clip;
+  border-radius: 0 0 var(--my-radius-base) var(--my-radius-base);
 }
 
 .conversation-reasoning-direct {
@@ -999,68 +958,102 @@
 }
 
 .conversation-work-steps {
+  --conversation-work-step-gap: var(--my-space-5);
+  --conversation-work-rail: color-mix(in oklab, var(--my-txt-info-primary) 34%, var(--my-border-subtle));
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--my-space-5);
+  gap: var(--conversation-work-step-gap);
   min-width: 0;
 }
 
 .conversation-work-trace-live > .conversation-work-steps {
-  gap: var(--my-space-2);
+  --conversation-work-step-gap: var(--my-space-2);
+}
+
+.conversation-work-step,
+.conversation-work-step-body {
+  min-width: 0;
 }
 
 .conversation-work-step {
   position: relative;
-  min-width: 0;
 }
 
-/* Per-step rail connector aligned to the 14px leading-icon spine (26px - 12.5px = 13.5px..14.5px) */
+/* Rail between two nodes, on the spine under the header's leading tile. A new node makes the previous step draw it. */
 .conversation-work-step:not(:last-child)::after {
   content: '';
   position: absolute;
-  inset-inline-start: -12.5px;
-  top: 14px;
-  bottom: calc(-1 * var(--my-space-5) - 14px);
-  width: 1px;
-  background: var(--my-border-subtle);
+  inset-inline-start: -12.75px;
+  top: 21px;
+  bottom: calc(-1 * var(--conversation-work-step-gap) - 7px);
+  width: 1.5px;
+  background: var(--conversation-work-rail);
+  transform-origin: center top;
   pointer-events: none;
-  z-index: 0;
 }
 
-.conversation-work-trace-live .conversation-work-step:not(:last-child)::after {
-  bottom: calc(-1 * var(--my-space-2) - 14px);
+.conversation-work-node {
+  position: absolute;
+  inset-inline-start: -15px;
+  top: 11px;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--my-radius-round);
+  background: color-mix(in oklab, var(--my-txt-info-primary) 62%, var(--conversation-canvas, var(--my-bg-canvas)));
+  color: var(--my-txt-info-primary);
+  pointer-events: none;
+  transition: background-color var(--my-motion-normal) var(--my-ease-out);
 }
 
-/* Calm 5px step dot centered mathematically on the 1px rail (26px - 14.5px + 2.5px = 14px) */
-.conversation-work-step::before {
+.my-root .conversation-work-node.my-signal-pulse {
+  position: absolute;
+}
+
+.conversation-work-step[data-empty='true'] > .conversation-work-node {
+  background: var(--conversation-canvas, var(--my-bg-canvas));
+  box-shadow: inset 0 0 0 1.5px var(--conversation-work-rail);
+}
+
+.conversation-work-step[data-state='failed'] > .conversation-work-node {
+  background: color-mix(in oklab, var(--my-txt-danger-primary) 62%, var(--conversation-canvas, var(--my-bg-canvas)));
+}
+
+.conversation-work-step:is([data-state='cancelled'], [data-state='unknown']) > .conversation-work-node {
+  background: var(--my-border-strong);
+}
+
+.conversation-work-step[data-state='running'] > .conversation-work-node,
+.conversation-work-step:not([data-state='failed']):has(> .conversation-work-step-body > [data-open='true']) > .conversation-work-node {
+  background: var(--my-txt-info-primary);
+}
+
+/* Rows without a chevron still end on the shared duration column. */
+.conversation-work-step .conversation-work-row {
+  padding-inline-end: var(--my-space-28);
+}
+
+.conversation-work-step .conversation-work-line {
+  min-height: var(--my-space-24);
+}
+
+/* Live window: the oldest visible step recedes before it leaves; the stub shows the rail continues above. */
+.conversation-work-trace-live .conversation-work-step-body {
+  transition: opacity var(--my-motion-normal) var(--my-ease-out);
+}
+
+.conversation-work-trace-live[data-clipped='true'] .conversation-work-step:first-child:not([data-state='running']) > .conversation-work-step-body:not(:hover, :focus-within, :has([data-open='true'])) {
+  opacity: 0.7;
+}
+
+.conversation-work-trace-live[data-clipped='true'] > .conversation-work-steps::before {
   content: '';
   position: absolute;
-  inset-inline-start: -14.5px;
-  top: 12px;
-  width: 5px;
-  height: 5px;
-  border-radius: var(--my-radius-full);
-  background: var(--my-border-strong);
-  box-shadow: 0 0 0 3px var(--conversation-canvas, var(--my-bg-canvas));
+  inset-inline-start: 13.25px;
+  top: calc(-1 * var(--my-space-4));
+  width: 1.5px;
+  height: 12px;
+  background: linear-gradient(to top, color-mix(in oklab, var(--my-txt-info-primary) 34%, var(--my-border-subtle)), transparent);
   pointer-events: none;
-  z-index: 1;
-  transition: background-color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.conversation-work-step[data-empty='true']::before {
-  background: var(--conversation-canvas, var(--my-bg-canvas));
-  box-shadow:
-    inset 0 0 0 1.5px var(--my-border-strong),
-    0 0 0 3px var(--conversation-canvas, var(--my-bg-canvas));
-}
-
-.conversation-work-step[data-state='failed']::before {
-  background: color-mix(in oklab, var(--my-txt-danger-primary) 42%, var(--my-border-strong));
-}
-
-.conversation-work-step:has([data-open='true'])::before,
-.conversation-work-step[data-state='running']::before {
-  background: var(--my-txt-info-primary);
 }
 
 .conversation-work-trace .conversation-message-assistant {
@@ -1121,7 +1114,7 @@
 
 .conversation-settled-subphase .conversation-work-group[data-variant='nested'],
 .conversation-settled-subphase .conversation-work-single[data-variant='nested'],
-.conversation-settled-subphase .conversation-reasoning-row[data-nested='true'] {
+.conversation-settled-subphase .conversation-reasoning-row {
   margin-block: 0;
 }
 
@@ -1130,12 +1123,14 @@
   padding-block: 0;
 }
 
-.conversation-settled-subphase .conversation-work-summary-trigger,
-.conversation-settled-subphase .conversation-reasoning-row[data-nested='true'] .conversation-reasoning-trigger {
+.conversation-settled-subphase .conversation-work-summary-trigger {
   padding-inline: var(--my-space-4) var(--my-space-8);
 }
 
-.conversation-settled-subphase .conversation-work-single[data-variant='nested'] > .conversation-work-cmd-card:not([data-open='true']) > .conversation-work-cmd-heading .conversation-work-cmd-summary,
+.conversation-settled-flow-item > .conversation-settled-subphase > .conversation-reasoning-row > .conversation-work-cmd-heading .conversation-work-cmd-summary {
+  padding-inline-start: var(--my-space-6);
+}
+
 .conversation-settled-subphase .conversation-work-single[data-variant='nested'] .conversation-work-row {
   padding-inline: var(--my-space-4) var(--my-space-8);
 }
@@ -1143,10 +1138,6 @@
 .conversation-settled-subphase .conversation-work-group[data-variant='nested'] > .conversation-turn-details .conversation-work-trace {
   margin: var(--my-space-4) 0 var(--my-space-6);
   padding-inline-start: var(--my-space-24);
-}
-
-.conversation-settled-subphase .conversation-reasoning-row[data-nested='true'] .conversation-reasoning-rail {
-  margin-inline-start: 11px;
 }
 
 /* Expressive Motion Choreography: Live arrival, Live→Settled handoff & cascaded disclosure */
@@ -1243,7 +1234,15 @@
     transform: translate3d(0, var(--my-motion-shift-sm), 0);
   }
   to {
-    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes conversation-work-rail-draw {
+  from {
+    transform: scaleY(0);
+  }
+  to {
     transform: none;
   }
 }
@@ -1288,8 +1287,23 @@
   animation: conversation-work-step-cascade-in var(--my-motion-reveal) var(--my-ease-spring) var(--my-stagger-delay, 0ms) backwards;
 }
 
-.conversation-work-trace-live .conversation-work-step {
+.conversation-work-step[data-stagger='true']:not(:last-child)::after {
+  animation: conversation-work-rail-draw var(--my-motion-normal) var(--my-ease-out) calc(var(--my-stagger-delay, 0ms) + var(--my-motion-press)) backwards;
+}
+
+/* The wrapper stays untransformed so useFlipList reads its settled position. */
+.conversation-work-trace-live .conversation-work-step > :is(.conversation-work-node, .conversation-work-step-body) {
   animation: conversation-live-step-in var(--my-motion-reveal) var(--my-ease-spring) backwards;
+}
+
+.conversation-work-trace-live .conversation-work-step:not(:last-child)::after {
+  animation: conversation-work-rail-draw var(--my-motion-normal) var(--my-ease-out) backwards;
+}
+
+/* Spinner hands over to the step's own icon and its final duration in place. */
+.conversation-work-trace-live .conversation-work-icon svg:not(.animate-spin),
+.conversation-work-trace-live .conversation-work-duration {
+  animation: my-fade-enter var(--my-motion-normal) var(--my-ease-out) backwards;
 }
 
 .conversation-disclosure-ghost {
@@ -1333,8 +1347,11 @@
   user-select: text;
 }
 
-.conversation-reasoning-prose {
+.conversation-reasoning-direct .conversation-reasoning-prose {
   padding: var(--my-space-2) 0;
+}
+
+.conversation-reasoning-prose {
   color: var(--my-txt-tertiary);
   line-height: 1.7;
 }
@@ -1485,14 +1502,6 @@
   display: flex;
   align-items: center;
   padding: var(--my-space-2) var(--my-space-6) var(--my-space-6);
-}
-
-.conversation-reasoning-panel > .conversation-work-item-footer {
-  padding: var(--my-space-2) 0 var(--my-space-2);
-}
-
-.conversation-reasoning-panel .conversation-work-collapse-btn {
-  margin-inline-start: calc(-1 * var(--my-space-4));
 }
 
 .conversation-work-footer {
@@ -1653,13 +1662,13 @@
   .conversation-work-chevron,
   .conversation-work-trigger,
   .conversation-work-summary-trigger,
-  .conversation-reasoning-trigger,
   .conversation-work-row,
-  .conversation-work-step::before,
+  .conversation-work-node,
+  .conversation-work-step-body,
   .conversation-work-collapse-btn,
   .conversation-work-heading,
   .conversation-work-group-header,
-  .conversation-reasoning-heading,
+  .conversation-reasoning-headline,
   .conversation-work-command-controls,
   .conversation-work-cmd-card,
   .conversation-work-cmd-heading,
@@ -1676,7 +1685,14 @@
   [data-conversation-row-id][data-just-settled='true'],
   .conversation-settled-flow-item[data-stagger='true'],
   .conversation-work-step[data-stagger='true'],
-  .conversation-work-trace-live .conversation-work-step {
+  .conversation-work-step[data-stagger='true']:not(:last-child)::after,
+  .conversation-work-summary-icon,
+  .conversation-reasoning-prose[data-swapped='true'],
+  .conversation-reasoning-translation-error,
+  .conversation-work-trace-live .conversation-work-step > :is(.conversation-work-node, .conversation-work-step-body),
+  .conversation-work-trace-live .conversation-work-step:not(:last-child)::after,
+  .conversation-work-trace-live .conversation-work-icon svg:not(.animate-spin),
+  .conversation-work-trace-live .conversation-work-duration {
     animation: none;
   }
 
@@ -1685,8 +1701,7 @@
   }
 
   .conversation-work-trigger:hover:not([aria-expanded='true']) > .conversation-work-chevron,
-  .conversation-work-summary-trigger:hover:not(:disabled):not([aria-expanded='true']) > .conversation-work-chevron,
-  .conversation-reasoning-trigger:hover:not(:disabled):not([aria-expanded='true']) > .conversation-work-chevron {
+  .conversation-work-summary-trigger:hover:not(:disabled):not([aria-expanded='true']) > .conversation-work-chevron {
     transform: none;
   }
 }
@@ -2003,11 +2018,6 @@
 .conversation-work-cmd-trigger:hover:not(:disabled) {
   background: var(--my-bg-layer-transparent-hover);
   color: var(--my-txt-primary);
-}
-
-.conversation-work-cmd-trigger:focus-visible {
-  outline: var(--my-focus-width) solid var(--my-focus-ring);
-  outline-offset: calc(-1 * var(--my-focus-width));
 }
 
 .conversation-work-cmd-trigger:active:not(:disabled) {

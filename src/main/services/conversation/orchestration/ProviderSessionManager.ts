@@ -65,6 +65,9 @@ const IDLE_DRIVER_TTL_MS = 2 * 60_000
 const IDLE_OVER_CAP_TTL_MS = 60_000
 const MAX_IDLE_DRIVERS = 1
 
+/** 单次文字任务的进程范围：禁用工具，不保存原生会话。 */
+export const TEXT_TASK_SCOPE = 'text-task'
+
 export const driverSlotKey = (instanceId: string, cwd: string, ownerScope?: string): string =>
   JSON.stringify(ownerScope === undefined ? [instanceId, pathKey(cwd)] : [instanceId, pathKey(cwd), ownerScope])
 
@@ -348,6 +351,7 @@ export class ProviderSessionManager {
           : this.ports.directory,
         cwd,
         ...(identity.ordinaryTask && { ordinaryTask: true as const }),
+        ...(identity.ownerScope === TEXT_TASK_SCOPE && { ephemeral: true as const }),
         assertCanSpawn: () => {
           this.ports.assertOwner()
           if (this.ports.isClosing() || openPhase === 'abandoned') {
