@@ -78,7 +78,7 @@ export function buildSubscriptionCycleItems(
           ? `${Math.round(win.windowMinutes / 60)}h`
           : `${Math.round(win.windowMinutes / (24 * 60))}d`
       const used = win.usedPercent
-      const remaining = win.remainingPercent ?? (used !== null ? Math.max(0, 100 - used) : null)
+      const remaining = snap.issue ? null : win.remainingPercent ?? (used !== null ? Math.max(0, 100 - used) : null)
 
       list.push({
         id: `${snap.providerId}:${win.id}`,
@@ -283,7 +283,7 @@ export function UsageCyclePicker({
 
   if (cycles.length === 0) return null
 
-  const activeTone = activeItem ? resolveQuotaMeterTone(activeItem.remainingPercent) : 'healthy'
+  const activeTone = activeItem ? resolveQuotaMeterTone(activeItem.remainingPercent) : 'unknown'
 
   return (
     <Dropdown

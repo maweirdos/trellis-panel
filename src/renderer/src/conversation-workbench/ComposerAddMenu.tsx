@@ -2,6 +2,7 @@ import { Columns2, Compass, FolderKanban, Gauge, Link2, Network, Paperclip, Plus
 import { useRef, useState, type JSX } from 'react'
 import { useMy } from '@/my/store'
 import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem } from '@/my/ui'
+import { QUOTA_ISSUE_LABEL } from '@/pages/settings/usage/quota-issue'
 import { useApp } from '@/store'
 import { ComposerMultiModelView, type ComposerMultiModelConfig } from './ComposerMultiModelPicker'
 import { ComposerUsageLimitsView, useComposerUsageLimits } from './ComposerUsageLimits'
@@ -55,7 +56,7 @@ export function ComposerAddMenu({
   const showMultiModel = Boolean(multiModel && multiModel.models.length >= 2)
   const compareCount = multiModel?.selectedModels.length ?? 0
   const hasModeOrTools = Boolean(planMode || showMultiModel || usage.available || onCollaborate)
-  const usageBadge = usage.primaryWindow?.remainingPercent != null
+  const usageBadge = usage.issue ? QUOTA_ISSUE_LABEL[usage.issue] : usage.primaryWindow?.remainingPercent != null
     ? `剩 ${Math.round(usage.primaryWindow.remainingPercent)}%`
     : usage.highestPercent !== null
       ? `剩 ${Math.round(Math.max(0, 100 - usage.highestPercent))}%`

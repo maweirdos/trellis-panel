@@ -2127,6 +2127,11 @@
   font-weight: var(--my-weight-medium);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+  transition: color var(--my-motion-normal) var(--my-ease-out);
+}
+
+.my-root .usage-tg-gauge-pct[data-tone='unknown'] {
+  color: var(--my-txt-tertiary);
 }
 
 .my-root .usage-tg-gauge-pct[data-tone='healthy'] {
@@ -2158,6 +2163,10 @@
   border-radius: var(--my-radius-full);
   background: var(--my-bg-layer-3);
   transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .usage-led-seg[data-tone='unknown'] {
+  background: var(--my-txt-icon-tertiary);
 }
 
 .my-root .usage-led-seg[data-tone='healthy'] {
@@ -2245,8 +2254,26 @@
   color: var(--my-txt-tertiary);
 }
 
-.my-root .usage-tg-card-note[data-error='true'] {
-  color: var(--my-txt-danger-primary);
+.my-root .usage-tg-issue {
+  padding: var(--my-space-6) var(--my-space-18);
+}
+
+.my-root .usage-tg-issue > .my-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.my-root .usage-tg-issue .my-feedback-actions {
+  margin: 0 0 0 auto;
+}
+
+.my-root .usage-tg-issue .my-disclosure {
+  flex: 1 0 100%;
+}
+
+.my-root .usage-tg-card > .my-disclosure:not(:last-child) .usage-tg-issue {
+  border-bottom: 1px solid var(--my-border-subtle);
 }
 
 /* 按量计费 / 无订阅窗口厂商：单行紧凑轻条 */

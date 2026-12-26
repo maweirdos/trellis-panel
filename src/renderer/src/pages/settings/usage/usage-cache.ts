@@ -12,11 +12,12 @@ import type {
  * - steady  (46-65%): --my-meter-steady  / --my-txt-meter-steady （平稳）
  * - caution (21-45%): --my-meter-caution / --my-txt-meter-caution（偏紧）
  * - critical (<=20%): --my-meter-critical / --my-txt-meter-critical（告急）
+ * - unknown (无当前读数): 中性色，不表达健康与否
  */
-export type MeterSemanticTone = 'healthy' | 'steady' | 'caution' | 'critical'
+export type MeterSemanticTone = 'healthy' | 'steady' | 'caution' | 'critical' | 'unknown'
 
 export function resolveQuotaMeterTone(remainingPercent: number | null): MeterSemanticTone {
-  if (remainingPercent === null || !Number.isFinite(remainingPercent)) return 'healthy'
+  if (remainingPercent === null || !Number.isFinite(remainingPercent)) return 'unknown'
   if (remainingPercent <= 20) return 'critical'
   if (remainingPercent <= 45) return 'caution'
   if (remainingPercent <= 65) return 'steady'
@@ -33,6 +34,8 @@ export function quotaMeterFillVar(tone: MeterSemanticTone): string {
       return 'var(--my-meter-steady)'
     case 'healthy':
       return 'var(--my-meter-healthy)'
+    case 'unknown':
+      return 'var(--my-txt-icon-tertiary)'
   }
 }
 
@@ -77,7 +80,7 @@ function providerQuotaSignature(snap: ProviderQuotaSnapshot): string {
   const life = snap.lifetime
     ? `${snap.lifetime.lifetimeTokens ?? ''}:${snap.lifetime.peakDailyTokens ?? ''}:${snap.lifetime.currentStreakDays ?? ''}`
     : ''
-  return `${snap.id}#${snap.fetchedAt}#${snap.status}#${snap.accountLabel ?? ''}#${snap.plan ?? ''}#${snap.message ?? ''}#${credits}#${life}#${wins}`
+  return `${snap.id}#${snap.fetchedAt}#${snap.issueDetail ?? ''}#${snap.status}#${snap.issue ?? ''}#${snap.accountLabel ?? ''}#${snap.plan ?? ''}#${snap.message ?? ''}#${credits}#${life}#${wins}`
 }
 
 /** 计算配额快照业务签名（忽略纯 cached 标记与无实质变化的重复推送，用于静默刷新防抖） */

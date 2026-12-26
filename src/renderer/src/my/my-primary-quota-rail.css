@@ -23,11 +23,6 @@
   display: block;
   width: 20px;
   height: 20px;
-  transition: transform var(--my-motion-fast) var(--my-ease-spring);
-}
-
-.my-root .my-primary-quota-btn:hover .my-primary-quota-svg {
-  transform: scale(1.06);
 }
 
 .my-root .my-primary-quota-track {
@@ -55,15 +50,19 @@
   fill: var(--my-txt-meter-critical);
 }
 
+.my-root .my-primary-quota-btn[data-issue] .my-primary-quota-value {
+  fill: var(--my-txt-warning-primary);
+}
+
+.my-root .my-primary-quota-btn[data-issue] .my-primary-quota-track {
+  stroke: color-mix(in oklab, var(--my-txt-warning-primary) 55%, transparent);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .my-root .my-primary-quota-btn {
     animation: none;
   }
-  .my-root .my-primary-quota-svg,
   .my-root .my-primary-quota-arc {
     transition: none;
-  }
-  .my-root .my-primary-quota-btn:hover .my-primary-quota-svg {
-    transform: none;
   }
 }

@@ -8,16 +8,18 @@ import { writeAtomic } from '@main/platform/files'
 import { decryptKeyOf } from '@main/services/ai'
 import { resolveClaudeSdkExecutablePath } from '@main/services/conversation/providers/claude/config'
 import { resolveCodexCommand } from '@main/services/conversation/providers/codex/config'
-import { readConversationUsageLimits } from '@main/services/conversation/providers/usage-limits'
+import { readCodexTranscriptLimits } from '@main/services/conversation/providers/usage-limits'
 import { proxiedFetch } from '@main/services/proxy'
 import { getSettings } from '@main/services/store'
-import type {
-  CustomUsageSourceInput,
-  ProviderQuotaSnapshot,
-  UsageCreditBalance,
-  UsageLifetimeSummary,
-  UsageQuotaWindow,
-  UsageResetCreditSummary,
+import {
+  forgetFinishedWindows,
+  type CustomUsageSourceInput,
+  type ProviderQuotaSnapshot,
+  type UsageCreditBalance,
+  type UsageLifetimeSummary,
+  type UsageQuotaIssue,
+  type UsageQuotaWindow,
+  type UsageResetCreditSummary,
 } from '@shared/model-usage'
 import type { ModelProvider } from '@shared/types'
 import { decryptUsageSecret, modelUsageDirectory, type StoredCustomUsageSource, type StoredModelUsageConfig } from './config'
@@ -285,6 +287,12 @@ function maskEmail(email: string | null | undefined): string | null {
   return email.trim()
 }
 
+const SIGNED_OUT_RE = /\b401\b|unauthori[sz]ed|token_(?:revoked|expired|invalidated)|invalidated oauth|not (?:logged|signed) in|log ?in required|please (?:log|sign) in|authentication required/i
+
+function classifyQuotaIssue(detail: string): UsageQuotaIssue {
+  return SIGNED_OUT_RE.test(detail) ? 'signed-out' : 'unreachable'
+}
+
 function redactErrorText(message: string, secrets: readonly string[]): string {
   let text = message
   for (const secret of secrets) {
@@ -352,47 +360,42 @@ async function probeCodexOfficialQuota(): Promise<ProviderQuotaSnapshot> {
   const fetchedAt = new Date().toISOString()
   const complianceNote = '仅通过本机未修改的 codex app-server 官方 JSON-RPC（account/read、account/rateLimits/read、account/usage/read）查询。'
 
-  const buildFallback = (reason?: string): ProviderQuotaSnapshot => {
-    const localReport = readConversationUsageLimits({ bypassCache: true })
-    const codexLocal = localReport.providers.find((p) => p.provider === 'codex')
-    if (codexLocal && codexLocal.windows.length > 0) {
-      return {
-        id: 'official:codex',
-        providerId: 'codex',
-        category: 'official-cli',
-        label: 'Codex',
-        brand: 'codex',
-        status: 'partial',
-        channel: 'local-logs',
-        channelLabel: '本地会话回退',
-        complianceNote,
-        plan: formatCodexPlan(codexLocal.plan),
-        windows: codexLocal.windows.map((win) => ({
-          id: win.id,
-          label: win.label,
-          usedPercent: win.usedPercent,
-          remainingPercent: win.usedPercent !== null ? clampPercent(100 - win.usedPercent) : null,
-          resetsAt: win.resetsAt,
-        })),
-        fetchedAt,
-        cached: false,
-        message: reason ? `官方 RPC 暂不可用（${reason}），已回退展示本地会话记录中的最近限额。` : undefined,
-      }
+  const base = {
+    id: 'official:codex',
+    providerId: 'codex',
+    category: 'official-cli',
+    label: 'Codex',
+    brand: 'codex',
+    complianceNote,
+    cached: false,
+  } as const
+
+  const fail = (detail: string): ProviderQuotaSnapshot => {
+    const problem = { issue: classifyQuotaIssue(detail), issueDetail: redactErrorText(detail, []) }
+    const transcript = readCodexTranscriptLimits()
+    const windows = (['primary', 'secondary'] as const).flatMap((id): UsageQuotaWindow[] => {
+      const win = transcript?.[id]
+      return win ? [{
+        id,
+        label: formatWindowMinutesLabel(win.windowMinutes, id === 'primary' ? '主限额' : '周限'),
+        usedPercent: clampPercent(win.usedPercent),
+        remainingPercent: clampPercent(100 - win.usedPercent),
+        resetsAt: win.resetsAt,
+        windowMinutes: win.windowMinutes ?? null,
+      }] : []
+    })
+    if (!transcript || windows.length === 0) {
+      return { ...base, ...problem, status: 'error', channel: 'official-rpc', channelLabel: '官方 RPC · codex app-server', windows: [], fetchedAt }
     }
     return {
-      id: 'official:codex',
-      providerId: 'codex',
-      category: 'official-cli',
-      label: 'Codex',
-      brand: 'codex',
-      status: 'unconfigured',
-      channel: 'official-rpc',
-      channelLabel: '官方 RPC · codex app-server',
-      complianceNote,
-      windows: [],
-      fetchedAt,
-      cached: false,
-      message: reason ?? '未检测到本机 Codex CLI，安装并登录后即可读取官方配额。',
+      ...base,
+      ...problem,
+      status: 'stale',
+      channel: 'local-logs',
+      channelLabel: '本机会话记录',
+      plan: formatCodexPlan(transcript.planType),
+      windows,
+      fetchedAt: new Date(transcript.timestampMs).toISOString(),
     }
   }
 
@@ -401,7 +404,16 @@ async function probeCodexOfficialQuota(): Promise<ProviderQuotaSnapshot> {
     launch = resolveDirectCodexBinaryFromEnv(process.env)
       ?? resolveDirectCodexLaunch(await resolveCodexCommand(process.env))
   } catch (error) {
-    return buildFallback(error instanceof Error ? error.message : '未找到 Codex CLI')
+    return {
+      ...base,
+      status: 'unconfigured',
+      channel: 'official-rpc',
+      channelLabel: '官方 RPC · codex app-server',
+      windows: [],
+      fetchedAt,
+      message: '未检测到 Codex CLI',
+      issueDetail: redactErrorText(error instanceof Error ? error.message : String(error), []),
+    }
   }
 
   return new Promise<ProviderQuotaSnapshot>((resolve) => {
@@ -440,7 +452,7 @@ async function probeCodexOfficialQuota(): Promise<ProviderQuotaSnapshot> {
 
     const finalizeRpc = (): void => {
       if (!limitsResult) {
-        finish(buildFallback(rpcError ?? 'Codex 未返回配额数据'))
+        finish(fail(rpcError ?? 'Codex 未返回配额数据'))
         return
       }
       const accountObj = accountResult?.account && typeof accountResult.account === 'object'
@@ -584,7 +596,7 @@ async function probeCodexOfficialQuota(): Promise<ProviderQuotaSnapshot> {
     }
 
     const timer = setTimeout(() => {
-      finish(buildFallback('官方 RPC 响应超时'))
+      finish(fail('官方 RPC 响应超时'))
     }, 10_000)
 
     child.stdout.on('data', (chunk: Buffer) => {
@@ -626,10 +638,10 @@ async function probeCodexOfficialQuota(): Promise<ProviderQuotaSnapshot> {
     })
 
     child.on('error', (error) => {
-      finish(buildFallback(error.message))
+      finish(fail(error.message))
     })
     child.once('exit', () => {
-      if (!settled) finish(buildFallback(rpcError ?? 'Codex 进程提前退出'))
+      if (!settled) finish(fail(rpcError ?? 'Codex 进程提前退出'))
     })
 
     send({
@@ -798,7 +810,8 @@ async function probeClaudeOfficialQuota(): Promise<ProviderQuotaSnapshot> {
       credits,
       fetchedAt,
       cached: false,
-      message: available ? undefined : '未获取到订阅额度',
+      issue: available ? undefined : 'unreachable',
+      issueDetail: available ? undefined : '未获取到订阅额度',
     }
   } catch (error) {
     return {
@@ -814,9 +827,8 @@ async function probeClaudeOfficialQuota(): Promise<ProviderQuotaSnapshot> {
       windows: [],
       fetchedAt,
       cached: false,
-      message: error instanceof Error && error.message.includes('abort')
-        ? 'Claude Code 官方配额读取超时，请稍后重试。'
-        : `Claude Code 官方配额读取失败：${error instanceof Error ? error.message : String(error)}`,
+      issue: classifyQuotaIssue(error instanceof Error ? error.message : String(error)),
+      issueDetail: redactErrorText(error instanceof Error ? error.message : String(error), []),
     }
   } finally {
     clearTimeout(timeout)
@@ -1150,14 +1162,14 @@ async function probeAntigravityOfficialQuota(): Promise<ProviderQuotaSnapshot> {
           category: 'official-cli',
           label: 'Antigravity',
           brand: 'antigravity',
-          status: 'unconfigured',
+          status: 'error',
           channel: 'official-cli',
           channelLabel: '官方 CLI · agy usage',
           complianceNote,
           windows: [],
           fetchedAt,
           cached: false,
-          message: '本机 agy 尚未登录，请在终端运行 agy login 完成后刷新。',
+          issue: 'signed-out',
         })
         return
       }
@@ -1729,6 +1741,15 @@ export async function probeCustomUsageSource(
 
 /* ---------------- 缓存、冷却与单飞去重调度 ---------------- */
 
+/** A failed probe never erases or re-dates what is known: keep the newest real reading and say why it is old. */
+function keepLastReading(failed: ProviderQuotaSnapshot, previous?: ProviderQuotaSnapshot): ProviderQuotaSnapshot {
+  const hasReading = (snapshot: ProviderQuotaSnapshot): boolean => snapshot.windows.length > 0 || Boolean(snapshot.credits)
+  const known = previous && (previous.status === 'available' || previous.status === 'stale') && hasReading(previous) ? previous : null
+  const latest = hasReading(failed) && (!known || Date.parse(failed.fetchedAt) > Date.parse(known.fetchedAt)) ? failed : known
+  const problem = { issue: failed.issue ?? 'unreachable', issueDetail: failed.issueDetail ?? failed.message } as const
+  return latest ? { ...latest, ...problem, status: 'stale', message: undefined } : { ...failed, ...problem }
+}
+
 async function resolveWithCache(
   cacheKey: string,
   ttlMs: number,
@@ -1747,14 +1768,14 @@ async function resolveWithCache(
     const ageMs = nowMs - cached.fetchedAtMs
     if (!forceRefresh && ageMs < effectiveTtlMs) {
       return {
-        ...cached.snapshot,
+        ...forgetFinishedWindows(cached.snapshot, nowMs),
         cached: true,
         nextRefreshAllowedAt: ageMs < effectiveCooldownMs ? new Date(cached.fetchedAtMs + effectiveCooldownMs).toISOString() : null,
       }
     }
     if (forceRefresh && ageMs < effectiveCooldownMs) {
       return {
-        ...cached.snapshot,
+        ...forgetFinishedWindows(cached.snapshot, nowMs),
         cached: true,
         nextRefreshAllowedAt: new Date(cached.fetchedAtMs + effectiveCooldownMs).toISOString(),
       }
@@ -1767,33 +1788,23 @@ async function resolveWithCache(
   const promise = fetcher()
     .then((snapshot) => {
       const doneAtMs = Date.now()
-      const isError = snapshot.status === 'error'
-      const effectiveTtlMs = isError ? Math.min(ttlMs, 30_000) : ttlMs
-      const effectiveCooldownMs = isError ? Math.min(cooldownMs, 20_000) : cooldownMs
-
-      // 刷新遭遇瞬时网络错误时，若存在上次成功缓存，保留有效配额并提示刷新失败原因
-      const mergedSnapshot: ProviderQuotaSnapshot = isError && cached && cached.snapshot.status === 'available'
-        ? {
-            ...cached.snapshot,
-            cached: true,
-            nextRefreshAllowedAt: new Date(doneAtMs + effectiveCooldownMs).toISOString(),
-            message: `当前展示上次缓存；最新刷新未成功：${snapshot.message ?? '网络或 CLI 请求失败'}`,
-          }
-        : {
-            ...snapshot,
-            cached: false,
-            nextRefreshAllowedAt: new Date(doneAtMs + effectiveCooldownMs).toISOString(),
-          }
+      const failed = snapshot.status === 'error' || snapshot.status === 'stale'
+      const effectiveTtlMs = failed ? Math.min(ttlMs, 30_000) : ttlMs
+      const effectiveCooldownMs = failed ? Math.min(cooldownMs, 20_000) : cooldownMs
 
       const nextEntry: CachedQuotaEntry = {
-        snapshot: mergedSnapshot,
+        snapshot: {
+          ...(failed ? keepLastReading(snapshot, cached?.snapshot) : snapshot),
+          cached: false,
+          nextRefreshAllowedAt: new Date(doneAtMs + effectiveCooldownMs).toISOString(),
+        },
         fetchedAtMs: doneAtMs,
         ttlMs: effectiveTtlMs,
         cooldownMs: effectiveCooldownMs,
       }
       memoryQuotaCache.set(cacheKey, nextEntry)
       saveDiskQuotaCache(baseUserDataDir)
-      return nextEntry.snapshot
+      return forgetFinishedWindows(nextEntry.snapshot, doneAtMs)
     })
     .finally(() => {
       inFlightProbes.delete(cacheKey)
@@ -1809,7 +1820,7 @@ export function getCachedOfficialQuotaSnapshots(baseUserDataDir?: string): reado
   const out: ProviderQuotaSnapshot[] = []
   for (const key of keys) {
     const entry = memoryQuotaCache.get(key)
-    if (entry) out.push({ ...entry.snapshot, cached: true })
+    if (entry) out.push({ ...forgetFinishedWindows(entry.snapshot), cached: true })
   }
   return out
 }
@@ -2002,7 +2013,7 @@ export async function collectAllUsageQuotas(
     if (!entry) return []
     const allowedAt = entry.fetchedAtMs + entry.cooldownMs
     return [{
-      ...entry.snapshot,
+      ...forgetFinishedWindows(entry.snapshot, nowMs),
       cached: true,
       nextRefreshAllowedAt: allowedAt > nowMs ? new Date(allowedAt).toISOString() : null,
     }]

@@ -6,6 +6,7 @@ import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '@/crux/local-ex
 import { useMy } from '@/my/store'
 import { Tooltip } from '@/my/ui'
 import { formatResetCountdown } from '@/pages/settings/usage/format'
+import { QUOTA_ISSUE_LABEL } from '@/pages/settings/usage/quota-issue'
 import {
   useCachedQuotas,
   quotaMeterFillVar,
@@ -13,7 +14,7 @@ import {
   setCachedQuotas,
 } from '@/pages/settings/usage/usage-cache'
 import { useApp } from '@/store'
-import { OFFICIAL_QUOTA_PROVIDERS, type ProviderQuotaSnapshot, type UsageQuotaWindow } from '@shared/model-usage'
+import { OFFICIAL_QUOTA_PROVIDERS, pressingQuotaIssue, type ProviderQuotaSnapshot, type UsageQuotaWindow } from '@shared/model-usage'
 import { preloadPage } from './page-registry'
 
 const SUPPORTED_SUBSCRIPTION_PROVIDERS = new Set<string>(OFFICIAL_QUOTA_PROVIDERS)
@@ -150,21 +151,22 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
     if (!primaryProviderId || !report) return null
     const snapshot = report.officialProviders.find((p) => p.providerId === primaryProviderId)
     if (!snapshot) return null
-    const windows = pickDisplayWindows(snapshot)
-    if (windows.length === 0) return null
-    return { snapshot, windows }
+    const issue = pressingQuotaIssue(snapshot)
+    const windows = issue ? [] : pickDisplayWindows(snapshot)
+    if (windows.length === 0 && !issue) return null
+    return { snapshot, windows, issue }
   }, [primaryProviderId, report])
 
   // 无订阅配额时不显示，零空间占用
   if (!display) return null
 
-  const { snapshot, windows } = display
-  const outer = windows[0]
-  const inner = windows[1]
+  const { snapshot, windows, issue } = display
+  const outer: UsageQuotaWindow | undefined = windows[0]
+  const inner: UsageQuotaWindow | undefined = windows[1]
   const isDual = Boolean(inner)
 
-  const outerRem = resolveRemainingPercent(outer) ?? 0
-  const outerTone = resolveQuotaMeterTone(resolveRemainingPercent(outer))
+  const outerRem = outer ? resolveRemainingPercent(outer) ?? 0 : 0
+  const outerTone = resolveQuotaMeterTone(outer ? resolveRemainingPercent(outer) : null)
   const outerR = 9.4
   const outerCirc = 2 * Math.PI * outerR
   const outerOffset = outerCirc * (1 - outerRem / 100)
@@ -184,10 +186,12 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
     const shortGroup = w.group ? `${w.group.replace(/\s+models?$/i, '')} ` : ''
     return `${shortGroup}${w.label}剩余 ${rem}%${resetText ? ` · ${resetText}` : ''}`
   })
-  const tooltipLabel = `主力 ${snapshot.label}：${tooltipLines.join(' / ')}（点击查看配额）`
+  const tooltipLabel = issue
+    ? `主力 ${snapshot.label}：${QUOTA_ISSUE_LABEL[issue]}`
+    : `主力 ${snapshot.label}：${tooltipLines.join(' / ')}`
 
   const outerRounded = Math.round(outerRem)
-  const outerPctText = outerRounded >= 100 ? '100' : `${outerRounded}%`
+  const outerPctText = issue ? '!' : outerRounded >= 100 ? '100' : `${outerRounded}%`
 
   return (
     <Tooltip label={tooltipLabel} wrap side="top">
@@ -196,6 +200,7 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
         aria-label={tooltipLabel}
         data-viewing-usage={viewingUsage ? 'true' : undefined}
         data-tone={outerTone}
+        data-issue={issue}
         onPointerEnter={() => preloadPage('settings')}
         onFocus={() => preloadPage('settings')}
         onClick={() => {
@@ -221,7 +226,7 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
             className="my-primary-quota-track"
             strokeWidth={isDual ? 2 : 2.05}
           />
-          <circle
+          {outer && <circle
             cx="12"
             cy="12"
             r={outerR}
@@ -233,7 +238,7 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
             strokeLinecap="round"
             transform="rotate(-90 12 12)"
             className="my-primary-quota-arc"
-          />
+          />}
 
           {isDual ? (
             <>
@@ -265,7 +270,7 @@ export function PrimaryQuotaRailButton(): JSX.Element | null {
               y="12.35"
               textAnchor="middle"
               dominantBaseline="central"
-              fontSize={outerPctText.length >= 3 ? '6.2' : '7.1'}
+              fontSize={issue ? '11' : outerPctText.length >= 3 ? '6.2' : '7.1'}
               letterSpacing="-0.04em"
               className="my-primary-quota-value"
             >

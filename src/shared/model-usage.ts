@@ -290,11 +290,16 @@ export interface UsageLifetimeSummary {
 export type UsageQuotaStatus =
   | 'available'
   | 'partial'
+  /** The last probe failed; windows and credits hold the last known reading, observed at `fetchedAt`. */
+  | 'stale'
   | 'unsupported'
   | 'unconfigured'
   | 'disabled'
   | 'cooldown'
   | 'error'
+
+/** Why the current quota is unknown. Present exactly when the last probe failed. */
+export type UsageQuotaIssue = 'signed-out' | 'unreachable'
 
 export interface ProviderQuotaSnapshot {
   readonly id: string
@@ -313,10 +318,32 @@ export interface ProviderQuotaSnapshot {
   readonly credits?: UsageCreditBalance | null
   readonly resetCredits?: UsageResetCreditSummary | null
   readonly lifetime?: UsageLifetimeSummary | null
+  /** When the numbers were observed, never when a failed probe was retried. */
   readonly fetchedAt: string
   readonly cached: boolean
   readonly nextRefreshAllowedAt?: string | null
   readonly message?: string
+  readonly issue?: UsageQuotaIssue
+  /** Raw upstream error for on-demand diagnostics only. */
+  readonly issueDetail?: string
+}
+
+const BRIEF_OUTAGE_MS = 60 * 60_000
+
+/** The issue worth interrupting someone for: a brief outage leaves the last reading good enough. */
+export function pressingQuotaIssue(snapshot: ProviderQuotaSnapshot, nowMs = Date.now()): UsageQuotaIssue | undefined {
+  const recent = snapshot.status === 'stale' && nowMs - Date.parse(snapshot.fetchedAt) < BRIEF_OUTAGE_MS
+  return snapshot.issue === 'unreachable' && recent ? undefined : snapshot.issue
+}
+
+/** Once a window has reset, its old percentage says nothing about the new one. */
+export function forgetFinishedWindows(snapshot: ProviderQuotaSnapshot, nowMs = Date.now()): ProviderQuotaSnapshot {
+  const finished = (win: UsageQuotaWindow): boolean => win.resetsAt !== null && Date.parse(win.resetsAt) <= nowMs
+  if (!snapshot.windows.some(finished)) return snapshot
+  return {
+    ...snapshot,
+    windows: snapshot.windows.map((win) => finished(win) ? { ...win, usedPercent: null, remainingPercent: null, resetsAt: null } : win),
+  }
 }
 
 export interface UsageQuotasReport {

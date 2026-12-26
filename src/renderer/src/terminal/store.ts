@@ -51,6 +51,8 @@ export interface TerminalOpenRequest {
   readonly worktreeSessionId?: string
   readonly forceNewTab?: boolean
   readonly preferredSlot?: TerminalPlacement
+  /** Typed into the new session once it starts. Only honoured when a new tab is created. */
+  readonly command?: string
 }
 
 export interface TerminalPaneModel {
@@ -986,6 +988,10 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       source: request?.source,
       worktreeSessionId: request?.worktreeSessionId,
     })
+    const sessionId = get().panes[paneId]?.sessionId
+    if (request?.command && sessionId && api.terminal) {
+      await api.terminal.write({ sessionId, data: `${request.command}\r` })
+    }
     window.requestAnimationFrame(() => getTerminalViewportHandle(paneId)?.focus())
     return tabId
   },

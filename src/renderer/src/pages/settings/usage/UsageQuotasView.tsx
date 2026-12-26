@@ -1,7 +1,8 @@
-import { ChevronRight, Plus, RefreshCw, RotateCcw, ShieldCheck, SlidersHorizontal, Wallet } from 'lucide-react'
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { ChevronRight, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Wallet } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { ToolBrandIcon } from '@/components/ToolBrandIcon'
-import { Button, EmptyState, Segmented, Tooltip } from '@/my/ui'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { Button, DisclosureGrid, EmptyState, Segmented, Tooltip, useRetainedValue } from '@/my/ui'
 import type {
   LocalUsageSourceSummary,
   ProviderQuotaSnapshot,
@@ -21,6 +22,7 @@ import {
   formatShortDateTime,
   formatUsd,
 } from './format'
+import { canSignIn, QUOTA_ISSUE_LABEL, startSignIn } from './quota-issue'
 import { resolveQuotaMeterTone, type MeterSemanticTone } from './usage-cache'
 
 export interface UsageQuotasViewProps {
@@ -38,7 +40,6 @@ export interface UsageQuotasViewProps {
 type DisplayMode = 'remaining' | 'used'
 
 const LED_SEGMENT_COUNT = 20
-const COMPLIANCE_SUMMARY = '所有官方配额均通过厂商未修改官方 CLI / SDK / 公开文档接口读取，不提取私有 OAuth 凭据，并带缓存与冷却保护。'
 
 function shortenAccountLabel(raw: string | null | undefined): string | null {
   if (!raw) return null
@@ -58,6 +59,8 @@ function meterStatusLabel(tone: MeterSemanticTone): string {
       return '平稳'
     case 'healthy':
       return '充裕'
+    case 'unknown':
+      return '未知'
   }
 }
 
@@ -115,6 +118,8 @@ function abnormalBadge(snapshot: ProviderQuotaSnapshot): { readonly label: strin
       return null
     case 'partial':
       return { label: '部分可用', tone: 'info' }
+    case 'stale':
+      return { label: QUOTA_ISSUE_LABEL[snapshot.issue ?? 'unreachable'], tone: 'warning' }
     case 'cooldown':
       return { label: '冷却中', tone: 'warning' }
     case 'disabled':
@@ -202,7 +207,8 @@ function WindowGaugeCell({
   const used = resolveUsed(win)
   const shownPct = displayMode === 'remaining' ? remaining : used
   const fillPct = shownPct ?? 0
-  const tone = resolveQuotaMeterTone(remaining)
+  const tone = snapshot.issue ? 'unknown' : resolveQuotaMeterTone(remaining)
+  const meaning = displayMode === 'remaining' ? '剩余' : '已用'
 
   const fullResetText = formatResetCountdown(win.resetsAt)
   const compactResetText = formatCompactResetCountdown(win.resetsAt)
@@ -234,15 +240,15 @@ function WindowGaugeCell({
     : null
 
   const cycleTooltip = cycle && cycle.events > 0
-    ? `本周期已耗 ${formatCompactTokens(cycle.tokens)} tok · ${formatRequestCount(cycle.events)} 次${cycle.hasPricedData && cycle.costUsd > 0 ? ` · ${formatUsd(cycle.costUsd)}` : ''}，点击在「总览」查看明细`
-    : `点击在「总览」查看 ${snapshot.label} · ${cycleLabel} 本周期明细`
+    ? `本周期已耗 ${formatCompactTokens(cycle.tokens)} tok · ${formatRequestCount(cycle.events)} 次${cycle.hasPricedData && cycle.costUsd > 0 ? ` · ${formatUsd(cycle.costUsd)}` : ''}`
+    : `${snapshot.label} · ${cycleLabel}`
 
   return (
     <div className="usage-tg-gauge">
       <div className="usage-tg-gauge-head">
         <span className="usage-tg-gauge-label truncate">{win.label}</span>
         <span className="usage-tg-gauge-pct" data-tone={tone}>
-          {formatPercent(shownPct)} {displayMode === 'remaining' ? '剩余' : '已用'}
+          {shownPct === null ? '—' : snapshot.issue ? `上次${meaning} ${formatPercent(shownPct)}` : `${formatPercent(shownPct)} ${meaning}`}
         </span>
       </div>
 
@@ -261,7 +267,7 @@ function WindowGaugeCell({
             </span>
           </Tooltip>
         ) : (
-          <span className="usage-quota-reset-inline">{isIdleFull ? '满额待用' : '—'}</span>
+          <span className="usage-quota-reset-inline">{isIdleFull ? '满额待用' : snapshot.issue ? '' : '—'}</span>
         )}
 
         {canInspect ? (
@@ -290,6 +296,7 @@ function ProviderQuotaSection({
   nowMs,
   busy,
   onRefresh,
+  onSignIn,
   onInspectCycle,
 }: {
   readonly snapshot: ProviderQuotaSnapshot
@@ -297,15 +304,20 @@ function ProviderQuotaSection({
   readonly nowMs: number
   readonly busy: boolean
   readonly onRefresh: () => void
+  readonly onSignIn: () => void
   readonly onInspectCycle?: (providerId: string, cycleId: string, spec: UsageCycleWindowSpec) => void
 }): JSX.Element {
-  const badge = abnormalBadge(snapshot)
+  // The notice inside the card already states the issue; a second badge would only repeat it.
+  const badge = snapshot.issue ? null : abnormalBadge(snapshot)
   const grouped = groupWindows(snapshot.windows)
   const cooldownSec = snapshot.nextRefreshAllowedAt
     ? Math.max(0, Math.ceil((Date.parse(snapshot.nextRefreshAllowedAt) - nowMs) / 1000))
     : 0
   const inCooldown = cooldownSec > 0
   const isHealthy = snapshot.status === 'available'
+  // Kept through the fold-away so the notice does not blank while it leaves.
+  const problem = useRetainedValue(snapshot.issue ? { issue: snapshot.issue, detail: snapshot.issueDetail } : undefined)
+  const hasReading = snapshot.windows.length > 0 || Boolean(snapshot.credits)
   const accountHint = shortenAccountLabel(snapshot.accountLabel)
   const showCredits = hasMeaningfulCredits(snapshot.credits)
 
@@ -317,7 +329,7 @@ function ProviderQuotaSection({
             <ProviderGlyph brand={snapshot.brand} size={15} />
           </span>
           <h3 className="usage-tg-provider-name">{snapshot.label}</h3>
-          <span className="usage-tg-count">{grouped.length}</span>
+          {grouped.length > 0 && <span className="usage-tg-count">{grouped.length}</span>}
           {isHealthy && (
             <span
               className="usage-live-dot"
@@ -347,14 +359,11 @@ function ProviderQuotaSection({
             </span>
           )}
 
-          <Tooltip label={snapshot.complianceNote} wrap>
+          <Tooltip label={snapshot.channelLabel}>
             <span className="usage-tg-channel-meta">
-              <ShieldCheck size={11} aria-hidden="true" />
-              <span>{snapshot.channelLabel}</span>
-              <span className="usage-meta-sep">·</span>
               <span className="tabular-nums">
                 {inCooldown ? `冷却 ${cooldownSec}s · ` : ''}
-                {formatRelativeTime(snapshot.fetchedAt)}
+                {hasReading ? formatRelativeTime(snapshot.fetchedAt) : ''}
               </span>
             </span>
           </Tooltip>
@@ -380,6 +389,22 @@ function ProviderQuotaSection({
       </header>
 
       <div className="usage-tg-card">
+        <DisclosureGrid open={Boolean(snapshot.issue)} mode="flow">
+          {problem && (
+            <div className="usage-tg-issue">
+              <FeedbackNotice
+                variant="inline"
+                tone="warning"
+                title={QUOTA_ISSUE_LABEL[problem.issue]}
+                description=""
+                diagnostic={problem.detail}
+                actions={problem.issue === 'signed-out' && canSignIn(snapshot.providerId)
+                  ? <Button size="sm" variant="soft" onClick={onSignIn}>登录</Button>
+                  : <Button size="sm" variant="soft" disabled={busy} onClick={onRefresh}>重试</Button>}
+              />
+            </div>
+          )}
+        </DisclosureGrid>
         {grouped.map((grp, grpIdx) => {
           const rowTitle = grp.group ?? accountHint ?? snapshot.plan ?? snapshot.label
           // 取该组主窗口（周期最长）用于右侧行级周期总消耗提示
@@ -397,7 +422,7 @@ function ProviderQuotaSection({
               <div className="usage-tg-row-head">
                 <div className="usage-tg-row-title-grp">
                   <span className="usage-tg-row-title truncate" title={rowTitle}>{rowTitle}</span>
-                  {snapshot.plan && (!grp.group || grpIdx === 0) && (
+                  {snapshot.plan && snapshot.plan !== rowTitle && (!grp.group || grpIdx === 0) && (
                     <span className="usage-pill">{snapshot.plan}</span>
                   )}
                   {grp.group && grp.description && (
@@ -458,8 +483,8 @@ function ProviderQuotaSection({
           )
         })}
 
-        {snapshot.message && (
-          <div className="usage-tg-card-note" data-error={snapshot.status === 'error' ? 'true' : undefined}>
+        {snapshot.message && !snapshot.issue && (
+          <div className="usage-tg-card-note">
             {snapshot.message}
           </div>
         )}
@@ -557,7 +582,7 @@ function BalanceCard({
               {badge && <span className="usage-pill" data-tone={badge.tone}>{badge.label}</span>}
             </div>
             <span className="text-my-2xs text-my-tertiary truncate">
-              {snapshot.accountLabel ?? snapshot.channelLabel}
+              {snapshot.accountLabel ?? snapshot.channelLabel}{snapshot.issue ? ` · ${formatRelativeTime(snapshot.fetchedAt)}` : ''}
             </span>
           </div>
         </div>
@@ -622,7 +647,7 @@ export function UsageQuotasView({
     const subs: ProviderQuotaSnapshot[] = []
     const compact: ProviderQuotaSnapshot[] = []
     for (const snap of report?.officialProviders ?? []) {
-      if (snap.windows.length > 0) subs.push(snap)
+      if (snap.windows.length > 0 || snap.issue) subs.push(snap)
       else compact.push(snap)
     }
     return { subscriptionProviders: subs, compactProviders: compact }
@@ -661,6 +686,8 @@ export function UsageQuotasView({
           cycleTokens += longest.cycleUsage.tokens
           if (longest.cycleUsage.hasPricedData) cycleCostUsd += longest.cycleUsage.costUsd
         }
+        // Usage comes from the local ledger and stays valid; an unreadable quota must not drive a headline number.
+        if (snap.issue) continue
         for (const win of grp.items) {
           const rem = resolveRemaining(win)
           if (rem === null) continue
@@ -708,7 +735,21 @@ export function UsageQuotasView({
     return () => window.clearInterval(timer)
   }, [hasActiveCooldown])
 
-  const tightestTone = kpiSummary.tightest ? resolveQuotaMeterTone(kpiSummary.tightest.remaining) : 'healthy'
+  // Coming back from the vendor's sign-in page is the moment the answer may have changed.
+  const awaitingSignIn = useRef(new Set<string>())
+  useEffect(() => {
+    const recheck = (): void => {
+      for (const providerId of awaitingSignIn.current) {
+        if (report?.officialProviders.some((snap) => snap.providerId === providerId && snap.issue === 'signed-out')) onRefreshProvider(`official:${providerId}`)
+        else awaitingSignIn.current.delete(providerId)
+      }
+    }
+    window.addEventListener('focus', recheck)
+    return () => window.removeEventListener('focus', recheck)
+  }, [report?.officialProviders, onRefreshProvider])
+
+  const brokenChannels = kpiSummary.totalChannels - kpiSummary.healthyChannels
+  const tightestTone = resolveQuotaMeterTone(kpiSummary.tightest?.remaining ?? null)
   const tightestDisplayPct = kpiSummary.tightest
     ? displayMode === 'remaining'
       ? kpiSummary.tightest.remaining
@@ -738,7 +779,7 @@ export function UsageQuotasView({
               <div className="usage-quota-kpi-card">
                 <div className="usage-quota-kpi-label">
                   <span>订阅通道</span>
-                  <span className="usage-quota-kpi-status" data-tone="success">合规直连</span>
+                  {brokenChannels > 0 && <span className="usage-quota-kpi-status" data-tone="warning">{brokenChannels} 个待处理</span>}
                 </div>
                 <div className="usage-quota-kpi-val-row">
                   <span className="usage-quota-kpi-val">{kpiSummary.healthyChannels}</span>
@@ -757,9 +798,11 @@ export function UsageQuotasView({
               <div className="usage-quota-kpi-card">
                 <div className="usage-quota-kpi-label">
                   <span>最紧配额窗口</span>
-                  <span className="usage-quota-kpi-status" data-tone={tightestTone}>
-                    {meterStatusLabel(tightestTone)}
-                  </span>
+                  {kpiSummary.tightest && (
+                    <span className="usage-quota-kpi-status" data-tone={tightestTone}>
+                      {meterStatusLabel(tightestTone)}
+                    </span>
+                  )}
                 </div>
                 <div className="usage-quota-kpi-val-row">
                   <span className="usage-quota-kpi-val" data-tone={tightestTone}>
@@ -780,7 +823,6 @@ export function UsageQuotasView({
               <div className="usage-quota-kpi-card">
                 <div className="usage-quota-kpi-label">
                   <span>当前周期累计</span>
-                  <span>自动定价</span>
                 </div>
                 <div className="usage-quota-kpi-val-row">
                   <span className="usage-quota-kpi-val">
@@ -791,8 +833,7 @@ export function UsageQuotasView({
                   </span>
                 </div>
                 <div className="usage-quota-kpi-foot">
-                  <span>共 {formatCompactTokens(kpiSummary.cycleTokens)} tok</span>
-                  <span>各组主周期合计</span>
+                  {kpiSummary.cycleCostUsd > 0 && <span>{formatCompactTokens(kpiSummary.cycleTokens)} tok</span>}
                 </div>
               </div>
 
@@ -818,12 +859,6 @@ export function UsageQuotasView({
             <div className="usage-section-bar">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-my-sm font-medium text-my-primary">官方 CLI 与订阅配额</h2>
-                <Tooltip label={COMPLIANCE_SUMMARY} wrap>
-                  <span className="usage-pill" data-tone="success">
-                    <ShieldCheck size={11} aria-hidden="true" />
-                    官方合规通道
-                  </span>
-                </Tooltip>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Segmented value={displayMode} size="sm" ariaLabel="配额百分比展示方式">
@@ -873,7 +908,7 @@ export function UsageQuotasView({
                     >
                       <ProviderGlyph brand={snap.brand} size={13} />
                       <span>{snap.label}</span>
-                      <span className="usage-tg-filter-num">{grpCount}</span>
+                      {grpCount > 0 && <span className="usage-tg-filter-num">{grpCount}</span>}
                     </button>
                   )
                 })}
@@ -889,6 +924,10 @@ export function UsageQuotasView({
                   nowMs={nowMs}
                   busy={refreshingTargets.includes(snapshot.id)}
                   onRefresh={() => onRefreshProvider(snapshot.id)}
+                  onSignIn={() => {
+                    awaitingSignIn.current.add(snapshot.providerId)
+                    startSignIn(snapshot.providerId, snapshot.label)
+                  }}
                   onInspectCycle={onInspectCycle}
                 />
               ))}
@@ -931,7 +970,7 @@ export function UsageQuotasView({
             ) : (
               <div className="usage-empty-strip">
                 <span className="text-my-xs text-my-tertiary">
-                  暂未配置中转站或第三方 API 余额；在「模型供应商」启用 DeepSeek / Kimi / OpenRouter 后将自动显示。
+                  暂无数据源
                 </span>
               </div>
             )}

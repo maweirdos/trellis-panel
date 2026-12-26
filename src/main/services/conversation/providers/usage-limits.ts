@@ -2,12 +2,13 @@ import { closeSync, existsSync, openSync, readdirSync, readFileSync, readSync, s
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { getUserDataPath } from '@main/platform/host-env'
-import type {
-  ConversationProviderUsageSnapshot,
-  ConversationUsageLimitsReport,
-  ConversationUsageWindow,
+import {
+  usageLimitsFromQuota,
+  type ConversationProviderUsageSnapshot,
+  type ConversationUsageLimitsReport,
+  type ConversationUsageWindow,
 } from '@shared/conversation/usageLimits'
-import type { ProviderQuotaSnapshot } from '@shared/model-usage'
+import { forgetFinishedWindows, type ProviderQuotaSnapshot } from '@shared/model-usage'
 
 const CACHE_TTL_MS = 15_000
 const MAX_SCAN_FILES = 36
@@ -46,6 +47,10 @@ function parseTimestampMs(value: unknown): number | null {
     return Number.isFinite(parsed) ? parsed : null
   }
   return null
+}
+
+function resolveCodexHome(): string {
+  return process.env.CODEX_HOME?.trim() || join(homedir(), '.codex')
 }
 
 function toIsoFromEpochOrIso(value: unknown): string | null {
@@ -234,7 +239,10 @@ function formatWindowMinutesLabel(minutes: number | undefined, fallback: string)
   return `${minutes} 分钟额度`
 }
 
-function scanCodexUsage(codexHome: string, nowMs: number): ConversationProviderUsageSnapshot {
+function scanCodexTranscripts(codexHome: string, nowMs: number): {
+  readonly latestLimits: ParsedCodexRateLimits | null
+  readonly tokens: { readonly inputTokens: number; readonly cachedInputTokens: number; readonly outputTokens: number; readonly sessions: number }
+} {
   const sessionsDir = join(codexHome, 'sessions')
   const cutoff24h = nowMs - WINDOW_24H_MS
   const cutoff7d = nowMs - 7 * WINDOW_24H_MS
@@ -261,22 +269,33 @@ function scanCodexUsage(codexHome: string, nowMs: number): ConversationProviderU
       }
     }
   }
+  return { latestLimits, tokens: { inputTokens, cachedInputTokens, outputTokens, sessions: recentSessionPaths.size } }
+}
+
+/** What Codex itself last wrote to its transcripts, untouched by any quota cache. */
+export function readCodexTranscriptLimits(nowMs = Date.now()): ParsedCodexRateLimits | null {
+  return scanCodexTranscripts(resolveCodexHome(), nowMs).latestLimits
+}
+
+function scanCodexUsage(codexHome: string, nowMs: number): ConversationProviderUsageSnapshot {
+  const { latestLimits, tokens } = scanCodexTranscripts(codexHome, nowMs)
+  const { inputTokens, cachedInputTokens, outputTokens } = tokens
+  const current = (win: { readonly usedPercent: number; readonly resetsAt: string | null }): Pick<ConversationUsageWindow, 'usedPercent' | 'resetsAt'> =>
+    win.resetsAt !== null && Date.parse(win.resetsAt) <= nowMs ? { usedPercent: null, resetsAt: null } : { usedPercent: win.usedPercent, resetsAt: win.resetsAt }
 
   const windows: ConversationUsageWindow[] = []
   if (latestLimits?.primary) {
     windows.push({
       id: 'primary',
       label: formatWindowMinutesLabel(latestLimits.primary.windowMinutes, '5 小时额度'),
-      usedPercent: latestLimits.primary.usedPercent,
-      resetsAt: latestLimits.primary.resetsAt,
+      ...current(latestLimits.primary),
     })
   }
   if (latestLimits?.secondary) {
     windows.push({
       id: 'secondary',
       label: formatWindowMinutesLabel(latestLimits.secondary.windowMinutes, '7 天额度'),
-      usedPercent: latestLimits.secondary.usedPercent,
-      resetsAt: latestLimits.secondary.resetsAt,
+      ...current(latestLimits.secondary),
     })
   }
 
@@ -296,7 +315,7 @@ function scanCodexUsage(codexHome: string, nowMs: number): ConversationProviderU
         outputTokens,
         cachedInputTokens,
         totalTokens,
-        sessions: recentSessionPaths.size,
+        sessions: tokens.sessions,
       },
     } : {}),
     ...(!hasAny ? { note: '暂未检测到最近 7 天的 Codex 本地用量记录。' } : {}),
@@ -353,7 +372,7 @@ function readDiskQuotaCacheSnapshots(): Map<string, ProviderQuotaSnapshot> {
     const parsed = JSON.parse(readFileSync(cacheFile, 'utf8')) as Record<string, { snapshot?: ProviderQuotaSnapshot }>
     if (!parsed || typeof parsed !== 'object') return map
     for (const [key, entry] of Object.entries(parsed)) {
-      if (entry?.snapshot) map.set(key, entry.snapshot)
+      if (entry?.snapshot) map.set(key, forgetFinishedWindows(entry.snapshot))
     }
   } catch {
     // 忽略缓存读取异常
@@ -365,22 +384,10 @@ function mergeCachedOfficialSnapshot(
   local: ConversationProviderUsageSnapshot,
   cachedOfficial: ProviderQuotaSnapshot | undefined,
 ): ConversationProviderUsageSnapshot {
-  if (!cachedOfficial || (cachedOfficial.status !== 'available' && cachedOfficial.status !== 'partial')) return local
-  if (cachedOfficial.windows.length === 0) return local
-  return {
-    ...local,
-    plan: cachedOfficial.plan ?? local.plan,
-    available: true,
-    source: 'rate-limit',
-    windows: cachedOfficial.windows.map((win) => ({
-      id: win.id,
-      label: win.group ? `${win.group} · ${win.label}` : win.label,
-      usedPercent: win.usedPercent,
-      resetsAt: win.resetsAt,
-      detail: win.detail,
-    })),
-    note: undefined,
-  }
+  if (!cachedOfficial) return local
+  const official = usageLimitsFromQuota(cachedOfficial)
+  if (!official.available) return local
+  return { ...local, ...official, plan: official.plan ?? local.plan, note: undefined }
 }
 
 export function readConversationUsageLimits(options?: {
@@ -395,7 +402,7 @@ export function readConversationUsageLimits(options?: {
     return cachedReport.report
   }
   const home = homedir()
-  const codexHome = options?.codexHome ?? (process.env.CODEX_HOME?.trim() || join(home, '.codex'))
+  const codexHome = options?.codexHome ?? resolveCodexHome()
   const claudeHome = options?.claudeHome ?? (process.env.CLAUDE_CONFIG_DIR?.trim() || join(home, '.claude'))
   const diskQuotas = customPaths ? new Map<string, ProviderQuotaSnapshot>() : readDiskQuotaCacheSnapshots()
 
@@ -404,21 +411,9 @@ export function readConversationUsageLimits(options?: {
     mergeCachedOfficialSnapshot(scanClaudeUsage(claudeHome, nowMs), diskQuotas.get('official:claude')),
   ]
   const agyOfficial = diskQuotas.get('official:antigravity')
-  if (agyOfficial && agyOfficial.windows.length > 0) {
-    providers.push({
-      provider: 'antigravity',
-      label: 'Antigravity',
-      plan: agyOfficial.plan ?? null,
-      available: true,
-      source: 'rate-limit',
-      windows: agyOfficial.windows.map((win) => ({
-        id: win.id,
-        label: win.group ? `${win.group} · ${win.label}` : win.label,
-        usedPercent: win.usedPercent,
-        resetsAt: win.resetsAt,
-        detail: win.detail,
-      })),
-    })
+  if (agyOfficial) {
+    const official = usageLimitsFromQuota(agyOfficial)
+    if (official.available) providers.push(official)
   }
 
   const report: ConversationUsageLimitsReport = {

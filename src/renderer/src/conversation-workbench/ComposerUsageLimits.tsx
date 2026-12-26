@@ -5,14 +5,17 @@ import { api, hasIpc } from '@/api'
 import { ToolBrandIcon } from '@/components/ToolBrandIcon'
 import { useMy } from '@/my/store'
 import { DropdownDivider, Tooltip } from '@/my/ui'
+import { formatRelativeTime } from '@/pages/settings/usage/format'
+import { QUOTA_ISSUE_LABEL } from '@/pages/settings/usage/quota-issue'
 import { resolveQuotaMeterTone, type MeterSemanticTone } from '@/pages/settings/usage/usage-cache'
 import { useApp } from '@/store'
-import type {
-  ConversationProviderUsageSnapshot,
-  ConversationUsageLimitsReport,
-  ConversationUsageWindow,
+import {
+  usageLimitsFromQuota,
+  type ConversationProviderUsageSnapshot,
+  type ConversationUsageLimitsReport,
+  type ConversationUsageWindow,
 } from '@shared/conversation/usageLimits'
-import type { UsageQuotasReport } from '@shared/model-usage'
+import type { UsageQuotaIssue, UsageQuotasReport } from '@shared/model-usage'
 
 const POLL_INTERVAL_MS = 90_000
 const POPOVER_LED_SEGMENTS = 16
@@ -30,33 +33,6 @@ function normalizeProviderKey(raw: string | undefined): string | null {
 function resolveRemaining(usedPercent: number | null): number | null {
   if (usedPercent === null || !Number.isFinite(usedPercent)) return null
   return Math.max(0, Math.min(100, 100 - usedPercent))
-}
-
-function convertOfficialQuotasToLimitsReport(official: UsageQuotasReport): ConversationUsageLimitsReport {
-  return {
-    collectedAt: official.collectedAt,
-    providers: official.officialProviders.map((snap) => ({
-      provider: snap.providerId === 'codex' || snap.providerId === 'claude' || snap.providerId === 'antigravity'
-        ? snap.providerId
-        : 'codex',
-      label: snap.label,
-      plan: snap.plan ?? null,
-      available: snap.status === 'available' || snap.status === 'partial',
-      source: 'rate-limit',
-      windows: snap.windows.map((win) => ({
-        id: win.id,
-        label: win.group ? `${win.group} · ${win.label}` : win.label,
-        usedPercent: win.usedPercent !== null
-          ? win.usedPercent
-          : win.remainingPercent !== null
-            ? Math.max(0, Math.min(100, 100 - win.remainingPercent))
-            : null,
-        resetsAt: win.resetsAt,
-        detail: win.detail,
-      })),
-      note: snap.message ?? undefined,
-    })),
-  }
 }
 
 function formatCompactTokens(tokens: number): string {
@@ -113,6 +89,7 @@ export interface ComposerUsageLimitsState {
   readonly refresh: (force?: boolean) => Promise<void>
   readonly highestPercent: number | null
   readonly tone: UsageTone
+  readonly issue?: UsageQuotaIssue
   readonly providerId?: string
   readonly providerLabel?: string
   readonly primaryWindow: ComposerPrimaryQuotaWindow | null
@@ -145,7 +122,7 @@ export function useComposerUsageLimits(activeProvider?: string): ComposerUsageLi
     const onOfficialUpdated = (event: Event): void => {
       const detail = (event as CustomEvent<UsageQuotasReport | undefined>).detail
       if (detail && detail.officialProviders.length > 0) {
-        setReport(convertOfficialQuotasToLimitsReport(detail))
+        setReport({ collectedAt: detail.collectedAt, providers: detail.officialProviders.map(usageLimitsFromQuota) })
       }
     }
     window.addEventListener('crux-model-usage-quotas-updated', onOfficialUpdated)
@@ -159,9 +136,8 @@ export function useComposerUsageLimits(activeProvider?: string): ComposerUsageLi
     if (!report) return null
     const providerKey = normalizeProviderKey(activeProvider)
     const preferred = report.providers.find(
-      (provider) => provider.available && providerKey && provider.provider === providerKey && provider.windows.length > 0,
-    ) ?? report.providers.find((provider) => provider.available && provider.windows.length > 0)
-      ?? report.providers.find((provider) => provider.available)
+      (provider) => provider.available && providerKey && provider.provider === providerKey,
+    ) ?? report.providers.find((provider) => provider.available && !provider.issue && provider.windows.length > 0)
     if (!preferred) return null
     let primaryWin: ComposerPrimaryQuotaWindow | null = null
     const highestPercent = preferred.windows.reduce<number | null>((max, win) => {
@@ -188,7 +164,8 @@ export function useComposerUsageLimits(activeProvider?: string): ComposerUsageLi
     loading,
     refresh,
     highestPercent,
-    tone: usageTone(highestPercent),
+    tone: summary?.provider.issue ? 'unknown' : usageTone(highestPercent),
+    issue: summary?.provider.issue,
     providerId: summary?.provider.provider,
     providerLabel: summary?.provider.label,
     primaryWindow: summary?.primaryWindow ?? null,
@@ -287,7 +264,11 @@ function PopoverSubscriptionSection({ provider }: { readonly provider: Conversat
           <span className="conversation-usage-sec-name truncate">{provider.label}</span>
           {provider.plan && <span className="conversation-usage-plan-pill truncate">{provider.plan}</span>}
         </div>
-        {provider.recentTokens24h && provider.recentTokens24h.totalTokens > 0 && (
+        {provider.issue ? (
+          <span className="conversation-usage-issue">
+            {QUOTA_ISSUE_LABEL[provider.issue]}{provider.windows.length > 0 && provider.observedAt ? ` · ${formatRelativeTime(provider.observedAt)}` : ''}
+          </span>
+        ) : provider.recentTokens24h && provider.recentTokens24h.totalTokens > 0 && (
           <span className="conversation-usage-24h tabular-nums">
             24h {formatCompactTokens(provider.recentTokens24h.totalTokens)}
           </span>
@@ -303,7 +284,7 @@ function PopoverSubscriptionSection({ provider }: { readonly provider: Conversat
             <div className="conversation-usage-win-grid" data-cols={grp.items.length >= 2 ? '2' : '1'}>
               {grp.items.map(({ win, name }) => {
                 const rem = resolveRemaining(win.usedPercent)
-                const winTone = usageTone(win.usedPercent)
+                const winTone = provider.issue ? 'unknown' : usageTone(win.usedPercent)
                 const compactReset = formatCompactReset(win.resetsAt)
                 const fullReset = formatResetCountdown(win.resetsAt)
                 const isIdleFull = !compactReset && rem !== null && rem >= 99.5
@@ -312,7 +293,7 @@ function PopoverSubscriptionSection({ provider }: { readonly provider: Conversat
                     <div className="conversation-usage-win-head">
                       <span className="conversation-usage-win-name truncate" title={win.label}>{name}</span>
                       <span className="conversation-usage-win-pct tabular-nums" data-tone={winTone}>
-                        {rem !== null ? `剩 ${Math.round(rem)}%` : '未知'}
+                        {rem !== null ? `${provider.issue ? '上次剩' : '剩'} ${Math.round(rem)}%` : '—'}
                       </span>
                     </div>
                     <CompactLedBar
@@ -359,7 +340,7 @@ export function ComposerUsageLimitsView({ state, onBack, onOpenFullUsage }: Comp
     const subs: ConversationProviderUsageSnapshot[] = []
     const compact: ConversationProviderUsageSnapshot[] = []
     for (const p of report?.providers ?? []) {
-      if (p.windows.length > 0) subs.push(p)
+      if (p.windows.length > 0 || p.issue) subs.push(p)
       else compact.push(p)
     }
     return { subscriptionProviders: subs, compactProviders: compact }

@@ -6,6 +6,7 @@ import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '@/crux/local-ex
 import { projectRootKey } from '@/my/navigation'
 import { useMy } from '@/my/store'
 import { Dropdown, Tooltip, useSmoothValue } from '@/my/ui'
+import { QUOTA_ISSUE_LABEL } from '@/pages/settings/usage/quota-issue'
 import { useApp } from '@/store'
 import { ComposerUsageLimitsView, useComposerUsageLimits } from './ComposerUsageLimits'
 import { CacheMeter, SpeedMeter } from './ComposerUsageMeters'
@@ -138,7 +139,8 @@ export function ComposerTelemetryBar({
     && usageLimits.providerId === railQuotaProviderId
     && usageLimits.tone === 'steady',
   )
-  const showQuota = Boolean(primaryWin && primaryRemPct !== null && !redundantHealthyQuota)
+  const quotaIssue = usageLimits.issue ? `${usageLimits.providerLabel ?? '账号'} ${QUOTA_ISSUE_LABEL[usageLimits.issue]}` : null
+  const showQuota = quotaIssue !== null || Boolean(primaryWin && primaryRemPct !== null && !redundantHealthyQuota)
   const smoothPrimaryPct = useSmoothValue(primaryRemPct ?? 0, { disabled: !showQuota })
   if (!speedRun && !usage && !showQuota && !folderInfo && !contextControl) return null
 
@@ -160,7 +162,7 @@ export function ComposerTelemetryBar({
         {usage && <CacheMeter usage={usage} running={running} />}
 
         {/* 官方剩余配额胶囊（与左侧栏圆环及配额页 100% 同口径、同四档语义色） */}
-        {showQuota && primaryWin && primaryRemPct !== null && (
+        {showQuota && (
           <Dropdown
             placement="top"
             align="right"
@@ -171,20 +173,23 @@ export function ComposerTelemetryBar({
                 type="button"
                 className="composer-telemetry-btn"
                 data-tone={usageLimits.tone}
+                data-issue={usageLimits.issue}
                 aria-expanded={open}
-                aria-label={`${usageLimits.providerLabel ?? '账号'} ${primaryWin.label} 剩余 ${Math.round(primaryRemPct)}%`}
+                aria-label={quotaIssue ?? `${usageLimits.providerLabel ?? '账号'} ${primaryWin?.label ?? ''} 剩余 ${Math.round(primaryRemPct ?? 0)}%`}
                 onClick={toggle}
               >
-                <span className="composer-quota-mini-track" aria-hidden="true">
-                  <span
-                    className="composer-quota-mini-fill"
-                    data-tone={usageLimits.tone}
-                    style={{ width: `${Math.max(4, Math.min(100, smoothPrimaryPct))}%` }}
-                  />
-                </span>
-                <span className="tabular-nums">
-                  {primaryWin.shortLabel} 剩 {Math.round(primaryRemPct)}%
-                </span>
+                {quotaIssue ?? <>
+                  <span className="composer-quota-mini-track" aria-hidden="true">
+                    <span
+                      className="composer-quota-mini-fill"
+                      data-tone={usageLimits.tone}
+                      style={{ width: `${Math.max(4, Math.min(100, smoothPrimaryPct))}%` }}
+                    />
+                  </span>
+                  <span className="tabular-nums">
+                    {primaryWin?.shortLabel} 剩 {Math.round(primaryRemPct ?? 0)}%
+                  </span>
+                </>}
               </button>
             )}
           >
