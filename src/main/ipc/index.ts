@@ -741,6 +741,13 @@ export function registerIpc(deps: WindowDeps): void {
   )
 
   registerLazyIpc(
+    'crux-space-context',
+    collectChannels(ipcInvoke.cruxSpaceContext),
+    () => import('./crux-space-context'),
+    (mod) => mod.registerCruxSpaceContextIpc(deps)
+  )
+
+  registerLazyIpc(
     'model-usage',
     collectChannels(ipcInvoke.modelUsage),
     async () => {

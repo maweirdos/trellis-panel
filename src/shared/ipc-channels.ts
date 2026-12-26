@@ -687,6 +687,23 @@ export const ipcInvoke = {
     stopRun: 'cruxAutomation:stopRun',
     markSeen: 'cruxAutomation:markSeen'
   },
+  cruxSpaceContext: {
+    getRepos: 'cruxSpaceContext:getRepos',
+    listAllRepos: 'cruxSpaceContext:listAllRepos',
+    bindRepo: 'cruxSpaceContext:bindRepo',
+    unbindRepo: 'cruxSpaceContext:unbindRepo',
+    setDefaultRepo: 'cruxSpaceContext:setDefaultRepo',
+    setSelectedRepo: 'cruxSpaceContext:setSelectedRepo',
+    mapCodeResource: 'cruxSpaceContext:mapCodeResource',
+    pickAndBindRepo: 'cruxSpaceContext:pickAndBindRepo',
+    getAgentSlot: 'cruxSpaceContext:getAgentSlot',
+    listAgentSlots: 'cruxSpaceContext:listAgentSlots',
+    saveAgentSlot: 'cruxSpaceContext:saveAgentSlot',
+    removeAgentSlot: 'cruxSpaceContext:removeAgentSlot',
+    getActiveSpace: 'cruxSpaceContext:getActiveSpace',
+    setActiveSpace: 'cruxSpaceContext:setActiveSpace',
+    discoverLocalSkills: 'cruxSpaceContext:discoverLocalSkills'
+  },
   modelUsage: {
     overview: 'modelUsage:overview',
     quotas: 'modelUsage:quotas',

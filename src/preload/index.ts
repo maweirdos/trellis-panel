@@ -477,6 +477,23 @@ const api = {
     markSeen: (input) => ipcRenderer.invoke(ipcInvoke.cruxAutomation.markSeen, input),
     onEvent: (listener) => subscribe(ipcEvent.cruxAutomationChanged, listener)
   } satisfies import('@shared/crux-automation-runtime').CruxAutomationDesktopApi,
+  cruxSpaceContext: {
+    getRepos: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.getRepos, input),
+    listAllRepos: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.listAllRepos, input),
+    bindRepo: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.bindRepo, input),
+    unbindRepo: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.unbindRepo, input),
+    setDefaultRepo: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.setDefaultRepo, input),
+    setSelectedRepo: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.setSelectedRepo, input),
+    mapCodeResource: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.mapCodeResource, input),
+    pickAndBindRepo: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.pickAndBindRepo, input),
+    getAgentSlot: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.getAgentSlot, input),
+    listAgentSlots: () => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.listAgentSlots),
+    saveAgentSlot: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.saveAgentSlot, input),
+    removeAgentSlot: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.removeAgentSlot, input),
+    getActiveSpace: () => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.getActiveSpace),
+    setActiveSpace: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.setActiveSpace, input),
+    discoverLocalSkills: (input) => ipcRenderer.invoke(ipcInvoke.cruxSpaceContext.discoverLocalSkills, input)
+  } satisfies import('@shared/space-context').CruxSpaceContextApi,
   taskPlanning: {
     catalog: input => ipcRenderer.invoke(ipcInvoke.taskPlanning.catalog, input),
     read: input => ipcRenderer.invoke(ipcInvoke.taskPlanning.read, input),
