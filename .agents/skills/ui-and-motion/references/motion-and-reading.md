@@ -71,7 +71,7 @@
 - **双态与容器**：`usePresence`、`useRetainedValue`、`Modal`、`ModalPresence`、`Dropdown`、`Tooltip`、`LazyStage`、`PageLoading`、`DisclosureGrid`（`mode="flow" | "reveal"`）、`ContentClamp`、`LabeledDisclosure`、`SummaryDisclosure`、`Tabs`、`Segmented`、`EmptyState`。
 - **AI 工作台与微交互**：`ShimmerText`、`NumberTicker`、`useSmoothValue`、`useFlipList`、`useGlideHighlight`、`CopyMorphIcon`、`SkeletonGroup` / `SkeletonBlock`、`ContextMapBar`、`HoldToConfirmButton`、`KnockIndicator`、`SignalMeter`、`SecretPeek`。
 - **品牌 36 像素四态几何**：`BrandMotion` / `AgentActivityMark`（唯一几何源 `resources/brand/geometry.json`，36 颗持久像素块在 `observe / c / loading / waiting` 四态间无缝变形，离屏自动暂停，严禁画简化圆圈或旋转图标替代）。
-- **高频组合类名（`my-motion.css`）**：`.my-phase-swap`、`.my-work-running-sweep`、`.my-work-done-flash`、`.my-check-draw`、`.my-decision-enter`、`.my-toast-slot`、`.my-notification-progress`、`.my-stream-reveal`、`.my-jump-pill`、`.my-plan-progress-bar`、`.my-plan-connector`、`.my-stagger-item`（`45ms` 步进上限 6 项总延迟 `≤ 270ms`）、`.my-trace-bar`、`.my-filter-chip`、`.my-glide-pill`、`.my-composer-action-morph`、`.my-attach-tray` / `.my-attach-chip`、`.my-diff-line-collapse` / `.my-diff-accept-flash`、`.my-signal-pulse`、`.my-empty-folder`。
+- **高频组合类名（`my-motion.css`）**：`.my-phase-swap`、`.my-work-running-sweep`、`.my-work-done-flash`、`.my-check-draw`、`.my-decision-enter`、`.my-toast-slot`、`.my-notification-progress`、`.my-stream-reveal`、`.my-jump-pill`、`.my-plan-progress-fill`、`.my-plan-connector`、`.my-stagger-item`（`45ms` 步进上限 6 项总延迟 `≤ 270ms`）、`.my-filter-chip`、`.my-glide-pill`、`.my-composer-action-morph`、`.my-attach-tray` / `.my-attach-chip`、`.my-diff-line-collapse` / `.my-diff-accept-flash`、`.my-signal-pulse`、`.my-empty-folder`。
 
 ## 五、六条工程防抖与渲染安全铁律
 

@@ -23,6 +23,7 @@
     "check:architecture": "node scripts/check-architecture.mjs",
     "check:standards": "node scripts/check-code-standards.mjs",
     "check:ui": "node scripts/check-design-system.mjs",
+    "check:craft": "node scripts/check-craft.mjs",
     "check:all": "node scripts/check-all.mjs",
     "generate:brand": "node scripts/generate-brand-assets.mjs",
     "generate:collaboration": "node scripts/generate-collaboration-icons.mjs",

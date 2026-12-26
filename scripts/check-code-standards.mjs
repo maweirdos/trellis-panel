@@ -1,6 +1,6 @@
 /**
  * Repository-wide static code standards check (path aliases, node: protocol,
- * import ordering & deduplication, and forbidden legacy directives).
+ * import ordering & deduplication, React Hooks ordering, and forbidden legacy directives).
  */
 import { existsSync, globSync, readFileSync, statSync } from 'node:fs'
 import { isBuiltin } from 'node:module'
@@ -178,23 +178,165 @@ function canMergeEntries(entries) {
   return true
 }
 
-function hasTsIgnoreComment(code, file) {
-  const variant = file.endsWith('.tsx') || file.endsWith('.jsx')
-    ? ts.LanguageVariant.JSX
-    : ts.LanguageVariant.Standard
-  const scanner = ts.createScanner(ts.ScriptTarget.Latest, false, variant, code)
-  const hits = []
-  let token = scanner.scan()
-  while (token !== ts.SyntaxKind.EndOfFileToken) {
-    if (token === ts.SyntaxKind.SingleLineCommentTrivia || token === ts.SyntaxKind.MultiLineCommentTrivia) {
-      const text = scanner.getTokenText()
-      if (/@ts-ignore\b/.test(text)) {
-        hits.push(scanner.getTokenPos())
+function hasTsIgnoreComment(code) {
+  // TypeScript only honours the directive at the start of a comment line. A raw scanner loses sync
+  // after template literals and JSX, so match lines directly.
+  return [...code.matchAll(/^[ \t]*(?:\{?\/\*+|\/\/+|\*)[ \t]*@ts-ignore\b/gm)].map((match) => match.index + match[0].indexOf('@ts-ignore'))
+}
+
+function isReactUiSourceFile(file) {
+  return (
+    file.endsWith('.tsx') ||
+    file.startsWith('src/renderer/src/') ||
+    file.startsWith('packages/workspace-ui/src/') ||
+    file.startsWith('packages/team-web/src/') ||
+    file.startsWith('packages/mobile-app/src/')
+  )
+}
+
+function hookNameOfCall(node) {
+  if (!ts.isCallExpression(node)) return null
+  let name = ''
+  if (ts.isIdentifier(node.expression)) {
+    name = node.expression.text
+  } else if (
+    ts.isPropertyAccessExpression(node.expression) &&
+    ts.isIdentifier(node.expression.expression) &&
+    node.expression.expression.text === 'React'
+  ) {
+    name = node.expression.name.text
+  }
+  return /^use[A-Z]/.test(name) ? name : null
+}
+
+function unwrapReactFunction(expr) {
+  if (!expr) return null
+  if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) return expr
+  if (ts.isParenthesizedExpression(expr) || ts.isAsExpression(expr) || ts.isTypeAssertionExpression(expr) || ts.isSatisfiesExpression(expr)) {
+    return unwrapReactFunction(expr.expression)
+  }
+  if (ts.isCallExpression(expr) && expr.arguments.length > 0) {
+    const callee = expr.expression
+    const calleeName = ts.isIdentifier(callee)
+      ? callee.text
+      : ts.isPropertyAccessExpression(callee)
+        ? callee.name.text
+        : ''
+    if (calleeName === 'memo' || calleeName === 'forwardRef') {
+      return unwrapReactFunction(expr.arguments[0])
+    }
+  }
+  return null
+}
+
+function checkReactHooksOrder(file, code, sf, violations, lineOf) {
+  if (!isReactUiSourceFile(file) || !code.includes('use')) return
+  const isTsx = file.endsWith('.tsx')
+  const importsReact = sf.statements.some(
+    (stmt) =>
+      ts.isImportDeclaration(stmt) &&
+      ts.isStringLiteral(stmt.moduleSpecifier) &&
+      (stmt.moduleSpecifier.text === 'react' || stmt.moduleSpecifier.text === 'react-dom')
+  )
+
+  const isTargetName = (name) => {
+    if (!name) return false
+    if (/^use[A-Z]/.test(name)) return true
+    if (/^[A-Z]/.test(name)) return isTsx || importsReact
+    return false
+  }
+
+  const stmtHasEarlyExit = (node) => {
+    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return false
+    if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) return true
+    let found = false
+    ts.forEachChild(node, (child) => {
+      if (!found && stmtHasEarlyExit(child)) found = true
+    })
+    return found
+  }
+
+  const checkBody = (fnName, body) => {
+    if (!body || !ts.isBlock(body)) return
+    let seenEarlyExit = false
+    let firstExitLine = -1
+
+    const walkStmt = (node, inConditional, afterExit) => {
+      if (ts.isFunctionLike(node) || ts.isClassLike(node)) return
+      const hook = hookNameOfCall(node)
+      if (hook && (inConditional || afterExit)) {
+        const line = lineOf(sf, node.getStart(sf))
+        violations.push(
+          afterExit
+            ? `${file}:${line} calls React Hook "${hook}" after early return/throw (line ${firstExitLine}) in ${fnName}`
+            : `${file}:${line} calls React Hook "${hook}" inside a conditional/loop/try block in ${fnName}`
+        )
+      }
+      if (ts.isIfStatement(node)) {
+        walkStmt(node.expression, inConditional, afterExit)
+        walkStmt(node.thenStatement, true, afterExit)
+        if (node.elseStatement) walkStmt(node.elseStatement, true, afterExit)
+        return
+      }
+      if (ts.isConditionalExpression(node)) {
+        walkStmt(node.condition, inConditional, afterExit)
+        walkStmt(node.whenTrue, true, afterExit)
+        walkStmt(node.whenFalse, true, afterExit)
+        return
+      }
+      if (
+        ts.isBinaryExpression(node) &&
+        (node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+          node.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+          node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+      ) {
+        walkStmt(node.left, inConditional, afterExit)
+        walkStmt(node.right, true, afterExit)
+        return
+      }
+      if (
+        ts.isSwitchStatement(node) ||
+        ts.isForStatement(node) ||
+        ts.isForInStatement(node) ||
+        ts.isForOfStatement(node) ||
+        ts.isWhileStatement(node) ||
+        ts.isDoStatement(node) ||
+        ts.isTryStatement(node)
+      ) {
+        ts.forEachChild(node, (child) => walkStmt(child, true, afterExit))
+        return
+      }
+      ts.forEachChild(node, (child) => walkStmt(child, inConditional, afterExit))
+    }
+
+    for (const stmt of body.statements) {
+      walkStmt(stmt, false, seenEarlyExit)
+      if (!seenEarlyExit && stmtHasEarlyExit(stmt)) {
+        seenEarlyExit = true
+        firstExitLine = lineOf(sf, stmt.getStart(sf))
       }
     }
-    token = scanner.scan()
   }
-  return hits
+
+  const visit = (node) => {
+    if (ts.isFunctionDeclaration(node) && node.body) {
+      const name = node.name ? node.name.text : 'export default'
+      if ((!node.name && (isTsx || importsReact)) || isTargetName(name)) {
+        checkBody(name, node.body)
+      }
+    } else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      if (isTargetName(node.name.text)) {
+        const fn = unwrapReactFunction(node.initializer)
+        if (fn && fn.body) checkBody(node.name.text, fn.body)
+      }
+    } else if (ts.isExportAssignment(node) && (isTsx || importsReact)) {
+      const fn = unwrapReactFunction(node.expression)
+      if (fn && fn.body) checkBody('export default', fn.body)
+    }
+    ts.forEachChild(node, visit)
+  }
+
+  visit(sf)
 }
 
 const exemptFiles = computeRuntimeExemptionSet()
@@ -218,8 +360,11 @@ function checkFile(file, options) {
   const code = readFileSync(file, 'utf8')
   const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)
 
-  for (const pos of hasTsIgnoreComment(code, file)) {
+  for (const pos of hasTsIgnoreComment(code)) {
     violations.push(`${file}:${lineOf(sf, pos)} uses forbidden @ts-ignore directive (fix type or use @ts-expect-error with reason)`)
+  }
+  if (options.checkHooks) {
+    checkReactHooksOrder(file, code, sf, violations, lineOf)
   }
 
   let seenNonImport = false
@@ -352,10 +497,10 @@ function checkFile(file, options) {
 }
 
 for (const file of sourceFiles) {
-  checkFile(file, { checkAlias: !exemptFiles.has(file), checkImports: true })
+  checkFile(file, { checkAlias: !exemptFiles.has(file), checkImports: true, checkHooks: true })
 }
 for (const file of scriptAndConfigFiles) {
-  checkFile(file, { checkAlias: false, checkImports: false })
+  checkFile(file, { checkAlias: false, checkImports: false, checkHooks: false })
 }
 
 if (violations.length > 0) {
@@ -364,6 +509,6 @@ if (violations.length > 0) {
   process.exitCode = 1
 } else {
   console.log(
-    `Code standards verified: ${sourceFiles.length} source files (${exemptFiles.size} plain-Node exempt) + ${scriptAndConfigFiles.length} script/config files (aliases, node: prefix, import order & dedup, no @ts-ignore/var)`
+    `Code standards verified: ${sourceFiles.length} source files (${exemptFiles.size} plain-Node exempt) + ${scriptAndConfigFiles.length} script/config files (aliases, node: prefix, import order & dedup, React Hooks order, no @ts-ignore/var)`
   )
 }

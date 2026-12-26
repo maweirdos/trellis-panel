@@ -66,17 +66,10 @@ brand, typography or radius values. Keep theme values in `my-tokens.css` only.
   rail; `--my-bg-sidebar` belongs to contextual navigation; canvas belongs to the
   content. `--my-bg-panel`, `--my-bg-panel-header` and `--my-bg-input` separate
   grouped settings, section headings and fields. Theme values live only in
-  `my-tokens.css` with three canonical themes: Light (`light`) lifts off muddy grey onto crisp paper white (`#f5f5f5` shell →
-  `#f9f9f9` sidebar → `#ffffff` canvas/panel/input, `#141414` ink, strict `R = G = B`); Dark (`dark`) uses a
-  relaxed, anti-glare strict `R = G = B` neutral charcoal ladder (`#121212` shell → `#161616`
-  sidebar/inspector tray → `#1b1b1b` canvas → `#222222` panel → `#2a2a2a`
-  elevated/layer-3 icon tile, `#e6e6e6` / `#b8b8b8` / `#9e9e9e` text, `#161616`
-  input + `#333333` border, clean `6%` white `--my-surface-rim` top catchlight
-  without an outer haze ring); Midnight (`midnight`, derived from Yokera's dark UI)
-  provides a cool obsidian-slate alternative (`#121317` shell → `#17191f` sidebar/input →
-  `#1c1e24` canvas → `#24272f` panel → `#2a2d36` panel-header → `#2f323c` elevated/layer-3,
-  `#f3f4f7` / `#b8bcc8` / `#9a9fae` cool-white ink, `#fafafb` on `#0a0b0d` primary CTA,
-  `11%` specular top rim and Yokera-calibrated status accents `#4da3ff` / `#30d158` / `#ff9f0a` / `#ff453a`). Icon tiles inside `bg-my-panel`/`bg-my-layer-2`
+  `my-tokens.css` with three canonical themes: `light` (crisp cool-tinted paper), `dark`
+  (neutral charcoal) and `midnight` (cool obsidian-slate). Read current values from
+  `my-tokens.css`; do not copy palette values into specs or skills, where they go stale.
+  `DESIGN.md` frontmatter is the only mirrored copy and `check:ui` keeps it in sync. Icon tiles inside `bg-my-panel`/`bg-my-layer-2`
   cards use `bg-my-layer-3` rather than an inverted darker `bg-my-layer-1`.
   `my-app-window` and `my-shell-layout` paint the shell with shared inset/radius/border tokens.
   Utility-window roots do not acquire that frame.
@@ -617,7 +610,7 @@ To prevent weight inflation across CJK (`Source Han Sans SC`) desktop workspaces
    - `ghost` (**W1**): transparent rest, `400` weight, `--my-txt-secondary` (icons `--my-txt-icon-tertiary`, brightening on hover). Mandatory default for toolbar utility controls (`筛选`, `保存视图`, `显示`) and inline row actions.
    - `outline` (**W2**): transparent rest + `1px` `--my-border-subtle-1` hairline, `400` weight, `--my-txt-secondary`. Used inside cards (`FeedbackNotice`), modal cancel actions and demoted background primary controls while a detail drawer is open.
    - `surface` (**W2**, legacy alias `neutral`): `--my-button-surface-bg` + `1px` `--my-button-surface-border` + `--my-shadow-raised-100`, `400` weight, `--my-txt-primary`. Reserved for active stateful toolbar filters or standalone form triggers.
-   - `soft` (**W3**): raised keycap surface (`--my-button-soft-bg/border/shadow`: light crisp `#ffffff` + `14%` rim + subtle lift, dark `#2c2c2c` + `13%` rim; never flat `#ededed` selection gray), `400` weight, `--my-button-soft-text`. Standard primary creation trigger in persistent workspace page headers (`+ 新建任务`), paired with a `1px × 14px` `.my-toolbar-divider` separating view controls from creation actions.
+   - `soft` (**W3**): raised keycap surface (`--my-button-soft-bg/border/shadow`: light crisp `#ffffff` + `14%` rim + subtle lift, dark `#303030` + `13%` rim; never flat `#ededed` selection gray), `400` weight, `--my-button-soft-text`. Standard primary creation trigger in persistent workspace page headers (`+ 新建任务`), paired with a `1px × 14px` `.my-toolbar-divider` separating view controls from creation actions.
    - `primary` / `danger` (**W4**): high-contrast solid fill (`500` weight), strictly limited to ≤ 1 per visible viewport (modal submission, form save, empty-state sole CTA or approval gate).
 3. **Header height alignment & anti-box-in-box rule**:
    - Preserve existing page layouts and control placements; align all controls inside a horizontal `PageHeader` (left `Tabs`, `.my-segmented-sm`, utility actions, primary `soft` button) to `size="sm"` (`--my-control-height-sm`: `26 / 28 / 30px`).

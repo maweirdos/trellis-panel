@@ -5,6 +5,13 @@ import postcss from 'postcss'
 import tailwindConfig from '../tailwind.config.js'
 import { BRAND_ICON_SIZES, BRAND_ICO_SIZES, BRAND_COMPACT_SIZES, brandMarkSvg, brandTileSvg, validateBrandGeometry } from './brand-asset-source.mjs'
 
+// Assertion dumps can include whole stylesheets; the message alone is what the reader needs.
+process.on('uncaughtException', error => {
+  const text = error instanceof assert.AssertionError ? error.message : error.stack ?? String(error)
+  console.error(`FAIL ${text.length > 600 ? `${text.slice(0, 600)}…` : text}`)
+  process.exit(1)
+})
+
 const read = file => readFileSync(file, 'utf8')
 const root = 'src/renderer/src/'
 const webRoot = 'packages/team-web/src/'
@@ -306,6 +313,19 @@ for (const line of frontmatterMatch[1].split(/\r?\n/)) {
 }
 assert.ok(checkedSansRoles >= 18, `DESIGN.md typography sans roles checked (${checkedSansRoles})`)
 assert.equal(checkedMonoRoles, 1, 'DESIGN.md typography.mono.fontFamily must be checked')
+const colorLines = frontmatterMatch[1].match(/^colors:\s*\r?\n((?:  .*\r?\n)+)/m)?.[1] ?? ''
+let checkedColors = 0
+for (const [, theme, name, value] of colorLines.matchAll(/^  (light|dark|midnight)-([\w-]+):\s*"([^"]+)"/gm)) {
+  let actual = themes[theme][`--my-${name}`]
+  while (/^var\(--my-[\w-]+\)$/.test(actual ?? '')) actual = themes[theme][actual.slice(4, -1)]
+  if (actual === undefined) continue
+  assert.equal(value, actual, `DESIGN.md colors.${theme}-${name} must match my-tokens.css`)
+  checkedColors += 1
+}
+assert.ok(checkedColors >= 200, `DESIGN.md colors checked (${checkedColors})`)
+for (const file of ['.trellis/spec/frontend/css-design.md', ...globSync('.agents/skills/ui-and-motion/**/*.md')]) {
+  assert.doesNotMatch(read(file), /#[0-9a-f]{6}\b[^\n]*(?:shell|sidebar|canvas|panel|elevated)/i, `do not copy surface colors into guidance (they go stale); point to my-tokens.css: ${file}`)
+}
 for (const file of uiFiles('**/*.{ts,tsx}')) {
   assert.doesNotMatch(read(file), /(?:["'`]--my-[\w-]*radius[\w-]*["'`]\s*:|\.setProperty\(\s*["'`]--my-[\w-]*radius[\w-]*["'`])/, `do not override radius tokens in UI code: ${file}`)
 }

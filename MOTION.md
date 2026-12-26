@@ -145,10 +145,10 @@ tactile:
 | **审批确认与通知栈** | 审批卡片入场 `210ms standard` 轻升定焦，提交决策后保留短促语义确认态再交接；前台通知沿用现有 `my-toast-slot`（`1fr ↔ 0fr` 收拢 + 倒计时条 + 悬停暂停） | `.my-decision-enter`、`.my-toast-slot`、`.my-notification-progress` | 不采用遮挡点击的强制重叠隐藏栈，确保键盘焦点与详情展开稳定 |
 | **非虚拟列表 FLIP 空间让位** | 看板卡片跨列、会话置顶/筛选重排时，通过 `getBoundingClientRect` 差值与 WAAPI `translate3d(dx, dy, 0) → none`（`220ms spring`）实现周边元素平滑让位 | `useFlipList` | **仅限非虚拟列表**（看板列、侧栏分组、精选列表）；严禁对 `LegendList` 顶层行使用 |
 | **流式正文柔显 & 跟底胶囊** | 流式输出新块 `160ms out` 轻柔显现（终态无滤镜、无位移）；离开底部时「回到最新消息」胶囊经 `usePresence` 双态弹出（`220ms spring` 进 / `130ms exit` 退） | `.my-stream-reveal`、`.my-jump-pill` | 胶囊保留 `AgentActivityMark` 与实时步骤摘要，点击滚底在远距离时自动跳过冗长平滑滚动 |
-| **多步执行计划与连线进度** | 顶部细丝进度条按 `320ms spring` 推进；步骤间竖向连线随完成状态自顶向下顺流点亮（`scaleY 0 → 1` `230ms standard`）；完成节点对勾触发 `my-check-draw` | `.my-plan-progress-bar`、`.my-plan-connector` | 复用现有 `ConversationHeaderPlanMenu` 与 `ConversationPlanProgress` 结构 |
+| **多步执行计划与连线进度** | 顶部细丝进度条按 `320ms spring` 推进；步骤间竖向连线随完成状态自顶向下顺流点亮（`scaleY 0 → 1` `230ms standard`）；完成节点对勾触发 `my-check-draw` | `.my-plan-progress-fill`、`.my-plan-connector` | 复用现有 `ConversationHeaderPlanMenu` 与 `ConversationPlanProgress` 结构 |
 | **上下文构成动态树图** | 分段占比按 `320ms spring` 平滑伸缩（`flex-grow` 过渡），悬停任一分段时其余分段柔和降噪至 `0.38` 透明度凸显当前焦点 | `<ContextMapBar>`、`.my-context-map` | 任一分段最小可见宽度不遮挡点击，颜色全由主题语义令牌派生 |
 | **图标微形态切换** | 按钮外壳遵守零抖动红线；内部剪贴板↔对勾通过 `160ms out / 210ms spring` 交叉淡缩与对勾绘制完成形态交接；星标收藏允许使用 `--my-ease-spring-subtle` 轻弹 | `<CopyMorphIcon>`、`.my-icon-morph`、`.my-star-pop` | 严禁对按钮外框施加 `:active scale()` |
-| **子 Agent 错峰与耗时条** | 多子代理/关联线程列表支持 `45ms` 步进错峰入场（上限 6 项，防长列表延迟）；运行态耗时条平滑伸展，整组可一键折叠 | `.my-stagger-item`、`.my-trace-bar` | 错峰延迟总和不超过 `270ms`，不阻塞用户操作 |
+| **子 Agent 错峰与耗时条** | 多子代理/关联线程列表支持 `45ms` 步进错峰入场（上限 6 项，防长列表延迟）；运行态耗时条平滑伸展，整组可一键折叠 | `.my-stagger-item` | 错峰延迟总和不超过 `270ms`，不阻塞用户操作 |
 | **长按蓄能 & 筛选芯片** | `HoldToConfirmButton` 保持 `420ms` 线性蓄能（外圈描边 + 内底推进条双重反馈），中途松手以 `160ms snappy` 敏捷回撤；筛选芯片增删以 `160ms spring` 进 / `130ms exit` 退 | `HoldToConfirmButton`、`.my-filter-chip` | 支持键盘 `Space/Enter` 长按；`reduced-motion` 下仍保持计时确认安全阀，仅省去进度过渡 |
 | **菜单 / 命令面板光枕跟随** | 共享微底色滑枕（`.my-glide-pill`）以 `160ms spring` 跟随鼠标悬停与 `↑/↓` 键盘选中项，离开列表时 `130ms out` 柔隐 | `useGlideHighlight`、`.my-glide-pill` | 列表容器须 `position: relative`，选中项自身背景透明让位给滑枕 |
 | **编写器发停形变 & 附件槽** | 发送箭头与停止方块在切换时执行 `210ms spring` 交叉淡转形变，停止态附克制运行环；附件条以 `0fr ↔ 1fr`（`230ms standard`）平滑撑开/收拢，芯片柔入 | `.my-composer-action-morph`、`.my-attach-tray`、`.my-attach-chip` | 保留发送/停止图标按钮默认无外框与实心底框规范 |

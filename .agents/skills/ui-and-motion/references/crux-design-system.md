@@ -31,10 +31,7 @@
 ## 二、三套正式主题、四层表面阶梯与色彩纪律
 
 - **唯一令牌源**：所有主题色、字阶、间距、圆角、阴影、动效仅声明于 `packages/workspace-ui/src/styles/my-tokens.css`。严禁在业务 CSS 写 `#hex`、`rgb()`、`hsl()`，严禁写 `bg-my-accent/20` 等透明后缀（改用语义 subtle/hover 角色）。
-- **三套正式主题**：
-  - `light`（清透纸白，严格 `R = G = B`）：`#f5f5f5` shell → `#f9f9f9` sidebar → `#ffffff` canvas / panel / input，主字 `#141414`，双层微阴影 + `rgba(0,0,0,0.06)` 1px 发丝边。
-  - `dark`（中性炭黑，严格 `R = G = B` 护眼防眩光）：`#121212` shell → `#161616` sidebar / input → `#1b1b1b` canvas → `#222222` panel → `#262626` panel-header → `#2a2a2a` elevated / layer-3；主字 `#e6e6e6`（聊天正文 `#e2e2e2`）、次字 `#b8b8b8`、弱字 `#9e9e9e`；顶边轻微光 `--my-surface-rim`（`6%` 白），禁止外缘白圈。
-  - `midnight`（曜夜冷蓝岩灰，保留 `html.dark` 与 `color-scheme: dark`）：`#121317` shell → `#17191f` sidebar / input → `#1c1e24` canvas → `#21242c` composer → `#24272f` panel → `#2a2d36` panel-header → `#2f323c` elevated / layer-3；主字 `#f3f4f7`、次字 `#b8bcc8`、弱字 `#9a9fae`；冷白 `8%` 发丝边 + `11%` 顶边微光 + 高反差冷白主按钮 `#fafafb`/`#0a0b0d`。
+- **三套正式主题**：`light`（清透纸白）、`dark`（中性炭黑）、`midnight`（冷蓝岩灰，保留 `html.dark` 与 `color-scheme: dark`）。表面从外到内依次为 `bg-shell` → `bg-sidebar` → `bg-canvas` / `bg-chat-stage` → `bg-panel` → `bg-panel-header` → `bg-elevated` / `bg-layer-3`。**本文件不抄写色值**，需要时读取 `my-tokens.css`；`DESIGN.md` 的色值由 `check:ui` 对账。
 - **表面防倒挂与不透明浮层**：
   - 严禁在 `bg-panel` / `bg-layer-2` 卡片内部倒挂使用更暗的 `bg-layer-1`；卡片内部图标槽与抬升微组件统一使用 `bg-layer-3`。
   - 弹出菜单、模态弹窗、Tooltip、Toast、详情抽屉统一采用不透明实色表面（`bg-elevated` / `bg-panel`）+ `1px` 发丝边 + 主题阴影；**严禁在全视口遮罩和 `sticky` 表头上使用 `backdrop-filter`**。
@@ -51,7 +48,7 @@
 | --- | --- | --- | --- |
 | **W0 · 退让层** | 无底无框、`11–12px` / `400`、`txt-tertiary`、`icon-tertiary` | 时间戳、编号、侧栏分组头、快捷键角标、禁用态 | 20%–30% |
 | **W1 · 秩序层** | 默认无底无框（悬停 `5%` 淡底）、`13–14px` / `400`、`txt-secondary` | 常规导航、正文、顶栏 `筛选`/`显示` 等 `ghost` 按钮、行内次操作 | 50%–60% |
-| **W2 · 结构层** | `1px` 发丝边或微底面、`13px` / `400`（选中导航/Tab 与分组头升 `500`） | 选中导航/Tab、输入框、静态面板与卡片、`outline`/`surface` 按钮、条目名 | 15%–20% |
+| **W2 · 结构层** | `1px` 发丝边或微底面、`13px` / `400`（仅分组头升 `500`；选中导航靠底色与墨色区分，不改字重） | 选中导航/Tab、输入框、静态面板与卡片、`outline`/`surface` 按钮、条目名 | 15%–20% |
 | **W3 · 轻强调层** | 微浮键帽（`--my-button-soft-*`）、`13px` / `400`、`txt-primary` | 工作区顶栏常驻创建（`+ 新建任务`）、卡片主操作 | ≤ 5%；禁用 `#ededed` 选中灰充当主按钮 |
 | **W4 · 焦点层** | 纯平高反差实心（`primary` / `danger`）、`500` | 弹窗提交、表单保存、空状态唯一 CTA、高危审批闸门 | **每屏严格 ≤ 1 枚**；右侧抽屉打开时列表顶栏主按钮自动降级为 `outline` |
 
@@ -61,7 +58,7 @@
 
 ## 四、排印、中文防发粗、圆角与三档密度
 
-- **Windows DirectWrite 中文防发粗**：默认字体栈 `'Inter'`（英数字本地可变字体）+ 平台原生 CJK（`Microsoft YaHei UI` / `PingFang SC`）；思源黑体仅在 `[data-my-font='brand']` 运行时懒注入，全局 CSS 严禁急加载 `@font-face` 声明 `SourceHanSansSC`。常规正文、导航、条目主名称（`my-item-title`）、菜单项及 `ghost/outline/surface/soft` 按钮一律保持 **`400` 锐利 1px 笔画**；仅 `h1`（`600`）、展示大数字（`600`，`22–28px`）、分组头/选中导航/选中 Tab 与 W4 实心按钮（`500`）加粗。
+- **Windows DirectWrite 中文防发粗**：默认字体栈 `'Inter'`（英数字本地可变字体）+ 平台原生 CJK（`Microsoft YaHei UI` / `PingFang SC`）；思源黑体仅在 `[data-my-font='brand']` 运行时懒注入，全局 CSS 严禁急加载 `@font-face` 声明 `SourceHanSansSC`。常规正文、导航、条目主名称（`my-item-title`）、菜单项及 `ghost/outline/surface/soft` 按钮一律保持 **`400` 锐利 1px 笔画**；仅 `h1`（`600`）、展示大数字（`600`，`22–28px`）、分组头与 W4 实心按钮（`500`）加粗。
 - **图文半档亮度差与光学对齐**：同行线性图标比文字低半档（主字配 `icon-secondary`，次字配 `icon-tertiary`），悬停/激活同步提亮至 `icon-primary`；线宽统一 `1.5px`/`2px`，不对称图标做 1–2px 重心补偿。
 - **数字与长文本**：所有动态数值、计时器、统计指标与编号统一 `font-variant-numeric: tabular-nums`；展示标题用 `.my-text-balance`（`text-wrap: balance`）；单行截断严禁在同一元素上混写 `block` 与 `line-clamp-*`。
 - **圆角唯一契约（`check:ui` 强制检验）**：

@@ -12,7 +12,7 @@ colors:
   light-button-soft-bg: "#ffffff"
   light-button-soft-hover: "#fafafa"
   light-button-soft-active: "#f2f2f2"
-  light-button-soft-text: "#141414"
+  light-button-soft-text: "#171717"
   light-button-surface-bg: "#ffffff"
   light-button-surface-hover: "#fafafa"
   light-button-surface-active: "#f3f3f3"
@@ -407,7 +407,7 @@ components:
   navigation-selected-light:
     backgroundColor: "{colors.light-bg-navigation-selected}"
     textColor: "{colors.light-txt-primary}"
-    typography: "{typography.control}"
+    typography: "{typography.navigation}"
     rounded: "{rounded.base}"
     padding: "4px 8px"
   chip-light:
@@ -507,7 +507,7 @@ components:
   navigation-selected-dark:
     backgroundColor: "{colors.dark-bg-navigation-selected}"
     textColor: "{colors.dark-txt-primary}"
-    typography: "{typography.control}"
+    typography: "{typography.navigation}"
     rounded: "{rounded.base}"
     padding: "4px 8px"
   chip-dark:
@@ -607,7 +607,7 @@ components:
   navigation-selected-midnight:
     backgroundColor: "{colors.midnight-bg-navigation-selected}"
     textColor: "{colors.midnight-txt-primary}"
-    typography: "{typography.control}"
+    typography: "{typography.navigation}"
     rounded: "{rounded.base}"
     padding: "4px 8px"
   chip-midnight:
@@ -723,11 +723,11 @@ Crux 提供三套正式主题：清透纸白（`light`）、中性炭黑（`dark
 | --- | --- | --- | --- | --- |
 | **W0 · 退让层** | 元数据、分组头、弱提示 | 无底无框；`11–12px` / `400`；`txt-tertiary`；图标 `icon-tertiary` | 时间戳、任务编号、侧栏分组头、快捷键角标、禁用态 | 20%–30% |
 | **W1 · 秩序层** | 日常浏览与高频工具 | 默认无底无框（悬停现 `5%` 淡底）；`13–14px` / `400`；`txt-secondary`（阅读正文用 `txt-chat`）；图标比文字低半档 | 常规导航、列表次信息、正文、顶栏 `筛选`/`显示`/布局切换等 `ghost` 按钮、行内动作 | **50%–60%** |
-| **W2 · 结构层** | 容器边界、当前位置、独立输入与卡片动作 | `1px` 发丝边（`7.5%–12%` 透明墨）或微底面；`13px` / `400`（选中导航/Tab 及分组头升 `500`）；`txt-item-title` / `txt-primary` | 选中导航与选中 Tab、分组标题、输入框、静态面板与交互卡片、`outline`/`surface` 按钮、条目主名称 | 15%–20% |
-| **W3 · 轻强调层** | 工作区常驻主动作、卡片内主推荐 | 微浮键帽（浅色 `#ffffff` + `14%` 细边 + 微投影；深色 `#2c2c2c` + `13%` 顶微光），避免与 `#ededed` 选中/悬停灰撞色；`13px` / `400`；`txt-primary` | 工作区顶栏常驻创建（`+ 新建任务`、`+ 新建文档`）、卡片内主操作 | ≤ 5% |
+| **W2 · 结构层** | 容器边界、当前位置、独立输入与卡片动作 | `1px` 发丝边（`7.5%–12%` 透明墨）或微底面；`13px` / `400`（分组头升 `500`；选中导航只变底色与墨色，不改字重）；`txt-item-title` / `txt-primary` | 选中导航与选中 Tab、分组标题、输入框、静态面板与交互卡片、`outline`/`surface` 按钮、条目主名称 | 15%–20% |
+| **W3 · 轻强调层** | 工作区常驻主动作、卡片内主推荐 | 微浮键帽（浅色 `#ffffff` + `14%` 细边 + 微投影；深色 `#303030` + `13%` 顶微光），避免与 `#ededed` 选中/悬停灰撞色；`13px` / `400`；`txt-primary` | 工作区顶栏常驻创建（`+ 新建任务`、`+ 新建文档`）、卡片内主操作 | ≤ 5% |
 | **W4 · 焦点层** | 单屏唯一强决策点 / 不可逆确认 | 高反差纯平实心（浅色 `#141414` + `#ffffff`，深色 `#e2e2e2` + `#141414`）或危险实心红；`500` | 弹窗提交（创建/保存/确认）、表单保存、空状态唯一 CTA、高危审批闸门 | **每屏严格 ≤ 1 枚** |
 
-- **Windows 中文笔画防发粗准则与图文半档亮度差**：在 Windows DirectWrite 下，`13px` 思源黑体在 `450` 以上字重会吸附到 2px 粗笔画。因此正文、常规导航、条目主名称（`my-item-title`）、下拉菜单项、`ghost`/`outline`/`surface`/`soft` 按钮及标签芯片一律保持 **`400` 锐利 1px 笔画**，通过四档墨色阶梯（`txt-primary` > `txt-item-title` > `txt-secondary` > `txt-tertiary`）拉开清晰层次；仅页面标题 `h1`（`600`）、展示大数字（`600`）、分组标题/选中导航/选中 Tab 及 `W4` 实心提交按钮（`500`）使用加粗字重。同行内线性图标常态比文字退半档（主字配 `icon-secondary`，次字配 `icon-tertiary`），悬停或激活态再一同提亮至 `icon-primary`。
+- **Windows 中文笔画防发粗准则与图文半档亮度差**：在 Windows DirectWrite 下，`13px` 思源黑体在 `450` 以上字重会吸附到 2px 粗笔画。因此正文、常规导航、条目主名称（`my-item-title`）、下拉菜单项、`ghost`/`outline`/`surface`/`soft` 按钮及标签芯片一律保持 **`400` 锐利 1px 笔画**，通过四档墨色阶梯（`txt-primary` > `txt-item-title` > `txt-secondary` > `txt-tertiary`）拉开清晰层次；仅页面标题 `h1`（`600`）、展示大数字（`600`）、分组标题及 `W4` 实心提交按钮（`500`）使用加粗字重。同行内线性图标常态比文字退半档（主字配 `icon-secondary`，次字配 `icon-tertiary`），悬停或激活态再一同提亮至 `icon-primary`。
 - **按钮五档连续分级与场景锁死配对（仅调轻重，不改动页面既有布局结构）**：
   - **页面顶栏（`PageHeader`）**：整排控件统一 `size="sm"`（标准档 `28px`）与左侧 `Tabs` 等高对齐；已有布局切换分段器使用 `.my-segmented-sm` 同步 `28px` 轻轨道；辅助工具（筛选、保存视图、显示等）一律使用无框 `ghost`（有激活筛选数时 `筛选` 升为 `surface`）；顶栏常驻创建动作使用 **`soft`（微浮键帽 W3）**，并通过 `1px × 14px` 垂直发丝分隔线（`.my-toolbar-divider`）与视图调节组隔开；当右侧详情抽屉打开时，列表顶栏主动作降级为 `outline`。
   - **卡片与通知栏内部（`FeedbackNotice` 等）**：操作按钮统一 `size="sm"`（`28px`）+ `12px` 字号，以 `ghost` / `outline`（`400` 次色）为主，至多 1 枚 `surface`/`soft`，禁止在常规卡片内塞入 `W4` 实心黑块（高危审批卡除外）。
@@ -744,7 +744,7 @@ Crux 提供三套正式主题：清透纸白（`light`）、中性炭黑（`dark
 - `bg-shell`、`bg-sidebar`、`bg-canvas` / `bg-chat-stage` 区分外壳、上下文导航/抽屉托盘与主画布；`bg-panel` 承载内容卡片，`bg-panel-header`（浅色 `#f7f8fb` / 深色 `#212126` / 曜夜 `#1f2838`）区分分组标题，`bg-layer-3`（浅色 `#eef1f6` / 深色 `#27272c` / 曜夜 `#263042`）承载卡片内部图标槽与抬升微组件，**严禁在 `bg-panel` 卡片内部倒挂使用更暗的 `bg-layer-1`**。
 - **语义联动与柔和点睛组件**：任务交付冲突顶冠与顶栏状态徽章共享克制的暖琥珀/柔红微透色温（`--my-bg-warning-subtle` / `--my-bg-danger-subtle`）；左下角运行环境更新卡在存在版本跨度时精简标题为「名称 更新」（避免版本号重复）并采用细描边柔透钴蓝轻键帽；组织字母徽章（`.collab-tone-solid`）使用极轻顶缘高光与内发丝边呈现釉面缎感；侧栏验收态提示采用带微光晕的实心翡翠圆点。
 - `bg-input` 与 `border-input` 标记可编辑区域（浅色 `#ffffff` + `#dde1ea`，深色 `#121215` + `#2c2c32`，曜夜 `#111622` + `#2a3346`）；`txt-primary`、`txt-secondary`、`txt-tertiary` 分别承担主要内容、说明和辅助信息。
-- 主操作按钮分两档消费专用令牌：强决策终结点（W4）使用 `--my-button-primary-*`（浅色 `#141414` 底 + `#ffffff` 字；深色纯平柔雾白 `#e2e2e2` 底 + `#141414` 墨字，悬停 `#efefef`，禁用渐变），工作区顶栏常驻主动作（W3）使用 `--my-button-soft-*`（浅色纯白微浮键帽 `#ffffff` + `14%` 细边 + 微投影 + `#141414` 字；深色 `#2c2c2c` + `13%` 顶微光 + `#e6e6e6` 字），并遵守**单屏唯一主焦点原则**：当右侧详情抽屉打开并承载主操作时，背景列表顶部的主操作自动降级为 `outline`，防止浅色黑块压迫与深色多亮块眩光。开关开启态、进度条与微型角标消费柔和银灰 `--my-bg-accent-primary`（深色 `#d8d8d8`）。
+- 主操作按钮分两档消费专用令牌：强决策终结点（W4）使用 `--my-button-primary-*`（浅色 `#141414` 底 + `#ffffff` 字；深色纯平柔雾白 `#e2e2e2` 底 + `#141414` 墨字，悬停 `#efefef`，禁用渐变），工作区顶栏常驻主动作（W3）使用 `--my-button-soft-*`（浅色纯白微浮键帽 `#ffffff` + `14%` 细边 + 微投影 + `#171717` 字；深色 `#303030` + `13%` 顶微光 + `#ececec` 字），并遵守**单屏唯一主焦点原则**：当右侧详情抽屉打开并承载主操作时，背景列表顶部的主操作自动降级为 `outline`，防止浅色黑块压迫与深色多亮块眩光。开关开启态、进度条与微型角标消费柔和银灰 `--my-bg-accent-primary`（深色 `#d8d8d8`）。
 - 暗色语义标签与识别头像（`--my-label-*-bg/text/icon`）保持足够明度差并配同色系 `1px` 细内轮廓（`color-mix(in oklab, currentColor 22%, transparent)`），避免深彩底融进暗色卡片而发浑。
 - **扩展语义色、四档仪表色与数据可视化规范（三主题统一校准，全站复用）**：除基础 `info / success / warning / danger` 外，`my-tokens.css` 统一提供三组系统级语义令牌，后续新页面（监控、配额、用量、运行诊断、图表等）一律直接消费，不得在业务样式里自行发明色值：
   - **四档容量与健康仪表色（`--my-meter-*` / `--my-txt-meter-*`）**：用于配额分段灯条、圆形用量环、上下文健康分与资源水位：`healthy`（充裕，剩余 > 65%）、`steady`（平稳，剩余 46%–65%）、`caution`（偏紧，剩余 21%–45%）、`critical`（告急，剩余 ≤ 20%）。
@@ -928,7 +928,7 @@ Crux 底板、侧栏与正文坚持高度中性克制，因此头像承担界面
 ## 9. 界面设计准则与禁忌 (Do's and Don'ts)
 
 ### 必须遵循 (Do)
-- **Do 贯彻四大质感支柱与 W0–W4 视觉轻重体系**：严格遵循多层表面阶梯、防发粗中文墨色阶梯（常规项统一 `400`，仅标题/分组头/选中导航与 W4 实心主按钮用 `500/600`）、图文半档亮度差、页头 `28px` 等高对齐、顶栏辅助 `ghost` + 常驻微浮键帽 `soft`、外疏内紧栅格与 5% 克制点睛。
+- **Do 贯彻四大质感支柱与 W0–W4 视觉轻重体系**：严格遵循多层表面阶梯、防发粗中文墨色阶梯（常规项统一 `400`，仅标题/分组头与 W4 实心主按钮用 `500/600`）、图文半档亮度差、页头 `28px` 等高对齐、顶栏辅助 `ghost` + 常驻微浮键帽 `soft`、外疏内紧栅格与 5% 克制点睛。
 - **Do 遵守同心圆角适用边界与注册校验**：仅主交互编写器（Hero Composer：`16px` 外容器 + `6px` 内边距 → `10px` 子件）按同心法则嵌套，普通 `10px` 面板内部统一复用 `--my-radius-base: 10px`；所有 `rounded-my-*` 工具类均须在 `tailwind.config.js` 显式注册并通过 `check:ui` 静态门禁。
 - **Do 守住零布局抖动红线**：多 Tab 抽屉与动态滚动区使用 `scrollbar-gutter: stable` + 恒定 `6px` 透明轨道；行内点击编辑与卡片悬停操作保持 0px 宽高偏移。
 - **Do 在分栏与抽屉内使用 `@container` 容器查询**：让卡片网格随自身面板真实宽度自适应，而非依赖整窗媒体查询断点。

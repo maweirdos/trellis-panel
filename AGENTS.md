@@ -27,10 +27,18 @@ Managed by Trellis. Edits outside this block are preserved; edits inside may be 
 
 - 保持项目自有的测试代码、测试固件（fixtures）、模拟数据（mocks）、快照及验证报告仅在本地保留，不得暂存（stage）、提交（commit）或强制添加至代码库。
 - 将临时验证脚本及产物统一放置在操作系统 TEMP 临时目录下，严禁引入被跟踪的测试运行器、CI 测试作业或仅供测试的依赖项。
-- 完整保留生产检查与生命周期保护规则：`check:acpx`、`check:ui`、`typecheck`、`build`、`postinstall` 以及现有的开发/构建/类型检查/打包保护，执行适用的生产检查并汇报结果。
+- 完整保留生产检查与生命周期保护规则：`check:acpx`、`check:ui`、`check:craft`、`typecheck`、`build`、`postinstall` 以及现有的开发/构建/类型检查/打包保护，执行适用的生产检查并汇报结果。
 - 禁止修改全局 Git 配置或 Git hooks 来强制推行这些规则。
 - 涉及注册表写入或卸载清理的真实安装验收必须在隔离 Windows 用户或虚拟机中执行；TEMP 安装目录不隔离 HKCU。不得对日常 Windows 用户的注册表执行测试清理或递归删除。
 - PowerShell 验证脚本不得将 `$Matches`、`$PID`、`$HOME` 等自动变量用作业务变量；正则匹配会覆盖大小写不敏感的 `$Matches`。删除或移动前必须校验非空的规范绝对路径和目标归属，任何校验错误立即终止脚本，不得继续清理。
+
+# 旧代码处理红线 (Legacy code)
+
+- **先查证再动手**：修改已有模块前运行 `npm run check:craft -- --audit <文件>`，用真实调用方决定保留、替换或删除。没有使用方的代码直接删除，不修补。
+- **内部代码不做兼容**：使用方都在本仓库时，直接改定义并在同一次改动中改完所有调用方。禁止新旧实现并存、为旧调用方加可选参数、用特判或默认值压住错误、空 `catch`。
+- **只有外部契约可以兼容**：已落盘的用户数据、公开接口、第三方格式、会与旧版本同时运行的进程。只在边界转换一次，并在代码上一行标注 `craft-ok: contract <对象与移除条件>`。
+- **替换要有依据**：先说明为什么小改解决不了根因，范围只限本次流程。
+- **交付前**运行 `npm run check:craft -- <改动文件>`。它只检查新增行；不得用改名、改短文案或滥用 `craft-ok` 绕过，所有例外必须在交付说明中列出。
 
 # UI/UX 设计标准与执行红线 (UI design standard)
 
@@ -41,8 +49,11 @@ Managed by Trellis. Edits outside this block are preserved; edits inside may be 
 - **任何前端局部调整**：必须先遵守下方两项硬红线，并阅读受影响模块对应的 `.trellis/spec/` 文档。
 - **样式、控件、交互与布局调整**：必读 [DESIGN.md](DESIGN.md) 相关章节、[MOTION.md](MOTION.md)、[前端视觉与交互设计规范](.trellis/spec/frontend/design-principles.md) 与 [前端样式规范](.trellis/spec/frontend/css-design.md)。
 - **新页面或重设计**：先通读 [PRODUCT.md](PRODUCT.md)、[前端视觉与交互设计规范](.trellis/spec/frontend/design-principles.md) 与 [MOTION.md](MOTION.md)，再对照 [DESIGN.md](DESIGN.md) 与 [前端样式规范](.trellis/spec/frontend/css-design.md)。
-- **技能选择**：本项目使用仓库内的 [impeccable](.agents/skills/impeccable/SKILL.md)。
-- **冲突裁决**：`impeccable`、`ui-and-motion` 等通用前端技能的默认建议若与 `DESIGN.md`、`MOTION.md`、`design-principles.md` 或 `css-design.md` 冲突（例如 `10px` 圆角、浅色卡片 `1px` 发丝边配合微阴影、按钮零位移沉降按压、严禁界面解释文字），一律以本项目上述四份规范为准。
+- **技能选择（按改动自动命中，用户没点名也必须使用）**：
+  - 改动会被用户看到：使用 [ui-and-motion](.agents/skills/ui-and-motion/SKILL.md)，动手前先给出「表达卡」。[impeccable](.agents/skills/impeccable/SKILL.md) 仅在用户点名或需要专项打磨时辅助使用。
+  - 改动已有代码的行为或结构：使用 `bugfix-and-optimize`，动手前先给出「裁决卡」。
+  - 两者都涉及：先裁决旧代码去留，再设计界面。
+- **冲突裁决**：`impeccable` 等通用前端技能的默认建议若与 `DESIGN.md`、`MOTION.md`、`design-principles.md` 或 `css-design.md` 冲突（例如 `10px` 圆角、浅色卡片 `1px` 发丝边配合微阴影、按钮零位移沉降按压、严禁界面解释文字），一律以本项目上述四份规范为准。
 
 ## 界面文案红线（默认严禁一切解释性文字描述）
 
@@ -82,8 +93,10 @@ Managed by Trellis. Edits outside this block are preserved; edits inside may be 
 
 ## 前端验收（按改动风险分级）
 
-- **文案与局部样式微调**：运行 `npm run typecheck` 与 `npm run check:ui`，逐项核对无新增冗余解释文字、未破坏既有动效，确认受影响视图渲染正常，不必做全矩阵回归。
-- **布局、共享组件与核心交互改动**：运行 `npm run typecheck` 与 `npm run check:ui`，核对文案白名单与动效原语接入，并在实际界面检查三套正式主题（`light / dark / midnight`）、三档界面密度（Small / Standard / Large）、键盘焦点、悬停、进退场/中途打断与减弱动态效果；桌面端覆盖窄窗口与宽屏，仅涉及团队 Web 时覆盖手机断点。
+- **类型检查按范围运行**：只改 CSS 不运行 `typecheck`；只改渲染层代码时运行 `npx tsc --noEmit -p tsconfig.web.json`；动到 `src/shared`、主进程或 IPC 时运行完整 `npm run typecheck`。以下各级中的 `typecheck` 均按此执行。
+
+- **文案与局部样式微调**：运行 `npm run typecheck`、`npm run check:ui` 与 `npm run check:craft`，逐项核对无新增冗余解释文字、未破坏既有动效，确认受影响视图渲染正常，不必做全矩阵回归。
+- **布局、共享组件与核心交互改动**：运行 `npm run typecheck`、`npm run check:ui` 与 `npm run check:craft`，核对文案白名单与动效原语接入，并在实际界面检查三套正式主题（`light / dark / midnight`）、三档界面密度（Small / Standard / Large）、键盘焦点、悬停、进退场/中途打断与减弱动态效果；桌面端覆盖窄窗口与宽屏，仅涉及团队 Web 时覆盖手机断点。
 - **长列表或连续动效改动**：补充实测受影响场景帧时间，检查抖动、闪烁、意外重排与溢出。当前环境无法启动真实应用窗口时，必须如实标明静态检查范围与未实机验收项。
 
 ## 全项目体验或动效专项整改流程
