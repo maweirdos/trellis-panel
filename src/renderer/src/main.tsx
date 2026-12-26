@@ -4,12 +4,14 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import { isDarkTheme, resolveThemePreference, themeColorScheme } from '@shared/theme'
 import { installOverlayScrollbars } from '@workspace/overlay-scrollbar'
+import { installTitleTooltips } from '@workspace/title-tooltip'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { BootstrapGate } from './daemon/BootstrapGate'
 import { readWindowTheme } from './my/appearance'
 import { installScrollEdgeFades } from './my/scroll-edge-fade'
 
 installOverlayScrollbars()
+installTitleTooltips()
 installScrollEdgeFades()
 
 const rootEl = document.getElementById('root')

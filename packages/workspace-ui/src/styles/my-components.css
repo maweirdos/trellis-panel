@@ -602,7 +602,14 @@
     display: none;
   }
 }
-.my-root .my-tooltip { z-index: var(--my-z-tooltip); max-width: calc(100vw - var(--my-space-16)); white-space: normal; overflow-wrap: anywhere; border: 1px solid var(--my-border-subtle); border-radius: var(--my-radius-inset); background: var(--my-bg-layer-3); box-shadow: var(--my-surface-rim), var(--my-shadow-raised-200); }
+.my-root .my-tooltip { z-index: var(--my-z-tooltip); max-width: calc(100vw - var(--my-space-16)); white-space: normal; overflow-wrap: anywhere; border: 1px solid var(--my-border-subtle-1); border-radius: var(--my-radius-inset); background: var(--my-bg-elevated); color: var(--my-txt-primary); box-shadow: var(--my-surface-rim), var(--my-shadow-raised-200); }
+.my-root .my-title-tooltip {
+  position: fixed; top: 0; left: 0; width: max-content; pointer-events: none;
+  max-width: min(calc(var(--my-space-48) * 7), calc(100vw - var(--my-space-16)));
+  padding: var(--my-space-4) var(--my-space-8);
+  font-size: var(--my-text-xs); font-weight: var(--my-weight-normal); line-height: var(--my-line-ui);
+  white-space: pre-line; text-align: left;
+}
 /* Disabled buttons swallow pointer events; pass them through so the tooltip anchor still sees hover/focus. */
 .my-root .my-tooltip-anchor > button:disabled { pointer-events: none; }
 .my-root .my-modal-backdrop { z-index: var(--my-z-modal); background: var(--my-bg-backdrop); padding-inline: var(--my-space-16); }

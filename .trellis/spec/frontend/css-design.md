@@ -104,6 +104,12 @@ brand, typography or radius values. Keep theme values in `my-tokens.css` only.
   Escape. Do not reintroduce pure-CSS absolute tooltips inside clipping page
   bands; wrap disabled buttons behind a tooltip with `.my-tooltip-anchor >
   button:disabled { pointer-events: none }` already handled globally.
+- Native `title` is taken over globally by `installTitleTooltips()`
+  (`packages/workspace-ui/src/title-tooltip.ts`, installed once in each app's
+  `main.tsx`): plain `title` renders as the same `.my-tooltip` surface, with no
+  per-component work. It is blanked while hovered and restored on leave, so do
+  not read `element.title` during hover. Use `<Tooltip>` for rich or
+  side-controlled content, never both on one control.
 - Page geometry lives in `my/layout/PageLayout.tsx`, with exactly two variants:
   `PageLayout({ variant: 'full'|'centered', ...divProps })`. The exhaustive
   `PAGE_LAYOUTS satisfies Record<Page, PageLayoutVariant>` registry classifies
