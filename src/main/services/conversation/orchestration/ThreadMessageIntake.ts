@@ -63,6 +63,16 @@ const runJson = (value: unknown) => JSON.stringify(encodeRun(value as never))
 const messageJson = (value: unknown) => JSON.stringify(encodeMessage(value as never))
 const historyByteBudget = 1_048_576
 
+type StoredContext = Pick<ConversationThreadSnapshot['runs'][number], 'context'>
+
+function storedContext(raw: Record<string, unknown>): StoredContext {
+  if (raw.context) return { context: raw.context } as StoredContext
+  // craft-ok: contract 2026-12-26 前落盘的 Codex 回合只有末次请求的 usage；这些会话不再需要显示上下文占用时移除
+  const { usage, providerInstanceId } = raw as { usage?: { inputTokens: number; outputTokens: number; contextWindow?: number }; providerInstanceId?: string }
+  if (!usage || providerInstanceId !== 'codex') return {}
+  return { context: { usedTokens: usage.inputTokens + usage.outputTokens, ...(usage.contextWindow ? { windowTokens: usage.contextWindow } : {}) } }
+}
+
 /**
  * One command, one transaction: thread + first message + run + receipt + outbox commit together.
  * A repeated commandId replays the original receipt; a different payload under the same id conflicts.
@@ -324,7 +334,8 @@ export class ThreadMessageIntake {
         ...(typeof raw.nativeStartedAt === 'string' ? { nativeStartedAt: raw.nativeStartedAt } : {}),
         ...(typeof raw.engineAcceptedAt === 'string' ? { engineAcceptedAt: raw.engineAcceptedAt } : {}),
         ...(typeof raw.firstOutputAt === 'string' ? { firstOutputAt: raw.firstOutputAt } : {}),
-        ...(raw.usage ? { usage: raw.usage as ConversationThreadSnapshot['runs'][number]['usage'] } : {}),
+        ...(raw.requests ? { requests: raw.requests as ConversationThreadSnapshot['runs'][number]['requests'] } : {}),
+        ...storedContext(raw),
         ...(raw.compaction ? { compaction: raw.compaction as ConversationThreadSnapshot['runs'][number]['compaction'] } : {}),
         ...(raw.handoff ? { handoff: raw.handoff as ConversationThreadSnapshot['runs'][number]['handoff'] } : {}),
         ...(row.phase !== null || row.stop_command_accepted === 1 ? { lifecycle: {

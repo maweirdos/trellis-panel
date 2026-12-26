@@ -5,6 +5,7 @@ import type {
   ModelUsageConfigProjection,
   ModelUsageOverviewRequest,
   ModelUsageQuotasRequest,
+  PriceableRequest,
   PricingCatalogStatus,
   ProviderQuotaSnapshot,
   UsageOverviewReport,
@@ -17,6 +18,7 @@ import {
   projectModelUsageConfig,
   readModelUsageConfig,
 } from './config'
+import { estimateTokenCost } from './pricing'
 import {
   ensurePricingCatalogHydrated,
   getPricingCatalogStatus,
@@ -109,6 +111,26 @@ export function closeModelUsageService(): void {
     sharedCache = null
     lastSyncedAtMs = 0
   }
+}
+
+/** 任一请求没有价格时返回 null，不给出偏低的合计。 */
+export function estimateRequestsCost(requests: readonly PriceableRequest[]): number | null {
+  ensurePricingCatalogHydrated()
+  setCustomModelPricingOverrides(readModelUsageConfig().customModelPrices)
+  let sum = 0
+  for (const request of requests) {
+    const { priced, totalUsd } = estimateTokenCost(request.model, {
+      uncachedInputTokens: Math.max(0, request.inputTokens - request.cachedInputTokens - request.cacheWriteTokens),
+      cachedInputTokens: request.cachedInputTokens,
+      cacheWriteTokens: request.cacheWriteTokens,
+      outputTokens: request.outputTokens,
+      reasoningTokens: 0,
+      totalTokens: request.inputTokens + request.outputTokens,
+    }, null, { speed: request.fast ? 'fast' : 'standard', cacheWrite1hTokens: request.cacheWrite1hTokens })
+    if (!priced) return null
+    sum += totalUsd
+  }
+  return sum
 }
 
 export async function getUsageOverview(

@@ -7,15 +7,16 @@ import type {
   ConversationHandoff,
   ConversationLifecycleEvent,
   ConversationProjectedWorkItem,
-  ConversationTurnUsage,
 } from '@shared/conversation/command-runtime'
 import { COMMAND_SUMMARY_LIMIT } from '@shared/conversation/command-summary'
 import { ModelSelection, OrchestrationV2DomainEventJson, RunId } from '@shared/conversation/contracts'
 import type { ConversationHostEvent, ConversationRunEvidence } from '@shared/conversation/desktop'
+import { isValidUsageUpdate, type ConversationUsageUpdate } from '@shared/conversation/model-requests'
 import { PROPOSED_PLAN_LIMIT } from '@shared/conversation/proposed-plan'
 import type { ConversationNativeSubagentEvent } from '@shared/conversation/thread-relations'
 import type { ConversationEffectWorker } from './EffectWorker'
 import type { ConversationEventSink } from './EventSink'
+import { LiveOutputMeter } from './LiveOutputMeter'
 import { AssistantDeltaCoalescer, CommandOutputHub } from './LiveStreamCoalescer'
 import type { RuntimeRequestService } from './RuntimeRequestService'
 import { lifecycleEvent, type ThreadCommands, type ThreadEffectRow } from './ThreadCommands'
@@ -72,6 +73,7 @@ export interface TurnObservationCallbacks<TTurn extends IngestibleTurn> {
  */
 export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn> {
   private readonly deltaCoalescer = new AssistantDeltaCoalescer()
+  private readonly liveOutput = new Map<string, LiveOutputMeter>()
   readonly commandOutputs = new CommandOutputHub()
   /** 缓存正在流式输出的助手消息对象，消除每 50ms 从 SQLite SELECT + JSON.parse 整篇长回复的重复开销。 */
   private readonly activeStreamMessages = new Map<string, { threadId: string; payload: Record<string, unknown> & { text: string } }>()
@@ -167,9 +169,20 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
     return run ? (JSON.parse(run.payload_json) as { handoff?: ConversationHandoff }).handoff : undefined
   }
 
-  recordUsage(threadId: string, runId: string, usage: ConversationTurnUsage): void {
-    if (Object.values(usage).some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 0))) return
-    this.eventSink.commit({ hostEvents: [lifecycleEvent(threadId, { kind: 'usage', usage }, runId)] }, () => {
+  private meter(threadId: string): LiveOutputMeter {
+    let meter = this.liveOutput.get(threadId)
+    if (!meter) this.liveOutput.set(threadId, meter = new LiveOutputMeter())
+    return meter
+  }
+
+  private recordOutput(threadId: string, runId: string, output: { readonly text?: string; readonly tokens?: number }, beyondText: boolean): void {
+    const live = this.meter(threadId).output(runId, output, beyondText)
+    if (live) this.recordUsage(threadId, runId, { live })
+  }
+
+  recordUsage(threadId: string, runId: string, usage: ConversationUsageUpdate): void {
+    if (!isValidUsageUpdate(usage)) return
+    this.eventSink.commit({ hostEvents: [lifecycleEvent(threadId, { kind: 'usage', ...usage }, runId)] }, () => {
       this.continuation.writeUsage(runId, usage)
     })
   }
@@ -225,11 +238,19 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
       return
     }
 
-    if (event.type === 'usage') {
+    if (event.type === 'usage' || event.type === 'output-progress') {
       if (state.provider_thread_id !== turn.nativeThreadId || turn.controlTurnId !== event.turnId
         || turn.hasNativeTurnId !== (event.turnIdSource !== 'host') || state.foreground_ended
         || (turn.hasNativeTurnId && state.native_turn_id !== event.turnId)) return
-      this.recordUsage(row.thread_id, runId, event.usage)
+      if (event.type === 'output-progress') {
+        this.recordOutput(row.thread_id, runId, event, true)
+        return
+      }
+      if (event.request) this.meter(row.thread_id).requestFinished(event.request)
+      this.recordUsage(row.thread_id, runId, {
+        ...(event.request ? { request: event.request } : {}),
+        ...(event.context ? { context: event.context } : {}),
+      })
       return
     }
 
@@ -298,6 +319,7 @@ export class ProviderEventIngestor<TTurn extends IngestibleTurn = IngestibleTurn
     }
     if ((event.type === 'text-delta' || event.type === 'text-final') && event.text && event.itemId && !state.foreground_ended) {
       if (event.type === 'text-delta') {
+        this.recordOutput(row.thread_id, runId, event, false)
         this.deltaCoalescer.enqueue(row.thread_id, runId, event.itemId, event.text, (tId, rId, iId, combined) => {
           if (callbacks.isClosing() || !callbacks.isCurrentActiveTurn(turn)) return
           try {

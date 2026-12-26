@@ -1,0 +1,110 @@
+.composer-meter-popover {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-4);
+  padding: var(--my-space-12);
+}
+
+.composer-meter-title {
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+}
+
+.composer-meter-value {
+  display: flex;
+  align-items: baseline;
+  gap: var(--my-space-6);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+}
+
+.composer-meter-value > strong {
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xl);
+  font-weight: var(--my-weight-semibold);
+  line-height: var(--my-line-heading);
+}
+
+.composer-meter-rows {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--my-space-6) var(--my-space-12);
+  margin: var(--my-space-4) 0 0;
+  padding-top: var(--my-space-10);
+  border-top: 1px solid var(--my-border-subtle);
+  font-size: var(--my-text-xs);
+}
+
+.composer-meter-rows dt {
+  color: var(--my-txt-tertiary);
+}
+
+.composer-meter-rows dd {
+  margin: 0;
+  color: var(--my-txt-primary);
+  text-align: end;
+}
+
+.composer-meter-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  margin-top: var(--my-space-4);
+  padding-top: var(--my-space-8);
+  border-top: 1px solid var(--my-border-subtle);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+}
+
+.composer-speed-bars {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  align-items: end;
+  gap: var(--my-space-3);
+  height: var(--my-space-36);
+  margin-top: var(--my-space-4);
+}
+
+.composer-speed-bar {
+  border-radius: var(--my-radius-full);
+  background: var(--my-border-strong);
+}
+
+.composer-speed-bar[data-latest='true'] {
+  background: var(--my-txt-primary);
+}
+
+.composer-speed-bar[data-approximate='true'] {
+  opacity: 0.5;
+}
+
+.composer-cache-arc {
+  width: var(--my-space-64);
+  height: var(--my-space-36);
+  margin-bottom: var(--my-space-4);
+  fill: none;
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.composer-cache-arc-track {
+  stroke: var(--my-bg-layer-3);
+}
+
+.composer-cache-arc-fill {
+  stroke: var(--my-txt-primary);
+}
+
+.composer-meter-popover[data-phase='ending'] .composer-cache-arc-fill {
+  stroke: var(--my-meter-caution);
+}
+
+.composer-cache-countdown {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+}
+
+.composer-cache-countdown[data-phase='ending'] {
+  color: var(--my-txt-meter-caution);
+}

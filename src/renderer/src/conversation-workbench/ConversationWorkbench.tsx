@@ -1,6 +1,7 @@
 import '@/acp/workspace.css'
 import './conversation-workbench.css'
-import { Archive, ArrowLeft, ArrowUpRight, Check, ChevronDown, Clock, CodeXml, Copy, Cpu, ExternalLink, FileDiff, FolderOpen, FolderTree, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, History, Link2, ListFilter, MessageSquare, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquareMenu, SquarePen, Tag, Terminal, Trash2, X } from 'lucide-react'
+import {
+  Activity, Archive, ArrowLeft, ArrowUpRight, Check, ChevronDown, Clock, CodeXml, Copy, Cpu, ExternalLink, FileDiff, FolderOpen, FolderTree, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, History, Link2, ListFilter, MessageSquare, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquareMenu, SquarePen, Tag, Terminal, Trash2, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ConversationListRow } from '@/acp/ConversationListRow'
 import { ConversationSidebar } from '@/acp/ConversationSidebar'
@@ -93,6 +94,7 @@ import { ConversationBotOwnerChip, ConversationOriginChip, openWorkOrigin, resol
 import { ConversationHeaderPlanMenu, selectHeaderPlan } from './ConversationPlanProgress'
 import { ConversationQueue } from './ConversationQueue'
 import { ConversationSubagentBar } from './ConversationRelations'
+import { ConversationRequestsPanel } from './ConversationRequestsPanel'
 import { ConversationFullscreenToolbar, ConversationRightPanel, useNarrowConversationPanel } from './ConversationRightPanel'
 import { ConversationRuntimeRequests } from './ConversationRuntimeRequests'
 import { ConversationSideThreadComposer, sideThreadDraftScope } from './ConversationSideThreadComposer'
@@ -113,7 +115,7 @@ import { ChatProjectFileLinks, type ChatProjectFile } from './chatProjectFileLin
 import { conversationError } from './conversation-error'
 import { useConversationNavigation } from './conversation-navigation-store'
 import { savedWorkRoot } from './conversation-storage'
-import { conversationArtifactSurface, conversationChangesSurface, conversationFilesSurface, conversationFileSurface, conversationPanelKey, conversationPanelScope, conversationTerminalSurface, conversationThreadSurface, useConversationRightPanel, type ConversationArtifactSurface, type ConversationChangesSurface, type ConversationRightPanelSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
+import { conversationArtifactSurface, conversationChangesSurface, conversationFilesSurface, conversationFileSurface, conversationPanelKey, conversationPanelScope, conversationRequestsSurface, conversationTerminalSurface, conversationThreadSurface, useConversationRightPanel, type ConversationArtifactSurface, type ConversationChangesSurface, type ConversationRightPanelSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
 import { modelSettingsOwner } from './model-settings-navigation'
 import { modelPickerKey, readModelPickerPreferences } from './modelPickerPreferences'
 import { openChatProject, selectChatDirectory } from './open-chat-project'
@@ -3234,6 +3236,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     ? retainedComposerDockEntry.node
     : undefined
 
+  const contextControl = projection ? <ConversationActivityControls controller={controller} projection={projection} disabled={!writable}
+    compactAvailable={descriptor?.actions.compact.state === 'verified' ||
+      (instance?.driverKind === 'codex' || !instance && instanceId === 'codex') && descriptor?.actions.compact.state !== 'unsupported'}
+    comparisonModels={comparisonModels} onLoadComparisonModels={loadComparisonModels}
+    onCompareModels={sideChat.compare}
+    onOpenRequests={canRenderRightPanel ? () => panel.open(conversationRequestsSurface()) : undefined} /> : undefined
+
   const composerNode = taskScope?.canSend === false ? <div className="my-conversation-column acp-composer-region">
     {queueTray}
     <p className="my-item-description">{taskScope.reason ?? '当前任务会话仅供阅读。'}</p>
@@ -3254,6 +3263,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         projection={projection}
         activeProvider={instance?.driverKind ?? selectedModel?.instanceId}
         hideDirectory={isCompactExecutionStage}
+        contextControl={contextControl}
       />
     )}
     collapsed={Boolean(inlineMessageEdit)}
@@ -3300,11 +3310,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     leadingControls={projection && !archivedThread && <button type="button" className="my-icon-control"
       aria-label="开启侧聊" title="开启侧聊" disabled={!writable || sideChat.pending || sideChat.failure?.uncertain}
       onClick={() => { setSideInputFailure(undefined); void sideChat.open() }}><MessageSquarePlus size={16} aria-hidden="true" /></button>}
-    contextControl={projection ? <ConversationActivityControls controller={controller} projection={projection} disabled={!writable}
-      compactAvailable={descriptor?.actions.compact.state === 'verified' ||
-        (instance?.driverKind === 'codex' || !instance && instanceId === 'codex') && descriptor?.actions.compact.state !== 'unsupported'}
-      comparisonModels={comparisonModels} onLoadComparisonModels={loadComparisonModels}
-      onCompareModels={sideChat.compare} /> : undefined}
+    contextControl={showFloatingComposer ? contextControl : undefined}
     taskSection={code ? codeTask.taskSection : source === 'work' ? {
       label: workTask.linkedTask ? `查看关联任务 · ${workTask.linkedTask.title}` : '当前会话',
       ...(workTask.linkedTask ? { onView: () => workTask.view() } : { actions: [
@@ -3786,6 +3792,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       shortcut: 'D',
       disabled: !canOpenChanges,
       onSelect: () => panel.open(conversationChangesSurface({ viewMode: 'diff', inspectCode: true })),
+    },
+    {
+      id: 'requests',
+      label: '请求',
+      icon: <Activity size={15} />,
+      shortcut: 'R',
+      onSelect: () => panel.open(conversationRequestsSurface()),
     },
     {
       id: 'pr',
@@ -5150,6 +5163,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
             onSelectDirectory={dir => panel.open(conversationFilesSurface(dir))}
             onOpenFile={path => openProjectFile({ path })}
           /></Suspense>
+            : surface.kind === 'requests' ? projection && <ConversationRequestsPanel projection={projection}
+              loadingEarlier={loadingEarlier} onLoadEarlier={() => void loadEarlier()} />
             : surface.kind === 'terminal' ? <Suspense fallback={null}><TerminalRightSurface
               selected={selected}
               ownsPanelHeader={terminalOwnsRightHeader}
@@ -5161,7 +5176,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               onToggleExpand={!narrowPanel && terminalOwnsRightHeader ? togglePanelFullscreen : undefined}
               onHide={terminalOwnsRightHeader ? () => hidePanel() : undefined}
             /></Suspense>
-            : null}
+              : null}
       </ConversationRightPanel>}
     {isPersonalBriefHost && assistantDrawerMountedRef.current && (
       <Suspense fallback={null}><AssistantCompanionDrawer

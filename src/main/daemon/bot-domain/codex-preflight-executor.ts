@@ -7,6 +7,7 @@ import type {
   ConversationDriverOpenInput,
   ConversationDriverSession,
 } from '@main/services/conversation/providers/registry'
+import type { ConversationModelRequest } from '@shared/conversation/model-requests'
 import type { PreflightAgentExecutor } from './preflight-worktree'
 
 export type CodexPreflightOpenDriver = (
@@ -36,15 +37,8 @@ function buildPreflightPrompt(instruction: string, attempt: number, previousGate
   return sections.join('\n\n')
 }
 
-function computeWeightedUsageTokens(usage: {
-  inputTokens: number
-  outputTokens: number
-  reasoningOutputTokens?: number
-}): number {
-  const input = Math.max(0, Math.trunc(usage.inputTokens))
-  const output = Math.max(0, Math.trunc(usage.outputTokens))
-  const reasoning = Math.max(0, Math.trunc(usage.reasoningOutputTokens ?? 0))
-  return input + output * 4 + reasoning * 4
+function weightedTokens(request: ConversationModelRequest): number {
+  return request.inputTokens + request.outputTokens * 4 + (request.reasoningOutputTokens ?? 0) * 4
 }
 
 /**
@@ -135,10 +129,7 @@ export function createCodexPreflightExecutor(options: CodexPreflightExecutorOpti
           return
         }
         if (event.type === 'usage') {
-          weightedTokensUsed = Math.max(
-            weightedTokensUsed,
-            computeWeightedUsageTokens(event.usage),
-          )
+          if (event.request) weightedTokensUsed = Math.max(weightedTokensUsed, weightedTokens(event.request))
           return
         }
         if (event.type === 'turn-completed') {

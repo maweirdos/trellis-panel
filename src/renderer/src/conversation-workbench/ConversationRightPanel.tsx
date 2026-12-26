@@ -1,6 +1,7 @@
 import './conversation-right-panel.css'
 import { clsx } from 'clsx'
 import {
+  Activity,
   FileCode,
   FileDiff,
   FolderTree,
@@ -80,6 +81,7 @@ const surfaceTypes = {
   thread: { label: '侧聊', icon: MessageSquare },
   artifact: { label: '产物', icon: Layers },
   terminal: { label: '终端', icon: Terminal },
+  requests: { label: '请求', icon: Activity },
 }
 
 type Panel = ReturnType<typeof useConversationRightPanel>

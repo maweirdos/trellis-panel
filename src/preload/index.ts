@@ -153,6 +153,7 @@ const api = {
     customSourceTest: (input) => ipcRenderer.invoke(ipcInvoke.modelUsage.customSourceTest, input),
     rebuildCache: () => ipcRenderer.invoke(ipcInvoke.modelUsage.rebuildCache),
     pricingSync: () => ipcRenderer.invoke(ipcInvoke.modelUsage.pricingSync),
+    estimateRequests: (requests) => ipcRenderer.invoke(ipcInvoke.modelUsage.estimateRequests, requests),
   } satisfies import('@shared/model-usage').ModelUsageApi,
   modelCollaboration: {
     start: input => ipcRenderer.invoke(ipcInvoke.conversation.collaborationStart, input),

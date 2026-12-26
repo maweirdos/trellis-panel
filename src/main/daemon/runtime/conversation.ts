@@ -117,6 +117,7 @@ import type {
 import { classifyConversationFailure } from '@shared/conversation/failure-taxonomy'
 import type { ConversationKnowledgeAttachment } from '@shared/conversation/knowledge-reference'
 import type { ProviderOptionSelections } from '@shared/conversation/model'
+import type { ConversationModelRequest } from '@shared/conversation/model-requests'
 import { PERSONAL_PREFERENCE_PROMPT_HEADER, type PersonalPreferenceApplied } from '@shared/conversation/preferences'
 import type { ConversationProjectRoleSelection } from '@shared/conversation/project-role'
 import type { ProviderInteractionMode, RuntimeMode } from '@shared/conversation/providerPolicy'
@@ -2687,15 +2688,16 @@ export class ConversationRuntime {
       this.dispatches.set(dispatchKey, { root: captureCwd, work })
     }
     if (!this.closing && !compactionFromPayload(run?.payload_json ?? '{}') && !this.relations.restrictedParent(threadId)) {
-      const facts = run ? JSON.parse(run.payload_json) as { outcomeUnknown?: boolean; usage?: { inputTokens?: number; outputTokens?: number } } : {}
-      const weightedTokens = (facts.usage?.inputTokens ?? 0) + (facts.usage?.outputTokens ?? 0) * 4
+      const facts = run ? JSON.parse(run.payload_json) as { outcomeUnknown?: boolean; providerInstanceId?: string; requests?: readonly ConversationModelRequest[] } : {}
+      // 预算上限按回合最后一次请求设定；Claude 一直不计入，改变口径需连同上限一起调整
+      const charged = facts.providerInstanceId === 'claude' ? undefined : facts.requests?.at(-1)
       this.emitTurnSettled({
         threadId,
         runId,
         status,
         detail,
         outcomeUnknown: Boolean(facts.outcomeUnknown),
-        weightedTokens: Number.isFinite(weightedTokens) ? Math.max(0, Math.trunc(weightedTokens)) : 0,
+        weightedTokens: charged ? charged.inputTokens + charged.outputTokens * 4 : 0,
       })
     }
   }

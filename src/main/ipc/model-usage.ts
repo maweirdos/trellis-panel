@@ -2,6 +2,7 @@ import type { BrowserWindow, IpcMainInvokeEvent } from 'electron'
 import { z } from 'zod'
 import {
   deleteCustomUsageSource,
+  estimateRequestsCost,
   getUsageConfig,
   getUsageOverview,
   getUsageQuotas,
@@ -95,6 +96,17 @@ const configPatchSchema = z.object({
   upsertCustomModelPrice: customModelPriceInputSchema.optional(),
   deleteCustomModelPrice: z.string().trim().min(1).max(120).optional(),
 }).strict()
+
+const tokenCountSchema = z.number().int().min(0).safe()
+const priceableRequestsSchema = z.array(z.object({
+  model: z.string().trim().min(1).max(200),
+  inputTokens: tokenCountSchema,
+  cachedInputTokens: tokenCountSchema,
+  cacheWriteTokens: tokenCountSchema,
+  cacheWrite1hTokens: tokenCountSchema,
+  outputTokens: tokenCountSchema,
+  fast: z.boolean(),
+}).strict()).max(20_000)
 
 const deleteIdSchema = z.string().trim().min(1).max(64)
 
@@ -203,6 +215,15 @@ export function registerModelUsageIpc(getMain: () => BrowserWindow | null): void
     } catch (error) {
       return ipcFail(IpcErrorCode.Io, error instanceof Error ? error.message : '重建本地用量缓存失败。')
     }
+  })
+
+  handle(ipcInvoke.modelUsage.estimateRequests, (event, raw: unknown, ...extra: unknown[]) => {
+    if (!requireTrustedMain(getMain, event)) {
+      return ipcFail(IpcErrorCode.Denied, '请从应用主窗口估算请求费用。')
+    }
+    const parsed = priceableRequestsSchema.safeParse(raw)
+    if (extra.length || !parsed.success) return ipcFail(IpcErrorCode.InvalidArg, '费用估算参数无效。')
+    return { ok: true as const, totalUsd: estimateRequestsCost(parsed.data) }
   })
 
   handle(ipcInvoke.modelUsage.pricingSync, async (event, ...extra: unknown[]) => {

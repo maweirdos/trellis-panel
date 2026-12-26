@@ -1,10 +1,12 @@
 import './conversation-relations.css'
-import { ChevronRight, Columns2, Minimize2, Pause, Play, Target, X } from 'lucide-react'
+import { Activity, ChevronRight, Columns2, Minimize2, Pause, Play, Target, X } from 'lucide-react'
 import { useEffect, useId, useRef, useState, type JSX } from 'react'
 import { Select } from '@/components/Select'
 import { Button, Dropdown } from '@/my/ui'
-import type { ConversationThreadCommand, ConversationThreadCommandState, ConversationTurnUsage } from '@shared/conversation/command-runtime'
+import type { ConversationThreadCommand, ConversationThreadCommandState } from '@shared/conversation/command-runtime'
+import type { ConversationContextUsage, ConversationModelRequest } from '@shared/conversation/model-requests'
 import { hasBlockingRuntimeRequest } from './threadControlState'
+import { latestContext, latestRun } from './threadUsage'
 import type { ComposerModel } from './useComposerSend'
 import { isActiveRun, type ConversationApplyResult, type ConversationThreadController, type ConversationThreadProjection } from './useConversationThread'
 import type { CompareModelsInput } from './useSideChat'
@@ -21,6 +23,7 @@ export interface ConversationActivityControlsProps {
   readonly comparisonModels?: readonly ComposerModel[]
   readonly onLoadComparisonModels?: () => Promise<void>
   readonly onCompareModels?: (input: CompareModelsInput) => Promise<boolean>
+  readonly onOpenRequests?: () => void
 }
 
 const exactNumber = new Intl.NumberFormat('zh-CN')
@@ -52,29 +55,28 @@ interface ContextUsageSummary {
   readonly remainingTokens: number | null
 }
 
-function buildUsageSummary(usage: ConversationTurnUsage | undefined): ContextUsageSummary | null {
-  if (!usage) return null
-  const cached = Math.max(0, Math.min(usage.inputTokens, usage.cachedInputTokens ?? 0))
-  const freshInput = Math.max(0, usage.inputTokens - cached)
-  const reasoning = Math.max(0, Math.min(usage.outputTokens, usage.reasoningOutputTokens ?? 0))
-  const visibleOutput = Math.max(0, usage.outputTokens - reasoning)
-  const totalTokens = Math.max(0, usage.inputTokens + usage.outputTokens)
-  const limitTokens = usage.contextWindow && usage.contextWindow > 0 ? usage.contextWindow : null
-  const denom = limitTokens ?? (totalTokens > 0 ? totalTokens : 1)
-  const ratio = limitTokens ? Math.max(0, Math.min(1, totalTokens / limitTokens)) : null
-  const tone: ContextUsageSummary['tone'] = ratio !== null && ratio >= 0.9
-    ? 'critical'
-    : ratio !== null && ratio >= 0.75
-      ? 'warning'
-      : 'normal'
-  const rawSegments: ContextUsageSummary['segments'] = [
-    ...(cached > 0 ? [{ key: 'cached' as const, label: '缓存复用输入', tokens: cached, share: cached / denom }] : []),
-    ...(freshInput > 0 ? [{ key: 'input' as const, label: '本步新增输入', tokens: freshInput, share: freshInput / denom }] : []),
-    ...(visibleOutput > 0 ? [{ key: 'output' as const, label: '模型回复输出', tokens: visibleOutput, share: visibleOutput / denom }] : []),
-    ...(reasoning > 0 ? [{ key: 'reasoning' as const, label: '推理过程输出', tokens: reasoning, share: reasoning / denom }] : []),
-  ]
-  const remainingTokens = limitTokens !== null ? Math.max(0, limitTokens - totalTokens) : null
-  return { totalTokens, limitTokens, ratio, tone, segments: rawSegments, remainingTokens }
+/** 占用以引擎回报的上下文为准；单次请求的构成与它同源时才分段。 */
+function buildUsageSummary(context: ConversationContextUsage | null, latest: ConversationModelRequest | undefined): ContextUsageSummary | null {
+  if (!context) return null
+  const { usedTokens: totalTokens } = context
+  const limitTokens = context.windowTokens || null
+  const ratio = limitTokens ? Math.min(1, totalTokens / limitTokens) : null
+  const tone = ratio !== null && ratio >= 0.9 ? 'critical' : ratio !== null && ratio >= 0.75 ? 'warning' : 'normal'
+  const share = (tokens: number): number => tokens / (limitTokens ?? Math.max(1, totalTokens))
+  const composed = latest?.scope === 'request' && latest.inputTokens + latest.outputTokens === totalTokens ? latest : undefined
+  const cached = composed?.cachedInputTokens ?? 0
+  const reasoning = composed?.reasoningOutputTokens ?? 0
+  const parts: ReadonlyArray<Omit<ContextUsageSummary['segments'][number], 'share'>> = composed ? [
+    { key: 'cached', label: '缓存输入', tokens: cached },
+    { key: 'input', label: '新增输入', tokens: composed.inputTokens - cached },
+    { key: 'output', label: '回复', tokens: composed.outputTokens - reasoning },
+    { key: 'reasoning', label: '思考', tokens: reasoning },
+  ] : [{ key: 'input', label: '已占用', tokens: totalTokens }]
+  return {
+    totalTokens, limitTokens, ratio, tone,
+    segments: parts.filter(part => part.tokens > 0).map(part => ({ ...part, share: share(part.tokens) })),
+    remainingTokens: limitTokens !== null ? Math.max(0, limitTokens - totalTokens) : null,
+  }
 }
 
 function ContextRingIcon({ ratio, tone }: { readonly ratio: number | null; readonly tone: 'normal' | 'warning' | 'critical' }): JSX.Element {
@@ -113,7 +115,7 @@ export function ConversationActivityControls(props: ConversationActivityControls
 
 function ScopedActivityControls({
   controller, projection, disabled, compactAvailable, comparisonModels = [],
-  onLoadComparisonModels, onCompareModels,
+  onLoadComparisonModels, onCompareModels, onOpenRequests,
 }: ConversationActivityControlsProps & { projection: ConversationThreadProjection }): JSX.Element {
   const [editor, setEditor] = useState<'goal' | 'compare' | null>(null)
   const [objective, setObjective] = useState('')
@@ -130,8 +132,7 @@ function ScopedActivityControls({
   const compareId = useId()
   const threadId = projection.thread.id
   const goal = projection.goal
-  const usage = projection.runs.filter(run => run.usage).at(-1)?.usage
-  const summary = buildUsageSummary(usage)
+  const summary = buildUsageSummary(latestContext(projection.runs), latestRun(projection.runs, run => Boolean(run.requests?.length))?.requests?.at(-1))
   const compaction = projection.runs.filter(run => run.compaction).at(-1)
   const boundCompaction = compactReceipt && projection.runs.find(run => run.id === compactReceipt.runId)
   const compactPending = Boolean(compactReceipt && (!boundCompaction || isActiveRun(boundCompaction))) ||
@@ -216,18 +217,20 @@ function ScopedActivityControls({
       trigger={({ open, toggle }) => (
         <button
           type="button"
-          className="my-icon-control conversation-context-trigger shrink-0"
-          data-tone={summary?.tone ?? 'normal'}
+          className="composer-telemetry-btn conversation-context-trigger shrink-0"
           title={triggerTitle}
           aria-label={triggerTitle}
           aria-expanded={open}
           onClick={toggle}
         >
-          <ContextRingIcon ratio={summary ? (summary.ratio ?? 0.22) : null} tone={summary?.tone ?? 'normal'} />
+          <ContextRingIcon ratio={summary?.ratio ?? null} tone={summary?.tone ?? 'normal'} />
+          {summary && <span className="tabular-nums">
+            {summary.ratio !== null ? `${Math.round(summary.ratio * 100)}%` : formatCompactTokens(summary.totalTokens)}
+          </span>}
         </button>
       )}
     >
-      {() => (
+      {close => (
         <div className="conversation-context-popover">
           <div className="conversation-context-section">
             <div className="conversation-context-head">
@@ -243,7 +246,7 @@ function ScopedActivityControls({
               <div className="conversation-context-usage">
                 <div className="conversation-context-usage-row">
                   <strong className="conversation-context-usage-percent" data-tone={summary.tone}>
-                    {summary.ratio !== null ? `已使用 ${formatPercent(summary.ratio)}` : '本轮累计用量'}
+                    {summary.ratio !== null ? `已使用 ${formatPercent(summary.ratio)}` : '已占用'}
                   </strong>
                   <span
                     className="conversation-context-usage-total"
@@ -311,6 +314,12 @@ function ScopedActivityControls({
           <div className="my-menu-divider" role="separator" />
 
           <div className="conversation-context-menu-list">
+            {onOpenRequests && (
+              <button type="button" className="my-menu-item" onClick={() => { close(); onOpenRequests() }}>
+                <span className="my-menu-icon"><Activity size={14} aria-hidden="true" /></span>
+                <span className="min-w-0 flex-1 truncate">请求明细</span>
+              </button>
+            )}
             <button
               type="button"
               className="my-menu-item"

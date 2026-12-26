@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { DaemonError } from '@main/platform/errors'
-import type { ConversationCompaction, ConversationGoal, ConversationThreadCommand, ConversationTurnUsage } from '@shared/conversation/command-runtime'
+import type { ConversationCompaction, ConversationGoal, ConversationThreadCommand } from '@shared/conversation/command-runtime'
+import type { ConversationContextUsage, ConversationUsageUpdate } from '@shared/conversation/model-requests'
 import { lifecycleEvent, type ThreadRunRow } from './ThreadCommands'
 
 type GoalCommand = Extract<ConversationThreadCommand, { type: `thread.goal.${string}` }>
@@ -128,16 +129,23 @@ export class ThreadContinuation {
     const run = this.database.prepare(`SELECT * FROM conversation_v2_projection_runs WHERE thread_id = ?
       ORDER BY ordinal DESC LIMIT 1`).get(threadId) as ThreadRunRow | undefined
     if (run?.status !== 'completed') return undefined
-    const facts = JSON.parse(run.payload_json) as { usage?: ConversationTurnUsage; compaction?: ConversationCompaction }
-    const { inputTokens, outputTokens, contextWindow } = facts.usage ?? {}
-    if (facts.compaction || !contextWindow || inputTokens === undefined || outputTokens === undefined ||
-      inputTokens + outputTokens < Math.max(64_000, contextWindow * 0.8)) return undefined
+    const facts = JSON.parse(run.payload_json) as { context?: ConversationContextUsage; compaction?: ConversationCompaction }
+    const { usedTokens, windowTokens } = facts.context ?? {}
+    if (facts.compaction || !windowTokens || usedTokens === undefined
+      || usedTokens < Math.max(64_000, windowTokens * 0.8)) return undefined
     return run
   }
 
-  writeUsage(runId: string, usage: ConversationTurnUsage): void {
-    this.database.prepare('UPDATE conversation_v2_projection_runs SET payload_json = json_patch(payload_json, ?) WHERE run_id = ?')
-      .run(JSON.stringify({ usage }), runId)
+  writeUsage(runId: string, { request, context }: ConversationUsageUpdate): void {
+    if (request) {
+      this.database.prepare(`UPDATE conversation_v2_projection_runs SET payload_json = json_set(payload_json, '$.requests',
+        json(json_insert(COALESCE(json_extract(payload_json, '$.requests'), '[]'), '$[#]', json(?)))) WHERE run_id = ?`)
+        .run(JSON.stringify(request), runId)
+    }
+    if (context) {
+      this.database.prepare('UPDATE conversation_v2_projection_runs SET payload_json = json_set(payload_json, \'$.context\', json(?)) WHERE run_id = ?')
+        .run(JSON.stringify(context), runId)
+    }
   }
 }
 

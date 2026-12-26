@@ -5,6 +5,7 @@ import type { AcpClientRequest, AcpRuntimeEvent } from '@main/services/acp/v2'
 import { acceptsPromptIdle, applySessionUpdate, type NormalizedSessionState } from '@main/services/acp/v2/normalize'
 import { ConversationTurnOutcomeUnknownError } from '@main/services/conversation/providers/core/turn-errors'
 import type { ConversationDriverEventListener, ConversationDriverTurnEvent, ConversationDriverWorkItem } from '@main/services/conversation/providers/registry'
+import { mergeRequestActions, type ConversationContextUsage, type ConversationModelRequest, type ModelRequestAction } from '@shared/conversation/model-requests'
 import { AcpRuntimeRequests } from './runtime-requests'
 
 const MAX_BUFFERED_EVENTS = 256
@@ -81,6 +82,20 @@ function stopError(result: PromptResponse): string | undefined {
   }
 }
 
+const THINKING_ACTION: ModelRequestAction = { kind: 'thinking', label: 'thinking', count: 1 }
+const REPLY_ACTION: ModelRequestAction = { kind: 'reply', label: 'reply', count: 1 }
+
+function acpToolAction(kind: string | undefined): ModelRequestAction {
+  switch (kind) {
+    case 'execute': return { kind: 'run', label: '命令', count: 1 }
+    case 'search': return { kind: 'search', label: '搜索', count: 1 }
+    case 'read': return { kind: 'read', label: '读取', count: 1 }
+    case 'edit': return { kind: 'edit', label: '编辑', count: 1 }
+    case 'fetch': return { kind: 'web', label: '网页', count: 1 }
+    default: return { kind: 'tool', label: '工具', count: 1 }
+  }
+}
+
 export class AcpTurn {
   readonly turnId = randomUUID()
   readonly requests = new AcpRuntimeRequests()
@@ -92,7 +107,10 @@ export class AcpTurn {
   private readonly buffered: ConversationDriverTurnEvent[] = []
   private bufferedBytes = 0
   private overflow = false
-  private contextWindow?: number
+  private context?: ConversationContextUsage
+  private readonly actions = new Map<string, ModelRequestAction>()
+  private sentAt = 0
+  private firstOutputAt?: number
   hasOutput = false
   dispatched = false
   acknowledged = false
@@ -107,6 +125,7 @@ export class AcpTurn {
 
   readonly onDispatch = (): void => {
     this.dispatched = true
+    this.sentAt = Date.now()
     this.publish({ type: 'turn-receipt', ...this.identity })
   }
 
@@ -154,7 +173,7 @@ export class AcpTurn {
   notify(notification: SessionNotification): void {
     if (!this.dispatched || this.idle.terminal || sessionUpdateIsReplay(notification)) return
     const { update } = notification
-    if (update.sessionUpdate === 'usage_update') this.contextWindow = update.size
+    if (update.sessionUpdate === 'usage_update') this.context = { usedTokens: update.used, windowTokens: update.size }
     if (update.sessionUpdate === 'plan' || update.sessionUpdate === 'plan_update') {
       const planRecord = 'plan' in update && update.plan && typeof update.plan === 'object'
         ? update.plan as unknown as Record<string, unknown>
@@ -191,8 +210,11 @@ export class AcpTurn {
       && update.sessionUpdate !== 'tool_call_content_chunk') return
     for (const event of applySessionUpdate(this.state, notification).events) {
       if (event.type === 'text_delta' && event.text) {
+        this.firstOutputAt ??= Date.now()
+        this.actions.set(event.stream === 'thought' ? 'thinking' : 'reply', event.stream === 'thought' ? THINKING_ACTION : REPLY_ACTION)
         if (event.stream === 'thought') {
           if (this.version === 1 && event.text.trim()) this.accept()
+          this.emit({ type: 'output-progress', ...this.identity, text: event.text })
           const itemId = event.messageId || this.fallbackThoughtId
           const isFinal = event.tag === 'agent_thought'
           const current = this.thoughts.get(itemId) ?? { startedAt: new Date().toISOString(), text: '', streaming: true }
@@ -221,9 +243,32 @@ export class AcpTurn {
         this.settleActiveThoughts()
         const item = toolItem(event)
         if (!item) continue
+        if (event.toolCallId && (event.kind || !this.actions.has(event.toolCallId))) this.actions.set(event.toolCallId, acpToolAction(event.kind))
         if (this.version === 1 && event.tag === 'tool_call') this.accept()
         this.emit({ type: 'work-item', ...this.identity, item })
       }
+    }
+  }
+
+  /** ACP 只在回合结束时回报用量，没有逐次请求的边界。 */
+  private turnRequest(usage: NonNullable<PromptResponse['usage']>): ConversationModelRequest {
+    const cached = usage.cachedReadTokens ?? undefined
+    const written = usage.cachedWriteTokens ?? undefined
+    const cacheTokens = (cached ?? 0) + (written ?? 0)
+    // 协议没有规定输入是否含缓存，用总量判断
+    const cacheIsSeparate = usage.totalTokens >= usage.inputTokens + cacheTokens + usage.outputTokens
+    return {
+      id: this.turnId,
+      scope: 'turn',
+      sentAt: this.sentAt,
+      ...(this.firstOutputAt !== undefined && { firstOutputAt: this.firstOutputAt }),
+      endedAt: Date.now(),
+      inputTokens: cacheIsSeparate ? usage.inputTokens + cacheTokens : usage.inputTokens,
+      ...(cached !== undefined && { cachedInputTokens: cached }),
+      ...(written !== undefined && { cacheWriteTokens: written }),
+      outputTokens: usage.outputTokens,
+      ...(usage.thoughtTokens != null && { reasoningOutputTokens: usage.thoughtTokens }),
+      actions: mergeRequestActions([...this.actions.values()]),
     }
   }
 
@@ -233,12 +278,9 @@ export class AcpTurn {
     if (!this.acknowledged || this.overflow || (this.version === 2 && !this.idle.terminal)) {
       throw new ConversationTurnOutcomeUnknownError('')
     }
-    if (result.usage) {
-      const { inputTokens, outputTokens, cachedReadTokens, thoughtTokens } = result.usage
-      this.publish({ type: 'usage', ...this.identity, usage: {
-        inputTokens, outputTokens, cachedInputTokens: cachedReadTokens ?? undefined,
-        reasoningOutputTokens: thoughtTokens ?? undefined, contextWindow: this.contextWindow,
-      } })
+    const request = result.usage ? this.turnRequest(result.usage) : undefined
+    if (request || this.context) {
+      this.publish({ type: 'usage', ...this.identity, ...(request && { request }), ...(this.context && { context: this.context }) })
     }
     const error = stopError(result)
     this.publish({ type: 'turn-completed', ...this.identity,

@@ -1876,7 +1876,7 @@
   background: var(--my-bg-accent-primary);
 }
 
-/* 对话编写器底部轻量遥测条（输出速率 tok/s · 账号配额胶囊 · 上下文环） */
+/* 对话编写器底部轻量遥测条（输出速度 · 提示词缓存 · 账号配额 · 上下文占用） */
 .composer-telemetry-bar {
   display: flex;
   align-items: center;
@@ -1906,8 +1906,7 @@
   color: var(--my-txt-tertiary);
 }
 
-.composer-telemetry-btn,
-.composer-telemetry-metric {
+.composer-telemetry-btn {
   display: inline-flex;
   align-items: center;
   gap: var(--my-space-5);
@@ -1975,85 +1974,6 @@
 
 .composer-quota-mini-fill[data-tone='critical'] {
   background: var(--my-meter-critical);
-}
-
-/* 输出速度浮层 */
-.composer-speed-popover {
-  display: flex;
-  flex-direction: column;
-  gap: var(--my-space-8);
-  padding: var(--my-space-12);
-}
-
-.composer-speed-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--my-space-8);
-}
-
-.composer-speed-live-badge {
-  padding: var(--my-space-1) var(--my-space-6);
-  border-radius: var(--my-radius-base);
-  background: var(--my-bg-info-subtle);
-  color: var(--my-txt-info-primary);
-  font-size: var(--my-text-2xs);
-}
-
-.composer-speed-live-badge[data-paused='true'] {
-  background: var(--my-bg-layer-3);
-  color: var(--my-txt-tertiary);
-}
-
-.composer-speed-big {
-  display: flex;
-  align-items: baseline;
-  gap: var(--my-space-5);
-  font-size: var(--my-text-xl);
-  font-weight: var(--my-weight-semibold);
-  letter-spacing: var(--my-tracking-tight);
-  color: var(--my-txt-primary);
-  line-height: var(--my-line-heading);
-}
-
-.composer-speed-bars {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: 1fr;
-  align-items: end;
-  gap: var(--my-space-4);
-  height: 36px;
-  padding-top: var(--my-space-4);
-}
-
-.composer-speed-bar {
-  min-height: 4px;
-  border-radius: var(--my-radius-full);
-  background: var(--my-bg-layer-3);
-}
-
-.composer-speed-bar[data-latest='true'] {
-  background: var(--my-label-indigo-border);
-}
-
-.composer-speed-dl {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: var(--my-space-4) var(--my-space-12);
-  margin: 0;
-  padding-top: var(--my-space-8);
-  border-top: 1px solid var(--my-border-subtle);
-  font-size: var(--my-text-xs);
-}
-
-.composer-speed-dl dt {
-  color: var(--my-txt-tertiary);
-}
-
-.composer-speed-dl dd {
-  margin: 0;
-  text-align: right;
-  color: var(--my-txt-primary);
 }
 
 @media (prefers-reduced-motion: reduce) {

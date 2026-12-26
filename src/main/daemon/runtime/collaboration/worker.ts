@@ -5,6 +5,7 @@ import type { ConversationDriverRegistry } from '@main/services/conversation/pro
 import { directoryIdentity, pathKey } from '@main/services/private-conversations/files'
 import type { WorkcopyUseRegistry } from '@main/services/workcopy-use/registry'
 import type { ConversationAuthority } from '@shared/conversation/desktop'
+import { sumRequests } from '@shared/conversation/model-requests'
 import { collaborationTargetSchema, type CollaborationAttempt, type CollaborationTarget } from '@shared/model-collaboration'
 import { targetConfiguration, targetSource } from './worker-target'
 import { collaborationWorkspace, reconcileWriter } from './worker-workspace'
@@ -177,11 +178,12 @@ export class CollaborationWorker {
     const evidence = this.ports.kernel.readManagedTaskRun(authorityFor(scope), scope.commandId)
     if (!evidence) return
     const { receipt, run, messages, question } = evidence
+    const used = run.requests && sumRequests(run.requests)
     const result = {
       threadId: receipt.threadId, runId: run.id,
       ...(evidence.threadSelection && { threadSelection: evidence.threadSelection }),
       ...(run.engineAcceptedAt && { accepted: true }),
-      ...(run.usage && { usage: { input: run.usage.inputTokens, output: run.usage.outputTokens } }),
+      ...(used && { usage: { input: used.inputTokens, output: used.outputTokens } }),
     }
     const error = receipt.detail ?? run.failure
     if (evidence.locallyStopped) return { ...result, state: 'cancelled', error }

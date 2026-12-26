@@ -116,7 +116,15 @@ export function applyEventPage(
       if (body.kind === 'checkpoint-files') {
         updateRun(event.runId, run => ({ ...run, checkpointFiles: body.files }))
       }
-      if (body.kind === 'usage') updateRun(event.runId, run => ({ ...run, usage: body.usage }))
+      if (body.kind === 'usage') {
+        const { request, context, live } = body
+        updateRun(event.runId, run => ({
+          ...run,
+          ...(request && !run.requests?.some(item => item.id === request.id) ? { requests: [...run.requests ?? [], request] } : {}),
+          ...(context ? { context } : {}),
+          ...(live ? { live } : {}),
+        }))
+      }
       if (body.kind === 'compaction') updateRun(event.runId, run => ({ ...run, compaction: body.compaction }))
       if (body.kind === 'handoff') updateRun(event.runId, run => ({ ...run, handoff: body.handoff }))
       const lifecycle = payload as ConversationLifecycleEvent['payload']

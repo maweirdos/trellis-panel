@@ -695,7 +695,8 @@ export const ipcInvoke = {
     customSourceDelete: 'modelUsage:customSourceDelete',
     customSourceTest: 'modelUsage:customSourceTest',
     rebuildCache: 'modelUsage:rebuildCache',
-    pricingSync: 'modelUsage:pricingSync'
+    pricingSync: 'modelUsage:pricingSync',
+    estimateRequests: 'modelUsage:estimateRequests'
   },
   terminal: {
     getProfiles: 'terminal:getProfiles',

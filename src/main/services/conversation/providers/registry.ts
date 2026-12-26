@@ -6,6 +6,7 @@ import type { ChatAttachment } from '@shared/conversation/chatAttachment'
 import type { ConversationRuntimeQuestion } from '@shared/conversation/command-runtime'
 import type { ConversationDriverDescriptor, ConversationDriverModel, ConversationDriverSummary } from '@shared/conversation/driverCatalog'
 import type { ProviderOptionSelections } from '@shared/conversation/model'
+import type { ConversationUsageUpdate } from '@shared/conversation/model-requests'
 import { ProviderDriverKind, ProviderInstanceId } from '@shared/conversation/providerInstance'
 import type {
   ProviderApprovalDecision, ProviderInteractionMode, ProviderRequestKind, ProviderUserInputAnswers, RuntimeMode,
@@ -154,16 +155,9 @@ export type ConversationDriverTurnEvent = { readonly turnId: string; readonly tu
   | { readonly type: 'background-work'; readonly pending: boolean; readonly nativeWorkId?: string }
   | { readonly type: 'work-item'; readonly item: ConversationDriverWorkItem }
   | ConversationNativeSubagentEvent
-  | {
-      readonly type: 'usage'
-      readonly usage: {
-        readonly inputTokens: number
-        readonly outputTokens: number
-        readonly cachedInputTokens?: number
-        readonly reasoningOutputTokens?: number
-        readonly contextWindow?: number
-      }
-    }
+  | ({ readonly type: 'usage' } & Pick<ConversationUsageUpdate, 'request' | 'context'>)
+  /** 正文之外的输出进度（思考、工具参数），只用于实时速度。 */
+  | { readonly type: 'output-progress'; readonly text?: string; readonly tokens?: number }
 )
 
 export type ConversationDriverEventListener = (event: ConversationDriverTurnEvent) => void

@@ -14,11 +14,11 @@ import type {
   ConversationThreadHistoryCursor,
   ConversationThreadHistoryPage,
   ConversationThreadSnapshot,
-  ConversationTurnUsage,
   ConversationUsageLimitRecovery,
 } from '@shared/conversation/command-runtime'
 import { stripShellWrapper } from '@shared/conversation/command-summary'
 import type { ConversationFailureClass } from '@shared/conversation/failure-taxonomy'
+import type { ConversationContextUsage, ConversationModelRequest, LiveOutputSpeed } from '@shared/conversation/model-requests'
 import type {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
@@ -64,7 +64,10 @@ export type ConversationRun = Pick<
   readonly restartContinuationOfRunId?: string
   readonly usageLimitContinuationOfRunId?: string
   readonly checkpointFiles?: readonly ConversationRunChangedFile[]
-  readonly usage?: ConversationTurnUsage
+  readonly requests?: readonly ConversationModelRequest[]
+  readonly context?: ConversationContextUsage
+  /** 仅随事件流到达，重新读取会话时不存在。 */
+  readonly live?: LiveOutputSpeed
   readonly compaction?: ConversationCompaction
   readonly handoff?: ConversationHandoff
   readonly lifecycle?: {
@@ -1070,7 +1073,7 @@ export function prependHistory(
   const mergeById = <Item extends { readonly id: string }>(older: readonly Item[], newer: readonly Item[]): Item[] =>
     [...new Map([...older, ...newer].map(item => [item.id, item])).values()]
   const messages = mergeById(pages.flatMap(page => page.messages), projection.messages)
-  const runs = mergeById(pages.flatMap(page => page.runs), projection.runs)
+  const runs = mergeById<ConversationRun>(pages.flatMap(page => page.runs), projection.runs)
   const turnItems = mergeById(pages.flatMap(page => page.turnItems ?? []), projection.turnItems ?? [])
   const historyCursor = pages[0].historyCursor
   const headCursor = projection.loadedHistory?.headCursor ?? projection.historyCursor

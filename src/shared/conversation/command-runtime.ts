@@ -4,6 +4,7 @@ import { conversationAttachmentReferenceFields } from './attachments'
 import type { ChatAttachment } from './chatAttachment'
 import type { OrchestrationV2AppThread, OrchestrationV2ConversationMessage, OrchestrationV2Run } from './contracts'
 import type { ConversationEventPage, ConversationRunEvidence, ConversationWireEvent } from './desktop'
+import type { ConversationContextUsage, ConversationModelRequest, ConversationUsageUpdate } from './model-requests'
 import type { ProviderRequestKind, RuntimeMode, ProviderInteractionMode } from './providerPolicy'
 import { INTERACTION_MODES, RUNTIME_MODES } from './runtime-modes'
 import {
@@ -263,14 +264,6 @@ export interface ConversationGoal {
   readonly updatedAt: string
 }
 
-export interface ConversationTurnUsage {
-  readonly inputTokens: number
-  readonly outputTokens: number
-  readonly cachedInputTokens?: number
-  readonly reasoningOutputTokens?: number
-  readonly contextWindow?: number
-}
-
 export interface ConversationCompaction {
   readonly trigger: 'manual' | 'idle'
   readonly instructions?: string
@@ -339,7 +332,8 @@ export interface ConversationThreadSnapshot {
   readonly thread: OrchestrationV2AppThread
   readonly runs: ReadonlyArray<OrchestrationV2Run & ConversationRunEvidence & {
     readonly lifecycle?: ConversationRunLifecycle
-    readonly usage?: ConversationTurnUsage
+    readonly requests?: readonly ConversationModelRequest[]
+    readonly context?: ConversationContextUsage
     readonly compaction?: ConversationCompaction
     readonly handoff?: ConversationHandoff
     readonly checkpointFiles?: readonly ConversationRunChangedFile[]
@@ -386,7 +380,7 @@ type LifecyclePayload =
   | { readonly kind: 'request'; readonly request: ConversationRuntimeRequest }
   | { readonly kind: 'relation'; readonly relation: ConversationThreadRelation; readonly removed?: true }
   | { readonly kind: 'goal'; readonly goal: ConversationGoal | null }
-  | { readonly kind: 'usage'; readonly usage: ConversationTurnUsage }
+  | { readonly kind: 'usage' } & ConversationUsageUpdate
   | { readonly kind: 'compaction'; readonly compaction: ConversationCompaction }
   | { readonly kind: 'handoff'; readonly handoff: ConversationHandoff }
   | { readonly kind: 'usage-limit-recovery'; readonly recovery: ConversationUsageLimitRecovery | null }

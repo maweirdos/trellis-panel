@@ -148,6 +148,13 @@ export class ConversationEventStore {
     ).run(threadId, runId, threadId, runId)
     removed += Number(delDelta.changes)
 
+    // 实时速度只在生成当时有意义，回合结算后不再保留
+    removed += Number(this.database.prepare(
+      `DELETE FROM conversation_v2_events
+       WHERE thread_id = ? AND run_id = ? AND event_type = 'crux.lifecycle'
+         AND length(payload_json) < 1000 AND payload_json LIKE '%"kind":"usage","live":{%'`,
+    ).run(threadId, runId).changes)
+
     const workRows = this.database.prepare(
       `SELECT sequence, payload_json FROM conversation_v2_events
        WHERE thread_id = ? AND run_id = ? AND event_type = 'turn-item.updated'

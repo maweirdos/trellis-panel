@@ -821,6 +821,19 @@ and red at90%; these thresholds affect presentation only. Keep exact current-
 generation reports and acknowledgement-backed model resets. Verify normal and
 threshold colors in both themes in the actual rendered composer.
 
+### Request metering
+
+Speed, prompt cache, context and cost read `run.requests` and `run.context` from
+`@shared/conversation/model-requests`; never estimate tokens from
+rendered text. While a turn is generating, speed shows the host's `run.live`
+estimate for that turn only; it is transient and replaced by measured values.
+One entry is one main-conversation model request reported by the engine. ACP only
+reports a turn total, recorded with `scope: 'turn'`. Codex reports usage after the
+request's tools finish, so generation ends at its last output item, not at the
+usage notification. Show a cache countdown only when the engine reports a
+lifetime, mark wait-inclusive speeds with `~`, and omit unknown values instead of
+showing zero.
+
 ### Mode labels and compact change records
 
 Translate known native mode names (`Read-only`, `Workspace access`, `Auto review`,

@@ -426,6 +426,17 @@ export interface ModelUsageQuotasRequest {
   readonly providerIds?: readonly string[]
 }
 
+export interface PriceableRequest {
+  readonly model: string
+  /** 全部输入，含缓存读取与写入。 */
+  readonly inputTokens: number
+  readonly cachedInputTokens: number
+  readonly cacheWriteTokens: number
+  readonly cacheWrite1hTokens: number
+  readonly outputTokens: number
+  readonly fast: boolean
+}
+
 export interface ModelUsageApi {
   readonly overview: (
     input: ModelUsageOverviewRequest,
@@ -445,4 +456,8 @@ export interface ModelUsageApi {
   ) => Promise<{ readonly ok: true; readonly snapshot: ProviderQuotaSnapshot } | IpcFail>
   readonly rebuildCache: () => Promise<{ readonly ok: true; readonly scannedFiles: number; readonly events: number } | IpcFail>
   readonly pricingSync: () => Promise<{ readonly ok: true; readonly status: PricingCatalogStatus } | IpcFail>
+  /** 任一请求缺少价格时合计为 null。 */
+  readonly estimateRequests: (
+    requests: readonly PriceableRequest[],
+  ) => Promise<{ readonly ok: true; readonly totalUsd: number | null } | IpcFail>
 }

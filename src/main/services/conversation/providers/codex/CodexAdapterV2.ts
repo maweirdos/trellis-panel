@@ -15,6 +15,7 @@ import type {
   V2TurnCompletedNotification__ThreadItem, V2TurnCompletedNotification__TurnStatus,
   V2TurnPlanUpdatedNotification, V2TurnStartParams,
 } from './app-server/schema'
+import { CodexRequestMeter } from './request-meter'
 
 export function codexTimestamp(seconds: number): DateTime.Utc {
   return DateTime.makeUnsafe(seconds * 1000)
@@ -301,6 +302,7 @@ export const observeCodexTurns = Effect.fn('CodexAdapterV2.observeTurns')(functi
   ) => void,
 ) {
   const emittedAsyncQuestions = new Set<string>()
+  const requestMeter = new CodexRequestMeter()
   const reasoningBuffers = new Map<string, { summaryParts: string[]; contentParts: string[]; lastEmittedLen: number; startedAt: string }>()
   const commandOutputBuffers = new Map<string, { command: string; output: string; lastEmittedLen: number }>()
   const ensureReasoningBuffer = (itemId: string): { summaryParts: string[]; contentParts: string[]; lastEmittedLen: number; startedAt: string } => {
@@ -423,15 +425,17 @@ export const observeCodexTurns = Effect.fn('CodexAdapterV2.observeTurns')(functi
     })
   }))
   yield* client.handleServerNotification('turn/started', payload => Effect.sync(() => {
+    requestMeter.turnStarted(payload.threadId, payload.turn.id)
     const startedAt = payload.turn.startedAt
     emit(payload.threadId, {
       type: 'turn-accepted', turnId: payload.turn.id,
       ...(typeof startedAt === 'number' ? { nativeStartedAt: DateTime.formatIso(codexTimestamp(startedAt)) } : {}),
     })
   }))
-  yield* client.handleServerNotification('item/agentMessage/delta', payload => Effect.sync(() =>
-    emit(payload.threadId, { type: 'text-delta', text: payload.delta, itemId: payload.itemId, turnId: payload.turnId }),
-  ))
+  yield* client.handleServerNotification('item/agentMessage/delta', payload => Effect.sync(() => {
+    requestMeter.output(payload.threadId)
+    emit(payload.threadId, { type: 'text-delta', text: payload.delta, itemId: payload.itemId, turnId: payload.turnId })
+  }))
   yield* client.handleServerNotification('item/reasoning/summaryPartAdded', payload => Effect.sync(() => {
     if (!payload.itemId || payload.summaryIndex < 0 || payload.summaryIndex > 64) return
     const entry = ensureReasoningBuffer(payload.itemId)
@@ -439,37 +443,43 @@ export const observeCodexTurns = Effect.fn('CodexAdapterV2.observeTurns')(functi
   }))
   yield* client.handleServerNotification('item/reasoning/summaryTextDelta', payload => Effect.sync(() => {
     if (!payload.itemId || !payload.delta || payload.summaryIndex < 0 || payload.summaryIndex > 64) return
+    requestMeter.output(payload.threadId, true)
     const entry = ensureReasoningBuffer(payload.itemId)
     entry.summaryParts[payload.summaryIndex] = (entry.summaryParts[payload.summaryIndex] ?? '') + payload.delta
     emitReasoningUpdate(payload.threadId, payload.turnId, payload.itemId, true)
   }))
   yield* client.handleServerNotification('item/reasoning/textDelta', payload => Effect.sync(() => {
     if (!payload.itemId || !payload.delta || payload.contentIndex < 0 || payload.contentIndex > 64) return
+    requestMeter.output(payload.threadId, true)
     const entry = ensureReasoningBuffer(payload.itemId)
     entry.contentParts[payload.contentIndex] = (entry.contentParts[payload.contentIndex] ?? '') + payload.delta
     emitReasoningUpdate(payload.threadId, payload.turnId, payload.itemId, true)
   }))
-  yield* client.handleServerNotification('item/started', payload => Effect.sync(() =>
-    emitWorkItem(payload.threadId, payload.turnId, payload.item, false),
-  ))
+  yield* client.handleServerNotification('item/started', payload => Effect.sync(() => {
+    requestMeter.item(payload.threadId, payload.item, false)
+    emitWorkItem(payload.threadId, payload.turnId, payload.item, false)
+  }))
   yield* client.handleServerNotification('turn/plan/updated', payload => Effect.sync(() =>
     emit(payload.threadId, { type: 'work-item', turnId: payload.turnId, item: mapCodexPlan(payload) }),
   ))
   yield* client.handleServerNotification('thread/tokenUsage/updated', ({ threadId, turnId, tokenUsage }) => Effect.sync(() => {
-    const { inputTokens, outputTokens, cachedInputTokens, reasoningOutputTokens } = tokenUsage.last
-    const contextWindow = tokenUsage.modelContextWindow
-    if (![inputTokens, outputTokens, cachedInputTokens, reasoningOutputTokens].every(value => Number.isSafeInteger(value) && value >= 0)) return
-    emit(threadId, { type: 'usage', turnId, usage: {
-      inputTokens, outputTokens, cachedInputTokens, reasoningOutputTokens,
-      ...(contextWindow != null && Number.isSafeInteger(contextWindow) && contextWindow > 0 ? { contextWindow } : {}),
-    } })
+    const request = requestMeter.usage(threadId, turnId, tokenUsage)
+    const { inputTokens, outputTokens } = tokenUsage.last
+    const windowTokens = tokenUsage.modelContextWindow
+    emit(threadId, {
+      type: 'usage', turnId,
+      ...(request ? { request } : {}),
+      context: { usedTokens: inputTokens + outputTokens, ...(windowTokens ? { windowTokens } : {}) },
+    })
   }))
   yield* client.handleServerNotification('item/completed', payload => Effect.sync(() => {
+    requestMeter.item(payload.threadId, payload.item, true)
     if (payload.item.type === 'agentMessage') {
       emitAgentMessage(payload.threadId, payload.turnId, payload.item)
     } else emitWorkItem(payload.threadId, payload.turnId, payload.item, true)
   }))
   yield* client.handleServerNotification('turn/completed', payload => Effect.sync(() => {
+    requestMeter.turnEnded(payload.threadId)
     for (const item of payload.turn.items) {
       if (item.type === 'agentMessage') {
         emitAgentMessage(payload.threadId, payload.turn.id, item)

@@ -19,9 +19,11 @@ import type {
 import { assessApprovalRisk } from '@shared/conversation/approval-risk'
 import { stripShellWrapper } from '@shared/conversation/command-summary'
 import type { ConversationDriverDescriptor } from '@shared/conversation/driverCatalog'
+import type { ConversationContextUsage } from '@shared/conversation/model-requests'
 import type { ProviderInteractionMode, RuntimeMode } from '@shared/conversation/providerPolicy'
 import type { OpenArtifactMcpGrant } from '@shared/open-artifact'
 import { claudeBindingKey, claudeConfigurationKey, comparePath, physicalExecutable, resolveClaudeSdkExecutablePath } from './config'
+import { ClaudeRequestMeter } from './request-meter'
 
 const asError = (error: unknown): Error => error instanceof Error ? error : new Error(String(error))
 const run = <Value>(action: () => Promise<Value>): Effect.Effect<Value, Error> => Effect.tryPromise({ try: action, catch: asError })
@@ -129,6 +131,7 @@ type Turn = {
   interruptionObserved: boolean
   item: string | undefined
   lastMessageUuid?: string
+  readonly meter: ClaudeRequestMeter
   reasoningByIndex: Map<number, { readonly itemId: string; readonly startedAt: string; text: string }>
 }
 
@@ -139,6 +142,8 @@ class ClaudeThread {
   active?: Turn
   control?: Promise<unknown>
   ended = false
+  private contextWindow?: number
+  private usedTokens?: number
 
   constructor(
     query: SdkQuery,
@@ -158,6 +163,10 @@ class ClaudeThread {
       for await (const message of this.query) this.onMessage(message)
       this.disconnected(new Error('Claude SDK 关闭了事件流。'))
     } catch (error) { this.disconnected(asError(error)) }
+  }
+
+  private context(usedTokens: number): ConversationContextUsage {
+    return { usedTokens, ...(this.contextWindow ? { windowTokens: this.contextWindow } : {}) }
   }
 
   private disconnected(error: Error): void {
@@ -185,7 +194,19 @@ class ClaudeThread {
     if ((message.type === 'assistant' || message.type === 'user') && 'uuid' in message && typeof message.uuid === 'string' && message.uuid) {
       turn.lastMessageUuid = message.uuid
     }
+    if (message.type === 'user' && !message.parent_tool_use_id) turn.meter.inputReady()
+    if (message.type === 'system' && message.subtype === 'thinking_tokens') {
+      turn.publish({ type: 'output-progress', ...identity, tokens: message.estimated_tokens_delta })
+    }
     if (message.type === 'stream_event' && !message.parent_tool_use_id) {
+      const request = turn.meter.observe(message.event)
+      if (request) {
+        this.usedTokens = request.inputTokens + request.outputTokens
+        turn.publish({ type: 'usage', ...identity, request, context: this.context(this.usedTokens) })
+      }
+      if (message.event.type === 'content_block_delta' && message.event.delta.type === 'input_json_delta') {
+        turn.publish({ type: 'output-progress', ...identity, text: message.event.delta.partial_json })
+      }
       if (message.event.type === 'message_start') turn.item = message.event.message.id
       if (message.event.type === 'content_block_delta' && message.event.delta.type === 'text_delta') {
         turn.publish({ type: 'text-delta', ...identity, itemId: `${turn.item ?? turn.id}:${message.event.index}`, text: message.event.delta.text })
@@ -290,6 +311,12 @@ class ClaudeThread {
     }
     if (message.type === 'result') {
       if (message.user_message_uuid && !echoed) return
+      // 窗口大小只随回合结果回报；会话可能调用多个模型，以主会话最近一次请求的模型为准
+      const windowTokens = turn.meter.model ? message.modelUsage?.[turn.meter.model]?.contextWindow : undefined
+      if (windowTokens && this.usedTokens !== undefined && windowTokens !== this.contextWindow) {
+        this.contextWindow = windowTokens
+        turn.publish({ type: 'usage', ...identity, context: this.context(this.usedTokens) })
+      }
       const failed = message.subtype !== 'success' || message.is_error
       const error = message.subtype === 'success' ? (message.is_error ? message.result : undefined) : message.errors.join('\n')
       turn.interruptionObserved = turn.interruptionRequested
@@ -700,7 +727,7 @@ export class ClaudeDriver implements ConversationDriverSession {
     const uuid = randomUUID()
     let active: Turn | undefined
     const settled = new Promise<void>((resolve, reject) => {
-      active = { id: uuid, publish, accepted: false, interruptionRequested: false, interruptionObserved: false, item: undefined, reasoningByIndex: new Map(), done: error => error ? reject(error) : resolve() }
+      active = { id: uuid, publish, accepted: false, interruptionRequested: false, interruptionObserved: false, item: undefined, meter: new ClaudeRequestMeter(), reasoningByIndex: new Map(), done: error => error ? reject(error) : resolve() }
       thread.active = active
       thread.input.send({ type: 'user', uuid, session_id: id, message: { role: 'user', content }, parent_tool_use_id: null, origin: { kind: 'human' } })
     })
