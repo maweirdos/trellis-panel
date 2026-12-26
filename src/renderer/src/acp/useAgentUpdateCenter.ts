@@ -38,12 +38,13 @@ export interface AgentUpdateCenterSnapshot {
   readonly candidates: readonly AgentUpdateCandidate[]
   readonly visibleCandidates: readonly AgentUpdateCandidate[]
   readonly activeTasks: readonly AgentUpdateTaskEntry[]
+  readonly queued: readonly AgentUpdateCandidate[]
+  /** 当前这一轮排队更新的进度；队列空闲时为 null。 */
+  readonly batch: { readonly done: number; readonly total: number } | null
   readonly dismissedKeys: Readonly<Record<string, true>>
   readonly snoozedTargets: Readonly<Record<string, number>>
   readonly checking: boolean
   readonly lastCheckedAt: number | null
-  readonly popoverOpen: boolean
-  readonly selectedIndex: number
   readonly focusRuntimeRequest: { runtimeId: string; nonce: number } | null
 }
 
@@ -241,7 +242,10 @@ interface SucceededDismissState {
 
 const listeners = new Set<() => void>()
 const taskMap = new Map<string, AgentUpdateTaskEntry>()
-const activeCalls = new Set<string>()
+const updateQueue: AgentUpdateCandidate[] = []
+const batchTargets = new Set<string>()
+let runningTargetId: string | null = null
+let draining = false
 const dismissStates = new Map<string, SucceededDismissState>()
 const pausedDismissTargets = new Set<string>()
 const dismissedCompletedRuns = new Set<string>()
@@ -252,8 +256,6 @@ let snoozedTargets: Record<string, number> = readSnoozedTargets()
 let checking = false
 let lastCheckedAt: number | null = null
 let lastFocusSyncAt = 0
-let popoverOpen = false
-let selectedIndex = 0
 let focusRuntimeRequest: { runtimeId: string; nonce: number } | null = null
 let focusNonce = 0
 let refreshInFlight: Promise<void> | null = null
@@ -318,26 +320,27 @@ function buildSnapshot(): AgentUpdateCenterSnapshot {
     return right.updatedAt - left.updatedAt
   })
   const activeIds = new Set(activeTasks.map((task) => task.targetId))
+  const queuedIds = new Set(updateQueue.map((candidate) => candidate.targetId))
   const visibleCandidates = candidates.filter((candidate) => {
-    if (activeIds.has(candidate.targetId)) return false
+    if (activeIds.has(candidate.targetId) || queuedIds.has(candidate.targetId)) return false
     if (dismissedKeys[candidateDismissKey(candidate)]) return false
     const snoozeUntil = snoozedTargets[candidate.targetId]
     if (snoozeUntil !== undefined && snoozeUntil > now) return false
     return true
   })
-  const clampedIndex = visibleCandidates.length > 0
-    ? Math.min(selectedIndex, visibleCandidates.length - 1)
-    : 0
+  const batch = batchTargets.size > 0
+    ? { done: batchTargets.size - updateQueue.length - (runningTargetId ? 1 : 0), total: batchTargets.size }
+    : null
   return {
     candidates,
     visibleCandidates,
     activeTasks,
+    queued: [...updateQueue],
+    batch,
     dismissedKeys,
     snoozedTargets,
     checking,
     lastCheckedAt,
-    popoverOpen,
-    selectedIndex: clampedIndex,
     focusRuntimeRequest,
   }
 }
@@ -557,7 +560,7 @@ export async function syncAllSetupTasks(targetId?: string): Promise<AcpRuntimeSe
       const previous = taskMap.get(task.runtimeId)
       if (mergeBackendTask(task)) {
         changed = true
-        if (previous?.state === 'running' && task.state !== 'running' && !activeCalls.has(task.runtimeId)) {
+        if (previous?.state === 'running' && task.state !== 'running' && runningTargetId !== task.runtimeId) {
           finishedDetached = true
         }
       }
@@ -600,11 +603,16 @@ export async function checkForAgentUpdates(force = false): Promise<void> {
   return refreshInFlight
 }
 
-export async function startAgentUpdate(candidate: AgentUpdateCandidate): Promise<void> {
+/** 所有升级进同一条队列依次安装，避免多个全局安装同时写同一目录。 */
+export function startAgentUpdate(candidate: AgentUpdateCandidate): void {
   if (!hasIpc || !candidate.canAutoUpdate) return
-  if (activeCalls.has(candidate.targetId)) return
+  if (runningTargetId === candidate.targetId || updateQueue.some((item) => item.targetId === candidate.targetId)) return
   const existing = taskMap.get(candidate.targetId)
   if (existing?.state === 'running') return
+  if (existing) {
+    rememberDismissedCompletedRun(completedRunKey(candidate.targetId, existing))
+    taskMap.delete(candidate.targetId)
+  }
 
   const key = candidateDismissKey(candidate)
   if (dismissedKeys[key]) {
@@ -622,7 +630,39 @@ export async function startAgentUpdate(candidate: AgentUpdateCandidate): Promise
   }
 
   clearAutoDismiss(candidate.targetId)
-  activeCalls.add(candidate.targetId)
+  updateQueue.push(candidate)
+  batchTargets.add(candidate.targetId)
+  emit()
+  void drainUpdateQueue()
+}
+
+export function cancelQueuedAgentUpdate(targetId: string): void {
+  const index = updateQueue.findIndex((item) => item.targetId === targetId)
+  if (index < 0) return
+  updateQueue.splice(index, 1)
+  batchTargets.delete(targetId)
+  emit()
+}
+
+async function drainUpdateQueue(): Promise<void> {
+  if (draining) return
+  draining = true
+  try {
+    for (let next = updateQueue.shift(); next; next = updateQueue.shift()) {
+      runningTargetId = next.targetId
+      await runAgentUpdate(next)
+      runningTargetId = null
+    }
+  } finally {
+    runningTargetId = null
+    draining = false
+    batchTargets.clear()
+    emit()
+  }
+}
+
+async function runAgentUpdate(candidate: AgentUpdateCandidate): Promise<void> {
+  if (taskMap.get(candidate.targetId)?.state === 'running') return
   const startedAt = Date.now()
   taskMap.set(candidate.targetId, {
     runtimeId: candidate.targetId,
@@ -788,7 +828,6 @@ export async function startAgentUpdate(candidate: AgentUpdateCandidate): Promise
     })
     emit()
   } finally {
-    activeCalls.delete(candidate.targetId)
     ensurePolling()
   }
 }
@@ -796,10 +835,10 @@ export async function startAgentUpdate(candidate: AgentUpdateCandidate): Promise
 export function retryAgentUpdate(task: AgentUpdateTaskEntry): void {
   const fromCandidate = snapshot.candidates.find((item) => item.targetId === task.targetId)
   if (fromCandidate) {
-    void startAgentUpdate(fromCandidate)
+    startAgentUpdate(fromCandidate)
     return
   }
-  void startAgentUpdate({
+  startAgentUpdate({
     targetId: task.targetId,
     runtimeId: task.consoleRuntimeId,
     name: task.name,
@@ -832,25 +871,6 @@ export function dismissAgentUpdateTask(targetId: string): void {
   if (!task || task.state === 'running') return
   rememberDismissedCompletedRun(completedRunKey(targetId, task))
   taskMap.delete(targetId)
-  emit()
-}
-
-export function setUpdateSelectedIndex(next: number): void {
-  if (selectedIndex === next) return
-  selectedIndex = Math.max(0, next)
-  emit()
-}
-
-export function cycleSelectedUpdateCandidate(): void {
-  const count = snapshot.visibleCandidates.length
-  if (count <= 1) return
-  selectedIndex = (snapshot.selectedIndex + 1) % count
-  emit()
-}
-
-export function setAgentUpdatePopoverOpen(open: boolean): void {
-  if (popoverOpen === open) return
-  popoverOpen = open
   emit()
 }
 

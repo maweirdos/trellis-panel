@@ -2609,8 +2609,8 @@ export function MachineRuntimeConsole({
                       <Button
                         size="sm"
                         variant="outline"
-                        disabled={!hasIpc || daemonStopped || isSelectedSettingUp}
-                        onClick={() => void startAgentUpdate({
+                        disabled={!hasIpc || daemonStopped || isSelectedSettingUp || updateCenter.queued.some((item) => item.targetId === selectedCliUpdate.targetId)}
+                        onClick={() => startAgentUpdate({
                           targetId: selectedCliUpdate.targetId,
                           runtimeId: selected.id,
                           name: selectedCliUpdate.name,
@@ -2622,7 +2622,7 @@ export function MachineRuntimeConsole({
                           blockedReason: selectedCliUpdate.blockedReason,
                         })}
                       >
-                        <Download size={14} />升级 CLI {selectedCliUpdate.latestVersion}
+                        <Download size={14} />{updateCenter.queued.some((item) => item.targetId === selectedCliUpdate.targetId) ? '排队中' : `升级 CLI ${selectedCliUpdate.latestVersion}`}
                       </Button>
                     )}
                     {migration && (
