@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { projectRootKey } from '@/my/navigation'
+import type { RouteStopId } from './workspaceRouteModel'
 
 export type ConversationThreadSurface = { readonly id: `thread:${string}`; readonly kind: 'thread'; readonly threadId: string }
 export type ConversationArtifactSurface = {
@@ -23,6 +24,8 @@ export type ConversationChangesSurface = {
   readonly viewMode?: ConversationChangesViewMode
   readonly repoPath?: string
   readonly inspectCode?: boolean
+  /** Route stop the card asked to see; not kept across restarts. */
+  readonly focusStop?: RouteStopId
 }
 export type ConversationFilesSurface = {
   readonly id: 'files'
@@ -100,6 +103,7 @@ export function conversationChangesSurface(options?: {
   readonly viewMode?: ConversationChangesViewMode
   readonly repoPath?: string
   readonly inspectCode?: boolean
+  readonly focusStop?: RouteStopId
 }): ConversationChangesSurface {
   const focusLine = options?.focusLine !== undefined && Number.isSafeInteger(options.focusLine) && options.focusLine > 0
     ? options.focusLine
@@ -114,6 +118,7 @@ export function conversationChangesSurface(options?: {
     ...(options?.viewMode ? { viewMode: options.viewMode } : {}),
     ...(options?.repoPath !== undefined ? { repoPath: options.repoPath } : {}),
     ...(options?.inspectCode ? { inspectCode: true } : {}),
+    ...(options?.focusStop ? { focusStop: options.focusStop } : {}),
   }
 }
 

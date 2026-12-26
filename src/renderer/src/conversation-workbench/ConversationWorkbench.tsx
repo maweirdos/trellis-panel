@@ -31,6 +31,7 @@ import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
 import type { DeliveryTabMode } from '@/crux/execution/TaskCodeDeliveryDialog'
 import { taskExecutionApi } from '@/crux/execution/api'
 import { prewarmDeliverySession } from '@/crux/execution/delivery-preview-cache'
+import { isAdoptionSelectable, projectDeliveryStep } from '@/crux/execution/delivery-step'
 import { openExecutionSessionConversation, openFocusedConversationInHome } from '@/crux/execution/navigation'
 import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import { resolveRuntimeInstanceId, useLocalExecutionSlot } from '@/crux/local-execution-slot'
@@ -79,8 +80,9 @@ import type { ConversationTaskScope } from '@shared/conversation/task-scope'
 import { isDaemonUnavailableError } from '@shared/daemon/health-errors'
 import type { ProviderId } from '@shared/integrations'
 import type { CollaborationSource, CollaborationTarget } from '@shared/model-collaboration'
-import { isActiveTaskExecutionStatus, TASK_EXECUTION_INTENT_META } from '@shared/task-execution-session'
-import type { EmbeddedCruxChatConfig } from '@workspace/workspace-host'
+import { projectDeliverySummary } from '@shared/task-execution-evidence'
+import { isActiveTaskExecutionStatus, TASK_EXECUTION_INTENT_META, type TaskExecutionSession } from '@shared/task-execution-session'
+import type { EmbeddedCruxChatConfig, WorkspaceDeliveryModel } from '@workspace/workspace-host'
 import { ArtifactIntentBanner, ArtifactWakeBanner } from './ArtifactIntentBanner'
 import { ChatView } from './ChatView'
 import { ChildThreadApprovals } from './ChildThreadApprovals'
@@ -103,7 +105,7 @@ import { ConversationSidebarList, isThreadUnread, visibleThreadTags, type Conver
 import type { ConversationCitationNavigation } from './ConversationTimeline'
 import { ConversationTranscript } from './ConversationTranscript'
 import { ConversationWorkspaceLauncher, type WorkspacePanelOption } from './ConversationWorkspaceLauncher'
-import { ConversationWorkspacePopover, prewarmConversationWorkspace } from './ConversationWorkspacePopover'
+import { ConversationWorkspacePopover } from './ConversationWorkspacePopover'
 import { ForkThreadModal, type ForkThreadRequest, type ForkThreadSubmitPayload } from './ForkThreadModal'
 import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from './SessionDeleteConfirmModal'
 import { SideThreadPane } from './SideThreadPane'
@@ -160,6 +162,8 @@ import {
   rememberProjectRole, rememberSideCleanup, rememberThread, savedProjectRole, savedThread,
   savePendingThreadChange, writeCachedThreadList, type PendingThreadChangeRecord, type ThreadChange
 } from './workbench-persistence'
+import { EMPTY_SESSION_PATHS, sessionPathsOf, type RouteStopId } from './workspaceRouteModel'
+import { prewarmConversationWorkspace } from './workspaceRouteStore'
 
 const ConversationFullscreenFloatingDock = lazy(() => import('./ConversationFullscreenFloatingDock').then(m => ({ default: m.ConversationFullscreenFloatingDock })))
 const AssistantCompanionDrawer = lazy(() => import('@/bot-assistant/AssistantCompanionDrawer').then((m) => ({ default: m.AssistantCompanionDrawer })))
@@ -175,6 +179,8 @@ const CollaborationWorkbench = lazy(() => import('@/model-collaboration/Workbenc
 const loadTaskCodeDeliveryDialog = () => import('@/crux/execution/TaskCodeDeliveryDialog')
 const TaskCodeDeliveryDialog = lazy(() => loadTaskCodeDeliveryDialog().then((m) => ({ default: m.TaskCodeDeliveryDialog })))
 const TaskWorktreeResources = lazy(() => import('@/crux/execution/TaskWorktreeResources').then((m) => ({ default: m.TaskWorktreeResources })))
+/** One adoption request takes this many repositories. */
+const MAX_ADOPT_IN_PLACE = 25
 const EMPTY_RECENT_PROJECTS: string[] = []
 
 type ThreadChangeIntent = ThreadChange extends infer Change ? Change extends ThreadChange ? Omit<Change, 'commandId'> : never : never
@@ -583,6 +589,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const panelRef = useRef(panel)
   panelRef.current = panel
   const changedFilesLookupRef = useRef(createChangedFilesSelector())
+  const sessionPathsLookupRef = useRef(createChangedFilesSelector())
+  const sessionPaths = useMemo(
+    () => (projection ? sessionPathsOf(sessionPathsLookupRef.current(projection.turnItems ?? [], projection.runs), projection.runs) : EMPTY_SESSION_PATHS),
+    [projection],
+  )
+  const lastRun = projection?.runs.at(-1)
+  const workspaceFreshness = `${lastRun?.id ?? ''}|${lastRun?.status ?? ''}`
   const fileLinkRoot = projectAvailable && projection ? projection.thread.worktreePath ?? root : undefined
   const openProjectFile = useCallback((file: ChatProjectFile): void => {
     if (!interactive || !canInteract() || !hostThreadId || targetRef.current?.threadId !== hostThreadId) return
@@ -2437,6 +2450,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     return () => clearRightPanelHost(terminalBridgeId)
   }, [canRegisterRightPanelTerminal, terminalBridgeId])
 
+  const handOffToComposer = useCallback((text: string) => {
+    if (!canInteract() || !text.trim()) return
+    updateComposerDraft(composer.draftKey, current => ({ ...current, text: current.text.trim() ? `${current.text.trimEnd()}\n\n${text}` : text }))
+    requestAnimationFrame(() => {
+      if (canInteract()) composerRef.current?.focus()
+    })
+  }, [canInteract, composer.draftKey])
   useEffect(() => {
     if (!interactive) return
     const canQuote = Boolean(writable && !archivedThread)
@@ -2504,6 +2524,47 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     && linkedSession.intent === 'implement'
     && linkedSession.workspace.isolation !== 'readonly',
   )
+  const linkedActive = Boolean(activeRun || (linkedSession && (isActiveTaskExecutionStatus(linkedSession.status) || linkedSession.stopIntent)))
+  const [bringingBack, setBringingBack] = useState(false)
+  const bringBack = useCallback(async (session: TaskExecutionSession): Promise<void> => {
+    setBringingBack(true)
+    try {
+      const preview = await taskExecutionApi()?.previewAdoption({ sessionId: session.id })
+      const waiting = preview?.ok ? preview.data.members.filter(member => !member.applied && (member.files.length > 0 || member.problem)) : []
+      const smooth = waiting.length > 0 && waiting.length <= MAX_ADOPT_IN_PLACE && waiting.every(member => isAdoptionSelectable(member) && !member.jiraMismatch)
+      const result = preview?.ok && smooth
+        ? await useTaskExecutions.getState().adoptChanges({ sessionId: session.id, revision: preview.data.revision, selected: waiting.map(member => member.key) })
+        : null
+      if (!canInteract()) return
+      if (result?.ok) {
+        const targets = [...new Set(waiting.map(member => member.target))]
+        useApp.getState().pushToast({ kind: 'info', title: `已合回 ${waiting.reduce((sum, member) => sum + member.files.length, 0)} 个文件`, ...(targets.length === 1 && targets[0] ? { body: targets[0] } : {}) })
+        return
+      }
+      if (result) useApp.getState().pushToast({ kind: 'warn', title: '未能合回', body: result.error })
+      // Conflicts, branch mismatches and version differences need the full view to be settled.
+      setDeliveryDialog({ mode: 'adopt' })
+    } catch (error) {
+      if (canInteract()) useApp.getState().pushToast({ kind: 'warn', title: '未能合回', body: conversationError(error) })
+    } finally {
+      setBringingBack(false)
+    }
+  }, [canInteract])
+  // An isolated copy is brought back, never committed in place, so it needs its delivery step on every page that shows it.
+  const workspaceDelivery = useMemo<WorkspaceDeliveryModel | undefined>(() => {
+    const provided = lockedThread?.workspacePopoverExtras?.deliveryModel
+    if (provided || linkedSession?.workspace.isolation !== 'worktree') return provided
+    const checks = linkedSession.delivery?.checks ?? []
+    return projectDeliveryStep({
+      session: linkedSession,
+      summary: projectDeliverySummary(linkedSession),
+      checksFailed: checks.some(check => !check.passed || check.exitCode !== 0),
+      verificationReturned: linkedSession.verifications?.at(-1)?.result === 'failed',
+      busy: bringingBack,
+      open: canDeliverLinkedSession && !linkedActive ? mode => setDeliveryDialog({ mode }) : undefined,
+      adopt: () => void bringBack(linkedSession),
+    })
+  }, [bringBack, bringingBack, canDeliverLinkedSession, linkedActive, linkedSession, lockedThread?.workspacePopoverExtras?.deliveryModel])
   const canManageLinkedWorktree = Boolean(
     !compact && !taskScope && linkedSession
     && linkedSession.workspace.isolation === 'worktree'
@@ -3247,6 +3308,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     [composerDock, lockedThread, showComposerDock],
   )
   const retainedComposerDockEntry = useRetainedValue(composerDockEntry)
+  const resolvedLockedHeaderTrailing = lockedThread?.renderHeaderTrailingStatus
+    ? lockedThread.renderHeaderTrailingStatus({
+        dockedErrorVisible: composerDockedNotice?.tone === 'error',
+        canRestoreDismissedError: Boolean(run && failedRunIssue && dismissedFailedRunId === run.id),
+        onRestoreDismissedError: () => setDismissedFailedRunId(null),
+      })
+    : lockedThread?.headerTrailingActions
   const scopedComposerDock = retainedComposerDockEntry && retainedComposerDockEntry.threadId === lockedThread?.threadId
     ? retainedComposerDockEntry.node
     : undefined
@@ -3431,6 +3499,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     readonly runId?: string
     readonly focusPath?: string
     readonly repoPath?: string
+    readonly focusStop?: RouteStopId
   }) => {
     if (!canInteract()) return
     setAssistantDrawerOpen(false)
@@ -3639,10 +3708,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     && panel.state.surfaces.length === 1,
   )
   const workspaceBadge = lockedThread?.workspacePopoverExtras?.badge ?? null
+  // The drawer is the card's route pinned to the side; showing both would only cover the conversation.
+  const changesDrawerOpen = Boolean(!showFullscreenChrome && panel.state.isOpen && panel.active?.kind === 'changes')
+  const workspaceCardVisible = workspaceCardOpen && !changesDrawerOpen
   const showWorkspaceBadgeDot = Boolean(
-    workspaceBadge && (!workspaceCardOpen || workspaceBadge.tone === 'danger' || workspaceBadge.tone === 'warning'),
+    workspaceBadge && (!workspaceCardVisible || workspaceBadge.tone === 'danger' || workspaceBadge.tone === 'warning'),
   )
-  const workspacePopoverTooltip = workspaceCardOpen
+  const workspacePopoverTooltip = workspaceCardVisible
     ? '收起工作区卡片'
     : (workspaceBadge?.tooltip || '工作区卡片')
   const workspacePopoverButton = canShowWorkspacePopover && hostThreadId ? (
@@ -3651,11 +3723,14 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         type="button"
         className="my-icon-control cwp-trigger-btn"
         aria-label={workspacePopoverTooltip}
-        aria-expanded={workspaceCardOpen}
-        aria-pressed={workspaceCardOpen}
+        aria-expanded={workspaceCardVisible}
+        aria-pressed={workspaceCardVisible}
         onPointerEnter={() => prewarmConversationWorkspace({ cwd: root, threadId: hostThreadId, task, repoPath: activeChangesRepoPath })}
         onFocus={() => prewarmConversationWorkspace({ cwd: root, threadId: hostThreadId, task, repoPath: activeChangesRepoPath })}
-        onClick={() => setWorkspaceCardOpen(value => !value)}
+        onClick={() => {
+          setWorkspaceCardOpen(!workspaceCardVisible)
+          if (changesDrawerOpen) hidePanel()
+        }}
       >
         <SquareMenu size={15} aria-hidden="true" />
         {showWorkspaceBadgeDot && workspaceBadge && (
@@ -3666,14 +3741,16 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   ) : null
   const workspaceFloatingCard = canShowWorkspacePopover && hostThreadId ? (
     <ConversationWorkspacePopover
-      open={workspaceCardOpen}
+      open={workspaceCardVisible}
       cwd={root}
       threadId={hostThreadId}
       task={task}
       activeRepoPath={activeChangesRepoPath}
       linkedSession={linkedSession}
-      canDeliverSession={canDeliverLinkedSession}
       canManageWorktree={Boolean(lockedThread?.workspacePopoverExtras?.onOpenWorktree || canManageLinkedWorktree)}
+      sessionPaths={sessionPaths}
+      freshness={workspaceFreshness}
+      onHandOff={writable && !archivedThread ? handOffToComposer : undefined}
       onSelectRepoPath={(repoPath) => {
         if (panel.active?.kind === 'changes') {
           panel.open(conversationChangesSurface({
@@ -3687,10 +3764,9 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         openFullChangesDiff({
           scope: options?.scope ?? 'workspace',
           ...(options?.repoPath !== undefined ? { repoPath: options.repoPath } : {}),
+          ...(options?.focusStop ? { focusStop: options.focusStop } : {}),
+          ...(options?.focusPath ? { focusPath: options.focusPath } : {}),
         })
-      }}
-      onOpenDeliveryDialog={(mode, repoKey) => {
-        setDeliveryDialog({ mode, repoKey })
       }}
       onOpenWorktree={
         lockedThread?.workspacePopoverExtras?.onOpenWorktree
@@ -3698,7 +3774,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       }
       onOpenGitHistory={lockedThread?.workspacePopoverExtras?.onOpenGitHistory}
       onOpenParentSession={lockedThread?.workspacePopoverExtras?.onOpenParentSession}
-      deliveryModel={lockedThread?.workspacePopoverExtras?.deliveryModel}
+      deliveryModel={workspaceDelivery}
       extraFooter={lockedThread?.workspacePopoverExtras?.extraFooter}
       onRequestClose={() => setWorkspaceCardOpen(false)}
     />
@@ -3999,6 +4075,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               surface={retainedDiffModalSurface}
               selected={Boolean(diffModalSurface)}
               projectAvailable={projectAvailable}
+              sessionPaths={sessionPaths}
+              freshness={workspaceFreshness}
+              deliveryModel={workspaceDelivery}
+              linkedSession={linkedSession}
+              readOnly={linkedSession?.workspace.isolation === 'readonly'}
+              onHandOff={writable && !archivedThread ? handOffToComposer : undefined}
               onUpdateSurface={setDiffModalSurface}
               onClose={() => setDiffModalSurface(null)}
               onOpenFile={projectAvailable ? (path) => {
@@ -4244,7 +4326,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       <div className="conversation-workbench-panes">
     <ChatView label={workspaceLabel} draftHero={draftIsEmpty}
       floatingOverlay={showFullscreenChrome ? null : workspaceFloatingCard}
-      floatingOverlayOpen={Boolean(!showFullscreenChrome && workspaceCardOpen && canShowWorkspacePopover && hostThreadId)}
+      floatingOverlayOpen={Boolean(!showFullscreenChrome && workspaceCardVisible && canShowWorkspacePopover && hostThreadId)}
       header={showFullscreenChrome ? null : embeddedCrux ? <ConversationWorkspaceHeader
         leading={lockedThread?.headerLeading ?? (embeddedCrux.hideCloseButton ? undefined : <>
           <button type="button" className="my-icon-control" title="关闭对话" aria-label="关闭对话" onClick={embeddedCrux.onClose}>
@@ -4319,8 +4401,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
                 onQuote={writable && projection && !archivedThread && !read?.error && !inlineMessageEdit ? quotePlanStep : undefined}
               />
             )}
-            {lockedThread.headerTrailingActions}
-            {lockedThread.headerTrailingActions && (projection || workspacePopoverButton || (!lockedThread.hidePanelButton && panelButton)) && (
+            {resolvedLockedHeaderTrailing}
+            {resolvedLockedHeaderTrailing && (projection || workspacePopoverButton || (!lockedThread.hidePanelButton && panelButton)) && (
               <span className="my-toolbar-divider" aria-hidden="true" />
             )}
             {projection && (
@@ -5113,6 +5195,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               surface={surface}
               selected={selected}
               projectAvailable={projectAvailable}
+              sessionPaths={sessionPaths}
+              freshness={workspaceFreshness}
+              deliveryModel={workspaceDelivery}
+              linkedSession={linkedSession}
+              readOnly={linkedSession?.workspace.isolation === 'readonly'}
+              onHandOff={writable && !archivedThread ? handOffToComposer : undefined}
               expanded={showFullscreenChrome}
               ownsPanelHeader={changesOwnsRightHeader}
               onUpdateSurface={panel.open}

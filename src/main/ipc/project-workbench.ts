@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { app, dialog, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { profileData, profileRoot } from '@main/platform/storage-paths'
-import { readConversationThread } from '@main/services/daemon-client/conversation'
+import { draftConversationCommitMessage, readConversationThread } from '@main/services/daemon-client/conversation'
 import { checkedDirectory, pathKey } from '@main/services/private-conversations/files'
 import { projectWorkbench, projectWorkbenchFailure } from '@main/services/project-workbench'
 import { getProjectGeneration, getProjectRoot } from '@main/state'
@@ -54,6 +54,7 @@ export function registerProjectWorkbenchIpc(getMain: () => BrowserWindow | null,
           })
           return response.response === 1 && isCurrent()
         },
+        draftCommitMessage: material => draftConversationCommitMessage(scope.root, { threadId: input.threadId, material }, isCurrent),
         openPath: path => shell.openPath(path),
         openExternal: url => shell.openExternal(url),
       })

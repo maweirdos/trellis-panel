@@ -26,8 +26,10 @@ import { assertWorkbenchCheckpointRestore, boundWorkbenchRoot } from './checkpoi
 import { assertScriptDirectory, workbenchEditor, workbenchLaunch, workbenchLaunchTerminal, workbenchTerminal } from './desktop'
 import { WorkbenchError } from './errors'
 import { workbenchFile, workbenchFiles, workbenchPath } from './files'
-import { assertWorkbenchGitRoot, workbenchBranchStats, workbenchDiff, workbenchGitStatus, workbenchStats } from './git'
+import { assertWorkbenchGitRoot, workbenchBranchStats, workbenchCommitMaterial, workbenchDiff, workbenchGitStatus, workbenchShelfStats, workbenchStats } from './git'
+import { workbenchGithub } from './github'
 import { workbenchGitlab } from './gitlab'
+import { workbenchRoute } from './route'
 
 const MAX_NESTED_GIT_REPOS = 16
 const NESTED_REPO_SKIP_DIRS = new Set(['node_modules', 'dist', 'out', 'build', 'target'])
@@ -55,6 +57,7 @@ interface WorkbenchPorts {
   canWrite(): boolean
   readThread(): Promise<ThreadResponse>
   confirm(title: string, message: string, detail: string, button: string): Promise<boolean>
+  draftCommitMessage(material: string): Promise<string>
   openPath(path: string): Promise<string>
   openExternal(url: string): Promise<void>
 }
@@ -245,6 +248,23 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
       result = { ok: true, kind, baseBranch: action.baseBranch, stats }
       break
     }
+    case 'git.route': {
+      const { gitCwd } = resolveGitCwd(action.repoPath)
+      result = { ok: true, kind, route: await workbenchRoute(gitCwd, await workbenchGitStatus(gitCwd, current)) }
+      break
+    }
+    case 'git.message': {
+      const { gitCwd } = resolveGitCwd(action.repoPath)
+      const material = await workbenchCommitMaterial(gitCwd, action.paths, action.draft, current)
+      result = { ok: true, kind, message: await ports.draftCommitMessage(material) }
+      break
+    }
+    case 'git.shelf.files': {
+      const { gitCwd } = resolveGitCwd(action.repoPath)
+      await assertWorkbenchGitRoot(gitCwd, current)
+      result = { ok: true, kind, stats: await workbenchShelfStats(gitCwd, action.id, action.shelf) }
+      break
+    }
     case 'open.directory': {
       await revalidate()
       current()
@@ -337,7 +357,8 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
       const app = await appRuntime.stop(cwd, action.appId, action.runId, undefined, false, writeCurrent)
       return app.ok ? { ...app, kind } : app
     }
-    case 'git.stage': case 'git.unstage': case 'git.commit': case 'git.branch.create': case 'git.branch.switch': case 'git.push': {
+    case 'git.shelve': case 'git.unshelve': case 'git.shelf.drop': case 'git.shelf.keep':
+    case 'git.stage': case 'git.unstage': case 'git.commit': case 'git.fetch': case 'git.pull': case 'git.branch.create': case 'git.branch.switch': case 'git.push': {
       await write()
       const { gitCwd } = resolveGitCwd(action.repoPath)
       await assertWorkbenchGitRoot(gitCwd, current)
@@ -346,19 +367,21 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
         await write()
         await assertWorkbenchGitRoot(gitCwd, current)
       }
-      const review = (review: GitWorkspaceReview) => {
-        const commit = review.kind === 'commit'
-        const details = commit ? [review.message?.slice(0, 2000), ...review.paths.slice(0, 30), review.paths.length > 30 ? `共 ${review.paths.length} 项` : null] :
-          [review.remote, review.remoteUrl, review.remoteBranch]
-        return confirm(commit ? '确认 Git 提交' : '确认 Git 推送', commit ? '提交已核对的暂存内容？' : '推送原 HEAD 到所选远端？',
-          [gitCwd, review.branch, ...details].filter(Boolean).join('\n'), commit ? '提交' : '推送')
-      }
+      // A commit names its files and message in the request and stays on this computer; a push leaves it.
+      const review = async (review: GitWorkspaceReview): Promise<boolean> => review.kind === 'commit' ||
+        confirm('确认 Git 推送', '推送原 HEAD 到所选远端？', [gitCwd, review.branch, review.remote, review.remoteUrl, review.remoteBranch].filter(Boolean).join('\n'), '推送')
       const options: GitWorkspaceOperationOptions = { guard: writeCurrent, review, validateContext: guardGit }
       let git: GitWorkspaceMutationResult
       switch (kind) {
+        case 'git.shelve': git = await gitWorkspace.shelve(gitCwd, { ...gitArguments, paths: action.paths, kind: action.shelf, label: action.label }, options); break
+        case 'git.unshelve': git = await gitWorkspace.unshelve(gitCwd, { ...gitArguments, id: action.id, kind: action.shelf }, options); break
+        case 'git.shelf.drop': git = await gitWorkspace.dropShelf(gitCwd, { ...gitArguments, id: action.id, kind: action.shelf }, options); break
+        case 'git.shelf.keep': git = await gitWorkspace.keepShelf(gitCwd, { ...gitArguments, id: action.id, kind: action.shelf, label: action.label, branch: action.branch }, options); break
         case 'git.stage': git = await gitWorkspace.stage(gitCwd, { ...gitArguments, paths: action.paths }, options); break
         case 'git.unstage': git = await gitWorkspace.unstage(gitCwd, { ...gitArguments, paths: action.paths }, options); break
-        case 'git.commit': git = await gitWorkspace.commit(gitCwd, { ...gitArguments, message: action.message }, options); break
+        case 'git.commit': git = await gitWorkspace.commit(gitCwd, { ...gitArguments, message: action.message, paths: action.paths }, options); break
+        case 'git.fetch': git = await gitWorkspace.fetch(gitCwd, { ...gitArguments, remote: action.remote }, options); break
+        case 'git.pull': git = await gitWorkspace.pull(gitCwd, gitArguments, options); break
         case 'git.branch.create': git = await gitWorkspace.createBranch(gitCwd, { ...gitArguments, name: action.name, switchAfter: action.switchAfter }, options); break
         case 'git.branch.switch': git = await gitWorkspace.switchBranch(gitCwd, { ...gitArguments, name: action.name }, options); break
         case 'git.push': git = await gitWorkspace.push(gitCwd, { ...gitArguments, remote: action.remote, branch: action.branch,
@@ -368,11 +391,16 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
       if (!guard()) return { ...ipcFail(IpcErrorCode.Conflict, '工程页面已变化，请回到原工作区核对 Git 操作。'), outcome: 'unknown' }
       return git.ok ? { ...git, kind } : git
     }
+    case 'github.status': case 'github.pr.create': {
+      const { gitCwd } = resolveGitCwd(action.repoPath)
+      return workbenchGithub(action, { root: gitCwd, status: () => workbenchGitStatus(gitCwd, current), current,
+        revalidate: kind === 'github.pr.create' ? write : async () => { await revalidate() } })
+    }
     case 'gitlab.status': case 'gitlab.pr.create': case 'gitlab.issue.open': {
       const { gitCwd } = resolveGitCwd(action.repoPath)
       if (kind === 'gitlab.pr.create') await write()
       return workbenchGitlab(action, { root: gitCwd, status: () => workbenchGitStatus(gitCwd, current), revalidate: kind === 'gitlab.pr.create' ? write : async () => { await revalidate() },
-        current, confirm, openExternal: ports.openExternal })
+        current, openExternal: ports.openExternal })
     }
     case 'checkpoint.restore': {
       const snapshot = await revalidate()

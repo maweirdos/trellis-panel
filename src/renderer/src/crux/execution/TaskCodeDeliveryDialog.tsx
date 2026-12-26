@@ -33,6 +33,7 @@ import {
   sortDeliveryMembers,
   writeCachedDeliveryPreview,
 } from './delivery-preview-cache'
+import { isAdoptionSelectable } from './delivery-step'
 import { useTaskExecutions } from './useTaskExecutions'
 
 export type DeliveryTabMode = 'adopt' | CodeDeliveryChoice['mode']
@@ -70,27 +71,6 @@ interface BatchProgress {
 }
 
 const BATCH_ACTION_PRIORITY: readonly BatchableAction[] = ['commit', 'integrate', 'push', 'sync']
-
-function isAdoptionSelectable(adoptMember?: TaskAdoptionMember): boolean {
-  if (
-    !adoptMember
-    || adoptMember.state === 'conflict'
-    || adoptMember.state === 'unverified'
-    || adoptMember.state === 'error'
-    || adoptMember.state === 'branch_mismatch'
-    || adoptMember.state === 'applied'
-    || adoptMember.state === 'no_changes'
-  ) {
-    return false
-  }
-  return Boolean(
-    !adoptMember.applied
-    && !adoptMember.problem
-    && adoptMember.target
-    && adoptMember.branch === adoptMember.target
-    && adoptMember.files.length > 0,
-  )
-}
 
 function batchActionForMember(item: CodeDeliveryMember): BatchableAction | null {
   if (

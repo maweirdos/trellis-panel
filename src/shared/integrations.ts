@@ -25,6 +25,7 @@ export function classifyJiraOAuthRedirectUri(value: string): 'local' | 'relay' |
   } catch { return null }
 }
 export const GITLAB_OAUTH_SCOPES = ['read_api', 'read_user'] as const
+export const GITHUB_DEFAULT_API_URL = 'https://api.github.com'
 const baseFields: ConfigField[] = [{ key: 'baseUrl', label: '实例地址', required: true, placeholder: 'https://…' }]
 function defineCatalog<Id extends string>(providers: Manifest<Id>[]): readonly Manifest<Id>[] {
   return providers
@@ -93,6 +94,18 @@ export type IntegrationResult<T> = { ok: true; data: T } | IpcFail
 export interface JiraContext extends BindingRequest { name: string; baseUrl: string; instanceId: string; jql: string; statusMap: Record<string, string>; legacy: boolean }
 export interface JiraSearchData { issues: JiraIssueDetail[]; total: number; meta: JiraPagedSearchMeta }
 export interface NotificationPreview { title: string; body: string; taskRef: string; destination: string; formatRevision?: string }
+export const localCredentialSourceSchema = z.enum(['gh-cli', 'git-credential'])
+export type LocalCredentialSource = z.infer<typeof localCredentialSourceSchema>
+/** Metadata only — detection never reads or returns raw secrets. */
+export const detectedLocalCredentialSchema = z.object({
+  source: localCredentialSourceSchema,
+  host: z.string().min(1).max(255),
+  baseUrl: z.string().url().max(2048),
+  account: z.string().max(200).optional(),
+  label: z.string().min(1).max(200),
+  fromProjectRemote: z.boolean()
+})
+export type DetectedLocalCredential = z.infer<typeof detectedLocalCredentialSchema>
 export interface IntegrationApi {
   onChanged: (callback: () => void) => () => void
   cancelRead: (requestId: string) => Promise<IntegrationResult<null>>

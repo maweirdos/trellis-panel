@@ -55,6 +55,7 @@ import { useTaskCollaboration } from './TaskCollaboration'
 import { TaskDevelopmentActions } from './TaskDevelopmentActions'
 import { TaskEvidenceCard } from './TaskEvidenceCard'
 import { taskExecutionApi } from './api'
+import { isDeliveryBranchMismatch, projectDeliveryStep } from './delivery-step'
 
 const TaskExternalDeliveryAction = lazy(() => import('@/external-work/TaskExternalDeliveryAction'))
 
@@ -353,12 +354,7 @@ export function TaskDeliveryWorkspace({
   const hasChecksOrCommands = checks.length > 0 || evidence.commands.length > 0 || Boolean(session.verifications?.length)
   const busy = busyAction !== null
 
-  // 严格区分真实分支不符与历史陈旧的 driftCount 记录：只有显式带有分支切换阻断问题时才视为分支不符。
-  const isBranchMismatch = Boolean(
-    !deliverySummary.hasConflict
-    && deliverySummary.targetDrifted
-    && session.delivery?.mergeReadiness?.problem,
-  )
+  const isBranchMismatch = isDeliveryBranchMismatch(session, deliverySummary)
 
   const openDevDialog = (kind: 'apply' | 'code' | 'test', mode?: DeliveryTabMode): void => {
     setRequestedDialog({ kind, mode, nonce: Date.now() + Math.random() })
@@ -755,142 +751,15 @@ export function TaskDeliveryWorkspace({
   // -------------------------------------------------------------------------
   // 3. 右上角悬浮工作区卡片的结构化交付模型（v8 通用版：无语言相关检查行与启动服务行）
   // -------------------------------------------------------------------------
-  const publishedShortSha = (() => {
-    const rec = session.codeDelivery?.records
-      .filter(record => record.status === 'succeeded' && (record.remoteHead || record.head))
-      .at(-1)
-    return (rec?.remoteHead ?? rec?.head)?.slice(0, 8)
-  })()
-
   const deliveryModel: WorkspaceDeliveryModel | undefined = !active ? (() => {
-    // 3.1 三地标流向图状态（副本 -> 本地 -> 远端）
-    const flowState: WorkspaceDeliveryModel['flow']['state'] = (() => {
-      if (deliverySummary.hasConflict) return 'conflict'
-      if (isBranchMismatch) return 'branch_mismatch'
-      if (deliverySummary.published) return 'delivered'
-      if (isWorktree) {
-        if (deliverySummary.adopted) {
-          return failedChecks.length > 0 ? 'check_failed' : 'adopted'
-        }
-        return files.length > 0 ? 'ready_adopt' : 'clean'
-      }
-      return files.length > 0 ? 'direct_dirty' : 'clean'
-    })()
-
-    // 3.2 代码交付主行（严格 左状态 -> 右 26px 键帽动作，无回声文案）
-    let primaryAction: WorkspaceDeliveryModel['primaryAction']
-    let settledStatus: WorkspaceDeliveryModel['settledStatus']
-
-    if (onOpenGit) {
-      if (deliverySummary.hasConflict) {
-        primaryAction = {
-          statusLabel: '冲突',
-          statusMeta: deliverySummary.conflictFiles.length > 0 ? `${deliverySummary.conflictFiles.length} 文件` : undefined,
-          statusTone: 'danger',
-          buttonLabel: '处理冲突',
-          buttonTone: 'danger',
-          busy,
-          hoverPreview: 'conflict',
-          onExecute: () => openDevDialog('apply'),
-          alternatives: [
-            {
-              id: 'open-diff',
-              label: '查看变更差异',
-              onSelect: () => onOpenChanges?.('workspace'),
-            },
-          ],
-        }
-      } else if (isBranchMismatch) {
-        primaryAction = {
-          statusLabel: '分支不符',
-          statusTone: 'warning',
-          buttonLabel: '合回核对',
-          buttonTone: 'soft',
-          busy,
-          hoverPreview: 'conflict',
-          onExecute: () => openDevDialog('apply'),
-        }
-      } else if (deliverySummary.published) {
-        settledStatus = {
-          label: '代码已交付',
-          trailing: publishedShortSha,
-          trailingMono: Boolean(publishedShortSha),
-          tone: 'success',
-        }
-      } else if (isWorktree && files.length > 0 && !deliverySummary.adopted) {
-        primaryAction = {
-          statusLabel: '待合回本地',
-          statusTone: 'neutral',
-          buttonLabel: '合回',
-          buttonTone: 'primary',
-          busy,
-          hoverPreview: 'adopt',
-          onExecute: () => openDevDialog('apply'),
-          alternatives: [
-            {
-              id: 'direct-push',
-              label: '直接提交并推送',
-              trailing: '至远端',
-              hoverPreview: 'direct_push',
-              onSelect: () => openDevDialog('code', 'direct'),
-            },
-            {
-              id: 'create-mr',
-              label: '创建 Merge Request',
-              trailing: 'MR',
-              hoverPreview: 'mr',
-              onSelect: () => openDevDialog('code', 'review'),
-            },
-          ],
-        }
-      } else if (deliverySummary.adopted) {
-        if (failedChecks.length > 0 || verificationReturned) {
-          settledStatus = {
-            label: '已合回本地',
-            trailing: '待修复后推送',
-            tone: 'neutral',
-          }
-        } else {
-          primaryAction = {
-            statusLabel: '已合回本地',
-            statusTone: 'neutral',
-            buttonLabel: '推送',
-            buttonTone: 'primary',
-            busy,
-            hoverPreview: 'push',
-            onExecute: () => openDevDialog('code', 'direct'),
-            alternatives: [
-              {
-                id: 'create-mr',
-                label: '创建 Merge Request',
-                trailing: 'MR',
-                hoverPreview: 'mr',
-                onSelect: () => openDevDialog('code', 'review'),
-              },
-            ],
-          }
-        }
-      } else if (files.length > 0) {
-        primaryAction = {
-          statusLabel: '本地改动',
-          statusTone: 'neutral',
-          buttonLabel: '提交推送',
-          buttonTone: 'primary',
-          busy,
-          hoverPreview: 'push',
-          onExecute: () => openDevDialog('code', 'direct'),
-          alternatives: [
-            {
-              id: 'create-mr',
-              label: '创建 Merge Request',
-              trailing: 'MR',
-              hoverPreview: 'mr',
-              onSelect: () => openDevDialog('code', 'review'),
-            },
-          ],
-        }
-      }
-    }
+    const { flow, primaryAction, settledStatus } = projectDeliveryStep({
+      session,
+      summary: deliverySummary,
+      checksFailed: failedChecks.length > 0,
+      verificationReturned,
+      busy,
+      open: onOpenGit ? action => (action === 'adopt' ? openDevDialog('apply') : openDevDialog('code', action)) : undefined,
+    })
 
     // 3.3 条件异常行（仅当本轮真实存在失败检查 / 规划待选方案 / 结果待核对时才出现；常规态与 Java/Python 恒为 undefined！）
     let conditionalAlert: WorkspaceDeliveryModel['conditionalAlert']
@@ -975,11 +844,7 @@ export function TaskDeliveryWorkspace({
       } : undefined
 
     return {
-      flow: {
-        isWorktree,
-        state: flowState,
-        conflictFileCount: deliverySummary.conflictFiles.length,
-      },
+      flow,
       primaryAction,
       settledStatus,
       conditionalAlert,

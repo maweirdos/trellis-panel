@@ -4,6 +4,24 @@
 
 Ordinary conversations and authorized tasks use `ConversationWorkbench`. The host supplies the conversation scope. The composer stays mounted when the first message is admitted or when the user selects another thread. Drafts, controls and reading positions use the host scope and thread identity.
 
+### Workspace card and code route
+
+`workspaceRouteStore.ts` is the only reader of repository state for the floating card and the changes drawer; `buildRoute` turns it into the one answer to where the code is now. Neither surface may derive its own step.
+
+- The route holds stops only (changes, local, remote, PR, base). Commits and checks are contents of a stop, never nodes on the line, so the line has one direction. Passed is solid, the next stretch is a coloured dashed line with an arrow, the rest is grey. Unread state is grey, never done.
+- Each action sits in the row of the stop it brings the code to: bring back or commit at local, pull and push at remote, create at PR. `offers` in `useWorkspaceRouteView` is the only list of them; there is no split button and no second entry for the same step. One of them is solid; the card's button turns soft while the flyout shows the same step.
+- Changes run on the left line and turn inwards into the main line below the files. With no files at hand there is one line.
+- A commit names its files (`git.commit` requires `paths`) and leaves everything else staged as it was. The default choice is the files this conversation changed. A push leaves the computer and keeps its native confirmation; a PR is confirmed by the form that shows its branches and text.
+- A merged PR describes the branch only while its head is the branch's head.
+- `WorkspaceRouteMap` is the one place to work with changes. The card shows it in `WorkspaceRouteFlyout` on hover or click, and the drawer is the same map pinned to the side; choices, message and range live in the store so moving between them loses nothing. The card steps aside while the drawer shows changes.
+- Everything Git happens on the route: a step that needs details unfolds its form under its own stop (`RouteForms`, state in the store). Bringing a copy back runs in place when nothing stands in the way; conflicts, branch and version differences open the delivery dialog.
+- Discard and stash share one operation (`git.shelve`): the named files are saved as a native stash commit first and removed only if they still match it. Stashes go to the repository's stash list, discarded files to `refs/worktree/crux/discarded/` for 7 days, at most 20. Both offer undo at once and stay listed in `RouteShelf`, a bar at the bottom of the drawer and the flyout, outside the route. An isolated copy lists only its own branch's entries. Other files and their staging are never touched. Restoring writes nothing when any file would collide.
+- Files, select-all and the commit box are one block with one left and right edge (`--cwr-edge`); forms use the same edges. On the card every hover block spans the full row, like the route strip above it.
+- A file unfolds its diff in place and the list stays. The full diff is a separate action.
+- The commit message is drafted only on request, by the conversation's own engine (`CommitMessageService` on `TextTaskRunner`). Protected files are named, never quoted. Text typed meanwhile wins over the draft.
+- `projectDeliveryStep` decides the step of a task's code on every page. An isolated copy without it would offer a commit instead of bringing it back.
+- An isolated copy uses the delivery model's action and lists every file, because bringing it back takes them all.
+
 Use `conversation-storage.ts` for work-root selection and `workbench-persistence.ts` for scoped lists, selected threads, roles, pending commands and side cleanup. Keep existing storage keys. Persist up to 60 summaries per scope for 24 hours. Never restore approval counts from disk. Validate commands before reuse and treat missing or corrupt storage as unavailable.
 
 - Use `--my-session-row-height` for single-line history rows. Let the timestamp use its natural width and replace it with actions on hover or keyboard focus. Keep the title start and status visible. Omit a redundant task ID only when the resulting title is unique in the list. Keep the full title in the preview. Forward and back resolve against available conversations within the current workspace, actor and authorization revision.

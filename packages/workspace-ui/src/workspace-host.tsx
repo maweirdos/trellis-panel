@@ -23,7 +23,6 @@ export type WorkspaceDeliveryHoverPreview =
 export interface WorkspaceDeliveryAlternative {
   readonly id: string
   readonly label: string
-  readonly trailing?: string
   readonly hoverPreview?: WorkspaceDeliveryHoverPreview
   readonly onSelect: () => void
 }
@@ -43,6 +42,8 @@ export interface WorkspaceDeliveryModel {
     readonly busy?: boolean
     readonly hoverPreview?: WorkspaceDeliveryHoverPreview
     readonly onExecute: () => void
+    /** Runs where the button is; the surface around it stays open. */
+    readonly inPlace?: boolean
     readonly alternatives?: readonly WorkspaceDeliveryAlternative[]
   }
   readonly settledStatus?: {
@@ -113,6 +114,11 @@ export interface EmbeddedCruxChatConfig {
     readonly headerTitle?: string
     readonly headerInlineMeta?: ReactNode
     readonly headerTrailingActions?: ReactNode
+    readonly renderHeaderTrailingStatus?: (context: {
+      readonly dockedErrorVisible: boolean
+      readonly canRestoreDismissedError: boolean
+      readonly onRestoreDismissedError: () => void
+    }) => ReactNode
     readonly headerStageControls?: ReactNode
     readonly overflowActions?: (close: () => void) => ReactNode
     readonly headerExtra?: ReactNode

@@ -1,5 +1,5 @@
 /* =========================================================================
-   ConversationWorkspacePopover (v8 Swiss-Grid Floating HUD Card)
+   ConversationWorkspacePopover (Floating Workspace Card)
    单纵轴等高对齐 · 全浮层下拉零高度跳动 · 100% Crux 语义令牌 · 三主题/三密度自适应
    ========================================================================= */
 
@@ -22,66 +22,6 @@
   to {
     opacity: 0;
     transform: translate3d(0, calc(var(--my-motion-shift-xs) * -1), 0) scale(var(--my-motion-pop-scale));
-  }
-}
-
-@keyframes cwp-sch-sweep {
-  0% {
-    stroke-dashoffset: 28;
-    opacity: 0;
-  }
-  14% {
-    opacity: 0.95;
-  }
-  80% {
-    opacity: 0.95;
-  }
-  100% {
-    stroke-dashoffset: -230;
-    opacity: 0;
-  }
-}
-
-@keyframes cwp-sch-loop {
-  0% {
-    stroke-dashoffset: 28;
-    opacity: 0;
-  }
-  14% {
-    opacity: 1;
-  }
-  74% {
-    opacity: 0.95;
-  }
-  90%, 100% {
-    stroke-dashoffset: -230;
-    opacity: 0;
-  }
-}
-
-@keyframes cwp-sch-ring-once {
-  0% {
-    transform: scale(0.75);
-    opacity: 0.75;
-  }
-  100% {
-    transform: scale(2.15);
-    opacity: 0;
-  }
-}
-
-@keyframes cwp-sch-ring-loop {
-  0%, 50% {
-    transform: scale(0.75);
-    opacity: 0;
-  }
-  62% {
-    transform: scale(0.88);
-    opacity: 0.72;
-  }
-  92%, 100% {
-    transform: scale(2.15);
-    opacity: 0;
   }
 }
 
@@ -413,86 +353,6 @@
 }
 
 /* =========================================================================
-   三地标因果流向图（无边框、微色阶托底、零文字撞车、混合节奏预演）
-   ========================================================================= */
-.cwp-schematic {
-  margin: var(--my-space-2) var(--my-space-2) var(--my-space-3);
-  padding: var(--my-space-7) var(--my-space-10) var(--my-space-6);
-  border-radius: var(--my-radius-base);
-  background: color-mix(in oklab, var(--my-txt-primary) 3%, transparent);
-  transition: background-color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.cwp-schematic[data-previewing='true'] {
-  background: color-mix(in oklab, var(--my-txt-primary) 5%, transparent);
-}
-
-.cwp-schematic-svg {
-  display: block;
-  width: 100%;
-  height: var(--my-space-40);
-  overflow: visible;
-}
-
-.cwp-sch-label {
-  font-family: var(--my-font-sans);
-  font-size: var(--my-text-2xs);
-  fill: var(--my-txt-tertiary);
-  transition: fill var(--my-motion-fast) var(--my-ease-out);
-}
-
-.cwp-sch-label[data-tone='worktree'] {
-  fill: var(--my-git-lane-1);
-}
-
-.cwp-sch-label[data-tone='target'] {
-  fill: var(--my-git-lane-0);
-  font-weight: var(--my-weight-medium);
-}
-
-.cwp-sch-label[data-tone='done'] {
-  fill: var(--my-git-lane-3);
-}
-
-.cwp-sch-label[data-tone='danger'] {
-  fill: var(--my-git-lane-2);
-  font-weight: var(--my-weight-medium);
-}
-
-.cwp-sch-label[data-tone='dim'] {
-  fill: var(--my-txt-tertiary);
-  opacity: 0.65;
-}
-
-.cwp-sch-comet {
-  stroke-dasharray: 28 320;
-  stroke-dashoffset: 28;
-  opacity: 0;
-}
-
-.cwp-schematic[data-anim='once'] .cwp-sch-comet {
-  animation: cwp-sch-sweep 960ms var(--my-ease-out) 110ms 1 forwards;
-}
-
-.cwp-schematic[data-anim='hover'] .cwp-sch-comet {
-  animation: cwp-sch-loop 1480ms var(--my-ease-out) infinite;
-}
-
-.cwp-sch-pulse {
-  transform-box: fill-box;
-  transform-origin: center;
-  opacity: 0;
-}
-
-.cwp-schematic[data-anim='once'] .cwp-sch-pulse {
-  animation: cwp-sch-ring-once 660ms var(--my-ease-out) 720ms 1 forwards;
-}
-
-.cwp-schematic[data-anim='hover'] .cwp-sch-pulse {
-  animation: cwp-sch-ring-loop 1480ms var(--my-ease-out) infinite;
-}
-
-/* =========================================================================
    统一 26px 精雕分割键帽（零位移按压 · 克制低饱和配色 · 严格单焦点预算）
    ========================================================================= */
 .cwp-keycap-group {
@@ -819,11 +679,7 @@
   }
 
   .cwp-floating-card[data-state='open'],
-  .cwp-floating-card[data-state='closing'],
-  .cwp-schematic[data-anim='once'] .cwp-sch-comet,
-  .cwp-schematic[data-anim='hover'] .cwp-sch-comet,
-  .cwp-schematic[data-anim='once'] .cwp-sch-pulse,
-  .cwp-schematic[data-anim='hover'] .cwp-sch-pulse {
+  .cwp-floating-card[data-state='closing'] {
     animation: none;
   }
 
@@ -835,8 +691,36 @@
   .cwp-keycap-group,
   .cwp-kc-main,
   .cwp-kc-caret,
-  .cwp-quiet-caret,
-  .cwp-schematic {
+  .cwp-quiet-caret {
     transition: none;
   }
 }
+
+/* 当前这一步：左侧看详情，右侧直接做 */
+.cwp-step { padding-inline-start: 0; }
+
+.cwp-step-open {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--my-space-10);
+  min-width: 0;
+  height: 100%;
+  padding-inline: var(--my-space-10) var(--my-space-6);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.cwp-step-open > .cwp-row-title { flex: none; }
+.cwp-step-open > .cwp-inline-meta { flex: 0 1 auto; min-width: 0; margin-inline-start: calc(var(--my-space-2) * -1); }
+.cwp-step-open[data-tone='danger'] > .cwp-row-icon { color: var(--my-txt-danger-primary); }
+.cwp-step-open[data-tone='warning'] > .cwp-row-icon { color: var(--my-txt-warning-primary); }
+.cwp-step-open[data-tone='success'] > .cwp-row-icon { color: var(--my-txt-success-primary); }
+.cwp-step:has(> .cwp-step-open:hover) { background: var(--my-bg-navigation-hover); }
+.cwp-step:has(> .cwp-step-open:active) { background: var(--my-bg-layer-2-active); transition-duration: var(--my-motion-press); }
+.cwp-step-open:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: calc(var(--my-focus-width) * -1); }

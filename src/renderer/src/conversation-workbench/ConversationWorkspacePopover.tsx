@@ -1,26 +1,20 @@
 import './conversation-workspace-popover.css'
 import {
   AlertTriangle,
-  ArrowUpFromLine,
   Check,
   ChevronDown,
   ChevronRight,
-  CloudUpload,
   CodeXml,
   Copy,
   ExternalLink,
   Eye,
-  FileDiff,
   FileText,
   FolderGit2,
   FolderOpen,
   GitBranch,
-  GitCommitHorizontal,
-  GitMerge,
-  GitPullRequest,
   History,
   Loader2,
-  Minus,
+  PanelRight,
   Play,
   Plus,
   RefreshCw,
@@ -35,8 +29,6 @@ import {
 } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { api } from '@/api'
-import { Select } from '@/components/Select'
-import type { DeliveryTabMode } from '@/crux/execution/TaskCodeDeliveryDialog'
 import { usePresence } from '@/my/motion'
 import {
   Button,
@@ -47,6 +39,7 @@ import {
   DropdownItem,
   Modal,
   ModalPresence,
+  Tooltip,
   useRetainedValue,
 } from '@/my/ui'
 import { useApp } from '@/store'
@@ -54,120 +47,37 @@ import { useInteractionGuard } from '@/utils/interaction-scope'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import type {
   ProjectWorkbenchIde,
-  ProjectWorkbenchProject,
   ProjectWorkbenchScript,
 } from '@shared/conversation/project-workbench'
 import type { ConversationTaskLocator } from '@shared/conversation/task-scope'
-import type { GitWorkspaceBranch } from '@shared/git-workspace'
 import { projectExecutionEvidence } from '@shared/task-execution-evidence'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
-import type { GitLabTaskStatus } from '@shared/types'
-import type {
-  WorkspaceDeliveryHoverPreview,
-  WorkspaceDeliveryModel,
-} from '@workspace/workspace-host'
-import { WorktreeFlowSchematic } from './WorktreeFlowSchematic'
+import type { WorkspaceDeliveryModel } from '@workspace/workspace-host'
+import { RouteShelf } from './RouteShelf'
+import { WorkspaceRouteFlyout, useRouteFlyout } from './WorkspaceRouteFlyout'
+import { RouteButton, WorkspaceRouteMap } from './WorkspaceRouteMap'
+import { WorkspaceRouteStrip } from './WorkspaceRouteStrip'
 import { conversationError } from './conversation-error'
 import type { ConversationChangesScope } from './conversationRightPanelStore'
+import { useWorkspaceRouteView, type RouteAction } from './useWorkspaceRouteView'
+import type { RouteStopId, SessionPaths } from './workspaceRouteModel'
+import { useWorkspaceRoute } from './workspaceRouteStore'
+import { resolveRepoTargetBranch, shortBranchName } from './workspaceTargetBranch'
 
 const CommitHistoryModal = lazy(() =>
   import('@/my/git/CommitHistoryModal').then(m => ({ default: m.CommitHistoryModal })),
 )
 
-const PROJECT_INSPECT_CACHE = new Map<string, ProjectWorkbenchProject>()
-const MAX_INSPECT_CACHE = 32
-const inspectInFlight = new Map<string, Promise<ProjectWorkbenchProject | null>>()
-
-function inspectCacheKey(cwd: string, threadId: string, repoPath?: string): string {
-  return `${cwd}|${threadId}|${repoPath === undefined ? '__auto__' : repoPath}`
-}
-
-function rememberInspectCache(key: string, project: ProjectWorkbenchProject): void {
-  if (PROJECT_INSPECT_CACHE.has(key)) PROJECT_INSPECT_CACHE.delete(key)
-  PROJECT_INSPECT_CACHE.set(key, project)
-  if (PROJECT_INSPECT_CACHE.size > MAX_INSPECT_CACHE) {
-    const oldest = PROJECT_INSPECT_CACHE.keys().next().value
-    if (oldest !== undefined) PROJECT_INSPECT_CACHE.delete(oldest)
-  }
-}
-
-export function prewarmConversationWorkspace(target: {
-  readonly cwd: string
-  readonly threadId: string
-  readonly task?: ConversationTaskLocator
-  readonly repoPath?: string
-}): void {
-  const key = inspectCacheKey(target.cwd, target.threadId, target.repoPath)
-  if (PROJECT_INSPECT_CACHE.has(key) || inspectInFlight.has(key)) return
-  const promise = api.conversationProjectWorkbench({
-    cwd: target.cwd,
-    threadId: target.threadId,
-    ...(target.task ? { task: target.task } : {}),
-    action: { kind: 'inspect', ...(target.repoPath !== undefined ? { repoPath: target.repoPath } : {}) },
-  }).then(result => {
-    if (result.ok && result.kind === 'inspect') {
-      rememberInspectCache(key, result.project)
-      return result.project
-    }
-    return null
-  }).catch(() => null).finally(() => {
-    inspectInFlight.delete(key)
-  })
-  inspectInFlight.set(key, promise)
-}
+/** Enough to see what changed while the commit box and the next stops stay in sight. */
+const FLYOUT_FILES = 8
 
 type CardDialog =
-  | { readonly kind: 'commit' }
   | { readonly kind: 'create-branch' }
-  | { readonly kind: 'push' }
-  | { readonly kind: 'create-pr' }
   | { readonly kind: 'script-logs'; readonly appId: string; readonly name: string; readonly runId: string | null }
 
 function shortDirName(rawPath: string): string {
   const parts = rawPath.replace(/\\/g, '/').split('/').filter(Boolean)
   return parts.at(-1) ?? rawPath
-}
-
-function shortBranchName(branch?: string | null): string | undefined {
-  if (!branch) return undefined
-  return branch.replace(/^refs\/(?:heads|remotes\/origin)\//, '')
-}
-
-/**
- * 按当前选中的子仓库精确解析目标分支（根治多仓硬编码 targetBranches?.['.'] 错显 develop 的问题）。
- */
-function resolveRepoTargetBranch(
-  session: TaskExecutionSession | null | undefined,
-  effectiveRepoPath: string | undefined,
-  gitBranch: string | null | undefined,
-): string | undefined {
-  const memberKey = effectiveRepoPath || '.'
-  const mapped = shortBranchName(session?.workspace.targetBranches?.[memberKey])
-  if (mapped && mapped !== 'multi-repo') return mapped
-  if (memberKey !== '.') {
-    const child =
-      session?.workspace.childWorktrees?.find(item => item.relPath === memberKey)
-      ?? session?.workspace.directMembers?.find(item => item.relPath === memberKey)
-    const childBase = shortBranchName(child?.baseBranch)
-    if (childBase && childBase !== 'multi-repo') return childBase
-  }
-  const rootBase = shortBranchName(session?.workspace.baseBranch)
-  if (rootBase && rootBase !== 'multi-repo') return rootBase
-  return shortBranchName(gitBranch)
-}
-
-function resolveRepoWorktreeBranch(
-  session: TaskExecutionSession | null | undefined,
-  effectiveRepoPath: string | undefined,
-  gitBranch: string | null | undefined,
-): string | undefined {
-  const memberKey = effectiveRepoPath || '.'
-  if (memberKey !== '.') {
-    const child = session?.workspace.childWorktrees?.find(item => item.relPath === memberKey)
-    const branch = shortBranchName(child?.worktreeBranch)
-    if (branch) return branch
-  }
-  return shortBranchName(session?.workspace.worktreeBranch ?? gitBranch)
 }
 
 function EditorIcon({ ide, size = 15 }: { readonly ide?: ProjectWorkbenchIde; readonly size?: number }): JSX.Element {
@@ -194,14 +104,20 @@ export interface ConversationWorkspacePopoverProps {
   readonly task?: ConversationTaskLocator
   readonly activeRepoPath?: string
   readonly linkedSession?: TaskExecutionSession | null
-  readonly canDeliverSession?: boolean
   readonly canManageWorktree?: boolean
   readonly onSelectRepoPath?: (repoPath: string) => void
+  /** Files this conversation changed, so its work is told apart from other sessions' in the same tree. */
+  readonly sessionPaths: SessionPaths
+  /** Changes when a round starts or ends, to read the files again. */
+  readonly freshness: string
+  /** Puts a request in this conversation's composer. */
+  readonly onHandOff?: (text: string) => void
   readonly onOpenChanges: (options?: {
     readonly scope?: ConversationChangesScope
     readonly repoPath?: string
+    readonly focusStop?: RouteStopId
+    readonly focusPath?: string
   }) => void
-  readonly onOpenDeliveryDialog?: (preferredMode?: DeliveryTabMode, repoKey?: string) => void
   readonly onOpenWorktree?: () => void
   readonly onOpenGitHistory?: (targetRoot?: string, initialTab?: 'workspace' | 'history') => void
   readonly onOpenParentSession?: () => void
@@ -211,8 +127,8 @@ export interface ConversationWorkspacePopoverProps {
 }
 
 /**
- * 固定悬浮在对话右上角的工作区与源码控制卡片（v8 瑞士网格定稿）：
- * 单纵轴等高对齐 · 全浮层下拉零高度跳动 · 语言无关通用原语 · 三地标因果流向预演。
+ * 固定悬浮在对话右上角的工作区卡片：仓库与打开方式、分支、代码路线与当前这一步。
+ * 路线与下一步由 useWorkspaceRouteView 给出，与右侧抽屉读同一份状态。
  */
 export function ConversationWorkspacePopover({
   open,
@@ -221,11 +137,12 @@ export function ConversationWorkspacePopover({
   task,
   activeRepoPath,
   linkedSession,
-  canDeliverSession = false,
   canManageWorktree = false,
   onSelectRepoPath,
+  sessionPaths,
+  freshness,
+  onHandOff,
   onOpenChanges,
-  onOpenDeliveryDialog,
   onOpenWorktree,
   onOpenGitHistory,
   onOpenParentSession,
@@ -243,38 +160,18 @@ export function ConversationWorkspacePopover({
   const branchRowRef = useRef<HTMLDivElement | null>(null)
 
   const [localRepoPath, setLocalRepoPath] = useState<string | undefined>(activeRepoPath)
-  const [refreshNonce, setRefreshNonce] = useState(0)
-  const [hoverPreview, setHoverPreview] = useState<WorkspaceDeliveryHoverPreview | null>(null)
-  const [inspectState, setInspectState] = useState<{
-    readonly key: string
-    readonly loading: boolean
-    readonly project?: ProjectWorkbenchProject
-    readonly error?: string
-  }>(() => {
-    const cached = PROJECT_INSPECT_CACHE.get(inspectCacheKey(cwd, threadId, activeRepoPath))
-    return cached ? { key: '', loading: false, project: cached } : { key: '', loading: false }
-  })
-  const [gitlabState, setGitlabState] = useState<{
-    readonly key: string
-    readonly available: boolean
-    readonly status?: GitLabTaskStatus
-  }>({ key: '', available: false })
-
-  const [commitMessage, setCommitMessage] = useState('')
+  const [preview, setPreview] = useState(0)
+  const gitRef = useRef<HTMLDivElement | null>(null)
+  const stepRef = useRef<HTMLButtonElement | null>(null)
+  const [focusStop, setFocusStop] = useState<RouteStopId | undefined>(undefined)
+  const [focusMessage, setFocusMessage] = useState(0)
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [activeDialog, setActiveDialog] = useState<CardDialog | null>(null)
-  const retainedDialog = useRetainedValue(activeDialog)
   const [historyModalOpen, setHistoryModalOpen] = useState(false)
 
   const [newBranchName, setNewBranchName] = useState('')
   const [switchAfterCreate, setSwitchAfterCreate] = useState(true)
-  const [pushRemote, setPushRemote] = useState('')
-  const [pushRemoteBranch, setPushRemoteBranch] = useState('')
-  const [pushSetUpstream, setPushSetUpstream] = useState(false)
-  const [prTitle, setPrTitle] = useState('')
-  const [prTargetBranch, setPrTargetBranch] = useState('')
-  const [prDescription, setPrDescription] = useState('')
   const [scriptLogs, setScriptLogs] = useState<{ readonly loading: boolean; readonly text: string; readonly error?: string }>({
     loading: false,
     text: '',
@@ -284,124 +181,26 @@ export function ConversationWorkspacePopover({
     setLocalRepoPath(activeRepoPath)
   }, [activeRepoPath])
 
-  useEffect(() => {
-    if (!open) {
-      setHoverPreview(null)
-      setActionError(null)
-    }
-  }, [open])
-
-  useEffect(() => {
-    setHoverPreview(null)
-    setActionError(null)
-    const cached = PROJECT_INSPECT_CACHE.get(inspectCacheKey(cwd, threadId, activeRepoPath))
-    setInspectState(cached ? { key: '', loading: false, project: cached } : { key: '', loading: false })
-    setGitlabState({ key: '', available: false })
-  }, [activeRepoPath, cwd, threadId])
-
   const selectedRepoPath = localRepoPath
   const target = useMemo(() => ({ cwd, threadId, ...(task ? { task } : {}) }), [cwd, threadId, task])
-  const cacheKey = inspectCacheKey(cwd, threadId, selectedRepoPath)
-  const inspectKey = `${cacheKey}|${refreshNonce}`
+  const { entry, actions } = useWorkspaceRoute({ ...target, repoPath: selectedRepoPath, active: open, freshness })
+  const { project } = entry
+  const retainedDialog = useRetainedValue(activeDialog)
+  const closeDialog = useCallback(() => setActiveDialog(null), [])
 
   useEffect(() => {
-    if ((!open && !activeDialog) || !canInteract()) return
-    let cancelled = false
-    const cached = PROJECT_INSPECT_CACHE.get(cacheKey)
-    setInspectState(prev => (
-      prev.key === inspectKey
-        ? prev
-        : { key: inspectKey, loading: true, project: prev.project ?? cached, error: undefined }
-    ))
-    const pending = refreshNonce === 0 ? inspectInFlight.get(cacheKey) : undefined
-    const request = pending
-      ? pending.then(project => (project ? { ok: true as const, kind: 'inspect' as const, project } : api.conversationProjectWorkbench({
-          ...target,
-          action: { kind: 'inspect', ...(selectedRepoPath !== undefined ? { repoPath: selectedRepoPath } : {}) },
-        })))
-      : api.conversationProjectWorkbench({
-          ...target,
-          action: { kind: 'inspect', ...(selectedRepoPath !== undefined ? { repoPath: selectedRepoPath } : {}) },
-        })
-    void request.then(result => {
-      if (cancelled || !canInteract()) return
-      if (!result.ok) {
-        setInspectState(prev => ({ key: inspectKey, loading: false, project: prev.project, error: result.error }))
-        return
-      }
-      if (result.kind === 'inspect') {
-        rememberInspectCache(cacheKey, result.project)
-        setInspectState({ key: inspectKey, loading: false, project: result.project })
-      }
-    }).catch(error => {
-      if (cancelled || !canInteract()) return
-      setInspectState(prev => ({ key: inspectKey, loading: false, project: prev.project, error: conversationError(error) }))
-    })
-    return () => { cancelled = true }
-  }, [activeDialog, cacheKey, canInteract, inspectKey, open, refreshNonce, selectedRepoPath, target])
+    setPreview(0)
+    setActionError(null)
+    setFocusMessage(0)
+  }, [activeRepoPath, cwd, open, threadId])
 
-  const project = inspectState.project
   const effectiveRepoPath = selectedRepoPath !== undefined ? (selectedRepoPath || undefined) : (project?.activeRepo ?? undefined)
   const gitSnapshot = project?.git.available ? project.git.snapshot : undefined
   const isWorktree = linkedSession?.workspace.isolation === 'worktree'
   const isReadOnly = linkedSession?.workspace.isolation === 'readonly'
-
-  const defaultRemote = useMemo(() => {
-    if (!gitSnapshot) return ''
-    const upstream = gitSnapshot.branches.find(b => b.current)?.upstream
-    const tracked = upstream
-      ? gitSnapshot.remotes.filter(r => upstream.startsWith(`${r.name}/`)).sort((a, b) => b.name.length - a.name.length)[0]
-      : undefined
-    return tracked?.name ?? gitSnapshot.remotes[0]?.name ?? ''
-  }, [gitSnapshot])
-
-  const gitlabKey = !deliveryModel && gitSnapshot?.branch && defaultRemote
-    ? `${cwd}|${effectiveRepoPath ?? ''}|${gitSnapshot.branch}|${defaultRemote}|${refreshNonce}`
-    : ''
-
-  useEffect(() => {
-    if (!open || !gitlabKey || !defaultRemote || !canInteract()) return
-    let cancelled = false
-    void api.conversationProjectWorkbench({
-      ...target,
-      action: {
-        kind: 'gitlab.status',
-        remote: defaultRemote,
-        ...(effectiveRepoPath ? { repoPath: effectiveRepoPath } : {}),
-      },
-    }).then(result => {
-      if (cancelled || !canInteract()) return
-      if (result.ok && result.kind === 'gitlab.status') {
-        setGitlabState({ key: gitlabKey, available: true, status: result.status })
-      } else {
-        setGitlabState({ key: gitlabKey, available: false })
-      }
-    }).catch(() => {
-      if (!cancelled) setGitlabState({ key: gitlabKey, available: false })
-    })
-    return () => { cancelled = true }
-  }, [canInteract, defaultRemote, effectiveRepoPath, gitlabKey, open, target])
-
-  const workspaceStats = useMemo(() => {
-    if (!project?.git.available) {
-      return { stagedPaths: [] as string[], unstagedPaths: [] as string[], files: 0, additions: 0, deletions: 0 }
-    }
-    const { snapshot, stats } = project.git
-    const statByPath = new Map(('files' in stats ? stats.files : []).map(item => [item.path, item]))
-    const stagedPaths = snapshot.staged.map(item => item.path)
-    const unstagedPaths = [...snapshot.unstaged.map(item => item.path), ...snapshot.untracked]
-    const seen = new Set<string>()
-    let additions = 0
-    let deletions = 0
-    for (const path of [...stagedPaths, ...unstagedPaths]) {
-      if (seen.has(path)) continue
-      seen.add(path)
-      const stat = statByPath.get(path)
-      additions += stat?.additions ?? 0
-      deletions += stat?.deletions ?? 0
-    }
-    return { stagedPaths, unstagedPaths, files: seen.size, additions, deletions }
-  }, [project])
+  const view = useWorkspaceRouteView({
+    entry, actions, repoPath: effectiveRepoPath, paths: sessionPaths, delivery: deliveryModel, readOnly: isReadOnly, onHandOff,
+  })
 
   const repoChoices = useMemo(() => {
     if (linkedSession) {
@@ -442,8 +241,7 @@ export function ConversationWorkspacePopover({
   const activeRepoDisplayName = activeRepoChoice?.name
     ?? (effectiveRepoPath ? shortDirName(effectiveRepoPath) : undefined)
     ?? linkedSession?.workspace.repoName
-    ?? project?.machine
-    ?? shortDirName(cwd)
+    ?? shortDirName(project?.cwd ?? cwd)
 
   const envBadge = useMemo<{ readonly text: string; readonly tone?: 'success' } | null>(() => {
     if (isReadOnly) return { text: '只读记录' }
@@ -455,22 +253,15 @@ export function ConversationWorkspacePopover({
     return { text: '隔离副本' }
   }, [deliveryModel?.flow.state, isReadOnly, isWorktree])
 
+  const targetBranch = useMemo(() => resolveRepoTargetBranch(linkedSession, effectiveRepoPath), [effectiveRepoPath, linkedSession])
   const targetBranchLabel = useMemo(() => {
-    const resolved = resolveRepoTargetBranch(linkedSession, effectiveRepoPath, gitSnapshot?.branch)
-    if (resolved) return resolved
+    if (targetBranch) return targetBranch
     if (!gitSnapshot) return '读取分支…'
     if (gitSnapshot.detached) return `HEAD · ${gitSnapshot.head?.slice(0, 7) ?? ''}`
     return gitSnapshot.branch ?? 'HEAD'
-  }, [effectiveRepoPath, gitSnapshot, linkedSession])
+  }, [gitSnapshot, targetBranch])
 
-  const worktreeBranchLabel = useMemo(
-    () => (isWorktree ? resolveRepoWorktreeBranch(linkedSession, effectiveRepoPath, gitSnapshot?.branch) : undefined),
-    [effectiveRepoPath, gitSnapshot?.branch, isWorktree, linkedSession],
-  )
-
-  const refreshAll = useCallback(() => {
-    setRefreshNonce(v => v + 1)
-  }, [])
+  const worktreeBranchLabel = isWorktree ? shortBranchName(gitSnapshot?.branch) : undefined
 
   const runAction = useCallback(async (
     key: string,
@@ -490,7 +281,7 @@ export function ConversationWorkspacePopover({
       if (options?.successToast) {
         useApp.getState().pushToast({ kind: 'info', title: options.successToast })
       }
-      if (options?.refresh) refreshAll()
+      if (options?.refresh) actions.refresh()
       return true
     } catch (error) {
       if (canInteract()) setActionError(conversationError(error))
@@ -498,7 +289,7 @@ export function ConversationWorkspacePopover({
     } finally {
       if (canInteract()) setBusyAction(current => (current === key ? null : current))
     }
-  }, [busyAction, canInteract, refreshAll])
+  }, [actions, busyAction, canInteract])
 
   const handleOpenDirectory = useCallback(() => {
     void runAction('open-dir', () => api.conversationProjectWorkbench({
@@ -575,100 +366,7 @@ export function ConversationWorkspacePopover({
   }, [canInteract, target])
 
   const canWriteGit = Boolean(project?.gitWrite.available && gitSnapshot && !gitSnapshot.operation && !isReadOnly)
-
-  const handleStagePaths = useCallback((paths: readonly string[]) => {
-    if (!canWriteGit || !gitSnapshot || paths.length === 0) return
-    void runAction('git-stage', () => api.conversationProjectWorkbench({
-      ...target,
-      action: {
-        kind: 'git.stage',
-        revision: gitSnapshot.revision,
-        paths: [...paths],
-        ...(effectiveRepoPath ? { repoPath: effectiveRepoPath } : {}),
-      },
-    }), { refresh: true })
-  }, [canWriteGit, effectiveRepoPath, gitSnapshot, runAction, target])
-
-  const handleUnstagePaths = useCallback((paths: readonly string[]) => {
-    if (!canWriteGit || !gitSnapshot || paths.length === 0) return
-    void runAction('git-unstage', () => api.conversationProjectWorkbench({
-      ...target,
-      action: {
-        kind: 'git.unstage',
-        revision: gitSnapshot.revision,
-        paths: [...paths],
-        ...(effectiveRepoPath ? { repoPath: effectiveRepoPath } : {}),
-      },
-    }), { refresh: true })
-  }, [canWriteGit, effectiveRepoPath, gitSnapshot, runAction, target])
-
-  const handleCommit = useCallback(async (stageAllFirst = false) => {
-    if (!canWriteGit || !gitSnapshot || busyAction || !canInteract()) return
-    const trimmed = commitMessage.trim()
-    if (!trimmed) return
-    setBusyAction('git-commit')
-    setActionError(null)
-    try {
-      let revision = gitSnapshot.revision
-      if (stageAllFirst && workspaceStats.unstagedPaths.length > 0) {
-        const stageRes = await api.conversationProjectWorkbench({
-          ...target,
-          action: {
-            kind: 'git.stage',
-            revision,
-            paths: Array.from(new Set(workspaceStats.unstagedPaths)),
-            ...(effectiveRepoPath ? { repoPath: effectiveRepoPath } : {}),
-          },
-        })
-        if (!canInteract()) return
-        if (!stageRes.ok) {
-          setActionError(stageRes.error)
-          return
-        }
-        if (stageRes.kind === 'git.stage') revision = stageRes.snapshot.revision
-      }
-      const commitRes = await api.conversationProjectWorkbench({
-        ...target,
-        action: {
-          kind: 'git.commit',
-          revision,
-          message: trimmed,
-          ...(effectiveRepoPath ? { repoPath: effectiveRepoPath } : {}),
-        },
-      })
-      if (!canInteract()) return
-      if (!commitRes.ok) {
-        setActionError(commitRes.error)
-        return
-      }
-      setCommitMessage('')
-      setActiveDialog(null)
-      useApp.getState().pushToast({ kind: 'info', title: '已提交更改' })
-      refreshAll()
-    } catch (error) {
-      if (canInteract()) setActionError(conversationError(error))
-    } finally {
-      if (canInteract()) setBusyAction(current => (current === 'git-commit' ? null : current))
-    }
-  }, [busyAction, canInteract, canWriteGit, commitMessage, effectiveRepoPath, gitSnapshot, refreshAll, target, workspaceStats.unstagedPaths])
-
-  const handleSwitchBranch = useCallback((branch: GitWorkspaceBranch) => {
-    if (!canWriteGit || !gitSnapshot || branch.current || !gitSnapshot.clean) return
-    void runAction('git-switch', () => api.conversationProjectWorkbench({
-      ...target,
-      action: {
-        kind: 'git.branch.switch',
-        revision: gitSnapshot.revision,
-        name: branch.name,
-        ...(effectiveRepoPath ? { repoPath: effectiveRepoPath } : {}),
-      },
-    }), { refresh: true, successToast: `已切换到 ${branch.name}` })
-  }, [canWriteGit, effectiveRepoPath, gitSnapshot, runAction, target])
-
-  const branchCandidates = useMemo(
-    () => (gitSnapshot ? gitSnapshot.branches.filter(b => !b.current).map(b => b.name) : []),
-    [gitSnapshot],
-  )
+  const gitBusy = entry.busy !== null
 
   const openCreateBranchDialog = useCallback(() => {
     setNewBranchName('')
@@ -677,81 +375,9 @@ export function ConversationWorkspacePopover({
     setActiveDialog({ kind: 'create-branch' })
   }, [gitSnapshot])
 
-  const openPushDialog = useCallback(() => {
-    if (!gitSnapshot) return
-    const currentBranch = gitSnapshot.branches.find(b => b.current)
-    const upstream = currentBranch?.upstream
-    const tracked = upstream
-      ? gitSnapshot.remotes.filter(r => upstream.startsWith(`${r.name}/`)).sort((a, b) => b.name.length - a.name.length)[0]
-      : undefined
-    setPushRemote(tracked?.name ?? gitSnapshot.remotes[0]?.name ?? '')
-    setPushRemoteBranch(tracked && upstream ? upstream.slice(tracked.name.length + 1) : gitSnapshot.branch ?? '')
-    setPushSetUpstream(!upstream)
-    setActionError(null)
-    setActiveDialog({ kind: 'push' })
-  }, [gitSnapshot])
-
-  const openCreatePrDialog = useCallback(() => {
-    if (!gitSnapshot) return
-    const targetBranch = ['main', 'master', 'develop', 'dev'].find(b => branchCandidates.includes(b)) ?? branchCandidates[0] ?? 'main'
-    setPrTitle(gitSnapshot.branch ?? '')
-    setPrTargetBranch(targetBranch)
-    setPrDescription('')
-    setActionError(null)
-    setActiveDialog({ kind: 'create-pr' })
-  }, [branchCandidates, gitSnapshot])
-
   const handleSubmitCreateBranch = useCallback(async () => {
-    if (!gitSnapshot || !newBranchName.trim()) return
-    const ok = await runAction('git-branch-create', () => api.conversationProjectWorkbench({
-      ...target,
-      action: {
-        kind: 'git.branch.create',
-        revision: gitSnapshot.revision,
-        name: newBranchName.trim(),
-        switchAfter: switchAfterCreate,
-        ...(effectiveRepoPath ? { repoPath: effectiveRepoPath } : {}),
-      },
-    }), { refresh: true, successToast: `已创建分支 ${newBranchName.trim()}` })
-    if (ok) setActiveDialog(null)
-  }, [effectiveRepoPath, gitSnapshot, newBranchName, runAction, switchAfterCreate, target])
-
-  const handleSubmitPush = useCallback(async () => {
-    const branch = gitSnapshot?.branch
-    if (!gitSnapshot || !branch || !pushRemote || !pushRemoteBranch.trim()) return
-    const ok = await runAction('git-push', () => api.conversationProjectWorkbench({
-      ...target,
-      action: {
-        kind: 'git.push',
-        revision: gitSnapshot.revision,
-        remote: pushRemote,
-        branch,
-        remoteBranch: pushRemoteBranch.trim(),
-        setUpstream: pushSetUpstream,
-        ...(effectiveRepoPath ? { repoPath: effectiveRepoPath } : {}),
-      },
-    }), { refresh: true, successToast: '已推送到远端' })
-    if (ok) setActiveDialog(null)
-  }, [effectiveRepoPath, gitSnapshot, pushRemote, pushRemoteBranch, pushSetUpstream, runAction, target])
-
-  const handleSubmitCreatePr = useCallback(async () => {
-    const sourceBranch = gitSnapshot?.branch
-    if (!gitSnapshot || !sourceBranch || !defaultRemote || !prTitle.trim() || !prTargetBranch.trim()) return
-    const ok = await runAction('gitlab-pr', () => api.conversationProjectWorkbench({
-      ...target,
-      action: {
-        kind: 'gitlab.pr.create',
-        revision: gitSnapshot.revision,
-        remote: defaultRemote,
-        sourceBranch,
-        targetBranch: prTargetBranch.trim(),
-        title: prTitle.trim(),
-        ...(prDescription.trim() ? { description: prDescription.trim() } : {}),
-        ...(effectiveRepoPath ? { repoPath: effectiveRepoPath } : {}),
-      },
-    }), { refresh: true, successToast: '已创建合并请求' })
-    if (ok) setActiveDialog(null)
-  }, [defaultRemote, effectiveRepoPath, gitSnapshot, prDescription, prTargetBranch, prTitle, runAction, target])
+    if (newBranchName.trim() && await actions.createBranch(newBranchName.trim(), switchAfterCreate)) closeDialog()
+  }, [actions, closeDialog, newBranchName, switchAfterCreate])
 
   const handleSelectRepo = useCallback((repoPath: string) => {
     setLocalRepoPath(repoPath)
@@ -761,31 +387,9 @@ export function ConversationWorkspacePopover({
   const ides = project?.ides ?? []
   const activeIde = ides.find(item => item.saved) ?? ides[0]
   const standaloneScripts = !deliveryModel && project?.scripts.available ? project.scripts.items : []
-  const openMr = !deliveryModel && gitlabState.key === gitlabKey && gitlabState.available ? gitlabState.status?.mr : null
-  const canCreatePr = Boolean(
-    !openMr
-    && !deliveryModel
-    && gitlabState.key === gitlabKey
-    && gitlabState.available
-    && canWriteGit
-    && gitSnapshot?.branch
-    && gitSnapshot.head
-    && defaultRemote,
-  )
-  const canPushStandalone = Boolean(
-    !deliveryModel
-    && canWriteGit
-    && gitSnapshot
-    && gitSnapshot.remotes.length > 0
-    && gitSnapshot.branch
-    && gitSnapshot.head,
-  )
   const effectiveGitRoot = activeRepoChoice?.targetPath
     ?? (project ? (effectiveRepoPath ? `${project.cwd}/${effectiveRepoPath}` : project.cwd) : cwd)
   const showGitSection = Boolean(project ? project.git.available : true) || Boolean(linkedSession)
-  const canOpenCommit = Boolean(!deliveryModel && canWriteGit && workspaceStats.files > 0 && !gitSnapshot?.conflicts)
-  const canSubmitDirectCommit = Boolean(commitMessage.trim() && workspaceStats.stagedPaths.length > 0 && !busyAction)
-  const canStageAndCommit = Boolean(commitMessage.trim() && workspaceStats.stagedPaths.length === 0 && workspaceStats.unstagedPaths.length > 0 && !busyAction)
   const canOpenTerminal = Boolean(!isReadOnly && (project ? project.terminal.available : Boolean(threadId && cwd)))
 
   const closePopover = useCallback(() => {
@@ -793,7 +397,7 @@ export function ConversationWorkspacePopover({
   }, [onRequestClose])
 
   const launchModal = useCallback((fn: () => void) => {
-    setHoverPreview(null)
+    setPreview(0)
     closePopover()
     fn()
   }, [closePopover])
@@ -805,21 +409,48 @@ export function ConversationWorkspacePopover({
     || extraFooter,
   )
 
-  const displayError = actionError ?? deliveryModel?.errorText ?? null
+  const displayError = actionError ?? entry.error ?? deliveryModel?.errorText ?? null
+  const openDrawer = useCallback((options?: { readonly focusStop?: RouteStopId; readonly focusPath?: string; readonly compare?: boolean }) => {
+    onOpenChanges({
+      scope: options?.compare ? 'branch' : project?.git.available === false ? 'turn' : 'workspace',
+      // An automatic pick stays automatic, so the drawer shares this card's choices and draft.
+      ...(selectedRepoPath !== undefined ? { repoPath: selectedRepoPath } : {}),
+      ...(options?.focusStop ? { focusStop: options.focusStop } : {}),
+      ...(options?.focusPath ? { focusPath: options.focusPath } : {}),
+    })
+  }, [onOpenChanges, project?.git.available, selectedRepoPath])
 
-  const renderPrimaryRowIcon = () => {
-    const primary = deliveryModel?.primaryAction
-    if (!primary) return null
-    if (primary.statusTone === 'danger') {
-      return <AlertTriangle size={15} className="text-my-danger-text" aria-hidden="true" />
+  const hasRoute = view.model.known && activeDialog === null
+  const flyout = useRouteFlyout(open && hasRoute, entry.busy !== null || entry.drafting || entry.form !== null)
+  const openRoute = (stop?: RouteStopId): void => {
+    if (!hasRoute) {
+      openDrawer(stop ? { focusStop: stop } : undefined)
+      return
     }
-    if (primary.statusTone === 'warning') {
-      return <AlertTriangle size={15} className="text-my-warning-text" aria-hidden="true" />
+    setFocusStop(stop)
+    flyout.show()
+  }
+  const startCommit = (): void => {
+    openRoute('source')
+    setFocusMessage(value => value + 1)
+  }
+  // Delivery actions that open their own window have the card and its flyout step aside first.
+  const steps = useMemo(() => {
+    if (!deliveryModel) return view
+    const staged = (action: RouteAction): RouteAction => (
+      action.id === 'delivery' && deliveryModel.primaryAction?.inPlace ? action : { ...action, run: () => launchModal(action.run) }
+    )
+    return { ...view, offers: view.offers.map(staged), step: { ...view.step, ...(view.step.primary ? { primary: staged(view.step.primary) } : {}) } }
+  }, [deliveryModel, launchModal, view])
+  const { step, pending } = steps
+  const runPrimary = (): void => {
+    if (!step.primary) return
+    if (!step.composes) {
+      step.primary.run()
+      if (step.primary.opens) openRoute(step.primary.opens)
     }
-    if (primary.hoverPreview === 'push') {
-      return <CloudUpload size={15} aria-hidden="true" />
-    }
-    return <GitMerge size={15} aria-hidden="true" />
+    else if (flyout.open && entry.message.trim() && view.selected.size > 0) step.primary.run()
+    else startCommit()
   }
 
   const branchMenuHasContent = Boolean(
@@ -1088,12 +719,12 @@ export function ConversationWorkspacePopover({
                                     <DropdownItem
                                       key={branch.name}
                                       selected={branch.current}
-                                      disabled={branch.current || !gitSnapshot.clean || Boolean(branch.worktree)}
+                                      disabled={branch.current || gitBusy || !gitSnapshot.clean || Boolean(branch.worktree)}
                                       icon={branch.current ? <Check size={13} aria-hidden="true" /> : <GitBranch size={13} aria-hidden="true" />}
                                       trailing={branch.worktree ? '工作树' : undefined}
                                       onClick={() => {
                                         close()
-                                        handleSwitchBranch(branch)
+                                        void actions.switchBranch(branch.name)
                                       }}
                                     >
                                       <span className="truncate font-mono">{branch.name}</span>
@@ -1202,298 +833,73 @@ export function ConversationWorkspacePopover({
                   )}
                 </div>
 
-                {/* 对称三地标因果流向图（仅隔离工作树会话展示，支持悬停主按钮与浮层项实时预演） */}
-                {deliveryModel?.flow.isWorktree && (
-                  <WorktreeFlowSchematic
-                    state={
-                      activeRepoChoice && activeRepoChoice.fileCount === 0 && workspaceStats.files === 0
-                        ? 'clean'
-                        : deliveryModel.flow.state
-                    }
-                    hoverPreview={hoverPreview}
-                    hasChanges={workspaceStats.files > 0 || (activeRepoChoice ? activeRepoChoice.fileCount > 0 : deliveryModel.flow.state !== 'clean')}
-                  />
-                )}
-
-                {/* Row 4: 代码交付主行（统一 26px 精雕键帽 [ 动作 | ▾ ]） */}
-                {deliveryModel ? (
-                  deliveryModel.primaryAction ? (
-                    <div className="cwp-grid-row">
-                      <span className="cwp-row-left">
-                        <span className="cwp-row-icon">{renderPrimaryRowIcon()}</span>
-                        <span
-                          className="cwp-row-title truncate"
-                          data-tone={deliveryModel.primaryAction.statusTone}
-                        >
-                          {deliveryModel.primaryAction.statusLabel}
-                        </span>
-                        {deliveryModel.primaryAction.statusMeta && (
-                          <span
-                            className="cwp-inline-meta tabular-nums"
-                            data-tone={deliveryModel.primaryAction.statusTone}
-                          >
-                            {deliveryModel.primaryAction.statusMeta}
-                          </span>
-                        )}
-                      </span>
-                      <span className="cwp-row-right">
-                        <div className="cwp-keycap-group" data-tone={deliveryModel.primaryAction.buttonTone}>
-                          <button
-                            type="button"
-                            className="cwp-kc-main"
-                            disabled={deliveryModel.primaryAction.busy}
-                            onPointerEnter={() => {
-                              if (deliveryModel.primaryAction?.hoverPreview) {
-                                setHoverPreview(deliveryModel.primaryAction.hoverPreview)
-                              }
-                            }}
-                            onPointerLeave={() => setHoverPreview(null)}
-                            onFocus={() => {
-                              if (deliveryModel.primaryAction?.hoverPreview) {
-                                setHoverPreview(deliveryModel.primaryAction.hoverPreview)
-                              }
-                            }}
-                            onBlur={() => setHoverPreview(null)}
-                            onClick={() => launchModal(deliveryModel.primaryAction!.onExecute)}
-                          >
-                            {deliveryModel.primaryAction.busy && (
-                              <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />
-                            )}
-                            <span>{deliveryModel.primaryAction.buttonLabel}</span>
-                          </button>
-                          {deliveryModel.primaryAction.alternatives && deliveryModel.primaryAction.alternatives.length > 0 && (
-                            <Dropdown
-                              align="right"
-                              width={212}
-                              onOpenChange={(isOpen) => {
-                                if (!isOpen) setHoverPreview(null)
-                              }}
-                              trigger={({ open: menuOpen, toggle }) => (
-                                <button
-                                  type="button"
-                                  className="cwp-kc-caret"
-                                  aria-label="更多交付方式"
-                                  aria-expanded={menuOpen}
-                                  disabled={deliveryModel.primaryAction?.busy}
-                                  onClick={toggle}
-                                >
-                                  <ChevronDown size={11} aria-hidden="true" />
-                                </button>
-                              )}
-                            >
-                              {(close) => (
-                                <>
-                                  {deliveryModel.primaryAction!.alternatives!.map(alt => (
-                                    <DropdownItem
-                                      key={alt.id}
-                                      icon={
-                                        alt.hoverPreview === 'direct_push'
-                                          ? <CloudUpload size={14} aria-hidden="true" />
-                                          : alt.hoverPreview === 'mr'
-                                            ? <GitPullRequest size={14} aria-hidden="true" />
-                                            : <FileDiff size={14} aria-hidden="true" />
-                                      }
-                                      trailing={alt.trailing}
-                                      onPointerEnter={() => {
-                                        if (alt.hoverPreview) setHoverPreview(alt.hoverPreview)
-                                      }}
-                                      onPointerLeave={() => setHoverPreview(null)}
-                                      onFocus={() => {
-                                        if (alt.hoverPreview) setHoverPreview(alt.hoverPreview)
-                                      }}
-                                      onClick={() => {
-                                        close()
-                                        launchModal(alt.onSelect)
-                                      }}
-                                    >
-                                      {alt.label}
-                                    </DropdownItem>
-                                  ))}
-                                </>
-                              )}
-                            </Dropdown>
-                          )}
-                        </div>
-                      </span>
-                    </div>
-                  ) : deliveryModel.settledStatus ? (
-                    <div className="cwp-grid-row">
-                      <span className="cwp-row-left">
-                        <span className="cwp-row-icon">
-                          <Check
-                            size={14}
-                            className={deliveryModel.settledStatus.tone === 'success' ? 'my-check-draw text-my-success-text' : 'text-my-icon-secondary'}
-                            aria-hidden="true"
-                          />
-                        </span>
-                        <span className="cwp-row-title truncate">{deliveryModel.settledStatus.label}</span>
-                      </span>
-                      {deliveryModel.settledStatus.trailing && (
-                        <span className="cwp-row-right">
-                          <span className={deliveryModel.settledStatus.trailingMono ? 'cwp-inline-meta cwp-mono' : 'cwp-inline-meta'}>
-                            {deliveryModel.settledStatus.trailing}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-                  ) : null
-                ) : (
-                  /* 独立普通对话：保持同一瑞士网格语法，零回归 */
-                  <>
-                    {openMr && (
-                      <button
-                        type="button"
-                        className="cwp-grid-row cwp-clickable"
-                        title={`${openMr.title} (!${openMr.iid})`}
-                        onClick={() => void api.openExternal?.(openMr.webUrl)}
-                      >
-                        <span className="cwp-row-left">
-                          <span className="cwp-row-icon">
-                            <GitPullRequest size={15} className="text-my-info-text" aria-hidden="true" />
-                          </span>
-                          <span className="cwp-row-title truncate">{openMr.title}</span>
-                        </span>
-                        <span className="cwp-row-right">
-                          <span className="cwp-inline-meta cwp-mono">!{openMr.iid}</span>
-                          <ExternalLink size={12} className="text-my-icon-tertiary" aria-hidden="true" />
-                        </span>
+                <div ref={gitRef} className="cwp-git" data-open={flyout.open ? 'true' : undefined} {...flyout.hover}>
+                  <WorkspaceRouteStrip model={view.model} preview={preview} onOpenStop={openRoute} />
+                  <div className="cwp-grid-row cwp-step">
+                    <button
+                      ref={stepRef}
+                      type="button"
+                      className="cwp-step-open"
+                      data-tone={step.tone}
+                      aria-haspopup="dialog"
+                      aria-expanded={flyout.open}
+                      onClick={() => (flyout.open ? flyout.close() : openRoute())}
+                    >
+                      <span className="cwp-row-icon">{step.icon}</span>
+                      <span className="cwp-row-title" data-tone={step.tone}>{step.label}</span>
+                      {step.meta && <span className="cwp-inline-meta truncate tabular-nums">{step.meta}</span>}
+                    </button>
+                    {step.primary ? (
+                      <RouteButton action={step.primary} quiet={flyout.open} disabled={gitBusy} onPreview={setPreview} onRun={runPrimary} />
+                    ) : <ChevronRight size={12} className="text-my-icon-tertiary" aria-hidden="true" />}
+                  </div>
+                  {pending && (
+                    <div className="cwp-grid-row cwp-step">
+                      <button type="button" className="cwp-step-open" onClick={() => openRoute('local')}>
+                        <span className="cwp-row-icon">{pending.icon}</span>
+                        <span className="cwp-row-title">{pending.label}</span>
+                        <span className="cwp-inline-meta truncate tabular-nums">{pending.meta}</span>
                       </button>
-                    )}
-
-                    {!isReadOnly && (canOpenCommit || canPushStandalone || canCreatePr || (canDeliverSession && linkedSession && onOpenDeliveryDialog)) && (
-                      <div className="cwp-grid-row">
-                        <span className="cwp-row-left">
-                          <span className="cwp-row-icon">
-                            <GitCommitHorizontal size={15} aria-hidden="true" />
-                          </span>
-                          <span className="cwp-row-title truncate">
-                            {workspaceStats.stagedPaths.length > 0
-                              ? `已暂存 ${workspaceStats.stagedPaths.length} 个文件`
-                              : workspaceStats.files > 0
-                                ? '待提交本地改动'
-                                : '代码同步'}
-                          </span>
-                        </span>
-                        <span className="cwp-row-right">
-                          <div className="cwp-keycap-group" data-tone={canOpenCommit ? 'primary' : 'soft'}>
-                            <button
-                              type="button"
-                              className="cwp-kc-main"
-                              disabled={Boolean(busyAction)}
-                              onClick={() => {
-                                if (canOpenCommit) {
-                                  setActionError(null)
-                                  setActiveDialog({ kind: 'commit' })
-                                } else if (canDeliverSession && linkedSession && onOpenDeliveryDialog) {
-                                  launchModal(() => onOpenDeliveryDialog(undefined, effectiveRepoPath))
-                                } else if (canCreatePr) {
-                                  openCreatePrDialog()
-                                } else if (canPushStandalone) {
-                                  openPushDialog()
-                                }
-                              }}
-                            >
-                              <span>
-                                {canOpenCommit
-                                  ? '提交'
-                                  : canDeliverSession && linkedSession && onOpenDeliveryDialog
-                                    ? '交付'
-                                    : canCreatePr
-                                      ? '创建 PR'
-                                      : '推送'}
-                              </span>
-                            </button>
-                            {(canPushStandalone || canCreatePr) && (
-                              <Dropdown
-                                align="right"
-                                width={192}
-                                trigger={({ open: menuOpen, toggle }) => (
-                                  <button
-                                    type="button"
-                                    className="cwp-kc-caret"
-                                    aria-label="更多提交与推送操作"
-                                    aria-expanded={menuOpen}
-                                    disabled={Boolean(busyAction)}
-                                    onClick={toggle}
-                                  >
-                                    <ChevronDown size={11} aria-hidden="true" />
-                                  </button>
-                                )}
-                              >
-                                {(close) => (
-                                  <>
-                                    {canPushStandalone && (
-                                      <DropdownItem
-                                        icon={<ArrowUpFromLine size={14} aria-hidden="true" />}
-                                        onClick={() => {
-                                          close()
-                                          openPushDialog()
-                                        }}
-                                      >
-                                        推送到远端…
-                                      </DropdownItem>
-                                    )}
-                                    {canCreatePr && (
-                                      <DropdownItem
-                                        icon={<GitPullRequest size={14} aria-hidden="true" />}
-                                        onClick={() => {
-                                          close()
-                                          openCreatePrDialog()
-                                        }}
-                                      >
-                                        创建合并请求…
-                                      </DropdownItem>
-                                    )}
-                                  </>
-                                )}
-                              </Dropdown>
-                            )}
-                          </div>
-                        </span>
-                      </div>
-                    )}
-                  </>
-                )}
-
-                {/* Row 5: 改动文件（唯一真相源，诚实展示当前选中仓库的改动数与增删行） */}
-                <button
-                  type="button"
-                  className="cwp-grid-row cwp-clickable"
-                  data-empty={workspaceStats.files === 0 ? 'true' : undefined}
-                  onClick={() => {
-                    onOpenChanges({
-                      scope: project?.git.available === false ? 'turn' : 'workspace',
-                      ...(effectiveRepoPath !== undefined ? { repoPath: effectiveRepoPath } : {}),
-                    })
-                  }}
-                >
-                  <span className="cwp-row-left">
-                    <span className="cwp-row-icon">
-                      <FileDiff size={15} aria-hidden="true" />
-                    </span>
-                    <span className="cwp-row-title">改动</span>
-                    <span className="cwp-inline-meta tabular-nums">
-                      {inspectState.loading && !project
-                        ? '读取中…'
-                        : workspaceStats.files > 0
-                          ? `${workspaceStats.files} 个文件`
-                          : project?.git.available === false
-                            ? '查看本轮'
-                            : '0 文件'}
-                    </span>
-                  </span>
-                  <span className="cwp-row-right">
-                    {workspaceStats.files > 0 ? (
-                      <span className="cwp-stats tabular-nums">
-                        {workspaceStats.additions > 0 && <span className="is-added">+{workspaceStats.additions}</span>}
-                        {workspaceStats.deletions > 0 && <span className="is-removed">−{workspaceStats.deletions}</span>}
-                      </span>
-                    ) : (
-                      <span className="cwp-inline-meta">干净</span>
-                    )}
-                    <ChevronRight size={12} className="text-my-icon-tertiary" aria-hidden="true" />
-                  </span>
-                </button>
+                      {pending.primary && <RouteButton action={pending.primary} disabled={gitBusy} onPreview={setPreview} />}
+                    </div>
+                  )}
+                  <WorkspaceRouteFlyout
+                    control={flyout}
+                    anchorRef={gitRef}
+                    returnFocusRef={stepRef}
+                    header={<>
+                      <GitBranch size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                      <span className="cwr-flyout-title truncate" title={targetBranchLabel}>{targetBranchLabel}</span>
+                      <span className="cwr-spacer" />
+                      <Tooltip label="刷新" side="bottom">
+                        <button type="button" className="my-icon-control conversation-changes-icon-btn" aria-label="刷新" disabled={entry.loading} onClick={actions.refresh}>
+                          <RefreshCw size={13} aria-hidden="true" />
+                        </button>
+                      </Tooltip>
+                      <Tooltip label="固定到右侧" side="bottom">
+                        <button type="button" className="my-icon-control conversation-changes-icon-btn" aria-label="固定到右侧" onClick={() => openDrawer()}>
+                          <PanelRight size={13} aria-hidden="true" />
+                        </button>
+                      </Tooltip>
+                    </>}
+                    footer={<RouteShelf entry={entry} actions={actions} writable={view.canShelve} ownBranchOnly={Boolean(deliveryModel)} />}
+                  >
+                    <WorkspaceRouteMap
+                      key={effectiveRepoPath ?? ''}
+                      view={steps}
+                      entry={entry}
+                      actions={actions}
+                      delivery={deliveryModel}
+                      targetBranch={targetBranch}
+                      pageSize={FLYOUT_FILES}
+                      focusMessage={focusMessage}
+                      beside={null}
+                      focusStop={focusStop}
+                      onOpenFull={path => openDrawer({ focusPath: path })}
+                      onCompare={() => openDrawer({ compare: true })}
+                    />
+                  </WorkspaceRouteFlyout>
+                </div>
               </>
             )}
 
@@ -1790,6 +1196,7 @@ export function ConversationWorkspacePopover({
                   aria-label="关闭提示"
                   onClick={() => {
                     setActionError(null)
+                    actions.dismissError()
                     deliveryModel?.onDismissError?.()
                   }}
                 >
@@ -1817,106 +1224,34 @@ export function ConversationWorkspacePopover({
         </ModalPresence>
       )}
 
-      {/* 轻量按需操作弹窗：提交更改 / 新建分支 / 推送 / 创建 PR / 脚本输出 */}
+      {/* 轻量按需操作弹窗：新建分支 / 脚本输出 */}
       <Modal
         open={activeDialog !== null}
-        onClose={() => setActiveDialog(null)}
+        onClose={closeDialog}
         placement="center"
         width={retainedDialog?.kind === 'script-logs' ? 640 : 440}
         ariaLabel={
-          retainedDialog?.kind === 'commit' ? '提交更改'
-            : retainedDialog?.kind === 'create-branch' ? '新建分支'
-              : retainedDialog?.kind === 'push' ? '推送到远端'
-                : retainedDialog?.kind === 'create-pr' ? '创建合并请求'
-                  : retainedDialog?.kind === 'script-logs' ? `${retainedDialog.name} 输出`
-                    : '工作区操作'
+          retainedDialog?.kind === 'create-branch' ? '新建分支'
+              : retainedDialog?.kind === 'script-logs' ? `${retainedDialog.name} 输出`
+                : '工作区操作'
         }
       >
         <div className="cwp-modal">
           <header className="cwp-modal-head">
             <h2 className="my-item-title text-my-md">
-              {retainedDialog?.kind === 'commit' ? '提交更改'
-                : retainedDialog?.kind === 'create-branch' ? '新建分支'
-                  : retainedDialog?.kind === 'push' ? '推送到远端'
-                    : retainedDialog?.kind === 'create-pr' ? '创建合并请求'
-                      : retainedDialog?.kind === 'script-logs' ? retainedDialog.name
-                        : ''}
+              {retainedDialog?.kind === 'create-branch' ? '新建分支'
+                  : retainedDialog?.kind === 'script-logs' ? retainedDialog.name
+                    : ''}
             </h2>
             <button
               type="button"
               className="my-icon-control"
               aria-label="关闭"
-              onClick={() => setActiveDialog(null)}
+              onClick={closeDialog}
             >
               <X size={15} aria-hidden="true" />
             </button>
           </header>
-
-          {retainedDialog?.kind === 'commit' && (
-            <form
-              className="cwp-modal-form"
-              onSubmit={(event) => {
-                event.preventDefault()
-                if (canSubmitDirectCommit) void handleCommit(false)
-                else if (canStageAndCommit) void handleCommit(true)
-              }}
-            >
-              <label className="cwp-field">
-                <span>提交说明</span>
-                <textarea
-                  className="my-input my-scrollbar resize-none"
-                  rows={3}
-                  value={commitMessage}
-                  disabled={Boolean(busyAction)}
-                  placeholder="输入提交说明…"
-                  onKeyDown={(event) => {
-                    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                      event.preventDefault()
-                      if (canSubmitDirectCommit) void handleCommit(false)
-                      else if (canStageAndCommit) void handleCommit(true)
-                    }
-                  }}
-                  onChange={e => setCommitMessage(e.target.value)}
-                />
-              </label>
-              {actionError && <p role="alert" className="m-0 text-my-xs text-my-danger-text">{actionError}</p>}
-              <div className="cwp-modal-footer">
-                {workspaceStats.stagedPaths.length > 0 ? (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={Boolean(busyAction)}
-                      onClick={() => handleUnstagePaths(Array.from(new Set(workspaceStats.stagedPaths)))}
-                    >
-                      <Minus size={12} aria-hidden="true" />
-                      <span>取消暂存</span>
-                    </Button>
-                    <Button size="sm" variant="primary" type="submit" disabled={!canSubmitDirectCommit}>
-                      {busyAction === 'git-commit' && <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />}
-                      <span className="tabular-nums">提交 ({workspaceStats.stagedPaths.length})</span>
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={Boolean(busyAction) || workspaceStats.unstagedPaths.length === 0}
-                      onClick={() => handleStagePaths(Array.from(new Set(workspaceStats.unstagedPaths)))}
-                    >
-                      <Plus size={12} aria-hidden="true" />
-                      <span>全部暂存</span>
-                    </Button>
-                    <Button size="sm" variant="primary" type="submit" disabled={!canStageAndCommit}>
-                      {busyAction === 'git-commit' && <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />}
-                      <span>暂存并提交</span>
-                    </Button>
-                  </>
-                )}
-              </div>
-            </form>
-          )}
 
           {retainedDialog?.kind === 'create-branch' && (
             <form
@@ -1931,7 +1266,7 @@ export function ConversationWorkspacePopover({
                 <input
                   className="my-input"
                   value={newBranchName}
-                  disabled={Boolean(busyAction)}
+                  disabled={gitBusy}
                   placeholder="feature/..."
                   onChange={e => setNewBranchName(e.target.value)}
                 />
@@ -1939,113 +1274,17 @@ export function ConversationWorkspacePopover({
               <label className="flex items-center gap-2 text-my-xs text-my-secondary">
                 <Checkbox
                   checked={switchAfterCreate}
-                  disabled={!gitSnapshot?.clean || Boolean(busyAction)}
+                  disabled={!gitSnapshot?.clean || gitBusy}
                   onChange={setSwitchAfterCreate}
                 />
                 <span>创建后切换</span>
               </label>
-              {actionError && <p role="alert" className="m-0 text-my-xs text-my-danger-text">{actionError}</p>}
+              {entry.error && <p role="alert" className="m-0 text-my-xs text-my-danger-text">{entry.error}</p>}
               <div className="cwp-modal-footer">
-                <Button size="sm" variant="ghost" onClick={() => setActiveDialog(null)}>取消</Button>
-                <Button size="sm" variant="primary" type="submit" disabled={!newBranchName.trim() || Boolean(busyAction)}>
-                  {busyAction === 'git-branch-create' && <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />}
+                <Button size="sm" variant="ghost" onClick={closeDialog}>取消</Button>
+                <Button size="sm" variant="primary" type="submit" disabled={!newBranchName.trim() || gitBusy}>
+                  {entry.busy === 'branch-create' && <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />}
                   <span>创建</span>
-                </Button>
-              </div>
-            </form>
-          )}
-
-          {retainedDialog?.kind === 'push' && gitSnapshot && (
-            <form
-              className="cwp-modal-form"
-              onSubmit={(event) => {
-                event.preventDefault()
-                void handleSubmitPush()
-              }}
-            >
-              <label className="cwp-field">
-                <span>远端</span>
-                <Select
-                  ariaLabel="推送远端"
-                  value={pushRemote}
-                  options={gitSnapshot.remotes.map(r => ({ value: r.name, label: r.name }))}
-                  className="w-full"
-                  disabled={Boolean(busyAction)}
-                  onChange={setPushRemote}
-                />
-              </label>
-              <label className="cwp-field">
-                <span>远端分支</span>
-                <input
-                  className="my-input"
-                  value={pushRemoteBranch}
-                  disabled={Boolean(busyAction)}
-                  onChange={e => setPushRemoteBranch(e.target.value)}
-                />
-              </label>
-              <label className="flex items-center gap-2 text-my-xs text-my-secondary">
-                <Checkbox checked={pushSetUpstream} disabled={Boolean(busyAction)} onChange={setPushSetUpstream} />
-                <span>设为上游分支</span>
-              </label>
-              {actionError && <p role="alert" className="m-0 text-my-xs text-my-danger-text">{actionError}</p>}
-              <div className="cwp-modal-footer">
-                <Button size="sm" variant="ghost" onClick={() => setActiveDialog(null)}>取消</Button>
-                <Button size="sm" variant="primary" type="submit" disabled={!pushRemote || !pushRemoteBranch.trim() || Boolean(busyAction)}>
-                  {busyAction === 'git-push' && <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />}
-                  <span>推送</span>
-                </Button>
-              </div>
-            </form>
-          )}
-
-          {retainedDialog?.kind === 'create-pr' && gitSnapshot && (
-            <form
-              className="cwp-modal-form"
-              onSubmit={(event) => {
-                event.preventDefault()
-                void handleSubmitCreatePr()
-              }}
-            >
-              <div className="flex items-center gap-2 font-mono text-my-xs text-my-secondary">
-                <span className="truncate">{gitSnapshot.branch}</span>
-                <span className="text-my-tertiary">→</span>
-                <div className="min-w-0 flex-1">
-                  <Select
-                    ariaLabel="目标分支"
-                    size="sm"
-                    className="w-full"
-                    value={prTargetBranch}
-                    options={branchCandidates.length > 0 ? branchCandidates : [prTargetBranch]}
-                    disabled={Boolean(busyAction)}
-                    onChange={setPrTargetBranch}
-                  />
-                </div>
-              </div>
-              <label className="cwp-field">
-                <span>标题</span>
-                <input
-                  className="my-input"
-                  value={prTitle}
-                  disabled={Boolean(busyAction)}
-                  onChange={e => setPrTitle(e.target.value)}
-                />
-              </label>
-              <label className="cwp-field">
-                <span>说明</span>
-                <textarea
-                  className="my-input my-scrollbar resize-none"
-                  rows={4}
-                  value={prDescription}
-                  disabled={Boolean(busyAction)}
-                  onChange={e => setPrDescription(e.target.value)}
-                />
-              </label>
-              {actionError && <p role="alert" className="m-0 text-my-xs text-my-danger-text">{actionError}</p>}
-              <div className="cwp-modal-footer">
-                <Button size="sm" variant="ghost" onClick={() => setActiveDialog(null)}>取消</Button>
-                <Button size="sm" variant="primary" type="submit" disabled={!prTitle.trim() || !prTargetBranch.trim() || Boolean(busyAction)}>
-                  {busyAction === 'gitlab-pr' && <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" />}
-                  <span>创建 PR</span>
                 </Button>
               </div>
             </form>

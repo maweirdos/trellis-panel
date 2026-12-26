@@ -21,7 +21,6 @@ interface GitlabScope {
   status(): Promise<GitWorkspaceSnapshot>
   revalidate(): Promise<void>
   current(): void
-  confirm(title: string, message: string, detail: string, button: string): Promise<boolean>
   openExternal(url: string): Promise<void>
 }
 
@@ -151,10 +150,6 @@ export async function workbenchGitlab(action: GitlabAction, scope: GitlabScope):
     if (source.name !== action.sourceBranch || source.commit.id !== initial.head || target.name !== action.targetBranch) {
       throw new DaemonError('E_CONFLICT', '远端源分支与已确认的本地 HEAD 不同，或目标分支已变更。')
     }
-  }
-  await checkBranches()
-  if (!await scope.confirm('确认创建合并请求', action.title, `${project.web_url}\n${person.username}\n${action.sourceBranch} → ${action.targetBranch}\n${initial.head}`, '创建合并请求')) {
-    throw new DaemonError('E_DENIED', '已取消创建合并请求。')
   }
   await checkBranches()
   await checkRemote()

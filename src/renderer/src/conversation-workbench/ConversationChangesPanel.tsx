@@ -22,7 +22,6 @@ import { api } from '@/api'
 import { Select } from '@/components/Select'
 import { FeedbackNotice } from '@/my/FeedbackNotice'
 import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Segmented, Tooltip } from '@/my/ui'
-import { useInteractionGuard } from '@/utils/interaction-scope'
 import type {
   ConversationCheckpointSummary,
   ConversationProjectedWorkItem,
@@ -31,13 +30,16 @@ import type {
   ConversationCheckpointDiffFile,
   ConversationCheckpointDiffResult,
 } from '@shared/conversation/desktop'
-import type { ProjectWorkbenchProject } from '@shared/conversation/project-workbench'
 import type { ConversationTaskLocator } from '@shared/conversation/task-scope'
+import type { TaskExecutionSession } from '@shared/task-execution-session'
 import type { GitReadonlyFileDiff } from '@shared/types'
+import type { WorkspaceDeliveryModel } from '@workspace/workspace-host'
 import { ChangedFileRow } from './ChangedFileRow'
 import { CodeLoadingSkeleton } from './CodeLoadingSkeleton'
 import { DiffCodeCard, type DiffFileStatusKind, type DiffViewLayout } from './DiffCodeCard'
+import { RouteShelf } from './RouteShelf'
 import { SourceCodePreview } from './SourceCodePreview'
+import { WorkspaceRouteMap } from './WorkspaceRouteMap'
 import { conversationError } from './conversation-error'
 import {
   conversationChangesSurface,
@@ -53,6 +55,10 @@ import {
   splitDisplayFilePath,
 } from './turnChangedFiles'
 import type { ConversationMessage, ConversationRun } from './useConversationThread'
+import { useWorkspaceRouteView } from './useWorkspaceRouteView'
+import type { SessionPaths } from './workspaceRouteModel'
+import { useWorkspaceRoute } from './workspaceRouteStore'
+import { resolveRepoTargetBranch } from './workspaceTargetBranch'
 
 const LAYOUT_STORAGE_KEY = 'crux.conversation.changes.layout.v1'
 const WIDE_RAIL_BREAKPOINT = 640
@@ -129,14 +135,6 @@ function checkpointFileKey(file: ConversationCheckpointDiffFile): string {
   return file.path
 }
 
-function mapGitStatus(code?: string): DiffFileStatusKind {
-  const ch = (code ?? '').trim().toUpperCase().slice(0, 1)
-  if (ch === 'A' || ch === '?') return 'added'
-  if (ch === 'D') return 'deleted'
-  if (ch === 'R' || ch === 'C') return 'renamed'
-  return 'modified'
-}
-
 function shortPromptLabel(rawPrompt: string, ordinal: number): string {
   const trimmed = rawPrompt.trim()
   if (!trimmed || RESTART_CONTINUATION_RE.test(trimmed)) return `第 ${ordinal} 轮`
@@ -158,12 +156,11 @@ interface TurnOption {
 
 interface WorkspaceDiffItem {
   readonly key: string
-  readonly mode: 'staged' | 'unstaged' | 'untracked'
+  readonly mode: 'uncommitted' | 'untracked'
   readonly path: string
   readonly status: DiffFileStatusKind
   readonly additions: number
   readonly deletions: number
-  readonly staged: boolean
 }
 
 interface BranchDiffItem {
@@ -186,6 +183,12 @@ export interface ConversationChangesPanelProps {
   readonly surface: ConversationChangesSurface
   readonly selected: boolean
   readonly projectAvailable: boolean
+  readonly sessionPaths: SessionPaths
+  readonly freshness: string
+  readonly deliveryModel?: WorkspaceDeliveryModel
+  readonly linkedSession?: TaskExecutionSession | null
+  readonly readOnly?: boolean
+  readonly onHandOff?: (text: string) => void
   readonly expanded?: boolean
   readonly ownsPanelHeader?: boolean
   readonly onUpdateSurface: (surface: ConversationChangesSurface) => void
@@ -208,6 +211,12 @@ function ConversationChangesPanelInner({
   surface,
   selected,
   projectAvailable,
+  sessionPaths,
+  freshness,
+  deliveryModel,
+  linkedSession,
+  readOnly = false,
+  onHandOff,
   expanded = false,
   ownsPanelHeader = false,
   onUpdateSurface,
@@ -217,7 +226,6 @@ function ConversationChangesPanelInner({
   onClose,
   onOpenArtifact,
 }: ConversationChangesPanelProps): JSX.Element {
-  const canInteract = useInteractionGuard()
   const changedSelectorRef = useRef(createChangedFilesSelector())
   const panelRef = useRef<HTMLDivElement | null>(null)
   const scrollRootRef = useRef<HTMLDivElement | null>(null)
@@ -231,6 +239,7 @@ function ConversationChangesPanelInner({
   const [refreshNonce, setRefreshNonce] = useState(0)
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
   const [selectedBaseBranch, setSelectedBaseBranch] = useState('')
+  const [detailOpen, setDetailOpen] = useState(() => Boolean(surface.focusPath))
   const aliveRef = useRef(false)
 
   useEffect(() => {
@@ -319,46 +328,20 @@ function ConversationChangesPanelInner({
   const target = useMemo(() => ({ cwd, threadId, ...(task ? { task } : {}) }), [cwd, threadId, task])
 
   // 2. Project inspect (for workspace & branch scopes).
-  const [inspectState, setInspectState] = useState<{
-    readonly key: string
-    readonly loading: boolean
-    readonly project?: ProjectWorkbenchProject
-    readonly error?: string
-  }>({ key: '', loading: false })
-
-  const inspectKey = `${cwd}|${threadId}|${activeRepoPath === undefined ? '__auto__' : activeRepoPath}|${refreshNonce}`
   const needsInspect = selected && projectAvailable && (requestedScope === 'workspace' || requestedScope === 'branch')
-
-  useEffect(() => {
-    if (!needsInspect || !canInteract()) return
-    let cancelled = false
-    setInspectState(prev => (prev.key === inspectKey ? prev : { key: inspectKey, loading: true }))
-    void api.conversationProjectWorkbench({
-      ...target,
-      action: { kind: 'inspect', ...(activeRepoPath !== undefined ? { repoPath: activeRepoPath } : {}) },
-    }).then(result => {
-      if (cancelled || !canInteract()) return
-      if (!result.ok) {
-        setInspectState({ key: inspectKey, loading: false, error: result.error })
-        return
-      }
-      if (result.kind === 'inspect') {
-        setInspectState({ key: inspectKey, loading: false, project: result.project })
-      }
-    }).catch(error => {
-      if (cancelled || !canInteract()) return
-      setInspectState({ key: inspectKey, loading: false, error: conversationError(error) })
-    })
-    return () => { cancelled = true }
-  }, [activeRepoPath, canInteract, inspectKey, needsInspect, target])
-
-  const project = inspectState.project
+  const { entry: route, actions: routeActions } = useWorkspaceRoute({ ...target, repoPath: activeRepoPath, active: needsInspect, freshness: `${freshness}|${refreshNonce}` })
+  const { project } = route
+  const inspectLoading = route.loading
   const effectiveRepoPath = activeRepoPath !== undefined ? (activeRepoPath || undefined) : (project?.activeRepo ?? undefined)
+
+  const routeView = useWorkspaceRouteView({
+    entry: route, actions: routeActions, repoPath: effectiveRepoPath, paths: sessionPaths, delivery: deliveryModel, readOnly, onHandOff,
+  })
 
   // Auto-fallback to turn scope if user opened default changes tab on a non-git folder that has turn diffs.
   useEffect(() => {
     if (!selected || surface.scope || surface.runId) return
-    if (inspectState.loading) return
+    if (inspectLoading) return
     if (project && !project.git.available && turnOptions.length > 0) {
       onUpdateSurface(conversationChangesSurface({
         scope: 'turn',
@@ -367,7 +350,7 @@ function ConversationChangesPanelInner({
         ...(surface.inspectCode ? { inspectCode: true } : {}),
       }))
     }
-  }, [inspectState.loading, onUpdateSurface, project, selected, surface.inspectCode, surface.runId, surface.scope, turnOptions, viewMode])
+  }, [inspectLoading, onUpdateSurface, project, selected, surface.inspectCode, surface.runId, surface.scope, turnOptions, viewMode])
 
   // 3. Turn diff read (checkpoint diff + turnItems fallback).
   const [turnDiffState, setTurnDiffState] = useState<{
@@ -453,60 +436,10 @@ function ConversationChangesPanelInner({
   }, [turnDiffKey, turnDiffState])
 
   // 4. Workspace diff items & per-file diff cache.
-  const workspaceItems = useMemo<readonly WorkspaceDiffItem[]>(() => {
-    if (!project?.git.available) return []
-    const { snapshot, stats } = project.git
-    const statByPath = new Map(('files' in stats ? stats.files : []).map(item => [item.path, item]))
-    const list: WorkspaceDiffItem[] = []
-    for (const item of snapshot.staged) {
-      const stat = statByPath.get(item.path)
-      list.push({
-        key: `staged:${item.path}`,
-        mode: 'staged',
-        path: item.path,
-        status: mapGitStatus(item.x),
-        additions: stat?.additions ?? 0,
-        deletions: stat?.deletions ?? 0,
-        staged: true,
-      })
-    }
-    for (const item of snapshot.unstaged) {
-      const stat = statByPath.get(item.path)
-      list.push({
-        key: `unstaged:${item.path}`,
-        mode: 'unstaged',
-        path: item.path,
-        status: mapGitStatus(item.y),
-        additions: stat?.additions ?? 0,
-        deletions: stat?.deletions ?? 0,
-        staged: false,
-      })
-    }
-    for (const path of snapshot.untracked) {
-      const stat = statByPath.get(path)
-      list.push({
-        key: `untracked:${path}`,
-        mode: 'untracked',
-        path,
-        status: 'added',
-        additions: stat?.additions ?? 0,
-        deletions: 0,
-        staged: false,
-      })
-    }
-    return list
-  }, [project])
-
-  const hasMixedStaging = useMemo(() => {
-    let hasStaged = false
-    let hasUnstaged = false
-    for (const item of workspaceItems) {
-      if (item.staged) hasStaged = true
-      else hasUnstaged = true
-      if (hasStaged && hasUnstaged) return true
-    }
-    return false
-  }, [workspaceItems])
+  const workspaceItems = useMemo<readonly WorkspaceDiffItem[]>(() => routeView.visible.map(file => {
+    const mode = file.untracked ? 'untracked' : 'uncommitted'
+    return { key: `${mode}:${file.path}`, mode, path: file.path, status: file.status, additions: file.additions, deletions: file.deletions }
+  }), [routeView.visible])
 
   // 5. Branch comparison items.
   const branchCandidates = useMemo(
@@ -560,7 +493,8 @@ function ConversationChangesPanelInner({
   }, [branchDiffKey, effectiveBaseBranch, effectiveRepoPath, project?.git.available, requestedScope, selected, target])
 
   // Scope-keyed per-file diff & source caches (immune to child-before-parent effect ordering).
-  const cacheScopeKey = `${cwd}|${threadId}|${effectiveRepoPath ?? ''}|${refreshNonce}`
+  const revision = project?.git.available ? project.git.snapshot.revision : ''
+  const cacheScopeKey = `${cwd}|${threadId}|${effectiveRepoPath ?? ''}|${refreshNonce}|${revision}`
   const scopedCacheKey = useCallback(
     (entryKey: string): string => `${cacheScopeKey}::${entryKey}`,
     [cacheScopeKey],
@@ -629,7 +563,7 @@ function ConversationChangesPanelInner({
   const loadGitFileDiff = useCallback((
     key: string,
     path: string,
-    mode: 'staged' | 'unstaged' | 'untracked' | 'branch',
+    mode: 'uncommitted' | 'untracked' | 'branch',
     baseBranch?: string,
     force = false,
   ): void => {
@@ -724,9 +658,9 @@ function ConversationChangesPanelInner({
       additions: f.additions,
       deletions: f.deletions,
       isArtifact: false,
-      badge: hasMixedStaging && f.staged ? '已暂存' : undefined,
+      badge: undefined,
     }))
-  }, [branchDiffState.items, hasMixedStaging, requestedScope, turnDiffFiles, workspaceItems])
+  }, [branchDiffState.items, requestedScope, turnDiffFiles, workspaceItems])
 
   const totals = useMemo(() => ({
     files: activeFileList.length,
@@ -738,8 +672,8 @@ function ConversationChangesPanelInner({
   const isScopeDataReady = requestedScope === 'turn'
     ? !turnDiffState.loading
     : requestedScope === 'workspace'
-      ? inspectState.key === inspectKey && !inspectState.loading
-      : inspectState.key === inspectKey && !inspectState.loading && branchDiffState.key === branchDiffKey && !branchDiffState.loading
+      ? Boolean(project) && !inspectLoading
+      : !inspectLoading && branchDiffState.key === branchDiffKey && !branchDiffState.loading
   const scopeSignature = `${requestedScope}|${activeTurn?.runId ?? ''}|${effectiveRepoPath ?? ''}|${effectiveBaseBranch}|${surface.focusPath ?? ''}|${surface.focusLine ?? ''}|${surface.viewMode ?? ''}`
   const lastAppliedSigRef = useRef('')
 
@@ -760,6 +694,7 @@ function ConversationChangesPanelInner({
     }
     setActiveFocusLine(surface.focusLine)
 
+    setDetailOpen(Boolean(matchedFocus))
     const targetItem = matchedFocus ?? activeFileList[0]
     setFocusedKey(targetItem?.key ?? null)
     setFileQuery('')
@@ -845,6 +780,7 @@ function ConversationChangesPanelInner({
 
   const selectFile = useCallback((key: string) => {
     setFocusedKey(key)
+    setDetailOpen(true)
     setActiveFocusLine(undefined)
     scrollRootRef.current?.scrollTo({ top: 0 })
     requestAnimationFrame(() => {
@@ -891,9 +827,13 @@ function ConversationChangesPanelInner({
   }, [onUpdateSurface, surface.inspectCode, viewMode])
 
   const noopToggle = useCallback(() => {}, [])
+  const openRouteFile = (path: string): void => {
+    const item = workspaceItems.find(candidate => candidate.path === path)
+    if (item) selectFile(item.key)
+  }
 
   const scopeLabel = requestedScope === 'workspace'
-    ? '未提交改动'
+    ? '代码改动'
     : requestedScope === 'branch'
       ? '分支比较'
       : activeTurn
@@ -903,16 +843,20 @@ function ConversationChangesPanelInner({
   const gitSnapshot = project?.git.available ? project.git.snapshot : undefined
   const effectiveLayout: DiffViewLayout = isWide ? layout : 'unified'
   const fileListActive = wideRailOpen
+  // The uncommitted scope is the route: beside the diff when there is room, in its place when there is not.
+  const onRoute = requestedScope === 'workspace' && routeView.model.known
+  const showRoute = onRoute && (isWide || !detailOpen)
+  const showDetail = !onRoute || (isWide ? activeFileList.length > 0 : detailOpen && activeFileList.length > 0)
 
   const isLoading = (requestedScope === 'turn' && turnDiffState.loading)
-    || ((requestedScope === 'workspace' || requestedScope === 'branch') && inspectState.loading && !project)
+    || ((requestedScope === 'workspace' || requestedScope === 'branch') && inspectLoading && !project)
     || (requestedScope === 'branch' && branchDiffState.loading)
 
   const fatalError = requestedScope === 'turn'
     ? (turnDiffFiles.length === 0 ? turnDiffState.error : undefined)
     : requestedScope === 'workspace'
-      ? (inspectState.error ?? (project && !project.git.available ? project.git.reason : undefined))
-      : (inspectState.error ?? branchDiffState.error ?? (project && !project.git.available ? project.git.reason : undefined))
+      ? ((project ? undefined : route.error) ?? (project && !project.git.available ? project.git.reason : undefined))
+      : (route.error ?? branchDiffState.error ?? (project && !project.git.available ? project.git.reason : undefined))
 
   const showRepoSwitcher = (requestedScope === 'workspace' || requestedScope === 'branch')
     && Boolean(project?.gitRepos && project.gitRepos.length > 1)
@@ -986,7 +930,7 @@ function ConversationChangesPanelInner({
                         updateScopeSurface({ scope: 'workspace', repoPath: activeRepoPath })
                       }}
                     >
-                      未提交改动
+                      代码改动
                     </DropdownItem>
                     <DropdownItem
                       selected={requestedScope === 'branch'}
@@ -1073,7 +1017,14 @@ function ConversationChangesPanelInner({
             </>
           )}
 
-          {totals.files > 0 && (
+          {onRoute && gitSnapshot && !deliveryModel?.flow.isWorktree && (
+            <span className="conversation-changes-route-branch" title={gitSnapshot.branch ?? undefined}>
+              <GitBranch size={12} aria-hidden="true" />
+              <span className="truncate">{gitSnapshot.branch ?? gitSnapshot.head?.slice(0, 8) ?? 'HEAD'}</span>
+            </span>
+          )}
+
+          {totals.files > 0 && !onRoute && (
             <span className="conversation-changes-totals tabular-nums" aria-label={`${totals.files} 个文件，新增 ${totals.additions} 行，删除 ${totals.deletions} 行`}>
               {totals.additions > 0 && <span className="is-added">+{totals.additions}</span>}
               {totals.deletions > 0 && <span className="is-removed">−{totals.deletions}</span>}
@@ -1082,7 +1033,7 @@ function ConversationChangesPanelInner({
         </div>
 
         <div className="conversation-changes-toolbar-right">
-          {activeFileList.length > 0 && (
+          {activeFileList.length > 0 && showDetail && (
             <>
               {isWide && activeFileList.length > 1 && (
                 <div className="conversation-changes-stepper" role="group" aria-label="切换文件">
@@ -1146,7 +1097,7 @@ function ConversationChangesPanelInner({
                   </button>
                 </Tooltip>
               )}
-              {isWide && activeFileList.length > 1 && (
+              {isWide && !onRoute && activeFileList.length > 1 && (
                 <Tooltip label={fileListActive ? '隐藏文件目录' : `文件目录 (${activeFileList.length})`} side="bottom">
                   <button
                     type="button"
@@ -1230,8 +1181,15 @@ function ConversationChangesPanelInner({
       )}
 
       {/* Side-panel single-row active file picker + prev/next stepper (scales cleanly from 1 to 100+ files) */}
-      {!isWide && activeFileList.length > 0 && selectedFileItem && selectedFileDisplay && (
+      {!isWide && showDetail && activeFileList.length > 0 && selectedFileItem && selectedFileDisplay && (
         <div className="conversation-changes-filebar">
+          {onRoute && (
+            <Tooltip label="返回改动" side="bottom">
+              <button type="button" className="my-icon-control conversation-changes-icon-btn" aria-label="返回改动" onClick={() => setDetailOpen(false)}>
+                <ArrowLeft size={13} aria-hidden="true" />
+              </button>
+            </Tooltip>
+          )}
           {activeFileList.length > 1 ? (
             <Dropdown
               align="left"
@@ -1389,7 +1347,37 @@ function ConversationChangesPanelInner({
 
       {/* Main split workspace: wide master-detail (left rail + single-file); side panel (single-row file switcher + single-file) */}
       <div className="conversation-changes-workspace">
-        {isWide && wideRailOpen && activeFileList.length > 1 && (
+        {showRoute && (
+          <div className="conversation-changes-route" data-alone={showDetail ? undefined : 'true'}>
+            <div className="conversation-changes-route-scroll my-scrollbar">
+            {route.error && (
+              <FeedbackNotice
+                variant="bar-compact"
+                tone="error"
+                title={route.error}
+                actions={<Button size="sm" variant="outline" onClick={routeActions.refresh}>刷新</Button>}
+              />
+            )}
+            <WorkspaceRouteMap
+              key={effectiveRepoPath ?? ''}
+              view={routeView}
+              entry={route}
+              actions={routeActions}
+              delivery={deliveryModel}
+              targetBranch={resolveRepoTargetBranch(linkedSession, effectiveRepoPath)}
+              beside={isWide ? { path: selectedFileItem?.path ?? null, onOpen: openRouteFile } : null}
+              focusStop={surface.focusStop}
+              onOpenFull={openRouteFile}
+              onCompare={() => {
+                setSelectedBaseBranch(route.route?.base ?? '')
+                updateScopeSurface({ scope: 'branch', repoPath: activeRepoPath })
+              }}
+            />
+            </div>
+            <RouteShelf entry={route} actions={routeActions} writable={routeView.canShelve} ownBranchOnly={Boolean(deliveryModel)} rises />
+          </div>
+        )}
+        {isWide && !onRoute && wideRailOpen && activeFileList.length > 1 && (
           <aside className="conversation-changes-rail my-scrollbar" aria-label="变更文件列表">
             <div className="conversation-changes-rail-head">
               <span>更改文件</span>
@@ -1432,7 +1420,7 @@ function ConversationChangesPanelInner({
           </aside>
         )}
 
-        <div ref={scrollRootRef} className="conversation-changes-scroll my-scrollbar">
+        {showDetail && <div ref={scrollRootRef} className="conversation-changes-scroll my-scrollbar">
           {requestedScope === 'turn' && turnArtifacts.length > 0 && (
             <div className="conversation-changes-artifacts" aria-label="关联产物">
               {turnArtifacts.map(art => (
@@ -1582,7 +1570,6 @@ function ConversationChangesPanelInner({
                     truncated={entry?.data?.truncated}
                     loading={!entry || Boolean(entry.loading)}
                     error={entry?.error}
-                    badge={hasMixedStaging && item.staged ? '已暂存' : undefined}
                     collapsible={false}
                     hideHeader={!isWide}
                     expanded
@@ -1627,7 +1614,7 @@ function ConversationChangesPanelInner({
               })}
             </div>
           )}
-        </div>
+        </div>}
       </div>
     </div>
   )

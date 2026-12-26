@@ -16,8 +16,12 @@ function allowedSegment(segment: string): boolean {
     !/^(?:con|nul|prn|aux|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)
 }
 
+export function workbenchPathAllowed(path: string): boolean {
+  return !path.includes('\\') && !win32.isAbsolute(path) && path.split('/').every(allowedSegment)
+}
+
 export function workbenchPath(path: string): string {
-  if (path.includes('\\') || win32.isAbsolute(path) || !path.split('/').every(allowedSegment)) {
+  if (!workbenchPathAllowed(path)) {
     throw new DaemonError('E_DENIED', '只能访问原工程内允许的相对资源。')
   }
   return path

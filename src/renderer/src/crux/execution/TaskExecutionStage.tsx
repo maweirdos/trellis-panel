@@ -8,8 +8,8 @@ import {
   Send,
   ShieldAlert,
   Square,
-  X,
   Terminal,
+  X,
   XCircle,
 } from 'lucide-react'
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
@@ -718,9 +718,19 @@ export function TaskExecutionStage({
     </Dropdown>
   ) : null
 
-  const headerStatusPill = (
-    <Tooltip label={`${intentMeta.label} · ${statusLabel}`} side="bottom">
-      <span className="te-stage-status-pill shrink-0" data-tone={statusInfo.tone}>
+  const compactSessionError = (() => {
+    const raw = session.error?.trim().split('\n')[0]?.trim()
+    if (!raw) return undefined
+    return raw.length > 72 ? `${raw.slice(0, 71)}…` : raw
+  })()
+
+  const buildHeaderStatusPill = (options?: {
+    readonly onClick?: () => void
+    readonly tooltipLabel?: string
+    readonly expandable?: boolean
+  }): JSX.Element => {
+    const inner = (
+      <>
         {isWorking ? (
           <AgentActivityMark size={11} active />
         ) : statusInfo.tone === 'success' ? (
@@ -736,9 +746,62 @@ export function TaskExecutionStage({
         <span key={statusLabel} className="my-phase-swap">
           <ShimmerText active={isWorking}>{statusLabel}</ShimmerText>
         </span>
-      </span>
-    </Tooltip>
+        {options?.expandable && (
+          <ChevronDown size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+        )}
+      </>
+    )
+    const defaultTip = session.status === 'failed' && compactSessionError
+      ? `${statusLabel} · ${compactSessionError}`
+      : `${intentMeta.label} · ${statusLabel}`
+    const tip = options?.tooltipLabel ?? defaultTip
+    return (
+      <Tooltip label={tip} side="bottom">
+        {options?.onClick ? (
+          <button
+            type="button"
+            className="te-stage-status-pill is-interactive shrink-0"
+            data-tone={statusInfo.tone}
+            onClick={options.onClick}
+          >
+            {inner}
+          </button>
+        ) : (
+          <span className="te-stage-status-pill shrink-0" data-tone={statusInfo.tone}>
+            {inner}
+          </span>
+        )}
+      </Tooltip>
+    )
+  }
+
+  const isFailedStatusPill = session.status === 'failed' && statusInfo.tone === 'danger'
+  const isThreadLiveWorkingPill = Boolean(
+    session.threadId
+    && !historyReason
+    && (session.status === 'running' || session.status === 'preparing' || session.status === 'queued'),
   )
+  const headerStatusPill = !(!session.threadId && isFailedStatusPill) ? buildHeaderStatusPill() : null
+  const renderHeaderTrailingStatus: NonNullable<EmbeddedCruxChatConfig['lockedThread']>['renderHeaderTrailingStatus'] = ({
+    dockedErrorVisible,
+    canRestoreDismissedError,
+    onRestoreDismissedError,
+  }) => {
+    if (isThreadLiveWorkingPill) return null
+    if (isFailedStatusPill) {
+      if (dockedErrorVisible) return null
+      if (canRestoreDismissedError) {
+        return buildHeaderStatusPill({
+          onClick: onRestoreDismissedError,
+          tooltipLabel: compactSessionError
+            ? `点击展开失败原因 · ${compactSessionError}`
+            : '点击展开失败原因与恢复操作',
+          expandable: true,
+        })
+      }
+    }
+    return buildHeaderStatusPill()
+  }
 
   const headerInlineMeta = sessionSwitcher ? (
     <div className="te-inline-meta">
@@ -1300,6 +1363,7 @@ export function TaskExecutionStage({
             headerTitle={resolvedTaskTitle}
             headerInlineMeta={headerInlineMeta}
             headerTrailingActions={headerStatusPill}
+            renderHeaderTrailingStatus={renderHeaderTrailingStatus}
             headerStageControls={headerStageControls}
             overflowActions={overflowActions}
             headerExtra={urgentAlerts}
@@ -1339,6 +1403,7 @@ function PreConfiguredLockedChat({
   headerTitle,
   headerInlineMeta,
   headerTrailingActions,
+  renderHeaderTrailingStatus,
   headerStageControls,
   overflowActions,
   headerExtra,
@@ -1364,6 +1429,7 @@ function PreConfiguredLockedChat({
   headerTitle?: string
   headerInlineMeta?: JSX.Element
   headerTrailingActions?: ReactNode
+  renderHeaderTrailingStatus?: NonNullable<EmbeddedCruxChatConfig['lockedThread']>['renderHeaderTrailingStatus']
   headerStageControls?: ReactNode
   overflowActions?: (close: () => void) => JSX.Element
   headerExtra?: JSX.Element
@@ -1397,6 +1463,7 @@ function PreConfiguredLockedChat({
         headerTitle,
         headerInlineMeta,
         headerTrailingActions,
+        renderHeaderTrailingStatus,
         headerStageControls,
         overflowActions,
         headerExtra,
@@ -1423,6 +1490,7 @@ function PreConfiguredLockedChat({
       headerTaskKey,
       headerTitle,
       headerTrailingActions,
+      renderHeaderTrailingStatus,
       hideCloseButton,
       hideDuplicateTitle,
       lockedAgentId,

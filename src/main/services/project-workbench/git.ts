@@ -4,11 +4,11 @@ import { DaemonError } from '@main/platform/errors'
 import { assertGitReadSafety, gitReadonlyFileDiff } from '@main/services/devtools-git'
 import { checkedGit, GIT_DIFF_CAP, parseNumstat, readGit } from '@main/services/git-readonly-reader'
 import { gitWorkspace } from '@main/services/git-workspace'
-import { checkedDirectory, pathKey, readRegular } from '@main/services/private-conversations/files'
+import { FileSizeLimitError, checkedDirectory, pathKey, readRegular } from '@main/services/private-conversations/files'
 import type { ProjectWorkbenchFileStat, ProjectWorkbenchStats } from '@shared/conversation/project-workbench'
-import type { GitWorkspaceSnapshot } from '@shared/git-workspace'
+import type { GitWorkspaceShelfKind, GitWorkspaceSnapshot } from '@shared/git-workspace'
 import { WorkbenchError } from './errors'
-import { workbenchPath } from './files'
+import { workbenchPath, workbenchPathAllowed } from './files'
 
 const diffOptions = ['--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=all', '-M', '-l200']
 const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/
@@ -125,11 +125,15 @@ export async function workbenchStats(root: string, git: GitWorkspaceSnapshot, cu
   if (!objectId.test(base)) throw new DaemonError('E_IO', '无法核对 Git 差异基点。')
   const tracked = await checkedGit(root, ['diff', ...diffOptions, '--numstat', '-z', base, '--'])
   const files = parseNumstat(tracked.out)
-  const attributes = await untrackedBinaryAttributes(root, git.untracked)
+  // A file that may not be read, or is too large to, only loses its own counts.
+  const readable = git.untracked.filter(workbenchPathAllowed)
+  const attributes = await untrackedBinaryAttributes(root, readable)
   current()
   let remaining = untrackedBudget
-  for (const path of git.untracked) {
-    const bytes = untrackedContents(root, path, remaining)
+  for (const path of readable) {
+    let bytes: Buffer
+    try { bytes = untrackedContents(root, path, remaining) }
+    catch (error) { if (error instanceof FileSizeLimitError) continue; throw error }
     remaining -= bytes.length
     files.push(untrackedStat(path, bytes, attributes.get(path)))
   }
@@ -157,7 +161,7 @@ export async function workbenchBranchStats(root: string, branch: string, snapsho
 }
 
 export async function workbenchDiff(
-  root: string, path: string, mode: 'staged' | 'unstaged' | 'untracked' | 'branch', baseBranch: string | undefined, current: () => void,
+  root: string, path: string, mode: 'uncommitted' | 'untracked' | 'branch', baseBranch: string | undefined, current: () => void,
 ) {
   workbenchPath(path)
   const git = await workbenchGitStatus(root, current)
@@ -184,18 +188,75 @@ export async function workbenchDiff(
     return { ok: true as const, path, staged: false, added: file.additions, removed: file.deletions,
       binary: file.binary, diff: result.out, truncated: result.truncated }
   }
-  const staged = mode === 'staged'
-  const entry = (staged ? git.staged : git.unstaged).find(change => change.path === path)
+  const entry = [...git.staged, ...git.unstaged].find(change => change.path === path)
   if (!entry) throw new WorkbenchError('E_NOT_FOUND', '原文件不再属于所选改动。')
   current()
-  if (!entry.origPath) return gitReadonlyFileDiff(root, path, staged)
-  const paths = [workbenchPath(entry.origPath), entry.path]
-  const args = ['diff', ...diffOptions, ...(staged ? ['--cached'] : [])]
+  if (!git.head) return gitReadonlyFileDiff(root, path, true)
+  await assertGitReadSafety(root)
+  const paths = [...(entry.origPath ? [workbenchPath(entry.origPath)] : []), path]
+  const args = ['diff', ...diffOptions, git.head]
   const stats = parseNumstat((await checkedGit(root, [...args, '--numstat', '-z', '--', ...paths])).out)
   const file = stats.find(change => change.path === path)
   const patch = await checkedGit(root, [...args, '--', ...paths], { maxBytes: GIT_DIFF_CAP, allowTruncated: true })
-  return { ok: true as const, path, staged, added: file?.additions ?? 0, removed: file?.deletions ?? 0, binary: file?.binary ?? false,
+  return { ok: true as const, path, staged: false, added: file?.additions ?? 0, removed: file?.deletions ?? 0, binary: file?.binary ?? false,
     diff: patch.out, truncated: patch.truncated }
+}
+
+/** Files kept by one shelf entry, new ones included. */
+export async function workbenchShelfStats(root: string, id: string, kind: GitWorkspaceShelfKind): Promise<ProjectWorkbenchStats> {
+  if (!(await gitWorkspace.shelf(root)).some(entry => entry.id === id && entry.kind === kind)) throw new WorkbenchError('E_NOT_FOUND', '这份改动已不在列表中，请刷新。')
+  await assertGitReadSafety(root)
+  const [base, , created] = (await checkedGit(root, ['rev-list', '--parents', '--max-count=1', id, '--'])).out.trim().split(/\s+/).slice(1)
+  const [saved, added] = await Promise.all([
+    checkedGit(root, ['diff', ...diffOptions, '--numstat', '-z', base, id, '--']),
+    created ? checkedGit(root, ['diff-tree', '-r', '--root', '--no-commit-id', '--numstat', '-z', created]) : null,
+  ])
+  return sum([...parseNumstat(saved.out), ...(added ? parseNumstat(added.out) : [])])
+}
+
+const MATERIAL_BUDGET = 22_000
+const MATERIAL_FILE_LIMIT = 40
+const MATERIAL_NAME_LIMIT = 200
+/** Beyond the protected paths: files whose text may hold credentials are named to the model, never quoted. */
+const SECRET_FILE = /(?:^|\/)(?:\.npmrc|\.netrc|id_[a-z0-9]+|[^/]*(?:secret|credential|token)[^/]*\.(?:json|ya?ml|txt|ini|toml)|[^/]*\.keystore)$/i
+
+/** What a commit message can be written from: the chosen files, a fair share of each one's diff and recent subjects. */
+export async function workbenchCommitMaterial(root: string, paths: readonly string[], draft: string | undefined, current: () => void): Promise<string> {
+  const git = await workbenchGitStatus(root, current)
+  await assertGitReadSafety(root)
+  const untracked = new Set(git.untracked)
+  const changed = new Map([...git.staged, ...git.unstaged].map(item => [item.path, item]))
+  const chosen = [...new Set(paths)].filter(path => untracked.has(path) || changed.has(path))
+  if (chosen.length === 0) throw new WorkbenchError('E_NOT_FOUND', '所选文件已不在当前改动中，请刷新。')
+  const quoted = chosen.filter(path => workbenchPathAllowed(path) && !SECRET_FILE.test(path)).slice(0, MATERIAL_FILE_LIMIT)
+  const share = Math.max(500, Math.floor(MATERIAL_BUDGET / Math.max(1, quoted.length)))
+  const parts: string[] = []
+  let left = MATERIAL_BUDGET
+  for (const path of quoted) {
+    if (left <= 0) break
+    let content: string
+    if (untracked.has(path) || !git.head) {
+      let bytes: Buffer
+      try { bytes = readRegular(root, path, untrackedBudget).bytes.subarray(0, share * 4) }
+      catch (error) { if (error instanceof FileSizeLimitError) continue; throw error }
+      content = bytes.includes(0) ? '(binary)' : `new file\n${bytes.toString('utf8')}`
+    } else {
+      const origin = changed.get(path)?.origPath
+      const diff = await checkedGit(root, ['diff', ...diffOptions, '-U1', git.head, '--', ...(origin ? [workbenchPath(origin)] : []), path], { maxBytes: share * 4, allowTruncated: true })
+      content = diff.out.replace(/^(?:diff --git|index |--- |\+\+\+ ).*\n/gm, '')
+    }
+    const clipped = content.length > share ? `${content.slice(0, share)}\n…` : content
+    left -= clipped.length
+    parts.push(`## ${path}\n${clipped}`)
+    current()
+  }
+  const recent = git.head ? (await checkedGit(root, ['log', '--max-count=10', '--no-merges', '--format=%s'])).out.trim() : ''
+  const names = chosen.slice(0, MATERIAL_NAME_LIMIT).map(path => `${untracked.has(path) ? 'A' : (changed.get(path)!.x + changed.get(path)!.y).trim() || 'M'} ${path}`)
+  return [
+    `<recent>\n${recent.slice(0, 2000)}\n</recent>`,
+    ...(draft?.trim() ? [`<draft>\n${draft.trim()}\n</draft>`] : []),
+    `<changes>\n${names.join('\n').slice(0, 10_000)}${chosen.length > names.length ? `\n(共 ${chosen.length} 个文件)` : ''}\n\n${parts.join('\n\n')}\n</changes>`,
+  ].join('\n\n')
 }
 
 export async function registeredGitWorktrees(root: string): Promise<string[]> {
