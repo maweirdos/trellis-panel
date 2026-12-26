@@ -10,6 +10,7 @@ import { conversationAttachmentDraftScope } from '@main/services/conversation/at
 import { prepareConversationKnowledge } from '@main/services/conversation/attachments/knowledge'
 import { CheckpointService } from '@main/services/conversation/orchestration/CheckpointService'
 import { CommandRouter } from '@main/services/conversation/orchestration/CommandRouter'
+import { CommitMessageService } from '@main/services/conversation/orchestration/CommitMessageService'
 import {
   ContextHandoff, isSlashCommandMessage, preparePortableHistory, renderPortableHistory, type PortableHistory,
 } from '@main/services/conversation/orchestration/ContextHandoff'
@@ -53,6 +54,7 @@ import {
 } from '@main/services/conversation/orchestration/RestartContinuation'
 import { RunFinalizationService } from '@main/services/conversation/orchestration/RunFinalizationService'
 import { RuntimeRequestService } from '@main/services/conversation/orchestration/RuntimeRequestService'
+import { TextTaskRunner } from '@main/services/conversation/orchestration/TextTaskRunner'
 import { ThreadCommands, lifecycleEvent, type ThreadEffectRow } from '@main/services/conversation/orchestration/ThreadCommands'
 import { compactionFromPayload, ThreadContinuation } from '@main/services/conversation/orchestration/ThreadContinuation'
 import { completeThreadDeletion, recordThreadDeletionDetach } from '@main/services/conversation/orchestration/ThreadDeletion'
@@ -245,6 +247,7 @@ export class ConversationRuntime {
   private readonly searchService: ThreadSearchService
   private readonly titleService: ThreadTitleService
   private readonly reasoningTranslation: ReasoningTranslationService
+  private readonly commitMessages: CommitMessageService
   private readonly turnStart: ProviderTurnStartService
   private readonly commandRouter: CommandRouter<ActiveTurn, CommandAuthority>
   private readonly storageId: string
@@ -421,14 +424,15 @@ export class ConversationRuntime {
     this.searchIndex.ensureBackfilled()
     this.searchService = new ThreadSearchService(this.database, this.searchIndex)
     this.titleService = new ThreadTitleService(this.database, this.eventSink, this.commands, this.searchIndex, ports.generateTitle)
-    this.reasoningTranslation = new ReasoningTranslationService({
-      database: this.database,
+    const textTasks = new TextTaskRunner({
       sessions: this.sessions,
       directory: ports.directory,
       deadlines: this.deadlines,
       shutdownSignal: this.shutdownController.signal,
       getDriver: instanceId => this.driverRegistry.get(instanceId),
     })
+    this.reasoningTranslation = new ReasoningTranslationService(this.database, textTasks)
+    this.commitMessages = new CommitMessageService(this.database, textTasks)
     this.turnStart = new ProviderTurnStartService({
       projections: this.projections,
       sessions: this.sessions,
@@ -3177,6 +3181,18 @@ export class ConversationRuntime {
       throw new DaemonError('E_CONFLICT', '会话不存在或不属于当前工程。')
     }
     return this.reasoningTranslation.translate(input, assertCurrent)
+  }
+
+  async draftCommitMessage(
+    input: { readonly threadId: string; readonly material: string },
+    authority: ConversationAuthority,
+    assertCurrent: () => void,
+  ): Promise<string> {
+    this.ports.assertOwner()
+    if (!this.commands.hasThread(input.threadId, authority)) {
+      throw new DaemonError('E_CONFLICT', '会话不存在或不属于当前工程。')
+    }
+    return this.commitMessages.draft(input, assertCurrent)
   }
 
   readThread(threadId: string, ownerId: string, spaceId: string, projectId: string, cwd?: string): ConversationThreadSnapshot | null {

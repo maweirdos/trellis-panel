@@ -875,6 +875,12 @@ export async function install(ports: DaemonCapabilityKernelPorts): Promise<Conve
           if (authority.taskWritable === false) throw new DaemonError('E_DENIED', '任务当前不可启动引擎。')
           return conversation.translateReasoning(input, authority, authority.assertSpawnCurrent)
         }
+        case 'runtime.conversationDraftCommitMessage': {
+          const input = runtimeBodies[method].parse(raw)
+          const authority = await scopedConversation()
+          if (authority.taskWritable === false) throw new DaemonError('E_DENIED', '任务当前不可启动引擎。')
+          return conversation.draftCommitMessage(input, authority, authority.assertSpawnCurrent)
+        }
         case 'runtime.conversationRead': {
           const input = runtimeBodies[method].parse(raw)
           const authority = await scopedConversation()

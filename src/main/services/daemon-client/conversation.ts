@@ -139,6 +139,13 @@ export const translateConversationReasoning = async (
   } catch (error) { return failure(error) }
 }
 
+/** Throws like the workbench call it belongs to, so its failure is reported in one place. */
+export const draftConversationCommitMessage = (
+  root: string,
+  input: RuntimeBody<'runtime.conversationDraftCommitMessage'>,
+  isCurrent?: () => boolean,
+): Promise<string> => runtimeCall<string, 'runtime.conversationDraftCommitMessage'>(root, 'runtime.conversationDraftCommitMessage', input, undefined, isCurrent)
+
 export const readConversationThread = async (
   root: string,
   threadId: string,

@@ -124,6 +124,7 @@ export const runtimeBodies = {
     ignoreWhitespace: z.boolean().optional(),
   }),
   'runtime.conversationTranslateReasoning': taskConversation.extend({ threadId: id, itemId: z.string().min(1).max(200) }),
+  'runtime.conversationDraftCommitMessage': taskConversation.extend({ threadId: id, material: z.string().min(1).max(40_000) }),
   'runtime.conversationRead': taskConversation.extend({ threadId: z.string().min(1).max(200), artifactMcp: openArtifactMcpGrantSchema.optional() }),
   'runtime.conversationCommand': taskConversation.extend({ commandId: z.string().uuid() }),
   'runtime.conversationEvents': taskConversation.extend({
