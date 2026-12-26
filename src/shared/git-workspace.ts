@@ -9,9 +9,17 @@ export const gitWorkspaceStatusSchema = z.object({ expectedRoot: text }).strict(
 export const gitWorkspaceDiffSchema = z.object({ expectedRoot: text, path: text, staged: z.boolean(), untracked: z.boolean().optional() }).strict()
 const mutationFields = { expectedRoot: text, revision: z.string().regex(/^[a-f0-9]{64}$/), confirm: z.literal(true), taskContext: cruxDevelopmentTargetSchema.optional() }
 export const gitWorkspacePathsSchema = z.object({ ...mutationFields, paths: z.array(text).min(1).max(GIT_WORKSPACE_LIMITS.paths) }).strict()
-export const gitWorkspaceCommitSchema = z.object({ ...mutationFields, message: z.string().trim().min(1).max(GIT_WORKSPACE_LIMITS.messageBytes) }).strict()
-export const gitWorkspaceIntegrateSchema = gitWorkspaceCommitSchema.omit({ taskContext: true }).extend({
-  sourceHead: z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/),
+export const gitWorkspaceCommitSchema = z.object({ ...mutationFields, message: z.string().trim().min(1).max(GIT_WORKSPACE_LIMITS.messageBytes),
+  /** Commit only these files as they are on disk; everything else staged stays staged. */
+  paths: z.array(text).min(1).max(GIT_WORKSPACE_LIMITS.paths).optional() }).strict()
+const objectId = z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/)
+/** `stash` is the repository's own stash list; `discard` holds recently discarded files for a week. */
+export const gitWorkspaceShelfKindSchema = z.enum(['stash', 'discard'])
+export const gitWorkspaceShelveSchema = gitWorkspacePathsSchema.extend({ kind: gitWorkspaceShelfKindSchema, label: z.string().max(200).optional() }).strict()
+export const gitWorkspaceShelfEntrySchema = z.object({ ...mutationFields, id: objectId, kind: gitWorkspaceShelfKindSchema }).strict()
+export const gitWorkspaceKeepShelfSchema = gitWorkspaceShelfEntrySchema.extend({ label: z.string().min(1).max(500), branch: z.string().max(250).nullable() }).strict()
+export const gitWorkspaceIntegrateSchema = gitWorkspaceCommitSchema.omit({ taskContext: true, paths: true }).extend({
+  sourceHead: objectId,
 })
 export const gitWorkspaceCreateBranchSchema = z.object({ ...mutationFields, name: z.string().trim().min(1).max(250), switchAfter: z.boolean().default(false) }).strict()
 export const gitWorkspaceSwitchBranchSchema = z.object({ ...mutationFields, name: z.string().trim().min(1).max(250) }).strict()
@@ -60,7 +68,21 @@ export interface GitWorkspaceSnapshot {
 }
 export type GitWorkspaceFailure = IpcFail & { root?: string; uncertain?: boolean; mutationCompleted?: boolean; committed?: string }
 export type GitWorkspaceStatusResult = { ok: true; root: string; snapshot: GitWorkspaceSnapshot } | GitWorkspaceFailure
-export type GitWorkspaceMutationResult = { ok: true; root: string; snapshot: GitWorkspaceSnapshot; message: string; committed?: string } | GitWorkspaceFailure
+export type GitWorkspaceShelfKind = z.infer<typeof gitWorkspaceShelfKindSchema>
+export interface GitWorkspaceShelfEntry {
+  readonly id: string
+  readonly kind: GitWorkspaceShelfKind
+  readonly label: string
+  readonly branch: string | null
+  readonly at: number
+}
+export type GitWorkspaceMutationResult = {
+  ok: true; root: string; snapshot: GitWorkspaceSnapshot; message: string; committed?: string
+  /** What shelving created. */
+  shelved?: Pick<GitWorkspaceShelfEntry, 'id' | 'kind'>
+  /** Files that came back from the shelf. */
+  paths?: string[]
+} | GitWorkspaceFailure
 export type GitWorkspaceDiffResult = ({ ok: true; root: string } & GitReadonlyFileDiff) | GitWorkspaceFailure
 
 export interface GitWorkspaceReview {

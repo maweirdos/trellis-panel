@@ -8,6 +8,7 @@ import { fetchRemote } from '@main/services/git-workspace/procedures/fetch'
 import { integrate } from '@main/services/git-workspace/procedures/integrate'
 import { pullFastForward } from '@main/services/git-workspace/procedures/pull'
 import { push } from '@main/services/git-workspace/procedures/push'
+import { dropShelf, keepShelf, shelf, shelve, unshelve } from '@main/services/git-workspace/procedures/shelve'
 import { stage } from '@main/services/git-workspace/procedures/stage'
 import { status } from '@main/services/git-workspace/procedures/status'
 import { switchBranch } from '@main/services/git-workspace/procedures/switch-branch'
@@ -20,6 +21,7 @@ import { cleanupNativeWorkcopyCommands } from '@main/services/workcopy-use/nativ
 import {
   gitWorkspaceCreateBranchSchema,
   type GitWorkspaceMutationResult,
+  type GitWorkspaceShelfEntry,
   type GitWorkspaceStatusResult,
 } from '@shared/git-workspace'
 import { IpcErrorCode } from '@shared/ipc-errors'
@@ -107,6 +109,22 @@ export class GitWorkspaceService {
   }
   commit(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
     return commit(this.context('git-mutation', options), root, input, options)
+  }
+  shelf(root: string): Promise<GitWorkspaceShelfEntry[]> {
+    return shelf(root)
+  }
+  // Only the named files change, as an editor would change them, so running services may stay.
+  shelve(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
+    return shelve(this.context('git-mutation', options), root, input, options)
+  }
+  unshelve(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
+    return unshelve(this.context('git-mutation', options), root, input, options)
+  }
+  dropShelf(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
+    return dropShelf(this.context('git-mutation', options), root, input, options)
+  }
+  keepShelf(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
+    return keepShelf(this.context('git-mutation', options), root, input, options)
   }
   integrate(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
     return integrate(this.context('tree-change', options), root, input, options)
