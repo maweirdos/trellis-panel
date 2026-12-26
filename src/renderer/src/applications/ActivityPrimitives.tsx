@@ -2,6 +2,8 @@ import { clsx } from 'clsx'
 import { ShieldAlert } from 'lucide-react'
 import { useEffect, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
+import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
+import { useRetainedValue } from '@/my/ui'
 import {
   formatCompactElapsed,
   type ActivityDiffSummary,
@@ -102,56 +104,59 @@ export interface ActivityPeekPayload {
   readonly anchorRect: { readonly top: number; readonly right: number; readonly height: number }
 }
 
-/** 侧栏悬停视觉速览卡：延迟 220ms 轻弹呈现，仅展示图形、命令、Diff 等纯视觉事实，零解释废话。 */
+/** 侧栏悬停视觉速览卡：延迟 220ms 轻弹呈现，usePresence 双态进退场，仅展示图形、命令、Diff 等纯视觉事实。 */
 export function ActivityHoverPeek({
   payload,
 }: {
   readonly payload: ActivityPeekPayload | null
 }): JSX.Element | null {
-  if (!payload || typeof document === 'undefined') return null
+  const presence = usePresence(Boolean(payload), MOTION_EXIT_MS)
+  const active = useRetainedValue(payload)
+  if (!presence.mounted || !active || typeof document === 'undefined') return null
   const host = document.querySelector<HTMLElement>('.my-root') ?? document.body
 
   const estimatedHeight = 96
   const viewportHeight = window.innerHeight
-  const rawTop = payload.anchorRect.top + payload.anchorRect.height / 2 - estimatedHeight / 2
+  const rawTop = active.anchorRect.top + active.anchorRect.height / 2 - estimatedHeight / 2
   const top = Math.max(56, Math.min(viewportHeight - estimatedHeight - 16, rawTop))
-  const left = Math.min(window.innerWidth - 296, payload.anchorRect.right + 10)
+  const left = Math.min(window.innerWidth - 296, active.anchorRect.right + 10)
 
   return createPortal(
     <div
       className="my-activity-peek"
+      data-state={presence.state}
       role="tooltip"
       style={{ top: `${Math.round(top)}px`, left: `${Math.round(left)}px` }}
     >
       <div className="my-activity-peek-head">
-        <ActivityGlyph kind={payload.kind} size="sm" />
-        <span className="my-activity-key">{payload.displayKey}</span>
-        {payload.isHighRisk && (
+        <ActivityGlyph kind={active.kind} size="sm" />
+        <span className="my-activity-key">{active.displayKey}</span>
+        {active.isHighRisk && (
           <ShieldAlert size={12} className="shrink-0 text-my-danger-text" aria-hidden="true" />
         )}
         <ElapsedClock
-          sinceMs={payload.startedAtMs}
-          active={payload.kind === 'running' || payload.kind === 'queued' || payload.kind === 'approval'}
+          sinceMs={active.startedAtMs}
+          active={active.kind === 'running' || active.kind === 'queued' || active.kind === 'approval'}
           className="ml-auto font-mono text-my-2xs text-my-tertiary"
         />
       </div>
-      <div className="my-item-title my-activity-peek-title">{payload.title}</div>
-      {payload.commandPreview && (
-        <div className="my-activity-cmd is-compact" title={payload.commandPreview}>
-          <code>{payload.commandPreview}</code>
+      <div className="my-item-title my-activity-peek-title">{active.title}</div>
+      {active.commandPreview && (
+        <div className="my-activity-cmd is-compact" title={active.commandPreview}>
+          <code>{active.commandPreview}</code>
         </div>
       )}
-      {!payload.commandPreview && payload.stepPreview && (
-        <div className="my-activity-cmd is-compact" title={payload.stepPreview}>
-          <code>{payload.stepPreview}</code>
+      {!active.commandPreview && active.stepPreview && (
+        <div className="my-activity-cmd is-compact" title={active.stepPreview}>
+          <code>{active.stepPreview}</code>
         </div>
       )}
-      {!payload.commandPreview && payload.errorCode && (
-        <div className="my-activity-err-code">{payload.errorCode}</div>
+      {!active.commandPreview && active.errorCode && (
+        <div className="my-activity-err-code">{active.errorCode}</div>
       )}
-      {payload.diff && (
+      {active.diff && (
         <div className="mt-1.5">
-          <DiffRatioBlocks diff={payload.diff} compact />
+          <DiffRatioBlocks diff={active.diff} compact />
         </div>
       )}
     </div>,

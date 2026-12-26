@@ -15,9 +15,14 @@ import { ProcessStatus, ReadinessStatus } from './ApplicationList'
 import { ApplicationRunFacts } from './ApplicationRunFacts'
 import { InstanceOutput } from './InstanceOutput'
 import {
+  acknowledgeFailedSession,
   buildActivitySections,
   computeTopbarActivitySummary,
+  dismissFailedSession,
   dismissReviewSession,
+  useAcknowledgedFailedSessions,
+  useActiveActivityFocuses,
+  useDismissedFailedSessions,
   useDismissedReviewSessions,
 } from './activity-model'
 import { instanceKey, operateInstance, refreshApplicationInstances, runReceiptMessage, useApplicationInstances } from './useApplicationInstances'
@@ -73,7 +78,10 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
   const page = useApp((s) => s.page)
   const cruxModule = useCrux((s) => s.module)
   const focusedThread = useAgentChatBridge((s) => s.focusedThread)
+  const activeFocuses = useActiveActivityFocuses()
   const dismissedReviews = useDismissedReviewSessions()
+  const dismissedFailed = useDismissedFailedSessions()
+  const acknowledgedFailed = useAcknowledgedFailedSessions()
 
   useEffect(() => ensureExecutionsSubscribed(), [ensureExecutionsSubscribed])
 
@@ -83,10 +91,28 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
       buildActivitySections(executionSessions, {
         focused: focusedThread ? { threadId: focusedThread.threadId, sessionId: focusedThread.sessionId } : null,
         isViewingChat,
+        focusedTargets: activeFocuses,
         dismissedReviews,
+        dismissedFailed,
+        acknowledgedFailed,
       }),
-    [dismissedReviews, executionSessions, focusedThread, isViewingChat],
+    [acknowledgedFailed, activeFocuses, dismissedFailed, dismissedReviews, executionSessions, focusedThread, isViewingChat],
   )
+
+  useEffect(() => {
+    const acknowledgeVisibleFocusedFailures = (): void => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return
+      for (const item of sections.needsAction) {
+        if (item.kind === 'failed' && item.isFocused && !item.isAcknowledged) {
+          acknowledgeFailedSession(item.session)
+        }
+      }
+    }
+    acknowledgeVisibleFocusedFailures()
+    if (typeof document === 'undefined') return
+    document.addEventListener('visibilitychange', acknowledgeVisibleFocusedFailures)
+    return () => document.removeEventListener('visibilitychange', acknowledgeVisibleFocusedFailures)
+  }, [sections.needsAction])
 
   const uncertain = state.receipts.some((item) => item.unknown || item.result?.ok === false)
   const serviceHasWarning = Boolean(state.error || state.partial || uncertain)
@@ -161,11 +187,13 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
   const pillTooltip = !hasIpc
     ? '工作活动 (Alt+A)'
     : topbarSummary.tone === 'idle'
-      ? topbarSummary.reviewCount > 0
-        ? `工作活动 · ${topbarSummary.reviewCount} 项待处理改动 (Alt+A)`
-        : topbarSummary.hasServices
-          ? `工作活动 · ${topbarSummary.serviceCount} 个本机服务 (Alt+A)`
-          : '工作活动 (Alt+A)'
+      ? topbarSummary.activeCount > 0
+        ? `工作活动 · ${topbarSummary.activeCount} 项进行中 (Alt+A)`
+        : topbarSummary.reviewCount > 0
+          ? `工作活动 · ${topbarSummary.reviewCount} 项待处理改动 (Alt+A)`
+          : topbarSummary.hasServices
+            ? `工作活动 · ${topbarSummary.serviceCount} 个本机服务 (Alt+A)`
+            : '工作活动 (Alt+A)'
       : `工作活动 · ${topbarSummary.count} ${topbarSummary.label} (Alt+A)`
   const deliverySession = deliveryDialog
     ? executionSessions.find((item) => item.id === deliveryDialog.sessionId) ?? null
@@ -287,6 +315,7 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
             onApplyDelivery={(session) => setDeliveryDialog({ kind: 'apply', sessionId: session.id })}
             onCommitDelivery={(session) => setDeliveryDialog({ kind: 'commit', sessionId: session.id })}
             onDismissReview={(session) => dismissReviewSession(session)}
+            onDismissFailed={(session) => dismissFailedSession(session)}
           />
         </span>
       ) : (

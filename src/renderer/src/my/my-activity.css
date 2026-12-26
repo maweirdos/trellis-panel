@@ -734,6 +734,17 @@
   }
 }
 
+@keyframes my-activity-peek-out {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(calc(-1 * var(--my-motion-shift-xs)), 0, 0) scale(var(--my-motion-tooltip-scale));
+  }
+}
+
 .my-root .my-activity-peek {
   position: fixed;
   z-index: var(--my-z-tooltip);
@@ -745,6 +756,10 @@
   box-shadow: var(--my-shadow-overlay-100), var(--my-surface-rim);
   pointer-events: none;
   animation: my-activity-peek-in var(--my-motion-fast) var(--my-ease-spring) backwards;
+}
+
+.my-root .my-activity-peek[data-state='closing'] {
+  animation: my-activity-peek-out var(--my-motion-exit) var(--my-ease-exit) both;
 }
 
 .my-root .my-activity-peek-head {

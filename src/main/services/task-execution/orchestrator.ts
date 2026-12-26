@@ -999,15 +999,20 @@ export class TaskExecutionOrchestrator {
           error: '原发送或工具结果待核对，已保留现场。',
         }
       } else if (!settledTaskStatus(latestRun)) {
+        const activeRunStartedAt = toIsoTimestamp(
+          latestRun.workStartedAt ?? latestRun.startedAt ?? latestRun.requestedAt,
+          next.activeRunId === latestRun.id && next.activeRunStartedAt ? next.activeRunStartedAt : now,
+        )
         next = {
           ...next,
           activeRunId: latestRun.id,
+          activeRunStartedAt,
           status: next.stopIntent || latestRun.lifecycle?.stopRequested ? 'stopping' : 'running',
           finishedAt: undefined,
           error: undefined,
         }
       } else {
-        next = { ...next, activeRunId: undefined, error: undefined }
+        next = { ...next, activeRunId: undefined, activeRunStartedAt: undefined, error: undefined }
         if (runStatus === 'failed') {
           const cached = this.runFailureCache.get(next.id)?.get(latestRun.id)
           const extracted = extractRunFailureMessage(latestRun, cached)
@@ -1358,6 +1363,7 @@ export class TaskExecutionOrchestrator {
       status: initialFinalStatus,
       ...(immediateReceipt ? { contextReceipt: immediateReceipt } : {}),
       activeRunId: undefined,
+      activeRunStartedAt: undefined,
       stopIntent: undefined,
       error: terminalStatus === 'failed' ? runError ?? current.error : current.error,
       updatedAt: now,
@@ -1461,6 +1467,7 @@ export class TaskExecutionOrchestrator {
           ...session,
           threadId: receipt.threadId,
           activeRunId: receipt.runId,
+          activeRunStartedAt: session.activeRunStartedAt ?? recoveredAt,
           turnDelivery: { ...original, runId: receipt.runId },
           ...(admittedReceipt ? { contextReceipt: admittedReceipt } : {}),
           updatedAt: recoveredAt,
@@ -2301,6 +2308,7 @@ export class TaskExecutionOrchestrator {
         status: 'running',
         threadId: threadRes.threadId,
         activeRunId: threadRes.runId ?? undefined,
+        activeRunStartedAt: runningAt,
         ...(admittedReceipt ? { contextReceipt: admittedReceipt } : {}),
         stopIntent: this.sessions.get(sessionId)?.stopIntent,
         steps: initialSession.steps.map((step) =>
@@ -2466,6 +2474,7 @@ export class TaskExecutionOrchestrator {
         ...session,
         status: unknown ? 'reconciling' : 'running',
         activeRunId: matched && receipt.runId ? receipt.runId : session.activeRunId,
+        activeRunStartedAt: unknown ? session.activeRunStartedAt : now,
         turnDelivery: nextTurnDelivery,
         ...(nextContextReceipt ? { contextReceipt: nextContextReceipt } : {}),
         engine: {
@@ -2548,6 +2557,9 @@ export class TaskExecutionOrchestrator {
         activeRunId: isSteer && steerTargetRunId
           ? steerTargetRunId
           : matched ? receipt.runId : session.activeRunId,
+        activeRunStartedAt: isSteer
+          ? (session.activeRunStartedAt ?? now)
+          : (unknown ? session.activeRunStartedAt : now),
         turnDelivery: nextTurnDelivery,
         ...(nextContextReceipt ? { contextReceipt: nextContextReceipt } : {}),
         sourceDigest: session.sourceDigest,
@@ -2733,6 +2745,7 @@ export class TaskExecutionOrchestrator {
             status: 'running',
             threadId: threadRes.threadId,
             activeRunId: threadRes.runId ?? undefined,
+            activeRunStartedAt: admittedAt,
             ...(admittedReceipt ? { contextReceipt: admittedReceipt } : {}),
             brief: snapshot
               ? {
@@ -2873,6 +2886,7 @@ export class TaskExecutionOrchestrator {
             ...(session.turnDelivery && { stopIntent: session.stopIntent ?? { commandId: randomUUID() } }),
             queueReason: undefined,
             activeRunId: undefined,
+            activeRunStartedAt: undefined,
             updatedAt: now,
             finishedAt: session.turnDelivery ? undefined : now,
           })

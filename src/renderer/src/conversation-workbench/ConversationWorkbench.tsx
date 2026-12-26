@@ -8,6 +8,7 @@ import { ConversationSidebar } from '@/acp/ConversationSidebar'
 import { ConversationWorkspaceHeader } from '@/acp/ConversationWorkspaceHeader'
 import { canInspectManagedWorkflow, ManagedWorkflowRecovery } from '@/acp/workflow/ManagedWorkflowRecovery'
 import { api, hasIpc } from '@/api'
+import { registerActiveActivityFocus } from '@/applications/activity-model'
 import { AdoptThreadModal, AdoptedThreadBar } from '@/bot-assistant/AdoptedThreadBar'
 import type { AssistantDrawerTab } from '@/bot-assistant/AssistantCompanionDrawer'
 import { AssistantHealthStrip } from '@/bot-assistant/AssistantHealthStrip'
@@ -2468,6 +2469,13 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     })
     return () => clearComposerBridge(terminalBridgeId)
   }, [archivedThread, canInteract, composer.draftKey, hostThreadId, interactive, root, task, terminalBridgeId, terminalContext.options, terminalConversationKey, terminalCwd, terminalDisplayLabel, writable])
+  useEffect(() => {
+    if (!interactive || !selectedThread?.id) return
+    return registerActiveActivityFocus({
+      threadId: selectedThread.id,
+      ...(linkedSession?.id ? { sessionId: linkedSession.id } : {}),
+    })
+  }, [interactive, linkedSession?.id, selectedThread?.id])
   const activeThreadRecord = useMemo(() => {
     const id = projection?.thread.id
     if (!id) return null

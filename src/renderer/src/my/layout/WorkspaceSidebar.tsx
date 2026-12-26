@@ -4,7 +4,13 @@ import { useEffect, useLayoutEffect, useState, type JSX, type ReactNode } from '
 import { useShallow } from 'zustand/react/shallow'
 import { retainAgentUpdateCenter, useAgentUpdateCenter } from '@/acp/useAgentUpdateCenter'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '@/acp/useRuntimeInventoryRefresh'
-import { buildActivitySections } from '@/applications/activity-model'
+import {
+  buildActivitySections,
+  useAcknowledgedFailedSessions,
+  useActiveActivityFocuses,
+  useDismissedFailedSessions,
+  useDismissedReviewSessions,
+} from '@/applications/activity-model'
 import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import { inboxGroups, useCrux } from '@/crux/store'
 import { GUIDE_ANCHORS, guideAnchorProps, type GuideAnchorId } from '@/my/guides/anchors'
@@ -53,6 +59,10 @@ export function WorkspaceSidebar(): JSX.Element {
   const sidebarCollapsed = useMy((state) => state.sidebarCollapsed)
   const sessions = useTaskExecutions((state) => state.sessions)
   const ensureExecutionsSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
+  const activeFocuses = useActiveActivityFocuses()
+  const dismissedReviews = useDismissedReviewSessions()
+  const dismissedFailed = useDismissedFailedSessions()
+  const acknowledgedFailed = useAcknowledgedFailedSessions()
   const [readyRuntimeCount, setReadyRuntimeCount] = useState<number>(() => countReadyRuntimes(getRuntimeInventorySnapshot()))
   const { visibleCandidates, activeTasks } = useAgentUpdateCenter()
 
@@ -70,10 +80,19 @@ export function WorkspaceSidebar(): JSX.Element {
     const groups = inboxGroups(cruxSnapshot.inbox, Date.now())
     return groups.unread.important + groups.unread.other
   })() : 0
-  const activitySections = buildActivitySections(sessions, { focused: null, isViewingChat: false })
-  const approvalCount = activitySections.needsAction.filter((item) => item.kind === 'approval').length
-  const failedCount = activitySections.needsAction.filter((item) => item.kind === 'failed').length
-  const runningCount = activitySections.inProgress.length
+  const activitySections = buildActivitySections(sessions, {
+    focused: null,
+    isViewingChat: false,
+    focusedTargets: activeFocuses,
+    dismissedReviews,
+    dismissedFailed,
+    acknowledgedFailed,
+  })
+  const approvalCount = activitySections.needsAction.filter((item) => item.kind === 'approval' && !item.isFocused).length
+  const failedCount = activitySections.needsAction.filter(
+    (item) => item.kind === 'failed' && !item.isFocused && !item.isAcknowledged,
+  ).length
+  const runningCount = activitySections.inProgress.filter((item) => !item.isFocused).length
   const current = activeModule(page)
   const activeRail: ModuleId = page === 'creations'
     ? 'knowledge'

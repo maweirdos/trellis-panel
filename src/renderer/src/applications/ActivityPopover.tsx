@@ -136,12 +136,14 @@ function FailedRow({
   rowRef,
   onHover,
   onOpen,
+  onDismiss,
 }: {
   readonly item: ActivityItem
   readonly highlighted: boolean
   readonly rowRef?: Ref<HTMLDivElement>
   readonly onHover: () => void
   readonly onOpen: (item: ActivityItem) => void
+  readonly onDismiss?: (session: TaskExecutionSession) => void
 }): JSX.Element {
   const showKey = item.displayKey && item.displayKey !== item.title
 
@@ -177,6 +179,18 @@ function FailedRow({
             <span>查看</span>
             <ChevronRight size={12} aria-hidden="true" />
           </Button>
+          {onDismiss && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="my-activity-row-cta"
+              aria-label={`忽略 ${item.displayKey}`}
+              title="忽略"
+              onClick={() => onDismiss(item.session)}
+            >
+              <X size={12} aria-hidden="true" />
+            </Button>
+          )}
         </div>
       </div>
     </div>
@@ -482,6 +496,7 @@ export interface ActivityPopoverProps {
   readonly onApplyDelivery?: (session: TaskExecutionSession) => void
   readonly onCommitDelivery?: (session: TaskExecutionSession) => void
   readonly onDismissReview?: (session: TaskExecutionSession) => void
+  readonly onDismissFailed?: (session: TaskExecutionSession) => void
 }
 
 export function ActivityPopover({
@@ -498,6 +513,7 @@ export function ActivityPopover({
   onApplyDelivery,
   onCommitDelivery,
   onDismissReview,
+  onDismissFailed,
 }: ActivityPopoverProps): JSX.Element | null {
   const presence = usePresence(open, MOTION_POP_EXIT_MS)
   const panelRef = useRef<HTMLDivElement | null>(null)
@@ -758,6 +774,7 @@ export function ActivityPopover({
                         rowRef={isHighlighted ? highlightedRowRef : undefined}
                         onHover={() => hoverItem(idx)}
                         onOpen={openSession}
+                        onDismiss={onDismissFailed}
                       />
                     )
                   })}

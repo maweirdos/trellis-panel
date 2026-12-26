@@ -39,9 +39,17 @@ export function toIsoTimestamp(val: unknown, fallback: string): string {
   if (typeof val === 'string' && val.trim()) {
     return val
   }
-  if (val && typeof val === 'object' && 'epochMillis' in val) {
-    const ms = (val as { epochMillis?: unknown }).epochMillis
-    if (typeof ms === 'number' && Number.isFinite(ms)) {
+  if (typeof val === 'number' && Number.isFinite(val)) {
+    return new Date(val).toISOString()
+  }
+  if (val && typeof val === 'object') {
+    const rec = val as { epochMillis?: unknown; epochMilliseconds?: unknown }
+    const ms = typeof rec.epochMilliseconds === 'number'
+      ? rec.epochMilliseconds
+      : typeof rec.epochMillis === 'number'
+        ? rec.epochMillis
+        : undefined
+    if (ms !== undefined && Number.isFinite(ms)) {
       return new Date(ms).toISOString()
     }
   }

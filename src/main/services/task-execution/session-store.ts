@@ -49,6 +49,7 @@ function recover(session: TaskExecutionSession, now: string): TaskExecutionSessi
     ...session,
     status: 'stopped',
     activeRunId: undefined,
+    activeRunStartedAt: undefined,
     queueReason: undefined,
     ...(contextReceipt && { contextReceipt }),
     updatedAt: now,

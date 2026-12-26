@@ -15,6 +15,7 @@ import {
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
 import { hasIpc } from '@/api'
+import { registerActiveActivityFocus } from '@/applications/activity-model'
 import { assessApprovalRisk } from '@/conversation-workbench/approval-risk'
 import { AgentAvatar } from '@/crux/AgentAvatar'
 import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
@@ -176,6 +177,14 @@ export function TaskExecutionStage({
   const interactionActive = useInteractionActive()
 
   useEffect(() => ensureSubscribed(), [ensureSubscribed])
+
+  useEffect(() => {
+    if (!interactionActive || !session) return
+    return registerActiveActivityFocus({
+      sessionId: session.id,
+      ...(session.threadId ? { threadId: session.threadId } : {}),
+    })
+  }, [interactionActive, session?.id, session?.threadId])
 
   const active = Boolean(session && isSessionActive(session))
   useEffect(() => {

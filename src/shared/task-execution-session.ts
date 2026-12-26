@@ -543,6 +543,7 @@ export const taskExecutionSessionSchema = z.object({
   externalRef: taskExecutionExternalRefSchema.optional(),
   threadId: z.string().min(1).optional(),
   activeRunId: z.string().min(1).optional(),
+  activeRunStartedAt: z.string().min(1).optional(),
   messages: z.array(taskExecutionMessageSchema),
   steps: z.array(taskExecutionStepSchema),
   approvals: z.array(taskExecutionApprovalSchema),
