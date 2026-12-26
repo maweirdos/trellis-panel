@@ -27,6 +27,7 @@ import {
   type ComposerPromptHistoryPosition,
 } from './composerPromptHistory'
 import { conversationError } from './conversation-error'
+import { injectSpaceSkillsIntoWireText, mergeComposerSkills, type ComposerSkillOption } from './inlineSkills'
 import type { PromptSuggestion } from './promptSuggestion'
 import { VoiceInputSetupModal } from './speech/VoiceInputSetupModal'
 import { useComposerSpeech } from './speech/useComposerSpeech'
@@ -92,6 +93,7 @@ export interface ConversationComposerProps {
   readonly promptHistoryMessages?: readonly ComposerPromptHistoryMessage[]
   readonly promptSuggestion?: PromptSuggestion | null
   readonly mentionableThreads?: readonly ComposerMentionableThread[]
+  readonly spaceSkills?: readonly ComposerSkillOption[]
   readonly projectPaths?: ComposerProjectPathTarget
   readonly runtimeMode?: RuntimeMode
   readonly interactionMode?: ProviderInteractionMode
@@ -183,7 +185,7 @@ export function ConversationComposer({
   topDock, topDockVisible = false, topDockKey,
   dockedNotice = null, collapsed = false, quietDisabled = false, suppressModelStatusHint = false, onOpenModelSettings, onPaste, onDrop, onDragOver, previousPrompt,
   promptHistoryMessages, promptSuggestion,
-  taskSection, mentionableThreads = noThreads, projectPaths,
+  taskSection, mentionableThreads = noThreads, spaceSkills, projectPaths,
   runtimeMode = 'approval-required', interactionMode = 'default', onRuntimeModeChange, onInteractionModeChange, modesDisabled = false,
   multiModel,
   onCollaborate,
@@ -294,8 +296,12 @@ export function ConversationComposer({
     if (catalogStatus === 'idle') void refresh()
     else if (selectedInstance && !selectedInstance.read) void ensure(selectedInstanceId)
   }, [catalogStatus, ensure, needsDescriptor, refresh, selectedInstance, selectedInstanceId])
-  const skills = catalog.scopeAllowsSkills && selectedInstanceId
+  const nativeSkills = catalog.scopeAllowsSkills && selectedInstanceId
     ? catalog.suggestionSkills?.(selectedInstanceId) ?? noSkills : noSkills
+  const skills = useMemo(
+    () => catalog.scopeAllowsSkills ? mergeComposerSkills(nativeSkills, spaceSkills) : noSkills,
+    [catalog.scopeAllowsSkills, nativeSkills, spaceSkills],
+  )
   const files = useComposerProjectPaths(projectPaths, activeTrigger)
   const settings = useApp(state => state.settings?.ai)
   const suggestModels = Boolean(onCollaborate && activeTrigger?.kind === 'path' && activeTrigger.query.trim())
@@ -382,7 +388,7 @@ export function ConversationComposer({
     if (fanoutActive && multiModel) {
       if (!allowSend) return
       setSubmitPromptNotice(null)
-      void multiModel.onSend(send.draft)
+      void multiModel.onSend(injectSpaceSkillsIntoWireText(send.draft, skills, CONVERSATION_TEXT_LIMIT))
       return
     }
     if (!canAttemptSend) return
@@ -396,7 +402,7 @@ export function ConversationComposer({
     }
     setSubmitPromptNotice(null)
     if (!running) lastSubmit.current = { key: send.draftKey, time: performance.now() }
-    void send.send(model, { deliveryIntent: resolveComposerDispatchMode(running, canSteerDraft, alternate) })
+    void send.send(model, { deliveryIntent: resolveComposerDispatchMode(running, canSteerDraft, alternate), activeSkills: skills })
   }
   const activeSubmitNotice = submitPromptNotice && submitPromptNotice.key === send.draftKey
     && ((submitPromptNotice.kind === 'no-model' && (!model || unavailableModel)) || (submitPromptNotice.kind === 'wrong-instance' && wrongLockedInstance))

@@ -16,6 +16,7 @@ import { conversationHistoryReferenceSchema } from '@shared/conversation/thread-
 import { WORK_TASK_SOURCE_TEXT_LIMIT } from '@shared/conversation/work-task-action'
 import { IpcErrorCode, type CommandRecoveryAction, type IpcFail } from '@shared/ipc-errors'
 import { conversationError } from './conversation-error'
+import { injectSpaceSkillsIntoWireText, type ComposerSkillOption } from './inlineSkills'
 import type { OptimisticUserMessage } from './optimisticUserMessages'
 import { useComposerAttachments } from './useComposerAttachments'
 import {
@@ -263,7 +264,7 @@ export function useComposerSend({
     void checkReceipt()
   }, [checkReceipt])
 
-  async function send(selection: ComposerModel, options?: { deliveryIntent?: 'auto' | 'steer' }): Promise<void> {
+  async function send(selection: ComposerModel, options?: { deliveryIntent?: 'auto' | 'steer'; activeSkills?: readonly ComposerSkillOption[] }): Promise<void> {
     const current = readComposerDraft(key)
     const text = outgoingText(current)
     const hasAttachments = current.attachments.length > 0
@@ -289,7 +290,8 @@ export function useComposerSend({
     }
     if (deliveryIntent === 'steer' && (!threadId || !targetRunId || !running || !canSteer || hasAttachments || references.length || selection.options?.length)) return
     const attachmentOnlyPrompt = '[User attached one or more files without additional text. Respond using the conversation context and the attached files.]'
-    const wireText = text || (references.length ? '请结合引用的会话内容回复。' : attachmentOnlyPrompt)
+    const baseWireText = text || (references.length ? '请结合引用的会话内容回复。' : attachmentOnlyPrompt)
+    const wireText = injectSpaceSkillsIntoWireText(baseWireText, options?.activeSkills, CONVERSATION_TEXT_LIMIT)
     const standingInstructions = !threadId && agentContext ? formatAgentStandingInstructions(agentContext) : undefined
     const submission: Submission = {
       commandId: crypto.randomUUID(),

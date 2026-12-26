@@ -117,6 +117,7 @@ import { conversationError } from './conversation-error'
 import { useConversationNavigation } from './conversation-navigation-store'
 import { savedWorkRoot } from './conversation-storage'
 import { conversationArtifactSurface, conversationChangesSurface, conversationFilesSurface, conversationFileSurface, conversationPanelKey, conversationPanelScope, conversationRequestsSurface, conversationTerminalSurface, conversationThreadSurface, useConversationRightPanel, type ConversationArtifactSurface, type ConversationChangesSurface, type ConversationRightPanelSurface, type ConversationThreadSurface } from './conversationRightPanelStore'
+import { buildSpaceComposerSkills } from './inlineSkills'
 import { modelSettingsOwner } from './model-settings-navigation'
 import { modelPickerKey, readModelPickerPreferences } from './modelPickerPreferences'
 import { openChatProject, selectChatDirectory } from './open-chat-project'
@@ -222,6 +223,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const agentView = useMy((state) => state.agentTarget)
   const workspaceContext = useCrux(state => state.workspaceContext)
   const cruxSnapshot = useCrux(state => state.snapshot)
+  const currentSpaceId = useCrux(state => state.currentSpaceId)
   const selectedAgentId = useAgentChatBridge(state => embeddedCrux ? state.selectedAgentId : state.personalAgentId)
   const selectChatAgent = useAgentChatBridge(state => embeddedCrux ? state.selectAgent : state.selectPersonalAgent)
   const startChatNonce = useAgentChatBridge(state => embeddedCrux && !embeddedCrux.lockedThread ? state.startNonce : 0)
@@ -243,6 +245,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
   const supportsAgent = (source === 'work' || source === 'code') && !taskScope && !compact
   const effectiveAgentId = !supportsAgent ? null : lockedThread ? (lockedThread.agentId ?? null) : selectedAgentId
   const agentContext = useCruxAgentContext(cruxSnapshot, effectiveAgentId)
+  const effectiveSkillSpaceId = agentContext?.spaceId ?? currentSpaceId
+  const spaceComposerSkills = useMemo(
+    () => buildSpaceComposerSkills(cruxSnapshot, effectiveSkillSpaceId),
+    [cruxSnapshot, effectiveSkillSpaceId],
+  )
   const task = taskScope?.locator
   const rootKey = taskScope ? JSON.stringify([
     source, taskScope.actorId, taskScope.spaceId, taskScope.locator, taskScope.binding.assigneeGeneration,
@@ -3258,6 +3265,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     interactive={writable && !read?.error} send={composer} model={selectedModel}
     catalog={assignedDraft ? { ...catalog, models: catalog.models.filter(model => model.instanceId === assignedModel?.instanceId && model.id === assignedModel.id) } : catalog}
     root={root}
+    spaceSkills={spaceComposerSkills}
     placeholder={isPersonalBriefHost && !activeAgentContext && draftIsEmpty ? (hoveredSuggestionPrompt ?? undefined) : undefined}
     dockedNotice={composerDockedNotice}
     topDock={scopedComposerDock}

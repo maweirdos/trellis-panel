@@ -448,8 +448,8 @@ const ComposerMenuList = memo(function ComposerMenuList({
 
   const tooltipTargetIndex = hoveredPointerIndex ?? activeIndex
   const tooltipItem = items[tooltipTargetIndex] ?? null
-  const tooltipSourceLabel = tooltipItem?.type === 'skill' && tooltipItem.source
-    ? `${SKILL_SOURCE_LABELS[tooltipItem.source].label}技能`
+  const tooltipSourceLabel = tooltipItem?.type === 'skill'
+    ? (tooltipItem.sourceLabel ?? (tooltipItem.source ? `${SKILL_SOURCE_LABELS[tooltipItem.source].label}技能` : undefined))
     : undefined
 
   return (
@@ -549,6 +549,7 @@ function ComposerCommandMenuItem({
     : item.type === 'file' ? (item.kind === 'directory' ? Folder : FileText)
     : resolveSlashMenuCommandIcon(item.type, item.type === 'artifacts' ? item.commandText : undefined)
   const skillSource = item.type === 'skill' ? item.source : undefined
+  const skillSourceLabel = item.type === 'skill' ? item.sourceLabel : undefined
   const iconTone = iconToneOf(item)
   const artifactSplitIndex = item.type === 'artifacts' ? item.label.indexOf(' ') : -1
   const isPrefixedSkill = item.type === 'skill' && item.label.startsWith('/skill:')
@@ -581,7 +582,13 @@ function ComposerCommandMenuItem({
         {item.description && (
           <span className="conversation-command-description">{item.description}</span>
         )}
-        {skillSource && <SkillSourceBadge source={skillSource} showSkillSuffix={triggerKind === 'skill'} />}
+        {(skillSource || skillSourceLabel) && (
+          <SkillSourceBadge
+            source={skillSource ?? 'app'}
+            customLabel={skillSourceLabel}
+            showSkillSuffix={triggerKind === 'skill'}
+          />
+        )}
       </span>
     </Autocomplete.Item>
   )
@@ -595,15 +602,16 @@ const SKILL_SOURCE_LABELS: Record<ConversationDriverSkillSource, { icon: LucideI
   other: { icon: Package, label: '引擎' },
 }
 
-function SkillSourceBadge({ source, showSkillSuffix }: {
+function SkillSourceBadge({ source, customLabel, showSkillSuffix }: {
   readonly source: ConversationDriverSkillSource
+  readonly customLabel?: string
   readonly showSkillSuffix: boolean
 }) {
   const { icon: Icon, label } = SKILL_SOURCE_LABELS[source]
   return (
     <span className="conversation-command-skill-source">
       <Icon size={11} strokeWidth={1.75} aria-hidden="true" />
-      <span>{showSkillSuffix ? `${label}技能` : label}</span>
+      <span>{customLabel ?? (showSkillSuffix ? `${label}技能` : label)}</span>
     </span>
   )
 }

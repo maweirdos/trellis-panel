@@ -1,8 +1,8 @@
 import { useMemo } from 'react'
-import type { ConversationDriverSkill, ConversationDriverSkillSource } from '@shared/conversation/driverCatalog'
+import type { ConversationDriverSkillSource } from '@shared/conversation/driverCatalog'
 import type { ProjectWorkbenchFileEntry } from '@shared/conversation/project-workbench'
 import { composerSearchScore, searchSlashCommandItems } from './composerSlashCommandSearch'
-import { formatProviderSkillDisplayName, isCurrencyAmountQuery } from './inlineSkills'
+import { formatProviderSkillDisplayName, isCurrencyAmountQuery, type ComposerSkillOption } from './inlineSkills'
 import type { ComposerModel } from './useComposerSend'
 
 export interface ComposerMentionableThread {
@@ -24,7 +24,7 @@ export type ComposerMenuItem =
   | { type: 'side'; id: string; name: string; label: string; description?: string }
   | { type: 'artifacts'; id: string; name: string; label: string; description?: string; commandText: string }
   | { type: 'attachment'; id: string; name: string; label: string; description?: string }
-  | { type: 'skill'; id: string; name: string; label: string; description?: string; source?: ConversationDriverSkillSource }
+  | { type: 'skill'; id: string; name: string; label: string; description?: string; source?: ConversationDriverSkillSource; sourceLabel?: string }
   | { type: 'thread'; id: string; threadId: string; label: string; description?: string }
   | { type: 'file'; id: string; path: string; kind: ProjectWorkbenchFileEntry['kind']; label: string; description: string }
 
@@ -49,7 +49,7 @@ const MAX_MENU_ITEMS = 12
 
 export function useComposerMenuItems(
   trigger: ComposerTrigger | null,
-  skills: readonly ConversationDriverSkill[],
+  skills: readonly ComposerSkillOption[],
   threads: readonly ComposerMentionableThread[],
   canAttach: boolean,
   sideChat: { readonly available: boolean; readonly disabledReason?: string } = { available: false },
@@ -84,10 +84,13 @@ export function useComposerMenuItems(
       return candidates.slice(0, MAX_MENU_ITEMS)
     }
     const skillItems = skills.map(skill => ({
-      type: 'skill' as const, id: `skill:${skill.name}`, name: skill.name,
+      type: 'skill' as const,
+      id: skill.spaceSkillId ? `skill:space:${skill.spaceSkillId}` : `skill:${skill.name}`,
+      name: skill.name,
       label: trigger.kind === 'slash-command' ? `/skill:${skill.name}` : formatProviderSkillDisplayName(skill),
       description: skill.description,
       source: skill.source,
+      ...(skill.sourceLabel ? { sourceLabel: skill.sourceLabel } : {}),
     }))
     const builtIn = [
       { type: 'artifacts' as const, id: 'slash:artifacts', name: 'artifacts', label: '/artifacts', description: '创建或编辑交互产物（文档 / PPT / 白板 / 网页设计）', commandText: '/artifacts ' },

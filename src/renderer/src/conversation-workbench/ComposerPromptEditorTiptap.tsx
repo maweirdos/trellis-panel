@@ -15,12 +15,11 @@ import type { ConversationDriverSkill } from '@shared/conversation/driverCatalog
 import { parseLeadingSlashCommand } from '@shared/conversation/slashCommands'
 import { AssistantCitationChip } from './AssistantCitationChip'
 import { ChatProjectFileLinks, resolveChatProjectFile } from './chatProjectFileLinks'
-import { formatProviderSkillDisplayName } from './inlineSkills'
+import { formatProviderSkillDisplayName, INLINE_SKILL_TOKEN_RE } from './inlineSkills'
 
 const COMPOSER_UNDO_GROUP_DELAY = 1000
 const CLIPBOARD_EDIT_META = 'composerClipboardEdit'
 const SLASH_DECORATION_PLUGIN_KEY = new PluginKey<ComposerSlashStorage>('composerSlashCommand')
-const INLINE_SKILL_RE = /(?<!\S)\$([a-zA-Z0-9][a-zA-Z0-9:_-]{0,127})(?=\s|$)/gu
 
 export interface ComposerPromptSelection {
   readonly start: number
@@ -266,7 +265,7 @@ function buildComposerCommandDecorations(
     paragraph.forEach((child, childOffset) => {
       if (!child.isText || !child.text) return
       const textStart = blockOffset + 1 + childOffset
-      for (const match of child.text.matchAll(INLINE_SKILL_RE)) {
+      for (const match of child.text.matchAll(INLINE_SKILL_TOKEN_RE)) {
         if (!storage.skillNames.has(match[1])) continue
         const from = textStart + match.index
         decorations.push(Decoration.inline(from, from + match[0].length, {
@@ -352,7 +351,7 @@ function buildDocJson(value: string, skills: readonly ConversationDriverSkill[])
       pushText(chunk.slice(offset))
     }
     let offset = 0
-    for (const match of text.matchAll(/(?<!\S)\$([a-zA-Z0-9][a-zA-Z0-9:_-]{0,127})(?=\s|$)/gu)) {
+    for (const match of text.matchAll(INLINE_SKILL_TOKEN_RE)) {
       const label = labels.get(match[1])
       if (!label) continue
       pushTextAndFiles(text.slice(offset, match.index))
