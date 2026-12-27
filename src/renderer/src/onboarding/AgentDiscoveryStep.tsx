@@ -40,8 +40,8 @@ function sourceTagFor(agent: AcpAgentStatus): string {
   if (agent.cliUpdate?.currentVersion) return `本机 CLI · v${agent.cliUpdate.currentVersion}`
   if (agent.adapterVersion && agent.launchKind === 'native') return `本机 CLI · v${agent.adapterVersion}`
   if (agent.openCodeServerConfigured) return '本机 HTTP 服务'
-  if (id === 'claude' || id === 'codex' || id === 'gemini') return '本机 CLI · npm'
-  if (id === 'dsh' || id === 'pi-acp') return '本机 CLI · ACP'
+  if (id === 'claude' || id === 'codex') return '本机 CLI · npm'
+  if (id === 'antigravity' || id === 'dsh' || id === 'pi-acp') return '本机 CLI · ACP'
   if (id === 'opencode') return '本机 CLI · HTTP'
   if (agent.launchKind === 'bundled') return '内置桥接'
   if (agent.launchKind === 'local') return '本地 ACP'
@@ -60,6 +60,7 @@ function installHintFor(agent: AcpAgentStatus): string {
 
 function canInstallRuntime(agent: AcpAgentStatus): boolean {
   const id = agent.runtimeId ?? agent.id
+  if (id === 'antigravity') return false
   const native = agent.launchKind === 'native' && !agent.openCodeServerConfigured
   const managed = agent.launchKind === 'managed' && (id === 'codex' || id === 'claude')
   return (native || managed) && (Boolean(agent.setupRequired) || (native && !agent.available)) && !agent.setupBlockedReason && agent.updateStatus !== 'ahead'
@@ -437,7 +438,7 @@ export function AgentDiscoveryStep({
                             {busyRow ? <Loader2 size={13} className="motion-safe:animate-spin" /> : <Download size={13} />}
                             安装
                           </Button>
-                        ) : hint.startsWith('npm ') ? (
+                        ) : hint.startsWith('npm ') || hint.startsWith('irm ') ? (
                           <Button
                             variant="ghost"
                             size="sm"
@@ -618,7 +619,7 @@ export function AgentDiscoveryStep({
                       {busyRow ? <Loader2 size={13} className="motion-safe:animate-spin" /> : <Download size={13} />}
                       安装
                     </Button>
-                  ) : hint.startsWith('npm ') ? (
+                  ) : hint.startsWith('npm ') || hint.startsWith('irm ') ? (
                     <Button variant="ghost" size="sm" onClick={() => copyInstallCommand(id, hint)}>
                       <CopyMorphIcon copied={copiedId === id} />
                       <span className="ob-copy-label" aria-live="polite">{copiedId === id ? '已复制' : '复制命令'}</span>

@@ -589,6 +589,15 @@ function TaskDetails({
     }
   }, [onPolish, companion, task.id])
 
+  const spaceTaskTypes = useMemo(
+    () => snapshot.taskTypes.filter((item) => item.spaceId === task.spaceId),
+    [snapshot.taskTypes, task.spaceId]
+  )
+  const currentTaskType = useMemo(
+    () => spaceTaskTypes.find((item) => item.id === task.typeId),
+    [spaceTaskTypes, task.typeId]
+  )
+
   if (!source.available || !space) return null
   const following = Boolean(actorId && task.followerIds.includes(actorId))
   const confirmed = task.clarifications?.filter((note) => !note.withdrawn) ?? []
@@ -628,14 +637,6 @@ function TaskDetails({
   const canPlanInProject = !jiraTask && context.state === 'connected' && !closed && canStartAssignedTaskPlan(task, actorId)
   const canOpenTaskChat = desktop && context.state === 'connected' && Boolean(actorId && task.assigneeIds[0] === actorId) &&
     isOrdinaryConversationTask(task) && typeof api.conversationTaskScope === 'function'
-  const spaceTaskTypes = useMemo(
-    () => snapshot.taskTypes.filter((item) => item.spaceId === task.spaceId),
-    [snapshot.taskTypes, task.spaceId]
-  )
-  const currentTaskType = useMemo(
-    () => spaceTaskTypes.find((item) => item.id === task.typeId),
-    [spaceTaskTypes, task.typeId]
-  )
   const isBugType = Boolean(currentTaskType && /缺陷|bug/i.test(currentTaskType.name))
   const openExecutionSessionInView = (sessionId: string): void => {
     if (companion) {

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { JiraWorkspaceError } from '@main/services/integrations/jira-workspace/types'
 import { jiraConfig } from '@main/services/integrations/legacy'
 import { jiraOptions } from '@main/services/integrations/providers/jira-auth'
+import { extractJiraActor, extractJiraUserId, extractJiraUserIdentifier, isJiraCloudUrl } from '@main/services/integrations/providers/jira-identity'
 import { recordOf, rowsOf, textOf } from '@main/services/integrations/transport'
 import type { ResolvedConnection } from '@main/services/integrations/types'
 import { jiraV2Assignable, jiraV2Comments, jiraV2Fields, jiraV2Issue, jiraV2Myself, jiraV2Permissions, jiraV2Priorities, jiraV2Projects, jiraV2ProjectStatuses, jiraV2SearchPage, jiraV2ServerInfo, type JiraFetchOptions } from '@main/services/jira'
@@ -73,7 +74,7 @@ export function normalizeIssue(raw: unknown, instanceId: string, baseUrl: string
     if (text && text.length <= 4000) custom[key] = value
     else warnings.push(`${key} was too large to retain; use the source issue.`)
   }
-  const comments = rawComments.slice(0, 100).map((item) => ({ id: textOf(item.id), body: bounded(item.body, 16000, warnings, 'Comment'), author: textOf(recordOf(item.author).name), updatedAt: date(item.updated) }))
+  const comments = rawComments.slice(0, 100).map((item) => ({ id: textOf(item.id), body: bounded(item.body, 16000, warnings, 'Comment'), author: extractJiraUserIdentifier(item.author) || textOf(recordOf(item.author).displayName), updatedAt: date(item.updated) }))
   const description = fields.description === null || fields.description === undefined ? null : typeof fields.description === 'string' ? bounded(fields.description, JIRA_LIMITS.recordBytes, warnings, 'Description') : null
   if (fields.description !== null && fields.description !== undefined && typeof fields.description !== 'string') warnings.push('Description is not Server 8.1 text; preserved through the source link only.')
   const history = Array.isArray(histories.histories) ? histories.histories.slice(0, 100) : []
@@ -91,7 +92,7 @@ export function normalizeIssue(raw: unknown, instanceId: string, baseUrl: string
   return jiraIssueSchema.parse({
     instanceId, issueId: textOf(issue.id), key: textOf(issue.key), projectId: textOf(recordOf(fields.project).id),
     url: `${baseUrl.replace(/\/+$/, '')}/browse/${encodeURIComponent(textOf(issue.key))}`, updatedAt: date(fields.updated),
-    fields: { title: textOf(fields.summary), description, priority: textOf(recordOf(fields.priority).id), status: textOf(recordOf(fields.status).id), assignee: textOf(recordOf(fields.assignee).name), labels: rowsOrStrings(fields.labels), type: textOf(recordOf(fields.issuetype).id), comments, ...extensionFields },
+    fields: { title: textOf(fields.summary), description, priority: textOf(recordOf(fields.priority).id), status: textOf(recordOf(fields.status).id), assignee: extractJiraUserIdentifier(fields.assignee), labels: rowsOrStrings(fields.labels), type: textOf(recordOf(fields.issuetype).id), comments, ...extensionFields },
     references: { parentId: fields.parent ? textOf(recordOf(fields.parent).id) : null, attachments: attachmentRows.map((item) => ({ id: textOf(item.id), name: textOf(item.filename).slice(0, 512) })), custom },
     extensions: { ...extensionFields, coverage: { attachments: { status: attachmentRows.length < 100 ? 'complete' : 'partial', read: true, write: 'unknown', reason: null }, epic: { status: epic ? 'complete' : 'partial', read: Boolean(epic), write: 'unknown', reason: epic ? null : 'Epic Link field was not returned by Jira.' }, parent: { status: parent ? 'complete' : fields.parent ? 'partial' : 'unknown', read: Boolean(parent), write: 'unknown', reason: parent ? null : 'Parent relationship was not returned by Jira.' }, links: { status: links.length || fields.issuelinks === undefined ? 'complete' : 'partial', read: fields.issuelinks !== undefined, write: 'unknown', reason: fields.issuelinks === undefined ? 'Issue links were not returned by Jira.' : null }, versions: { status: 'complete', read: true, write: 'unknown', reason: null }, sprints: { status: sprints.length || fields.sprint === undefined ? 'complete' : 'partial', read: fields.sprint !== undefined, write: 'unsupported', reason: fields.sprint === undefined ? 'Sprint field was not returned by Jira.' : 'Sprint 写回需要 Jira Software Agile 权限。' }, customFields: { status: customFields.length <= 50 ? 'complete' : 'partial', read: customFields.length > 0, write: 'unknown', reason: customFields.length ? null : 'No custom fields returned.' } }, truncated: attachmentRows.length >= 100 || customFields.length > 100 },
     coverage: { commentsComplete: typeof comment.total === 'number' && comment.total === comments.length && Number(comment.startAt ?? 0) === 0, historyComplete, history, warnings: warnings.slice(0, 30) }
@@ -134,7 +135,7 @@ export class JiraRemote {
         const raw = recordOf(await jiraV2Comments(this.cfg, issueId, startAt, this.options))
         const items = rowsOf(raw.comments)
         if (raw.startAt !== startAt || items.length > 50) throw new JiraWorkspaceError('E_UPSTREAM', 'Jira comment pagination is inconsistent.')
-        for (const item of items) comments.push({ id: textOf(item.id), body: bounded(item.body, 16000, issue.coverage.warnings, 'Comment'), author: textOf(recordOf(item.author).name), updatedAt: date(item.updated) })
+        for (const item of items) comments.push({ id: textOf(item.id), body: bounded(item.body, 16000, issue.coverage.warnings, 'Comment'), author: extractJiraUserIdentifier(item.author) || textOf(recordOf(item.author).displayName), updatedAt: date(item.updated) })
         startAt += items.length
         if (typeof raw.total === 'number' && startAt >= raw.total) { complete = true; break }
         if (!items.length) break
@@ -146,8 +147,7 @@ export class JiraRemote {
     return jiraIssueSchema.parse(issue)
   }
   async capabilities(): Promise<JiraCapabilities> {
-    const deploymentRaw = this.connection.public.config.baseUrl.includes('atlassian.net') ? 'cloud' : 'server'
-    const deployment = deploymentRaw === 'server' ? 'server' : 'cloud'
+    const deployment = isJiraCloudUrl(this.connection.public.config.baseUrl) ? 'cloud' : 'server'
     const capabilities = { instanceId: this.connection.instanceId, deployment, version: 'rest-v2', read: { projects: true, issues: true, comments: true, attachments: true, epic: true, parentChildren: true, issueLinks: true, versions: true, sprints: true, customFields: true }, write: { attachments: 'unknown', epic: 'unknown', parentChildren: 'unknown', issueLinks: 'unknown', sprints: 'unsupported', customFields: 'unknown' }, receiver: { register: false, verify: false, reason: 'Webhook receiver is supplied by the native daemon and has not been verified for this connection.' }, unsupportedReasons: { sprints: 'Sprint 写回需要 Jira Software Agile API 和 board permission.', receiver: 'No provider callback adapter is installed.' } } as const
     return jiraCapabilitiesSchema.parse(capabilities)
   }
@@ -186,8 +186,8 @@ export class JiraRemote {
     }))
   }
   async discover(projectId: string, query: string): Promise<JiraData<'discover'>> {
-    const myself = recordOf(await jiraV2Myself(this.cfg, this.options))
-    if (myself.active !== true || !textOf(myself.name)) throw new JiraWorkspaceError('E_DENIED', 'Jira did not return an active authenticated account.')
+    const actor = extractJiraActor(await jiraV2Myself(this.cfg, this.options))
+    if (!actor) throw new JiraWorkspaceError('E_DENIED', 'Jira did not return an active authenticated account.')
     const projects = rowsOf(await jiraV2Projects(this.cfg, this.options))
     if (!projects.some((project) => textOf(project.id) === projectId)) throw new JiraWorkspaceError('E_DENIED', 'The configured Jira project is not visible to this account.')
     const fields = rowsOf(await jiraV2Fields(this.cfg, this.options))
@@ -198,6 +198,6 @@ export class JiraRemote {
     const server = recordOf(await jiraV2ServerInfo(this.cfg, this.options))
     const allStatuses = new Map<string, { id: string; name: string }>()
     for (const type of statuses) for (const status of rowsOf(type.statuses)) allStatuses.set(textOf(status.id), { id: textOf(status.id), name: textOf(status.name) })
-    return jiraMetadataSchema.parse({ instanceId: this.connection.instanceId, authenticatedUser: { id: textOf(myself.key) || textOf(myself.name), name: textOf(myself.name), displayName: textOf(myself.displayName) }, version: textOf(server.version), deployment: textOf(server.deploymentType), projects: projects.map((project) => ({ id: textOf(project.id), key: textOf(project.key), name: textOf(project.name) })), fields: fields.map((field) => ({ id: textOf(field.id), name: textOf(field.name), custom: field.custom === true })), statuses: [...allStatuses.values()], issueTypes: statuses.map((type) => ({ id: textOf(type.id), name: textOf(type.name) })), priorities, members: members.map((member) => ({ id: textOf(member.key) || textOf(member.name), name: textOf(member.name), displayName: textOf(member.displayName) })), membersHasMore: members.length === 50, permissions, warnings: ['Project permission is not proof that every issue/screen is editable.', 'Scheduled polling is available; webhook readiness requires a separately verified reachable receiver.'] })
+    return jiraMetadataSchema.parse({ instanceId: this.connection.instanceId, authenticatedUser: { id: actor.id, name: actor.name.slice(0, 200), displayName: actor.displayName.slice(0, 256) }, version: textOf(server.version), deployment: textOf(server.deploymentType), projects: projects.map((project) => ({ id: textOf(project.id), key: textOf(project.key), name: textOf(project.name) })), fields: fields.map((field) => ({ id: textOf(field.id), name: textOf(field.name), custom: field.custom === true })), statuses: [...allStatuses.values()], issueTypes: statuses.map((type) => ({ id: textOf(type.id), name: textOf(type.name) })), priorities, members: members.map((member) => { const memberId = extractJiraUserId(member); const memberName = extractJiraUserIdentifier(member); return { id: memberId, name: memberName.slice(0, 200), displayName: (textOf(member.displayName) || memberName).slice(0, 256) } }).filter((member) => Boolean(member.id)), membersHasMore: members.length === 50, permissions, warnings: ['Project permission is not proof that every issue/screen is editable.', 'Scheduled polling is available; webhook readiness requires a separately verified reachable receiver.'] })
   }
 }

@@ -198,7 +198,7 @@ function normalizeAttachments(rawList: unknown): ExternalWorkAttachment[] {
       size: typeof item.size === 'number' && Number.isFinite(item.size) && item.size >= 0 ? Math.floor(item.size) : null,
       isImage,
       createdAt: parseJiraIsoMs(item.created),
-      author: textOf(authorRecord.displayName) || textOf(authorRecord.name) || null,
+      author: textOf(authorRecord.displayName) || textOf(authorRecord.name) || textOf(authorRecord.accountId) || null,
       downloadable: typeof item.content === 'string' && item.content.length > 0
     }]
   })
@@ -214,8 +214,8 @@ export function normalizeJiraComments(rawList: unknown): ExternalWorkComment[] {
     const cleaned = cleanMarkupToText(textOf(item.body)).slice(0, EXTERNAL_WORK_LIMITS.maxCommentChars)
     return [{
       id,
-      author: textOf(authorRecord.displayName) || textOf(authorRecord.name) || '未知成员',
-      authorKey: textOf(authorRecord.name) || textOf(authorRecord.key) || null,
+      author: textOf(authorRecord.displayName) || textOf(authorRecord.name) || textOf(authorRecord.accountId) || '未知成员',
+      authorKey: textOf(authorRecord.name) || textOf(authorRecord.key) || textOf(authorRecord.accountId) || null,
       body: cleaned,
       createdAt: parseJiraIsoMs(item.created),
       updatedAt: parseJiraIsoMs(item.updated)
@@ -386,8 +386,8 @@ export function normalizeJiraWorkItem(
     priority: mapJiraPriority(priorityName),
     priorityName: priorityName.slice(0, 128),
     itemTypeName: itemTypeName.slice(0, 128),
-    assigneeName: (textOf(assigneeRec.displayName) || textOf(assigneeRec.name) || '未分配').slice(0, 200),
-    reporterName: (textOf(reporterRec.displayName) || textOf(reporterRec.name) || '未知').slice(0, 200),
+    assigneeName: (textOf(assigneeRec.displayName) || textOf(assigneeRec.name) || textOf(assigneeRec.accountId) || '未分配').slice(0, 200),
+    reporterName: (textOf(reporterRec.displayName) || textOf(reporterRec.name) || textOf(reporterRec.accountId) || '未知').slice(0, 200),
     projectId: textOf(projectRec.id),
     projectKey: textOf(projectRec.key),
     projectName: textOf(projectRec.name) || textOf(projectRec.key),

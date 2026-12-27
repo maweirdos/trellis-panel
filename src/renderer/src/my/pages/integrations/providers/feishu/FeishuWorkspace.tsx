@@ -1,4 +1,4 @@
-import { ChevronRight, Link2, LoaderCircle, MoreHorizontal, Plus } from 'lucide-react'
+import { Link2, MoreHorizontal, Plus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { api as desktop, hasIpc } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
@@ -9,8 +9,9 @@ import { FeedbackNotice } from '@/my/FeedbackNotice'
 import { projectRootKey } from '@/my/navigation'
 import type { IntegrationResource } from '@/my/pages/integrations/IntegrationSections'
 import { useIntegrationAction, useIntegrationOwner, useIntegrationRead } from '@/my/pages/integrations/hooks'
+import { publishFeishuMessagingSnapshot } from '@/my/pages/integrations/messaging-status'
 import type { ProviderWorkspaceProps } from '@/my/pages/integrations/provider-workspace'
-import { Button, DisclosureGrid, Dropdown, DropdownItem, ModalPresence } from '@/my/ui'
+import { Button, Dropdown, DropdownItem, KnockIndicator, LoadingState, ModalPresence, SecretPeek, SummaryDisclosure } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionActive, useInteractionSignal } from '@/utils/interaction-scope'
 import type { CruxAgent, CruxSpace } from '@shared/crux'
@@ -18,7 +19,9 @@ import { hasFeishuApi, type FeishuApi, type FeishuConnection, type FeishuOutput 
 import { cleanModelDisplayName, defaultConfiguredModelId } from '@shared/model-selection'
 import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 import { FeishuAuthorizationDialog, FeishuRegistrationDialog } from './authorization'
-import { feishuConnectionStatus, FeishuError } from './presentation'
+import {
+  feishuBrandLabel, feishuConnectionStatus, feishuConsoleUrl, FeishuConnectionIndicator, FeishuError
+} from './presentation'
 import { FeishuRegistrationController, type RegistrationTarget } from './registration'
 import { ConnectionSetup, modelChoice, OrganizationSetup, type FeishuModel } from './setup'
 
@@ -26,19 +29,6 @@ type Snapshot = FeishuOutput<'snapshot'>
 type Runtime = NonNullable<Snapshot['runtimes']>[number]
 const STATUS_INTERVAL = 5000
 const TEAM_SCOPE_KEY = /^[a-f0-9]{64}$/
-
-function FeishuDisclosure({ label, ariaLabel, children }: { label: string; ariaLabel?: string; children: ReactNode }): JSX.Element {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="integration-disclosure">
-      <button type="button" aria-expanded={open} aria-label={ariaLabel} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
-        <span>{label}</span>
-      </button>
-      <DisclosureGrid open={open}>{children}</DisclosureGrid>
-    </div>
-  )
-}
 
 export function FeishuWorkspaceContent({ root }: ProviderWorkspaceProps): JSX.Element {
   const bridge = desktop?.feishuWorkspace
@@ -85,19 +75,18 @@ function ReadStatus({ status, title, retryLabel }: {
 }): JSX.Element | null {
   const { resource, available, refresh } = status
   if (resource.state === 'ready' || (resource.state === 'loading' && available)) return null
-  if (resource.state === 'loading') return <p role="status" className="flex items-center gap-2 py-3 text-my-sm text-my-secondary">
-    <LoaderCircle size={15} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />正在读取连接状态…
-  </p>
+  if (resource.state === 'loading') return <LoadingState layout="inline" size="sm" delayed label="读取连接状态" className="py-2" />
   return <div className="py-3">
     <FeishuError title={title} message={resource.detail}
-      actions={<Button size="sm" onClick={refresh}>{retryLabel}</Button>} />
+      actions={<Button size="sm" variant="outline" onClick={refresh}>{retryLabel}</Button>} />
   </div>
 }
 
 function FeishuWorkspace({ api, root }: { api: FeishuApi; root: string | null }): JSX.Element {
   const context = useCrux((state) => state.workspaceContext)
   const spaceId = useCrux((state) => state.currentSpaceId)
-  const [registration] = useState(() => new FeishuRegistrationController())
+  const [orgRegistration] = useState(() => new FeishuRegistrationController())
+  const [spaceRegistration] = useState(() => new FeishuRegistrationController())
   const mounted = useRef(false)
   const authorityKey = JSON.stringify([
     context.key, context.actorId, context.authorizationRevision, context.instanceId, context.epoch,
@@ -110,75 +99,131 @@ function FeishuWorkspace({ api, root }: { api: FeishuApi; root: string | null })
     return () => {
       mounted.current = false
       // React StrictMode replays cleanup without actually leaving the workspace.
-      queueMicrotask(() => { if (!mounted.current) registration.select(null, false) })
+      queueMicrotask(() => {
+        if (!mounted.current) {
+          orgRegistration.select(null, false)
+          spaceRegistration.select(null, false)
+        }
+      })
     }
-  }, [registration])
+  }, [orgRegistration, spaceRegistration])
   useEffect(() => {
-    if (previousScope.current !== registrationScope) registration.select(null, false)
+    if (previousScope.current !== registrationScope) spaceRegistration.select(null, false)
     previousScope.current = registrationScope
-  }, [registration, registrationScope])
+  }, [spaceRegistration, registrationScope])
   return <>
-    <AccountConnections api={api} />
-    <SpaceConnections key={registrationScope} api={api} root={root} authorityKey={authorityKey} registration={registration} />
+    <AccountConnections api={api} registration={orgRegistration} />
+    <SpaceConnections key={registrationScope} api={api} root={root} authorityKey={authorityKey} registration={spaceRegistration} />
   </>
 }
 
-function AccountConnections({ api }: { api: FeishuApi }): JSX.Element {
+function AccountConnections({ api, registration }: { api: FeishuApi; registration: FeishuRegistrationController }): JSX.Element {
   const status = useFeishuSnapshot(api, null)
   const { data, available, refresh } = status
+  const active = useInteractionActive()
   const signal = useInteractionSignal()
   const action = useIntegrationAction(`feishu-account:${data?.organization?.id}:${data?.organization?.revision}`)
-  const [dialog, setDialog] = useState<{ kind: 'organization' | 'account'; current: () => boolean } | null>(null)
+  const [dialog, setDialog] = useState<{ kind: 'organization' | 'update-org' | 'account'; current: () => boolean } | null>(null)
+  useEffect(() => {
+    if (status.resource.state === 'ready') {
+      publishFeishuMessagingSnapshot(status.resource.data)
+    }
+  }, [status.resource])
   const organization = data?.organization
   const account = data?.account?.state === 'linked' ? data.account : null
-  const accountHint = account
-    ? `${account.displayName || '飞书账号'} · ${account.docsReadGranted ? '已绑定 · 支持云文档预览' : '已绑定 · 可重新授权开启云文档预览'}`
-    : !data ? undefined : !organization ? '绑定组织应用后可授权'
-    : data.accountAvailable ? '尚未绑定（绑定后支持工单内直接预览飞书云文档）' : '当前组织应用未提供设备授权'
+  const accountNeedsReauth = Boolean(account && (!account.docsReadGranted || account.tokenExpired))
+  const accountHint = account ? (
+    <span role="status" className="inline-flex items-center gap-1.5">
+      <KnockIndicator tone={account.tokenExpired ? 'warning' : 'success'} mode={account.tokenExpired ? 'reconnecting' : 'online'} />
+      <span>
+        {account.displayName || '已绑定'}
+        {account.tokenExpired ? ' · 授权已过期' : account.docsReadGranted ? ' · 云文档已授权' : ' · 未授权云文档'}
+      </span>
+    </span>
+  ) : !data ? undefined : !organization ? '未连接组织应用'
+    : data.accountAvailable ? '未绑定' : '不可用'
   const activeDialog = dialog?.current === action.current && action.current() ? dialog.kind : null
+  const orgDialogOpen = Boolean(active && (
+    (activeDialog === 'organization' && !organization) ||
+    (activeDialog === 'update-org' && organization)
+  ))
   const readAccount = useCallback((attemptId: string) => api.accountStatus({ expectedRoot: null, attemptId }), [api])
   const cancelAccount = useCallback((attemptId: string) => api.cancelAccount({ expectedRoot: null, attemptId }), [api])
   const unlink = async (): Promise<void> => {
     if (!available || !action.current()) return
     const confirmed = await confirmDialog({
-      title: '解除个人飞书账号绑定？', message: 'crux 将移除此账号的个人授权。',
+      title: '解除个人账号绑定？', message: 'crux 将移除此账号的个人授权。',
       confirmText: '解除绑定', danger: true
     }, signal)
     if (confirmed && action.current() && await action.run(() => api.unlinkAccount({ expectedRoot: null })) !== undefined) refresh()
   }
   return <PreferenceSection id="feishu-account" title="应用与账号">
-    {organization ? <ConnectionRow api={api} root={null} entry={organization} label="组织应用" available={available} refresh={refresh} />
-      : <PreferenceRow label="组织应用" hint={data ? '尚未绑定' : undefined}>
-        <Button size="sm" variant="primary" onClick={() => setDialog({ kind: 'organization', current: action.current })}>绑定飞书应用</Button>
-      </PreferenceRow>}
-    <PreferenceRow label="我的飞书账号" hint={accountHint}>
+    {organization ? (
+      <ConnectionRow
+        api={api}
+        root={null}
+        entry={organization}
+        label="组织应用"
+        available={available}
+        refresh={refresh}
+        onUpdateScopes={() => setDialog({ kind: 'update-org', current: action.current })}
+        onDisconnected={() => registration.select(null, false)}
+      />
+    ) : (
+      <PreferenceRow label="组织应用" hint={data ? '未连接' : undefined}>
+        <Button size="sm" variant="soft" onClick={() => setDialog({ kind: 'organization', current: action.current })}>
+          连接飞书
+        </Button>
+      </PreferenceRow>
+    )}
+    <PreferenceRow label="个人账号" hint={accountHint}>
       {account ? (
         <div className="flex items-center gap-1.5">
-          {!account.docsReadGranted && data?.accountAvailable && (
+          {accountNeedsReauth && data?.accountAvailable && (
             <Button size="sm" variant="outline" disabled={!available || action.busy}
               onClick={() => setDialog({ kind: 'account', current: action.current })}>
-              授权云文档
+              {account.tokenExpired ? '重新授权' : '授权云文档'}
             </Button>
           )}
-          <Button size="sm" disabled={!available || action.busy} onClick={() => void unlink()}>解除绑定</Button>
+          <Button size="sm" variant="ghost" disabled={!available || action.busy} onClick={() => void unlink()}>解除绑定</Button>
         </div>
       ) : (
-        <Button size="sm" disabled={!available || !data?.accountAvailable || action.busy}
-          onClick={() => setDialog({ kind: 'account', current: action.current })}>绑定账号</Button>
+        <Button
+          size="sm"
+          variant={organization && data?.accountAvailable ? 'soft' : 'outline'}
+          disabled={!available || !data?.accountAvailable || action.busy}
+          onClick={() => setDialog({ kind: 'account', current: action.current })}
+        >
+          扫码绑定
+        </Button>
       )}
     </PreferenceRow>
-    <ReadStatus status={status} title="组织应用与账号状态读取失败" retryLabel="重试读取应用" />
+    <ReadStatus status={status} title="组织应用与账号状态读取失败" retryLabel="重试读取" />
     {action.error && <div className="py-3"><FeishuError title="解除账号绑定失败" message={action.error} /></div>}
-    <ModalPresence value={activeDialog === 'organization' && !organization}>{() => <OrganizationSetup api={api} available={available}
-      onClose={() => setDialog(null)} onSaved={refresh}>
-      <ReadStatus status={status} title="组织应用状态读取失败" retryLabel="重试读取应用" />
-    </OrganizationSetup>}</ModalPresence>
-    <ModalPresence value={activeDialog === 'account' && Boolean(data?.accountAvailable)}>{() => <FeishuAuthorizationDialog title={account ? '重新授权飞书云文档只读权限' : '绑定我的飞书账号'}
-      ownerKey={`feishu-personal-authorization:${organization?.id}:${organization?.revision}:${account ? 'reauth' : 'bind'}`} canStart={available && (!account || !account.docsReadGranted)}
-      begin={() => api.beginAccount({ expectedRoot: null })} read={readAccount} cancel={cancelAccount}
-      onClose={() => setDialog(null)} onConnected={refresh}>
-      <p className="my-item-description">使用组织应用授权你的个人飞书账号（若应用已开通 wiki/docx/drive 只读权限，将自动支持在 crux 内直接预览飞书文档）。</p>
-    </FeishuAuthorizationDialog>}</ModalPresence>
+    <OrganizationSetup
+      api={api}
+      available={available}
+      registration={registration}
+      open={orgDialogOpen}
+      existing={activeDialog === 'update-org' ? organization : null}
+      onClose={() => setDialog(null)}
+      onSaved={refresh}
+    >
+      <ReadStatus status={status} title="组织应用状态读取失败" retryLabel="重试读取" />
+    </OrganizationSetup>
+    <ModalPresence value={activeDialog === 'account' && Boolean(data?.accountAvailable)}>{() => (
+      <FeishuAuthorizationDialog
+        title={account ? '重新授权个人账号' : '扫码绑定个人账号'}
+        ownerKey={`feishu-personal-authorization:${organization?.id}:${organization?.revision}:${account ? 'reauth' : 'bind'}`}
+        qr
+        canStart={available && (!account || accountNeedsReauth)}
+        begin={() => api.beginAccount({ expectedRoot: null })}
+        read={readAccount}
+        cancel={cancelAccount}
+        onClose={() => setDialog(null)}
+        onConnected={refresh}
+      />
+    )}</ModalPresence>
   </PreferenceSection>
 }
 
@@ -216,13 +261,13 @@ function SpaceConnections({ api, root, authorityKey, registration }: {
   const manageable = scopeValid && !loadError
   const canWrite = available && manageable
   const spaceIssue = context.state === 'offline' ? '团队工作区离线'
-    : context.state === 'access-revoked' ? '团队空间访问权限已失效'
+    : context.state === 'access-revoked' ? '团队空间权限已失效'
     : teamReading && !snapshot ? '正在读取团队空间…'
-    : context.state === 'local' ? '请先连接 crux 团队工作区'
-    : !canRead ? '请重新核对团队工作区的配对'
-    : loadError ? '暂时无法读取团队空间'
+    : context.state === 'local' ? '未连接团队工作区'
+    : !canRead ? '团队配对待核对'
+    : loadError ? '无法读取团队空间'
     : !snapshot ? '等待读取团队空间'
-    : spaces.length === 0 ? '请加入一个团队空间' : undefined
+    : spaces.length === 0 ? '暂无团队空间' : undefined
   const models = useMemo((): FeishuModel[] => {
     if (!ai?.providers?.length) return ai?.enabled && ai.model
       ? [{ value: modelChoice('default', ai.model), label: cleanModelDisplayName(ai.model, 'pi'), providerId: 'default', modelId: ai.model }] : []
@@ -286,31 +331,31 @@ function SpaceConnections({ api, root, authorityKey, registration }: {
           setDialog(null)
           setSelected(value)
         }} />}
-      {context.state === 'offline' && <Button size="sm" disabled={teamReading} onClick={() => void reloadTeam()}>{teamReading ? '读取中…' : '重试连接团队'}</Button>}
+      {context.state === 'offline' && <Button size="sm" variant="outline" disabled={teamReading} onClick={() => void reloadTeam()}>{teamReading ? '读取中…' : '重试连接团队'}</Button>}
       {(!canRead && context.state !== 'offline') &&
-        <Button size="sm" disabled={teamReading} onClick={() => setTeamOpen(true)}>{context.state === 'local' ? '连接团队' : '管理账号与工作区'}</Button>}
+        <Button size="sm" variant="outline" disabled={teamReading} onClick={() => setTeamOpen(true)}>{context.state === 'local' ? '连接团队' : '管理工作区'}</Button>}
       {canRead && !loadError && !snapshot &&
-        <Button size="sm" disabled={teamReading} onClick={() => void reloadTeam()}>{teamReading ? '读取中…' : '读取空间'}</Button>}
-      {canRead && snapshot && !loadError && spaces.length === 0 && <Button size="sm" onClick={openSpaces}>浏览团队空间</Button>}
+        <Button size="sm" variant="outline" disabled={teamReading} onClick={() => void reloadTeam()}>{teamReading ? '读取中…' : '读取空间'}</Button>}
+      {canRead && snapshot && !loadError && spaces.length === 0 && <Button size="sm" variant="outline" onClick={openSpaces}>浏览团队空间</Button>}
     </PreferenceRow>
     {assistant ? <ConnectionRow api={api} root={root} entry={assistant} label="空间任务助手" available={canWrite} refresh={refresh} configure={onConfigure} />
-      : <PreferenceRow label="空间任务助手" hint={available && scopeValid ? '尚未绑定' : undefined}>
-        <Button size="sm" disabled={!manageable}
+      : <PreferenceRow label="空间任务助手" hint={available && scopeValid ? '未绑定' : undefined}>
+        <Button size="sm" variant="outline" disabled={!manageable}
           onClick={() => { setRegistrationKind('assistant'); setDialog({ kind: 'assistant' }) }}><Plus size={14} aria-hidden="true" />添加任务助手</Button>
       </PreferenceRow>}
-    <PreferenceRow label="Agents" hint={manageable && !agents.length ? '当前空间没有可用的 Agent' : undefined}>
-      {manageable && !agents.length ? <Button size="sm" onClick={agentSettings}>管理 Agents</Button>
-        : <Button size="sm" disabled={!manageable || !freeAgents.length}
+    <PreferenceRow label="Agents" hint={manageable && !agents.length ? '暂无可用 Agent' : undefined}>
+      {manageable && !agents.length ? <Button size="sm" variant="outline" onClick={agentSettings}>管理 Agents</Button>
+        : <Button size="sm" variant="outline" disabled={!manageable || !freeAgents.length}
           onClick={() => { setRegistrationKind('agent'); setDialog({ kind: 'agent' }) }}><Link2 size={14} aria-hidden="true" />绑定 Agent</Button>}
     </PreferenceRow>
     {boundAgents.map((entry) => <ConnectionRow key={entry.id} api={api} root={root} entry={entry} label={entry.name}
       available={canWrite} refresh={refresh} configure={onConfigure} />)}
     {loadError && <div className="py-3">
-      <FeishuError title="团队空间读取失败" message={loadError} actions={<Button size="sm" disabled={teamReading}
-        onClick={() => void reloadTeam()}>{teamReading ? '读取中…' : '重试读取团队空间'}</Button>} />
+      <FeishuError title="团队空间读取失败" message={loadError} actions={<Button size="sm" variant="outline" disabled={teamReading}
+        onClick={() => void reloadTeam()}>{teamReading ? '读取中…' : '重试读取'}</Button>} />
     </div>}
-    {canRead && <ReadStatus status={status} title="飞书助手状态读取失败" retryLabel="重试读取助手" />}
-    {teamOpen && <TeamConnectionPanel hideTrigger open initialStep={context.state === 'local' ? 'auth' : 'accounts'} onOpenChange={setTeamOpen} />}
+    {canRead && <ReadStatus status={status} title="飞书助手状态读取失败" retryLabel="重试读取" />}
+    <TeamConnectionPanel hideTrigger open={teamOpen} initialStep={context.state === 'local' ? 'auth' : 'accounts'} onOpenChange={setTeamOpen} />
     <ModalPresence value={dialog?.kind === 'configure' && initial && currentConfig ? initial : null}>{(activeInitial) => <ConnectionSetup key={`${activeInitial.id}:${activeInitial.revision}`} api={api} root={root}
       connection={activeInitial} available={canWrite} models={models} defaultModel={defaultModel}
       openModels={openModels} onClose={() => setDialog(null)} onSaved={refresh} />}</ModalPresence>
@@ -318,7 +363,7 @@ function SpaceConnections({ api, root, authorityKey, registration }: {
       api={api} root={root} scopeKey={context.key} authorityKey={authorityKey} space={space} available={canWrite} runtimes={data?.runtimes}
       defaultModel={defaultModel} agents={agents} boundAgents={boundAgents} registration={registration}
       open={dialog?.kind === registrationKind && active} openModels={openModels} onClose={() => setDialog(null)} refresh={refresh}>
-      <ReadStatus status={status} title="飞书助手状态读取失败" retryLabel="重试读取助手" />
+      <ReadStatus status={status} title="飞书助手状态读取失败" retryLabel="重试读取" />
     </RegisterTarget>}
   </PreferenceSection>
 }
@@ -390,19 +435,19 @@ function RegisterTarget({ kind, api, root, scopeKey, authorityKey, space, agents
       {runtime && runtimes ? <Select ariaLabel="运行环境" className="w-full" value={runtime.id} onChange={setRuntime}
         options={runtimes.map((item) => ({ value: item.id, label: `${item.name} · ${item.deviceName}（本机）` }))} />
         : available && (runtimes ? <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="my-item-description">暂无可用的本机运行环境</p>
-          <Button size="sm" onClick={openEngines}>配置执行引擎</Button>
-        </div> : <p className="my-item-description">请完整退出并重新打开 crux，以加载飞书运行环境。</p>)}
+          <p className="my-item-description">暂无可用本机运行环境</p>
+          <Button size="sm" variant="outline" onClick={openEngines}>配置执行引擎</Button>
+        </div> : <p className="my-item-description">请重启 crux 加载运行环境。</p>)}
     </div>}
-    {assistant && runtime && !defaultModel && <div className="flex flex-wrap items-center gap-2">
-      <p className="my-item-description">授权后，配置模型即可处理消息。</p>
+    {assistant && runtime && !defaultModel && <div className="flex flex-wrap items-center justify-between gap-2">
+      <p className="my-item-description">未配置默认模型</p>
       <Button size="sm" variant="ghost" onClick={openModels}>配置模型</Button>
     </div>}
     {children}
   </FeishuRegistrationDialog>
 }
 
-function ConnectionRow({ api, root, entry, label, available, refresh, configure }: {
+function ConnectionRow({ api, root, entry, label, available, refresh, configure, onUpdateScopes, onDisconnected }: {
   api: FeishuApi
   root: string | null
   entry: FeishuConnection
@@ -410,14 +455,15 @@ function ConnectionRow({ api, root, entry, label, available, refresh, configure 
   available: boolean
   refresh: () => void
   configure?: (entry: FeishuConnection) => void
+  onUpdateScopes?: () => void
+  onDisconnected?: () => void
 }): JSX.Element {
   const signal = useInteractionSignal()
   const action = useIntegrationAction(`feishu-app:${root}:${entry.id}:${entry.revision}`)
   const operation = entry.lastOperation
   const remaining = entry.pendingOperations?.filter(item => item.commandId !== operation?.commandId) ?? []
-  const memberSetupAvailable = entry.kind !== 'organization' && entry.state === 'connected'
   const connectionIssue = entry.state === 'failed' || entry.state === 'blocked'
-  const retryLabel = entry.kind === 'organization' ? '重新验证并连接' : '重新连接'
+  const retryLabel = entry.kind === 'organization' ? '重新验证' : '重新连接'
   const input = { expectedRoot: root, id: entry.id, revision: entry.revision, selectedScopeKey: entry.scopeKey ?? undefined }
   const retry = (): void => {
     if (!available || !action.current()) return
@@ -427,39 +473,68 @@ function ConnectionRow({ api, root, entry, label, available, refresh, configure 
     if (!available || !action.current()) return
     const confirmed = await confirmDialog({
       title: `断开「${label}」？`,
-      message: entry.kind === 'organization' ? 'crux 将停止接收该应用的消息。' : '该机器人将不再响应飞书群中的消息。',
+      message: entry.kind === 'organization'
+        ? 'crux 将断开此组织应用并解除已关联的个人账号授权。'
+        : '该机器人将不再响应群中的消息。',
       confirmText: '断开连接', danger: true
     }, signal)
-    if (confirmed && action.current() && await action.run(() => api.disconnect(input)) !== undefined) refresh()
+    if (confirmed && action.current() && await action.run(() => api.disconnect(input)) !== undefined) {
+      onDisconnected?.()
+      refresh()
+    }
   }
-  return <PreferenceRow label={label} hint={<span role="status">{entry.kind === 'organization' && `${entry.name} · `}{feishuConnectionStatus(entry)}</span>}
-    detail={entry.detail || action.error || operation || remaining.length || memberSetupAvailable ? <div className="space-y-2">
-      {memberSetupAvailable && <FeishuDisclosure label="成员如何使用">
-        <p className="my-item-description mt-2 break-words">在 crux 网页版打开对应空间，从「飞书账号」生成绑定码。私聊此机器人，发送 <code>绑定 &lt;绑定码&gt;</code>，然后就能在允许的群里 @ 助手。</p>
-      </FeishuDisclosure>}
-      {entry.detail && (connectionIssue ? <FeishuError title="请核对飞书连接" message={entry.detail} /> : <FeishuDisclosure label="连接详情" ariaLabel={`${label}的连接详情`}>
-        <p className="my-item-description mt-2 break-words">{entry.detail}</p>
-      </FeishuDisclosure>)}
+  const showDetailDisclosure = entry.kind === 'organization'
+    || (Boolean(entry.detail) && !connectionIssue)
+  const consoleUrl = feishuConsoleUrl(entry.brand)
+  return <PreferenceRow
+    label={label}
+    hint={
+      <span role="status" className="inline-flex items-center gap-1.5">
+        <FeishuConnectionIndicator connection={entry} />
+        <span>
+          {entry.kind === 'organization' && `${entry.name} · ${feishuBrandLabel(entry.brand)} · `}
+          {feishuConnectionStatus(entry)}
+        </span>
+      </span>
+    }
+    detail={showDetailDisclosure || connectionIssue || action.error || operation || remaining.length ? <div className="space-y-2">
+      {connectionIssue && entry.detail && <FeishuError title="连接异常" message={entry.detail} />}
+      {showDetailDisclosure && (
+        <SummaryDisclosure summary={entry.kind === 'organization' ? '应用信息' : '连接详情'}>
+          <div className="space-y-2">
+            <SecretPeek value={entry.appId} label="App ID" />
+            {entry.detail && !connectionIssue && entry.detail !== '已验证' && (
+              <p className="my-item-description break-words">{entry.detail}</p>
+            )}
+          </div>
+        </SummaryDisclosure>
+      )}
       {operation && <OperationStatus key={operation.commandId} api={api} root={root} entry={entry} operation={operation}
         available={available} refresh={refresh} />}
-      {remaining.length > 0 && <FeishuDisclosure label="更早的待核对记录">
-        <div className="mt-2 space-y-2">{remaining.map((item) => <OperationStatus key={item.commandId} api={api} root={root} entry={entry}
-          operation={item} available={available} refresh={refresh} showTime />)}</div>
-      </FeishuDisclosure>}
+      {remaining.length > 0 && (
+        <SummaryDisclosure summary="待核对记录">
+          <div className="space-y-2">{remaining.map((item) => <OperationStatus key={item.commandId} api={api} root={root} entry={entry}
+            operation={item} available={available} refresh={refresh} showTime />)}</div>
+        </SummaryDisclosure>
+      )}
       <FeishuError title="操作未完成" message={action.error} />
-    </div> : undefined}>
-    {configure && <Button size="sm" disabled={!available || action.busy} onClick={() => configure(entry)}>设置</Button>}
-    {connectionIssue && <Button size="sm" disabled={!available || action.busy} onClick={retry}>{action.busy ? '连接中…' : retryLabel}</Button>}
+    </div> : undefined}
+  >
+    {configure && <Button size="sm" variant="outline" disabled={!available || action.busy} onClick={() => configure(entry)}>设置</Button>}
+    {connectionIssue && <Button size="sm" variant="outline" disabled={!available || action.busy} onClick={retry}>{action.busy ? '处理中…' : retryLabel}</Button>}
     <Dropdown align="right" trigger={({ open, toggle }) => <Button size="sm" variant="ghost" disabled={!available || action.busy}
       aria-label={`${label}的连接操作`} aria-expanded={open} onClick={toggle}><MoreHorizontal size={16} aria-hidden="true" /></Button>}>
       {(close) => <>
+        {entry.kind === 'organization' && onUpdateScopes && (
+          <DropdownItem disabled={action.busy || !available} onClick={() => { close(); onUpdateScopes() }}>扫码更新权限</DropdownItem>
+        )}
         {!connectionIssue && <DropdownItem disabled={action.busy || !available} onClick={() => { close(); retry() }}>{retryLabel}</DropdownItem>}
         {entry.kind === 'organization' && <DropdownItem onClick={() => {
           close()
-          void desktop.openExternal('https://open.feishu.cn/app').catch(() => {
-            if (action.current()) action.setError('无法打开系统浏览器。请在浏览器访问 open.feishu.cn/app。')
+          void desktop.openExternal(consoleUrl).catch(() => {
+            if (action.current()) action.setError(`无法打开浏览器，请访问 ${consoleUrl.replace('https://', '')}。`)
           })
-        }}>打开飞书开放平台</DropdownItem>}
+        }}>打开开放平台</DropdownItem>}
         <DropdownItem danger disabled={action.busy || !available} onClick={() => { close(); void disconnect() }}>断开连接</DropdownItem>
       </>}
     </Dropdown>
@@ -481,8 +556,8 @@ function OperationStatus({ api, root, entry, operation, available, refresh, show
   const warning = uncertain || operation.reply === 'unknown'
   const label = uncertain ? (entry.kind === 'assistant' ? '任务处理结果待核实' : 'Agent 处理结果待核实')
     : operation.phase === 'failed' ? '最近一条消息处理失败'
-    : operation.reply === 'unknown' ? '飞书回复结果待核实'
-    : operation.reply === 'failed' ? '飞书回复未发出' : null
+    : operation.reply === 'unknown' ? '回复结果待核实'
+    : operation.reply === 'failed' ? '回复未发出' : null
   if (!label && !checked?.confirmed) return null
   const reconcile = (): void => {
     if (!available || action.busy || !action.current()) return

@@ -1,21 +1,31 @@
-import { X } from 'lucide-react'
-import type { JSX, ReactNode } from 'react'
+import { Eye, EyeOff, X } from 'lucide-react'
+import { useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { FeedbackNotice } from '@/my/FeedbackNotice'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
-import { Modal } from '@/my/ui'
-import type { FeishuConnection } from '@shared/feishu-integration'
+import { DisclosureGrid, KnockIndicator, Modal, useRetainedValue } from '@/my/ui'
+import type { FeishuBrand, FeishuConnection } from '@shared/feishu-integration'
 
 const connectionStates: Record<FeishuConnection['state'], string> = {
-  verified: '应用已验证 · 未开始接收',
+  verified: '已验证',
   connecting: '正在连接',
   connected: '接收中',
   blocked: '接收不可用',
   failed: '连接失败',
-  stopped: '已停止接收'
+  stopped: '已停用'
+}
+
+export function feishuBrandLabel(brand?: FeishuBrand): string {
+  return brand === 'lark' ? 'Lark' : '飞书'
+}
+
+export function feishuConsoleUrl(brand?: FeishuBrand): string {
+  return brand === 'lark' ? 'https://open.larksuite.com/app' : 'https://open.feishu.cn/app'
 }
 
 export function feishuConnectionStatus(connection: FeishuConnection): string {
-  if (connection.state === 'connected' && connection.kind === 'organization') return '长连接已接通'
+  if (connection.kind === 'organization' && (connection.state === 'verified' || connection.state === 'connected')) {
+    return '已连接'
+  }
   if (connection.state === 'connected' && connection.kind === 'assistant' && !connection.allowedChatIds.length) {
     return '待添加群聊'
   }
@@ -25,14 +35,72 @@ export function feishuConnectionStatus(connection: FeishuConnection): string {
   return connectionStates[connection.state]
 }
 
-export function FeishuDialog({ title, subtitle, onClose, children, footer }: {
+export function FeishuConnectionIndicator({ connection }: { connection: FeishuConnection }): JSX.Element {
+  const online = connection.kind === 'organization'
+    ? connection.state === 'verified' || connection.state === 'connected'
+    : connection.state === 'connected'
+  if (online) return <KnockIndicator tone="success" mode="online" />
+  if (connection.state === 'connecting') return <KnockIndicator tone="warning" mode="reconnecting" />
+  if (connection.state === 'failed' || connection.state === 'blocked') {
+    return <KnockIndicator tone="danger" mode="offline" active={false} />
+  }
+  return <KnockIndicator tone="info" mode="offline" active={false} />
+}
+
+export function FeishuSecretField({
+  label,
+  inputRef,
+  disabled,
+  required = true,
+  maxLength = 512,
+  onHasValue
+}: {
+  label: string
+  inputRef: RefObject<HTMLInputElement>
+  disabled?: boolean
+  required?: boolean
+  maxLength?: number
+  onHasValue: (has: boolean) => void
+}): JSX.Element {
+  const [visible, setVisible] = useState(false)
+  return (
+    <label className="block space-y-1">
+      <span className="my-item-title">{label}</span>
+      <div className="relative flex items-center">
+        <input
+          ref={inputRef}
+          className="my-input w-full pr-9"
+          type={visible ? 'text' : 'password'}
+          autoComplete="off"
+          spellCheck={false}
+          required={required}
+          maxLength={maxLength}
+          disabled={disabled}
+          onChange={(event) => onHasValue(Boolean(event.target.value.trim()))}
+        />
+        <button
+          type="button"
+          className="my-icon-control absolute right-1.5 text-my-tertiary hover:text-my-primary"
+          aria-label={visible ? `隐藏${label}` : `显示${label}`}
+          disabled={disabled}
+          onClick={() => setVisible((v) => !v)}
+        >
+          {visible ? <EyeOff size={14} aria-hidden="true" /> : <Eye size={14} aria-hidden="true" />}
+        </button>
+      </div>
+    </label>
+  )
+}
+
+export function FeishuDialog({ open = true, title, subtitle, onClose, children, footer }: {
+  open?: boolean
   title: string
   subtitle?: string
   onClose: () => void
   children: ReactNode
   footer: ReactNode
 }): JSX.Element {
-  return <Modal open placement="center" ariaLabel={title} width={448} onClose={onClose}>
+  return <Modal open={open} placement="center" ariaLabel={title} width={448} onClose={onClose}>
     <div className="flex max-h-[var(--my-modal-max-height)] flex-col">
       <header className="flex shrink-0 items-center gap-3 border-b border-my-line px-5 py-4">
         <IntegrationProductIcon provider="feishu" />
@@ -54,7 +122,11 @@ export function FeishuError({ title, message, actions }: {
   title: string
   message: string
   actions?: ReactNode
-}): JSX.Element | null {
-  if (!message) return null
-  return <FeedbackNotice variant="bar" tone="error" title={title} description={message} actions={actions} />
+}): JSX.Element {
+  const retained = useRetainedValue(message ? { title, message, actions } : null)
+  return (
+    <DisclosureGrid open={Boolean(message)}>
+      {retained && <FeedbackNotice variant="bar-compact" title={retained.title} description={retained.message} actions={retained.actions} />}
+    </DisclosureGrid>
+  )
 }

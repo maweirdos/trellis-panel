@@ -5,9 +5,13 @@ import { setImmediate } from 'node:timers/promises'
 import type { ContentBlock } from '@agentclientprotocol/sdk/experimental/v2'
 import * as Effect from 'effect/Effect'
 import { DaemonError } from '@main/platform/errors'
+import {
+  antigravityStartup,
+  assertAntigravityVersionSupported,
+  isAntigravitySignInError,
+} from '@main/services/acp/antigravity-startup'
 import { resolveBuiltinAcpLaunch, validateBuiltinAcpLaunch, type BuiltinAcpLaunch } from '@main/services/acp/builtin-launch'
 import { sessionUpdateIsReplay } from '@main/services/acp/core/runtime-model'
-import { geminiStartup } from '@main/services/acp/gemini-startup'
 import { discoverLocalProviders, resolveAdmittedLocalProvider } from '@main/services/acp/local-providers'
 import { ACP_PRESETS, type AcpPresetId } from '@main/services/acp/runtime-catalog'
 import {
@@ -36,13 +40,14 @@ import { directoryIdentity, pathKey } from '@main/services/private-conversations
 import type { ChatAttachment } from '@shared/conversation/chatAttachment'
 import { classifyConversationFailure } from '@shared/conversation/failure-taxonomy'
 import { ProviderDriverKind, ProviderInstanceId } from '@shared/conversation/providerInstance'
-import { DshCatalog } from './dsh-catalog'
+import { DSH_THOUGHT_LEVEL_CODEC, PerModelEffortCatalog } from './effort-catalog'
 import { AcpSessionConfig, type SessionResult } from './session-config'
 import { AcpTurn } from './turn'
 
 const TURN_TIMEOUT_MS = 30 * 60_000
 const CANCEL_GRACE_MS = 10_000
-const supportsThoughtLevel = (instanceId: string): boolean => instanceId === 'dsh' || instanceId === 'pi-acp' || instanceId === 'zcode'
+const supportsThoughtLevel = (instanceId: string): boolean =>
+  instanceId === 'antigravity' || instanceId === 'dsh' || instanceId === 'pi-acp' || instanceId === 'zcode'
 
 const MISSING_ACP_CREDENTIALS_PATTERN =
   /auth_required|authentication required|not authenticated|no authentication is configured|set an auth method|api[ _-]?key (?:is )?(?:missing|not configured|required)/i
@@ -50,22 +55,41 @@ const MISSING_ACP_CREDENTIALS_PATTERN =
 function isMissingAcpCredentials(error: AcpProtocolError, instanceId?: string): boolean {
   return MISSING_ACP_CREDENTIALS_PATTERN.test(error.message)
     || error.details.code === 401
-    || (instanceId === 'gemini' && error.details.code === -32000)
+    || (instanceId === 'antigravity' && isAntigravitySignInError(error))
 }
 
 function protocolMessage(error: AcpProtocolError, instanceId?: string): string {
   const { failureClass } = classifyConversationFailure({ error })
   if (failureClass === 'usage_limit' || error.details.code === 429) return '引擎请求已限流或额度不足，请核对该账号的用量。'
+  if (instanceId === 'antigravity' && /SUBSCRIPTION_REQUIRED/i.test(error.message)) {
+    return '当前 Google 账号缺少可用的 Antigravity 订阅权限。'
+  }
   if (failureClass === 'auth_required' || isMissingAcpCredentials(error, instanceId)) {
-    return '引擎未登录或凭据不可用，请在对应的本机客户端登录或配置 API 密钥。'
+    return instanceId === 'antigravity'
+      ? 'Antigravity CLI 未登录，请在本机终端运行 agy login 登录后重试。'
+      : '引擎未登录或凭据不可用，请在对应的本机客户端登录或配置 API 密钥。'
   }
   switch (error.type) {
-    case 'E_INCOMPATIBLE': return '引擎返回的 ACP 协议版本与所选实例不兼容。'
+    case 'E_INCOMPATIBLE': return instanceId === 'antigravity' && error.message.trim()
+      ? error.message
+      : '引擎返回的 ACP 协议版本与所选实例不兼容。'
     case 'E_TIMEOUT': return '等待 ACP 引擎确认超时。'
     case 'E_DISCONNECTED': return 'ACP 引擎连接已断开。'
     case 'E_REMOTE': return 'ACP 引擎拒绝了请求，请检查本机引擎的账号和配置。'
     default: return 'ACP 引擎未返回有效的协议响应。'
   }
+}
+
+function selectAntigravityAuthMethod(
+  methods: readonly { readonly methodId: string }[] | undefined,
+  env: NodeJS.ProcessEnv,
+): string | undefined {
+  const ids = new Set((methods ?? []).map(method => method.methodId))
+  if (!ids.size) return undefined
+  if (env.GEMINI_API_KEY?.trim() && ids.has('gemini-api-key')) return 'gemini-api-key'
+  if ((env.GOOGLE_API_KEY?.trim() || env.GOOGLE_APPLICATION_CREDENTIALS?.trim()) && ids.has('agent-platform')) return 'agent-platform'
+  if (ids.has('oauth-personal')) return 'oauth-personal'
+  return methods?.[0]?.methodId
 }
 
 function isRecoverableAcpResumeFailure(cause: unknown, instanceId?: string): boolean {
@@ -133,8 +157,8 @@ function classifyAcpResumeFailure(cause: unknown, instanceId?: string): Error {
 
 function presetContinuationDomain(instanceId: AcpPresetId, env: NodeJS.ProcessEnv = process.env): readonly unknown[] {
   const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || homedir()
-  if (instanceId === 'gemini') {
-    return ['acp:preset', instanceId, pathKey(join(env.GEMINI_CLI_HOME || home, '.gemini'))]
+  if (instanceId === 'antigravity') {
+    return ['acp:preset', instanceId, pathKey(env.GEMINI_HOME?.trim() || join(home, '.gemini'))]
   }
   if (instanceId === 'pi-acp') {
     return ['acp:preset', instanceId, pathKey(env.PI_CODING_AGENT_DIR || join(home, '.pi', 'agent'))]
@@ -193,7 +217,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
   private closing?: Promise<void>
   private preview?: Promise<Session>
   private recent?: Session
-  private dshCatalog?: DshCatalog
+  private effortCatalog?: PerModelEffortCatalog
   private readonly sessions = new Map<string, Session>()
   private readonly creating = new Set<Promise<Session>>()
   private readonly restoring = new Set<string>()
@@ -207,6 +231,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     private readonly configurationKey: string,
     private readonly allowedVersions: readonly (1 | 2)[],
     private readonly guardedZcode: boolean,
+    private readonly launchEnv: NodeJS.ProcessEnv,
   ) {}
 
   get protocolVersion(): 1 | 2 | undefined {
@@ -218,7 +243,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     const { child } = this.owned
     const stream = {
       input: child.stdout, output: child.stdin,
-      startup: this.input.instanceId === 'gemini' ? geminiStartup(child.stderr) : undefined,
+      startup: this.input.instanceId === 'antigravity' ? antigravityStartup(child.stderr) : undefined,
     }
     child.stderr.resume()
     child.on('error', this.disconnect)
@@ -243,9 +268,23 @@ class RegisteredAcpDriver implements ConversationDriverSession {
       throw incompatibleVersionError(handshake.requestedVersion, handshake.returnedVersion)
     }
     if (!handshake.capabilities.session) throw new DaemonError('E_UNAVAILABLE', '该 ACP 实例未声明会话能力。')
+    if (this.input.instanceId === 'antigravity') {
+      assertAntigravityVersionSupported(handshake.response.info.version)
+      const methodId = selectAntigravityAuthMethod(handshake.response.authMethods, this.launchEnv)
+      if (methodId) {
+        await client.login({ methodId }).catch(error => {
+          if (!(error instanceof AcpProtocolError)) throw error
+          const code = isMissingAcpCredentials(error, 'antigravity') ? 'E_DENIED' : 'E_UNAVAILABLE'
+          throw Object.assign(new DaemonError(code, protocolMessage(error, 'antigravity')), { cause: error })
+        })
+      }
+    }
     this.input.assertCanSpawn()
     this.handshake = handshake
-    if (this.input.instanceId === 'dsh' && handshake.returnedVersion === 1) this.dshCatalog = new DshCatalog()
+    if (handshake.returnedVersion === 1) {
+      if (this.input.instanceId === 'dsh') this.effortCatalog = new PerModelEffortCatalog('DSH', DSH_THOUGHT_LEVEL_CODEC)
+      else if (this.input.instanceId === 'antigravity') this.effortCatalog = new PerModelEffortCatalog('Antigravity')
+    }
     this.connection()
   }
 
@@ -268,11 +307,8 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     return actual
   }
 
-  canUseLaunchModel(model: string): boolean {
-    if (this.input.instanceId !== 'gemini') return true
-    if (!this.recent) return this.input.model === model
-    try { return this.recent.config.assertBoundModel(model).selectedModel === model }
-    catch { return false }
+  canUseLaunchModel(_model: string): boolean {
+    return true
   }
 
   canUseThread(nativeThreadId?: string): boolean {
@@ -291,9 +327,9 @@ class RegisteredAcpDriver implements ConversationDriverSession {
   private async register(sessionId: string, result: SessionResult): Promise<Session> {
     this.connection()
     if (this.startupOverflow) throw new DaemonError('E_CONFLICT', 'ACP 启动期间收到过多未知会话的配置，请重新连接。')
-    if (this.sessions.has(sessionId) || this.dshCatalog?.probeFor(sessionId)) throw new DaemonError('E_CONFLICT', 'ACP 返回了已在使用的会话标识。')
+    if (this.sessions.has(sessionId) || this.effortCatalog?.probeFor(sessionId)) throw new DaemonError('E_CONFLICT', 'ACP 返回了已在使用的会话标识。')
     const config = new AcpSessionConfig(sessionId, result, supportsThoughtLevel(this.input.instanceId), this.protocolVersion === 1,
-      !this.input.model && !this.restoring.has(sessionId), this.dshCatalog?.codec)
+      !this.input.model && !this.restoring.has(sessionId), this.effortCatalog?.codec)
     const pending = this.startupOptions.get(sessionId)
     if (pending) config.update(pending)
     this.startupOptions.delete(sessionId)
@@ -342,20 +378,20 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     })
   }
 
-  readonly describe = (includeDshEfforts = true) => toEffect(async (): Promise<ConversationDriverDescriptor> => {
+  readonly describe = (includePerModelEfforts = true) => toEffect(async (): Promise<ConversationDriverDescriptor> => {
     this.connection()
     this.directory(this.input.cwd)
     const session = await this.catalogSession()
     this.directory(this.input.cwd)
     const original = session.config.description(this.input.instanceId)
-    const { configId, ...catalog } = includeDshEfforts && this.dshCatalog && this.handshake?.v1Capabilities?.sessionCapabilities?.close != null
-      ? await this.dshCatalog.describe(original, this.connection(), () => this.directory(this.input.cwd),
+    const { configId, ...catalog } = includePerModelEfforts && this.effortCatalog && this.handshake?.v1Capabilities?.sessionCapabilities?.close != null
+      ? await this.effortCatalog.describe(original, this.connection(), () => this.directory(this.input.cwd),
           id => this.sessions.has(id) || this.restoring.has(id))
       : original
-    if (this.dshCatalog) {
+    if (this.effortCatalog) {
       this.connection()
       this.directory(this.input.cwd)
-      if (session.config.catalog() !== original) throw new DaemonError('E_CONFLICT', '查询期间 DSH 模型配置已变化，请刷新目录。')
+      if (session.config.catalog() !== original) throw new DaemonError('E_CONFLICT', '查询期间模型配置已变化，请刷新目录。')
     }
     const source = configId ? '模型选择器' : '原生模型列表'
     const verified = session.verifiedModel !== undefined && session.verifiedModel === catalog.selectedModel
@@ -381,7 +417,8 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     if (session.turn) throw new DaemonError('E_BUSY', 'ACP 原会话已有运行。')
     const check = (): void => { this.directory(cwd) }
     check()
-    const changed = await session.config.select(this.connection(), model, [], check, this.guardedZcode)
+    const requireReceipt = this.guardedZcode || this.input.instanceId === 'antigravity'
+    const changed = await session.config.select(this.connection(), model, [], check, requireReceipt)
     check()
     session.config.assertReady(model)
     this.assertSessionMode(session)
@@ -409,7 +446,7 @@ class RegisteredAcpDriver implements ConversationDriverSession {
   })
 
   readonly resumeThread = ({ nativeThreadId: id, model, cwd }: ConversationResumeThreadInput) => toEffect(async () => {
-    if (!id.trim() || this.restoring.has(id) || this.dshCatalog?.probeFor(id) || !this.canUseThread(id)) {
+    if (!id.trim() || this.restoring.has(id) || this.effortCatalog?.probeFor(id) || !this.canUseThread(id)) {
       throw new DaemonError('E_CONFLICT', 'ACP 原会话身份冲突，请先重新连接。')
     }
     const client = this.connection()
@@ -536,13 +573,17 @@ class RegisteredAcpDriver implements ConversationDriverSession {
     const { sessionId, update } = notification.params
     const session = this.sessions.get(sessionId)
     if (update.sessionUpdate === 'config_option_update' && !sessionUpdateIsReplay(notification.params)) {
-      const config = session?.config ?? this.dshCatalog?.probeFor(sessionId)
-      if (config) {
-        this.dshCatalog?.invalidate()
-        config.update(nativeConfigOptions(update.configOptions))
-      } else if (this.creating.size || this.restoring.has(sessionId)) {
-        if (!this.startupOptions.has(sessionId) && this.startupOptions.size >= this.creating.size + this.restoring.size) this.startupOverflow = true
-        else this.startupOptions.set(sessionId, nativeConfigOptions(update.configOptions))
+      const normalizedOptions = nativeConfigOptions(update.configOptions)
+      if (session) {
+        if (session.config.update(normalizedOptions)) this.effortCatalog?.invalidate()
+      } else {
+        const probe = this.effortCatalog?.probeFor(sessionId)
+        if (probe) {
+          probe.update(normalizedOptions)
+        } else if (this.creating.size || this.restoring.has(sessionId)) {
+          if (!this.startupOptions.has(sessionId) && this.startupOptions.size >= this.creating.size + this.restoring.size) this.startupOverflow = true
+          else this.startupOptions.set(sessionId, normalizedOptions)
+        }
       }
       return
     }
@@ -617,12 +658,16 @@ function registration(source: LaunchSource): ConversationDriverRegistration {
     catalogKey: (fingerprintKey, cwd) => {
       const launch = source.resolve(undefined, undefined, cwd)
       const identity = 'catalogIdentity' in launch ? launch.catalogIdentity : launch.identity
-      return driverConfigurationKey(instanceId === 'dsh' ? ['dsh-model-effort-v2', identity] : identity, fingerprintKey)
+      const keyed = instanceId === 'dsh'
+        ? ['dsh-model-effort-v2', identity]
+        : instanceId === 'antigravity'
+          ? ['antigravity-model-effort-v1', identity]
+          : identity
+      return driverConfigurationKey(keyed, fingerprintKey)
     },
-    ...(instanceId === 'gemini' && { modelAtLaunch: true }),
     ...(supportsThoughtLevel(instanceId) && { turnModelOptions: true }),
     capabilities: {
-      modelSwitch: instanceId === 'gemini' ? 'resume-rebind' : 'hot-call',
+      modelSwitch: 'hot-call',
       reasoningEffort: supportsThoughtLevel(instanceId),
       nativeResume: true,
       steer: false,
@@ -636,14 +681,13 @@ function registration(source: LaunchSource): ConversationDriverRegistration {
       input.assertCanSpawn()
       const cwd = realpathSync.native(input.cwd)
       const rootIdentity = directoryIdentity(cwd)
-      const model = instanceId === 'gemini' ? input.model : undefined
-      const launch = source.resolve(input.env, model, cwd)
+      const launch = source.resolve(input.env, undefined, cwd)
       const expected = driverConfigurationKey(launch.identity, input.fingerprintKey)
-      const catalogKey = model ? configurationKey(input.env, input.fingerprintKey, cwd) : expected
+      const catalogKey = expected
       const assertCanSpawn = (): void => {
         input.assertCanSpawn()
         if (pathKey(realpathSync.native(input.cwd)) !== pathKey(cwd) || directoryIdentity(cwd) !== rootIdentity
-          || driverConfigurationKey(source.resolve(input.env, model, cwd).identity, input.fingerprintKey) !== expected) {
+          || driverConfigurationKey(source.resolve(input.env, undefined, cwd).identity, input.fingerprintKey) !== expected) {
           throw new DaemonError('E_CONFLICT', 'ACP 启动来源或工程目录已变化，请重新连接。')
         }
       }
@@ -653,7 +697,7 @@ function registration(source: LaunchSource): ConversationDriverRegistration {
         assertCanSpawn: () => { signal.throwIfAborted(); assertCanSpawn() },
       })
       const session = new RegisteredAcpDriver(owned, { ...input, cwd, assertCanSpawn }, catalogKey, allowedVersions,
-        instanceId === 'zcode' && launch.env.ZCODE_ACP_BACKEND === 'zcode')
+        instanceId === 'zcode' && launch.env.ZCODE_ACP_BACKEND === 'zcode', launch.env)
       try {
         await session.initialize()
         signal.throwIfAborted()

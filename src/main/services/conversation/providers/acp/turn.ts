@@ -153,7 +153,7 @@ export class AcpTurn {
 
   request(request: Extract<AcpClientRequest, { requestId: unknown }>): Promise<unknown> {
     return this.requests.receive(request, (nativeRequestId, payload) => {
-      if (this.version === 1 && payload.kind === 'approval') this.accept()
+      if (this.version === 1 && (payload.kind === 'approval' || payload.kind === 'user-input')) this.accept()
       this.emit({ type: 'runtime-request', ...this.identity, nativeRequestId, request: payload })
     })
   }

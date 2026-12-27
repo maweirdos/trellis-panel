@@ -21,6 +21,11 @@ export interface TaskTrackerPort {
   readonly providerId: ProviderId
   capabilities(connection: ResolvedConnection, signal?: AbortSignal): Promise<ExternalWorkData<'capabilities'>>
   projects(connection: ResolvedConnection, signal?: AbortSignal): Promise<ExternalWorkData<'projects'>>
+  metadata(
+    connection: ResolvedConnection,
+    input: ExternalWorkParsedRequest<'metadata'>,
+    signal?: AbortSignal
+  ): Promise<ExternalWorkData<'metadata'>>
   listItems(
     connection: ResolvedConnection,
     input: ExternalWorkParsedRequest<'listItems'>,

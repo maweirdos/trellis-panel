@@ -5,6 +5,7 @@ import { useInteractionActive } from '@/utils/interaction-scope'
 import type { GitCommitStats, GitHistoryCommit, GitHistoryRef, GitHistoryUncommitted } from '@shared/git-readonly'
 import { CommitAvatar } from './CommitAvatar'
 import { CommitHoverCard, type HoverCardTarget } from './CommitHoverCard'
+import { GraphNode } from './GraphNode'
 import {
   DEFAULT_ROW_HEIGHT,
   edgePath,
@@ -322,20 +323,7 @@ export function HistoryGraph({
 
     if (row.kind === 'earlier') return null
 
-    if (row.kind === 'uncommitted') {
-      return (
-        <circle
-          key={row.id}
-          cx={point.x}
-          cy={point.y}
-          r={5.5}
-          fill="none"
-          stroke="var(--my-git-lane-0)"
-          strokeWidth={1.6}
-          strokeDasharray="2.6 2.3"
-        />
-      )
-    }
+    if (row.kind === 'uncommitted') return <GraphNode key={row.id} mark="uncommitted" x={point.x} y={point.y} />
 
     if (row.kind === 'collapsed') {
       const isMain = row.lane === 0
@@ -361,39 +349,8 @@ export function HistoryGraph({
     }
 
     const isSelected = selected === row.commit.hash
-    const color = laneColor(row.colorIndex)
-
-    if (row.role === 'head') {
-      return (
-        <g key={row.id}>
-          {isSelected && <circle cx={point.x} cy={point.y} r={8.5} fill="var(--my-git-lane-0-halo)" />}
-          <circle
-            cx={point.x}
-            cy={point.y}
-            r={5.6}
-            fill="var(--my-git-node-cutout, var(--my-bg-panel))"
-            stroke={color}
-            strokeWidth={2.5}
-          />
-        </g>
-      )
-    }
-
-    if (row.lane === 0) {
-      return (
-        <g key={row.id}>
-          <circle cx={point.x} cy={point.y} r={isSelected ? 8 : 7} fill="var(--my-git-lane-0-halo)" />
-          <circle cx={point.x} cy={point.y} r={isSelected ? 3.8 : 3.2} fill={color} />
-        </g>
-      )
-    }
-
-    return (
-      <g key={row.id}>
-        {isSelected && <circle cx={point.x} cy={point.y} r={6.5} fill={color} fillOpacity={0.22} />}
-        <circle cx={point.x} cy={point.y} r={isSelected ? 4 : 3.4} fill={color} />
-      </g>
-    )
+    const mark = row.role === 'head' ? 'head' : row.lane === 0 ? 'spine' : 'branch'
+    return <GraphNode key={row.id} mark={mark} x={point.x} y={point.y} color={laneColor(row.colorIndex)} selected={isSelected} />
   }
 
   return (
@@ -515,7 +472,7 @@ export function HistoryGraph({
                         )}
                       </span>
                       <span className="my-git-row-time my-git-row-workspace-link">
-                        <span>工作区</span>
+                        <span>改动</span>
                         <ChevronRight size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
                       </span>
                     </button>

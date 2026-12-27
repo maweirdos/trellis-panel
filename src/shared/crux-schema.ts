@@ -20,9 +20,12 @@ export const cruxSpaceModulesSchema = z.object({
   docs: z.boolean(),
   automations: z.boolean(),
   agents: z.boolean(),
-  skills: z.boolean()
+  skills: z.boolean(),
+  git: z.boolean().optional()
 }).strict()
 export const cruxSpaceModulesPatchSchema = cruxSpaceModulesSchema.partial().strict()
+export const cruxRuntimeKindSchema = z.enum(['codex', 'claudeCode', 'pi', 'opencode', 'claude-code', 'custom'])
+export const cruxSpaceKnowledgeScopeSchema = z.enum(['none', 'space', 'collections'])
 
 // Validate persisted data before exposing it to services. Additive fields are retained.
 const id = z.string().min(1)
@@ -332,7 +335,7 @@ export const cruxSnapshotSchema = z.object({
     snoozedUntil: z.string().optional(),
     cleared: z.boolean().optional()
   })),
-  agents: z.array(record.extend({ spaceId: id, name: z.string(), description: z.string().optional(), avatarId: cruxAgentAvatarIdSchema.optional(), instructions: z.string(), skillIds: ids, repositories: z.array(z.object({ name: z.string(), url: z.string().optional() })), runtimeKind: z.enum(['claude-code', 'codex', 'custom']), workingDirectory: z.enum(['repo', 'temp']), enabled: z.boolean(), archived: z.boolean().optional(), exclusiveCrewId: id.optional(), createdAt: z.string() })),
+  agents: z.array(record.extend({ spaceId: id, name: z.string(), description: z.string().optional(), avatarId: cruxAgentAvatarIdSchema.optional(), instructions: z.string(), skillIds: ids, repositories: z.array(z.object({ name: z.string(), url: z.string().optional() })), runtimeKind: cruxRuntimeKindSchema, workingDirectory: z.enum(['repo', 'temp']), knowledgeScope: cruxSpaceKnowledgeScopeSchema.optional(), kbCollectionIds: ids.optional(), enabled: z.boolean(), archived: z.boolean().optional(), exclusiveCrewId: id.optional(), createdAt: z.string() })),
   skills: z.array(record.extend({ spaceId: id.optional(), name: z.string(), description: z.string().optional(), content: z.string(), createdAt: z.string() })),
   crews: z.array(record.extend({ spaceId: id, name: z.string(), description: z.string().optional(), instructions: z.string().optional(), ownerId: id.optional(), archived: z.boolean().optional(), captain: z.object({ kind: z.enum(['agent', 'member']), id, name: z.string() }), members: z.array(z.object({ kind: z.enum(['agent', 'member']), id, name: z.string() })), createdAt: z.string() }))
 }).passthrough()

@@ -19,3 +19,8 @@ export function resolveRepoTargetBranch(
     .map(shortBranchName)
     .find(name => name && name !== 'multi-repo')
 }
+
+/** 仓库在界面上的名字：副本的主仓库用原项目名，不用副本文件夹的编号。 */
+export function repoName(path: string, session: TaskExecutionSession | null | undefined, folder: string): string {
+  return path || session?.workspace.repoName || folder.replace(/\\/g, '/').split('/').filter(Boolean).at(-1) || folder
+}

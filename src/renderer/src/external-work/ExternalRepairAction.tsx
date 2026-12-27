@@ -1,5 +1,6 @@
 import { CircleCheck, CircleDashed, CircleX, RotateCcw } from 'lucide-react'
-import { useState, type JSX } from 'react'
+import { useMemo, useState, type JSX } from 'react'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
 import { TaskLaunchModal } from '@/crux/execution/TaskLaunchModal'
 import { taskExecutionApi } from '@/crux/execution/api'
 import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
@@ -10,8 +11,9 @@ import type { CruxTask } from '@shared/crux'
 import type { ExternalWorkItemDetail, ExternalWorkScope } from '@shared/external-work'
 import { isActiveTaskExecutionStatus, isExternalPanelTask, type TaskExecutionSession } from '@shared/task-execution-session'
 import { cruxTaskToLaunchSubject, externalWorkToLaunchSubject } from '@workspace/collaboration/execution/subjects'
+import { canReadTaskSpace } from '@workspace/collaboration/task-detail/task-access'
 import { deliveryCommits, describeCommits, externalVerification, type DeliveryReceipt } from './delivery-receipts'
-import { detectExternalBounce } from './jira-space-routing'
+import { createExternalLaunchPrepareHandler, detectExternalBounce, resolveExternalTargetSpace } from './jira-space-routing'
 import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
 import { openExternalWorkItemInMyTasks } from './store'
 
@@ -39,11 +41,41 @@ export function ExternalRepairAction({ detail, scope, task, session, previous, c
   const { item } = detail
   const bounce = useExternalWorkLiveCache(state => state.entries[externalLiveKey(item.ref)]?.bounce)
   const snapshot = useCrux(state => state.snapshot)
-  const workspace = useCrux(state => state.workspaceContext.key)
+  const workspaceContext = useCrux(state => state.workspaceContext)
+  const workspace = workspaceContext.key
+  const spaceSettings = useCollaborationPlatform(state => state.spaceSettings)
+  const lastJiraTargetSpaceId = useCollaborationPlatform(state => state.lastJiraTargetSpaceId)
   const ready = useTaskExecutions(state => state.initialized && !state.loading && !state.error)
   const [checking, setChecking] = useState(false)
   const [inspection, setInspection] = useState<{ count: number; unavailable: boolean }>()
   const [launch, setLaunch] = useState(false)
+  const availableSpaces = useMemo(
+    () => snapshot && workspaceContext.state !== 'access-revoked'
+      ? snapshot.spaces.filter(space => !space.archived && canReadTaskSpace(snapshot, workspaceContext, space.id))
+      : [],
+    [snapshot, workspaceContext],
+  )
+  const targetSpaceResolution = useMemo(
+    () => resolveExternalTargetSpace({
+      item,
+      availableSpaces,
+      spaceSettings,
+      lastPickedSpaceId: lastJiraTargetSpaceId,
+      detail,
+      linkedSpaceTask: task,
+    }),
+    [availableSpaces, detail, item, lastJiraTargetSpaceId, spaceSettings, task],
+  )
+  const prepareBeforeLaunch = useMemo(
+    () => task
+      ? undefined
+      : createExternalLaunchPrepareHandler({
+          item,
+          detail,
+          defaultTargetSpaceId: targetSpaceResolution.space?.id,
+        }),
+    [detail, item, targetSpaceResolution.space?.id, task],
+  )
   const workflow = task?.workflow
   const lastEvent = workflow?.history.slice().reverse().find(row => ['return_development', 'return_delivery', 'submit_test', 'submit_delivery'].includes(row.action))
   const returned = lastEvent?.action === 'return_development' || lastEvent?.action === 'return_delivery' ? lastEvent : undefined
@@ -67,7 +99,16 @@ export function ExternalRepairAction({ detail, scope, task, session, previous, c
   const targets = commits.map(row => `${row.key} → ${row.target} · ${row.head}`).join('\n')
   const latest = detail.comments.filter(row => !detail.codeActivities.some(act => act.id === `code-${row.id}`)).at(-1)
   const subject = showRepair && !workflow && (task && snapshot
-    ? cruxTaskToLaunchSubject(task, snapshot, workspace) : externalWorkToLaunchSubject(item, detail, scope))
+    ? cruxTaskToLaunchSubject(task, snapshot, workspace)
+    : {
+        ...externalWorkToLaunchSubject(item, detail, scope),
+        workspaceKey: workspace,
+        ...(targetSpaceResolution.space
+          ? { targetSpaceId: targetSpaceResolution.space.id, targetSpaceName: targetSpaceResolution.space.name }
+          : {}),
+        needsSpaceSelection: targetSpaceResolution.needsSelection,
+        spaceLocked: targetSpaceResolution.locked,
+      })
 
   async function checkCopy(): Promise<void> {
     setChecking(true)
@@ -121,6 +162,8 @@ export function ExternalRepairAction({ detail, scope, task, session, previous, c
       </div>
     </DisclosureGrid>
     {subject && <TaskLaunchModal open={launch} onClose={() => setLaunch(false)} onOpenSession={openSession}
+      focusMode={!task && targetSpaceResolution.needsSelection ? 'space' : 'full'}
+      prepareBeforeLaunch={prepareBeforeLaunch}
       subject={{ ...subject, defaultIntent: 'implement', confirmedNotes: [ ...subject.confirmedNotes,
         ...(targets ? [`上轮登记目标与提交（同步前请核对）\n${targets}`] : []),
         ...(task && latest ? [`工单最新评论：${latest.body}`] : []),

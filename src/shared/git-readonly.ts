@@ -34,6 +34,7 @@ export interface GitHistoryCommit {
   /** Unix milliseconds. */
   timestamp: number
   subject: string
+  /** In a page of history, only its beginning. */
   body?: string
   coAuthors?: GitCommitCoAuthor[]
   stats?: GitCommitStats

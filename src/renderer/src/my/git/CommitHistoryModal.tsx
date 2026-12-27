@@ -1,6 +1,6 @@
 import { lazy, useState, type JSX } from 'react'
 import { LazyStage, Modal, useRetainedValue } from '@/my/ui'
-import type { GitWorkbenchTab } from './GitWorkbench'
+import type { GitTab } from './GitTabs'
 import type { GitRepoChoice } from './types'
 
 const GitWorkbench = lazy(() => import('./GitWorkbench').then(module => ({ default: module.GitWorkbench })))
@@ -8,7 +8,7 @@ const GitWorkbench = lazy(() => import('./GitWorkbench').then(module => ({ defau
 export interface CommitHistoryModalProps {
   open: boolean
   root: string | null
-  initialTab?: GitWorkbenchTab
+  initialTab?: GitTab
   repoChoices?: readonly GitRepoChoice[]
   pickingRepo?: boolean
   pickError?: string | null
@@ -38,7 +38,7 @@ export function CommitHistoryModal({
   const [selectedOverride, setSelectedOverride] = useState<string | null>(null)
   const [prevOpen, setPrevOpen] = useState(false)
   const [openVersion, setOpenVersion] = useState(0)
-  const [lockedInitialTab, setLockedInitialTab] = useState<GitWorkbenchTab>(initialTab)
+  const [lockedInitialTab, setLockedInitialTab] = useState<GitTab>(initialTab)
 
   // 仅在弹窗从关闭变为打开的瞬间锁定 initialTab；
   // 打开期间后台 diff 数量变化不得触发 GitWorkbench 卸载重挂或自动跳转视图。
@@ -60,11 +60,11 @@ export function CommitHistoryModal({
       placement="center"
       width="min(1160px, 92vw)"
       onClose={onClose}
-      ariaLabel="Git 提交历史与工作区"
+      ariaLabel="Git"
     >
       {(effectiveRoot || onPickRepo) && (
         <div className="my-git-history-modal-shell">
-          <LazyStage variant="page" animateOnlyAfterLoad label="加载 Git 工作区">
+          <LazyStage variant="page" animateOnlyAfterLoad label="读取仓库">
             <GitWorkbench
               key={`${effectiveRoot ?? 'empty'}:${openVersion}`}
               root={effectiveRoot}

@@ -1,7 +1,7 @@
 import '@/acp/workspace.css'
 import './conversation-workbench.css'
 import {
-  Activity, Archive, ArrowLeft, ArrowUpRight, Check, ChevronDown, Clock, CodeXml, Copy, Cpu, ExternalLink, FileDiff, FolderOpen, FolderTree, GitBranch, GitCommitHorizontal, GitPullRequest, Globe, History, Link2, ListFilter, MessageSquare, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquareMenu, SquarePen, Tag, Terminal, Trash2, X } from 'lucide-react'
+  Activity, Archive, ArrowLeft, ArrowUpRight, Check, ChevronDown, Clock, CodeXml, Copy, Cpu, ExternalLink, FolderOpen, FolderTree, GitBranch, GitCommitHorizontal, History, Link2, ListFilter, MessageSquare, MessageSquarePlus, MoreHorizontal, PanelLeft, PanelRight, Pencil, Pin, Plus, RefreshCw, RotateCcw, Search, Settings2, Sparkles, SquareMenu, SquarePen, Tag, Terminal, Trash2, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ConversationListRow } from '@/acp/ConversationListRow'
 import { ConversationSidebar } from '@/acp/ConversationSidebar'
@@ -42,11 +42,12 @@ import {
   useDaemonHealth,
   useDaemonRecoveryEffect,
 } from '@/daemon/useDaemonHealth'
-import { closeGitWorkspace } from '@/git-workspace/useGitWorkspace'
 import { ProjectConversationIntake } from '@/knowledge/ProjectConversationIntake'
 import { BrandMark } from '@/my/BrandMark'
 import { BrandWordmark } from '@/my/BrandWordmark'
 import { FeedbackNotice, isDaemonOutdatedError, normalizeFeedbackDiagnostic, summarizeFeedbackMessage } from '@/my/FeedbackNotice'
+import { EMPTY_SESSION_PATHS, recentFolders, sessionPathsOf } from '@/my/git/workspaceRouteModel'
+import { prewarmConversationWorkspace } from '@/my/git/workspaceRouteStore'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
 import { ContextRegion } from '@/my/layout/ContextRegion'
 import { ModuleLinks } from '@/my/layout/ModuleLinks'
@@ -96,7 +97,7 @@ import { ConversationHistoryControls } from './ConversationHistoryControls'
 import { ConversationBotOwnerChip, ConversationOriginChip, openWorkOrigin, resolveThreadOriginMeta } from './ConversationOriginChip'
 import { ConversationHeaderPlanMenu, selectHeaderPlan } from './ConversationPlanProgress'
 import { ConversationQueue } from './ConversationQueue'
-import { ConversationSubagentBar } from './ConversationRelations'
+import { ConversationSubagentBar, isAgent } from './ConversationRelations'
 import { ConversationRequestsPanel } from './ConversationRequestsPanel'
 import { ConversationFullscreenToolbar, ConversationRightPanel, useNarrowConversationPanel } from './ConversationRightPanel'
 import { ConversationRuntimeRequests } from './ConversationRuntimeRequests'
@@ -162,8 +163,6 @@ import {
   rememberProjectRole, rememberSideCleanup, rememberThread, savedProjectRole, savedThread,
   savePendingThreadChange, writeCachedThreadList, type PendingThreadChangeRecord, type ThreadChange
 } from './workbench-persistence'
-import { EMPTY_SESSION_PATHS, sessionPathsOf, type RouteStopId } from './workspaceRouteModel'
-import { prewarmConversationWorkspace } from './workspaceRouteStore'
 
 const ConversationFullscreenFloatingDock = lazy(() => import('./ConversationFullscreenFloatingDock').then(m => ({ default: m.ConversationFullscreenFloatingDock })))
 const AssistantCompanionDrawer = lazy(() => import('@/bot-assistant/AssistantCompanionDrawer').then((m) => ({ default: m.AssistantCompanionDrawer })))
@@ -402,7 +401,6 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     mounted.current = true
     return () => { mounted.current = false }
   }, [])
-  useEffect(() => () => { if (code) closeGitWorkspace() }, [code])
 
   const panelScopeKey = taskScope ? rootKey : JSON.stringify([
     rootKey, workspaceContext.key, workspaceContext.actorId, workspaceContext.instanceId, workspaceContext.epoch,
@@ -2550,18 +2548,15 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       setBringingBack(false)
     }
   }, [canInteract])
-  // An isolated copy is brought back, never committed in place, so it needs its delivery step on every page that shows it.
+  // A copy is committed and pushed like any branch. Its delivery step only adds the way back into the original folder.
   const workspaceDelivery = useMemo<WorkspaceDeliveryModel | undefined>(() => {
     const provided = lockedThread?.workspacePopoverExtras?.deliveryModel
     if (provided || linkedSession?.workspace.isolation !== 'worktree') return provided
-    const checks = linkedSession.delivery?.checks ?? []
     return projectDeliveryStep({
       session: linkedSession,
       summary: projectDeliverySummary(linkedSession),
-      checksFailed: checks.some(check => !check.passed || check.exitCode !== 0),
-      verificationReturned: linkedSession.verifications?.at(-1)?.result === 'failed',
       busy: bringingBack,
-      open: canDeliverLinkedSession && !linkedActive ? mode => setDeliveryDialog({ mode }) : undefined,
+      open: canDeliverLinkedSession && !linkedActive ? () => setDeliveryDialog({ mode: 'adopt' }) : undefined,
       adopt: () => void bringBack(linkedSession),
     })
   }, [bringBack, bringingBack, canDeliverLinkedSession, linkedActive, linkedSession, lockedThread?.workspacePopoverExtras?.deliveryModel])
@@ -3495,11 +3490,12 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     }
   }, [])
   const openFullChangesDiff = useCallback((options?: {
-    readonly scope?: 'turn' | 'workspace' | 'branch'
+    readonly scope?: 'turn' | 'workspace'
     readonly runId?: string
     readonly focusPath?: string
     readonly repoPath?: string
-    readonly focusStop?: RouteStopId
+    readonly page?: 'history'
+    readonly commit?: string
   }) => {
     if (!canInteract()) return
     setAssistantDrawerOpen(false)
@@ -3708,7 +3704,7 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
     && panel.state.surfaces.length === 1,
   )
   const workspaceBadge = lockedThread?.workspacePopoverExtras?.badge ?? null
-  // The drawer is the card's route pinned to the side; showing both would only cover the conversation.
+  // The panel is the Git card at full size; showing both would only cover the conversation.
   const changesDrawerOpen = Boolean(!showFullscreenChrome && panel.state.isOpen && panel.active?.kind === 'changes')
   const workspaceCardVisible = workspaceCardOpen && !changesDrawerOpen
   const showWorkspaceBadgeDot = Boolean(
@@ -3725,8 +3721,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         aria-label={workspacePopoverTooltip}
         aria-expanded={workspaceCardVisible}
         aria-pressed={workspaceCardVisible}
-        onPointerEnter={() => prewarmConversationWorkspace({ cwd: root, threadId: hostThreadId, task, repoPath: activeChangesRepoPath })}
-        onFocus={() => prewarmConversationWorkspace({ cwd: root, threadId: hostThreadId, task, repoPath: activeChangesRepoPath })}
+        onPointerEnter={() => prewarmConversationWorkspace({ cwd: root, threadId: hostThreadId, task, repoPath: activeChangesRepoPath, near: recentFolders(sessionPaths, root) })}
+        onFocus={() => prewarmConversationWorkspace({ cwd: root, threadId: hostThreadId, task, repoPath: activeChangesRepoPath, near: recentFolders(sessionPaths, root) })}
         onClick={() => {
           setWorkspaceCardOpen(!workspaceCardVisible)
           if (changesDrawerOpen) hidePanel()
@@ -3739,6 +3735,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       </button>
     </Tooltip>
   ) : null
+  const workspaceCopy = Boolean(linkedSession?.workspace.isolation === 'worktree' || projection?.thread.worktreePath)
+  const openCopyCleanup = lockedThread?.workspacePopoverExtras?.onOpenWorktree ?? (canManageLinkedWorktree ? () => setWorktreeResourcesOpen(true) : undefined)
   const workspaceFloatingCard = canShowWorkspacePopover && hostThreadId ? (
     <ConversationWorkspacePopover
       open={workspaceCardVisible}
@@ -3747,7 +3745,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       task={task}
       activeRepoPath={activeChangesRepoPath}
       linkedSession={linkedSession}
-      canManageWorktree={Boolean(lockedThread?.workspacePopoverExtras?.onOpenWorktree || canManageLinkedWorktree)}
+      copy={workspaceCopy}
+      agents={(projection?.relations.children ?? []).filter(isAgent)}
+      terminal={{ cwd: terminalCwd, label: terminalDisplayLabel }}
+      onOpenAgent={childThreadId => stableOpenRelatedThread(conversationThreadSurface(childThreadId))}
+      onOpenArtifact={artifact => openArtifactSurface(conversationArtifactSurface({ artifactId: artifact.id, url: artifact.url, title: artifact.title, viewUrl: artifact.viewUrl, artifactType: artifact.type }))}
       sessionPaths={sessionPaths}
       freshness={workspaceFreshness}
       onHandOff={writable && !archivedThread ? handOffToComposer : undefined}
@@ -3764,15 +3766,11 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         openFullChangesDiff({
           scope: options?.scope ?? 'workspace',
           ...(options?.repoPath !== undefined ? { repoPath: options.repoPath } : {}),
-          ...(options?.focusStop ? { focusStop: options.focusStop } : {}),
           ...(options?.focusPath ? { focusPath: options.focusPath } : {}),
+          ...(options?.page ? { page: options.page, commit: options.commit } : {}),
         })
       }}
-      onOpenWorktree={
-        lockedThread?.workspacePopoverExtras?.onOpenWorktree
-        ?? (canManageLinkedWorktree ? () => setWorktreeResourcesOpen(true) : undefined)
-      }
-      onOpenGitHistory={lockedThread?.workspacePopoverExtras?.onOpenGitHistory}
+      onOpenWorktree={openCopyCleanup}
       onOpenParentSession={lockedThread?.workspacePopoverExtras?.onOpenParentSession}
       deliveryModel={workspaceDelivery}
       extraFooter={lockedThread?.workspacePopoverExtras?.extraFooter}
@@ -3845,21 +3843,24 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
       </button>
     </Tooltip>
   )
+  const searchTarget = JSON.stringify({ cwd: root, threadId: hostThreadId, ...(task ? { task } : {}) })
+  const searchProjectFiles = useCallback(async (query: string): Promise<readonly string[]> => {
+    const result = await api.conversationProjectWorkbench({ ...JSON.parse(searchTarget), action: { kind: 'files.search', query } })
+    if (!result.ok) throw new Error(result.error)
+    return result.kind === 'files.search' ? result.paths : []
+  }, [searchTarget])
+  // Only what can be opened here is offered.
   const workspaceLauncherOptions: readonly WorkspacePanelOption[] = [
-    {
-      id: 'browser',
-      label: '浏览器',
-      icon: <Globe size={15} />,
-      shortcut: 'B',
-      disabled: true,
-      onSelect: () => {},
-    },
-    {
-      id: 'terminal',
-      label: '终端',
-      icon: <Terminal size={15} />,
-      shortcut: 'T',
-      disabled: !hasIpc,
+    ...(canOpenChanges ? [{
+      id: 'git' as const, label: 'Git', icon: GitBranch, shortcut: 'G',
+      onSelect: () => panel.open(conversationChangesSurface({ viewMode: 'diff', inspectCode: true })),
+    }] : []),
+    ...(projectAvailable ? [{
+      id: 'files' as const, label: '文件', icon: FolderTree, shortcut: 'F',
+      onSelect: () => panel.open(conversationFilesSurface()),
+    }] : []),
+    ...(hasIpc ? [{
+      id: 'terminal' as const, label: '终端', icon: Terminal, shortcut: 'T',
       onSelect: () => {
         void useTerminalStore.getState().openTerminal({
           cwd: terminalCwd,
@@ -3868,60 +3869,10 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
           preferredSlot: 'right-panel',
         })
       },
-    },
-    {
-      id: 'files',
-      label: '文件',
-      icon: <FolderTree size={15} />,
-      shortcut: 'F',
-      disabled: !projectAvailable,
-      onSelect: () => panel.open(conversationFilesSurface()),
-    },
-    {
-      id: 'changes',
-      label: '差异',
-      icon: <FileDiff size={15} />,
-      shortcut: 'D',
-      disabled: !canOpenChanges,
-      onSelect: () => panel.open(conversationChangesSurface({ viewMode: 'diff', inspectCode: true })),
-    },
-    {
-      id: 'requests',
-      label: '请求',
-      icon: <Activity size={15} />,
-      shortcut: 'R',
-      onSelect: () => panel.open(conversationRequestsSurface()),
-    },
-    {
-      id: 'pr',
-      label: 'PR',
-      icon: <GitPullRequest size={15} />,
-      shortcut: 'P',
-      disabled: !(canDeliverLinkedSession || lockedThread?.workspacePopoverExtras?.onOpenGitHistory),
-      onSelect: () => {
-        if (canDeliverLinkedSession && linkedSession) {
-          setDeliveryDialog({})
-        } else if (lockedThread?.workspacePopoverExtras?.onOpenGitHistory) {
-          lockedThread.workspacePopoverExtras.onOpenGitHistory(root, 'history')
-        }
-      },
-    },
-    {
-      id: 'linked',
-      label: '已关联项',
-      icon: <Link2 size={15} />,
-      shortcut: 'L',
-      disabled: !taskLaunchCard?.onOpenOrigin,
-      onSelect: () => taskLaunchCard?.onOpenOrigin?.(),
-    },
-    {
-      id: 'sidechat',
-      label: '侧聊',
-      icon: <MessageSquare size={15} />,
-      shortcut: 'S',
-      disabled: !openSideChatFromPanel,
-      onSelect: () => openSideChatFromPanel?.(),
-    },
+    }] : []),
+    { id: 'requests', label: '请求', icon: Activity, shortcut: 'R', onSelect: () => panel.open(conversationRequestsSurface()) },
+    ...(taskLaunchCard?.onOpenOrigin ? [{ id: 'linked' as const, label: '已关联项', icon: Link2, shortcut: 'L', onSelect: taskLaunchCard.onOpenOrigin }] : []),
+    { id: 'sidechat', label: '侧聊', icon: MessageSquare, shortcut: 'S', disabled: !openSideChatFromPanel, onSelect: () => openSideChatFromPanel?.() },
   ]
 
   return <ChatProjectFileLinks.Provider value={chatLinks}><ReasoningTranslationContext.Provider value={translationScope}><div ref={workbenchRootRef} className="acp-workspace conversation-workbench" style={sidebarWidth}>
@@ -4077,7 +4028,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               projectAvailable={projectAvailable}
               sessionPaths={sessionPaths}
               freshness={workspaceFreshness}
-              deliveryModel={workspaceDelivery}
+              copy={workspaceCopy}
+              onCleanCopy={openCopyCleanup}
               linkedSession={linkedSession}
               readOnly={linkedSession?.workspace.isolation === 'readonly'}
               onHandOff={writable && !archivedThread ? handOffToComposer : undefined}
@@ -5173,9 +5125,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
         narrow={narrowPanel}
         expanded={showFullscreenChrome}
         hideToolbar={showFullscreenChrome || (narrowPanel && panel.active?.kind === 'changes') || changesOwnsRightHeader || terminalOwnsRightHeader}
-        changesLabel="差异"
         terminalLabel="终端"
-        launcher={<ConversationWorkspaceLauncher options={workspaceLauncherOptions} />}
+        launcher={<ConversationWorkspaceLauncher options={workspaceLauncherOptions} files={projectAvailable ? { search: searchProjectFiles, onOpen: path => panel.open(conversationFileSurface(path)) } : undefined} />}
         onToggleExpand={togglePanelFullscreen}
         onHide={hidePanel}
         onCloseSurface={closePanelSurface}
@@ -5197,7 +5148,8 @@ export function ConversationWorkbench({ root, source = 'native', taskScope, onBa
               projectAvailable={projectAvailable}
               sessionPaths={sessionPaths}
               freshness={workspaceFreshness}
-              deliveryModel={workspaceDelivery}
+              copy={workspaceCopy}
+              onCleanCopy={openCopyCleanup}
               linkedSession={linkedSession}
               readOnly={linkedSession?.workspace.isolation === 'readonly'}
               onHandOff={writable && !archivedThread ? handOffToComposer : undefined}

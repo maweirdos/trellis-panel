@@ -95,7 +95,7 @@ export function deriveTaskWorkspaceDataset(
         name: task.title, description: task.description ?? '', stateId: stage ? `workflow:${stage}` : task.statusId, priority: task.priority,
         assigneeId: task.assigneeIds[0] ?? null, labelIds: task.labelIds,
         cycleId: task.iterationIds[0] ?? null, cycle: task.iterationIds[0] ?? null,
-        moduleId: task.projectId ?? null, pkg: projects.find((project) => project.id === task.projectId)?.name ?? null,
+        moduleId: task.projectId ?? null, typeId: task.typeId ?? null, pkg: projects.find((project) => project.id === task.projectId)?.name ?? null,
         scope: null,
         // These dates are the actual version schedule, labelled as such by TaskWorkspace.
         startDate: dates.map((version) => version.startDate).sort()[0] ?? null,

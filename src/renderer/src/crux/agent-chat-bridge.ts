@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
+import { api, hasIpc } from '@/api'
 import type { ComposerModel } from '@/conversation-workbench/useComposerSend'
 import { turnOptionsForModel, type ConversationModelCatalog } from '@/conversation-workbench/useConversationModelCatalog'
 import type { ChatWorkdirMode } from '@/my/store'
@@ -9,8 +10,10 @@ import {
   CONVERSATION_AGENT_WIRE_USER_MARKER,
 } from '@shared/conversation/agent-binding'
 import type { CruxAgent, CruxRuntimeKind, CruxSnapshot } from '@shared/crux'
+import { resolveSpaceWorkingDirectory, type SpaceRepoState } from '@shared/space-context'
 import { useCollaborationPlatform, type RuntimeLaunchConfig } from './collaboration-platform-store'
-import { useLocalExecutionSlot } from './local-execution-slot'
+import { fetchSpaceRepoState, readCachedSpaceRepoState } from './git/space-git-repos'
+import { registerLocalExecutionSlotSyncAdapter, useLocalExecutionSlot } from './local-execution-slot'
 import { useCrux, type CruxModule } from './store'
 
 export interface ConversationAgentContext {
@@ -44,6 +47,7 @@ interface AgentChatBridgeState {
   selectPersonalAgent: (agentId: string | null) => void
   selectedAgentId: string | null
   workdirMode: ChatWorkdirMode
+  directoryPath: string | null
   focusedThread: FocusedConversationTarget | null
   startNonce: number
   returnModule: CruxModule
@@ -60,11 +64,67 @@ interface AgentChatBridgeState {
   ) => void
 }
 
-function agentWorkdirMode(agentId: string | null, fallback?: { runtimeKind?: CruxRuntimeKind; workingDirectory?: 'repo' | 'temp' }): ChatWorkdirMode {
-  if (!agentId || !useApp.getState().snapshot?.meta.root) return 'default'
-  const agent = fallback ?? useCrux.getState().snapshot?.agents.find(item => item.id === agentId)
-  const { slot } = useLocalExecutionSlot.getState().resolveAgentSlot(agentId, agent)
-  return slot.workingDirectory === 'repo' ? 'directory' : 'default'
+let directoryResolveSeq = 0
+
+const spaceContextApi = hasIpc && api && Object.hasOwn(api, 'cruxSpaceContext') ? api.cruxSpaceContext : undefined
+
+// 桌面端注册本机执行槽主进程持久化桥并异步水合，确保与后端 TaskExecutionOrchestrator / AutomationRuntime 单源同步。
+if (spaceContextApi) {
+  registerLocalExecutionSlotSyncAdapter(spaceContextApi)
+  void useLocalExecutionSlot.getState().hydrateAgentSlots()
+}
+
+function resolveAgentDirectorySync(
+  agentId: string | null,
+  fallback?: { runtimeKind?: CruxRuntimeKind; workingDirectory?: 'repo' | 'temp'; spaceId?: string },
+  explicitSpaceRepos?: SpaceRepoState | null,
+): { workdirMode: ChatWorkdirMode; directoryPath: string | null } {
+  if (!agentId) return { workdirMode: 'default', directoryPath: null }
+  const crux = useCrux.getState()
+  const agent = crux.snapshot?.agents.find((item) => item.id === agentId)
+  const { slot } = useLocalExecutionSlot.getState().resolveAgentSlot(agentId, agent ?? fallback)
+  const spaceId = agent?.spaceId ?? fallback?.spaceId ?? crux.currentSpaceId
+  const spaceRepos = explicitSpaceRepos !== undefined
+    ? explicitSpaceRepos
+    : (spaceId ? readCachedSpaceRepoState(crux.workspaceContext.key, spaceId) : null)
+
+  const resolution = resolveSpaceWorkingDirectory({
+    agentSlot: {
+      workingDirectory: slot.workingDirectory === 'repo' ? 'repo' : 'managed',
+      localWorkdirPath: slot.localWorkdirPath.trim() || undefined,
+    },
+    spaceRepos,
+  })
+  if (resolution.mode === 'directory' && resolution.repoPath) {
+    return { workdirMode: 'directory', directoryPath: resolution.repoPath }
+  }
+  return { workdirMode: 'default', directoryPath: null }
+}
+
+async function refreshAgentDirectoryAsync(
+  agentId: string | null,
+  fallback: { runtimeKind?: CruxRuntimeKind; workingDirectory?: 'repo' | 'temp'; spaceId?: string } | undefined,
+  seq: number,
+): Promise<void> {
+  if (!agentId || !spaceContextApi) return
+  try {
+    await useLocalExecutionSlot.getState().hydrateAgentSlots()
+    const crux = useCrux.getState()
+    const agent = crux.snapshot?.agents.find((item) => item.id === agentId)
+    const spaceId = agent?.spaceId ?? fallback?.spaceId ?? crux.currentSpaceId
+    const latestSpaceRepos = spaceId
+      ? await fetchSpaceRepoState(crux.workspaceContext.key, spaceId, { force: true })
+      : null
+    if (directoryResolveSeq !== seq) return
+    const bridge = useAgentChatBridge.getState()
+    if (bridge.selectedAgentId !== agentId) return
+    const resolved = resolveAgentDirectorySync(agentId, fallback, latestSpaceRepos)
+    if (bridge.workdirMode !== resolved.workdirMode || bridge.directoryPath !== resolved.directoryPath) {
+      useAgentChatBridge.setState(resolved)
+    }
+  } catch {
+    // 忽略主进程不可用或已切换空间导致的读取异常
+  }
 }
 
 export const useAgentChatBridge = create<AgentChatBridgeState>()((set) => ({
@@ -72,20 +132,31 @@ export const useAgentChatBridge = create<AgentChatBridgeState>()((set) => ({
   selectPersonalAgent: (personalAgentId) => set({ personalAgentId }),
   selectedAgentId: null,
   workdirMode: 'default',
+  directoryPath: null,
   focusedThread: null,
   startNonce: 0,
   returnModule: 'all-agents',
   inspectAgentId: null,
-  selectAgent: (selectedAgentId) => set({
-    selectedAgentId, focusedThread: null,
-    workdirMode: agentWorkdirMode(selectedAgentId),
-  }),
+  selectAgent: (selectedAgentId) => {
+    const seq = ++directoryResolveSeq
+    const resolved = resolveAgentDirectorySync(selectedAgentId)
+    set({
+      selectedAgentId,
+      focusedThread: null,
+      workdirMode: resolved.workdirMode,
+      directoryPath: resolved.directoryPath,
+    })
+    void refreshAgentDirectoryAsync(selectedAgentId, undefined, seq)
+  },
   setInspectAgentId: (inspectAgentId) => set({ inspectAgentId }),
   openFocusedThread: (target) => {
     const crux = useCrux.getState()
     const currentModule = crux.module
+    directoryResolveSeq++
     set((state) => ({
       selectedAgentId: target.agentId ?? null,
+      workdirMode: target.source === 'code' ? 'directory' : 'default',
+      directoryPath: target.source === 'code' ? target.cwd : null,
       focusedThread: target,
       returnModule: currentModule !== 'chat' ? currentModule : state.returnModule,
     }))
@@ -96,23 +167,31 @@ export const useAgentChatBridge = create<AgentChatBridgeState>()((set) => ({
   },
   clearFocusedThread: () => set({ focusedThread: null }),
   selectAgentForCompanion: (agentId, sharedFallback, options) => {
+    const seq = ++directoryResolveSeq
+    const resolved = resolveAgentDirectorySync(agentId, sharedFallback)
     set((state) => ({
       selectedAgentId: agentId,
-      workdirMode: agentWorkdirMode(agentId, sharedFallback),
+      workdirMode: resolved.workdirMode,
+      directoryPath: resolved.directoryPath,
       focusedThread: null,
       startNonce: options?.freshThread ? state.startNonce + 1 : state.startNonce
     }))
+    void refreshAgentDirectoryAsync(agentId, sharedFallback, seq)
   },
   startAgentChat: (agentId, sharedFallback) => {
     const crux = useCrux.getState()
     const currentModule = crux.module
+    const seq = ++directoryResolveSeq
+    const resolved = resolveAgentDirectorySync(agentId, sharedFallback)
     set((state) => ({
       selectedAgentId: agentId,
-      workdirMode: agentWorkdirMode(agentId, sharedFallback),
+      workdirMode: resolved.workdirMode,
+      directoryPath: resolved.directoryPath,
       focusedThread: null,
       startNonce: state.startNonce + 1,
       returnModule: currentModule !== 'chat' ? currentModule : state.returnModule
     }))
+    void refreshAgentDirectoryAsync(agentId, sharedFallback, seq)
     if (useApp.getState().page !== 'crux') {
       useApp.getState().setPage('crux')
     }
@@ -124,11 +203,16 @@ export const useAgentChatBridge = create<AgentChatBridgeState>()((set) => ({
 useCrux.subscribe((next, previous) => {
   const before = previous.workspaceContext
   const after = next.workspaceContext
+  const spaceChanged = next.currentSpaceId !== previous.currentSpaceId || before.key !== after.key
+  if (spaceChanged && next.currentSpaceId && spaceContextApi) {
+    void fetchSpaceRepoState(after.key, next.currentSpaceId).catch(() => undefined)
+  }
   if (before.key === after.key && before.actorId === after.actorId && before.instanceId === after.instanceId &&
     before.epoch === after.epoch && next.currentSpaceId === previous.currentSpaceId && after.state !== 'access-revoked') return
   const bridge = useAgentChatBridge.getState()
-  if (!bridge.selectedAgentId && !bridge.focusedThread) return
-  useAgentChatBridge.setState({ selectedAgentId: null, focusedThread: null, workdirMode: 'default' })
+  if (!bridge.selectedAgentId && !bridge.focusedThread && !bridge.directoryPath) return
+  directoryResolveSeq++
+  useAgentChatBridge.setState({ selectedAgentId: null, focusedThread: null, workdirMode: 'default', directoryPath: null })
   if (next.module === 'chat') next.setModule(bridge.returnModule)
 })
 

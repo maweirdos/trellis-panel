@@ -39,6 +39,8 @@ export function runGit(root: string, args: string[], options: GitCommandOptions 
     ...(process.platform === 'win32' ? ['core.longpaths=true'] : []),
     'color.ui=false',
     'diff.external=',
+    // A diff would otherwise rewrite the index when a file was edited back to what it was.
+    'diff.autoRefreshIndex=false',
     'diff.suppressBlankEmpty=false',
     'log.showSignature=false',
     'protocol.ext.allow=never',

@@ -14,7 +14,7 @@ import { createAcpJobOwner } from '@main/services/workcopy-use/acp-jobs'
 import { acpSpawnEnv } from '@shared/acp-launch-options'
 import { ipcFail, IpcErrorCode, type IpcFail } from '@shared/ipc-errors'
 import type { AcpAgentConfig, AcpAgentStatus, AcpConnectionProbeResult } from '@shared/types'
-import { geminiStartup } from './gemini-startup'
+import { antigravityStartup, assertAntigravityVersionSupported } from './antigravity-startup'
 import { isBuiltinAcpPreset, runtimeProtocolVersions } from './runtime-definitions'
 import { rememberRuntimeVerification, type RuntimeConnectionProbeResult } from './runtime-verification'
 import { batchShell, isSupportedRuntimeSnapshot, LEGACY_CUSTOM_RUNTIME_ERROR, listAcpAgents, runtimeDefinitions, runtimeLaunchSnapshot } from './setup'
@@ -136,7 +136,7 @@ async function probeAcpConnection(config: AcpAgentConfig, snapshot: Awaited<Retu
   const launch: AcpProcessLaunch = { launchId: randomUUID(), purpose: 'agent', scope: { kind: 'runtime-probe', agent: config.id }, command: target, args: spawnArgv, cwd }
   let child: ChildProcess | undefined
   let client: AcpV2Client | undefined
-  let startup: ReturnType<typeof geminiStartup> | undefined
+  let startup: ReturnType<typeof antigravityStartup> | undefined
   let result: RuntimeConnectionProbeResult
   let stderrTail = ''
   try {
@@ -153,7 +153,7 @@ async function probeAcpConnection(config: AcpAgentConfig, snapshot: Awaited<Retu
       stdio: ['pipe', 'pipe', 'pipe'] as ['pipe', 'pipe', 'pipe']
     }
     child = nativeJobs ? nativeJobs.spawn(launch, options) : spawn(target, spawnArgv, options)
-    if (isBuiltinAcpPreset(config) && config.id === 'gemini') startup = geminiStartup(child.stderr)
+    if (isBuiltinAcpPreset(config) && config.id === 'antigravity') startup = antigravityStartup(child.stderr)
     else child.stderr?.on('data', (chunk: Buffer) => { stderrTail = `${stderrTail}${chunk.toString('utf8')}`.slice(-STDERR_TAIL_CHARS) })
     const started = child
     await new Promise<void>((resolve, reject) => {
@@ -170,6 +170,9 @@ async function probeAcpConnection(config: AcpAgentConfig, snapshot: Awaited<Retu
     const handshake = await client.initialize({ name: 'crux', version: '0.1.0' }, {}, versions)
     const { response, returnedVersion } = handshake
     if (!versions.some(version => version === returnedVersion)) throw new AcpProtocolError('E_INCOMPATIBLE', 'ACP 版本不兼容', { returnedVersion })
+    if (isBuiltinAcpPreset(config) && config.id === 'antigravity') {
+      assertAntigravityVersionSupported(response.info.version)
+    }
     result = {
       ok: true,
       agentInfo: { name: stringField(response.info.name), version: stringField(response.info.version) },

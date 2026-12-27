@@ -4,7 +4,7 @@ import {
   GitCommitHorizontal, Loader2, Maximize2, Minimize2, RefreshCw, Search, X
 } from 'lucide-react'
 import {
-  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type JSX, type PointerEvent as ReactPointerEvent, type ReactNode
 } from 'react'
 import { createPortal } from 'react-dom'
@@ -28,7 +28,6 @@ import type { BranchTreeSection } from './BranchTree'
 import { CommitAvatar, primaryAiCoAuthor } from './CommitAvatar'
 import { GraphLegendPopover } from './GraphLegendPopover'
 import { HistoryGraph } from './HistoryGraph'
-import { UnifiedDiff } from './UnifiedDiff'
 import { codeLabel, splitPathDisplay, statusTone } from './file-status'
 import {
   fetchHistoryDedup,
@@ -44,6 +43,8 @@ import { formatReadableRelativeTime, type CommitGraph } from './graph'
 type HistoryPage = Extract<GitHistoryResult, { ok: true }>
 type CommitDetail = Extract<GitCommitResult, { ok: true }>
 type CommitDiff = Extract<GitCommitDiffResult, { ok: true }>
+
+const GitDiff = lazy(() => import('./GitDiff').then(m => ({ default: m.GitDiff })))
 
 const ALL_REFS_VALUE = '__all__'
 const DEFAULT_DETAIL_WIDTH_PX = 520
@@ -128,7 +129,7 @@ function CommitFileDiff({ root, hash, path }: { root: string; hash: string; path
             <Button size="sm" variant="ghost" onClick={() => setRetry((count) => count + 1)}>重试</Button>
           </div>
         )}
-        {diff && <UnifiedDiff value={diff} hideStatsBar hideGitHeader fillHeight />}
+        {diff && <div className="my-git-diff-fill my-scrollbar"><Suspense fallback={null}><GitDiff path={path} status="modified" additions={diff.added} deletions={diff.removed} data={diff} onRetry={() => setRetry((count) => count + 1)} /></Suspense></div>}
       </LazyStage>
     </div>
   )
@@ -556,6 +557,8 @@ export interface HistoryViewProps {
   deferUncommitted?: boolean
   /** Live uncommitted summary hydrated by parent workspace prefetch (`undefined` = fall back to history's own/cached value). */
   externalUncommitted?: GitHistoryUncommitted | null
+  /** Opens one commit; a new object opens it again. */
+  focus?: { readonly commit: string } | null
   onOpenTask?: (taskId: string) => void
   onSummaryChange?: (summary: HistorySummarySnapshot) => void
   onInitialSettled?: (info: { ok: boolean; notFound?: boolean; uncommittedFiles: number }) => void
@@ -576,6 +579,7 @@ export function HistoryView({
   quickActions,
   deferUncommitted = false,
   externalUncommitted,
+  focus = null,
   onOpenTask,
   onSummaryChange,
   onInitialSettled,
@@ -586,7 +590,7 @@ export function HistoryView({
   const [history, setHistory] = useState<HistoryPage | null>(() => getCachedHistory(root, 'HEAD'))
   const headerHistory = useRetainedValue(history)
   const [selectedRef, setSelectedRef] = useState<string | null>('HEAD')
-  const [selected, setSelected] = useState<string | null>(null)
+  const [selected, setSelected] = useState<string | null>(focus?.commit ?? null)
   const [detailExpanded, setDetailExpanded] = useState(false)
   const [detailWidthPx, setDetailWidthPx] = useState(savedDetailWidthPx)
   const [searchInput, setSearchInput] = useState('')
@@ -799,7 +803,7 @@ export function HistoryView({
     setHistory(cached)
     setIsLoading(!cached)
     setSelectedRef('HEAD')
-    setSelected(null)
+    setSelected(focus?.commit ?? null)
     setDetailExpanded(false)
     setSearchInput('')
     setRemoteSearch('')
@@ -808,9 +812,13 @@ export function HistoryView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [root])
 
-  // Silently reload when workspace commits/switches branches.
+  useEffect(() => { if (focus) setSelected(focus.commit) }, [focus])
+
+  // Silently reload when workspace commits/switches branches; opening the page has just read them.
+  const readSignal = useRef(refreshSignal)
   useEffect(() => {
-    if (refreshSignal <= 0) return
+    if (refreshSignal === readSignal.current) return
+    readSignal.current = refreshSignal
     void readPage(null, selectedRef, remoteSearch, { force: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshSignal])
@@ -955,9 +963,15 @@ export function HistoryView({
   })
 
   const hasEmbeddedHeader = embeddedHeaderHost !== undefined
-  const headerActions = (
+  const closeButton = mode === 'modal' && onClose && (
+    <button type="button" className="my-icon-control my-git-header-icon-btn" aria-label="关闭提交历史" onClick={onClose}>
+      <X size={15} aria-hidden="true" />
+    </button>
+  )
+  // One commit fills the pane: nothing here applies to it.
+  const headerActions = modalShowingDetail ? closeButton : (
     <>
-      {headerHistory && !modalShowingDetail && (
+      {headerHistory && (
         <div className="my-git-search-box" role="search">
           <Search size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
           <input
@@ -1036,16 +1050,7 @@ export function HistoryView({
           </button>
         </Tooltip>
 
-        {mode === 'modal' && onClose && (
-          <button
-            type="button"
-            className="my-icon-control my-git-header-icon-btn"
-            aria-label="关闭提交历史"
-            onClick={onClose}
-          >
-            <X size={15} aria-hidden="true" />
-          </button>
-        )}
+        {closeButton}
       </div>
     </>
   )

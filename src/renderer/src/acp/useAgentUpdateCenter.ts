@@ -9,9 +9,9 @@ import {
 } from './useRuntimeInventoryRefresh'
 
 export interface AgentUpdateCandidate {
-  /** 传给 acpRuntimeSetup / acpRuntimeSetupStatus 的目标 ID（如 codex-cli / claude-cli / gemini / dsh / pi-acp / opencode）。 */
+  /** 传给 acpRuntimeSetup / acpRuntimeSetupStatus 的目标 ID（如 codex-cli / claude-cli / antigravity / dsh / pi-acp / opencode）。 */
   readonly targetId: string
-  /** 在「机器与 Runtime 中心」对应的主引擎 ID（如 codex / claude / gemini）。 */
+  /** 在「机器与 Runtime 中心」对应的主引擎 ID（如 codex / claude / antigravity）。 */
   readonly runtimeId: string
   readonly name: string
   readonly brand: string
@@ -24,7 +24,7 @@ export interface AgentUpdateCandidate {
 
 export interface AgentUpdateTaskEntry extends AcpRuntimeSetupProgress {
   readonly targetId: string
-  /** 在「机器与 Runtime 中心」对应的主引擎 ID（如 codex / claude / gemini）。 */
+  /** 在「机器与 Runtime 中心」对应的主引擎 ID（如 codex / claude / antigravity）。 */
   readonly consoleRuntimeId: string
   readonly name: string
   readonly brand: string
@@ -73,7 +73,7 @@ const FOCUS_SYNC_COOLDOWN_MS = 1_500
 const TARGET_PRIORITY: Readonly<Record<string, number>> = {
   'codex-cli': 1,
   'claude-cli': 2,
-  gemini: 3,
+  antigravity: 3,
   opencode: 4,
   dsh: 5,
   'pi-acp': 6,
@@ -87,7 +87,6 @@ function resolveBrandForRuntime(runtimeId: string): string {
   if (runtimeId === 'claude') return 'claude-code'
   if (runtimeId === 'pi-acp') return 'pi'
   if (runtimeId === 'dsh') return 'deepseek-dsh'
-  if (runtimeId === 'gemini') return 'gemini-cli'
   return runtimeId
 }
 
@@ -110,7 +109,7 @@ export function extractAgentUpdates(agents: readonly AcpAgentStatus[]): AgentUpd
       })
       continue
     }
-    if (agent.launchKind === 'native' && agent.available && agent.updateStatus === 'available' && agent.latestVersion) {
+    if (agent.launchKind === 'native' && (agent.available || agent.health === 'incompatible') && agent.updateStatus === 'available' && agent.latestVersion) {
       items.push({
         targetId: runtimeId,
         runtimeId,
@@ -641,7 +640,7 @@ async function runAgentUpdate(candidate: AgentUpdateCandidate): Promise<void> {
     intent: 'upgrade',
     state: 'running',
     phase: 'checking_env',
-    phaseLabel: '正在检查 Node.js 与 npm 环境',
+    phaseLabel: candidate.targetId === 'antigravity' ? '正在检查本机 Antigravity CLI 环境' : '正在检查 Node.js 与 npm 环境',
     detail: `准备更新至 v${candidate.latestVersion}`,
     currentVersion: candidate.currentVersion,
     targetVersion: candidate.latestVersion,
@@ -718,7 +717,7 @@ async function runAgentUpdate(candidate: AgentUpdateCandidate): Promise<void> {
         phaseLabel: '更新未完成',
         outcome: res.outcome === 'not-admitted' ? 'not-admitted' : undefined,
         commandId: res.commandId,
-        error: res.error ?? '更新未完成，请检查网络或 npm 镜像后重试',
+        error: res.error ?? '更新未完成，请检查网络或配置后重试',
         pid: undefined,
         startedAt: latestBackend?.startedAt ?? currentTask?.startedAt ?? startedAt,
         updatedAt: latestBackend?.updatedAt ?? finishedAt,

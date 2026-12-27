@@ -135,7 +135,7 @@ export function TriagePage(): JSX.Element | null {
   const dispositionLabels: Array<{ id: CruxTriageDisposition; label: string }> = [
     { id: 'assign', label: '指派推进' },
     { id: 'iterate', label: '放入迭代' },
-    { id: 'park', label: '暂存 Backlog' },
+    { id: 'park', label: '暂存待规划' },
     { id: 'close', label: '关闭任务' }
   ]
 
@@ -146,12 +146,12 @@ export function TriagePage(): JSX.Element | null {
         actions={
           <Button
             size="sm"
-            variant="primary"
+            variant="soft"
             disabled={!currentSpaceId || busy || readOnly}
             onClick={() => beginCreateTask({ spaceId: currentSpaceId ?? undefined, triagePending: true })}
           >
             <Plus size={14} />
-            <span>提交待分拣任务</span>
+            <span>新建待分拣任务</span>
           </Button>
         }
       />
@@ -227,7 +227,7 @@ export function TriagePage(): JSX.Element | null {
                       <span>建议优先级：{PRIORITY_LABEL[currentItem.suggested]} · {currentItem.reason}</span>
                     </div>
                     {task.priority !== currentItem.suggested && !readOnly && (
-                      <Button size="sm" variant="outline" disabled={busy} onClick={() => void applyPriority(currentItem.suggested)}>
+                      <Button size="sm" variant="soft" disabled={busy} onClick={() => void applyPriority(currentItem.suggested)}>
                         采纳建议
                       </Button>
                     )}
@@ -316,14 +316,14 @@ export function TriagePage(): JSX.Element | null {
                   {submitDisabledReason ? (
                     <Tooltip label={submitDisabledReason} wrap>
                       <span className="inline-flex">
-                        <Button size="sm" variant="primary" disabled>
+                        <Button size="sm" variant="soft" disabled>
                           <CopyCheck size={14} />
                           <span>确认并处理下一条</span>
                         </Button>
                       </span>
                     </Tooltip>
                   ) : (
-                    <Button size="sm" variant="primary" disabled={busy} onClick={() => void submitDecision()}>
+                    <Button size="sm" variant="soft" disabled={busy} onClick={() => void submitDecision()}>
                       <CopyCheck size={14} />
                       <span>确认并处理下一条</span>
                     </Button>

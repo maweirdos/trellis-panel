@@ -10,16 +10,25 @@ import type { DingTalkProtectionPort } from './ports'
 export const dingMessageSchema = z.object({
   msgId: z.string().min(1).max(256), chatbotCorpId: z.string().min(1).max(256),
   senderCorpId: z.string().min(1).max(256), senderStaffId: z.string().min(1).max(256),
+  senderId: z.string().min(1).max(256).optional(),
+  senderNick: z.string().max(256).optional(),
   conversationId: z.string().min(1).max(256), conversationType: z.enum(['1', '2']),
   robotCode: z.string().min(1).max(256), msgtype: z.literal('text'),
   text: z.object({ content: z.string().min(1).max(16000) }), createAt: z.number().int().nonnegative().safe(),
   senderIsBot: z.boolean().optional(),
   sessionWebhook: z.string().max(8192).optional(), sessionWebhookExpiredTime: z.number().int().nonnegative().safe().optional()
 })
-const inbox = dingInboxSchema.extend({ message: dingMessageSchema, digest: z.string().length(64), commandId: z.string().uuid(), taskOperationId: z.string().uuid().nullable(), deadline: z.number().int().nonnegative().safe(), workspace: dingWorkspaceGrantSchema, policy: dingPolicySchema })
+const inbox = dingInboxSchema.extend({ message: dingMessageSchema, digest: z.string().length(64), commandId: z.string().uuid(), taskOperationId: z.string().min(1).max(128).nullable(), deadline: z.number().int().nonnegative().safe(), workspace: dingWorkspaceGrantSchema, policy: dingPolicySchema })
+const storedAccountSchema = dingAccountSchema.extend({
+  tokens: z.object({
+    accessToken: z.string().min(1).max(8192),
+    refreshToken: z.string().min(1).max(8192).optional(),
+    expiresAt: z.number().int().positive().safe()
+  }).strict().optional()
+}).strict()
 const stateSchema = z.object({
   version: z.literal(1), apps: z.array(dingAppSchema.extend({ secret: z.string().max(4096) })).max(50),
-  accounts: z.array(dingAccountSchema).max(100), assistants: z.array(dingAssistantSchema).max(100),
+  accounts: z.array(storedAccountSchema).max(100), assistants: z.array(dingAssistantSchema).max(100),
   notifications: z.array(dingNotificationSchema).max(50), inbox: z.array(inbox).max(10000),
   previews: z.array(dingPreviewSchema.extend({ nativeSubject: z.string().max(256) })).max(100),
   deliveries: z.array(dingDeliverySchema.extend({ nativeSubject: z.string().max(256), previewId: z.string().uuid() })).max(10000),
@@ -67,7 +76,12 @@ export class DingTalkRepository {
   hasBackgroundWork(): boolean {
     const state = this.readRaw()
     if (!state) return false
-    return state.assistants.some(item => item.enabled)
+    const hasLinkedVerifiedApp = state.apps.some(app =>
+      app.state === 'credentials-verified' &&
+      state.accounts.some(acc => acc.appId === app.id && acc.appRevision === app.revision && acc.state === 'linked')
+    )
+    return hasLinkedVerifiedApp
+      || state.assistants.some(item => item.enabled)
       || state.inbox.some(item => ['received', 'processing'].includes(item.state) || item.reply === 'dispatching' || Boolean(item.execution && ['pending', 'admitted', 'unknown'].includes(item.execution.state)))
       || state.deliveries.some(item => ['prepared', 'dispatching'].includes(item.state))
   }

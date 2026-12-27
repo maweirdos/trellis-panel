@@ -1,3 +1,4 @@
+import './workflow-editor.css'
 import { ArrowDown, ArrowUp, ChevronRight, CircleDashed, CirclePause, CornerDownRight, FastForward, GitBranch, PenLine, Undo2 } from 'lucide-react'
 import { useRef, useState, type ComponentProps, type JSX, type ReactNode } from 'react'
 import { Field, Select, textareaClass } from '@/crux/ui'
@@ -5,7 +6,6 @@ import { Button, Checkbox, DisclosureGrid, LabeledDisclosure, Tooltip, useRetain
 import { previewWorkflow, suggestWorkflow, workflowChanges, type DraftStep, type WorkflowDraft } from '@shared/workflow/draft'
 import { describeFlow, flowIssue, type StepFlowRule } from '@shared/workflow/dynamic'
 import { workflowOutputNames as outputLabels, type PortableWorkflowDefinition } from '@shared/workflow/portable-definition'
-import './workflow-editor.css'
 
 type Suggestion = { original?: WorkflowDraft; next: WorkflowDraft; includeSteps: boolean; includeLimit: boolean }
 

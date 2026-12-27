@@ -38,6 +38,7 @@ export function registerExternalWorkIpc(
 
   handle(channels.capabilities, (event, input) => run(event, (api) => api.capabilities(input)))
   handle(channels.projects, (event, input) => run(event, (api) => api.projects(input)))
+  handle(channels.metadata, (event, input) => run(event, (api) => api.metadata(input)))
   handle(channels.listItems, (event, input) => run(event, (api) => api.listItems(input)))
   handle(channels.getItem, (event, input) => run(event, (api) => api.getItem(input)))
   handle(channels.listActions, (event, input) => run(event, (api) => api.listActions(input)))

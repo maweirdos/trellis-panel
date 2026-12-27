@@ -1,10 +1,11 @@
 import './task-execution.css'
 import { clsx } from 'clsx'
-import { ChevronDown, FolderGit2, Loader2, Plus, SlidersHorizontal, Users } from 'lucide-react'
+import { ChevronDown, FolderGit2, Layers, Loader2, Plus, SlidersHorizontal, Users } from 'lucide-react'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '@/acp/useRuntimeInventoryRefresh'
 import { AgentAvatar } from '@/crux/AgentAvatar'
 import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import { fetchSpaceRepoState } from '@/crux/git/space-git-repos'
 import { resolveRuntimeDisplayName, useLocalExecutionSlot } from '@/crux/local-execution-slot'
 import { useCrux } from '@/crux/store'
 import { MOTION_LOADING_DELAY_MS } from '@/my/motion'
@@ -28,16 +29,10 @@ import type { CompanionHostBridge } from '@workspace/collaboration/companion/typ
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { useTaskCollaboration } from './TaskCollaboration'
 import type { LaunchFocusMode } from './TaskLaunchModal'
-
-const CreateAgentModal = lazy(() =>
-  import('@/crux/pages/AgentModals').then((m) => ({ default: m.CreateAgentModal })),
-)
-const TaskLaunchModal = lazy(() =>
-  import('./TaskLaunchModal').then((m) => ({ default: m.TaskLaunchModal })),
-)
 import {
   compactBasename,
   countActiveForChoice,
+  effectiveLaunchSpaceId,
   hasLaunchExecutors,
   launchQuickPanel,
   listLaunchExecutors,
@@ -51,10 +46,18 @@ import {
   resolvePolicyAgent,
   type ExecutorChoice,
   type LaunchBlockerCode,
+  type TaskLaunchPrepareHandler,
 } from './launch-helpers'
 import { useTaskExecutions } from './useTaskExecutions'
 
 export { hasLaunchExecutors } from './launch-helpers'
+
+const CreateAgentModal = lazy(() =>
+  import('@/crux/pages/AgentModals').then((m) => ({ default: m.CreateAgentModal })),
+)
+const TaskLaunchModal = lazy(() =>
+  import('./TaskLaunchModal').then((m) => ({ default: m.TaskLaunchModal })),
+)
 
 interface ModalLaunchState {
   open: boolean
@@ -120,6 +123,7 @@ export interface TaskLaunchPopoverProps {
   companion?: CompanionHostBridge
   onOpenSession?: (session: TaskExecutionSession) => void
   onSessionLaunched?: (session: TaskExecutionSession) => void
+  prepareBeforeLaunch?: TaskLaunchPrepareHandler
   disabled?: boolean
   align?: 'left' | 'right'
   placement?: 'auto' | 'top' | 'bottom'
@@ -159,6 +163,7 @@ function ExecutorPopover({
   companion,
   onOpenSession,
   onSessionLaunched,
+  prepareBeforeLaunch,
   disabled = false,
   align = 'right',
   placement = 'auto',
@@ -187,6 +192,15 @@ function ExecutorPopover({
     [resolvedSnapshot, subjectProp, taskProp, workspaceContext.key],
   )
   const isExternalSubject = subject.spaceId.startsWith('external:')
+  const targetSpaceId = effectiveLaunchSpaceId(subject)
+  const targetSpaceName = subject.targetSpaceName
+    ?? (targetSpaceId ? resolvedSnapshot?.spaces.find(item => item.id === targetSpaceId)?.name : undefined)
+  const needsSpaceSelection = Boolean(subject.needsSpaceSelection && isExternalSubject)
+  const activeSpaceCount = useMemo(
+    () => (resolvedSnapshot?.spaces ?? []).filter(space => !space.archived).length,
+    [resolvedSnapshot?.spaces],
+  )
+  const canSwitchSpace = Boolean(isExternalSubject && !subject.spaceLocked && activeSpaceCount > 1)
   const scopeError = panelScopeError(subject)
   const previous = sessions.find(session => !session.worktreeReclamation && session.threadId && session.workspace.worktreePath && matchesPanelTask(session, subject))
   const previousTargets = [...new Set(Object.values(previous?.workspace.targetBranches ?? {}))]
@@ -221,12 +235,18 @@ function ExecutorPopover({
     if (hasExecutors && !scopeError) void ensureRuntimeInventoryLoaded()
   }, [hasExecutors, scopeError])
 
+  useEffect(() => {
+    if (targetSpaceId && workspaceContext.key) {
+      void fetchSpaceRepoState(workspaceContext.key, targetSpaceId)
+    }
+  }, [targetSpaceId, workspaceContext.key])
+
   const recommendation = useMemo(
     () => recommendLaunchChoice(subject, resolvedSnapshot, allAgents, definedCrews, sessions),
     [subject, resolvedSnapshot, allAgents, definedCrews, sessions, inventory, defaults, overrides, agentMeta, repoMemory],
   )
   const preferredChoice = allChoices.find(choice => choice.key === recommendation.key)
-  const quickChoice = smartStart && !scopeError ? preferredChoice : undefined
+  const quickChoice = smartStart && !scopeError && !needsSpaceSelection ? preferredChoice : undefined
   const recommendationLabel = recommendation.reason ? `推荐 · ${recommendation.reason}` : '推荐'
 
   const [search, setSearch] = useState('')
@@ -262,10 +282,11 @@ function ExecutorPopover({
   })
 
   const createSpaceId = useMemo(() => {
+    if (targetSpaceId) return targetSpaceId
     if (!isExternalSubject && subject.spaceId) return subject.spaceId
     if (currentSpaceId) return currentSpaceId
     return resolvedSnapshot?.spaces.find((item) => !item.archived)?.id ?? ''
-  }, [currentSpaceId, isExternalSubject, resolvedSnapshot?.spaces, subject.spaceId])
+  }, [currentSpaceId, isExternalSubject, resolvedSnapshot?.spaces, subject.spaceId, targetSpaceId])
 
   const filteredChoices = useMemo(() => {
     const keyword = search.trim()
@@ -348,15 +369,22 @@ function ExecutorPopover({
 
   const handleQuickLaunch = async (choice: ExecutorChoice, closeMenu: () => void): Promise<void> => {
     if (launchingRef.current) return
+    if (needsSpaceSelection) {
+      closeMenu()
+      openConfigModal(choice.key, { focusMode: 'space' })
+      return
+    }
     launchingRef.current = choice.key
     setLaunchingKey(choice.key)
     try {
-      const result = await launchQuickPanel(subject, resolvedSnapshot, choice, canInteract)
+      const result = await launchQuickPanel(subject, resolvedSnapshot, choice, canInteract, prepareBeforeLaunch)
       if (!canInteract()) return
       closeMenu()
       if (!result.ok) {
         const code = result.code as LaunchBlockerCode | undefined
-        if (code === 'REPO_REQUIRED') {
+        if (code === 'SPACE_REQUIRED') {
+          openConfigModal(choice.key, { error: result.error, focusMode: 'space' })
+        } else if (code === 'REPO_REQUIRED') {
           openConfigModal(choice.key, { error: result.error, focusMode: 'repo', autoPickRepo: true })
         } else if (code === 'BRANCH_DECISION') {
           openConfigModal(choice.key, { error: result.error, focusMode: 'branch' })
@@ -390,7 +418,9 @@ function ExecutorPopover({
     collaboration.visible ? collaboration.menuItems(close) :
     scopeError ? <p role="status" className="te-modal-hint px-2 py-1">{scopeError}</p> : allChoices.length === 0 ? (
       <div className="te-quick-empty">
-        <div className="te-quick-empty-title">暂无执行 Agent</div>
+        <div className="te-quick-empty-title">
+          {targetSpaceName ? `${targetSpaceName} 暂无可用 Agent` : '暂无执行 Agent'}
+        </div>
         <div className="te-quick-empty-actions">
           <Button
             size="sm"
@@ -403,16 +433,29 @@ function ExecutorPopover({
             <Plus size={12} aria-hidden="true" />
             <span>创建专属 Agent…</span>
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              close()
-              setModule('all-agents')
-            }}
-          >
-            <span>前往全部 Agent</span>
-          </Button>
+          {canSwitchSpace ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                close()
+                openConfigModal(undefined, { focusMode: 'space' })
+              }}
+            >
+              <span>切换空间…</span>
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                close()
+                setModule('all-agents')
+              }}
+            >
+              <span>前往全部 Agent</span>
+            </Button>
+          )}
         </div>
       </div>
     ) : (
@@ -447,7 +490,11 @@ function ExecutorPopover({
         <DropdownHeader>
           <span className="flex items-center justify-between gap-2">
             <span>选择 Agent</span>
-            {version ? <span className="font-mono text-my-2xs text-my-tertiary">{version.name}</span> : null}
+            {(targetSpaceName || version) ? (
+              <span className="truncate font-mono text-my-2xs text-my-tertiary">
+                {[targetSpaceName, version?.name].filter(Boolean).join(' · ')}
+              </span>
+            ) : null}
           </span>
         </DropdownHeader>
 
@@ -541,6 +588,18 @@ function ExecutorPopover({
 
         <DropdownDivider />
 
+        {canSwitchSpace && (
+          <DropdownItem
+            icon={<Layers size={13} aria-hidden="true" />}
+            trailing={targetSpaceName ? <span className="text-my-2xs text-my-tertiary">{targetSpaceName}</span> : undefined}
+            onClick={() => {
+              close()
+              openConfigModal(undefined, { focusMode: 'space' })
+            }}
+          >
+            切换归属空间…
+          </DropdownItem>
+        )}
         <DropdownItem
           icon={<SlidersHorizontal size={13} aria-hidden="true" />}
           onClick={() => {
@@ -599,7 +658,15 @@ function ExecutorPopover({
 
   return (
     <>
-      {quickChoice ? (
+      {needsSpaceSelection ? (
+        trigger({
+          open: modalState.open,
+          toggle: () => {
+            if (!disabled) openConfigModal(undefined, { focusMode: 'space' })
+          },
+          hasExecutors,
+        })
+      ) : quickChoice ? (
         <div
           className={clsx('te-split-launch min-w-0', className)}
           data-open={menuOpen ? 'true' : undefined}
@@ -643,6 +710,7 @@ function ExecutorPopover({
               companion={companion}
               onOpenSession={onOpenSession}
               onSessionLaunched={onSessionLaunched}
+              prepareBeforeLaunch={prepareBeforeLaunch}
               onOpenCreateAgent={(opts) => {
                 setModalState((prev) => ({ ...prev, open: false }))
                 openCreateAgent(opts)

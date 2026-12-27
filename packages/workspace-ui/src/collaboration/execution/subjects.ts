@@ -14,6 +14,14 @@ export interface TaskLaunchSubject {
   taskId: string
   taskCreatedAt?: string
   spaceId: string
+  /** 面向空间能力与执行者隔离的真实目标空间 ID（外部工单在启动前即可锁定所属空间，与 external:* 权威标识解耦）。 */
+  targetSpaceId?: string
+  /** 仅用于展示的目标空间名称。 */
+  targetSpaceName?: string
+  /** 多空间且未命中显式 Jira 规则时，要求用户在启动前先显式确认归属空间，严禁静默串台。 */
+  needsSpaceSelection?: boolean
+  /** 外部工单已关联既有空间任务时锁定原空间，禁止切换导致跨空间重复建单。 */
+  spaceLocked?: boolean
   workspaceKey?: string
   taskTitle: string
   taskDescription?: string

@@ -78,17 +78,19 @@ export const gitlabPort: RepositoryPort = {
     return pageOf(rowsOf(r).map((v) => pullOf(c, repo, v, true)), page)
   }
 }
-function giteeUrl(path: string, c: ResolvedConnection, page?: number): string {
+function giteeUrl(path: string, page?: number): string {
   const url = new URL(`https://gitee.com/api/v5${path}`)
-  // Gitee v5 documents access_token as a query parameter; never log this URL.
-  url.searchParams.set('access_token', c.secrets.token || '')
   if (page) { url.searchParams.set('page', String(page)); url.searchParams.set('per_page', String(SIZE)) }
   return url.href
 }
+function giteeHeaders(c: ResolvedConnection): Record<string, string> {
+  if (!c.secrets.token) throw new IntegrationError('请配置 Gitee 访问令牌', 'denied')
+  return { Authorization: `Bearer ${c.secrets.token}`, Accept: 'application/json' }
+}
 export const giteePort: RepositoryPort = {
-  async inspect(c) { const r = await readRemoteJson(giteeUrl('/user', c)); return textOf(recordOf(r.body).login) },
+  async inspect(c) { const r = await readRemoteJson(giteeUrl('/user'), { headers: giteeHeaders(c) }); return textOf(recordOf(r.body).login) },
   async repositories(c, page, query) {
-    const r = await readRemoteJson(giteeUrl('/user/repos', c, page))
+    const r = await readRemoteJson(giteeUrl('/user/repos', page), { headers: giteeHeaders(c) })
     const rows = rowsOf(r.body)
     return { items: rows.map((v) => repositoryOf(v, 'full_name', 'html_url')).filter((v) => !query || v.fullName.toLowerCase().includes(query.toLowerCase())), page, hasMore: rows.length === SIZE }
   },
@@ -96,8 +98,8 @@ export const giteePort: RepositoryPort = {
     const parts = repo.split('/')
     if (parts.length !== 2 || !parts.every(Boolean)) throw new IntegrationError('Gitee 仓库格式应为 owner/repository')
     const path = parts.map(encodeURIComponent).join('/')
-    const url = new URL(giteeUrl(`/repos/${path}/pulls`, c, page)); url.searchParams.set('state', 'all')
-    const r = await readRemoteJson(url.href)
+    const url = new URL(giteeUrl(`/repos/${path}/pulls`, page)); url.searchParams.set('state', 'all')
+    const r = await readRemoteJson(url.href, { headers: giteeHeaders(c) })
     return pageOf(rowsOf(r.body).map((v) => pullOf(c, repo, v)), page)
   }
 }

@@ -11,6 +11,9 @@ export function resolveAgentBoundRepo(
   agent: Pick<CruxAgent, 'repositories' | 'workingDirectory'> | undefined,
   slot: Pick<LocalExecutionSlot, 'localWorkdirPath' | 'workingDirectory'> | undefined,
 ): string {
+  if (slot?.workingDirectory === 'temp' || (!slot && agent?.workingDirectory === 'temp')) {
+    return ''
+  }
   const slotPath = slot?.localWorkdirPath.trim() ?? ''
   if (slotPath) return slotPath
   if (agent) {

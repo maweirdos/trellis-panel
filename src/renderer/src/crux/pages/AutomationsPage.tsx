@@ -24,7 +24,7 @@ import { availableExecutionTargets, statusDisplayName, useCrux } from '@/crux/st
 import { formatCollaborationTime } from '@/crux/ui'
 import { usePresence } from '@/my/motion'
 import { Button, Dropdown, DropdownItem, Modal, NumberTicker, Segmented, Switch, Tooltip, useFlipList } from '@/my/ui'
-import type { CruxAutomation, CruxTaskStatus } from '@shared/crux'
+import type { CruxAutomation, CruxAutomationRun, CruxTaskStatus } from '@shared/crux'
 import {
   PERMISSION_MODE_META,
   buildAutomationStarterTemplates,
@@ -106,10 +106,24 @@ function basenameOf(rawPath: string): string {
   return parts[parts.length - 1] || rawPath
 }
 
-function unseenInfoOf(automation: CruxAutomation): { readonly total: number; readonly failed: number } {
+function mergedRunsOf(
+  automation: CruxAutomation,
+  localRuns?: readonly CruxAutomationRun[],
+): readonly CruxAutomationRun[] {
+  if (!localRuns || localRuns.length === 0) return automation.runs
+  const map = new Map<string, CruxAutomationRun>()
+  for (const run of automation.runs) map.set(run.id, run)
+  for (const run of localRuns) map.set(run.id, run)
+  return [...map.values()].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))
+}
+
+function unseenInfoOf(
+  automation: CruxAutomation,
+  localRuns?: readonly CruxAutomationRun[],
+): { readonly total: number; readonly failed: number } {
   let total = 0
   let failed = 0
-  for (const run of automation.runs) {
+  for (const run of mergedRunsOf(automation, localRuns)) {
     if (run.seen !== false || isActiveAutomationOutcome(run.outcome)) continue
     total += 1
     if (run.outcome === 'failed' || run.outcome === 'timed_out') failed += 1
@@ -154,7 +168,7 @@ function ScheduleDotMatrix(): JSX.Element {
 export function AutomationsPage(): JSX.Element | null {
   const snapshot = useCrux((s) => s.snapshot)
   const currentSpaceId = useCrux((s) => s.currentSpaceId)
-  const shared = useCrux((s) => s.workspaceContext.state !== 'local')
+  const canManage = useCrux((s) => s.workspaceContext.state === 'local' || s.workspaceContext.canManage)
   const runCrux = useCrux((s) => s.run)
   const busy = useCrux((s) => s.busy)
 
@@ -232,11 +246,16 @@ export function AutomationsPage(): JSX.Element | null {
   const detailAutomation =
     view.kind === 'detail' ? spaceAutomations.find((item) => item.id === view.automationId) ?? null : null
 
-  if (view.kind === 'new' || (view.kind === 'detail' && detailAutomation)) {
+  if ((view.kind === 'new' && canManage) || (view.kind === 'detail' && detailAutomation)) {
+    const detailKey =
+      view.kind === 'detail'
+        ? `detail:${view.automationId}`
+        : `new:${view.duplicateFrom ? `dup:${view.duplicateFrom.id}` : view.template ? `tpl:${view.template.id}` : 'blank'}`
     return (
       <>
         {templatesModal}
         <AutomationDetailView
+          key={detailKey}
           spaceId={currentSpaceId}
           existing={view.kind === 'detail' ? detailAutomation : null}
           template={view.kind === 'new' ? view.template : null}
@@ -255,12 +274,15 @@ export function AutomationsPage(): JSX.Element | null {
     )
   }
 
-  const totalUnread = spaceAutomations.reduce((sum, item) => sum + unseenInfoOf(item).total, 0)
+  const totalUnread = spaceAutomations.reduce(
+    (sum, item) => sum + unseenInfoOf(item, runtime.teamRunsByAutomation[item.id]).total,
+    0,
+  )
   const activeCount = spaceAutomations.filter((item) => runtime.activeByAutomationId.has(item.id)).length
   const attentionCount = spaceAutomations.filter((item) => {
     const live = runtime.activeByAutomationId.get(item.id)
     if (live?.outcome === 'waiting_approval') return true
-    const last = item.runs[0]
+    const last = mergedRunsOf(item, runtime.teamRunsByAutomation[item.id])[0]
     return last?.outcome === 'failed' || last?.outcome === 'timed_out'
   }).length
 
@@ -269,10 +291,10 @@ export function AutomationsPage(): JSX.Element | null {
     if (triggerFilter === 'schedule' && item.trigger.kind !== 'schedule') return false
     if (triggerFilter === 'event' && item.trigger.kind === 'schedule') return false
     if (statusFilter === 'active' && !runtime.activeByAutomationId.has(item.id)) return false
-    if (statusFilter === 'unread' && unseenInfoOf(item).total === 0) return false
+    if (statusFilter === 'unread' && unseenInfoOf(item, runtime.teamRunsByAutomation[item.id]).total === 0) return false
     if (statusFilter === 'attention') {
       const live = runtime.activeByAutomationId.get(item.id)
-      const last = item.runs[0]
+      const last = mergedRunsOf(item, runtime.teamRunsByAutomation[item.id])[0]
       const needsAttention =
         live?.outcome === 'waiting_approval' || last?.outcome === 'failed' || last?.outcome === 'timed_out'
       if (!needsAttention) return false
@@ -295,7 +317,7 @@ export function AutomationsPage(): JSX.Element | null {
     const live = runtime.activeByAutomationId.get(item.id)
     if (live?.outcome === 'waiting_approval') return 0
     if (live) return 1
-    const unseen = unseenInfoOf(item)
+    const unseen = unseenInfoOf(item, runtime.teamRunsByAutomation[item.id])
     if (unseen.failed > 0) return 2
     if (unseen.total > 0) return 3
     return 4
@@ -309,6 +331,7 @@ export function AutomationsPage(): JSX.Element | null {
     .sort((a, b) => sortPriority(a) - sortPriority(b))
 
   const handleDelete = async (automation: CruxAutomation): Promise<void> => {
+    if (!canManage) return
     const ok = await confirmDialog({
       title: `删除自动化「${automation.name}」？`,
       message: '删除后该规则将不再触发，运行记录一并移除，无法撤销。',
@@ -371,11 +394,8 @@ export function AutomationsPage(): JSX.Element | null {
       <div className="auto-page-container">
         {/* 页头 */}
         <header className="auto-page-header">
-          <div className="min-w-0 space-y-1">
+          <div className="min-w-0">
             <h1 className="auto-page-title">Agent 自动化</h1>
-            <p className="my-item-description">
-              按定时计划或空间任务事件运行的智能体规则，只在你授予的目录和权限内行事。
-            </p>
           </div>
           {!isEmpty && (
             <div className="flex shrink-0 items-center gap-2">
@@ -389,74 +409,75 @@ export function AutomationsPage(): JSX.Element | null {
                   <span>全部标为已读</span>
                 </Button>
               )}
-              <Button size="sm" variant="ghost" onClick={() => setTemplatesModalOpen(true)}>
-                <Sparkles size={14} />
-                <span>示例模板</span>
-              </Button>
-              <span className="my-toolbar-divider" aria-hidden="true" />
-              <Button
-                size="sm"
-                variant="soft"
-                onClick={() => setView({ kind: 'new', template: null, duplicateFrom: null })}
-              >
-                <Plus size={14} />
-                <span>新建自动化</span>
-              </Button>
+              {canManage && (
+                <>
+                  <Button size="sm" variant="ghost" onClick={() => setTemplatesModalOpen(true)}>
+                    <Sparkles size={14} />
+                    <span>示例模板</span>
+                  </Button>
+                  <span className="my-toolbar-divider" aria-hidden="true" />
+                  <Button
+                    size="sm"
+                    variant="soft"
+                    onClick={() => setView({ kind: 'new', template: null, duplicateFrom: null })}
+                  >
+                    <Plus size={14} />
+                    <span>新建自动化</span>
+                  </Button>
+                </>
+              )}
             </div>
           )}
         </header>
 
-        {/* 空状态：居中卡片 + 下方 6 张示例卡片 */}
+        {/* 空状态：居中卡片 + 下方示例卡片 */}
         {isEmpty ? (
           <div className="space-y-6">
             <section className="auto-empty-hero">
               <ScheduleDotMatrix />
-              <h2 className="text-my-md font-medium text-my-primary">还没有自动化规则</h2>
-              <p className="my-item-description max-w-md text-center leading-relaxed">
-                定时计划或任务事件触发后，Crux 会在指定目录与权限上限内拉起真实 Agent 执行，每次运行都可打开对应对话追溯完整过程。
-              </p>
-              <Button
-                size="md"
-                variant="primary"
-                onClick={() => setView({ kind: 'new', template: null, duplicateFrom: null })}
-              >
-                <Plus size={15} />
-                <span>新建自动化</span>
-              </Button>
+              <h2 className="text-my-md font-medium text-my-primary">暂无自动化规则</h2>
+              {canManage && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  onClick={() => setView({ kind: 'new', template: null, duplicateFrom: null })}
+                >
+                  <Plus size={14} />
+                  <span>新建自动化</span>
+                </Button>
+              )}
             </section>
 
-            <section className="space-y-2.5" aria-labelledby="auto-starters-heading">
-              <div className="space-y-0.5">
+            {canManage && (
+              <section className="space-y-2.5" aria-labelledby="auto-starters-heading">
                 <h3 id="auto-starters-heading" className="text-my-xs font-medium text-my-secondary">
-                  从示例开始
+                  示例模板
                 </h3>
-                <p className="my-item-description">打开填好这些配置的新建页，保存之前什么都不会运行。</p>
-              </div>
-              <div className="auto-starters-grid">
-                {starterTemplates.map((template) => (
-                  <button
-                    key={template.id}
-                    type="button"
-                    className="auto-starter-card"
-                    onClick={() => setView({ kind: 'new', template, duplicateFrom: null })}
-                  >
-                    <div className="my-item-title text-my-primary">{template.name}</div>
-                    <p className="my-item-description line-clamp-2 flex-1">{template.summary}</p>
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      <span className="auto-meta-badge">
-                        {template.category === 'schedule' ? <Calendar size={11} /> : <Zap size={11} />}
-                        <span>{formatTemplateTrigger(template)}</span>
+                <div className="auto-starters-grid">
+                  {starterTemplates.map((template) => (
+                    <button
+                      key={template.id}
+                      type="button"
+                      className="auto-starter-card"
+                      onClick={() => setView({ kind: 'new', template, duplicateFrom: null })}
+                    >
+                      <div className="my-item-title text-my-primary">{template.name}</div>
+                      <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <span className="auto-meta-badge">
+                          {template.category === 'schedule' ? <Calendar size={11} /> : <Zap size={11} />}
+                          <span>{formatTemplateTrigger(template)}</span>
+                        </span>
+                        <span className="auto-meta-badge">{template.permissionBadge}</span>
+                      </div>
+                      <span className="auto-starter-cta" aria-hidden="true">
+                        <span>使用</span>
+                        <ArrowRight size={12} />
                       </span>
-                      <span className="auto-meta-badge">{template.permissionBadge}</span>
-                    </div>
-                    <span className="auto-starter-cta" aria-hidden="true">
-                      <span>使用</span>
-                      <ArrowRight size={12} />
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </section>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         ) : (
           <div className="space-y-5">
@@ -467,7 +488,7 @@ export function AutomationsPage(): JSX.Element | null {
                 <input
                   type="text"
                   aria-label="搜索自动化规则"
-                  placeholder="搜索名称、指令或执行对象…"
+                  placeholder="搜索自动化"
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   className="auto-search-input"
@@ -518,7 +539,6 @@ export function AutomationsPage(): JSX.Element | null {
             {filtered.length === 0 ? (
               <div className="auto-empty-filtered">
                 <p className="my-item-title">没有匹配的自动化规则</p>
-                <p className="my-item-description">调整关键词或清除筛选条件试试。</p>
                 {hasFilters && (
                   <Button
                     size="sm"
@@ -541,8 +561,11 @@ export function AutomationsPage(): JSX.Element | null {
                     items={enabledList}
                     statuses={statuses}
                     liveByAutomationId={runtime.activeByAutomationId}
+                    teamRunsByAutomation={runtime.teamRunsByAutomation}
                     nowMs={runtime.nowMs}
                     desktopCapable={runtime.desktopCapable}
+                    isSharedWorkspace={runtime.isSharedWorkspace}
+                    canManage={canManage}
                     busy={busy}
                     startingAutomationId={startingAutomationId}
                     stoppingRunId={stoppingRunId}
@@ -563,8 +586,11 @@ export function AutomationsPage(): JSX.Element | null {
                     items={pausedList}
                     statuses={statuses}
                     liveByAutomationId={runtime.activeByAutomationId}
+                    teamRunsByAutomation={runtime.teamRunsByAutomation}
                     nowMs={runtime.nowMs}
                     desktopCapable={runtime.desktopCapable}
+                    isSharedWorkspace={runtime.isSharedWorkspace}
+                    canManage={canManage}
                     busy={busy}
                     startingAutomationId={startingAutomationId}
                     stoppingRunId={stoppingRunId}
@@ -581,12 +607,6 @@ export function AutomationsPage(): JSX.Element | null {
                 )}
               </div>
             )}
-
-            <p className="my-item-description pt-1">
-              {shared
-                ? '共享空间的定时规则由团队服务持续调度；本机 Agent 规则可在桌面端手动或本机空间实时运行。'
-                : `本机自动化在 Crux 运行期间按本机时区（${runtime.state.timeZone}）调度，电脑休眠唤醒后会自动校准计划。`}
-            </p>
           </div>
         )}
       </div>
@@ -599,8 +619,11 @@ interface AutomationGroupProps {
   readonly items: readonly CruxAutomation[]
   readonly statuses: readonly CruxTaskStatus[]
   readonly liveByAutomationId: ReadonlyMap<string, CruxAutomationLiveRun>
+  readonly teamRunsByAutomation: Readonly<Record<string, readonly CruxAutomationRun[]>>
   readonly nowMs: number
   readonly desktopCapable: boolean
+  readonly isSharedWorkspace: boolean
+  readonly canManage: boolean
   readonly busy: boolean
   readonly startingAutomationId: string | null
   readonly stoppingRunId: string | null
@@ -618,8 +641,11 @@ function AutomationGroup({
   items,
   statuses,
   liveByAutomationId,
+  teamRunsByAutomation,
   nowMs,
   desktopCapable,
+  isSharedWorkspace,
+  canManage,
   busy,
   startingAutomationId,
   stoppingRunId,
@@ -644,9 +670,10 @@ function AutomationGroup({
       <div ref={rowsRef} role="list" className="auto-group-card">
         {items.map((automation) => {
           const live = liveByAutomationId.get(automation.id)
-          const lastRun = automation.runs[0]
-          const unseen = unseenInfoOf(automation)
-          const nextRunAt = nextRunAtOf(automation, nowMs)
+          const localRuns = teamRunsByAutomation[automation.id]
+          const lastRun = mergedRunsOf(automation, localRuns)[0]
+          const unseen = unseenInfoOf(automation, localRuns)
+          const nextRunAt = isSharedWorkspace ? null : nextRunAtOf(automation, nowMs)
           const permMode = automation.execution?.runtimeMode ?? 'approval-required'
           const permShort =
             automation.target.kind === 'agent' || automation.target.kind === 'crew'
@@ -773,16 +800,18 @@ function AutomationGroup({
                     </Button>
                   )}
 
-                  <Tooltip label="复制规则">
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`复制 ${automation.name}`}
-                      onClick={() => onDuplicate(automation)}
-                    >
-                      <Copy size={13} />
-                    </Button>
-                  </Tooltip>
+                  {canManage && (
+                    <Tooltip label="复制规则">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`复制 ${automation.name}`}
+                        onClick={() => onDuplicate(automation)}
+                      >
+                        <Copy size={13} />
+                      </Button>
+                    </Tooltip>
+                  )}
 
                   <Dropdown
                     align="right"
@@ -820,33 +849,41 @@ function AutomationGroup({
                             <span>查看上次运行对话</span>
                           </DropdownItem>
                         )}
-                        <DropdownItem
-                          onClick={() => {
-                            close()
-                            onDuplicate(automation)
-                          }}
-                        >
-                          <Copy size={13} />
-                          <span>复制为新规则</span>
-                        </DropdownItem>
-                        <DropdownItem
-                          danger
-                          onClick={() => {
-                            close()
-                            onDelete(automation)
-                          }}
-                        >
-                          <Trash2 size={13} />
-                          <span>删除规则</span>
-                        </DropdownItem>
+                        {canManage && (
+                          <>
+                            <DropdownItem
+                              onClick={() => {
+                                close()
+                                onDuplicate(automation)
+                              }}
+                            >
+                              <Copy size={13} />
+                              <span>复制为新规则</span>
+                            </DropdownItem>
+                            <DropdownItem
+                              danger
+                              onClick={() => {
+                                close()
+                                onDelete(automation)
+                              }}
+                            >
+                              <Trash2 size={13} />
+                              <span>删除规则</span>
+                            </DropdownItem>
+                          </>
+                        )}
                       </>
                     )}
                   </Dropdown>
 
                   <Switch
                     checked={automation.enabled}
+                    disabled={busy || !canManage}
                     label=""
-                    onChange={(enabled) => onToggle(automation, enabled)}
+                    onChange={(enabled) => {
+                      if (!canManage) return
+                      onToggle(automation, enabled)
+                    }}
                   />
                 </div>
               </div>

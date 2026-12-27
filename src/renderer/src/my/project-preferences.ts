@@ -19,7 +19,7 @@ interface PreferenceStorage {
   setItem: (key: string, value: string) => void
 }
 
-const GROUPS: readonly GroupBy[] = ['state', 'priority', 'assignee', 'labels', 'package', 'cycle', 'none']
+const GROUPS: readonly GroupBy[] = ['state', 'priority', 'assignee', 'type', 'labels', 'package', 'cycle', 'none']
 
 function preferenceKey(root: string | null): string | null {
   const scope = projectRootKey(root)

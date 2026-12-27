@@ -8,9 +8,8 @@ IDEA is an interaction reference, not a private theme or IDE implementation.
 
 ## 2. Signatures
 
-- `GitBranchControl()` owns the branch dropdown and portalled changes panel.
-- `useGitWorkspace()` owns the current-root/generation projection and pending
-  mutation gate; use `api.gitWorkspace`, including its root-scoped `diff`.
+- `useGitWorkspace()` only reads the open project's Git state (`api.gitWorkspace.status`).
+  Anything that changes a repository goes through `my/git/workspaceRouteStore.ts`.
 - `ApplicationPanel()` is the stable named run-selector/action/dialog owner.
 - `ApplicationDock()` is mounted once after the ordinary main content, never
   inside a conditional route or conversation. Do not mount in document/capsule views.

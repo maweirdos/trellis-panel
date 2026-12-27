@@ -4,7 +4,13 @@ import type {
   CruxAgent, CruxSaveAgentInput, CruxCrew, CruxCrewInput,
   CruxCrewMemberRef, CruxID, CruxSnapshot
 } from '@shared/crux'
-import { cruxAgentAvatarIdSchema, cruxAgentAvatarPatchSchema, cruxCrewInputSchema } from '@shared/crux-schema'
+import {
+  cruxAgentAvatarIdSchema,
+  cruxAgentAvatarPatchSchema,
+  cruxCrewInputSchema,
+  cruxRuntimeKindSchema,
+  cruxSpaceKnowledgeScopeSchema
+} from '@shared/crux-schema'
 import { fail } from './errors'
 import { refreshTaskDispatch } from './planning'
 import { mutate, nextId, nowIso } from './store'
@@ -18,8 +24,10 @@ const agentInputSchema = z.object({
   instructions: z.string().trim().min(1, 'Agent 指令不能为空'),
   skillIds: z.array(idSchema).optional(),
   repositories: z.array(z.object({ name: z.string().trim().min(1), url: z.string().optional() })).optional(),
-  runtimeKind: z.enum(['claude-code', 'codex', 'custom']).optional(),
+  runtimeKind: cruxRuntimeKindSchema.optional(),
   workingDirectory: z.enum(['repo', 'temp']).optional(),
+  knowledgeScope: cruxSpaceKnowledgeScopeSchema.optional(),
+  kbCollectionIds: z.array(idSchema).optional(),
   enabled: z.boolean().optional(), archived: z.boolean().optional()
 })
 const skillInputSchema = z.object({
@@ -86,6 +94,8 @@ export function saveAgent(raw: CruxSaveAgentInput): CruxSnapshot {
     const enabled = input.enabled ?? existing?.enabled ?? true
     const archived = input.archived ?? existing?.archived ?? false
     if (existing && (!enabled || archived)) requireReplaceCaptain(draft, existing.id)
+    const knowledgeScope = input.knowledgeScope ?? existing?.knowledgeScope
+    const kbCollectionIds = input.kbCollectionIds !== undefined ? [...new Set(input.kbCollectionIds)] : existing?.kbCollectionIds
     const agent: CruxAgent = {
       id: existing?.id ?? nextId('ag'), spaceId: input.spaceId,
       name: input.name, description: input.description?.trim() || undefined,
@@ -94,6 +104,8 @@ export function saveAgent(raw: CruxSaveAgentInput): CruxSnapshot {
       repositories: input.repositories ?? existing?.repositories ?? [],
       runtimeKind: input.runtimeKind ?? existing?.runtimeKind ?? 'claude-code',
       workingDirectory: input.workingDirectory ?? existing?.workingDirectory ?? 'repo',
+      ...(knowledgeScope !== undefined ? { knowledgeScope } : {}),
+      ...(kbCollectionIds !== undefined ? { kbCollectionIds } : {}),
       enabled, archived, exclusiveCrewId: existing?.exclusiveCrewId,
       createdAt: existing?.createdAt ?? nowIso()
     }

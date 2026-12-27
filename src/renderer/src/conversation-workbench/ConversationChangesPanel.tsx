@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns2,
-  GitBranch,
   Layers,
   ListTree,
   Loader2,
@@ -19,9 +18,18 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
-import { Select } from '@/components/Select'
 import { FeedbackNotice } from '@/my/FeedbackNotice'
-import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Segmented, Tooltip } from '@/my/ui'
+import { GitHistory, useHistoryRefresh } from '@/my/git/GitHistory'
+import { GitNewBranch } from '@/my/git/GitNewBranch'
+import { GitTabs } from '@/my/git/GitTabs'
+import { GitWork } from '@/my/git/GitWork'
+import { RepoPicker } from '@/my/git/RepoPicker'
+import { RouteStat } from '@/my/git/RouteBits'
+import { useGitQuickActions } from '@/my/git/useGitQuickActions'
+import { useGitView } from '@/my/git/useGitView'
+import { groupFiles, recentFolders, type RouteFile, type SessionPaths } from '@/my/git/workspaceRouteModel'
+import { useWorkspaceRoute } from '@/my/git/workspaceRouteStore'
+import { Button, Dropdown, DropdownDivider, DropdownItem, Segmented, Tooltip } from '@/my/ui'
 import type {
   ConversationCheckpointSummary,
   ConversationProjectedWorkItem,
@@ -33,13 +41,10 @@ import type {
 import type { ConversationTaskLocator } from '@shared/conversation/task-scope'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import type { GitReadonlyFileDiff } from '@shared/types'
-import type { WorkspaceDeliveryModel } from '@workspace/workspace-host'
 import { ChangedFileRow } from './ChangedFileRow'
 import { CodeLoadingSkeleton } from './CodeLoadingSkeleton'
 import { DiffCodeCard, type DiffFileStatusKind, type DiffViewLayout } from './DiffCodeCard'
-import { RouteShelf } from './RouteShelf'
 import { SourceCodePreview } from './SourceCodePreview'
-import { WorkspaceRouteMap } from './WorkspaceRouteMap'
 import { conversationError } from './conversation-error'
 import {
   conversationChangesSurface,
@@ -55,10 +60,7 @@ import {
   splitDisplayFilePath,
 } from './turnChangedFiles'
 import type { ConversationMessage, ConversationRun } from './useConversationThread'
-import { useWorkspaceRouteView } from './useWorkspaceRouteView'
-import type { SessionPaths } from './workspaceRouteModel'
-import { useWorkspaceRoute } from './workspaceRouteStore'
-import { resolveRepoTargetBranch } from './workspaceTargetBranch'
+import { repoName, resolveRepoTargetBranch } from './workspaceTargetBranch'
 
 const LAYOUT_STORAGE_KEY = 'crux.conversation.changes.layout.v1'
 const WIDE_RAIL_BREAKPOINT = 640
@@ -156,20 +158,11 @@ interface TurnOption {
 
 interface WorkspaceDiffItem {
   readonly key: string
-  readonly mode: 'uncommitted' | 'untracked'
+  readonly file: RouteFile
   readonly path: string
   readonly status: DiffFileStatusKind
   readonly additions: number
   readonly deletions: number
-}
-
-interface BranchDiffItem {
-  readonly key: string
-  readonly path: string
-  readonly status: DiffFileStatusKind
-  readonly additions: number
-  readonly deletions: number
-  readonly binary: boolean
 }
 
 export interface ConversationChangesPanelProps {
@@ -185,7 +178,9 @@ export interface ConversationChangesPanelProps {
   readonly projectAvailable: boolean
   readonly sessionPaths: SessionPaths
   readonly freshness: string
-  readonly deliveryModel?: WorkspaceDeliveryModel
+  /** The conversation works in an isolated copy of the project. */
+  readonly copy: boolean
+  readonly onCleanCopy?: () => void
   readonly linkedSession?: TaskExecutionSession | null
   readonly readOnly?: boolean
   readonly onHandOff?: (text: string) => void
@@ -213,7 +208,8 @@ function ConversationChangesPanelInner({
   projectAvailable,
   sessionPaths,
   freshness,
-  deliveryModel,
+  copy,
+  onCleanCopy,
   linkedSession,
   readOnly = false,
   onHandOff,
@@ -238,7 +234,6 @@ function ConversationChangesPanelInner({
   const [wideRailOpen, setWideRailOpen] = useState(true)
   const [refreshNonce, setRefreshNonce] = useState(0)
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
-  const [selectedBaseBranch, setSelectedBaseBranch] = useState('')
   const [detailOpen, setDetailOpen] = useState(() => Boolean(surface.focusPath))
   const aliveRef = useRef(false)
 
@@ -327,16 +322,36 @@ function ConversationChangesPanelInner({
   const activeRepoPath = surface.repoPath
   const target = useMemo(() => ({ cwd, threadId, ...(task ? { task } : {}) }), [cwd, threadId, task])
 
-  // 2. Project inspect (for workspace & branch scopes).
-  const needsInspect = selected && projectAvailable && (requestedScope === 'workspace' || requestedScope === 'branch')
-  const { entry: route, actions: routeActions } = useWorkspaceRoute({ ...target, repoPath: activeRepoPath, active: needsInspect, freshness: `${freshness}|${refreshNonce}` })
+  // 2. Project inspect (for the workspace scope).
+  const needsInspect = selected && projectAvailable && requestedScope === 'workspace'
+  const [settledRepo, setSettledRepo] = useState<string | undefined>(undefined)
+  const shownRepo = activeRepoPath !== undefined ? activeRepoPath || undefined : settledRepo
+  const copyBase = copy ? resolveRepoTargetBranch(linkedSession, shownRepo) : undefined
+  const delivery = useMemo(() => (copy && linkedSession?.intent === 'implement' ? { sessionId: linkedSession.id, key: shownRepo || '.' } : undefined), [copy, linkedSession?.id, linkedSession?.intent, shownRepo])
+  const { entry: route, actions: routeActions } = useWorkspaceRoute({ ...target, repoPath: activeRepoPath, near: recentFolders(sessionPaths, cwd), base: copyBase, delivery, active: needsInspect, freshness: `${freshness}|${refreshNonce}` })
   const { project } = route
+  const settled = project?.activeRepo ?? undefined
+  useEffect(() => { setSettledRepo(settled) }, [settled])
   const inspectLoading = route.loading
   const effectiveRepoPath = activeRepoPath !== undefined ? (activeRepoPath || undefined) : (project?.activeRepo ?? undefined)
 
-  const routeView = useWorkspaceRouteView({
-    entry: route, actions: routeActions, repoPath: effectiveRepoPath, paths: sessionPaths, delivery: deliveryModel, readOnly, onHandOff,
+  const gitView = useGitView({
+    entry: route, actions: routeActions, repoPath: effectiveRepoPath, paths: sessionPaths, copy, base: copyBase, readOnly, onHandOff, onCleanCopy,
   })
+
+  const repoFolder = project?.cwd ?? cwd
+  const repoRoot = effectiveRepoPath ? `${repoFolder}/${effectiveRepoPath}` : repoFolder
+  const historyRefresh = useHistoryRefresh(repoRoot, gitView)
+  const [historyHost, setHistoryHost] = useState<HTMLDivElement | null>(null)
+  const [creating, setCreating] = useState(false)
+  const onHistory = requestedScope === 'workspace' && surface.page === 'history' && project?.git.available === true
+  const commitFocus = useMemo(() => (surface.commit ? { commit: surface.commit } : null), [surface.commit])
+  const openPage = useCallback((page?: 'history', commit?: string): void => {
+    onUpdateSurface(conversationChangesSurface({ scope: 'workspace', repoPath: activeRepoPath, inspectCode: true, page, commit }))
+  }, [activeRepoPath, onUpdateSurface])
+  const openWork = useCallback(() => openPage(), [openPage])
+  const createBranch = useCallback(() => setCreating(true), [])
+  const quickActions = useGitQuickActions({ view: gitView, entry: route, actions: routeActions, onOpenWork: openWork, onCreateBranch: createBranch })
 
   // Auto-fallback to turn scope if user opened default changes tab on a non-git folder that has turn diffs.
   useEffect(() => {
@@ -436,61 +451,10 @@ function ConversationChangesPanelInner({
   }, [turnDiffKey, turnDiffState])
 
   // 4. Workspace diff items & per-file diff cache.
-  const workspaceItems = useMemo<readonly WorkspaceDiffItem[]>(() => routeView.visible.map(file => {
-    const mode = file.untracked ? 'untracked' : 'uncommitted'
-    return { key: `${mode}:${file.path}`, mode, path: file.path, status: file.status, additions: file.additions, deletions: file.deletions }
-  }), [routeView.visible])
-
-  // 5. Branch comparison items.
-  const branchCandidates = useMemo(
-    () => (project?.git.available ? project.git.snapshot.branches.filter(b => !b.current).map(b => b.name) : []),
-    [project],
-  )
-  const effectiveBaseBranch = useMemo(() => {
-    if (selectedBaseBranch && branchCandidates.includes(selectedBaseBranch)) return selectedBaseBranch
-    const preferred = ['main', 'master', 'develop', 'dev'].find(name => branchCandidates.includes(name))
-    return preferred ?? branchCandidates[0] ?? ''
-  }, [branchCandidates, selectedBaseBranch])
-
-  const [branchDiffState, setBranchDiffState] = useState<{
-    readonly key: string
-    readonly loading: boolean
-    readonly items: readonly BranchDiffItem[]
-    readonly error?: string
-  }>({ key: '', loading: false, items: [] })
-
-  const branchDiffKey = `${cwd}|${effectiveRepoPath ?? ''}|${effectiveBaseBranch}|${refreshNonce}`
-
-  useEffect(() => {
-    if (!selected || requestedScope !== 'branch' || !effectiveBaseBranch || !project?.git.available) return
-    let cancelled = false
-    setBranchDiffState({ key: branchDiffKey, loading: true, items: [] })
-    void api.conversationProjectWorkbench({
-      ...target,
-      action: { kind: 'branch.diff', baseBranch: effectiveBaseBranch, ...(effectiveRepoPath ? { repoPath: effectiveRepoPath } : {}) },
-    }).then(result => {
-      if (cancelled) return
-      if (!result.ok) {
-        setBranchDiffState({ key: branchDiffKey, loading: false, items: [], error: result.error })
-        return
-      }
-      if (result.kind === 'branch.diff') {
-        const items: BranchDiffItem[] = result.stats.files.map(file => ({
-          key: `branch:${effectiveBaseBranch}:${file.path}`,
-          path: file.path,
-          status: file.previousPath ? 'renamed' : (file.additions > 0 && file.deletions === 0 ? 'added' : 'modified'),
-          additions: file.additions,
-          deletions: file.deletions,
-          binary: file.binary,
-        }))
-        setBranchDiffState({ key: branchDiffKey, loading: false, items })
-      }
-    }).catch(error => {
-      if (cancelled) return
-      setBranchDiffState({ key: branchDiffKey, loading: false, items: [], error: conversationError(error) })
-    })
-    return () => { cancelled = true }
-  }, [branchDiffKey, effectiveBaseBranch, effectiveRepoPath, project?.git.available, requestedScope, selected, target])
+  // In the order the list shows them, so the next file is the one below.
+  const workspaceItems = useMemo<readonly WorkspaceDiffItem[]>(() => [gitView.chosen, gitView.files.filter(file => !gitView.chosen.includes(file))].flatMap(groupFiles).flatMap(group => group.files).map(({ file }) => (
+    { key: file.path, file, path: file.path, status: file.status, additions: file.additions, deletions: file.deletions }
+  )), [gitView.chosen, gitView.files])
 
   // Scope-keyed per-file diff & source caches (immune to child-before-parent effect ordering).
   const revision = project?.git.available ? project.git.snapshot.revision : ''
@@ -560,72 +524,39 @@ function ConversationChangesPanelInner({
     })
   }, [projectAvailable, scopedCacheKey, target])
 
-  const loadGitFileDiff = useCallback((
-    key: string,
-    path: string,
-    mode: 'uncommitted' | 'untracked' | 'branch',
-    baseBranch?: string,
-    force = false,
-  ): void => {
+  const loadGitFileDiff = useCallback((key: string, file: RouteFile, force = false): void => {
     const cacheKey = scopedCacheKey(key)
     if (!force && (fileDiffInFlightRef.current.has(cacheKey) || fileDiffCacheRef.current[cacheKey]?.data)) return
     fileDiffInFlightRef.current.add(cacheKey)
     setFileDiffCache(prev => ({ ...prev, [cacheKey]: { loading: true } }))
-    void api.conversationProjectWorkbench({
-      ...target,
-      action: {
-        kind: 'diff',
-        path,
-        mode,
-        ...(baseBranch ? { baseBranch } : {}),
-        ...(effectiveRepoPath ? { repoPath: effectiveRepoPath } : {}),
-      },
-    }).then(result => {
+    void routeActions.readDiff(file).then(data => {
       fileDiffInFlightRef.current.delete(cacheKey)
-      if (!aliveRef.current) return
-      if (!result.ok) {
-        setFileDiffCache(prev => ({ ...prev, [cacheKey]: { loading: false, error: result.error } }))
-        return
-      }
-      if (result.kind === 'diff') {
-        setFileDiffCache(prev => ({ ...prev, [cacheKey]: { loading: false, data: result } }))
-      }
+      if (aliveRef.current) setFileDiffCache(prev => ({ ...prev, [cacheKey]: { loading: false, data } }))
     }).catch(error => {
       fileDiffInFlightRef.current.delete(cacheKey)
       if (!aliveRef.current) return
       setFileDiffCache(prev => ({ ...prev, [cacheKey]: { loading: false, error: conversationError(error) } }))
     })
-  }, [effectiveRepoPath, scopedCacheKey, target])
+  }, [routeActions, scopedCacheKey])
 
   const workspaceItemByKey = useMemo(
     () => new Map(workspaceItems.map(item => [item.key, item])),
     [workspaceItems],
   )
-  const branchItemByKey = useMemo(
-    () => new Map(branchDiffState.items.map(item => [item.key, item])),
-    [branchDiffState.items],
-  )
-
   const ensureFileDiffLoaded = useCallback((fileKey: string) => {
     if (!selected) return
     if (requestedScope === 'workspace') {
       const item = workspaceItemByKey.get(fileKey)
-      if (item) loadGitFileDiff(item.key, item.path, item.mode)
-    } else if (requestedScope === 'branch' && effectiveBaseBranch) {
-      const item = branchItemByKey.get(fileKey)
-      if (item) loadGitFileDiff(item.key, item.path, 'branch', effectiveBaseBranch)
+      if (item) loadGitFileDiff(item.key, item.file)
     }
-  }, [branchItemByKey, effectiveBaseBranch, loadGitFileDiff, requestedScope, selected, workspaceItemByKey])
+  }, [loadGitFileDiff, requestedScope, selected, workspaceItemByKey])
 
   const retryFileDiff = useCallback((fileKey: string) => {
     if (requestedScope === 'workspace') {
       const item = workspaceItemByKey.get(fileKey)
-      if (item) loadGitFileDiff(item.key, item.path, item.mode, undefined, true)
-    } else if (requestedScope === 'branch' && effectiveBaseBranch) {
-      const item = branchItemByKey.get(fileKey)
-      if (item) loadGitFileDiff(item.key, item.path, 'branch', effectiveBaseBranch, true)
+      if (item) loadGitFileDiff(item.key, item.file, true)
     }
-  }, [branchItemByKey, effectiveBaseBranch, loadGitFileDiff, requestedScope, workspaceItemByKey])
+  }, [loadGitFileDiff, requestedScope, workspaceItemByKey])
 
   // Current visible file keys across whichever scope is active.
   const activeFileList = useMemo(() => {
@@ -640,17 +571,6 @@ function ConversationChangesPanelInner({
         badge: f.badge,
       }))
     }
-    if (requestedScope === 'branch') {
-      return branchDiffState.items.map(f => ({
-        key: f.key,
-        path: f.path,
-        status: f.status,
-        additions: f.additions,
-        deletions: f.deletions,
-        isArtifact: false,
-        badge: undefined,
-      }))
-    }
     return workspaceItems.map(f => ({
       key: f.key,
       path: f.path,
@@ -660,7 +580,7 @@ function ConversationChangesPanelInner({
       isArtifact: false,
       badge: undefined,
     }))
-  }, [branchDiffState.items, requestedScope, turnDiffFiles, workspaceItems])
+  }, [requestedScope, turnDiffFiles, workspaceItems])
 
   const totals = useMemo(() => ({
     files: activeFileList.length,
@@ -671,10 +591,8 @@ function ConversationChangesPanelInner({
   // Sync selected file, view mode, and focused line whenever surface navigation updates.
   const isScopeDataReady = requestedScope === 'turn'
     ? !turnDiffState.loading
-    : requestedScope === 'workspace'
-      ? Boolean(project) && !inspectLoading
-      : !inspectLoading && branchDiffState.key === branchDiffKey && !branchDiffState.loading
-  const scopeSignature = `${requestedScope}|${activeTurn?.runId ?? ''}|${effectiveRepoPath ?? ''}|${effectiveBaseBranch}|${surface.focusPath ?? ''}|${surface.focusLine ?? ''}|${surface.viewMode ?? ''}`
+    : Boolean(project) && !inspectLoading
+  const scopeSignature = `${requestedScope}|${activeTurn?.runId ?? ''}|${effectiveRepoPath ?? ''}|${surface.focusPath ?? ''}|${surface.focusLine ?? ''}|${surface.viewMode ?? ''}`
   const lastAppliedSigRef = useRef('')
 
   useEffect(() => {
@@ -742,7 +660,7 @@ function ConversationChangesPanelInner({
   // Drive active diff load directly from parent and softly prefetch immediate neighbors so < / > stepping feels instant.
   useEffect(() => {
     if (!selected || !selectedFileKey) return
-    if (viewMode === 'diff' && (requestedScope === 'workspace' || requestedScope === 'branch')) {
+    if (viewMode === 'diff' && requestedScope === 'workspace') {
       ensureFileDiffLoaded(selectedFileKey)
     }
     if (activeFileList.length <= 1 || selectedFileIndex < 0) return
@@ -754,7 +672,7 @@ function ConversationChangesPanelInner({
       for (const idx of neighborIndices) {
         const neighbor = activeFileList[idx]
         if (!neighbor || neighbor.key === selectedFileKey) continue
-        if (viewMode === 'diff' && (requestedScope === 'workspace' || requestedScope === 'branch')) {
+        if (viewMode === 'diff' && requestedScope === 'workspace') {
           ensureFileDiffLoaded(neighbor.key)
         } else if (viewMode === 'source' && projectAvailable && neighbor.status !== 'deleted' && !neighbor.isArtifact) {
           const neighborPath = requestedScope !== 'turn' && effectiveRepoPath
@@ -822,9 +740,10 @@ function ConversationChangesPanelInner({
     onUpdateSurface(conversationChangesSurface({
       ...next,
       viewMode,
+      ...(surface.page && next.scope === 'workspace' ? { page: surface.page } : {}),
       ...(surface.inspectCode ? { inspectCode: true } : {}),
     }))
-  }, [onUpdateSurface, surface.inspectCode, viewMode])
+  }, [onUpdateSurface, surface.inspectCode, surface.page, viewMode])
 
   const noopToggle = useCallback(() => {}, [])
   const openRouteFile = (path: string): void => {
@@ -832,34 +751,19 @@ function ConversationChangesPanelInner({
     if (item) selectFile(item.key)
   }
 
-  const scopeLabel = requestedScope === 'workspace'
-    ? '代码改动'
-    : requestedScope === 'branch'
-      ? '分支比较'
-      : activeTurn
-        ? (turnOptions[0]?.runId === activeTurn.runId ? '本轮变更' : `第 ${activeTurn.ordinal} 轮`)
-        : '本轮变更'
-
-  const gitSnapshot = project?.git.available ? project.git.snapshot : undefined
   const effectiveLayout: DiffViewLayout = isWide ? layout : 'unified'
   const fileListActive = wideRailOpen
-  // The uncommitted scope is the route: beside the diff when there is room, in its place when there is not.
-  const onRoute = requestedScope === 'workspace' && routeView.model.known
+  // Uncommitted work is shown in the Git panel: beside the diff when there is room, in its place when there is not.
+  const onRoute = requestedScope === 'workspace' && route.route !== null
   const showRoute = onRoute && (isWide || !detailOpen)
-  const showDetail = !onRoute || (isWide ? activeFileList.length > 0 : detailOpen && activeFileList.length > 0)
+  const showDetail = !onHistory && (!onRoute || (isWide ? activeFileList.length > 0 && gitView.shown === 'commit' : detailOpen && activeFileList.length > 0))
 
   const isLoading = (requestedScope === 'turn' && turnDiffState.loading)
-    || ((requestedScope === 'workspace' || requestedScope === 'branch') && inspectLoading && !project)
-    || (requestedScope === 'branch' && branchDiffState.loading)
+    || (requestedScope === 'workspace' && inspectLoading && !project)
 
   const fatalError = requestedScope === 'turn'
     ? (turnDiffFiles.length === 0 ? turnDiffState.error : undefined)
-    : requestedScope === 'workspace'
-      ? ((project ? undefined : route.error) ?? (project && !project.git.available ? project.git.reason : undefined))
-      : (route.error ?? branchDiffState.error ?? (project && !project.git.available ? project.git.reason : undefined))
-
-  const showRepoSwitcher = (requestedScope === 'workspace' || requestedScope === 'branch')
-    && Boolean(project?.gitRepos && project.gitRepos.length > 1)
+    : ((project ? undefined : route.error) ?? (project && !project.git.available ? project.git.reason : undefined))
 
   const selectedSourceEntry = selectedSourcePath ? fileSourceCache[scopedCacheKey(selectedSourcePath)] : undefined
   const selectedFileDisplay = useMemo(
@@ -867,6 +771,40 @@ function ConversationChangesPanelInner({
     [selectedFileItem],
   )
   const showTrailingChrome = Boolean(onToggleExpand || onClose)
+  const latestTurn = turnOptions[0]
+  const turnName = (turn: TurnOption): string => (turn === latestTurn ? '最新一轮' : `第 ${turn.ordinal} 轮`)
+  /** All changes, or what one round did. The same menu leads from either to the other. */
+  const roundPicker = turnOptions.length === 0 ? undefined : (
+    <Dropdown
+      align="left" width={272} className="min-w-0"
+      trigger={({ open, toggle }) => (
+        <button type="button" className="cwr-pick" aria-expanded={open} aria-haspopup="menu" onClick={toggle}>
+          <strong className="truncate">{requestedScope === 'turn' && activeTurn ? turnName(activeTurn) : '全部改动'}</strong>
+          <ChevronDown size={12} aria-hidden="true" />
+        </button>
+      )}
+    >
+      {dismiss => (
+        <>
+          {projectAvailable && project?.git.available !== false && (
+            <>
+              <DropdownItem selected={requestedScope === 'workspace'} onClick={() => { dismiss(); updateScopeSurface({ scope: 'workspace', repoPath: activeRepoPath }) }}>全部改动</DropdownItem>
+              <DropdownDivider />
+            </>
+          )}
+          {turnOptions.map(turn => (
+            <DropdownItem
+              key={turn.runId} selected={requestedScope === 'turn' && activeTurn?.runId === turn.runId}
+              trailing={turn.fileCount > 0 && <RouteStat additions={turn.additions} deletions={turn.deletions} />}
+              onClick={() => { dismiss(); updateScopeSurface({ scope: 'turn', runId: turn.runId }) }}
+            >
+              <span className="truncate" title={turn.title}>{turnName(turn)} · {turn.title}</span>
+            </DropdownItem>
+          ))}
+        </>
+      )}
+    </Dropdown>
+  )
 
   return (
     <div
@@ -903,128 +841,17 @@ function ConversationChangesPanelInner({
               </button>
             </Tooltip>
           )}
-          <Dropdown
-            align="left"
-            width={248}
-            trigger={({ open, toggle }) => (
-              <button
-                type="button"
-                className="conversation-changes-flat-trigger"
-                aria-expanded={open}
-                aria-haspopup="menu"
-                onClick={toggle}
-              >
-                <span className="truncate">{scopeLabel}</span>
-                <ChevronDown size={12} className="shrink-0 opacity-65" aria-hidden="true" />
-              </button>
-            )}
-          >
-            {(dismiss) => (
-              <>
-                {projectAvailable && (
-                  <>
-                    <DropdownItem
-                      selected={requestedScope === 'workspace'}
-                      onClick={() => {
-                        dismiss()
-                        updateScopeSurface({ scope: 'workspace', repoPath: activeRepoPath })
-                      }}
-                    >
-                      代码改动
-                    </DropdownItem>
-                    <DropdownItem
-                      selected={requestedScope === 'branch'}
-                      onClick={() => {
-                        dismiss()
-                        updateScopeSurface({ scope: 'branch', repoPath: activeRepoPath })
-                      }}
-                    >
-                      分支比较
-                    </DropdownItem>
-                  </>
-                )}
-                {projectAvailable && turnOptions.length > 0 && <DropdownDivider />}
-                {turnOptions.length > 0 && (
-                  <>
-                    <DropdownHeader>对话轮次</DropdownHeader>
-                    {turnOptions.map((opt, idx) => (
-                      <DropdownItem
-                        key={opt.runId}
-                        selected={requestedScope === 'turn' && activeTurn?.runId === opt.runId}
-                        onClick={() => {
-                          dismiss()
-                          updateScopeSurface({ scope: 'turn', runId: opt.runId })
-                        }}
-                      >
-                        <span className="conversation-changes-turn-opt">
-                          <span className="truncate">
-                            {idx === 0 ? '最新 · ' : `第 ${opt.ordinal} 轮 · `}{opt.title}
-                          </span>
-                          {opt.fileCount > 0 && (
-                            <span className="conversation-changes-turn-stat tabular-nums">
-                              +{opt.additions} −{opt.deletions}
-                            </span>
-                          )}
-                        </span>
-                      </DropdownItem>
-                    ))}
-                  </>
-                )}
-              </>
-            )}
-          </Dropdown>
-
-          {showRepoSwitcher && (
-            <>
-              <span className="conversation-changes-sep" aria-hidden="true">/</span>
-              <Dropdown
-                align="left"
-                width={220}
-                trigger={({ open, toggle }) => (
-                  <button
-                    type="button"
-                    className="conversation-changes-flat-trigger is-repo"
-                    aria-expanded={open}
-                    aria-haspopup="menu"
-                    title={effectiveRepoPath || '主目录'}
-                    onClick={toggle}
-                  >
-                    <span className="truncate">{effectiveRepoPath || '主目录'}</span>
-                    <ChevronDown size={12} className="shrink-0 opacity-65" aria-hidden="true" />
-                  </button>
-                )}
-              >
-                {(dismiss) => (
-                  <>
-                    {project!.gitRepos!.map(repo => (
-                      <DropdownItem
-                        key={repo || '__root__'}
-                        selected={(effectiveRepoPath ?? '') === repo}
-                        onClick={() => {
-                          dismiss()
-                          updateScopeSurface({
-                            scope: requestedScope,
-                            repoPath: repo,
-                          })
-                        }}
-                      >
-                        {repo || '主目录'}
-                      </DropdownItem>
-                    ))}
-                  </>
-                )}
-              </Dropdown>
-            </>
+          {requestedScope === 'turn' ? roundPicker ?? <strong className="cwr-repo">改动</strong> : (
+            <RepoPicker
+              paths={project?.gitRepos ?? []} repos={route.repos} current={effectiveRepoPath ?? ''} nameOf={path => repoName(path, linkedSession, repoFolder)}
+              onPick={repoPath => updateScopeSurface({ scope: 'workspace', repoPath })}
+            />
+          )}
+          {requestedScope === 'workspace' && project?.git.available && (
+            <GitTabs active={onHistory ? 'history' : 'workspace'} counts={{}} onChange={tab => openPage(tab === 'history' ? tab : undefined)} />
           )}
 
-          {onRoute && gitSnapshot && !deliveryModel?.flow.isWorktree && (
-            <span className="conversation-changes-route-branch" title={gitSnapshot.branch ?? undefined}>
-              <GitBranch size={12} aria-hidden="true" />
-              <span className="truncate">{gitSnapshot.branch ?? gitSnapshot.head?.slice(0, 8) ?? 'HEAD'}</span>
-            </span>
-          )}
-
-          {totals.files > 0 && !onRoute && (
+          {totals.files > 0 && !onRoute && !onHistory && (
             <span className="conversation-changes-totals tabular-nums" aria-label={`${totals.files} 个文件，新增 ${totals.additions} 行，删除 ${totals.deletions} 行`}>
               {totals.additions > 0 && <span className="is-added">+{totals.additions}</span>}
               {totals.deletions > 0 && <span className="is-removed">−{totals.deletions}</span>}
@@ -1140,11 +967,11 @@ function ConversationChangesPanelInner({
                 </Tooltip>
               ))}
               {onClose && (
-                <Tooltip label={ownsPanelHeader ? (expanded ? '关闭变更' : '关闭差异面板') : '关闭 (Esc)'} side="bottom">
+                <Tooltip label={ownsPanelHeader ? (expanded ? '关闭变更' : '关闭 Git 面板') : '关闭 (Esc)'} side="bottom">
                   <button
                     type="button"
                     className="my-icon-control conversation-changes-icon-btn"
-                    aria-label={ownsPanelHeader ? (expanded ? '关闭变更' : '关闭差异面板') : '关闭代码变更审查'}
+                    aria-label={ownsPanelHeader ? (expanded ? '关闭变更' : '关闭 Git 面板') : '关闭代码变更审查'}
                     onClick={onClose}
                   >
                     <X size={14} aria-hidden="true" />
@@ -1155,30 +982,6 @@ function ConversationChangesPanelInner({
           )}
         </div>
       </div>
-
-      {/* Optional branch selector bar in branch scope */}
-      {requestedScope === 'branch' && project?.git.available && (
-        <div className="conversation-changes-subbar">
-          <span className="conversation-changes-branch-ref">
-            <GitBranch size={12} aria-hidden="true" />
-            <span>{gitSnapshot?.branch ?? gitSnapshot?.head?.slice(0, 8) ?? 'HEAD'}</span>
-            <span className="text-my-tertiary">→</span>
-          </span>
-          {branchCandidates.length > 0 ? (
-            <div className="min-w-0 flex-1">
-              <Select
-                ariaLabel="基准分支"
-                placeholder="选择基准分支"
-                value={effectiveBaseBranch}
-                options={branchCandidates}
-                onChange={setSelectedBaseBranch}
-              />
-            </div>
-          ) : (
-            <span className="text-my-xs text-my-tertiary">无其他本地分支</span>
-          )}
-        </div>
-      )}
 
       {/* Side-panel single-row active file picker + prev/next stepper (scales cleanly from 1 to 100+ files) */}
       {!isWide && showDetail && activeFileList.length > 0 && selectedFileItem && selectedFileDisplay && (
@@ -1346,35 +1149,28 @@ function ConversationChangesPanelInner({
       )}
 
       {/* Main split workspace: wide master-detail (left rail + single-file); side panel (single-row file switcher + single-file) */}
-      <div className="conversation-changes-workspace">
+      {onHistory ? (
+        <div className="my-git-history-root is-frameless">
+          <div ref={setHistoryHost} className="cwr-history-bar" />
+          {route.error && !creating && <div className="my-git-ws-banner-strip" role="alert"><span className="min-w-0 flex-1 text-my-xs text-my-danger-text">{route.error}</span><button type="button" className="my-icon-control shrink-0" aria-label="关闭提示" onClick={routeActions.dismissError}><X size={12} aria-hidden="true" /></button></div>}
+          <GitHistory
+            key={repoRoot} root={repoRoot} mode={isWide ? 'page' : 'modal'} embeddedHeaderHost={historyHost} focus={commitFocus}
+            view={gitView} refresh={historyRefresh} quickActions={quickActions} onOpenWork={openWork} onAfterRefresh={routeActions.refresh}
+          />
+        </div>
+      ) : <div className="conversation-changes-workspace">
         {showRoute && (
           <div className="conversation-changes-route" data-alone={showDetail ? undefined : 'true'}>
-            <div className="conversation-changes-route-scroll my-scrollbar">
-            {route.error && (
-              <FeedbackNotice
-                variant="bar-compact"
-                tone="error"
-                title={route.error}
-                actions={<Button size="sm" variant="outline" onClick={routeActions.refresh}>刷新</Button>}
-              />
-            )}
-            <WorkspaceRouteMap
+            <GitWork
               key={effectiveRepoPath ?? ''}
-              view={routeView}
+              view={gitView}
               entry={route}
               actions={routeActions}
-              delivery={deliveryModel}
-              targetBranch={resolveRepoTargetBranch(linkedSession, effectiveRepoPath)}
               beside={isWide ? { path: selectedFileItem?.path ?? null, onOpen: openRouteFile } : null}
-              focusStop={surface.focusStop}
               onOpenFull={openRouteFile}
-              onCompare={() => {
-                setSelectedBaseBranch(route.route?.base ?? '')
-                updateScopeSurface({ scope: 'branch', repoPath: activeRepoPath })
-              }}
+              onOpenHistory={commit => openPage('history', commit)}
+              filter={roundPicker}
             />
-            </div>
-            <RouteShelf entry={route} actions={routeActions} writable={routeView.canShelve} ownBranchOnly={Boolean(deliveryModel)} rises />
           </div>
         )}
         {isWide && !onRoute && wideRailOpen && activeFileList.length > 1 && (
@@ -1455,11 +1251,7 @@ function ConversationChangesPanelInner({
           ) : activeFileList.length === 0 || !selectedFileItem ? (
             <div className="conversation-changes-empty">
               <span>
-                {requestedScope === 'workspace'
-                  ? '无未提交改动'
-                  : requestedScope === 'branch'
-                    ? '与所选分支无差异'
-                    : '本轮无文件变更'}
+                {requestedScope === 'workspace' ? '没有改动' : '这一轮没有改文件'}
               </span>
             </div>
           ) : viewMode === 'source' ? (
@@ -1583,39 +1375,11 @@ function ConversationChangesPanelInner({
                   />
                 )
               })}
-
-              {requestedScope === 'branch' && branchDiffState.items.filter(i => i.key === selectedFileKey).map(item => {
-                const entry = fileDiffCache[scopedCacheKey(item.key)]
-                return (
-                  <DiffCodeCard
-                    key={item.key}
-                    fileKey={item.key}
-                    path={item.path}
-                    status={item.status}
-                    additions={entry?.data?.added ?? item.additions}
-                    deletions={entry?.data?.removed ?? item.deletions}
-                    diff={entry?.data?.diff ?? ''}
-                    binary={entry?.data?.binary ?? item.binary}
-                    truncated={entry?.data?.truncated}
-                    loading={!entry || Boolean(entry.loading)}
-                    error={entry?.error}
-                    collapsible={false}
-                    hideHeader={!isWide}
-                    expanded
-                    focused
-                    layout={effectiveLayout}
-                    wrapLines
-                    scrollRootRef={scrollRootRef}
-                    onToggle={noopToggle}
-                    onEnsureLoaded={ensureFileDiffLoaded}
-                    onRetry={retryFileDiff}
-                  />
-                )
-              })}
             </div>
           )}
         </div>}
-      </div>
+      </div>}
+      <GitNewBranch open={creating} entry={route} actions={routeActions} onClose={() => setCreating(false)} />
     </div>
   )
 }

@@ -12,10 +12,11 @@ export const MANAGED_ADAPTERS = {
 export type ManagedAdapterId = keyof typeof MANAGED_ADAPTERS
 const DIRECT_VERSIONS = [1, 2] as const
 export const ACP_PRESETS = {
-  gemini: {
-    name: 'Gemini CLI', commandName: 'gemini', launchArgs: ['--acp', '--approval-mode', 'default'],
-    allowedVersions: DIRECT_VERSIONS, npmPackage: '@google/gemini-cli', version: undefined,
-    installHint: 'npm install -g @google/gemini-cli', missingHint: '未找到 Gemini CLI，请安装后重新探测或指定程序路径',
+  antigravity: {
+    name: 'Antigravity', commandName: 'agy', launchArgs: ['acp'],
+    allowedVersions: DIRECT_VERSIONS, npmPackage: undefined, version: undefined,
+    installHint: 'irm https://antigravity.google/install.ps1 | iex',
+    missingHint: '未找到 Antigravity CLI (agy)，请安装后重新探测或指定程序路径',
   },
   'pi-acp': {
     name: 'Pi ACP', commandName: 'pi-acp', launchArgs: [], allowedVersions: DIRECT_VERSIONS,
@@ -40,8 +41,8 @@ export function isAcpPresetId(id: string): id is AcpPresetId {
 export const BUNDLED = { zcode: ACP_PRESETS.zcode } as const
 export const NATIVES = {
   opencode: { name: 'OpenCode', commandName: 'opencode', launchArgs: ['serve'], npmPackage: OPENCODE_V2_PACKAGE, version: OPENCODE_V2_VERSION, installHint: `npm install -g ${OPENCODE_V2_PACKAGE}@${OPENCODE_V2_VERSION}`, missingHint: '未找到可用的 OpenCode CLI，请安装或指定 OpenCode 2.x 可执行文件' },
+  antigravity: ACP_PRESETS.antigravity,
   dsh: ACP_PRESETS.dsh,
-  gemini: ACP_PRESETS.gemini,
   'pi-acp': ACP_PRESETS['pi-acp'],
 } as const
 export const CLI_UPDATE_TARGETS = {

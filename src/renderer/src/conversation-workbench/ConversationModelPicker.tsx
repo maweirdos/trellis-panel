@@ -35,6 +35,7 @@ const INSTANCE_NAMES: Readonly<Record<string, string>> = {
   opencode: 'OpenCode',
   pi: 'Pi',
   acp: 'ACP',
+  antigravity: 'Antigravity',
   gemini: 'Gemini',
   cursor: 'Cursor',
   kiro: 'Kiro'
@@ -169,6 +170,12 @@ function resolveModelProviderLabel(
 
   if (model.driverKind === 'codex' || model.instanceId === 'codex') return 'OpenAI'
   if (model.driverKind === 'claude' || model.driverKind === 'claudeAgent' || model.instanceId === 'claude' || model.instanceId === 'claudeAgent') return 'Anthropic'
+  if (model.driverKind === 'antigravity' || model.instanceId === 'antigravity') {
+    if (/^claude\b/i.test(model.id)) return 'Anthropic'
+    if (/^(?:gemini|gemma)\b/i.test(model.id)) return 'Google'
+    if (/^gpt\b/i.test(model.id)) return 'OpenAI'
+    return 'Antigravity'
+  }
   if (model.driverKind === 'gemini' || model.instanceId === 'gemini') return 'Google'
   return instanceLabel(model.instanceId)
 }

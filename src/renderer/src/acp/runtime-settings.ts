@@ -77,6 +77,8 @@ export function canTestRuntime(agent: AcpAgentStatus): boolean {
 }
 
 export function canInstallRuntime(agent: AcpAgentStatus): boolean {
+  const id = runtimeInstanceId(agent)
+  if (id === 'antigravity' && !agent.available && agent.health !== 'incompatible') return false
   return agent.enabled && (agent.launchKind === 'managed' || agent.launchKind === 'native')
     && !agent.setupBlockedReason && agent.updateStatus !== 'ahead'
 }
@@ -101,7 +103,7 @@ export function runtimeIssue(id: string, message: string): string {
   if (/网络|network|ECONN|ENOTFOUND|fetch failed/i.test(message)) return '网络连接失败，请检查网络或代理后重试'
   if (loginRequired(message)) {
     switch (id) {
-      case 'gemini': return '请在 Gemini CLI 中运行 /auth 登录后重试'
+      case 'antigravity': return '请在本机终端运行 agy login 登录后重试'
       case 'pi-acp': return '请在 Pi CLI 中运行 /login 登录后重试'
       case 'dsh': return '请运行 dsh web 登录后重试'
       case 'zcode': return '请在 ZCode 中登录后重试'

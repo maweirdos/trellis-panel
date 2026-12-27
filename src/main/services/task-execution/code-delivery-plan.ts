@@ -585,6 +585,9 @@ async function buildPlan(session: TaskExecutionSession, member: CodeDeliveryMemb
         await contains(root, task.state.head, effectiveBase) && await contains(root, destination.state.head, task.state.head)) {
       plan.externalCommit = task.state.head
     }
+  } else if (isolated && destination === task && task.state.head !== effectiveBase && await contains(root, task.state.head, effectiveBase)) {
+    // Commits on the task's own branch are its work even while other files there are still uncommitted.
+    plan.externalCommit = task.state.head
   }
   await selectPaths(plan, repo, changed, session)
   await readRemoteFacts(plan, repo, session.turnDelivery?.commandId)

@@ -183,9 +183,8 @@ export function TaskExecutionStage({
   const [actionError, setActionError] = useState<string | null>(null)
   const [changesOpen, setChangesOpen] = useState(false)
   const [previousVerificationRequest, setPreviousVerificationRequest] = useState<number>()
-  const [openChangesRequest, setOpenChangesRequest] = useState<{ readonly nonce: number; readonly scope?: 'turn' | 'workspace' | 'branch' }>()
+  const [openChangesRequest, setOpenChangesRequest] = useState<{ readonly nonce: number; readonly scope?: 'turn' | 'workspace' }>()
   const [gitModalOpen, setGitModalOpen] = useState(false)
-  const [gitModalTarget, setGitModalTarget] = useState<{ root?: string; tab?: 'workspace' | 'history' }>({})
   const [worktreeModalOpen, setWorktreeModalOpen] = useState(false)
   const [manualPrompt, setManualPrompt] = useState('')
   const [manualRuntimeMode, setManualRuntimeMode] = useState<TaskExecutionRuntimeMode | null>(null)
@@ -288,7 +287,6 @@ export function TaskExecutionStage({
     setReconcilingReceipt(false)
     setOpenChangesRequest(undefined)
     setGitModalOpen(false)
-    setGitModalTarget({})
     setWorktreeModalOpen(false)
     approvalFlightRef.current = false
     reconcileFlightRef.current = false
@@ -558,7 +556,7 @@ export function TaskExecutionStage({
     onClose?.()
   }, [onClose])
 
-  const handleOpenUnifiedChanges = useCallback((scope?: 'turn' | 'workspace' | 'branch') => {
+  const handleOpenUnifiedChanges = useCallback((scope?: 'turn' | 'workspace') => {
     setOpenChangesRequest({ nonce: Date.now() + Math.random(), scope })
   }, [])
 
@@ -688,7 +686,6 @@ export function TaskExecutionStage({
   })()
 
   const knownTaskIds = new Set(snapshot?.tasks.filter(task => task.spaceId === session.spaceId).map(task => task.id))
-  const canOpenGit = Boolean(hasIpc && executionCwd && !historyReason)
   const canManageWorktree = Boolean(
     hasIpc && !session.worktreeReclamation && session.workspace.isolation === 'worktree' && session.workspace.worktreePath,
   )
@@ -1157,18 +1154,14 @@ export function TaskExecutionStage({
             <Suspense fallback={null}>
               <CommitHistoryModal
                 open={gitModalOpen}
-                root={gitModalTarget.root ?? executionCwd}
-                initialTab={gitModalTarget.tab ?? 'history'}
+                root={executionCwd}
                 repoChoices={sessionGitChoices}
                 knownTaskIds={knownTaskIds}
                 onOpenTask={(taskId) => {
                   setModule('tasks')
                   useCrux.getState().openTask(taskId)
                 }}
-                onClose={() => {
-                  setGitModalOpen(false)
-                  setGitModalTarget({})
-                }}
+                onClose={() => setGitModalOpen(false)}
               />
             </Suspense>
           )}
@@ -1392,10 +1385,6 @@ export function TaskExecutionStage({
             hideDuplicateTitle={resolvedHideDuplicateTitle}
             workspacePopoverBadge={delivery.popoverBadge}
             workspacePopoverDeliveryModel={delivery.deliveryModel}
-            onOpenGitHistory={canOpenGit ? (targetRoot, initialTab) => {
-              setGitModalTarget({ root: targetRoot, tab: initialTab })
-              setGitModalOpen(true)
-            } : undefined}
             onOpenWorktree={canManageWorktree ? () => setWorktreeModalOpen(true) : undefined}
             onOpenParentSession={session.parentSessionId && onOpenSession ? () => onOpenSession(session.parentSessionId!) : undefined}
             workspacePopoverFooter={liveTask && session.workspaceKey !== 'local' ? () => (
@@ -1432,7 +1421,6 @@ function PreConfiguredLockedChat({
   hideDuplicateTitle,
   workspacePopoverBadge,
   workspacePopoverDeliveryModel,
-  onOpenGitHistory,
   onOpenWorktree,
   onOpenParentSession,
   workspacePopoverFooter,
@@ -1453,12 +1441,11 @@ function PreConfiguredLockedChat({
   headerExtra?: JSX.Element
   transcriptHeader?: JSX.Element
   composerDock?: JSX.Element
-  openChangesRequest?: { readonly nonce: number; readonly scope?: 'turn' | 'workspace' | 'branch' }
+  openChangesRequest?: { readonly nonce: number; readonly scope?: 'turn' | 'workspace' }
   hideCloseButton: boolean
   hideDuplicateTitle: boolean
   workspacePopoverBadge?: WorkspacePopoverBadge | null
   workspacePopoverDeliveryModel?: WorkspaceDeliveryModel
-  onOpenGitHistory?: (targetRoot?: string, initialTab?: 'workspace' | 'history') => void
   onOpenWorktree?: () => void
   onOpenParentSession?: () => void
   workspacePopoverFooter?: (close: () => void) => ReactNode
@@ -1490,7 +1477,6 @@ function PreConfiguredLockedChat({
         workspacePopoverExtras: {
           badge: workspacePopoverBadge,
           deliveryModel: workspacePopoverDeliveryModel,
-          onOpenGitHistory,
           onOpenWorktree,
           onOpenParentSession,
           extraFooter: workspacePopoverFooter,
@@ -1513,7 +1499,6 @@ function PreConfiguredLockedChat({
       hideDuplicateTitle,
       lockedAgentId,
       onClose,
-      onOpenGitHistory,
       onOpenParentSession,
       onOpenSettings,
       onOpenWorktree,

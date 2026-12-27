@@ -9,11 +9,14 @@ import { getAppPath, isPackagedApp } from '@main/platform/host-env'
 import { validateNodeExecutable, type NodeExecutable } from '@main/platform/managed-node'
 import { profileDirectory, profilePaths } from '@main/platform/storage-paths'
 import { getSettings } from '@main/services/store'
-import { acpExtraArgv, acpModelIdSchema, acpProcessEnv, acpSpawnEnv, resolveAcpLaunchOptions } from '@shared/acp-launch-options'
+import { acpExtraArgv, acpProcessEnv, acpSpawnEnv, resolveAcpLaunchOptions } from '@shared/acp-launch-options'
 import type { AcpRuntimeDefaults, Settings } from '@shared/types'
-import { builtinCli, builtinNode, executableIdentity, fileStamp, findExecutable, regularFile, resolveZcodeExecutableFor, type BuiltinCli } from './builtin-executables'
+import { builtinCli, builtinNode, executableIdentity, fileStamp, findExecutable, regularFile, resolveAntigravityExecutableFor, resolveZcodeExecutableFor, type BuiltinCli } from './builtin-executables'
 import { inspectManagedRuntime } from './managed-runtime-installation'
 import { ACP_PRESETS, MANAGED_ADAPTERS, isAcpPresetId, type AcpPresetId } from './runtime-catalog'
+
+/** 单文件打包的 Antigravity CLI 体积超过 256 MiB（当前 ~287 MiB），按 64 KiB 分块流式哈希并缓存。 */
+const ANTIGRAVITY_MAX_EXECUTABLE_BYTES = 768 * 1024 * 1024
 
 const ZCODE_FILES = [
   'index.mjs', 'translate.ts', 'account-context.mjs', 'connection-timings.mjs', 'provider-config.mjs', 'zcode-backend.mjs',
@@ -22,7 +25,7 @@ const ZCODE_FILES = [
 ]
 const COMMON_ENVIRONMENT = /^(?:PATH|PATHEXT|SYSTEMROOT|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|(?:HTTPS?|ALL|NO)_PROXY)$/
 const ENGINE_ENVIRONMENT = {
-  gemini: /^(?:GEMINI|GOOGLE|CLOUDSDK)_/,
+  antigravity: /^(?:AGY_|ANTIGRAVITY_|GEMINI_|GOOGLE_|CLOUDSDK_|GCLOUD_)/,
   'pi-acp': /^(?:PI_|.*(?:API_KEY|AUTH_TOKEN|BASE_URL)$|(?:AWS|AZURE|GOOGLE|ANTHROPIC|OPENAI)_)/,
   dsh: /^(?:DSH|DEEPSEEK|OPENAI)_/,
   zcode: /^(?:ZCODE|CRUX_ZCODE|TRELLIS_ZCODE|BIGMODEL)_/,
@@ -51,23 +54,6 @@ export function resolveAdapterEntry(): string | undefined {
 function optionalStamp(path: string): string | null {
   if (!isAbsolute(path)) throw new Error('引擎配置需要使用绝对路径')
   return existsSync(path) ? fileStamp(path) : null
-}
-
-function geminiWorkspaceFiles(cwd: string, env: NodeJS.ProcessEnv): (string | null)[] | undefined {
-  if (!isAbsolute(cwd)) throw new Error('Gemini 工程目录必须是绝对路径')
-  const root = realpathSync.native(cwd)
-  const home = env.GEMINI_CLI_HOME || (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || homedir()
-  const runtime = env.SANDBOX === 'sandbox-exec' ? join(home, '.cache', '.gemini') : join(home, '.gemini')
-  const trust = optionalStamp(env.GEMINI_CLI_TRUSTED_FOLDERS_PATH || join(runtime, 'trustedFolders.json'))
-  const settings = optionalStamp(join(root, '.gemini', 'settings.json'))
-  let local: string | null = null
-  let trusted: string | null = null
-  for (let directory = root; ; directory = dirname(directory)) {
-    local ??= optionalStamp(join(directory, '.env'))
-    trusted ??= optionalStamp(join(directory, '.gemini', '.env'))
-    if (local && trusted || directory === dirname(directory)) break
-  }
-  return settings || local || trusted || trust ? [settings, local, trusted, trust] : undefined
 }
 
 function piConfiguration(root: string, name: string): string | null {
@@ -104,30 +90,21 @@ function dshProfile(root: string): unknown {
   } catch { throw new Error('无法核实 DSH 的 ACP 配置，请检查本机安装') }
 }
 
-function geminiCatalogAccount(root: string): string | undefined {
-  try {
-    const accounts = JSON.parse(readBounded(join(root, 'google_accounts.json'), 128 * 1024))
-    const credentials = JSON.parse(readBounded(join(root, 'oauth_creds.json'), 128 * 1024))
-    const payload = z.string().parse(credentials.id_token).split('.')[1]
-    const identity = z.object({ sub: z.string().min(1), email: z.string().min(1), iss: z.string().min(1) })
-      .parse(JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')))
-    if (accounts.active !== identity.email) return undefined
-    return createHash('sha256').update(JSON.stringify([root, identity.iss, identity.sub])).digest('hex')
-  } catch { return undefined }
-}
-
-function configurationFiles(id: AcpPresetId, env: NodeJS.ProcessEnv, cli: BuiltinCli, catalog = false): unknown {
+function configurationFiles(id: AcpPresetId, env: NodeJS.ProcessEnv, cli: BuiltinCli): unknown {
   const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || homedir()
-  if (id === 'gemini') {
-    const geminiHome = env.GEMINI_CLI_HOME || home
-    const root = join(geminiHome, '.gemini')
-    const account = catalog && geminiCatalogAccount(root)
-    const system = env.GEMINI_CLI_SYSTEM_SETTINGS_PATH || (process.platform === 'win32' ? 'C:\\ProgramData\\gemini-cli\\settings.json'
-      : process.platform === 'darwin' ? '/Library/Application Support/GeminiCli/settings.json' : '/etc/gemini-cli/settings.json')
-    return [optionalStamp(join(root, 'settings.json')), account || optionalStamp(join(root, 'google_accounts.json')),
-      account || optionalStamp(join(root, 'oauth_creds.json')), optionalStamp(join(root, '.env')), optionalStamp(join(geminiHome, '.env')),
-      optionalStamp(system), optionalStamp(env.GEMINI_CLI_SYSTEM_DEFAULTS_PATH || join(dirname(system), 'system-defaults.json'))]
-      .concat(env.GOOGLE_APPLICATION_CREDENTIALS ? [optionalStamp(env.GOOGLE_APPLICATION_CREDENTIALS)] : [])
+  if (id === 'antigravity') {
+    const geminiRoot = env.GEMINI_HOME?.trim() || join(home, '.gemini')
+    const cliRoot = join(geminiRoot, 'antigravity-cli')
+    const configRoot = join(geminiRoot, 'config')
+    return [
+      optionalStamp(join(cliRoot, 'settings.json')),
+      optionalStamp(join(cliRoot, 'antigravity-oauth-token')),
+      optionalStamp(join(configRoot, 'config.json')),
+      optionalStamp(join(configRoot, 'mcp_config.json')),
+      optionalStamp(join(configRoot, 'skills.json')),
+      optionalStamp(join(geminiRoot, 'AGENTS.md')),
+      optionalStamp(join(geminiRoot, 'GEMINI.md')),
+    ].concat(env.GOOGLE_APPLICATION_CREDENTIALS ? [optionalStamp(env.GOOGLE_APPLICATION_CREDENTIALS)] : [])
   }
   if (id === 'pi-acp') {
     const root = env.PI_CODING_AGENT_DIR || join(home, '.pi', 'agent')
@@ -170,7 +147,10 @@ function zcodeSources(env: NodeJS.ProcessEnv, cli: BuiltinCli) {
 function launchEnvironment(id: AcpPresetId, env: NodeJS.ProcessEnv, options: AcpRuntimeDefaults): Record<string, string> {
   const result = acpSpawnEnv(env, acpProcessEnv(options, process.platform), process.platform)
   for (const key of ['ELECTRON_RUN_AS_NODE', 'ELECTRON_RENDERER_URL', 'NODE_OPTIONS', 'NODE_PATH', 'CRUX_DEBUG_PORT']) delete result[key]
-  if (id === 'gemini') result.NO_BROWSER = 'true'
+  if (id === 'antigravity') {
+    result.AGY_CLI_DISABLE_AUTO_UPDATE = 'true'
+    result.NO_BROWSER = 'true'
+  }
   if (id === 'dsh') delete result.DSH_PERMISSION_MODE
   if (id === 'pi-acp') result.PI_OFFLINE = '1'
   return result
@@ -179,11 +159,11 @@ function launchEnvironment(id: AcpPresetId, env: NodeJS.ProcessEnv, options: Acp
 function extraArguments(id: AcpPresetId, options: AcpRuntimeDefaults): string[] {
   const extra = acpExtraArgv(options)
   const reserved = /^(?:--(?:profile|model|acp|approval-mode|yolo|terminal-login|zcode-bin|enable-automation-tools|isolated|prompt|prompt-interactive|resume|list-sessions|delete-session)|-[mypi])(?:=|$)/i
-  const geminiControl = /^(?:--(?:no-)?(?:acp|experimental-?acp|approval-?mode|skip-?trust|allowed-?tools|(?:admin-?)?policy|worktree|include-?directories|session-?(?:file|id)|(?:list|delete)-?sessions?|prompt-?interactive)(?:=|$)|-[mypirw])/i
+  const antigravityControl = /^(?:--(?:dangerously-skip-permissions|login|worker|process-per-session|stdio|gemini[-_]dir|app[-_]data[-_]dir|agent|sandbox)(?:=|$)|-h$|--help$)/i
   if (extra.some(value => reserved.test(value)
-    || id === 'gemini' && geminiControl.test(value)
+    || id === 'antigravity' && antigravityControl.test(value)
     || id === 'dsh' && /^--from-default-profile(?:=|$)/.test(value))
-    || id === 'gemini' && options.args?.some(arg => !arg.name.startsWith('-') || arg.name === '--')) {
+    || id === 'antigravity' && options.args?.some(arg => !arg.name.startsWith('-') || arg.name === '--')) {
     throw new Error('额外参数不能更改内置引擎的启动模式、模型、权限或会话')
   }
   return extra
@@ -195,6 +175,12 @@ function installedCli(id: AcpPresetId, env: NodeJS.ProcessEnv, settings: Setting
     const selected = resolveZcodeExecutableFor(manual, env)
     if (!selected) throw new Error(manual || env.CRUX_ZCODE_BIN || env.TRELLIS_ZCODE_BIN || env.ZCODE_BIN
       ? '指定的 ZCode 路径不可用，请重新选择官方安装目录' : '未检测到 ZCode，请选择官方安装目录')
+    return builtinCli(id, selected.path)
+  }
+  if (id === 'antigravity') {
+    const selected = resolveAntigravityExecutableFor(manual, env)
+    if (!selected) throw new Error(manual || env.AGY_EXECUTABLE?.trim()
+      ? '指定的 Antigravity CLI 路径不可用，请重新选择 agy 可执行文件' : ACP_PRESETS.antigravity.missingHint)
     return builtinCli(id, selected.path)
   }
   const spec = ACP_PRESETS[id]
@@ -223,19 +209,19 @@ export async function validatePiSetup(settings: Settings['acp']): Promise<void> 
   if (cli?.script !== false && /^v22\.1[3-8]\./.test(node.version)) throw new Error('Pi CLI 需要 Node.js >=22.19，请先配置 Node.js')
 }
 
-export function resolveBuiltinAcpLaunch(userData: string, instanceId: AcpPresetId, env: NodeJS.ProcessEnv = process.env, model?: string, cwd?: string): BuiltinAcpLaunch {
-  return builtinLaunch(userData, instanceId, env, model, undefined, cwd)
+export function resolveBuiltinAcpLaunch(userData: string, instanceId: AcpPresetId, env: NodeJS.ProcessEnv = process.env, _model?: string, _cwd?: string): BuiltinAcpLaunch {
+  return builtinLaunch(userData, instanceId, env)
 }
 
 export function builtinRuntimeEnvironment(userData: string, id: AcpPresetId, options: AcpRuntimeDefaults): Record<string, string> {
   const selected = resolveBuiltinAcpLaunch(userData, id)
-  const effective = builtinLaunch(userData, id, process.env, undefined, options)
+  const effective = builtinLaunch(userData, id, process.env, options)
   if (selected.command !== effective.command || JSON.stringify(selected.baseArgs) !== JSON.stringify(effective.baseArgs)
     || selected.pi?.path !== effective.pi?.path || selected.node !== effective.node) throw new Error('会话配置改变了已验证的引擎路径，请重新选择')
   return effective.env
 }
 
-function builtinLaunch(userData: string, instanceId: AcpPresetId, env: NodeJS.ProcessEnv, model?: string, options?: AcpRuntimeDefaults, cwd?: string): BuiltinAcpLaunch {
+function builtinLaunch(userData: string, instanceId: AcpPresetId, env: NodeJS.ProcessEnv, options?: AcpRuntimeDefaults): BuiltinAcpLaunch {
   if (!isAcpPresetId(instanceId)) throw new Error('内置 ACP 引擎不存在')
   const settings = getSettings().acp
   if (settings?.agents?.some(item => item.id === instanceId)) throw new Error('此标识由旧自定义引擎占用，不能替换为内置引擎')
@@ -253,10 +239,6 @@ function builtinLaunch(userData: string, instanceId: AcpPresetId, env: NodeJS.Pr
   }
   if (node) files.add(node)
   const baseArgs: string[] = [...ACP_PRESETS[instanceId].launchArgs]
-  if (instanceId === 'gemini' && model !== undefined) {
-    if (!acpModelIdSchema.safeParse(model).success || model.startsWith('-')) throw new Error('Gemini 模型 ID 无效')
-    baseArgs.push('--model', model)
-  }
   if (pi) {
     childEnv.PI_ACP_PI_COMMAND = pi.path
     if (node && pi.script) {
@@ -318,14 +300,11 @@ function builtinLaunch(userData: string, instanceId: AcpPresetId, env: NodeJS.Pr
     userData, instanceId, protocol: ACP_PRESETS[instanceId].allowedVersions, command, args, defaults: { ...defaults, modelId: undefined },
     selection: [settings?.nativePaths?.[instanceId], pi && settings?.nativePaths?.pi, node && settings?.nodePath],
     environment: Object.keys(childEnv).filter(key => COMMON_ENVIRONMENT.test(key) || relevant.test(key)).sort().map(key => [key, childEnv[key]]),
-    files: [...files].map(path => executableIdentity(path)), configuration: configurationFiles(instanceId, childEnv, cli),
-    workspace: instanceId === 'gemini' && cwd !== undefined ? geminiWorkspaceFiles(cwd, childEnv) : undefined,
+    files: [...files].map(path => executableIdentity(path, instanceId === 'antigravity' ? ANTIGRAVITY_MAX_EXECUTABLE_BYTES : undefined)),
+    configuration: configurationFiles(instanceId, childEnv, cli),
   }
   const identity = createHash('sha256').update(JSON.stringify(launch)).digest('hex')
-  const catalogIdentity = instanceId === 'gemini' ? createHash('sha256').update(JSON.stringify({
-    ...launch, configuration: configurationFiles(instanceId, childEnv, cli, true),
-  })).digest('hex') : identity
-  return { command, args, baseArgs, env: childEnv, identity, catalogIdentity, instanceId, cli, pi, node, userData }
+  return { command, args, baseArgs, env: childEnv, identity, catalogIdentity: identity, instanceId, cli, pi, node, userData }
 }
 
 export async function validateBuiltinAcpLaunch(launch: BuiltinAcpLaunch, inventoryValidator?: typeof validateNodeExecutable): Promise<NodeExecutable | undefined> {

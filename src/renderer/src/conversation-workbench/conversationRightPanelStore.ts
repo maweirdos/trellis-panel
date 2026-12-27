@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { projectRootKey } from '@/my/navigation'
-import type { RouteStopId } from './workspaceRouteModel'
 
 export type ConversationThreadSurface = { readonly id: `thread:${string}`; readonly kind: 'thread'; readonly threadId: string }
 export type ConversationArtifactSurface = {
@@ -12,7 +11,7 @@ export type ConversationArtifactSurface = {
   readonly viewUrl: string
   readonly artifactType?: string
 }
-export type ConversationChangesScope = 'turn' | 'workspace' | 'branch'
+export type ConversationChangesScope = 'turn' | 'workspace'
 export type ConversationChangesViewMode = 'diff' | 'source'
 export type ConversationChangesSurface = {
   readonly id: 'changes'
@@ -24,8 +23,9 @@ export type ConversationChangesSurface = {
   readonly viewMode?: ConversationChangesViewMode
   readonly repoPath?: string
   readonly inspectCode?: boolean
-  /** Route stop the card asked to see; not kept across restarts. */
-  readonly focusStop?: RouteStopId
+  /** The commits instead of the changes; `commit` is the one to open. */
+  readonly page?: 'history'
+  readonly commit?: string
 }
 export type ConversationFilesSurface = {
   readonly id: 'files'
@@ -103,7 +103,8 @@ export function conversationChangesSurface(options?: {
   readonly viewMode?: ConversationChangesViewMode
   readonly repoPath?: string
   readonly inspectCode?: boolean
-  readonly focusStop?: RouteStopId
+  readonly page?: 'history'
+  readonly commit?: string
 }): ConversationChangesSurface {
   const focusLine = options?.focusLine !== undefined && Number.isSafeInteger(options.focusLine) && options.focusLine > 0
     ? options.focusLine
@@ -118,7 +119,7 @@ export function conversationChangesSurface(options?: {
     ...(options?.viewMode ? { viewMode: options.viewMode } : {}),
     ...(options?.repoPath !== undefined ? { repoPath: options.repoPath } : {}),
     ...(options?.inspectCode ? { inspectCode: true } : {}),
-    ...(options?.focusStop ? { focusStop: options.focusStop } : {}),
+    ...(options?.page ? { page: options.page, ...(options.commit ? { commit: options.commit } : {}) } : {}),
   }
 }
 
@@ -144,7 +145,7 @@ function decodeSurface(value: unknown): ConversationRightPanelSurface | undefine
   if (!value || typeof value !== 'object' || !('kind' in value)) return undefined
   switch (value.kind) {
     case 'changes': {
-      const scope = 'scope' in value && (value.scope === 'turn' || value.scope === 'workspace' || value.scope === 'branch')
+      const scope = 'scope' in value && (value.scope === 'turn' || value.scope === 'workspace')
         ? value.scope : undefined
       const runId = 'runId' in value && typeof value.runId === 'string' && /^[\w.-]{1,200}$/u.test(value.runId)
         ? value.runId : undefined
@@ -157,7 +158,8 @@ function decodeSurface(value: unknown): ConversationRightPanelSurface | undefine
       const repoPath = 'repoPath' in value && typeof value.repoPath === 'string' && value.repoPath.length <= 250
         ? value.repoPath : undefined
       const inspectCode = 'inspectCode' in value && value.inspectCode === true ? true : undefined
-      return conversationChangesSurface({ scope, runId, focusPath, focusLine, viewMode, repoPath, inspectCode })
+      const page = 'page' in value && value.page === 'history' ? value.page : undefined
+      return conversationChangesSurface({ scope, runId, focusPath, focusLine, viewMode, repoPath, inspectCode, page })
     }
     case 'files': {
       const directory = 'directory' in value && typeof value.directory === 'string' && value.directory.length <= 4096
@@ -168,7 +170,7 @@ function decodeSurface(value: unknown): ConversationRightPanelSurface | undefine
     case 'requests':
       return conversationRequestsSurface()
     case 'diff':
-      return conversationChangesSurface({ scope: 'branch' })
+      return conversationChangesSurface({ scope: 'workspace' })
     case 'checkpoints':
       return conversationChangesSurface({
         scope: 'turn',
@@ -232,29 +234,16 @@ function write(ownerKey: string, update: (state: ConversationRightPanelState) =>
   for (const notify of listeners.get(ownerKey) ?? []) notify()
 }
 
+/** Compared field by field, so nothing a surface learns to remember can be left out here. */
+function sameSurface(left: ConversationRightPanelSurface, right: ConversationRightPanelSurface): boolean {
+  const fields = Object.entries(left)
+  return fields.length === Object.keys(right).length && fields.every(([key, value]) => Object.is(value, (right as Record<string, unknown>)[key]))
+}
+
 export function openConversationSurface(state: ConversationRightPanelState, surface: ConversationRightPanelSurface): ConversationRightPanelState {
   const existing = state.surfaces.find(item => item.id === surface.id)
-  const shouldReplace = Boolean(existing && (
-    (surface.kind === 'file' && existing.kind === 'file' && existing.line !== surface.line)
-    || (surface.kind === 'files' && existing.kind === 'files' && existing.directory !== surface.directory)
-    || (surface.kind === 'changes' && existing.kind === 'changes' && (
-      existing.scope !== surface.scope
-      || existing.runId !== surface.runId
-      || existing.focusPath !== surface.focusPath
-      || existing.focusLine !== surface.focusLine
-      || existing.viewMode !== surface.viewMode
-      || existing.repoPath !== surface.repoPath
-      || existing.inspectCode !== surface.inspectCode
-    ))
-    || (surface.kind === 'artifact' && existing.kind === 'artifact' && (
-      existing.viewUrl !== surface.viewUrl
-      || existing.title !== surface.title
-      || existing.url !== surface.url
-      || existing.artifactType !== surface.artifactType
-    ))
-  ))
   const surfaces = !existing ? [...state.surfaces.slice(-(MAX_SURFACES - 1)), surface]
-    : shouldReplace
+    : !sameSurface(existing, surface)
       ? state.surfaces.map(item => item.id === surface.id ? surface : item)
       : state.surfaces
   return { surfaces, activeSurfaceId: surface.id, isOpen: true }

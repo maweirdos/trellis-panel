@@ -39,6 +39,7 @@ import {
   matchesPanelTask,
   resolveLaunchSubject,
   resolveUniqueLinkedSpaceTask,
+  type TaskLaunchPrepareHandler,
   usesTeamTaskEntry,
 } from './launch-helpers'
 import { useTaskExecutions } from './useTaskExecutions'
@@ -56,6 +57,7 @@ export interface TaskLaunchActionProps {
   resourceRefresh?: number
   onOpenSession?: (session: TaskExecutionSession) => void
   onSessionLaunched?: (session: TaskExecutionSession) => void
+  prepareBeforeLaunch?: TaskLaunchPrepareHandler
   smartStart?: boolean
 }
 
@@ -247,12 +249,18 @@ function WorkspaceRailRow({
 function buildLinkedExternalLaunchSubject(
   task: CruxTask,
   base: TaskLaunchSubject,
+  snapshot?: CruxSnapshot,
 ): TaskLaunchSubject | undefined {
   const ref = task.externalRef
   if (!ref || ref.providerId !== 'jira') return undefined
+  const spaceName = snapshot?.spaces.find(item => item.id === task.spaceId)?.name
   return {
     ...base,
     spaceId: `external:${ref.providerId}`,
+    targetSpaceId: task.spaceId,
+    ...(spaceName ? { targetSpaceName: spaceName } : {}),
+    needsSpaceSelection: false,
+    spaceLocked: true,
     taskId: ref.displayKey,
     taskCreatedAt: undefined,
     externalRef: {
@@ -281,7 +289,7 @@ export function TaskLaunchAction(props: TaskLaunchActionProps): JSX.Element | nu
   const matchedSessions = sessions.filter(item => matchesPanelTask(item, target))
   const stage = task.workflow?.stage
   const isLightweight = !task.workflow || stage === 'accepted'
-  const externalSubject = isLightweight ? buildLinkedExternalLaunchSubject(task, target) : undefined
+  const externalSubject = isLightweight ? buildLinkedExternalLaunchSubject(task, target, snapshot) : undefined
 
   // Jira 关联的轻量空间任务：直接复用原生个人工作区入口，不死锁在旧工作记录按钮
   if (externalSubject && (props.companion || props.onOpenSession)) {
@@ -482,6 +490,7 @@ function PanelLaunchAction({
   companion,
   onOpenSession,
   onSessionLaunched,
+  prepareBeforeLaunch,
   smartStart = true,
 }: TaskLaunchActionProps): JSX.Element {
   const ensureSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
@@ -500,12 +509,29 @@ function PanelLaunchAction({
     return resolveUniqueLinkedSpaceTask(resolvedSnapshot, ref)
   }, [resolvedSnapshot, subjectProp, workspaceKey])
 
-  // 个人工单仍使用原外部身份启动，只从唯一关联的任务沿用执行者。
+  // 个人工单仍使用原外部身份启动，但补齐已关联空间边界并沿用同空间执行者。
   const subject = useMemo(() => {
-    if (!subjectProp || subjectProp.executorRef || !linkedSpaceTask?.executor) return subjectProp
-    if (workspaceKey !== 'local') return subjectProp
-    return { ...subjectProp, executorRef: linkedSpaceTask.executor }
-  }, [linkedSpaceTask?.executor, subjectProp, workspaceKey])
+    if (!subjectProp) return subjectProp
+    if (!linkedSpaceTask) return subjectProp
+    const linkedSpaceName = resolvedSnapshot?.spaces.find(item => item.id === linkedSpaceTask.spaceId)?.name
+    const nextTargetSpaceId = subjectProp.targetSpaceId ?? linkedSpaceTask.spaceId
+    const executorInSpace = Boolean(
+      linkedSpaceTask.executor &&
+      (linkedSpaceTask.executor.kind === 'agent'
+        ? resolvedSnapshot?.agents.some(a => a.id === linkedSpaceTask.executor!.id && a.spaceId === nextTargetSpaceId)
+        : resolvedSnapshot?.crews.some(c => c.id === linkedSpaceTask.executor!.id && c.spaceId === nextTargetSpaceId)),
+    )
+    return {
+      ...subjectProp,
+      targetSpaceId: nextTargetSpaceId,
+      ...(subjectProp.targetSpaceName || linkedSpaceName ? { targetSpaceName: subjectProp.targetSpaceName ?? linkedSpaceName } : {}),
+      needsSpaceSelection: false,
+      spaceLocked: true,
+      ...(!subjectProp.executorRef && workspaceKey === 'local' && executorInSpace && linkedSpaceTask.executor
+        ? { executorRef: linkedSpaceTask.executor }
+        : {}),
+    }
+  }, [linkedSpaceTask, resolvedSnapshot?.agents, resolvedSnapshot?.crews, resolvedSnapshot?.spaces, subjectProp, workspaceKey])
 
   const taskId = subject?.taskId ?? task?.id ?? ''
   const taskTitle = subject?.taskTitle ?? task?.title ?? ''
@@ -574,6 +600,7 @@ function PanelLaunchAction({
       companion={companion}
       onOpenSession={onOpenSession}
       onSessionLaunched={onSessionLaunched}
+      prepareBeforeLaunch={prepareBeforeLaunch}
       smartStart={preferredSession ? false : smartStart}
       disabled={disabled}
       className={clsx(isRail && !preferredSession && 'w-full')}

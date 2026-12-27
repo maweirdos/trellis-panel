@@ -12,6 +12,8 @@ export type GitWorkspaceOperationOptions = {
   /** Main-owned task review. Selected working files are staged only in the private index. */
   commitPaths?: string[]
   expectedTree?: string
+  /** Uncommitted files stay in place as long as the merge touches none of them. */
+  besideChanges?: boolean
   /** Undefined is ordinary manual push. Null requires an absent destination branch. */
   expectedRemoteHead?: string | null
 }

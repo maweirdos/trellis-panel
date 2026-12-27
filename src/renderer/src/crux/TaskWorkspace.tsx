@@ -1,5 +1,5 @@
 import { clsx } from 'clsx'
-import { AlertTriangle, ArrowRight, Bot, Building2, Calendar, CheckCircle2, ChevronDown, CircleDot, Folder, Inbox, Layers, Play, Plus, RotateCcw, Tag } from 'lucide-react'
+import { AlertTriangle, ArrowRight, Bot, Building2, Calendar, CheckCircle2, ChevronDown, CircleDot, Folder, Inbox, Layers, Play, Plus, RotateCcw, Save, Tag } from 'lucide-react'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
@@ -10,10 +10,10 @@ import { WorkItemsPage } from '@/my/pages/WorkItemsPage'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
 import type { WorkItemActiveFilterChip, WorkItemFilterFacet, WorkItemsSource, WorkItemsStore } from '@/my/pages/work-items/work-items-context'
 import type { GroupBy, Issue, IssueFilterKey, IssueFilters, OrderBy, StateGroup, WorkItemLayout } from '@/my/types'
-import { Button, Dropdown, DropdownItem, EmptyState, LabelPill, LazyStage, NumberTicker, Segmented, ShimmerText, Tabs, useNow } from '@/my/ui'
+import { Button, Dropdown, DropdownItem, EmptyState, LabelPill, LazyStage, NumberTicker, Segmented, ShimmerText, Tabs, Tooltip, useNow } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionGuard } from '@/utils/interaction-scope'
-import type { CruxSnapshot, CruxTask, CruxTaskAction, CruxTaskPatchInput, CruxViewFilter } from '@shared/crux'
+import type { CruxSnapshot, CruxTask, CruxTaskAction, CruxTaskPatchInput, CruxView, CruxViewFilter } from '@shared/crux'
 import { getCruxLightweightTaskCapabilities } from '@shared/crux-domain/lightweight'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
 import {
@@ -38,7 +38,18 @@ import { useTaskExecutions } from './execution/useTaskExecutions'
 import { hasLocalWorkBridge } from './local-work'
 import type { TaskFocusTarget } from './pages/TaskDetailDrawer'
 import { taskSourceKey } from './pages/task-detail/use-task-source'
-import { applyTaskFilter, isTriagePending, statusDisplayName, useCrux, type CruxModule, type CruxTaskFilterExcludeKey, type CruxTaskFilterState } from './store'
+import {
+  applyTaskFilter,
+  cruxViewGroupByToGroupBy,
+  groupByToCruxViewGroupBy,
+  isTriagePending,
+  sanitizeCruxViewFilter,
+  statusDisplayName,
+  useCrux,
+  type CruxModule,
+  type CruxTaskFilterExcludeKey,
+  type CruxTaskFilterState
+} from './store'
 import { TaskOutputReviewBoardBadge } from './task-output-review/task-output-review'
 import { deriveTaskWorkspaceDataset, CRUX_STATE_GROUPS, cruxStatusColor } from './task-workspace-adapter'
 import { LabelChip } from './ui'
@@ -247,6 +258,59 @@ export function matchesPersonalTaskRelation(snapshot: CruxSnapshot, task: CruxTa
     snapshot.comments.some((comment) => comment.taskId === task.id && comment.authorId === actorId)
 }
 
+function canonicalViewFilterKey(filter: CruxViewFilter): string {
+  const sorted = (arr?: readonly string[]): string[] | undefined =>
+    arr && arr.length > 0 ? [...arr].sort() : undefined
+  return JSON.stringify({
+    keyword: filter.keyword?.trim() || undefined,
+    statusIds: sorted(filter.statusIds),
+    typeIds: sorted(filter.typeIds),
+    labelIds: sorted(filter.labelIds),
+    assigneeIds: sorted(filter.assigneeIds),
+    priorities: sorted(filter.priorities),
+    iterationId: filter.iterationId?.trim() || undefined,
+    projectId: filter.projectId?.trim() || undefined
+  })
+}
+
+function SaveAsViewForm({
+  defaultName,
+  onSave
+}: {
+  defaultName: string
+  onSave: (name: string) => void
+}): JSX.Element {
+  const [name, setName] = useState(defaultName)
+  const submit = (): void => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    onSave(trimmed)
+  }
+  return (
+    <div className="flex flex-col gap-2 p-2.5">
+      <input
+        autoFocus
+        value={name}
+        onChange={(event) => setName(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            submit()
+          }
+        }}
+        placeholder="新视图名称"
+        aria-label="新视图名称"
+        className="my-input h-8 w-full text-my-xs"
+      />
+      <div className="flex justify-end">
+        <Button size="sm" variant="soft" disabled={!name.trim()} onClick={submit}>
+          保存
+        </Button>
+      </div>
+    </div>
+  )
+}
+
 function toggleValue<T>(values: readonly T[], value: T): T[] {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value]
 }
@@ -366,8 +430,10 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
       currentSpaceId: s.currentSpaceId,
       busy: s.busy,
       activeViewId: s.activeViewId,
+      taskGroupBy: s.taskGroupBy,
       module: s.module,
       taskWorkspaceLocations: s.taskWorkspaceLocations,
+      applySavedView: s.applySavedView,
       beginCreateTask: s.beginCreateTask,
       loadError: s.loadError,
       openTask: s.openTask,
@@ -375,6 +441,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
       run: s.run,
       setCreateTaskOpen: s.setCreateTaskOpen,
       setTaskFilter: s.setTaskFilter,
+      setTaskGroupBy: s.setTaskGroupBy,
       taskFilter: s.taskFilter
     }))
   )
@@ -396,7 +463,12 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   const locationRoot = useRef<HTMLDivElement>(null)
   const sourceTabOrigin = useRef<SourceTabOrigin | null>(null)
   const [layout, setLayout] = useState<WorkItemLayout>(savedLocation?.layout ?? initialLayout)
-  const [groupBy, setGroupBy] = useState<GroupBy>(savedLocation?.groupBy ?? 'state')
+  const [sourceGroupBy, setSourceGroupBy] = useState<GroupBy>(savedLocation?.groupBy ?? 'state')
+  const groupBy: GroupBy = usesGlobalFilter ? state.taskGroupBy : sourceGroupBy
+  const setGroupBy = (next: GroupBy): void => {
+    if (usesGlobalFilter) state.setTaskGroupBy(next)
+    else setSourceGroupBy(next)
+  }
   const [orderBy, setOrderBy] = useState<OrderBy>(savedLocation?.orderBy ?? 'priority')
   const [display, setDisplay] = useState(savedLocation?.display ?? { showEmptyGroups: false, showSubIssues: true })
   const [tab, setTab] = useState<WorkItemsStore['workItemsTab']>(savedLocation?.tab ?? 'all')
@@ -417,13 +489,14 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   useEffect(() => ensureExecutionsSubscribed(), [ensureExecutionsSubscribed])
   useLayoutEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
   useEffect(() => { if (!savedLocation) setLayout(initialLayout) }, [initialLayout])
-  const restoredView = useRef(Boolean(savedLocation))
+  const prevActiveViewIdRef = useRef<string | null>(activeViewId)
   useEffect(() => {
-    if (restoredView.current) { restoredView.current = false; return }
-    if (!usesGlobalFilter || !activeViewId) return
-    const view = useCrux.getState().snapshot?.views.find((item) => item.id === activeViewId)
-    if (view) setGroupBy(view.groupBy === 'status' ? 'state' : view.groupBy === 'type' ? 'state' : view.groupBy)
-    setStateGroups([])
+    if (!usesGlobalFilter) return
+    if (prevActiveViewIdRef.current !== activeViewId) {
+      prevActiveViewIdRef.current = activeViewId
+      setStateGroups([])
+      setTab('all')
+    }
   }, [activeViewId, usesGlobalFilter])
 
   const location: TaskListLocation = {
@@ -444,6 +517,29 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   useLayoutEffect(() => { persistLocation() }, [layout, groupBy, orderBy, display, tab, stateGroups, sourceFilter, favorites, relation, personalSpaceId, personalStatusScope, attentionFilter])
 
   const lastOpenTaskId = useRef<string>()
+  const hasSnapshot = Boolean(snapshot)
+  const snapshotTasks = snapshot?.tasks
+  const matchedSessionByTask = useMemo(() => {
+    const map = new Map<string, { session: TaskExecutionSession; resumable: boolean }>()
+    if (!snapshotTasks) return map
+    for (const task of snapshotTasks) {
+      const picked = pickTaskSession(sessions, workspaceContext.key, task)
+      if (picked) map.set(task.id, picked)
+    }
+    return map
+  }, [sessions, snapshotTasks, workspaceContext.key])
+
+  // 列表首屏稳定后在浏览器空闲期轻量预热任务详情壳与编辑器分包（已剥离重型执行舞台与画布引擎），消除首次点击卡顿
+  useEffect(() => {
+    if (!hasSnapshot || taskDetailShellPrewarmed) return
+    if (typeof window === 'undefined') return
+    if (typeof window.requestIdleCallback === 'function') {
+      const idleId = window.requestIdleCallback(() => prewarmTaskDetailShell(), { timeout: 900 })
+      return () => window.cancelIdleCallback(idleId)
+    }
+    const timer = globalThis.setTimeout(() => prewarmTaskDetailShell(), 320)
+    return () => globalThis.clearTimeout(timer)
+  }, [hasSnapshot])
 
   if (!snapshot) return state.loadError
     ? <EmptyState title={state.loadError} />
@@ -667,13 +763,12 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     setPersonalSpaceId(null)
     setAttentionFilter('all')
     setFilter({ keyword: undefined, typeIds: undefined, statusIds: undefined, priorities: undefined,
-      assigneeIds: undefined, labelIds: undefined, projectId: undefined, iterationId: undefined, excluded: undefined })
+      assigneeIds: undefined, labelIds: undefined, projectId: undefined, iterationId: undefined, executorId: undefined, excluded: undefined })
   }
-  const saveGroup = groupBy === 'state' ? 'status' : groupBy === 'assignee' || groupBy === 'priority' ? groupBy : null
+  const saveGroup = groupByToCruxViewGroupBy(groupBy)
   const canSaveScope = scope === 'space' && taskIds === undefined && (!iterationId || !filter.iterationId || filter.iterationId === iterationId)
-  const saveView: WorkItemsStore['saveView'] = (name) => {
-    if (!canSaveScope || !writable || !spaceId || !saveGroup || !ownsSource() || !canWriteSpace(spaceId) || useCrux.getState().currentSpaceId !== spaceId) return
-    const viewFilter: CruxViewFilter = { ...filter, ...(iterationId ? { iterationId } : {}) }
+  const buildPersistedViewFilter = (): { ok: true; filter: CruxViewFilter } | { ok: false; error: string } => {
+    const viewFilter: CruxViewFilter = sanitizeCruxViewFilter({ ...filter, ...(iterationId ? { iterationId } : {}) })
     if (stateGroups.length || tab !== 'all') {
       viewFilter.statusIds = snapshot.taskStatuses.filter((status) => {
         const group = CRUX_STATE_GROUPS[status.category]
@@ -682,11 +777,35 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
           (!filter.statusIds?.length || filter.statusIds.includes(status.id))
       }).map((status) => status.id)
       if (!viewFilter.statusIds.length) {
-        useApp.getState().pushToast({ kind: 'info', title: '无法保存视图', body: '当前状态条件没有交集。' })
-        return
+        return { ok: false, error: '当前状态条件没有交集。' }
       }
     }
-    void state.run('保存视图', () => ownsSource() && canWriteSpace(spaceId) ? api.crux.saveView({ spaceId, name, filter: viewFilter, groupBy: saveGroup }) : Promise.resolve({ ok: false as const, error: '任务来源已变化，请重新保存视图。' }))
+    return { ok: true, filter: viewFilter }
+  }
+  const persistSavedView = async (name: string, targetViewId?: string): Promise<void> => {
+    if (!canSaveScope || !writable || !spaceId || !saveGroup || !ownsSource() || !canWriteSpace(spaceId) || useCrux.getState().currentSpaceId !== spaceId) return
+    const built = buildPersistedViewFilter()
+    if (!built.ok) {
+      useApp.getState().pushToast({ kind: 'info', title: '无法保存视图', body: built.error })
+      return
+    }
+    const existingIds = new Set(snapshot.views.filter((v) => v.spaceId === spaceId).map((v) => v.id))
+    const result = await state.run('保存视图', () =>
+      ownsSource() && canWriteSpace(spaceId)
+        ? api.crux.saveView({ ...(targetViewId ? { id: targetViewId } : {}), spaceId, name, filter: built.filter, groupBy: saveGroup })
+        : Promise.resolve({ ok: false as const, error: '任务来源已变化，请重新保存视图。' })
+    )
+    if (result?.ok) {
+      const nextViewId = targetViewId ?? result.data.views.find((v) => v.spaceId === spaceId && !existingIds.has(v.id))?.id ?? null
+      if (nextViewId && usesGlobalFilter) {
+        setStateGroups([])
+        setTab('all')
+        useCrux.getState().applySavedView(nextViewId)
+      }
+    }
+  }
+  const saveView: WorkItemsStore['saveView'] = (name) => {
+    void persistSavedView(name)
   }
 
   const detailOpen = Boolean(state.openTaskId && snapshot.tasks.some((task) => task.id === state.openTaskId && (scope === 'mine' || task.spaceId === spaceId)))
@@ -697,6 +816,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     (filter.statusIds?.length ?? 0) +
     Number(Boolean(filter.projectId)) +
     Number(Boolean(filter.iterationId)) +
+    Number(Boolean(filter.executorId)) +
     Number(Boolean(personalSpaceId)) +
     Number(scope === 'mine' && attentionFilter !== 'all')
   const hasAnyActiveFilter =
@@ -705,15 +825,6 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     filters.stateGroup.length > 0 ||
     filters.assigneeIds.length > 0 ||
     filters.labelIds.length > 0
-
-  const matchedSessionByTask = useMemo(() => {
-    const map = new Map<string, { session: TaskExecutionSession; resumable: boolean }>()
-    for (const task of tasks) {
-      const picked = pickTaskSession(sessions, workspaceContext.key, task)
-      if (picked) map.set(task.id, picked)
-    }
-    return map
-  }, [sessions, tasks, workspaceContext.key])
 
   const supportsDirectWorkspaceLaunch = (task: CruxTask): boolean => {
     if (workspaceContext.state === 'local') return true
@@ -1132,6 +1243,128 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     </div>
   ) : undefined
 
+  const currentSpace = spaceId ? snapshot.spaces.find((item) => item.id === spaceId) : undefined
+  const spaceViews: CruxView[] = usesGlobalFilter && spaceId
+    ? snapshot.views.filter((view) => view.spaceId === spaceId)
+    : []
+  const activeSavedView = usesGlobalFilter && activeViewId
+    ? spaceViews.find((view) => view.id === activeViewId) ?? null
+    : null
+  const isActiveViewDirty = (() => {
+    if (!activeSavedView) return false
+    if (groupBy !== cruxViewGroupByToGroupBy(activeSavedView.groupBy)) return true
+    if (filter.executorId) return true
+    if (filter.excluded && Object.values(filter.excluded).some(Boolean)) return true
+    const built = buildPersistedViewFilter()
+    if (!built.ok) return true
+    return canonicalViewFilterKey(built.filter) !== canonicalViewFilterKey(sanitizeCruxViewFilter(activeSavedView.filter))
+  })()
+
+  const selectSpaceView = (viewId: string | null): void => {
+    if (!ownsSource()) return
+    setStateGroups([])
+    setTab('all')
+    state.applySavedView(viewId)
+  }
+
+  const spaceViewsSubHeader = usesGlobalFilter && spaceId && (resolveSpaceModules(currentSpace).views || spaceViews.length > 0) ? (
+    <div
+      className="flex shrink-0 items-center justify-between gap-2 border-b border-my-line bg-my-surface-1 px-my-page py-1.5"
+    >
+      <div className="my-scrollbar flex min-w-0 flex-1 overflow-x-auto">
+        <Segmented value={activeSavedView?.id ?? ''} size="sm" ariaLabel="已保存视图" className="shrink-0">
+          <button
+            type="button"
+            aria-pressed={!activeSavedView}
+            onClick={() => selectSpaceView(null)}
+            className="my-segment my-segment-label whitespace-nowrap"
+          >
+            全部任务
+          </button>
+          {spaceViews.map((view) => {
+            const isActive = activeSavedView?.id === view.id
+            return (
+              <button
+                key={view.id}
+                type="button"
+                aria-pressed={isActive}
+                onClick={() => selectSpaceView(view.id)}
+                className="my-segment my-segment-label relative"
+              >
+                <span className="max-w-44 truncate">{view.name}</span>
+                {isActive && isActiveViewDirty && (
+                  <span
+                    className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-[var(--my-txt-warning-primary)]"
+                    aria-label="有未保存更改"
+                  />
+                )}
+              </button>
+            )
+          })}
+        </Segmented>
+      </div>
+
+      {activeSavedView && isActiveViewDirty && (
+        <div className="flex shrink-0 items-center gap-1">
+          <span className="my-toolbar-divider mx-0.5 shrink-0" aria-hidden="true" />
+          {!saveGroup ? (
+            <Tooltip label="当前分组不支持保存" side="bottom">
+              <span className="inline-flex">
+                <Button size="sm" variant="soft" disabled>
+                  <Save size={12} />
+                  <span>保存</span>
+                </Button>
+              </span>
+            </Tooltip>
+          ) : (
+            <Button
+              size="sm"
+              variant="soft"
+              disabled={!writable || !canWriteSpace(spaceId)}
+              onClick={() => void persistSavedView(activeSavedView.name, activeSavedView.id)}
+            >
+              <Save size={12} />
+              <span>保存</span>
+            </Button>
+          )}
+          <Dropdown
+            align="right"
+            width={224}
+            trigger={({ toggle, open }) => (
+              <Button
+                size="sm"
+                variant="outline"
+                aria-expanded={open}
+                disabled={!writable || !canWriteSpace(spaceId) || !saveGroup}
+                onClick={toggle}
+              >
+                另存为
+              </Button>
+            )}
+          >
+            {(close) => (
+              <SaveAsViewForm
+                defaultName={`${activeSavedView.name} 副本`}
+                onSave={(newName) => {
+                  close()
+                  void persistSavedView(newName)
+                }}
+              />
+            )}
+          </Dropdown>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => selectSpaceView(activeSavedView.id)}
+          >
+            <RotateCcw size={12} />
+            <span>重置</span>
+          </Button>
+        </div>
+      )}
+    </div>
+  ) : undefined
+
   const canCreateInScope = Boolean(writable && canWriteSpace(createSpaceId) && (!iterationId || snapshot.iterations.find((item) => item.id === iterationId)?.status !== 'completed'))
 
   const mineEmptyState = scope === 'mine' ? (() => {
@@ -1236,7 +1469,10 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     presentation: {
       title: scope === 'mine' ? '我的任务' : scope === 'triage' ? '分拣' : '任务',
       headerTabsSlot: mineHeaderTabsSlot,
-      subHeader: mineSubHeader,
+      subHeader: scope === 'mine' ? mineSubHeader : spaceViewsSubHeader,
+      issueTypes: snapshot.taskTypes
+        .filter((type) => !filterSpaceId || type.spaceId === filterSpaceId)
+        .map((type) => ({ id: type.id, name: type.name })),
       hideSaveView: scope !== 'space',
       emptyState: mineEmptyState,
       identifier: (issue) => issue.id,
@@ -1503,6 +1739,17 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
             })
           }
         }
+        if (filter.executorId) {
+          const agent = snapshot.agents.find((item) => item.id === filter.executorId)
+          const crew = !agent ? snapshot.crews.find((item) => item.id === filter.executorId) : undefined
+          chips.push({
+            key: `executor:${filter.executorId}`,
+            category: '执行者',
+            label: agent?.name ?? crew?.name ?? filter.executorId,
+            icon: <Bot size={11} className="text-my-icon-tertiary" />,
+            onRemove: () => setFilter({ executorId: undefined })
+          })
+        }
         return chips
       })(),
       unfilteredIssues,
@@ -1568,18 +1815,6 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   const openTask = openTaskId ? snapshot.tasks.find(task => task.id === openTaskId && (scope === 'mine' || task.spaceId === spaceId)) : undefined
   if (openTask) lastOpenTaskId.current = openTask.id
   const renderedTaskId = openTask?.id ?? lastOpenTaskId.current
-
-  // 列表首屏稳定后在浏览器空闲期轻量预热任务详情壳与编辑器分包（已剥离重型执行舞台与画布引擎），消除首次点击卡顿
-  useEffect(() => {
-    if (taskDetailShellPrewarmed) return
-    if (typeof window === 'undefined') return
-    if (typeof window.requestIdleCallback === 'function') {
-      const idleId = window.requestIdleCallback(() => prewarmTaskDetailShell(), { timeout: 900 })
-      return () => window.cancelIdleCallback(idleId)
-    }
-    const timer = globalThis.setTimeout(() => prewarmTaskDetailShell(), 320)
-    return () => globalThis.clearTimeout(timer)
-  }, [])
   if (scope === 'mine' && activeExternalSource) {
     return (
       <LazyStage variant="page" label="正在加载任务" animateOnlyAfterLoad>

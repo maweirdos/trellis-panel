@@ -32,6 +32,10 @@ export class DingTalkRest {
     }
     return raw
   }
+  async verifyCredentials(appKey: string, appSecret: string, signal?: AbortSignal): Promise<void> {
+    const raw = await this.request('/v1.0/oauth2/accessToken', { appKey, appSecret }, undefined, signal)
+    tokenSchema.parse(raw)
+  }
   token(app: DingApp & { secret: string }, signal?: AbortSignal): Promise<string> {
     this.assertCurrent(app)
     const key = `${app.id}:${app.revision}`, cached = this.tokens.get(key)

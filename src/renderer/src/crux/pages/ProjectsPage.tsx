@@ -85,7 +85,7 @@ export function ProjectsPage(): JSX.Element | null {
     if (nextStatus === 'archived') {
       const ok = await confirmDialog({
         title: `归档专项「${project.name}」？`,
-        message: '归档后保留专项与已有任务记录，可在已归档标签中查看。',
+        message: '归档后移入已归档列表，已有任务保留。',
         confirmText: '归档'
       })
       if (!ok) return
@@ -94,7 +94,7 @@ export function ProjectsPage(): JSX.Element | null {
   }
 
   const openProjectTasks = (project: CruxProject): void => {
-    setTaskFilter({ projectId: project.id })
+    setTaskFilter({ projectId: project.id }, { replace: true, clearActiveView: true })
     setModule('tasks')
   }
 
@@ -108,9 +108,8 @@ export function ProjectsPage(): JSX.Element | null {
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <PageHeader
         title="专项"
-        description="按目标或产品线聚合长期任务，持续追踪完成进度与负责人。"
         actions={
-          <Button size="sm" variant="primary" disabled={!currentSpaceId || busy || readOnly} onClick={() => openEditor()}>
+          <Button size="sm" variant="soft" disabled={!currentSpaceId || busy || readOnly} onClick={() => openEditor()}>
             <Plus size={14} />
             <span>新建专项</span>
           </Button>
@@ -141,11 +140,10 @@ export function ProjectsPage(): JSX.Element | null {
       {projects.length === 0 ? (
         <EmptyState
           icon={<FolderKanban size={28} />}
-          title={keyword.trim() ? '没有匹配的专项' : tab === 'active' ? '当前没有进行中的专项' : '当前分类下暂无专项'}
-          description={keyword.trim() ? '尝试调整搜索关键词或切换上方状态标签。' : '为跨迭代的长期目标创建一个专项，集中跟踪相关任务进展。'}
+          title={keyword.trim() ? '无匹配专项' : tab === 'active' ? '暂无进行中专项' : '暂无专项'}
           action={
             !keyword.trim() && tab === 'active' && currentSpaceId && !readOnly ? (
-              <Button size="sm" variant="primary" onClick={() => openEditor()}>
+              <Button size="sm" variant="soft" onClick={() => openEditor()}>
                 <Plus size={14} />
                 <span>新建专项</span>
               </Button>
@@ -301,7 +299,7 @@ export function ProjectsPage(): JSX.Element | null {
               <input
                 value={name}
                 onChange={(event) => setName(event.target.value)}
-                placeholder="例如：多 Agent 协作工作流重构"
+                placeholder="专项名称"
                 className={inputClass}
               />
             </Field>
@@ -310,7 +308,7 @@ export function ProjectsPage(): JSX.Element | null {
                 rows={3}
                 value={goal}
                 onChange={(event) => setGoal(event.target.value)}
-                placeholder="简要描述本专项的关键产出与交付边界"
+                placeholder="目标描述"
                 className={textareaClass}
               />
             </Field>

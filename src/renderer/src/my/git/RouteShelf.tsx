@@ -1,12 +1,12 @@
 import { Archive, ChevronRight, Trash2 } from 'lucide-react'
 import { useEffect, useState, type JSX } from 'react'
+import { conversationError } from '@/conversation-workbench/conversation-error'
+import { splitDisplayFilePath } from '@/conversation-workbench/turnChangedFiles'
 import { Button, DisclosureGrid, Tooltip, useRetainedValue } from '@/my/ui'
 import type { ProjectWorkbenchStats } from '@shared/conversation/project-workbench'
 import type { GitWorkspaceShelfEntry, GitWorkspaceShelfKind } from '@shared/git-workspace'
+import { Spinner } from './GitParts'
 import { RouteStat, routeAgo } from './RouteBits'
-import { conversationError } from './conversation-error'
-import { splitDisplayFilePath } from './turnChangedFiles'
-import { StepSpinner } from './useWorkspaceRouteView'
 import type { WorkspaceRouteActions, WorkspaceRouteEntry } from './workspaceRouteStore'
 
 const LABEL: Record<GitWorkspaceShelfKind, string> = { stash: 'Stash', discard: '已放弃' }
@@ -20,7 +20,7 @@ function ShelfFiles({ item, read }: { readonly item: GitWorkspaceShelfEntry; rea
     return () => { current = false }
   }, [item, read])
   if (state.error) return <p role="alert" className="cwr-shelf-file text-my-danger-text">{state.error}</p>
-  if (!state.stats) return <p className="cwr-shelf-file"><StepSpinner /></p>
+  if (!state.stats) return <p className="cwr-shelf-file"><Spinner /></p>
   const { files } = state.stats
   return (
     <>
@@ -37,14 +37,12 @@ function ShelfFiles({ item, read }: { readonly item: GitWorkspaceShelfEntry; rea
 }
 
 /** 收起来的改动不在路线上，固定在面板底部；没有时不占位置。 */
-export function RouteShelf({ entry, actions, writable, ownBranchOnly, rises = false }: {
+export function RouteShelf({ entry, actions, writable, ownBranchOnly }: {
   readonly entry: WorkspaceRouteEntry
   readonly actions: WorkspaceRouteActions
   readonly writable: boolean
   /** An isolated copy shares the repository's stash list; entries of other branches have no place in it. */
   readonly ownBranchOnly: boolean
-  /** Unfolds upwards, so the toggle stays under the pointer at the bottom of a full-height panel. */
-  readonly rises?: boolean
 }): JSX.Element | null {
   const [open, setOpen] = useState<GitWorkspaceShelfKind | null>(null)
   const [unfolded, setUnfolded] = useState<string | null>(null)
@@ -55,9 +53,9 @@ export function RouteShelf({ entry, actions, writable, ownBranchOnly, rises = fa
   const listed = useRetainedValue(shown)
   if (kinds.length === 0) return null
   return (
-    <section className="cwr-shelf" data-rises={rises ? 'true' : undefined} aria-label="收起的改动">
+    <section className="cwr-shelf" aria-label="收起的改动">
       <div className="cwr-shelf-bar">
-        <Archive size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+        {entry.busy === 'unshelve' || entry.busy === 'shelf' ? <Spinner /> : <Archive size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />}
         {kinds.map(kind => (
           <button key={kind} type="button" className="cwr-fold" aria-expanded={shown === kind} onClick={() => setOpen(shown === kind ? null : kind)}>
             <span className="tabular-nums">{LABEL[kind]} {items.filter(item => item.kind === kind).length}</span>
@@ -80,7 +78,7 @@ export function RouteShelf({ entry, actions, writable, ownBranchOnly, rises = fa
                 </button>
                 {writable && (
                   <span className="cwr-file-action">
-                    {working ? <StepSpinner /> : <>
+                    {working ? <Spinner /> : <>
                       <Button size="sm" variant="ghost" disabled={entry.busy !== null} onClick={() => void actions.unshelve(item)}>恢复</Button>
                       <Tooltip label="删除" side="bottom">
                         <button type="button" className="my-icon-control conversation-changes-icon-btn" aria-label={`删除 ${item.label}`} disabled={entry.busy !== null} onClick={() => void actions.dropShelf(item)}>

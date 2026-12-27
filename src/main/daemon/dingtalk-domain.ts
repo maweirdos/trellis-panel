@@ -1,29 +1,77 @@
+import { z } from 'zod'
+import { DaemonError } from '@main/platform/errors'
 import type { ExtensionScope } from '@main/platform/extension-host'
-import { DINGTALK_DAEMON, dingtalkRequests, dingtalkResults } from '@shared/dingtalk-integration'
+import { IntegrationError } from '@main/services/integrations/types'
+import type { ProviderSchemaParsers } from '@shared/daemon-domains'
+import { DINGTALK_DAEMON, dingtalkRequests, dingtalkResults, type DingInput, type DingOutput } from '@shared/dingtalk-integration'
 import { createDingTalkComposition, type DingTalkCompositionInput } from './dingtalk'
 import type { ProviderRegistration } from './provider-domain'
+
+type DingDaemonMethod = keyof typeof DINGTALK_DAEMON
+
+const INTEGRATION_ERROR_CODES = {
+  invalid: 'E_INVALID_ARG',
+  denied: 'E_DENIED',
+  upstream: 'E_UNAVAILABLE',
+  io: 'E_IO',
+  conflict: 'E_CONFLICT',
+  uncertain: 'E_UNKNOWN'
+} as const
+
+function sanitizeDaemonErrorMessage(raw: string): string {
+  const cleaned = raw
+    .replace(/https?:\/\/[^\s"'<>]+/gi, (match) => {
+      const q = match.indexOf('?')
+      return q >= 0 ? `${match.slice(0, q)}?[redacted]` : match
+    })
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]+/gi, 'Bearer [redacted]')
+    .replace(/\b(access_token|refresh_token|ticket|client_secret|appSecret|authCode|code|state)=([^\s&"']+)/gi, '$1=[redacted]')
+    .trim()
+    .slice(0, 400)
+  return cleaned || '钉钉后台操作失败'
+}
+
+function mapDingTalkDaemonError(error: unknown): DaemonError {
+  if (error instanceof DaemonError) return error
+  if (error instanceof z.ZodError) {
+    return new DaemonError('E_INVALID_ARG', '钉钉请求或数据契约校验失败', 'not-admitted')
+  }
+  if (error instanceof IntegrationError) {
+    return new DaemonError(
+      INTEGRATION_ERROR_CODES[error.kind],
+      error.message,
+      error.kind === 'uncertain' ? 'unknown' : 'not-admitted'
+    )
+  }
+  if (error instanceof Error) {
+    return new DaemonError('E_IO', sanitizeDaemonErrorMessage(error.message), 'not-admitted')
+  }
+  return new DaemonError('E_IO', '钉钉后台操作失败', 'not-admitted')
+}
 
 export function installDingTalkDomain(input: DingTalkCompositionInput & { domain: ProviderRegistration; lifetime: ExtensionScope }) {
   const dingtalk = createDingTalkComposition(input)
   input.lifetime.defer(() => dingtalk.shutdown())
-  input.domain.add(DINGTALK_DAEMON.snapshot, dingtalkRequests.snapshot, dingtalkResults.snapshot, (i, signal) => dingtalk.actions.snapshot(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.saveApp, dingtalkRequests.saveApp, dingtalkResults.saveApp, (i, signal) => dingtalk.actions.saveApp(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.verifyApp, dingtalkRequests.verifyApp, dingtalkResults.verifyApp, (i, signal) => dingtalk.actions.verifyApp(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.revokeApp, dingtalkRequests.revokeApp, dingtalkResults.revokeApp, (i, signal) => dingtalk.actions.revokeApp(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.authorizeAccount, dingtalkRequests.authorizeAccount, dingtalkResults.authorizeAccount, (i, signal) => dingtalk.actions.authorizeAccount(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.claimAccount, dingtalkRequests.claimAccount, dingtalkResults.claimAccount, (i, signal) => dingtalk.actions.claimAccount(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.unlinkAccount, dingtalkRequests.unlinkAccount, dingtalkResults.unlinkAccount, (i, signal) => dingtalk.actions.unlinkAccount(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.saveAssistant, dingtalkRequests.saveAssistant, dingtalkResults.saveAssistant, (i, signal) => dingtalk.actions.saveAssistant(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.setAssistant, dingtalkRequests.setAssistant, dingtalkResults.setAssistant, (i, signal) => dingtalk.actions.setAssistant(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.retryAssistant, dingtalkRequests.retryAssistant, dingtalkResults.retryAssistant, (i, signal) => dingtalk.actions.retryAssistant(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.setNotifications, dingtalkRequests.setNotifications, dingtalkResults.setNotifications, (i, signal) => dingtalk.actions.setNotifications(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.previewNotification, dingtalkRequests.previewNotification, dingtalkResults.previewNotification, (i, signal) => dingtalk.actions.previewNotification(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.sendNotification, dingtalkRequests.sendNotification, dingtalkResults.sendNotification, (i, signal) => dingtalk.actions.sendNotification(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.deliveries, dingtalkRequests.deliveries, dingtalkResults.deliveries, (i, signal) => dingtalk.actions.deliveries(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.reconcileDelivery, dingtalkRequests.reconcileDelivery, dingtalkResults.reconcileDelivery, (i, signal) => dingtalk.actions.reconcileDelivery(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.inbox, dingtalkRequests.inbox, dingtalkResults.inbox, (i, signal) => dingtalk.actions.inbox(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.execute, dingtalkRequests.execute, dingtalkResults.execute, (i, signal) => dingtalk.actions.execute(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.queryExecution, dingtalkRequests.queryExecution, dingtalkResults.queryExecution, (i, signal) => dingtalk.actions.queryExecution(i, signal ?? AbortSignal.timeout(5 * 60_000)))
-  input.domain.add(DINGTALK_DAEMON.cancelExecution, dingtalkRequests.cancelExecution, dingtalkResults.cancelExecution, (i, signal) => dingtalk.actions.cancelExecution(i, signal ?? AbortSignal.timeout(5 * 60_000)))
+  const requests: ProviderSchemaParsers<typeof dingtalkRequests> = dingtalkRequests
+  const responses: ProviderSchemaParsers<typeof dingtalkResults> = dingtalkResults
+
+  function bind<M extends DingDaemonMethod>(method: M): void {
+    input.domain.add<DingInput<M>, DingOutput<M>>(
+      DINGTALK_DAEMON[method],
+      requests[method],
+      responses[method],
+      async (request, signal) => {
+        try {
+          return await dingtalk.actions[method](request, signal ?? AbortSignal.timeout(5 * 60_000))
+        } catch (error) {
+          throw mapDingTalkDaemonError(error)
+        }
+      }
+    )
+  }
+
+  for (const method of Object.keys(DINGTALK_DAEMON) as DingDaemonMethod[]) {
+    bind(method)
+  }
   return dingtalk
 }

@@ -589,16 +589,7 @@ const api = {
     recover: (input) => ipcRenderer.invoke(ipcInvoke.whiteboardV2.recover, input)
   } satisfies import('@shared/whiteboard-v2-api').WhiteboardV2Api,
   gitWorkspace: {
-    status: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.status, input),
-    diff: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.diff, input),
-    stage: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.stage, input),
-    unstage: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.unstage, input),
-    commit: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.commit, input),
-    createBranch: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.createBranch, input),
-    switchBranch: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.switchBranch, input),
-    push: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.push, input),
-    fetch: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.fetch, input),
-    pull: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.pull, input)
+    status: (input) => ipcRenderer.invoke(ipcInvoke.gitWorkspace.status, input)
   } satisfies GitWorkspaceApi,
   ...applicationApi,
   ...taskConversationsApi,
@@ -692,6 +683,10 @@ const api = {
     cancelAuthorization: (requestId) => ipcRenderer.invoke(ipcInvoke.integration.cancelAuthorization, { requestId }),
     onChanged: (callback) => subscribe(ipcEvent.integrationsChanged, () => callback()),
     cancelRead: (requestId) => ipcRenderer.invoke(ipcInvoke.integration.cancelRead, { requestId }),
+    probeOnboarding: (input) => ipcRenderer.invoke(ipcInvoke.integration.probeOnboarding, input),
+    probeInstance: (input) => ipcRenderer.invoke(ipcInvoke.integration.probeInstance, input),
+    importLocalCredential: (input) => ipcRenderer.invoke(ipcInvoke.integration.importLocalCredential, input),
+    importLegacyWeKnora: (input) => ipcRenderer.invoke(ipcInvoke.integration.importLegacyWeKnora, input),
     list: () => ipcRenderer.invoke(ipcInvoke.integration.list),
     saveConnection: (input) => ipcRenderer.invoke(ipcInvoke.integration.saveConnection, input),
     removeConnection: (input) => ipcRenderer.invoke(ipcInvoke.integration.removeConnection, input),

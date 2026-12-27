@@ -3,6 +3,7 @@ import { hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DaemonError } from '@main/platform/errors'
 import { fileVersion } from '@main/platform/files'
+import { accessEventLog } from '@main/services/access/event-log'
 import { appRuntime } from '@main/services/app-runtime'
 import {
   desktopEditorPreferenceFile,
@@ -14,22 +15,25 @@ import {
   validateDesktopEditorProgram,
 } from '@main/services/desktop-editors'
 import { clearGitCache } from '@main/services/git'
-import { GitReadError } from '@main/services/git-readonly-reader'
+import { invalidateFilterSafetyCache } from '@main/services/git-filter-safety'
+import { GitReadError, readGit } from '@main/services/git-readonly-reader'
 import { gitWorkspace, type GitWorkspaceOperationOptions } from '@main/services/git-workspace'
 import { FileSizeLimitError, checkedDirectory, directoryIdentity, pathKey } from '@main/services/private-conversations/files'
+import { clearRepoInspectionCache } from '@main/services/task-execution/worktree-manager'
 import type { ApplicationLaunchPreview } from '@shared/app-runtime'
 import type { ConversationThreadSnapshot } from '@shared/conversation/command-runtime'
-import type { ProjectWorkbenchGit, ProjectWorkbenchIde, ProjectWorkbenchInput, ProjectWorkbenchProject, ProjectWorkbenchResult } from '@shared/conversation/project-workbench'
-import type { GitWorkspaceMutationResult, GitWorkspaceReview } from '@shared/git-workspace'
+import type { ProjectWorkbenchGit, ProjectWorkbenchIde, ProjectWorkbenchInput, ProjectWorkbenchProject, ProjectWorkbenchRepo, ProjectWorkbenchResult } from '@shared/conversation/project-workbench'
+import { isSharedBranch, type GitWorkspaceMutationResult, type GitWorkspaceReview } from '@shared/git-workspace'
 import { IpcErrorCode, ipcFail, type IpcFail } from '@shared/ipc-errors'
 import { assertWorkbenchCheckpointRestore, boundWorkbenchRoot } from './checkpoint'
 import { assertScriptDirectory, workbenchEditor, workbenchLaunch, workbenchLaunchTerminal, workbenchTerminal } from './desktop'
 import { WorkbenchError } from './errors'
+import { searchWorkbenchFiles } from './file-search'
 import { workbenchFile, workbenchFiles, workbenchPath } from './files'
-import { assertWorkbenchGitRoot, workbenchBranchStats, workbenchCommitMaterial, workbenchDiff, workbenchGitStatus, workbenchShelfStats, workbenchStats } from './git'
+import { assertWorkbenchGitRoot, workbenchCommitMaterial, workbenchDiff, workbenchGitStatus, workbenchShelfStats, workbenchStats } from './git'
 import { workbenchGithub } from './github'
 import { workbenchGitlab } from './gitlab'
-import { workbenchRoute } from './route'
+import { workbenchRemote, workbenchRoute, workbenchUnpushed } from './route'
 
 const MAX_NESTED_GIT_REPOS = 16
 const NESTED_REPO_SKIP_DIRS = new Set(['node_modules', 'dist', 'out', 'build', 'target'])
@@ -55,7 +59,8 @@ interface WorkbenchPorts {
   task: boolean
   isCurrent(): boolean
   canWrite(): boolean
-  readThread(): Promise<ThreadResponse>
+  /** Absent for a repository folder opened on its own: there is no conversation it has to match. */
+  readThread?(): Promise<ThreadResponse>
   confirm(title: string, message: string, detail: string, button: string): Promise<boolean>
   draftCommitMessage(material: string): Promise<string>
   openPath(path: string): Promise<string>
@@ -79,6 +84,29 @@ export function projectWorkbenchFailure(error: unknown): IpcFail & { outcome?: '
   return ipcFail(IpcErrorCode.Io, '无法读取或核实原工程资源。')
 }
 
+/** Reads the remote, then moves the branch onto what it tracks, or onto the branch an isolated copy came from. */
+async function pullInto(root: string, action: Extract<ProjectWorkbenchInput['action'], { kind: 'git.pull' }>, options: GitWorkspaceOperationOptions): Promise<GitWorkspaceMutationResult> {
+  const scope = { expectedRoot: root, confirm: true as const }
+  const before = await gitWorkspace.status(root)
+  if (!before.ok) return before
+  const { upstream, remote } = workbenchRemote(before.snapshot)
+  let { revision } = action
+  if (remote) {
+    const read = await gitWorkspace.fetch(root, { ...scope, revision, remote: remote.name }, options)
+    if (!read.ok) return read
+    revision = read.snapshot.revision
+  }
+  const candidates = action.base
+    ? [...(remote ? [`refs/remotes/${remote.name}/${action.base}`] : []), `refs/heads/${action.base}`]
+    : [upstream ? `refs/remotes/${upstream}` : `refs/remotes/${remote?.name}/${before.snapshot.branch}`]
+  for (const ref of candidates) {
+    const source = (await readGit(root, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])).out.trim()
+    if (!source) continue
+    return gitWorkspace.update(root, { ...scope, revision, sourceHead: source, message: `Merge ${ref.replace(/^refs\/(?:remotes|heads)\//, '')} into ${before.snapshot.branch}` }, options)
+  }
+  return ipcFail(IpcErrorCode.NotFound, action.base ? `找不到 ${action.base}` : '远端还没有这个分支')
+}
+
 const noCheckpoint = '原会话尚无已核实的原生回退与文件检查点。'
 const readOnly = '仅已核实的当前 Code 工程可以执行此操作。'
 
@@ -91,6 +119,7 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
   }
   const read = async () => {
     projectCurrent()
+    if (!ports.readThread) return null
     const snapshot = await ports.readThread()
     projectCurrent()
     if (!snapshot.ok) throw new WorkbenchError(snapshot.code, snapshot.error)
@@ -98,11 +127,11 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
     return snapshot
   }
   const initial = await read()
-  const delegated = initial.relations?.parent?.kind === 'delegated' ? initial.relations.parent : undefined
-  if (delegated?.access === 'worktree-write' && (!delegated.worktreeId || !initial.thread.worktreePath)) {
+  const delegated = initial?.relations?.parent?.kind === 'delegated' ? initial.relations.parent : undefined
+  if (delegated?.access === 'worktree-write' && (!delegated.worktreeId || !initial?.thread.worktreePath)) {
     throw new DaemonError('E_UNAVAILABLE', '原子会话的独立工作树尚未准备好。')
   }
-  const cwd = await boundWorkbenchRoot(ports.root, initial.thread.worktreePath, projectCurrent, delegated?.worktreeId)
+  const cwd = await boundWorkbenchRoot(ports.root, initial?.thread.worktreePath ?? null, projectCurrent, delegated?.worktreeId)
   const cwdIdentity = directoryIdentity(cwd)
   const current = (): void => {
     projectCurrent()
@@ -111,6 +140,7 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
   const revalidate = async () => {
     current()
     const now = await read()
+    if (!initial || !now) return null
     if (initial.thread.projectId !== now.thread.projectId || initial.thread.worktreePath !== now.thread.worktreePath ||
         initial.thread.archivedAt?.toString() !== now.thread.archivedAt?.toString() ||
         now.relations?.parent?.worktreeId !== initial.relations?.parent?.worktreeId ||
@@ -132,7 +162,7 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
   const write = async (): Promise<void> => {
     const thread = await revalidate()
     if (delegated || ports.task || !ports.canWrite()) throw new DaemonError('E_DENIED', readOnly)
-    if (thread.thread.archivedAt) throw new DaemonError('E_DENIED', '请先恢复已归档会话。')
+    if (thread?.thread.archivedAt) throw new DaemonError('E_DENIED', '请先恢复已归档会话。')
   }
   const writeCurrent = (): boolean => !delegated && !ports.task && ports.canWrite() && guard()
   const resolveGitCwd = (repoPath?: string): { readonly gitCwd: string; readonly activeRepo: string | null } => {
@@ -157,7 +187,8 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
     case 'inspect': {
       const nestedRepos = discoverNestedGitRepos(cwd)
       const rootHasGit = existsSync(join(cwd, '.git'))
-      const requestedRepo = action.repoPath
+      // Unasked, the repository this conversation works in comes before whichever one has changes.
+      const requestedRepo = action.repoPath ?? action.near?.map(folder => nestedRepos.find(repo => repo.toLowerCase() === folder)).find(Boolean)
       let targetCwd = cwd
       let activeRepo: string | null = null
       if (requestedRepo !== undefined) {
@@ -175,10 +206,11 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
         ? (rootHasGit ? ['', ...nestedRepos] : nestedRepos)
         : undefined
       const excludedRoots = [ports.root, cwd]
+      // Scripts and editors belong to the conversation's card; a repository on its own only shows its Git.
       let [observed, scripts, detectedEditors] = await Promise.all([
         inspectGitAt(targetCwd),
-        appRuntime.list(cwd),
-        detectDesktopEditorsWithIcons(excludedRoots, cwd).catch(() => ({ saved: null, candidates: [] })),
+        initial ? appRuntime.list(cwd) : { ok: true as const, apps: [] },
+        initial ? detectDesktopEditorsWithIcons(excludedRoots, cwd).catch(() => ({ saved: null, candidates: [] })) : { saved: null, candidates: [] },
       ])
       if (requestedRepo === undefined && nestedRepos.length > 0 && !hasUncommittedChanges(observed)) {
         const candidates = rootHasGit ? nestedRepos : nestedRepos.slice(1)
@@ -205,16 +237,16 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
       if (savedKey) {
         ideList.sort((a, b) => Number(Boolean(b.saved)) - Number(Boolean(a.saved)))
       }
-      if (ideList.length === 0) {
+      if (initial && ideList.length === 0) {
         const fallbackVsCode = workbenchEditor()
         if (fallbackVsCode) {
           ideList.push({ id: 'vscode', label: 'VS Code', executable: fallbackVsCode })
         }
       }
       const terminal = workbenchTerminal()
-      const writable = writeCurrent() && !initial.thread.archivedAt
+      const writable = writeCurrent() && !initial?.thread.archivedAt
       const project: ProjectWorkbenchProject = {
-        cwd, threadId: input.threadId, machine: hostname(), git: observed,
+        cwd, threadId: input.threadId ?? null, machine: hostname(), git: observed,
         ...(gitRepos ? { gitRepos, activeRepo } : {}),
         gitWrite: !writable ? { available: false, reason: readOnly } :
           observed.available ? { available: true } : { available: false, reason: observed.reason },
@@ -225,7 +257,7 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
         ides: ideList,
         terminal: !writable ? { available: false, reason: readOnly } :
           terminal ? { available: true } : { available: false, reason: '未找到可启动的本机终端。' },
-        restore: { available: false, reason: initial.thread.worktreePath ? noCheckpoint : '主工程只能回看对话和差异。' },
+        restore: { available: false, reason: initial?.thread.worktreePath ? noCheckpoint : '主工程只能回看对话和差异。' },
       }
       result = { ok: true, kind, project }
       break
@@ -236,21 +268,39 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
     case 'file':
       result = { ok: true, kind, ...workbenchFile(cwd, action.path) }
       break
-    case 'diff': {
-      const { gitCwd } = resolveGitCwd(action.repoPath)
-      const diff = await workbenchDiff(gitCwd, action.path, action.mode, action.baseBranch, current)
-      result = diff.ok ? { ...diff, ok: true, kind } : ipcFail(IpcErrorCode.Io, '无法读取原文件差异。')
+    case 'files.search': {
+      const nested = discoverNestedGitRepos(cwd)
+      result = { ok: true, kind, paths: await searchWorkbenchFiles(cwd, existsSync(join(cwd, '.git')) ? ['', ...nested] : nested, action.query) }
       break
     }
-    case 'branch.diff': {
+    case 'diff': {
       const { gitCwd } = resolveGitCwd(action.repoPath)
-      const { stats } = await workbenchBranchStats(gitCwd, action.baseBranch, await workbenchGitStatus(gitCwd, current), current)
-      result = { ok: true, kind, baseBranch: action.baseBranch, stats }
+      const diff = await workbenchDiff(gitCwd, action.path, action.mode, current)
+      result = diff.ok ? { ...diff, ok: true, kind } : ipcFail(IpcErrorCode.Io, '无法读取原文件差异。')
       break
     }
     case 'git.route': {
       const { gitCwd } = resolveGitCwd(action.repoPath)
-      result = { ok: true, kind, route: await workbenchRoute(gitCwd, await workbenchGitStatus(gitCwd, current)) }
+      result = { ok: true, kind, route: await workbenchRoute(gitCwd, await workbenchGitStatus(gitCwd, current), action.base) }
+      break
+    }
+    case 'git.repos': {
+      const nested = discoverNestedGitRepos(cwd)
+      const paths = existsSync(join(cwd, '.git')) ? ['', ...nested] : nested
+      const repos: ProjectWorkbenchRepo[] = []
+      // One at a time: each read already runs several Git processes, and a workspace may hold many repositories.
+      for (const path of paths) {
+        const git = await inspectGitAt(resolveGitCwd(path || undefined).gitCwd)
+        current()
+        if (!git.available) { repos.push({ path, branch: null, changed: 0, additions: 0, deletions: 0, unpushed: 0, error: git.reason }); continue }
+        const { snapshot, stats } = git
+        repos.push({
+          path, branch: snapshot.branch, error: null, unpushed: await workbenchUnpushed(resolveGitCwd(path || undefined).gitCwd, snapshot),
+          changed: new Set([...snapshot.staged, ...snapshot.unstaged].map(item => item.path).concat(snapshot.untracked)).size,
+          additions: 'files' in stats ? stats.additions : 0, deletions: 'files' in stats ? stats.deletions : 0,
+        })
+      }
+      result = { ok: true, kind, repos }
       break
     }
     case 'git.message': {
@@ -357,8 +407,8 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
       const app = await appRuntime.stop(cwd, action.appId, action.runId, undefined, false, writeCurrent)
       return app.ok ? { ...app, kind } : app
     }
-    case 'git.shelve': case 'git.unshelve': case 'git.shelf.drop': case 'git.shelf.keep':
-    case 'git.stage': case 'git.unstage': case 'git.commit': case 'git.fetch': case 'git.pull': case 'git.branch.create': case 'git.branch.switch': case 'git.push': {
+    case 'git.uncommit': case 'git.shelve': case 'git.unshelve': case 'git.shelf.drop': case 'git.shelf.keep':
+    case 'git.commit': case 'git.fetch': case 'git.pull': case 'git.branch.create': case 'git.branch.switch': case 'git.push': {
       await write()
       const { gitCwd } = resolveGitCwd(action.repoPath)
       await assertWorkbenchGitRoot(gitCwd, current)
@@ -367,27 +417,32 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
         await write()
         await assertWorkbenchGitRoot(gitCwd, current)
       }
-      // A commit names its files and message in the request and stays on this computer; a push leaves it.
+      // The request names everything it does. Only a push to a branch others share needs its own yes.
       const review = async (review: GitWorkspaceReview): Promise<boolean> => review.kind === 'commit' ||
-        confirm('确认 Git 推送', '推送原 HEAD 到所选远端？', [gitCwd, review.branch, review.remote, review.remoteUrl, review.remoteBranch].filter(Boolean).join('\n'), '推送')
+        kind === 'git.push' && (action.shared || !isSharedBranch(action.remoteBranch))
       const options: GitWorkspaceOperationOptions = { guard: writeCurrent, review, validateContext: guardGit }
       let git: GitWorkspaceMutationResult
       switch (kind) {
+        case 'git.uncommit': git = await gitWorkspace.uncommit(gitCwd, { ...gitArguments, commit: action.commit }, options); break
         case 'git.shelve': git = await gitWorkspace.shelve(gitCwd, { ...gitArguments, paths: action.paths, kind: action.shelf, label: action.label }, options); break
         case 'git.unshelve': git = await gitWorkspace.unshelve(gitCwd, { ...gitArguments, id: action.id, kind: action.shelf }, options); break
         case 'git.shelf.drop': git = await gitWorkspace.dropShelf(gitCwd, { ...gitArguments, id: action.id, kind: action.shelf }, options); break
         case 'git.shelf.keep': git = await gitWorkspace.keepShelf(gitCwd, { ...gitArguments, id: action.id, kind: action.shelf, label: action.label, branch: action.branch }, options); break
-        case 'git.stage': git = await gitWorkspace.stage(gitCwd, { ...gitArguments, paths: action.paths }, options); break
-        case 'git.unstage': git = await gitWorkspace.unstage(gitCwd, { ...gitArguments, paths: action.paths }, options); break
         case 'git.commit': git = await gitWorkspace.commit(gitCwd, { ...gitArguments, message: action.message, paths: action.paths }, options); break
         case 'git.fetch': git = await gitWorkspace.fetch(gitCwd, { ...gitArguments, remote: action.remote }, options); break
-        case 'git.pull': git = await gitWorkspace.pull(gitCwd, gitArguments, options); break
+        case 'git.pull': git = await pullInto(gitCwd, action, options); break
         case 'git.branch.create': git = await gitWorkspace.createBranch(gitCwd, { ...gitArguments, name: action.name, switchAfter: action.switchAfter }, options); break
         case 'git.branch.switch': git = await gitWorkspace.switchBranch(gitCwd, { ...gitArguments, name: action.name }, options); break
         case 'git.push': git = await gitWorkspace.push(gitCwd, { ...gitArguments, remote: action.remote, branch: action.branch,
           remoteBranch: action.remoteBranch, setUpstream: action.setUpstream }, options); break
       }
-      if (git.ok || git.mutationCompleted) clearGitCache()
+      accessEventLog.append('git.workspaceMutation', { root: gitCwd, operation: kind, ok: git.ok })
+      if (git.ok || git.mutationCompleted) {
+        clearGitCache()
+        clearRepoInspectionCache()
+        // Another branch or a merge can bring other filter settings with it.
+        if (kind === 'git.pull' || kind === 'git.branch.create' || kind === 'git.branch.switch') invalidateFilterSafetyCache(gitCwd)
+      }
       if (!guard()) return { ...ipcFail(IpcErrorCode.Conflict, '工程页面已变化，请回到原工作区核对 Git 操作。'), outcome: 'unknown' }
       return git.ok ? { ...git, kind } : git
     }
@@ -404,6 +459,7 @@ export async function projectWorkbench(input: ProjectWorkbenchInput, ports: Work
     }
     case 'checkpoint.restore': {
       const snapshot = await revalidate()
+      if (!snapshot) throw new DaemonError('E_DENIED', '没有可回退的会话。')
       await assertWorkbenchCheckpointRestore(ports.root, snapshot, action, undefined, current)
       throw new DaemonError('E_UNAVAILABLE', noCheckpoint)
     }

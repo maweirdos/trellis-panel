@@ -5,13 +5,28 @@ import { ExternalWorkError, type TaskTrackerPort } from '@main/services/integrat
 import { integrationRegistry } from '@main/services/integrations/providers'
 import { resolveConnection } from '@main/services/integrations/service'
 import { IntegrationError, type ResolvedConnection } from '@main/services/integrations/types'
+import type { EXTERNAL_WORK_METHODS, PROVIDER_READ_METHOD_NAMES } from '@shared/daemon/method-manifest'
 import {
   EXTERNAL_WORK_DAEMON,
+  type EXTERNAL_WORK_READ_METHODS,
   externalWorkRequests,
   externalWorkResults,
   type ExternalWorkScope
 } from '@shared/external-work'
 import type { ProviderRegistration } from './provider-domain'
+
+// 编译期契约双锁：若新增 external-work 方法时漏写 method-manifest.ts，tsc 直接拦截，避免运行期挂载崩溃。
+type AssertExact<A, B> = [Exclude<A, B>, Exclude<B, A>] extends [never, never] ? true : never
+const _externalWorkManifestParity: AssertExact<
+  (typeof EXTERNAL_WORK_DAEMON)[keyof typeof EXTERNAL_WORK_DAEMON],
+  (typeof EXTERNAL_WORK_METHODS)[number]
+> = true
+const _externalWorkReadManifestParity: AssertExact<
+  (typeof EXTERNAL_WORK_DAEMON)[(typeof EXTERNAL_WORK_READ_METHODS)[number]],
+  Extract<(typeof PROVIDER_READ_METHOD_NAMES)[number], `external.work.${string}`>
+> = true
+void _externalWorkManifestParity
+void _externalWorkReadManifestParity
 
 function toDaemonError(error: unknown): DaemonError {
   if (error instanceof DaemonError) return error
@@ -87,6 +102,12 @@ export function installExternalWorkDomain(input: {
     externalWorkRequests.projects,
     externalWorkResults.projects,
     (req, signal) => wrap(req, (tracker, connection) => tracker.projects(connection, signal))
+  )
+  domain.add(
+    EXTERNAL_WORK_DAEMON.metadata,
+    externalWorkRequests.metadata,
+    externalWorkResults.metadata,
+    (req, signal) => wrap(req, (tracker, connection) => tracker.metadata(connection, req, signal))
   )
   domain.add(
     EXTERNAL_WORK_DAEMON.listItems,

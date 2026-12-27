@@ -83,7 +83,7 @@ export interface TaskDeliveryWorkspaceProps {
   readonly active?: boolean
   readonly readOnly?: boolean
   readonly verificationRequest?: number
-  readonly onOpenChanges?: (scope?: 'turn' | 'workspace' | 'branch') => void
+  readonly onOpenChanges?: (scope?: 'turn' | 'workspace') => void
   readonly onOpenGit?: () => void
   readonly onReconcile?: () => Promise<TaskExecutionResult<TaskExecutionSession>>
   readonly onContinueLatest?: () => Promise<TaskExecutionResult<TaskExecutionSession>>
@@ -752,13 +752,11 @@ export function TaskDeliveryWorkspace({
   // 3. 右上角悬浮工作区卡片的结构化交付模型（v8 通用版：无语言相关检查行与启动服务行）
   // -------------------------------------------------------------------------
   const deliveryModel: WorkspaceDeliveryModel | undefined = !active ? (() => {
-    const { flow, primaryAction, settledStatus } = projectDeliveryStep({
+    const bringing = projectDeliveryStep({
       session,
       summary: deliverySummary,
-      checksFailed: failedChecks.length > 0,
-      verificationReturned,
       busy,
-      open: onOpenGit ? action => (action === 'adopt' ? openDevDialog('apply') : openDevDialog('code', action)) : undefined,
+      open: onOpenGit ? () => openDevDialog('apply') : undefined,
     })
 
     // 3.3 条件异常行（仅当本轮真实存在失败检查 / 规划待选方案 / 结果待核对时才出现；常规态与 Java/Python 恒为 undefined！）
@@ -816,11 +814,9 @@ export function TaskDeliveryWorkspace({
     }
 
     // 3.4 关联任务单收口行（仅当有关联外部任务单时出现；同步进展与本轮命令记录收口在其 ▾ 浮层内）
-    const hasDeliveryFocus = Boolean(primaryAction || conditionalAlert)
     const ticketRow: WorkspaceDeliveryModel['ticketRow'] = session.externalRef ? {
       keyLabel: syncTargetLabel,
       submitted: Boolean(delivery?.syncedToTaskAt && deliverySummary.published),
-      primaryHighlight: Boolean(canSubmit && (readyToSubmit || (!hasDeliveryFocus && deliverySummary.published))),
       busy,
       canSubmit,
       onSubmit: canSubmit ? () => setDeliverySession(session.id) : undefined,
@@ -844,9 +840,7 @@ export function TaskDeliveryWorkspace({
       } : undefined
 
     return {
-      flow,
-      primaryAction,
-      settledStatus,
+      ...bringing,
       conditionalAlert,
       ticketRow,
       branchMenuExtras,

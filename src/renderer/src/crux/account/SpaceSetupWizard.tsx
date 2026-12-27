@@ -1,13 +1,16 @@
 import {
   ArrowLeft, ArrowRight, BarChart3, BookOpen, Bot, Bug, Check, CheckCircle2,
-  ChevronRight, ClipboardList, Code2, Cog, DollarSign, Flag, FolderKanban,
+  ChevronRight, ClipboardList, Code2, Cog, DollarSign, Flag, FolderGit2, FolderKanban, FolderPlus, GitBranch,
   Headphones, Inbox, Layers, LayoutGrid, Lightbulb, LoaderCircle, Megaphone,
-  Package, Palette, PenLine, Repeat, Scale, Sparkles, TrendingUp, Users, Wand2, Wrench, Zap
+  Package, Palette, PenLine, Repeat, Scale, Sparkles, TrendingUp, Users, Wand2, Wrench, X, Zap
 } from 'lucide-react'
 import { useEffect, useState, type JSX } from 'react'
 import { api } from '@/api'
+import { taskExecutionApi } from '@/crux/execution/api'
+import { bindSpaceRepoDirect, cruxSpaceContextApi } from '@/crux/git/space-git-repos'
 import { useCrux } from '@/crux/store'
 import { Select } from '@/crux/ui'
+import { projectNameFromPath } from '@/my/navigation'
 import { Button, Checkbox, DisclosureGrid, Tooltip } from '@/my/ui'
 import type { CruxInitialTaskType, CruxSpace, CruxSpaceModules, CruxSpaceTemplate } from '@shared/crux'
 import {
@@ -64,6 +67,7 @@ export const SPACE_MODULE_VISUALS: Record<keyof CruxSpaceModules, {
   projects: { tone: 'orange', shortLabel: '专项', group: 'flow' },
   triage: { tone: 'yellow', shortLabel: '分拣台', group: 'flow' },
   docs: { tone: 'purple', shortLabel: '文档库', group: 'flow' },
+  git: { tone: 'emerald', shortLabel: 'Git', group: 'flow' },
   agents: { tone: 'purple', shortLabel: 'Agents', group: 'ai' },
   automations: { tone: 'orange', shortLabel: '自动化', group: 'ai' },
   skills: { tone: 'pink', shortLabel: '技能', group: 'ai' }
@@ -104,6 +108,7 @@ export function renderModuleIcon(moduleKey: keyof CruxSpaceModules, size = 15): 
     case 'projects': return <Flag size={size} />
     case 'triage': return <Inbox size={size} />
     case 'docs': return <BookOpen size={size} />
+    case 'git': return <GitBranch size={size} />
     case 'agents': return <Bot size={size} />
     case 'automations': return <Zap size={size} />
     case 'skills': return <Wand2 size={size} />
@@ -155,10 +160,17 @@ export function SpaceSetupWizard({
   const [keyEdited, setKeyEdited] = useState(false)
   const [visibility, setVisibility] = useState<'public' | 'private'>(space?.visibility ?? 'public')
   const [taskTypes, setTaskTypes] = useState<CruxInitialTaskType[]>(() => getSpaceTemplatePreset(initialTemplate).defaultTaskTypes)
-  const [enabledModules, setEnabledModules] = useState<CruxSpaceModules>(() => space?.enabledModules ?? getSpaceTemplatePreset(initialTemplate).defaultModules)
+  const [enabledModules, setEnabledModules] = useState<CruxSpaceModules>(() => {
+    const base = space?.enabledModules ?? getSpaceTemplatePreset(initialTemplate).defaultModules
+    return { ...base, git: base.git !== false }
+  })
   const [seedStarterTask, setSeedStarterTask] = useState(true)
+  const [pendingRepoPath, setPendingRepoPath] = useState<string | null>(null)
+  const [pickingRepo, setPickingRepo] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const canBindLocalRepo = Boolean(cruxSpaceContextApi() && taskExecutionApi())
 
   const activePreset = getSpaceTemplatePreset(template)
   const normalizedKey = (key.trim() || space?.key || 'MAIN').toUpperCase()
@@ -183,7 +195,7 @@ export function SpaceSetupWizard({
     const preset = getSpaceTemplatePreset(nextTemplate)
     setTemplate(nextTemplate)
     setTaskTypes([...preset.defaultTaskTypes])
-    setEnabledModules({ ...preset.defaultModules })
+    setEnabledModules({ ...preset.defaultModules, git: preset.defaultModules.git !== false })
     setError(null)
   }
 
@@ -197,7 +209,31 @@ export function SpaceSetupWizard({
   }
 
   const toggleModule = (moduleKey: keyof CruxSpaceModules): void => {
-    setEnabledModules((current) => ({ ...current, [moduleKey]: !current[moduleKey] }))
+    setEnabledModules((current) => {
+      const currentValue = moduleKey === 'git' ? current.git !== false : Boolean(current[moduleKey])
+      return { ...current, [moduleKey]: !currentValue }
+    })
+  }
+
+  const pickLocalRepo = async (): Promise<void> => {
+    const bridge = taskExecutionApi()
+    if (!bridge || submitting || busy || pickingRepo) return
+    setPickingRepo(true)
+    setError(null)
+    try {
+      const reply = await bridge.pickRepo()
+      if (!reply.ok) {
+        setError(reply.error)
+        return
+      }
+      if (reply.data?.repoRoot) {
+        setPendingRepoPath(reply.data.repoRoot)
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : '选择仓库目录失败')
+    } finally {
+      setPickingRepo(false)
+    }
   }
 
   const handleNameChange = (value: string): void => {
@@ -239,6 +275,10 @@ export function SpaceSetupWizard({
           setError(result && !result.ok ? result.error : '空间初始化未完成，请重试。')
           return
         }
+        if (pendingRepoPath && cruxSpaceContextApi()) {
+          const scopeKey = useCrux.getState().workspaceContext.key || 'local'
+          await bindSpaceRepoDirect({ scopeKey, spaceId: space.id, path: pendingRepoPath, setAsDefault: true }).catch(() => null)
+        }
         onComplete(space.id)
       } else {
         const createKey = key.trim().toUpperCase()
@@ -260,6 +300,10 @@ export function SpaceSetupWizard({
         if (!created) {
           setError('空间已提交但未在快照中找到，请刷新查看。')
           return
+        }
+        if (pendingRepoPath && cruxSpaceContextApi()) {
+          const scopeKey = useCrux.getState().workspaceContext.key || 'local'
+          await bindSpaceRepoDirect({ scopeKey, spaceId: created.id, path: pendingRepoPath, setAsDefault: true }).catch(() => null)
         }
         onComplete(created.id)
       }
@@ -291,9 +335,15 @@ export function SpaceSetupWizard({
     .map((id) => SPACE_TEMPLATE_PRESETS.find((item) => item.id === id))
     .filter((item): item is NonNullable<typeof item> => Boolean(item))
   const secondaryPresets = SPACE_TEMPLATE_PRESETS.filter((item) => !CORE_TEMPLATE_IDS.includes(item.id))
-  const flowModules = SPACE_MODULE_META.filter((item) => SPACE_MODULE_VISUALS[item.key].group === 'flow')
-  const aiModules = SPACE_MODULE_META.filter((item) => SPACE_MODULE_VISUALS[item.key].group === 'ai')
-  const enabledCount = Object.values(enabledModules).filter(Boolean).length + 1
+  const flowModules: ReadonlyArray<{ key: keyof CruxSpaceModules; label: string }> = [
+    ...SPACE_MODULE_META.filter((item) => SPACE_MODULE_VISUALS[item.key].group === 'flow').map(({ key: moduleKey, label }) => ({ key: moduleKey, label })),
+    { key: 'git', label: 'Git' }
+  ]
+  const aiModules: ReadonlyArray<{ key: keyof CruxSpaceModules; label: string }> =
+    SPACE_MODULE_META.filter((item) => SPACE_MODULE_VISUALS[item.key].group === 'ai').map(({ key: moduleKey, label }) => ({ key: moduleKey, label }))
+  const isModuleEnabled = (moduleKey: keyof CruxSpaceModules): boolean =>
+    moduleKey === 'git' ? enabledModules.git !== false : Boolean(enabledModules[moduleKey])
+  const enabledCount = [...flowModules, ...aiModules].filter((item) => isModuleEnabled(item.key)).length + 1
 
   const working = submitting || busy
   const nextDisabledReason = !nameValid ? '请先输入空间名称' : !keyValid ? '任务前缀需为 2～7 位大写字母或数字' : null
@@ -326,7 +376,6 @@ export function SpaceSetupWizard({
           </span>
         </div>
         <strong className="space-template-title">{preset.label}</strong>
-        <span className="space-template-desc">{preset.description}</span>
       </button>
     )
   }
@@ -338,7 +387,7 @@ export function SpaceSetupWizard({
       disabled={working || Boolean(nextDisabledReason)}
       onClick={() => setStep('modules')}
     >
-      <span>下一步：微调模块</span>
+      <span>下一步</span>
       <ArrowRight size={14} />
     </Button>
   )
@@ -365,13 +414,10 @@ export function SpaceSetupWizard({
           <span className="space-tone-dot" data-tone={SPACE_TEMPLATE_TONES[template]} aria-hidden="true">
             <Sparkles size={12} />
           </span>
-          <span>{mode === 'initialize' ? `初始化默认空间${organizationName ? ` · ${organizationName}` : ''}` : '新建团队空间'}</span>
+          <span>{mode === 'initialize' ? `初始化默认空间${organizationName ? ` · ${organizationName}` : ''}` : '新建空间'}</span>
           <span className="space-wizard-step-pill">{step === 'template' ? '1 / 2' : '2 / 2'}</span>
         </div>
-        <h2>{step === 'template' ? '选择最贴近团队的工作场景' : '按需微调任务类型与模块'}</h2>
-        <p>{step === 'template'
-          ? '点选即可预览推荐配置，后续随时可在空间设置里增删模块。'
-          : `已按「${activePreset.label}」预选常用项，只保留团队当下真正需要的能力。`}</p>
+        <h2>{step === 'template' ? '选择工作模板' : '配置空间模块'}</h2>
       </header>
 
       <div key={step} className="my-subview-stage flex min-h-0 flex-1 flex-col">
@@ -385,7 +431,7 @@ export function SpaceSetupWizard({
                     className="my-input"
                     autoFocus
                     disabled={working}
-                    placeholder="例如：研发空间、产品规划"
+                    placeholder="空间名称"
                     value={name}
                     onChange={(event) => handleNameChange(event.target.value)}
                   />
@@ -410,14 +456,14 @@ export function SpaceSetupWizard({
                     onChange={(value) => setVisibility(value === 'private' ? 'private' : 'public')}
                     options={[
                       { value: 'public', label: '组织内公开' },
-                      { value: 'private', label: '私有（仅成员可见）' }
+                      { value: 'private', label: '私有（仅成员）' }
                     ]}
                   />
                 </label>
               </div>
             )}
 
-            <div className="space-template-grid" role="radiogroup" aria-label="推荐工作场景">
+            <div className="space-template-grid" role="radiogroup" aria-label="工作模板">
               {corePresets.map(renderTemplateCard)}
             </div>
 
@@ -429,11 +475,11 @@ export function SpaceSetupWizard({
                 onClick={() => setMoreTemplatesOpen((prev) => !prev)}
               >
                 <ChevronRight size={13} className="my-disclosure-chevron" data-open={moreTemplatesOpen || undefined} />
-                <span>更多行业与职能场景</span>
+                <span>更多模板</span>
                 <span className="space-more-count">{secondaryPresets.length}</span>
               </button>
               <DisclosureGrid open={moreTemplatesOpen} innerClassName="pt-2">
-                <div className="space-template-grid is-compact" role="radiogroup" aria-label="更多行业与职能场景">
+                <div className="space-template-grid is-compact" role="radiogroup" aria-label="更多模板">
                   {secondaryPresets.map(renderTemplateCard)}
                 </div>
               </DisclosureGrid>
@@ -441,9 +487,9 @@ export function SpaceSetupWizard({
 
             {!embedded && (
               <div className="space-preset-summary">
-                <span className="space-preset-summary-label">「{activePreset.label}」默认配置</span>
+                <span className="space-preset-summary-label">{activePreset.label}</span>
                 <span className="space-preset-summary-meta">
-                  任务类型：{taskTypes.join(' · ')} · 已启用 {enabledCount} 个模块
+                  {taskTypes.join(' · ')} · {enabledCount} 个模块
                 </span>
               </div>
             )}
@@ -469,37 +515,84 @@ export function SpaceSetupWizard({
               </div>
             )}
 
+            {canBindLocalRepo && (
+              <section className="space-wizard-section">
+                <div className="space-section-head">
+                  <h3>本地代码仓库</h3>
+                  <span>选填</span>
+                </div>
+                {pendingRepoPath ? (
+                  <div className="flex items-center gap-2 rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2">
+                    <FolderGit2 size={15} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <div className="my-item-title truncate">{projectNameFromPath(pendingRepoPath)}</div>
+                      <div className="truncate font-mono text-my-xs text-my-tertiary" title={pendingRepoPath}>
+                        {pendingRepoPath}
+                      </div>
+                    </div>
+                    <Button type="button" variant="ghost" size="sm" disabled={working || pickingRepo} onClick={() => void pickLocalRepo()}>
+                      更换
+                    </Button>
+                    <button
+                      type="button"
+                      className="my-icon-control shrink-0"
+                      aria-label="清除本地仓库"
+                      disabled={working}
+                      onClick={() => setPendingRepoPath(null)}
+                    >
+                      <X size={14} aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : (
+                  <div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={working || pickingRepo}
+                      onClick={() => void pickLocalRepo()}
+                    >
+                      <FolderPlus size={14} aria-hidden="true" />
+                      {pickingRepo ? '选择中…' : '绑定本地仓库'}
+                    </Button>
+                  </div>
+                )}
+              </section>
+            )}
+
             <section className="space-wizard-section">
               <div className="space-section-head">
                 <h3>任务类型</h3>
-                <span>至少保留 1 项</span>
+                <span>至少 1 项</span>
               </div>
               <div className="space-type-grid">
                 {ALL_TASK_TYPES.map((type) => {
                   const checked = taskTypes.includes(type)
                   const visual = TASK_TYPE_VISUALS[type]
                   const onlyOneLeft = checked && taskTypes.length === 1
-                  return (
-                    <Tooltip key={type} label={onlyOneLeft ? '至少保留一种任务类型' : visual.hint} side="top">
-                      <button
-                        type="button"
-                        role="checkbox"
-                        aria-checked={checked}
-                        disabled={working}
-                        onClick={() => toggleTaskType(type)}
-                        className="space-type-card"
-                        data-checked={checked || undefined}
-                      >
-                        <span className="space-tone-badge is-xs" data-tone={visual.tone} aria-hidden="true">
-                          {renderTaskTypeIcon(type, 13)}
-                        </span>
-                        <strong className="space-type-label">{type}</strong>
-                        <span className="space-toggle-check" aria-hidden="true">
-                          {checked && <Check size={11} strokeWidth={2.5} />}
-                        </span>
-                      </button>
-                    </Tooltip>
+                  const button = (
+                    <button
+                      key={type}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={checked}
+                      disabled={working}
+                      onClick={() => toggleTaskType(type)}
+                      className="space-type-card"
+                      data-checked={checked || undefined}
+                    >
+                      <span className="space-tone-badge is-xs" data-tone={visual.tone} aria-hidden="true">
+                        {renderTaskTypeIcon(type, 13)}
+                      </span>
+                      <strong className="space-type-label">{type}</strong>
+                      <span className="space-toggle-check" aria-hidden="true">
+                        {checked && <Check size={11} strokeWidth={2.5} />}
+                      </span>
+                    </button>
                   )
+                  return onlyOneLeft ? (
+                    <Tooltip key={type} label="至少保留 1 项" side="top">{button}</Tooltip>
+                  ) : button
                 })}
               </div>
             </section>
@@ -507,21 +600,20 @@ export function SpaceSetupWizard({
             <section className="space-wizard-section">
               <div className="space-section-head">
                 <h3>协作流程</h3>
-                <span>已开启 {flowModules.filter((item) => enabledModules[item.key]).length + 1} / {flowModules.length + 1}</span>
+                <span className="tabular-nums">{flowModules.filter((item) => isModuleEnabled(item.key)).length + 1} / {flowModules.length + 1}</span>
               </div>
               <div className="space-module-grid">
-                <div className="space-module-card is-locked" data-checked="true" aria-label="任务看板（核心模块常开）">
+                <div className="space-module-card is-locked" data-checked="true" aria-label="任务看板">
                   <span className="space-tone-badge is-sm" data-tone="indigo" aria-hidden="true">
                     <FolderKanban size={15} />
                   </span>
                   <span className="space-module-copy">
                     <strong>任务看板</strong>
-                    <small>列表、看板与详情协作</small>
                   </span>
                   <span className="space-module-core-tag">核心</span>
                 </div>
                 {flowModules.map((item) => {
-                  const checked = enabledModules[item.key]
+                  const checked = isModuleEnabled(item.key)
                   const visual = SPACE_MODULE_VISUALS[item.key]
                   return (
                     <button
@@ -539,7 +631,6 @@ export function SpaceSetupWizard({
                       </span>
                       <span className="space-module-copy">
                         <strong>{item.label}</strong>
-                        <small>{item.description}</small>
                       </span>
                       <span className="space-module-switch" data-checked={checked || undefined} aria-hidden="true">
                         <span className="space-module-switch-thumb" />
@@ -553,11 +644,11 @@ export function SpaceSetupWizard({
             <section className="space-wizard-section">
               <div className="space-section-head">
                 <h3>智能与自动化</h3>
-                <span>已开启 {aiModules.filter((item) => enabledModules[item.key]).length} / {aiModules.length}</span>
+                <span className="tabular-nums">{aiModules.filter((item) => isModuleEnabled(item.key)).length} / {aiModules.length}</span>
               </div>
               <div className="space-module-grid is-three">
                 {aiModules.map((item) => {
-                  const checked = enabledModules[item.key]
+                  const checked = isModuleEnabled(item.key)
                   const visual = SPACE_MODULE_VISUALS[item.key]
                   return (
                     <button
@@ -575,7 +666,6 @@ export function SpaceSetupWizard({
                       </span>
                       <span className="space-module-copy">
                         <strong>{item.label}</strong>
-                        <small>{item.description}</small>
                       </span>
                       <span className="space-module-switch" data-checked={checked || undefined} aria-hidden="true">
                         <span className="space-module-switch-thumb" />
@@ -589,10 +679,10 @@ export function SpaceSetupWizard({
                 <Checkbox
                   checked={seedStarterTask}
                   disabled={working}
-                  ariaLabel="自动生成 1 条示例任务"
+                  ariaLabel="创建示例任务"
                   onChange={setSeedStarterTask}
                 />
-                <span>自动生成 1 条示例任务，进入空间后可直接体验看板与派发</span>
+                <span>创建示例任务</span>
               </label>
             </section>
           </div>

@@ -9,22 +9,15 @@ development repository as part of a smoke test.
 
 ## 2. Signatures
 
-`src/shared/git-workspace.ts` owns strict Zod requests and `GitWorkspaceApi`:
-
-```typescript
-status({ expectedRoot }): Promise<GitWorkspaceStatusResult>
-diff({ expectedRoot, path, staged }): Promise<GitWorkspaceDiffResult>
-stage({ expectedRoot, revision, confirm: true, paths }): Promise<GitWorkspaceMutationResult>
-unstage({ expectedRoot, revision, confirm: true, paths }): Promise<GitWorkspaceMutationResult>
-commit({ expectedRoot, revision, confirm: true, message }): Promise<GitWorkspaceMutationResult>
-createBranch({ expectedRoot, revision, confirm: true, name, switchAfter? }): Promise<GitWorkspaceMutationResult>
-switchBranch({ expectedRoot, revision, confirm: true, name }): Promise<GitWorkspaceMutationResult>
-push({ expectedRoot, revision, confirm: true, remote, branch, remoteBranch, setUpstream? }): Promise<GitWorkspaceMutationResult>
-```
+`src/shared/git-workspace.ts` owns the strict Zod requests of the service. The window
+reaches it through one channel, `conversationProjectWorkbench` (`git.*` actions in
+`src/shared/conversation/project-workbench.ts`): with a `threadId` for a conversation's
+folder or copy, without one for a repository opened on its own (`ipc/git-folder-scope.ts`
+decides which folder that may be). `api.gitWorkspace.status` only reads.
 
 The facade takes canonical root, validated input and optional main-owned
-`GitWorkspaceOperationOptions` (`guard`, `review`, `stillCurrent`). Register only
-under `ipcInvoke.gitWorkspace`. Root-scoped diff delegates to the existing reader.
+`GitWorkspaceOperationOptions` (`guard`, `review`, `stillCurrent`). A new Git write is a
+new `git.*` action there, never a second channel.
 
 ## 3. Contracts
 
@@ -35,10 +28,9 @@ under `ipcInvoke.gitWorkspace`. Root-scoped diff delegates to the existing reade
   paths (including rename origin), untracked paths, branches, sanitized remotes,
   operation/conflict state and a 64-hex revision. The revision fences relevant
   HEAD, index, dirty content and configuration, not just the current branch name.
-- Selected stage/unstage uses literal argv pathspecs and a private index under
-  an exclusively held live `index.lock`; publication is verified. Unstage never
-  rewrites working files. No wildcard, traversal or foreign-root requests.
-- Commit review is native and main-owned. Snapshot/message are rechecked before
+- Paths are literal argv pathspecs. No wildcard, traversal or foreign-root requests.
+- A commit from the window names its files and needs no second dialog; only a push to
+  a branch others share is confirmed, in place. Snapshot/message are rechecked before
   using a private copy of the reviewed index; native pre-commit,
   prepare-commit-msg and commit-msg hooks run there. A changed tree or message
   fails closed. Commit publication uses old-HEAD compare-and-swap; signing follows
@@ -83,7 +75,6 @@ under `ipcInvoke.gitWorkspace`. Root-scoped diff delegates to the existing reade
 
 Good: stage one Unicode path, review exactly its staged tree, commit while other
 working files remain untouched, then push explicitly to a local fixture remote.
-Base: an unborn repository stages and unstages a file without changing its bytes.
 Bad: reuse a stale branch label as authority, run `git add .` for a selection,
 include concurrently staged content or automatically remove an index lock.
 

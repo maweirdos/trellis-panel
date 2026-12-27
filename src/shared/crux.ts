@@ -9,6 +9,7 @@ import type {
   cruxTaskOutputReviewSchema, cruxTaskOutputReviewPatchSchema, cruxTaskOutputReviewOutputSchema, cruxTaskOutputReviewRecordSchema, cruxTaskOutputReviewStatusSchema
 } from './crux-schema'
 import type { ExternalWorkItemRef } from './external-work'
+import type { SpaceKnowledgeScope } from './space-context'
 import type { RecordTaskDeliveryInput } from './task-delivery'
 import type { TeamRole } from './team-platform'
 
@@ -496,8 +497,8 @@ export function trimCruxInbox(inbox: CruxInboxItem[]): CruxInboxItem[] {
 
 /* ---------------- Agent / 技能 / 小队（配置层，PRD 2.1/2.9/2.10） ---------------- */
 
-/** Runtime 仅作为配置引用，不建立连接（Runtime 模块另行接入） */
-export type CruxRuntimeKind = 'claude-code' | 'codex' | 'custom'
+/** Runtime 驱动标识；兼容历史 claude-code / custom，同时支持全部 4 个真实执行驱动 */
+export type CruxRuntimeKind = 'codex' | 'claudeCode' | 'pi' | 'opencode' | 'claude-code' | 'custom'
 
 export type CruxWorkingDirectoryMode = 'repo' | 'temp'
 
@@ -517,6 +518,10 @@ export interface CruxAgent {
   repositories: Array<{ name: string; url?: string }>
   runtimeKind: CruxRuntimeKind
   workingDirectory: CruxWorkingDirectoryMode
+  /** 空间知识库检索范围（未设置时按默认空间策略处理） */
+  knowledgeScope?: SpaceKnowledgeScope
+  /** 当 knowledgeScope 为 collections 时限定的知识库合集 ID */
+  kbCollectionIds?: CruxID[]
   enabled: boolean
   archived?: boolean
   /** 独占使用该 Agent 的小队；由小队成员配置维护 */
@@ -669,6 +674,8 @@ export interface CruxAgentInput {
   repositories?: Array<{ name: string; url?: string }>
   runtimeKind?: CruxRuntimeKind
   workingDirectory?: CruxWorkingDirectoryMode
+  knowledgeScope?: SpaceKnowledgeScope
+  kbCollectionIds?: CruxID[]
   enabled?: boolean
   archived?: boolean
 }

@@ -488,7 +488,7 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
         const updatePending = canSetup && native && agent.available && agent.updateStatus === 'available'
         const open = overview ? expanded[id] ?? false : expanded[id] ?? Boolean(runtimeId)
         const controlsId = `${sectionId}-runtime-${index}`
-        const needsInstall = !sdk && (agent.setupRequired || native && !agent.available)
+        const needsInstall = !sdk && (agent.setupRequired || native && !agent.available && agent.health !== 'incompatible')
         const canTest = canTestRuntime(agent)
         const primaryAction = unsupported || !agent.enabled ? undefined : (needsInstall || updatePending) && canSetup ? 'setup' : canTest && agent.health && !['ready', 'not_checked'].includes(agent.health) ? 'test' : !agent.available && (zcode || native) ? 'path' : undefined
         const primaryLabel = primaryAction === 'setup' ? needsInstall ? '安装' : '升级' : primaryAction === 'path' ? zcode ? '选择目录' : '配置路径' : '重试'
@@ -542,7 +542,7 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
               {updatePending && canSetup && primaryAction !== 'setup' && actionButton('setup', '升级', 'outline', 'upgrade')}
               {(native || bundled) && primaryAction !== 'path' && actionButton('path', zcode ? '选择目录' : id === 'opencode' ? '配置 CLI 路径' : '配置路径')}
               {!heading && runtimeId && agent.launchKind !== 'local' && actionButton('node', '选择全局 Node')}
-              {native && agent.available && canSetup && (agent.updateStatus === 'current' || agent.updateStatus === 'available') && actionButton('setup', '重装', 'ghost', 'reinstall')}
+              {native && id !== 'antigravity' && agent.available && canSetup && (agent.updateStatus === 'current' || agent.updateStatus === 'available') && actionButton('setup', '重装', 'ghost', 'reinstall')}
             </div>}
             {!unsupported && <div className="grid gap-1 pb-2">
               <p className="my-item-description" role={open ? 'status' : undefined}>

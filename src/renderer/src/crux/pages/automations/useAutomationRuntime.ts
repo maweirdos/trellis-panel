@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, hasIpc } from '@/api'
 import { useCrux } from '@/crux/store'
 import { useApp } from '@/store'
+import type { CruxAutomationRun } from '@shared/crux'
 import type {
+  CruxAutomationDesktopApi,
   CruxAutomationEngineChoice,
   CruxAutomationLiveRun,
   CruxAutomationRuntimeState,
@@ -16,9 +18,23 @@ const EMPTY_STATE: CruxAutomationRuntimeState = {
   timeZone: systemTimeZone(),
 }
 
+const EMPTY_TEAM_RUNS: Readonly<Record<string, readonly CruxAutomationRun[]>> = {}
+
+/**
+ * 返回桌面端 CruxAutomation IPC 接口；在浏览器预览 / team-web Proxy 上安全降级为 null。
+ * 必须使用 Object.hasOwn 检查，避免在 team-web Proxy 上触发未知属性访问异常。
+ */
+function automationDesktopApi(): CruxAutomationDesktopApi | null {
+  if (!hasIpc || !api) return null
+  if (!Object.hasOwn(api, 'cruxAutomation')) return null
+  return api.cruxAutomation ?? null
+}
+
 export interface AutomationRuntimeController {
   readonly desktopCapable: boolean
+  readonly isSharedWorkspace: boolean
   readonly state: CruxAutomationRuntimeState
+  readonly teamRunsByAutomation: Readonly<Record<string, readonly CruxAutomationRun[]>>
   readonly activeByAutomationId: ReadonlyMap<string, CruxAutomationLiveRun>
   readonly nowMs: number
   readonly engines: readonly CruxAutomationEngineChoice[]
@@ -32,16 +48,20 @@ export interface AutomationRuntimeController {
 }
 
 export function useAutomationRuntime(): AutomationRuntimeController {
-  const shared = useCrux((s) => s.workspaceContext.state !== 'local')
+  const workspaceState = useCrux((s) => s.workspaceContext.state)
+  const workspaceKey = useCrux((s) => s.workspaceContext.key)
   const bootstrap = useCrux((s) => s.bootstrap)
   const runCrux = useCrux((s) => s.run)
 
-  const desktopCapable = Boolean(hasIpc && api.cruxAutomation && !shared)
+  const isSharedWorkspace = workspaceState !== 'local'
+  const desktopApi = automationDesktopApi()
+  const desktopCapable = Boolean(desktopApi && workspaceState !== 'access-revoked')
   const [state, setState] = useState<CruxAutomationRuntimeState>(EMPTY_STATE)
   const [nowMs, setNowMs] = useState<number>(() => Date.now())
   const [engines, setEngines] = useState<readonly CruxAutomationEngineChoice[]>([])
   const [enginesLoading, setEnginesLoading] = useState(false)
   const [enginesError, setEnginesError] = useState<string | null>(null)
+  const engineReqSeqRef = useRef(0)
 
   useEffect(() => {
     const timer = window.setInterval(() => {
@@ -61,15 +81,20 @@ export function useAutomationRuntime(): AutomationRuntimeController {
   }, [hasActiveRuns])
 
   useEffect(() => {
-    if (!desktopCapable || !api.cruxAutomation) {
+    const bridge = automationDesktopApi()
+    if (!desktopCapable || !bridge) {
       setState(EMPTY_STATE)
+      setEngines([])
+      setEnginesError(null)
+      setEnginesLoading(false)
+      engineReqSeqRef.current += 1
       return
     }
     let cancelled = false
-    void api.cruxAutomation.getRuntimeState().then((res) => {
+    void bridge.getRuntimeState().then((res) => {
       if (!cancelled && res.ok) setState(res.data)
     })
-    const unsubscribe = api.cruxAutomation.onEvent((event) => {
+    const unsubscribe = bridge.onEvent((event) => {
       if (cancelled) return
       if (event.state) setState(event.state)
       if (event.kind === 'snapshot_changed' || event.kind === 'run_updated') {
@@ -78,9 +103,10 @@ export function useAutomationRuntime(): AutomationRuntimeController {
     })
     return () => {
       cancelled = true
+      engineReqSeqRef.current += 1
       unsubscribe()
     }
-  }, [desktopCapable, bootstrap])
+  }, [desktopCapable, workspaceKey, workspaceState, bootstrap])
 
   const activeByAutomationId = useMemo(() => {
     const map = new Map<string, CruxAutomationLiveRun>()
@@ -90,36 +116,48 @@ export function useAutomationRuntime(): AutomationRuntimeController {
     return map
   }, [state.activeRuns])
 
+  const teamRunsByAutomation = useMemo<Readonly<Record<string, readonly CruxAutomationRun[]>>>(
+    () => state.teamRunsByAutomation ?? EMPTY_TEAM_RUNS,
+    [state.teamRunsByAutomation],
+  )
+
   const refreshEngines = useCallback(async (cwd?: string, forceRefresh = false): Promise<void> => {
-    if (!desktopCapable || !api.cruxAutomation) return
+    const bridge = automationDesktopApi()
+    if (!desktopCapable || !bridge) return
+    const reqSeq = ++engineReqSeqRef.current
     setEnginesLoading(true)
     setEnginesError(null)
     try {
-      const res = await api.cruxAutomation.listEngines({
+      const res = await bridge.listEngines({
         ...(cwd?.trim() ? { cwd: cwd.trim() } : {}),
         refresh: forceRefresh,
       })
+      if (reqSeq !== engineReqSeqRef.current) return
       if (res.ok) {
         setEngines(res.data)
       } else {
         setEnginesError(res.error)
       }
     } catch (error) {
+      if (reqSeq !== engineReqSeqRef.current) return
       setEnginesError(error instanceof Error ? error.message : '加载本机引擎列表失败')
     } finally {
-      setEnginesLoading(false)
+      if (reqSeq === engineReqSeqRef.current) {
+        setEnginesLoading(false)
+      }
     }
   }, [desktopCapable])
 
   const pickDirectory = useCallback(async (): Promise<string | null> => {
-    if (!desktopCapable || !api.cruxAutomation) return null
-    const res = await api.cruxAutomation.pickDirectory()
+    const bridge = automationDesktopApi()
+    if (!desktopCapable || !bridge) return null
+    const res = await bridge.pickDirectory()
     if (!res.ok) {
       useApp.getState().pushToast({ kind: 'error', title: '选择目录失败', body: res.error })
       return null
     }
     if (res.data?.path) {
-      void api.cruxAutomation.getRuntimeState().then((st) => {
+      void bridge.getRuntimeState().then((st) => {
         if (st.ok) setState(st.data)
       })
       return res.data.path
@@ -128,12 +166,16 @@ export function useAutomationRuntime(): AutomationRuntimeController {
   }, [desktopCapable])
 
   const runNow = useCallback(async (automationId: string): Promise<boolean> => {
-    if (desktopCapable && api.cruxAutomation) {
-      const res = await api.cruxAutomation.runNow({ id: automationId })
+    const bridge = automationDesktopApi()
+    if (desktopCapable && bridge) {
+      const res = await bridge.runNow({ id: automationId })
       if (!res.ok) {
         useApp.getState().pushToast({ kind: 'error', title: '立即运行失败', body: res.error })
         return false
       }
+      void bridge.getRuntimeState().then((st) => {
+        if (st.ok) setState(st.data)
+      })
       void bootstrap()
       return true
     }
@@ -142,19 +184,24 @@ export function useAutomationRuntime(): AutomationRuntimeController {
   }, [desktopCapable, bootstrap, runCrux])
 
   const stopRun = useCallback(async (automationId: string, runId: string): Promise<boolean> => {
-    if (!desktopCapable || !api.cruxAutomation) return false
-    const res = await api.cruxAutomation.stopRun({ automationId, runId })
+    const bridge = automationDesktopApi()
+    if (!desktopCapable || !bridge) return false
+    const res = await bridge.stopRun({ automationId, runId })
     if (!res.ok) {
       useApp.getState().pushToast({ kind: 'error', title: '停止运行失败', body: res.error })
       return false
     }
+    void bridge.getRuntimeState().then((st) => {
+      if (st.ok) setState(st.data)
+    })
     void bootstrap()
     return res.data.stopped
   }, [desktopCapable, bootstrap])
 
   const markSeen = useCallback(async (input: { automationId?: string; spaceId?: string }): Promise<void> => {
-    if (desktopCapable && api.cruxAutomation) {
-      await api.cruxAutomation.markSeen(input)
+    const bridge = automationDesktopApi()
+    if (desktopCapable && bridge) {
+      await bridge.markSeen(input)
       void bootstrap()
       return
     }
@@ -163,7 +210,9 @@ export function useAutomationRuntime(): AutomationRuntimeController {
 
   return {
     desktopCapable,
+    isSharedWorkspace,
     state,
+    teamRunsByAutomation,
     activeByAutomationId,
     nowMs,
     engines,

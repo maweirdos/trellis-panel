@@ -9,6 +9,7 @@ import { SidebarResizeHandle, useSidebarWidthStyle } from '@/my/layout/SidebarRe
 import { useMy } from '@/my/store'
 import { BrandLoader, Button, LazyStage, Modal, ModalPresence, SkeletonBlock, SkeletonGroup } from '@/my/ui'
 import { useApp } from '@/store'
+import type { CruxTask } from '@shared/crux'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
 import { computeCrossSpaceInboxSummary } from '@workspace/collaboration/inbox-model'
 import { WorkspaceHostContext } from '@workspace/workspace-host'
@@ -18,7 +19,6 @@ import { observeCollaborationWorkspace, useCrux } from './store'
 
 const STARTUP_REVEAL_FALLBACK_MS = 1_200
 
-const CruxCommandPalette = lazy(() => import('./CruxCommandPalette').then((m) => ({ default: m.CruxCommandPalette })))
 const OverviewPage = lazy(() => import('./pages/OverviewPage').then((m) => ({ default: m.OverviewPage })))
 const TaskWorkspace = lazy(() => import('./TaskWorkspace').then((m) => ({ default: m.TaskWorkspace })))
 const InboxPage = lazy(() => import('./pages/InboxPage').then((m) => ({ default: m.InboxPage })))
@@ -145,7 +145,7 @@ function CruxWorkspaceSkeleton({
   )
 }
 
-export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, automationsOnly = false, onOpenHelpGuide, onStartCurrentGuideTour }: {
+export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, automationsOnly = false }: {
   host?: 'desktop' | 'web'
   webInvitation?: WebInvitationCapability
   webSpaceAction?: ReactNode
@@ -169,11 +169,10 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   const activeRoute = useApp((state) => state.page)
   const collapsed = useMy((s) => s.sidebarCollapsed)
   const sidebarStyle = useSidebarWidthStyle()
-  const [paletteOpen, setPaletteOpen] = useState(false)
-  const [orgDialogOpen, setOrgDialogOpen] = useState(false)
   const [startupRevealExpired, setStartupRevealExpired] = useState(false)
   const hadLoadingBeforeSnapshotRef = useRef(!snapshot)
   const createTaskMountedRef = useRef(false)
+  const lastSeparateTaskRef = useRef<{ scope: string; task: CruxTask } | null>(null)
   if (createTaskOpen) createTaskMountedRef.current = true
   const isVisible = host === 'web' || activeRoute === 'crux'
   const now = useCollaborationWorkspace(isVisible)
@@ -206,12 +205,17 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
       || (module === 'iterations' && !enabledModules.iterations)
       || (module === 'projects' && !enabledModules.projects)
       || (module === 'triage' && !enabledModules.triage)
+      || (module === 'git' && enabledModules.git === false)
       || ((module === 'agents' || module === 'crews') && !enabledModules.agents)
       || (module === 'automations' && !enabledModules.automations)
       || (module === 'skills' && !enabledModules.skills)
       || (module === 'creations' && !enabledModules.docs)
     if (disabled) setModule('tasks')
   }, [space, module, enabledModules, setModule])
+
+  if (loadError || !snapshot || automationsOnly) {
+    lastSeparateTaskRef.current = null
+  }
 
   if (loadError) {
     return (
@@ -259,15 +263,20 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
   }
 
   const spaceAccess = space?.visibility === 'private' ? space.memberIds.includes(actorId ?? '') ? 'member' : 'metadata' : 'public'
+  const mainSurfaceKey = `${workspaceContext.key}:${spaceAccess}:${currentSpaceId}:${module}`
   const fullBleedModule = ['inbox', 'tasks', 'board', 'my-tasks', 'all-agents', 'agents', 'crews', 'marketplace', 'creations', 'chat', 'git', 'automations'].includes(module)
   const separateReader = Boolean(
     openTaskId
     && !['tasks', 'board', 'my-tasks', 'iterations', 'inbox'].includes(module)
   )
   const separateTask = separateReader ? snapshot.tasks.find((candidate) => candidate.id === openTaskId) : undefined
-  const lastSeparateTaskRef = useRef(separateTask)
-  if (separateTask) lastSeparateTaskRef.current = separateTask
-  const renderedSeparateTask = separateTask ?? lastSeparateTaskRef.current
+  if (separateTask) lastSeparateTaskRef.current = { scope: mainSurfaceKey, task: separateTask }
+  else if (lastSeparateTaskRef.current && lastSeparateTaskRef.current.scope !== mainSurfaceKey) {
+    lastSeparateTaskRef.current = null
+  }
+  const renderedSeparateTask = separateTask ?? (
+    lastSeparateTaskRef.current?.scope === mainSurfaceKey ? lastSeparateTaskRef.current.task : undefined
+  )
   const needsSpaceInit = Boolean(space && space.initialized === false && !space.archived && workspaceContext.canManage && workspaceContext.state !== 'access-revoked')
 
   return (
@@ -288,19 +297,14 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
           )}
           <WorkspaceNavigation key={workspaceContext.key} unread={unread} unreadBySpace={inboxSummary.bySpace} />
           {host === 'desktop' && <RuntimeUpdateDock />}
-          {host === 'desktop' && orgDialogOpen && (
-            <Suspense fallback={null}>
-              <ConnectionPanel hideTrigger open={orgDialogOpen} onOpenChange={setOrgDialogOpen} />
-            </Suspense>
-          )}
         </aside>
       </ContextRegion>
 
       <fieldset
         className={`collab-main border-0 ${fullBleedModule ? 'is-task-workspace' : ''}`}
         data-crux-module={module}
-        key={`${workspaceContext.key}:${spaceAccess}:${currentSpaceId}:${module}`}
-        disabled={workspaceContext.state !== 'local' && !workspaceContext.canManage && ['agents', 'crews', 'skills', 'automations'].includes(module)}
+        key={mainSurfaceKey}
+        disabled={workspaceContext.state !== 'local' && !workspaceContext.canManage && ['agents', 'crews', 'skills'].includes(module)}
       >
         <div className="collab-main-content relative" ref={(element) => { element?.toggleAttribute('inert', createTaskOpen) }} aria-hidden={createTaskOpen || undefined}>
           <LazyStage variant="page" label="正在加载视图">
@@ -308,7 +312,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
             {module === 'chat' && <CruxChatPage />}
             {module === 'my-tasks' && <TaskWorkspace scope="mine" />}
             {module === 'all-agents' && <AgentDirectoryPage />}
-            {module === 'marketplace' && <MarketplacePage />}
+            {module === 'marketplace' && <MarketplacePage host={host} />}
             {module === 'runtimes' && <RuntimesPage />}
             {module === 'analytics' && <AnalyticsPage />}
             {module === 'views' && <ViewsPage />}
@@ -360,17 +364,6 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
               <NewTaskModal {...createTaskContext} open={createTaskOpen} onClose={() => setCreateTaskOpen(false)} />
             </LazyStage>
           </div>
-        )}
-        {paletteOpen && (
-          <Suspense fallback={null}>
-            <CruxCommandPalette
-              open={paletteOpen}
-              onClose={() => setPaletteOpen(false)}
-              onOpenOrgSwitcher={host === 'desktop' ? () => setOrgDialogOpen(true) : undefined}
-              onOpenHelpGuide={host === 'desktop' ? onOpenHelpGuide : undefined}
-              onStartCurrentGuideTour={host === 'desktop' ? onStartCurrentGuideTour : undefined}
-            />
-          </Suspense>
         )}
         {host === 'desktop' && TerminalStageDock && <TerminalStageDock scope="crux" />}
       </fieldset>

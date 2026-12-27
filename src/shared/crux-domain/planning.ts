@@ -48,25 +48,13 @@ export function taskStatusForCategory(draft: CruxSnapshot, task: CruxTask, categ
     .sort((a, b) => a.order - b.order)[0]?.id ?? fail(`任务类型缺少可用的 ${category} 状态`)
 }
 
-/** All task state writers use the same non-runtime dispatch boundary. */
-export function refreshTaskDispatch(draft: CruxSnapshot, task: CruxTask, reason: string): void {
-  const executor = task.executor
-  const category = draft.taskStatuses.find((s) => s.id === task.statusId)?.category
-  const available = executor ? executionTargetAvailable(draft, task.spaceId, executor) : false
-  if (!executor || !available || task.triagePending || !['backlog', 'todo', 'in_progress'].includes(category ?? '')) {
-    if (task.dispatch) {
-      task.dispatch = undefined
-      pushActivity(draft, task.id, 'dispatch', `${reason}：当前任务不派发执行`)
-    }
-    return
-  }
-  const next = category === 'backlog' ? 'queued' : 'waiting_runtime'
-  const note = next === 'queued'
-    ? `已指派给 ${executor.name}，当前待规划，进入 Todo 后等待 Runtime 接入执行`
-    : `已指派给 ${executor.name}，等待 Runtime 接入后执行`
-  if (!task.dispatch || task.dispatch.status !== next || task.dispatch.note !== note) {
-    task.dispatch = { status: next, since: nowIso(), note }
-    pushActivity(draft, task.id, 'dispatch', `${reason}：${note}`)
+/**
+ * 任务指派岗位只记录角色归属，不再写入伪造的 waiting_runtime 派发态；
+ * 真实执行状态统一由 TaskExecutionSession / TeamTaskExecutions 承载。
+ */
+export function refreshTaskDispatch(_draft: CruxSnapshot, task: CruxTask, _reason: string): void {
+  if (task.dispatch) {
+    task.dispatch = undefined
   }
 }
 

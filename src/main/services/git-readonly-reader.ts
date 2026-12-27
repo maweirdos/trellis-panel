@@ -39,7 +39,7 @@ function readGitWithIndex(root: string, args: string[], options: ReadOptions, sc
     const child = spawn('git', ['--no-optional-locks', '--literal-pathspecs',
       '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false', '-c', 'protocol.allow=never',
       '-c', 'core.safecrlf=false', '-c', 'gc.auto=0', ...(process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : []),
-      '-c', 'diff.external=', '-c', 'diff.suppressBlankEmpty=false', '-c', 'color.ui=false', '-c', 'log.showSignature=false',
+      '-c', 'diff.external=', '-c', 'diff.autoRefreshIndex=false', '-c', 'diff.suppressBlankEmpty=false', '-c', 'color.ui=false', '-c', 'log.showSignature=false',
       ...(scratch ? ['-c', `core.hooksPath=${scratch.directory}`, '-c', 'core.splitIndex=false', '-c', 'core.ignorestat=false',
         '-c', 'core.sparseCheckout=false', '-c', 'core.sparseCheckoutCone=false', '-c', 'index.sparse=false'] : []), ...args],
     { cwd: root, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })

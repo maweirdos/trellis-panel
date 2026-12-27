@@ -55,8 +55,7 @@ for (const sheet of [
   workspaceRoot + 'styles/my-feedback.css',
   workspaceRoot + 'styles/my-motion.css',
   root + 'my/my-motion.css',
-  root + 'my/my-applications.css',
-  root + 'git-workspace/git-workspace.css'
+  root + 'my/my-applications.css'
 ]) {
   assert.doesNotMatch(read(sheet), /#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i, `palette values must come from my-tokens.css: ${sheet}`)
 }

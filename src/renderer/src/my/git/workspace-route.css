@@ -1,0 +1,239 @@
+/* 代码的去向：浮层与右侧面板共用。上面一条线是来源分支，工作从它分出去，走完各站再汇回来。 */
+
+.cwr-flyout, .cwr-work {
+  --cwr-row: var(--my-space-32);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-sm);
+}
+
+.cwr-work { --cwr-bg: var(--my-bg-canvas); --my-git-node-cutout: var(--cwr-bg); display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; }
+.cwr-flyout .cwr-work { --cwr-bg: var(--my-bg-elevated); flex: 0 1 auto; }
+.my-git-history-root.is-modal .cwr-work { --cwr-bg: var(--my-bg-panel); }
+.my-root[data-my-font-size='small'] :is(.cwr-flyout, .cwr-work) { --cwr-row: var(--my-space-28); }
+.my-root[data-my-font-size='large'] :is(.cwr-flyout, .cwr-work) { --cwr-row: var(--my-space-36); }
+.cwr-flyout strong, .cwr-work strong, .cwr-pick strong, .cwr-repo { font-weight: var(--my-weight-medium); }
+.cwr-spacer { flex: 1 1 0; min-width: 0; }
+.cwr-meta { min-width: 0; color: var(--my-txt-tertiary); font-size: var(--my-text-xs); white-space: nowrap; }
+.cwr-meta[data-tone='warning'] { color: var(--my-txt-warning-primary); }
+.cwr-meta[data-tone='danger'] { color: var(--my-txt-danger-primary); }
+.cwr-stat { display: inline-flex; flex: none; gap: var(--my-space-4); font-family: var(--my-font-mono); font-size: var(--my-text-2xs); }
+.cwr-stat .is-added { color: var(--my-txt-success-primary); }
+.cwr-stat .is-removed { color: var(--my-txt-danger-primary); }
+
+/* 线路 */
+.cwr-map { position: relative; flex: none; margin: var(--my-space-12) var(--my-space-16) 0; }
+.cwr-flyout .cwr-map { margin-block-start: 0; }
+.cwr-map-lines { position: absolute; inset: 0; overflow: visible; fill: none; stroke-width: 1.7px; stroke-linecap: round; }
+/* 自成一线时，线从更早的历史里淡入 */
+.cwr-map:not([data-forks]) > .cwr-map-lines { mask-image: linear-gradient(to right, transparent, #000 var(--my-space-40)); }
+.cwr-map-lines .is-ahead { stroke: var(--my-border-strong-1); stroke-dasharray: 3 3; }
+.cwr-map-lines .is-travelled { stroke: var(--my-git-lane-0); }
+.cwr-map-lines .is-clear { fill: var(--cwr-bg); }
+/* 走到下一步时，虚线圈合拢成实圈，再收成实心点。 */
+.cwr-map-lines .is-clear, .cwr-map .my-git-node > circle { transition: r var(--my-motion-normal) var(--my-ease-out), fill var(--my-motion-normal) var(--my-ease-out), stroke var(--my-motion-normal) var(--my-ease-out), stroke-width var(--my-motion-normal) var(--my-ease-out), stroke-dasharray var(--my-motion-normal) var(--my-ease-out); }
+/* 走完一站，实线从上一站画到下一站；退回时原路收起。 */
+.cwr-map-lines .is-travelled[data-travelled] { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset var(--my-motion-slow) var(--my-ease-standard); }
+.cwr-map-lines .is-travelled[data-travelled='true'] { stroke-dashoffset: 0; }
+
+.cwr-map-name, .cwr-map-news, .cwr-map-stop { position: absolute; border: 0; background: transparent; color: var(--my-txt-secondary); font-size: var(--my-text-xs); cursor: pointer; transition: color var(--my-motion-fast) var(--my-ease-out), box-shadow var(--my-motion-fast) var(--my-ease-out); }
+.cwr-map-name { top: 0; left: 0; max-width: 55%; padding: 0; }
+
+.cwr-map-news {
+  top: var(--my-space-9);
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-space-22);
+  padding-inline: var(--my-space-9);
+  border-radius: var(--my-radius-full);
+  background: var(--cwr-bg);
+  box-shadow: inset 0 0 0 1px var(--my-border-strong);
+  white-space: nowrap;
+  translate: 0 -50%;
+}
+
+.cwr-map[data-forks] .cwr-map-news { right: auto; translate: -50% -50%; }
+.cwr-map-news[data-tone='warning'] { color: var(--my-txt-warning-primary); }
+.cwr-map-news[data-tone='danger'] { color: var(--my-txt-danger-primary); }
+.cwr-map-news:is(:hover, [aria-selected='true']) { box-shadow: inset 0 0 0 1px var(--my-border-strong-1); }
+.cwr-map-news:not([data-tone]):is(:hover, [aria-selected='true']), .cwr-map-name:is(:hover, [aria-selected='true']) { color: var(--my-txt-primary); }
+
+.cwr-map-stop { display: grid; justify-items: center; gap: var(--my-space-4); padding: 0 var(--my-space-6) var(--my-space-4); border-radius: var(--my-radius-base); white-space: nowrap; translate: -50% calc(var(--my-space-11) * -1); }
+.cwr-map-stop[data-state='todo'] { color: var(--my-txt-tertiary); }
+.cwr-map-stop:disabled { cursor: default; }
+.cwr-map-stop:is(:hover:not(:disabled), [aria-selected='true']) { color: var(--my-txt-primary); }
+
+.cwr-map-dot { display: grid; place-items: center; min-width: var(--my-space-22); height: var(--my-space-22); color: var(--my-git-collapsed-text); font-size: var(--my-text-2xs); font-weight: var(--my-weight-medium); }
+.cwr-map-stop[data-state='todo'] > .cwr-map-dot { color: var(--my-txt-secondary); }
+.cwr-map-stop[data-state='failed'] > .cwr-map-dot { color: var(--my-txt-danger-primary); }
+.cwr-map-label { position: relative; }
+.cwr-map-label::after { content: ''; position: absolute; inset: auto 0 -3px; height: 1.5px; border-radius: var(--my-radius-full); background: var(--my-txt-primary); opacity: 0; transition: opacity var(--my-motion-fast) var(--my-ease-out); }
+.cwr-map-stop[aria-selected='true'] > .cwr-map-label::after { opacity: 1; }
+
+/* 一站的内容 */
+.cwr-page { flex: 1 1 auto; min-height: 0; padding: var(--my-space-4) var(--my-space-10) var(--my-space-6); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; border-block-start: 1px solid var(--my-border-subtle); }
+.cwr-page > *, .cwr-foot { animation: cwr-stop-in var(--my-motion-page) var(--my-ease-out) backwards; }
+.cwr-head { display: flex; align-items: center; gap: var(--my-space-8); min-width: 0; min-height: var(--my-space-36); padding-inline-start: var(--my-space-6); }
+.cwr-head > strong { min-width: 0; }
+.cwr-head > :is(.cwr-pick, div:first-child:has(> .cwr-pick)) { margin-inline-start: calc(var(--my-space-8) * -1); }
+.cwr-group { margin: var(--my-space-6) 0 0; padding-inline: var(--my-space-6); color: var(--my-txt-tertiary); font-size: var(--my-text-xs); line-height: var(--my-space-26); }
+.cwr-empty { display: grid; justify-items: center; margin: 0; padding-block: var(--my-space-36); color: var(--my-txt-tertiary); }
+.cwr-more { margin: 0; padding: var(--my-space-6); color: var(--my-txt-tertiary); font-size: var(--my-text-xs); }
+.cwr-error { margin: var(--my-space-8) var(--my-space-6) 0; color: var(--my-txt-danger-primary); font-size: var(--my-text-xs); overflow-wrap: anywhere; }
+.cwr-alert { display: flex; flex: none; align-items: center; gap: var(--my-space-8); margin: 0 var(--my-space-12) var(--my-space-10); padding: var(--my-space-6) var(--my-space-6) var(--my-space-6) var(--my-space-12); border-radius: var(--my-radius-base); background: var(--my-bg-danger-subtle); color: var(--my-txt-danger-primary); font-size: var(--my-text-xs); }
+.cwr-foot { flex: none; padding: var(--my-space-6) var(--my-space-12) var(--my-space-12); }
+.cwr-lead { width: 100%; }
+
+/* 行 */
+.cwr-row { position: relative; display: flex; align-items: center; min-width: 0; min-height: var(--cwr-row); margin: 0; border-radius: var(--my-radius-base); }
+
+.cwr-open, .cwr-held {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+  min-height: var(--cwr-row);
+  padding-inline: var(--my-space-6) var(--my-space-8);
+  border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.cwr-file > .cwr-open { padding-inline-start: var(--my-space-18); }
+.cwr-open:disabled { cursor: default; }
+:is(.cwr-open, .cwr-held, .cwr-fold, .cwr-pick):hover:not(:disabled), .cwr-pick[aria-expanded='true'], .cwr-commit:hover { background: var(--my-bg-navigation-hover); }
+:is(.cwr-open, .cwr-held, .cwr-fold, .cwr-pick):active:not(:disabled) { background: var(--my-bg-layer-2-active); transition-duration: var(--my-motion-press); }
+.cwr-open[aria-current='true'] { background: var(--my-bg-navigation-selected); }
+
+:is(.cwr-open, .cwr-held, .cwr-fold, .cwr-pick, .cwr-map-name, .cwr-map-news, .cwr-map-stop, .cwr-commit-open):focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: calc(var(--my-focus-width) * -1);
+}
+
+.cwr-name { flex: 0 1 auto; min-width: 0; }
+.cwr-name[data-gone] { text-decoration: line-through; }
+.cwr-file[data-quiet='true'] .cwr-name { color: var(--my-txt-secondary); }
+.cwr-held-part .cwr-name { color: var(--my-txt-tertiary); }
+.cwr-status { flex: none; color: var(--my-txt-tertiary); font-size: var(--my-text-2xs); }
+.cwr-status[data-kind='added'] { color: var(--my-txt-success-primary); }
+.cwr-status[data-kind='deleted'] { color: var(--my-txt-danger-primary); }
+.cwr-status[data-kind='touched'] { color: var(--my-txt-warning-primary); }
+.cwr-dir { flex: 1 1 0; min-width: 0; color: var(--my-txt-tertiary); font-size: var(--my-text-xs); }
+.cwr-chev { flex: none; color: var(--my-txt-icon-tertiary); transition: transform var(--my-motion-fast) var(--my-ease-out); }
+:is(.cwr-open, .cwr-held)[aria-expanded='true'] > .cwr-chev { transform: rotate(90deg); }
+
+.cwr-file-action {
+  position: absolute;
+  inset-inline-end: var(--my-space-4);
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.cwr-file .cwr-stat, .cwr-yield { flex: none; transition: opacity var(--my-motion-fast) var(--my-ease-out); }
+.cwr-file[data-working='true'] .cwr-name { color: var(--my-txt-tertiary); }
+.cwr-file:is(:hover, :focus-within, [data-working='true']) .cwr-file-action { opacity: 1; pointer-events: auto; }
+.cwr-file:is(:hover, :focus-within, [data-working='true']):has(.cwr-file-action) :is(.cwr-stat, .cwr-yield) { opacity: 0; }
+
+.cwr-diff { position: relative; min-width: 0; padding: var(--my-space-2) 0 var(--my-space-8) var(--my-space-18); }
+.cwr-diff-scroll { max-height: 340px; min-height: var(--my-space-40); overflow: auto; overscroll-behavior: contain; border: 1px solid var(--my-border-subtle); border-radius: var(--my-radius-base); background: var(--my-bg-canvas); }
+.cwr-diff-full { position: absolute; top: var(--my-space-6); inset-inline-end: var(--my-space-10); border-radius: var(--my-radius-base); background: var(--my-bg-elevated); opacity: 0; transition: opacity var(--my-motion-fast) var(--my-ease-out); }
+.cwr-diff:is(:hover, :focus-within) .cwr-diff-full { opacity: 1; }
+
+/* 这次不带走的文件，另成一堆 */
+.cwr-held-part { margin-block-start: var(--my-space-10); padding-block-start: var(--my-space-4); border-block-start: 1px solid var(--my-border-subtle); }
+.cwr-held-part[data-alone='true'] { margin-block-start: 0; border-block-start: 0; }
+.cwr-held { width: 100%; color: var(--my-txt-tertiary); font-size: var(--my-text-xs); }
+
+/* 提交按先后排在自己的线上 */
+.cwr-commit-open { display: flex; flex: 1 1 0; align-items: center; gap: var(--my-space-8); min-width: 0; min-height: var(--cwr-row); padding: 0 var(--my-space-8) 0 var(--my-space-4); border: 0; border-radius: var(--my-radius-base); background: transparent; color: inherit; text-align: left; }
+button.cwr-commit-open { cursor: pointer; }
+.cwr-commit-open > .truncate { flex: 1 1 0; }
+.cwr-commit-open > .my-git-rail { height: var(--cwr-row); }
+.cwr-commit { gap: var(--my-space-10); transition: background-color var(--my-motion-fast) var(--my-ease-out); }
+.cwr-clash { gap: var(--my-space-10); padding-inline: var(--my-space-6); }
+.cwr-check { display: grid; flex: none; color: var(--my-txt-tertiary); }
+.cwr-check[data-outcome='passed'] { color: var(--my-txt-success-primary); }
+.cwr-check[data-outcome='failed'] { color: var(--my-txt-danger-primary); }
+.cwr-check-row { width: 100%; }
+
+/* 提交框 */
+.cwr-box { position: relative; min-width: 0; padding: var(--my-space-10) var(--my-space-8) var(--my-space-8) var(--my-space-12); border: 1px solid var(--my-border-strong); border-radius: var(--my-radius-base); background: var(--my-bg-input); transition: border-color var(--my-motion-fast) var(--my-ease-out); }
+.cwr-box:focus-within { border-color: var(--my-border-strong-1); }
+.cwr-box textarea { display: block; width: 100%; padding: 0; border: 0; outline: 0; resize: none; background: transparent; color: inherit; font: inherit; line-height: var(--my-space-20); }
+.cwr-box textarea::placeholder { color: var(--my-txt-placeholder); }
+.cwr-box-foot { display: flex; align-items: center; gap: var(--my-space-6); margin-block-start: var(--my-space-6); margin-inline-start: calc(var(--my-space-6) * -1); }
+.cwr-also { display: inline-flex; align-items: center; gap: var(--my-space-6); margin-inline-end: var(--my-space-6); color: var(--my-txt-secondary); font-size: var(--my-text-xs); }
+.cwr-count { display: inline-flex; align-items: center; gap: var(--my-space-4); }
+.cwr-drafting { position: absolute; top: var(--my-space-10); inset-inline-start: var(--my-space-12); pointer-events: none; }
+
+/* 改动页：清单在左，所选文件的差异在右 */
+.cwr-split { display: flex; flex: 1 1 0; min-width: 0; min-height: 0; }
+.cwr-split-work { display: flex; flex: 1 1 0; flex-direction: column; min-width: 0; min-height: 0; max-width: 720px; margin-inline: auto; padding-block-start: var(--my-space-4); }
+.cwr-split[data-split] > .cwr-split-work { flex: 0 0 min(420px, 42%); max-width: none; margin-inline: 0; border-inline-end: 1px solid var(--my-border-subtle); }
+.cwr-split-diff { flex: 1 1 0; min-width: 0; overflow: auto; overscroll-behavior: contain; background: var(--my-bg-canvas); }
+
+/* 侧边面板里历史页自己的一行工具 */
+.cwr-history-bar { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: var(--my-space-8); min-width: 0; padding: var(--my-space-8) var(--my-space-12); }
+.cwr-history-bar:empty { display: none; }
+
+/* 就地表单 */
+.cwr-branch-form { display: flex; flex-direction: column; gap: var(--my-space-12); padding: var(--my-space-16); }
+.cwr-form { display: grid; gap: var(--my-space-8); min-width: 0; padding: var(--my-space-10) var(--my-space-2) 0; }
+.cwr-foot > .cwr-form { padding: 0 var(--my-space-4); }
+.cwr-form-route { display: flex; align-items: center; gap: var(--my-space-8); min-width: 0; color: var(--my-txt-secondary); font-size: var(--my-text-xs); }
+.cwr-form-foot { display: flex; align-items: center; gap: var(--my-space-6); }
+
+/* 收起的改动 */
+.cwr-fold { display: inline-flex; flex: none; align-items: center; gap: var(--my-space-4); height: var(--my-space-26); padding-inline: var(--my-space-6); border: 0; border-radius: var(--my-radius-base); background: transparent; color: var(--my-txt-secondary); font-size: var(--my-text-xs); cursor: pointer; transition: background-color var(--my-motion-fast) var(--my-ease-out); }
+.cwr-fold svg { transition: transform var(--my-motion-fast) var(--my-ease-out); }
+.cwr-fold[aria-expanded='true'] svg { transform: rotate(90deg); }
+.cwr-shelf { display: flex; flex: none; flex-direction: column; min-width: 0; border-block-start: 1px solid var(--my-border-subtle); }
+.cwr-shelf-bar { display: flex; flex: none; align-items: center; gap: var(--my-space-8); height: var(--my-space-36); padding-inline: var(--my-space-16) var(--my-space-12); }
+.cwr-shelf-list { max-height: 240px; padding: 0 var(--my-space-8) var(--my-space-8); overflow-y: auto; overscroll-behavior: contain; }
+.cwr-shelf-files { padding: 0 var(--my-space-8) var(--my-space-6) var(--my-space-26); }
+.cwr-shelf-file { display: flex; align-items: center; gap: var(--my-space-8); min-width: 0; min-height: var(--my-space-24); margin: 0; color: var(--my-txt-secondary); font-size: var(--my-text-xs); }
+
+/* 选仓库、选轮次 */
+.cwr-pick { display: inline-flex; align-items: center; gap: var(--my-space-6); min-width: 0; max-width: 100%; height: var(--my-space-28); padding-inline: var(--my-space-8); border: 0; border-radius: var(--my-radius-base); background: transparent; color: var(--my-txt-primary); font-size: var(--my-text-sm); cursor: pointer; transition: background-color var(--my-motion-fast) var(--my-ease-out); }
+.cwr-pick > svg { flex: none; color: var(--my-txt-icon-tertiary); }
+.cwr-repo { min-width: 0; padding-inline: var(--my-space-8); font-size: var(--my-text-sm); }
+
+/* 卡片左侧的浮层。关闭途中再打开，从当前画面接着走。 */
+.cwr-flyout {
+  position: fixed;
+  z-index: var(--my-z-sidebar);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-elevated);
+  box-shadow: var(--my-shadow-overlay-200);
+  transform-origin: top right;
+  transition: opacity var(--my-motion-fast) var(--my-ease-spring), transform var(--my-motion-fast) var(--my-ease-spring);
+}
+
+.cwr-flyout[data-state='closing'] { opacity: 0; transform: translate3d(var(--my-motion-shift-xs), 0, 0) scale(var(--my-motion-pop-scale)); pointer-events: none; transition-duration: var(--my-motion-exit); transition-timing-function: var(--my-ease-exit); }
+.cwr-flyout[data-resizing] .cwr-page { overflow: hidden; }
+.cwr-flyout-head { display: flex; flex: none; align-items: center; gap: var(--my-space-4); height: var(--my-space-48); padding-inline: var(--my-space-8); }
+
+@starting-style {
+  .cwr-flyout[data-state='open'] { opacity: 0; transform: translate3d(var(--my-motion-shift-sm), 0, 0) scale(var(--my-motion-pop-scale)); }
+}
+
+@keyframes cwr-stop-in { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .cwr-flyout, .cwr-map-lines .is-travelled[data-travelled], .cwr-map-lines .is-clear, .cwr-map .my-git-node > circle { transition: none; }
+  .cwr-page > *, .cwr-foot { animation: none; }
+}

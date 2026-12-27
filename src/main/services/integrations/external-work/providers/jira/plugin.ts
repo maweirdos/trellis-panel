@@ -11,10 +11,14 @@ import {
   jiraV2Comments,
   jiraV2Fields,
   jiraV2Issue,
+  jiraV2LabelSuggestions,
   jiraV2Myself,
   jiraV2Permissions,
+  jiraV2ProjectComponents,
+  jiraV2ProjectStatuses,
   jiraV2Projects,
   jiraV2ServerInfo,
+  jiraV2Statuses,
   jiraV2Transitions
 } from '@main/services/jira'
 import { proxiedFetch } from '@main/services/proxy'
@@ -24,7 +28,10 @@ import {
   externalWorkCapabilitiesSchema,
   externalWorkItemDetailSchema,
   externalWorkResults,
+  type ExternalWorkComponentOption,
   type ExternalWorkData,
+  type ExternalWorkNativeStatusCategory,
+  type ExternalWorkStatusOption
 } from '@shared/external-work'
 import { deliveryExpectation } from '@shared/external-work/delivery'
 import { IpcErrorCode } from '@shared/ipc-errors'
@@ -62,6 +69,7 @@ const LIST_FIELDS = [
 
 const IMAGE_ALLOWLIST = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 const FIELD_CACHE_TTL_MS = 5 * 60_000
+const METADATA_CACHE_TTL_MS = 5 * 60_000
 const ATTACHMENT_META_TTL_MS = 30 * 60_000
 const ATTACHMENT_DATA_TTL_MS = 10 * 60_000
 
@@ -73,6 +81,11 @@ interface CachedAttachmentMeta {
 const fieldNameCache = new BoundedMap<string, Map<string, string>>({
   maxEntries: 64,
   ttlMs: FIELD_CACHE_TTL_MS
+})
+
+const metadataCache = new BoundedMap<string, ExternalWorkData<'metadata'>>({
+  maxEntries: 64,
+  ttlMs: METADATA_CACHE_TTL_MS
 })
 
 /** 缓存 listItems / getItem 已返回的附件元数据，避免每次拉图都重复请求一次完整的 jiraV2Issue。 */
@@ -117,17 +130,43 @@ function cacheIssueAttachments(connection: ResolvedConnection, issueRaw: unknown
 /** 由 Daemon ResourceGovernor 在降档时调用，清理过期缓存并在 pressure 档激进收缩。 */
 export function pruneJiraFieldNameCache(tier: ResourceTier = 'idle'): void {
   fieldNameCache.pruneExpired()
+  metadataCache.pruneExpired()
   attachmentMetaCache.pruneExpired()
   attachmentDataCache.pruneExpired()
   if (tier === 'background') {
     fieldNameCache.trimTo(0.5)
+    metadataCache.trimTo(0.5)
     attachmentMetaCache.trimTo(0.5)
     attachmentDataCache.trimTo(0.5)
   } else if (tier === 'pressure') {
     fieldNameCache.trimTo(0.25)
+    metadataCache.trimTo(0.25)
     attachmentMetaCache.trimTo(0.25)
     attachmentDataCache.trimTo(0.25)
   }
+}
+
+function nativeJiraStatusCategory(rawCategory: unknown): ExternalWorkNativeStatusCategory {
+  const key = textOf(recordOf(rawCategory).key).trim().toLowerCase()
+  if (key === 'new') return 'todo'
+  if (key === 'indeterminate') return 'in_progress'
+  if (key === 'done') return 'done'
+  return 'unknown'
+}
+
+const NATIVE_CATEGORY_ORDER: Record<ExternalWorkNativeStatusCategory, number> = {
+  todo: 0,
+  in_progress: 1,
+  done: 2,
+  unknown: 3
+}
+
+function stripOuterQuotes(value: string): string {
+  const trimmed = value.trim()
+  if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    return trimmed.slice(1, -1).replace(/\\"/g, '"').trim()
+  }
+  return trimmed
 }
 
 function assertJiraConnection(connection: ResolvedConnection): ReturnType<typeof jiraConfig> {
@@ -361,6 +400,108 @@ export const jiraTaskTrackerPlugin: TaskTrackerPort = {
       return externalWorkResults.projects.parse({ projects })
     } catch (error) {
       throw mapJiraError(error, '无法加载 Jira 项目列表。')
+    }
+  },
+
+  async metadata(connection, input, signal): Promise<ExternalWorkData<'metadata'>> {
+    try {
+      const cfg = assertJiraConnection(connection)
+      const opts = jiraOptions(connection, signal)
+      const uniqueProjects = [...new Set(
+        (input.projectKeys ?? []).map((key) => key.trim()).filter(Boolean)
+      )].slice(0, 10)
+      const cacheKey = `${connection.instanceId}:${[...uniqueProjects].sort((a, b) => a.localeCompare(b)).join(',')}`
+      const cached = metadataCache.get(cacheKey)
+      if (cached) return cached
+
+      const statusMap = new Map<string, ExternalWorkStatusOption>()
+      const addStatus = (raw: Record<string, unknown>): void => {
+        const id = textOf(raw.id).trim()
+        const name = textOf(raw.name).trim()
+        if (!id || !name) return
+        const dedupeKey = name.toLowerCase()
+        if (statusMap.has(dedupeKey)) return
+        statusMap.set(dedupeKey, {
+          id,
+          name: name.slice(0, 160),
+          nativeCategory: nativeJiraStatusCategory(raw.statusCategory)
+        })
+      }
+
+      const componentMap = new Map<string, ExternalWorkComponentOption>()
+      const addComponent = (raw: Record<string, unknown>, projectKey: string): void => {
+        const id = textOf(raw.id).trim()
+        const name = textOf(raw.name).trim()
+        if (!id || !name) return
+        const dedupeKey = name.toLowerCase()
+        if (componentMap.has(dedupeKey)) return
+        componentMap.set(dedupeKey, {
+          id,
+          name: name.slice(0, 200),
+          projectKey
+        })
+      }
+
+      const labelTask = jiraV2LabelSuggestions(cfg, '', opts).catch(() => null)
+
+      if (uniqueProjects.length > 0) {
+        const [projectStatusResults, projectComponentResults] = await Promise.all([
+          Promise.allSettled(uniqueProjects.map((key) => jiraV2ProjectStatuses(cfg, key, opts))),
+          Promise.allSettled(uniqueProjects.map((key) => jiraV2ProjectComponents(cfg, key, opts)))
+        ])
+        for (const result of projectStatusResults) {
+          if (result.status !== 'fulfilled') continue
+          for (const issueType of rowsOf(result.value)) {
+            for (const status of rowsOf(issueType.statuses)) {
+              addStatus(status)
+            }
+          }
+        }
+        projectComponentResults.forEach((result, index) => {
+          if (result.status !== 'fulfilled') return
+          const projectKey = uniqueProjects[index]
+          for (const comp of rowsOf(result.value)) {
+            addComponent(comp, projectKey)
+          }
+        })
+      }
+
+      if (statusMap.size === 0) {
+        const globalStatuses = rowsOf(await jiraV2Statuses(cfg, opts))
+        for (const status of globalStatuses) {
+          addStatus(status)
+        }
+      }
+
+      const labelsRaw = await labelTask
+      const labelSet = new Set<string>()
+      if (labelsRaw) {
+        for (const entry of rowsOf(recordOf(labelsRaw).results)) {
+          const val = stripOuterQuotes(textOf(entry.value))
+          if (val && val.length <= 200) labelSet.add(val)
+        }
+      }
+
+      const statuses = [...statusMap.values()]
+        .sort((a, b) => (
+          NATIVE_CATEGORY_ORDER[a.nativeCategory] - NATIVE_CATEGORY_ORDER[b.nativeCategory]
+          || a.name.localeCompare(b.name, 'zh-CN')
+        ))
+        .slice(0, 300)
+
+      const components = [...componentMap.values()]
+        .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'))
+        .slice(0, 300)
+
+      const labels = [...labelSet]
+        .sort((a, b) => a.localeCompare(b, 'zh-CN'))
+        .slice(0, 300)
+
+      const parsed = externalWorkResults.metadata.parse({ statuses, components, labels })
+      metadataCache.set(cacheKey, parsed)
+      return parsed
+    } catch (error) {
+      throw mapJiraError(error, '无法加载 Jira 状态与元数据。')
     }
   },
 

@@ -26,6 +26,11 @@ import {
 import { Select } from '@/components/Select'
 import { AgentAvatar } from '@/crux/AgentAvatar'
 import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
+import {
+  bindSpaceRepoDirect,
+  fetchSpaceRepoState,
+  readCachedSpaceRepoState,
+} from '@/crux/git/space-git-repos'
 import { useLocalExecutionSlot } from '@/crux/local-execution-slot'
 import { useCrux } from '@/crux/store'
 import { BranchTree, type BranchTreeLeaf, type BranchTreeSection } from '@/my/git/BranchTree'
@@ -56,12 +61,14 @@ import {
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
 import { projectRepoMemoryKey, resolveAgentBoundRepo } from '@workspace/collaboration/execution/agent-config'
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
+import { canReadTaskSpace } from '@workspace/collaboration/task-detail/task-access'
 import { TaskLaunchBranches } from './TaskLaunchBranches'
 import { planLaunchBranches, rememberBranches, type BranchDraft } from './launch-branches'
 import {
   RUNTIME_MODE_OPTIONS,
   buildPanelLaunch,
   countActiveForChoice,
+  effectiveLaunchSpaceId,
   getPreferredSkipInitialTurn,
   listLaunchExecutors,
   localizeEffortLabel,
@@ -77,6 +84,7 @@ import {
   resolveReasoningOptionForModel,
   setPreferredSkipInitialTurn,
   type ExecutorChoice,
+  type TaskLaunchPrepareHandler,
 } from './launch-helpers'
 import { useTaskExecutions } from './useTaskExecutions'
 
@@ -84,7 +92,7 @@ import { useTaskExecutions } from './useTaskExecutions'
 const repoInspectionCache = new Map<string, TaskExecutionRepoInspection>()
 const engineCatalogCache = new Map<string, TaskExecutionEngineChoice[]>()
 
-export type LaunchFocusMode = 'full' | 'repo' | 'branch' | 'engine' | 'worktree'
+export type LaunchFocusMode = 'full' | 'space' | 'repo' | 'branch' | 'engine' | 'worktree'
 
 export interface TaskLaunchModalProps {
   open: boolean
@@ -99,6 +107,7 @@ export interface TaskLaunchModalProps {
   companion?: CompanionHostBridge
   onOpenSession?: (session: TaskExecutionSession) => void
   onSessionLaunched?: (session: TaskExecutionSession) => void
+  prepareBeforeLaunch?: TaskLaunchPrepareHandler
   onOpenCreateAgent?: (opts: { spaceId: string; initialRepoPath?: string }) => void
 }
 
@@ -115,6 +124,7 @@ export function TaskLaunchModal({
   companion,
   onOpenSession,
   onSessionLaunched,
+  prepareBeforeLaunch,
   onOpenCreateAgent,
 }: TaskLaunchModalProps): JSX.Element {
   return (
@@ -132,6 +142,7 @@ export function TaskLaunchModal({
         companion={companion}
         onOpenSession={onOpenSession}
         onSessionLaunched={onSessionLaunched}
+        prepareBeforeLaunch={prepareBeforeLaunch}
         onOpenCreateAgent={onOpenCreateAgent}
       />
     </Modal>
@@ -151,6 +162,7 @@ function TaskLaunchModalBody({
   companion,
   onOpenSession,
   onSessionLaunched,
+  prepareBeforeLaunch,
   onOpenCreateAgent,
 }: TaskLaunchModalProps): JSX.Element {
   const workspaceContext = useCrux((state) => state.workspaceContext)
@@ -171,14 +183,47 @@ function TaskLaunchModalBody({
   const runtimeLaunchConfigs = useCollaborationPlatform((state) => state.runtimeLaunchConfigs)
 
   const resolvedSnapshot = snapshotProp ?? storeSnapshot
-  const subject = useMemo(
+  const baseSubject = useMemo(
     () => resolveLaunchSubject(subjectProp, taskProp, resolvedSnapshot, workspaceContext.key),
     [resolvedSnapshot, subjectProp, taskProp, workspaceContext.key],
   )
-  const isExternalSubject = subject.spaceId.startsWith('external:')
+  const isExternalSubject = baseSubject.spaceId.startsWith('external:')
+  const availableSpaces = useMemo(
+    () => resolvedSnapshot && workspaceContext.state !== 'access-revoked'
+      ? resolvedSnapshot.spaces.filter(
+          (space) => !space.archived && canReadTaskSpace(resolvedSnapshot, workspaceContext, space.id),
+        )
+      : [],
+    [resolvedSnapshot, workspaceContext],
+  )
+  const initialTargetSpaceId = useMemo(
+    () => (baseSubject.needsSpaceSelection ? '' : (effectiveLaunchSpaceId(baseSubject) ?? availableSpaces[0]?.id ?? '')),
+    [availableSpaces, baseSubject],
+  )
+  const [selectedSpaceId, setSelectedSpaceId] = useState<string>(() => initialTargetSpaceId)
+  const [rememberSpaceRule, setRememberSpaceRule] = useState<boolean>(
+    () => Boolean(baseSubject.needsSpaceSelection),
+  )
+  const [loadedSpaceRepoKey, setLoadedSpaceRepoKey] = useState<string>('')
+
+  const selectedSpace = useMemo(
+    () => availableSpaces.find((space) => space.id === selectedSpaceId) ?? null,
+    [availableSpaces, selectedSpaceId],
+  )
+  const subject = useMemo<TaskLaunchSubject>(() => {
+    if (!isExternalSubject || !selectedSpace) return baseSubject
+    return {
+      ...baseSubject,
+      targetSpaceId: selectedSpace.id,
+      targetSpaceName: selectedSpace.name,
+      needsSpaceSelection: false,
+    }
+  }, [baseSubject, isExternalSubject, selectedSpace])
+
+  const effectiveTargetSpaceId = effectiveLaunchSpaceId(subject)
   const repoMemKey = projectRepoMemoryKey(subject)
 
-  const { spaceAgents, otherAgents, allAgents, definedCrews } = useMemo(
+  const { spaceAgents, allAgents, definedCrews } = useMemo(
     () => listLaunchExecutors(resolvedSnapshot, subject),
     [resolvedSnapshot, subject],
   )
@@ -216,6 +261,7 @@ function TaskLaunchModalBody({
   const autoPickedRef = useRef(false)
   const autoLaunchArmedRef = useRef(false)
   const autoLaunchScopeRef = useRef('')
+  const manualRepoScopeRef = useRef('')
   const repoRequest = useRef(0)
   const noteInputRef = useRef<HTMLInputElement | null>(null)
 
@@ -225,20 +271,23 @@ function TaskLaunchModalBody({
   }, [])
 
   const subjectIdentityKey = JSON.stringify([
-    subject.workspaceKey,
-    subject.spaceId,
-    subject.taskId,
-    subject.taskCreatedAt ?? '',
-    subject.externalRef?.providerId ?? '',
-    subject.externalRef?.connectionId ?? '',
-    subject.externalRef?.connectionRevision ?? '',
-    subject.externalRef?.instanceId ?? '',
-    subject.externalRef?.remoteId ?? '',
-    subject.externalRef?.projectId ?? '',
+    baseSubject.workspaceKey,
+    baseSubject.spaceId,
+    baseSubject.targetSpaceId ?? '',
+    baseSubject.taskId,
+    baseSubject.taskCreatedAt ?? '',
+    baseSubject.externalRef?.providerId ?? '',
+    baseSubject.externalRef?.connectionId ?? '',
+    baseSubject.externalRef?.connectionRevision ?? '',
+    baseSubject.externalRef?.instanceId ?? '',
+    baseSubject.externalRef?.remoteId ?? '',
+    baseSubject.externalRef?.projectId ?? '',
   ])
 
   const defaultChoiceKeyRef = useRef(defaultChoiceKey)
   defaultChoiceKeyRef.current = defaultChoiceKey
+  const initialTargetSpaceIdRef = useRef(initialTargetSpaceId)
+  initialTargetSpaceIdRef.current = initialTargetSpaceId
 
   useEffect(() => {
     modalEpochRef.current += 1
@@ -249,6 +298,9 @@ function TaskLaunchModalBody({
       setLaunching(false)
       return
     }
+    setSelectedSpaceId(initialTargetSpaceIdRef.current)
+    setRememberSpaceRule(Boolean(baseSubject.needsSpaceSelection))
+    manualRepoScopeRef.current = ''
     setChoiceKey(initialChoiceKey || defaultChoiceKeyRef.current)
     setSelectedInstanceId('')
     setSelectedModel('')
@@ -262,7 +314,37 @@ function TaskLaunchModalBody({
     setActiveFocusMode(focusMode ?? (autoPickRepoOnMissing ? 'repo' : 'full'))
     setBranchSearch('')
     setParentUmbrellaRepo(null)
-  }, [autoPickRepoOnMissing, disarmAutoLaunch, focusMode, initialChoiceKey, initialError, open, subjectIdentityKey])
+  }, [autoPickRepoOnMissing, baseSubject.needsSpaceSelection, disarmAutoLaunch, focusMode, initialChoiceKey, initialError, open, subjectIdentityKey])
+
+  // 切换目标空间时严格刷新 Agent 选中项，杜绝残留上一空间的 Agent/小队。
+  useEffect(() => {
+    if (!open) return
+    const validAgent = choiceKey.startsWith('agent:') && allAgents.some((a) => `agent:${a.id}` === choiceKey)
+    const validCrew = choiceKey.startsWith('crew:') && definedCrews.some((c) => `crew:${c.id}` === choiceKey)
+    if (!validAgent && !validCrew) {
+      setChoiceKey(defaultChoiceKey)
+      setSelectedInstanceId('')
+      setSelectedModel('')
+      setSelectedEffort('')
+      setRuntimeModeOverride(null)
+    }
+  }, [allAgents, choiceKey, defaultChoiceKey, definedCrews, open])
+
+  // 空间切换或弹窗打开时预热目标空间绑定仓库缓存，确保自动带出该空间默认仓。
+  const expectedSpaceRepoKey = effectiveTargetSpaceId ? `${workspaceContext.key}::${effectiveTargetSpaceId}` : ''
+  const spaceRepoReady = !expectedSpaceRepoKey
+    || Boolean(readCachedSpaceRepoState(workspaceContext.key, effectiveTargetSpaceId!))
+    || loadedSpaceRepoKey === expectedSpaceRepoKey
+
+  useEffect(() => {
+    if (!open || !effectiveTargetSpaceId) return
+    let cancelled = false
+    const key = `${workspaceContext.key}::${effectiveTargetSpaceId}`
+    void fetchSpaceRepoState(workspaceContext.key, effectiveTargetSpaceId).finally(() => {
+      if (!cancelled) setLoadedSpaceRepoKey(key)
+    })
+    return () => { cancelled = true }
+  }, [effectiveTargetSpaceId, open, workspaceContext.key])
 
   const selectedChoice: ExecutorChoice | null = useMemo(() => {
     if (choiceKey.startsWith('agent:')) {
@@ -365,6 +447,9 @@ function TaskLaunchModalBody({
       setBranchDraft({})
       setRepoManuallyPicked(true)
       setSyncRepoToAgent(true)
+      manualRepoScopeRef.current = source === 'manual'
+        ? JSON.stringify([epoch, effectiveTargetSpaceId ?? '', choiceKey])
+        : ''
       if (source === 'auto' && autoPickRepoOnMissing) {
         autoLaunchArmedRef.current = true
         autoLaunchScopeRef.current = JSON.stringify([epoch, subjectIdentityKey, choiceKey, result.data.repoRoot])
@@ -421,6 +506,19 @@ function TaskLaunchModalBody({
     const request = ++repoRequest.current
     const epoch = modalEpochRef.current
     if (!open || scopeError) return
+    if (isExternalSubject && availableSpaces.length > 0 && !selectedSpace) {
+      setRepoInfo(null)
+      setRepoLoading(false)
+      return
+    }
+    const currentRepoScope = JSON.stringify([epoch, effectiveTargetSpaceId ?? '', choiceKey])
+    if (manualRepoScopeRef.current === currentRepoScope) {
+      return
+    }
+    if (!spaceRepoReady) {
+      setRepoLoading(true)
+      return
+    }
     setParentUmbrellaRepo(null)
     setBranchDraft({})
     const candidate = resolveCandidateRepo(sessions, subject, policyAgent, agentSlot, getProjectRepo)
@@ -464,7 +562,7 @@ function TaskLaunchModalBody({
       }
     })
     return () => { repoRequest.current++ }
-  }, [open, boundRepoPath, choiceKey, repoMemKey, scopeError, subjectIdentityKey])
+  }, [availableSpaces.length, boundRepoPath, choiceKey, effectiveTargetSpaceId, isExternalSubject, open, repoMemKey, scopeError, selectedSpace, spaceRepoReady, subjectIdentityKey])
 
   const picked = pickPreferredEngineAndModel(engines, selectedInstanceId, agentSlot, runtimeLaunchConfigs)
   const model = selectedModel || picked.model
@@ -581,7 +679,8 @@ function TaskLaunchModalBody({
   const pending = repoLoading || enginesLoading
   const blocker = ((): string | undefined => {
     if (scopeError) return scopeError
-    if (!policyAgent) return '请选择可用的 Agent 或有 Agent 队长的小队。'
+    if (isExternalSubject && availableSpaces.length > 0 && !selectedSpace) return '请选择该工单归属的空间。'
+    if (!policyAgent) return selectedSpace ? `${selectedSpace.name} 暂无可用 Agent，请先创建。` : '请选择可用的 Agent 或有 Agent 队长的小队。'
     if (pending) return undefined
     if (!repoInfo) return '请选择代码仓库目录。'
     if (useWorktree && (!repoInfo.safeForWorktree || repoInfo.childRepos?.some(child => !child.safeForWorktree))) {
@@ -602,31 +701,68 @@ function TaskLaunchModalBody({
     ? `并发已满（${activeCount}/${maxConcurrency}），将自动排队。` : undefined)
 
   const createSpaceId = useMemo(() => {
+    if (effectiveTargetSpaceId) return effectiveTargetSpaceId
     if (!isExternalSubject && subject.spaceId) return subject.spaceId
     if (currentSpaceId) return currentSpaceId
     return resolvedSnapshot?.spaces.find((s) => !s.archived)?.id ?? ''
-  }, [currentSpaceId, isExternalSubject, resolvedSnapshot?.spaces, subject.spaceId])
+  }, [currentSpaceId, effectiveTargetSpaceId, isExternalSubject, resolvedSnapshot?.spaces, subject.spaceId])
+
+  const spaceOptions = useMemo(
+    () => availableSpaces.map((space) => ({ value: space.id, label: space.name })),
+    [availableSpaces],
+  )
+  const externalProjectLabel = subject.externalRef?.projectKey?.trim() || subject.externalRef?.projectName?.trim() || ''
+
+  const handleSpaceChange = (nextSpaceId: string): void => {
+    disarmAutoLaunch()
+    setErrorText(null)
+    manualRepoScopeRef.current = ''
+    setSelectedSpaceId(nextSpaceId)
+    setRepoManuallyPicked(false)
+    if (nextSpaceId && nextSpaceId !== initialTargetSpaceId) {
+      setRememberSpaceRule(true)
+    }
+  }
 
   const handleSubmit = async (): Promise<void> => {
     if (!open || submittingRef.current || launching || pending || blocker || !selectedChoice || !repoInfo || !selectedEngine) return
     const epoch = modalEpochRef.current
     disarmAutoLaunch()
-    const request = buildPanelLaunch({
-      subject, snapshot: resolvedSnapshot, choice: selectedChoice, repo: repoInfo, engine: selectedEngine,
-      model, modelOptions: activeEffortOption, runtimeMode: resolvedRuntimeMode,
-      skipInitialTurn, maxConcurrency,
-      intent: 'implement', isolation: effectiveIsolation, branches: plan, userNote,
-      ...(delegateToBot ? { delegatedByBot: { botId: 'cruxbot', botName: 'CruxBot' } } : {}),
-    })
-    if (!request.ok) {
-      setErrorText(request.error)
-      return
-    }
 
     submittingRef.current = true
     setErrorText(null)
     setLaunching(true)
     try {
+      let effectiveSnapshot = resolvedSnapshot
+      let preparedLinkedTask: CruxTask | undefined
+      if (prepareBeforeLaunch) {
+        const prepared = await prepareBeforeLaunch({
+          choice: selectedChoice,
+          ...(effectiveTargetSpaceId ? { spaceId: effectiveTargetSpaceId } : {}),
+          rememberSpaceRule: Boolean(!subject.spaceLocked && rememberSpaceRule && isExternalSubject),
+        })
+        if (epoch !== modalEpochRef.current || !openRef.current) return
+        if (!prepared.ok) {
+          setErrorText(prepared.error)
+          return
+        }
+        preparedLinkedTask = prepared.linkedTask
+        if (prepared.snapshot) effectiveSnapshot = prepared.snapshot
+      }
+
+      const request = buildPanelLaunch({
+        subject, snapshot: effectiveSnapshot, choice: selectedChoice, repo: repoInfo, engine: selectedEngine,
+        model, modelOptions: activeEffortOption, runtimeMode: resolvedRuntimeMode,
+        skipInitialTurn, maxConcurrency,
+        intent: 'implement', isolation: effectiveIsolation, branches: plan, userNote,
+        ...(delegateToBot ? { delegatedByBot: { botId: 'cruxbot', botName: 'CruxBot' } } : {}),
+        ...(preparedLinkedTask ? { linkedTaskOverride: preparedLinkedTask } : {}),
+      })
+      if (!request.ok) {
+        setErrorText(request.error)
+        return
+      }
+
       const result = await launch(request.data)
       if (epoch !== modalEpochRef.current || !openRef.current) return
       if (!result.ok) {
@@ -636,6 +772,19 @@ function TaskLaunchModalBody({
       }
 
       rememberProjectRepo(repoMemKey, repoInfo.repoRoot)
+      if (effectiveTargetSpaceId) {
+        const existingSpaceRepos = readCachedSpaceRepoState(workspaceContext.key, effectiveTargetSpaceId)
+        if (existingSpaceRepos && existingSpaceRepos.repos.length === 0) {
+          void bindSpaceRepoDirect({
+            scopeKey: workspaceContext.key,
+            spaceId: effectiveTargetSpaceId,
+            path: repoInfo.repoRoot,
+            name: repoInfo.repoName,
+            defaultBranch: repoInfo.currentBranch ?? undefined,
+            setAsDefault: true,
+          })
+        }
+      }
       if (branchDraft.remember && plan && useWorktree) rememberBranches(plan.key, plan.members)
       const boundPathNeedsCanonicalHeal = Boolean(
         boundRepoPath &&
@@ -695,26 +844,36 @@ function TaskLaunchModalBody({
   }
 
   const isFullConfig = activeFocusMode === 'full'
-  const showAgentField = isFullConfig
-  const showRepoBlock = isFullConfig || activeFocusMode === 'repo' || activeFocusMode === 'worktree'
-  const showBranchPicker = isFullConfig
-  const showBranchesMatrix = Boolean(plan && repoInfo && plan.rows.length > 0 && (isFullConfig || activeFocusMode === 'branch'))
-  const showEngineField = isFullConfig || activeFocusMode === 'engine'
-  const showPermissionField = isFullConfig
+  const awaitingSpacePick = Boolean(isExternalSubject && availableSpaces.length > 0 && !selectedSpace)
+  const showSpaceField = Boolean(
+    isExternalSubject &&
+    availableSpaces.length > 1 &&
+    !subject.spaceLocked &&
+    (isFullConfig || activeFocusMode === 'space'),
+  )
+  const showAgentField = !awaitingSpacePick && (isFullConfig || activeFocusMode === 'space')
+  const showRepoBlock = !awaitingSpacePick && (isFullConfig || activeFocusMode === 'repo' || activeFocusMode === 'worktree' || (activeFocusMode === 'space' && !repoInfo))
+  const showBranchPicker = !awaitingSpacePick && isFullConfig
+  const showBranchesMatrix = !awaitingSpacePick && Boolean(plan && repoInfo && plan.rows.length > 0 && (isFullConfig || activeFocusMode === 'branch'))
+  const showEngineField = !awaitingSpacePick && (isFullConfig || activeFocusMode === 'engine' || (activeFocusMode === 'space' && !selectedEngine))
+  const showPermissionField = !awaitingSpacePick && isFullConfig
   const showWorktreeToggleFocused =
     activeFocusMode === 'worktree' ||
     (activeFocusMode === 'branch' && !useWorktree && Boolean(plan?.rows.some(row => row.releaseMismatch)))
   const modalHeading =
-    activeFocusMode === 'repo'
-      ? '选择代码仓库'
-      : activeFocusMode === 'branch'
-        ? '确认目标分支'
-        : activeFocusMode === 'engine'
-          ? '选择引擎与模型'
-          : activeFocusMode === 'worktree'
-            ? '确认执行方式'
-            : '启动工作区'
+    activeFocusMode === 'space'
+      ? '选择归属空间'
+      : activeFocusMode === 'repo'
+        ? '选择代码仓库'
+        : activeFocusMode === 'branch'
+          ? '确认目标分支'
+          : activeFocusMode === 'engine'
+            ? '选择引擎与模型'
+            : activeFocusMode === 'worktree'
+              ? '确认执行方式'
+              : '启动工作区'
   const compactContextSummary = [
+    activeFocusMode !== 'space' && selectedSpace ? selectedSpace.name : null,
     selectedChoice?.kind === 'defined_agent'
       ? selectedChoice.agent.name
       : selectedChoice?.kind === 'crew'
@@ -791,7 +950,37 @@ function TaskLaunchModalBody({
           )}
         </div>
 
-        {/* 1. Agent（聚焦单问题态隐藏非必要项） */}
+        {/* 0. 归属空间（仅多空间外部工单未锁定时出现；选定后 Agent 与仓库严格收束到该空间） */}
+        {showSpaceField && (
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="te-popover-field">
+            <span className="te-field-label">归属空间</span>
+            <Select
+              size="sm"
+              value={selectedSpaceId}
+              options={spaceOptions}
+              onChange={handleSpaceChange}
+              placeholder="选择空间"
+              ariaLabel="选择归属空间"
+              className="w-full"
+            />
+          </div>
+          {externalProjectLabel && selectedSpace && (
+            <label className="te-check-inline">
+              <Checkbox
+                checked={rememberSpaceRule}
+                onChange={(checked) => { disarmAutoLaunch(); setRememberSpaceRule(checked) }}
+                ariaLabel={`记住 ${externalProjectLabel} 默认归属「${selectedSpace.name}」`}
+              />
+              <span className="te-check-inline-label">
+                记住 <span className="font-mono">{externalProjectLabel}</span> 默认归属「{selectedSpace.name}」
+              </span>
+            </label>
+          )}
+        </div>
+        )}
+
+        {/* 1. Agent（严格限定当前目标空间，绝不露出其他空间 Agent） */}
         {showAgentField && (
         <div className="te-popover-field">
           <span className="te-field-label">Agent</span>
@@ -840,33 +1029,8 @@ function TaskLaunchModalBody({
               <div className="te-menu-with-avatars py-0.5">
                 {spaceAgents.length > 0 && (
                   <>
-                    <DropdownHeader>{isExternalSubject ? '可用 Agent' : '空间 Agent'}</DropdownHeader>
+                    <DropdownHeader>{selectedSpace ? `${selectedSpace.name} · Agent` : '空间 Agent'}</DropdownHeader>
                     {spaceAgents.map((agent) => (
-                      <DropdownItem
-                        key={agent.id}
-                        selected={choiceKey === `agent:${agent.id}`}
-                        icon={<AgentAvatar avatarId={agent.avatarId} size={20} />}
-                        onClick={() => {
-                          disarmAutoLaunch()
-                          setSelectedInstanceId('')
-                          setSelectedModel('')
-                          setSelectedEffort('')
-                          setRuntimeModeOverride(null)
-                          setChoiceKey(`agent:${agent.id}`)
-                          closeMenu()
-                        }}
-                      >
-                        {agent.name}
-                      </DropdownItem>
-                    ))}
-                  </>
-                )}
-
-                {otherAgents.length > 0 && (
-                  <>
-                    {spaceAgents.length > 0 && <DropdownDivider />}
-                    <DropdownHeader>其他空间 Agent</DropdownHeader>
-                    {otherAgents.map((agent) => (
                       <DropdownItem
                         key={agent.id}
                         selected={choiceKey === `agent:${agent.id}`}
@@ -889,8 +1053,8 @@ function TaskLaunchModalBody({
 
                 {definedCrews.length > 0 && (
                   <>
-                    {(spaceAgents.length > 0 || otherAgents.length > 0) && <DropdownDivider />}
-                    <DropdownHeader>小队</DropdownHeader>
+                    {spaceAgents.length > 0 && <DropdownDivider />}
+                    <DropdownHeader>{selectedSpace ? `${selectedSpace.name} · 小队` : '小队'}</DropdownHeader>
                     {definedCrews.map((crew) => (
                       <DropdownItem
                         key={crew.id}
@@ -1219,11 +1383,12 @@ function TaskLaunchModalBody({
                     onClick={() => {
                       disarmAutoLaunch()
                       const targetRuntimeKind =
-                        selectedEngine?.driverKind === 'claudeCode'
-                          ? 'claude-code'
-                          : selectedEngine?.driverKind === 'codex'
-                            ? 'codex'
-                            : agentSlot.runtimeKind
+                        selectedEngine?.driverKind === 'claudeCode' ||
+                        selectedEngine?.driverKind === 'codex' ||
+                        selectedEngine?.driverKind === 'pi' ||
+                        selectedEngine?.driverKind === 'opencode'
+                          ? selectedEngine.driverKind
+                          : agentSlot.runtimeKind
                       persistAgentRuntimeMode(policyAgent.id, targetRuntimeKind, resolvedRuntimeMode)
                       setRuntimeModeOverride(null)
                     }}

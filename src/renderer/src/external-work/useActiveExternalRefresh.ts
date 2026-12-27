@@ -9,6 +9,7 @@ import { issueProjectChanged, sameTask, sameWorkspace } from './delivery-task'
 import {
   detectExternalBounce,
   resolveEffectiveAutoReopen,
+  resolveEffectiveJiraMilestones,
   resolveTargetCruxStatusId
 } from './jira-space-routing'
 import { externalLiveKey, useExternalWorkLiveCache, type ExternalBounceAlert } from './live-cache'
@@ -66,7 +67,12 @@ export async function refreshSingleLinkedTask(
     if (externalLiveKey(detail.item.ref) !== key || detail.item.ref.connectionRevision !== scope.connectionRevision ||
         issueProjectChanged(task, detail.item.ref)) return false
     const prevCheckpoint = useExternalWorkLiveCache.getState().checkpoints[key]
-    const bounceCheck = detectExternalBounce(prevCheckpoint, detail.item)
+    const platformState = useCollaborationPlatform.getState()
+    const effectiveMilestones = resolveEffectiveJiraMilestones(
+      platformState.jiraGlobalDefaults,
+      platformState.getSpaceJiraMapping(task.spaceId)
+    )
+    const bounceCheck = detectExternalBounce(prevCheckpoint, detail.item, effectiveMilestones)
     const latestComment = detail.comments.length > 0 ? detail.comments[detail.comments.length - 1] : undefined
     let bounceAlert: ExternalBounceAlert | null | undefined = undefined
 

@@ -46,33 +46,6 @@ export class TwoStageBotScheduler {
     this.wakeHandler = fn
   }
 
-  /** 将 planning.ts 等来源的 waiting_runtime 自动化幂等映射为受控定时/等待项 */
-  registerWaitingAutomation(input: {
-    botId: string
-    automationId: string
-    title: string
-    kind?: BotSchedule['kind']
-    waitEventKind?: BotSchedule['waitEventKind']
-    waitTargetRef?: string | null
-    cronExpr?: string | null
-    deadlineAt?: string | null
-    enabled?: boolean
-  }, nowIso = new Date().toISOString()): BotSchedule {
-    return this.storage.upsertSchedule({
-      scheduleId: `auto:${input.automationId}`,
-      botId: input.botId,
-      kind: input.kind ?? (input.waitEventKind ? 'once_wait' : 'cron_look_around'),
-      title: input.title,
-      cronExpr: input.cronExpr ?? null,
-      waitEventKind: input.waitEventKind ?? null,
-      waitTargetRef: input.waitTargetRef ?? null,
-      once: (input.kind ?? (input.waitEventKind ? 'once_wait' : 'cron_look_around')) === 'once_wait',
-      deadlineAt: input.deadlineAt ?? null,
-      enabled: input.enabled ?? true,
-      nextRunAt: nowIso,
-    }, nowIso)
-  }
-
   async pollDue(nowIso = new Date().toISOString(), signal?: AbortSignal): Promise<number> {
     this.storage.markExpiredSchedules(nowIso)
     const due = this.storage.listDueSchedules(nowIso)

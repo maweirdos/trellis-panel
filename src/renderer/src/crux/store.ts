@@ -4,6 +4,7 @@
  */
 import { create } from 'zustand'
 import { api, hasIpc } from '@/api'
+import type { GroupBy } from '@/my/types'
 import { useApp } from '@/store'
 import type {
   CruxID,
@@ -14,9 +15,11 @@ import type {
   CruxSnapshot,
   CruxTask,
   CruxTaskStatus,
+  CruxView,
   CruxViewFilter
 } from '@shared/crux'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
+import type { DesktopApi } from '@shared/types'
 import type { TaskListLocation, WorkReturnContext } from './development/types'
 
 export type CruxModule =
@@ -36,7 +39,33 @@ export type CruxTaskFilterExcludeKey =
 
 export interface CruxTaskFilterState extends CruxViewFilter {
   keyword?: string
+  executorId?: string
   excluded?: Partial<Record<CruxTaskFilterExcludeKey, boolean>>
+}
+
+export function cruxViewGroupByToGroupBy(groupBy: CruxView['groupBy']): GroupBy {
+  return groupBy === 'status' ? 'state' : groupBy
+}
+
+export function groupByToCruxViewGroupBy(groupBy: GroupBy): CruxView['groupBy'] | null {
+  if (groupBy === 'state') return 'status'
+  if (groupBy === 'assignee' || groupBy === 'type' || groupBy === 'priority') return groupBy
+  return null
+}
+
+/** 严格裁剪为后端 saveView 接受的 CruxViewFilter 字段，避免前端临时字段触发 strict 校验失败。 */
+export function sanitizeCruxViewFilter(filter: CruxTaskFilterState): CruxViewFilter {
+  const next: CruxViewFilter = {}
+  const keyword = filter.keyword?.trim()
+  if (keyword) next.keyword = keyword
+  if (filter.statusIds?.length) next.statusIds = [...filter.statusIds]
+  if (filter.typeIds?.length) next.typeIds = [...filter.typeIds]
+  if (filter.labelIds?.length) next.labelIds = [...filter.labelIds]
+  if (filter.assigneeIds?.length) next.assigneeIds = [...filter.assigneeIds]
+  if (filter.priorities?.length) next.priorities = [...filter.priorities]
+  if (filter.iterationId?.trim()) next.iterationId = filter.iterationId.trim()
+  if (filter.projectId?.trim()) next.projectId = filter.projectId.trim()
+  return next
 }
 
 interface CruxState {
@@ -55,7 +84,9 @@ interface CruxState {
   openTaskId: CruxID | null
   createTaskOpen: boolean
   taskFilter: CruxTaskFilterState
-  /** 当前生效的保存视图 id（null = 临时筛选） */
+  /** 当前空间任务列表的分组维度（与保存视图同步） */
+  taskGroupBy: GroupBy
+  /** 当前生效的保存视图 id（null = 全部任务 / 临时筛选） */
   activeViewId: CruxID | null
   bootstrap: () => Promise<void>
   workspaceChanged: (context: CruxWorkspaceContext, refreshUnchanged?: boolean, snapshot?: CruxSnapshot) => void
@@ -65,7 +96,8 @@ interface CruxState {
   openTask: (id: CruxID | null) => void
   setCreateTaskOpen: (open: boolean) => void
   beginCreateTask: (context?: { spaceId?: string; iterationId?: string; triagePending?: boolean }) => void
-  setTaskFilter: (patch: Partial<CruxTaskFilterState>) => void
+  setTaskFilter: (patch: Partial<CruxTaskFilterState>, options?: { replace?: boolean; clearActiveView?: boolean }) => void
+  setTaskGroupBy: (groupBy: GroupBy) => void
   applySavedView: (id: CruxID | null) => void
   run: <T extends { ok: true; data: CruxSnapshot } | { ok: false; error: string }>(
     label: string,
@@ -88,8 +120,52 @@ function sameAuthority(left: CruxWorkspaceContext, right: CruxWorkspaceContext):
     left.authorizationRevision === right.authorizationRevision && (left.state === 'access-revoked') === (right.state === 'access-revoked')
 }
 
-function acceptSnapshot(snapshot: CruxSnapshot, currentSpaceId: string | null): { snapshot: CruxSnapshot; currentSpaceId: string | null } {
-  return { snapshot, currentSpaceId: snapshot.spaces.some((space) => space.id === currentSpaceId) ? currentSpaceId : snapshot.spaces[0]?.id ?? null }
+let lastSyncedActiveSpace: { scopeKey: string; spaceId: string | null } | null = null
+
+function getDesktopSpaceContextApi(): DesktopApi['cruxSpaceContext'] | undefined {
+  if (!hasIpc || !api) return undefined
+  if (typeof window !== 'undefined' && 'crux' in window && window.crux?.cruxSpaceContext) {
+    return window.crux.cruxSpaceContext
+  }
+  return Object.hasOwn(api, 'cruxSpaceContext') ? api.cruxSpaceContext : undefined
+}
+
+function syncActiveSpaceToMain(scopeKey: string, spaceId: string | null): void {
+  if (!scopeKey) return
+  if (lastSyncedActiveSpace && lastSyncedActiveSpace.scopeKey === scopeKey && lastSyncedActiveSpace.spaceId === spaceId) {
+    return
+  }
+  const bridge = getDesktopSpaceContextApi()
+  if (!bridge?.setActiveSpace) return
+  const target = { scopeKey, spaceId }
+  lastSyncedActiveSpace = target
+  void bridge
+    .setActiveSpace(target)
+    .then((res) => {
+      if (!res?.ok && lastSyncedActiveSpace === target) {
+        lastSyncedActiveSpace = null
+      }
+    })
+    .catch(() => {
+      if (lastSyncedActiveSpace === target) {
+        lastSyncedActiveSpace = null
+      }
+    })
+}
+
+function acceptSnapshot(
+  snapshot: CruxSnapshot,
+  currentSpaceId: string | null,
+  activeViewId?: string | null
+): { snapshot: CruxSnapshot; currentSpaceId: string | null; activeViewId?: string | null } {
+  const resolvedSpaceId = snapshot.spaces.some((space) => space.id === currentSpaceId)
+    ? currentSpaceId
+    : snapshot.spaces[0]?.id ?? null
+  if (activeViewId === undefined) return { snapshot, currentSpaceId: resolvedSpaceId }
+  const keepView = Boolean(
+    activeViewId && snapshot.views.some((view) => view.id === activeViewId && view.spaceId === resolvedSpaceId)
+  )
+  return { snapshot, currentSpaceId: resolvedSpaceId, activeViewId: keepView ? activeViewId : null }
 }
 
 export const useCrux = create<CruxState>()((set, get) => ({
@@ -108,6 +184,7 @@ export const useCrux = create<CruxState>()((set, get) => ({
   openTaskId: null,
   createTaskOpen: false,
   taskFilter: {},
+  taskGroupBy: 'state',
   activeViewId: null,
 
   workspaceChanged: (context, refreshUnchanged = true, snapshot) => {
@@ -119,7 +196,7 @@ export const useCrux = create<CruxState>()((set, get) => ({
       workspaceTicket++
       set({ workspaceContext: context, snapshot: null,
         loadError: context.state === 'access-revoked' ? '共享空间的访问权限已失效，请重新登录核对。' : null,
-        openTaskId: null, createTaskOpen: false, createTaskContext: null, taskFilter: {}, activeViewId: null })
+        openTaskId: null, createTaskOpen: false, createTaskContext: null, taskFilter: {}, taskGroupBy: 'state', activeViewId: null })
     } else if (context.state !== 'local' && context.revision === current.revision && get().snapshot) {
       // Progress hints and pending-command changes update their own readers. A full
       // refresh here would turn every read acknowledgement into another read.
@@ -131,7 +208,7 @@ export const useCrux = create<CruxState>()((set, get) => ({
       if (pendingWrites || switchingWorkspace) pendingRefresh = true
       else if (snapshot && context.state === 'connected') {
         snapshotTicket++
-        set({ ...acceptSnapshot(snapshot, changed ? null : get().currentSpaceId), workspaceContext: context, loadError: null })
+        set({ ...acceptSnapshot(snapshot, changed ? null : get().currentSpaceId, changed ? null : get().activeViewId), workspaceContext: context, loadError: null })
       } else if (!changed && context.state === 'connected' && snapshotRead?.ticket === snapshotTicket) {
         // Desktop may announce the revision of our own read before its IPC response arrives.
         snapshotRead.requiredRevision = Math.max(snapshotRead.requiredRevision, context.revision)
@@ -171,8 +248,8 @@ export const useCrux = create<CruxState>()((set, get) => ({
           }
           const changed = context.key !== get().workspaceContext.key
           if (changed) workspaceTicket++
-          set({ ...acceptSnapshot(result.data, changed ? null : get().currentSpaceId), workspaceContext: context, loadError: null,
-            ...(changed ? { openTaskId: null, createTaskOpen: false, taskFilter: {}, activeViewId: null } : {}) })
+          set({ ...acceptSnapshot(result.data, changed ? null : get().currentSpaceId, changed ? null : get().activeViewId), workspaceContext: context, loadError: null,
+            ...(changed ? { openTaskId: null, createTaskOpen: false, taskFilter: {}, taskGroupBy: 'state', activeViewId: null } : {}) })
         }
         else if (result.context?.state === 'offline' && sameAuthority(result.context, get().workspaceContext) && get().snapshot) {
           set({ workspaceContext: result.context })
@@ -200,8 +277,8 @@ export const useCrux = create<CruxState>()((set, get) => ({
       if (generation !== sessionGeneration) return false
       if (ticket !== snapshotTicket && (!result.ok || !result.context || !sameAuthority(result.context, get().workspaceContext))) return false
       if (!result.ok) { useApp.getState().pushToast({ kind: 'error', title: '切换协作空间', body: result.error }); return false }
-      set({ ...acceptSnapshot(result.data, null), workspaceContext: result.context ?? get().workspaceContext, loadError: null,
-        openTaskId: null, createTaskOpen: false, taskFilter: {}, activeViewId: null })
+      set({ ...acceptSnapshot(result.data, null, null), workspaceContext: result.context ?? get().workspaceContext, loadError: null,
+        openTaskId: null, createTaskOpen: false, taskFilter: {}, taskGroupBy: 'state', activeViewId: null })
       return true
     } catch (error) {
       if (generation === sessionGeneration) useApp.getState().pushToast({ kind: 'error', title: '切换协作空间', body: error instanceof Error ? error.message : String(error) })
@@ -216,24 +293,32 @@ export const useCrux = create<CruxState>()((set, get) => ({
   },
 
   setModule: (module) => set({ module, openTaskId: null, createTaskOpen: false }),
-  setCurrentSpace: (id) => set({ currentSpaceId: id, activeViewId: null, taskFilter: {}, openTaskId: null, createTaskOpen: false }),
+  setCurrentSpace: (id) => set({ currentSpaceId: id, activeViewId: null, taskFilter: {}, taskGroupBy: 'state', openTaskId: null, createTaskOpen: false }),
   setCreateTaskOpen: (createTaskOpen) => set({ createTaskOpen, createTaskContext: null }),
   beginCreateTask: (context) => set({ createTaskOpen: true, createTaskContext: context ?? null }),
   openTask: (id) => {
     const state = get()
     const task = id ? state.snapshot?.tasks.find((item) => item.id === id) : undefined
-    set({ openTaskId: id, ...(task && task.spaceId !== state.currentSpaceId ? { currentSpaceId: task.spaceId, taskFilter: {}, activeViewId: null } : {}) })
+    set({ openTaskId: id, ...(task && task.spaceId !== state.currentSpaceId ? { currentSpaceId: task.spaceId, taskFilter: {}, taskGroupBy: 'state', activeViewId: null } : {}) })
   },
-  setTaskFilter: (patch) => set((s) => ({ taskFilter: { ...s.taskFilter, ...patch }, activeViewId: null })),
+  setTaskFilter: (patch, options) => set((s) => ({
+    taskFilter: options?.replace ? { ...patch } : { ...s.taskFilter, ...patch },
+    ...(options?.clearActiveView ? { activeViewId: null } : {})
+  })),
+  setTaskGroupBy: (taskGroupBy) => set({ taskGroupBy }),
   applySavedView: (id) => {
     const state = get()
     if (!id) {
-      set({ activeViewId: null })
+      set({ activeViewId: null, taskFilter: {}, taskGroupBy: 'state' })
       return
     }
     const view = state.snapshot?.views.find((v) => v.id === id)
     if (!view || view.spaceId !== state.currentSpaceId) return
-    set({ activeViewId: id, taskFilter: { ...view.filter } })
+    set({
+      activeViewId: id,
+      taskFilter: { ...view.filter },
+      taskGroupBy: cruxViewGroupByToGroupBy(view.groupBy)
+    })
   },
 
   run: async (label, call) => {
@@ -260,7 +345,7 @@ export const useCrux = create<CruxState>()((set, get) => ({
         const state = get()
         const context = 'context' in result ? result.context as CruxWorkspaceContext | undefined : undefined
         if (context && context.key !== state.workspaceContext.key) return null
-        set({ ...acceptSnapshot(result.data, state.currentSpaceId), workspaceContext: context ?? state.workspaceContext, loadError: null,
+        set({ ...acceptSnapshot(result.data, state.currentSpaceId, state.activeViewId), workspaceContext: context ?? state.workspaceContext, loadError: null,
           openTaskId: result.data.tasks.some((task) => task.id === state.openTaskId) ? state.openTaskId : null })
       }
       else {
@@ -286,6 +371,17 @@ export const useCrux = create<CruxState>()((set, get) => ({
   }
 }))
 
+useCrux.subscribe((state, prev) => {
+  if (
+    state.currentSpaceId !== prev.currentSpaceId ||
+    state.workspaceContext.key !== prev.workspaceContext.key
+  ) {
+    if (state.snapshot || state.currentSpaceId !== null) {
+      syncActiveSpaceToMain(state.workspaceContext.key, state.currentSpaceId)
+    }
+  }
+})
+
 export function attachWorkspaceSession(context: CruxWorkspaceContext, current: () => boolean): () => void {
   const initial = useCrux.getInitialState()
   function reset(): void {
@@ -296,6 +392,7 @@ export function attachWorkspaceSession(context: CruxWorkspaceContext, current: (
     pendingRefresh = false
     switchingWorkspace = false
     writeQueue = Promise.resolve()
+    lastSyncedActiveSpace = null
     useApp.setState({ toasts: [] })
   }
   reset()
@@ -434,6 +531,9 @@ export function applyTaskFilter(tasks: CruxTask[], snapshot: CruxSnapshot, filte
     if (filter.projectId) {
       const hit = task.projectId === filter.projectId
       if (ex.projectId ? hit : !hit) return false
+    }
+    if (filter.executorId) {
+      if (task.executor?.id !== filter.executorId) return false
     }
     return true
   })

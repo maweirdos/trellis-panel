@@ -116,8 +116,9 @@ function CodeProjectPrompt(): JSX.Element {
 export function ChatPage({ active, embeddedCrux }: { active: boolean; embeddedCrux?: EmbeddedCruxChatConfig }): JSX.Element {
   const privateMode = useMy(state => state.chatWorkdirMode)
   const agentMode = useAgentChatBridge(state => state.workdirMode)
+  const agentDirectoryPath = useAgentChatBridge(state => state.directoryPath)
   const directoryMode = (embeddedCrux ? agentMode : privateMode) === 'directory'
-  const root = useApp((state) => state.snapshot?.meta.root)
+  const appRoot = useApp((state) => state.snapshot?.meta.root)
   const activeCodeTarget = useConversationNavigation((state) => state.activeCodeTarget)
   if (embeddedCrux?.lockedThread) {
     const locked = embeddedCrux.lockedThread
@@ -141,9 +142,14 @@ export function ChatPage({ active, embeddedCrux }: { active: boolean; embeddedCr
       />
       <StartupContentCommit active={active} />
     </>
+  } else if (embeddedCrux) {
+    // 空间 Agent 对话仅使用统一解析出的 Agent/空间绑定目录，绝不静默回退到无关的全局 appRoot。
+    content = directoryMode && agentDirectoryPath
+      ? <><ThreadRouteView root={agentDirectoryPath} source="code" embeddedCrux={embeddedCrux} /><StartupContentCommit active={active} /></>
+      : <WorkConversation active={active} embeddedCrux={embeddedCrux} />
   } else if (!directoryMode) content = <WorkConversation active={active} embeddedCrux={embeddedCrux} />
-  else if (!root) content = <><CodeProjectPrompt /><StartupContentCommit active={active} /></>
-  else content = <><ThreadRouteView root={root} source="code" embeddedCrux={embeddedCrux} /><StartupContentCommit active={active} /></>
+  else if (!appRoot) content = <><CodeProjectPrompt /><StartupContentCommit active={active} /></>
+  else content = <><ThreadRouteView root={appRoot} source="code" embeddedCrux={embeddedCrux} /><StartupContentCommit active={active} /></>
   return <LazyStage variant="page" showFallback={active} animateOnlyAfterLoad>
     {content}
   </LazyStage>

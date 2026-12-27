@@ -1,5 +1,5 @@
 import type { WorkspaceGrant } from '@shared/daemon'
-import type { DingAccount, DingAssistant, DingExecution, DingInput, DingMethod, DingOutput } from '@shared/dingtalk-integration'
+import type { DINGTALK_DAEMON, DingAccount, DingAssistant, DingExecution, DingInput, DingOutput } from '@shared/dingtalk-integration'
 import type { DingTalkRepository } from './repository'
 import type { DingTalkStreamFactory } from './stream'
 
@@ -18,11 +18,19 @@ export interface DingTalkExecutionPort {
   /** Verify that the saved profile/runtime is actually selectable in this scope. */
   validate(workspace: WorkspaceGrant, runtimeId: string, profileId: string): Promise<void>
 }
+export interface DingTalkPersonalTokens {
+  accessToken: string
+  refreshToken?: string
+  expiresAt: number
+}
 export interface DingTalkPersonalPort {
   setup(): { available: boolean; serviceBinding: string | null; linkPreview: 'unavailable' | 'needs-setup' | 'ready'; detail: string }
   begin(input: { nativeSubject: string; appId: string; appRevision: number; appKey: string; corpId: string; requestId: string }, signal: AbortSignal): Promise<{ authorizationId: string; expiresAt: number; browserUrl: string }>
+  waitForCallback?(authorizationId: string, signal: AbortSignal): Promise<void>
+  cancel?(authorizationId: string): void
+  close?(): void
   /** The service, not a browser-entered staff ID, supplies vendor-verified identity. */
-  claim(input: { nativeSubject: string; appId: string; appRevision: number; authorizationId: string }, signal: AbortSignal): Promise<{ unionId: string; staffId: string; corpId: string; displayName: string; serviceBinding: string }>
+  claim(input: { nativeSubject: string; appId: string; appRevision: number; authorizationId: string }, signal: AbortSignal): Promise<{ unionId: string; staffId: string; corpId: string; displayName: string; serviceBinding: string; tokens?: DingTalkPersonalTokens }>
   unlink(account: DingAccount, signal: AbortSignal): Promise<void>
 }
 export interface DingTalkBotGatewayPort {
@@ -85,6 +93,10 @@ export interface DingTalkBotGatewayPort {
   recordBotLoopDrop?(channel: 'dingtalk', connectionId: string): void
 }
 
+export interface DingTalkChatPort {
+  (input: { text: string; senderName?: string; workspaceRoot?: string; signal?: AbortSignal }): Promise<string>
+}
+
 export interface DingTalkPorts {
   repository: DingTalkRepository
   workspace: DingTalkWorkspacePort
@@ -92,12 +104,13 @@ export interface DingTalkPorts {
   execution?: DingTalkExecutionPort
   personal?: DingTalkPersonalPort
   botGateway?: DingTalkBotGatewayPort
+  chat?: DingTalkChatPort
   openBrowser?(url: string): Promise<void>
   fetch?: (input: string, init: RequestInit) => Promise<Response>
   changed?(): void
   networkKey?(): string
 }
-export type DingTalkActions = { [M in Exclude<DingMethod, 'cancelRead'>]: (input: DingInput<M>, signal?: AbortSignal) => Promise<DingOutput<M>> }
+export type DingTalkActions = { [M in keyof typeof DINGTALK_DAEMON]: (input: DingInput<M>, signal?: AbortSignal) => Promise<DingOutput<M>> }
 export interface DingTalkStreamOwner {
   sync(assistants: readonly DingAssistant[]): Promise<void>
   stopApp(appId: string): Promise<void>

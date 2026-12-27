@@ -4,7 +4,9 @@ import { ipcFail, IpcErrorCode, type IpcFail } from './ipc-errors'
 
 export const DINGTALK_WORKSPACE_VERSION = 1 as const
 export const DINGTALK_STREAM_VERSION = '2.1.5' as const
+export const DINGTALK_OAUTH_REDIRECT_URI = 'http://127.0.0.1:17654/oauth/callback/dingtalk' as const
 export const dingId = z.string().min(1).max(256).regex(/^[^\u0000-\u001f\u007f]+$/)
+export const dingOptionalId = z.string().max(256).regex(/^[^\u0000-\u001f\u007f]*$/)
 const revision = z.number().int().nonnegative().safe()
 const time = z.number().int().nonnegative().safe()
 const uuid = z.string().uuid()
@@ -13,7 +15,7 @@ const uuid = z.string().uuid()
 export const dingWorkspaceGrantSchema: z.ZodType<WorkspaceGrant> = z.object({ workspaceId: z.string().min(1).max(128), root: z.string().min(1).max(4096), grantId: uuid, revision: z.number().int().positive().safe() }).strict()
 export const dingAppSchema = z.object({
   id: uuid, revision: revision, name: z.string().min(1).max(120), appKey: dingId,
-  corpId: dingId, robotCode: dingId, hasSecret: z.boolean(),
+  corpId: dingOptionalId, robotCode: dingId, hasSecret: z.boolean(),
   state: z.enum(['unverified', 'credentials-verified', 'degraded', 'revoked']),
   checkedAt: time.nullable(), observedCorpId: dingId.nullable(), detail: z.string().max(400)
 }).strict()
@@ -62,11 +64,30 @@ export const dingPersonalSetupSchema = z.object({
   available: z.boolean(), serviceBinding: dingId.nullable(),
   linkPreview: z.enum(['unavailable', 'needs-setup', 'ready']), detail: z.string().max(400)
 }).strict()
+export const dingPairingSchema = z.object({
+  appId: uuid,
+  appRevision: revision,
+  code: z.string().regex(/^[0-9]{6}$/),
+  expiresAt: time,
+  streamState: z.enum(['stopped', 'connecting', 'registered', 'retrying', 'blocked', 'degraded']),
+  streamDetail: z.string().max(400)
+}).strict()
+export const dingRegistrationAttemptSchema = z.object({
+  id: uuid,
+  status: z.enum(['starting', 'pending', 'scanned', 'verifying', 'connected', 'failed', 'expired', 'cancelled']),
+  url: z.string().url().max(4096).nullable(),
+  qrDataUrl: z.string().max(120000).nullable(),
+  userCode: z.string().max(64).nullable(),
+  expiresAt: time.nullable(),
+  detail: z.string().max(400),
+  app: dingAppSchema.nullable()
+}).strict()
 export const dingSnapshotSchema = z.object({
   version: z.literal(1), nativeSubject: dingId, workspace: dingWorkspaceGrantSchema.nullable(),
   apps: z.array(dingAppSchema).max(50), accounts: z.array(dingAccountSchema).max(100),
   assistants: z.array(dingAssistantSchema).max(100), notifications: z.array(dingNotificationSchema).max(50),
-  personal: dingPersonalSetupSchema, executionAvailable: z.boolean(), streamAvailable: z.boolean()
+  personal: dingPersonalSetupSchema, executionAvailable: z.boolean(), streamAvailable: z.boolean(),
+  pairings: z.array(dingPairingSchema).max(50).optional()
 }).strict()
 const scope = z.object({ expectedRoot: z.string().min(1).max(4096).nullable() }).strict()
 const app = scope.extend({ appId: uuid, revision })
@@ -78,12 +99,23 @@ export const dingPreviewSchema = z.object({
 }).strict()
 export const dingtalkRequests = {
   snapshot: scope,
-  saveApp: scope.extend({ id: uuid.nullable(), revision, name: z.string().min(1).max(120), appKey: dingId, corpId: dingId, robotCode: dingId, secret }),
+  saveApp: scope.extend({
+    id: uuid.nullable(), revision, name: z.string().trim().min(1).max(120).optional(),
+    appKey: dingId, corpId: dingOptionalId.optional(), robotCode: dingOptionalId.optional(),
+    secret, verify: z.boolean().optional()
+  }),
   verifyApp: app, revokeApp: app,
-  authorizeAccount: app.extend({ requestId: uuid }),
+  authorizeAccount: app.extend({
+    requestId: uuid,
+    mode: z.enum(['oauth', 'oauth-begin', 'oauth-wait', 'oauth-cancel', 'pairing', 'cancel-pairing']).optional(),
+    authorizationId: uuid.optional()
+  }),
   claimAccount: app.extend({ authorizationId: uuid }),
   unlinkAccount: scope.extend({ accountId: uuid, revision }),
-  saveAssistant: scope.extend({ id: uuid.nullable(), revision, appId: uuid, appRevision: revision, name: z.string().min(1).max(120), policy: dingPolicySchema }),
+  saveAssistant: scope.extend({
+    id: uuid.nullable(), revision, appId: uuid, appRevision: revision,
+    name: z.string().min(1).max(120), policy: dingPolicySchema, enabled: z.boolean().optional()
+  }),
   setAssistant: assistant.extend({ enabled: z.boolean() }), retryAssistant: assistant,
   setNotifications: app.extend({ expectedRevision: revision, enabled: z.boolean() }),
   previewNotification: app.extend({ accountId: uuid, title: z.string().min(1).max(120), body: z.string().min(1).max(4000) }),
@@ -93,16 +125,26 @@ export const dingtalkRequests = {
   inbox: scope.extend({ assistantId: uuid, after: uuid.nullable(), limit: z.number().int().min(1).max(50) }),
   execute: scope.extend({ receiptId: uuid, assistantRevision: revision }),
   queryExecution: scope.extend({ receiptId: uuid }), cancelExecution: scope.extend({ receiptId: uuid }),
-  cancelRead: z.object({ requestId: uuid }).strict()
+  cancelRead: z.object({ requestId: uuid }).strict(),
+  beginRegistration: scope.extend({ name: z.string().trim().min(1).max(120).optional() }),
+  registrationStatus: z.object({ attemptId: uuid }).strict(),
+  cancelRegistration: z.object({ attemptId: uuid }).strict()
 } as const
 export const dingtalkResults = {
   snapshot: dingSnapshotSchema, saveApp: dingAppSchema, verifyApp: dingAppSchema, revokeApp: dingAppSchema,
-  authorizeAccount: z.object({ authorizationId: uuid, expiresAt: time }).strict(), claimAccount: dingAccountSchema, unlinkAccount: z.null(),
+  authorizeAccount: z.object({
+    authorizationId: uuid,
+    expiresAt: time,
+    browserUrl: z.string().url().max(4096).optional(),
+    pairingCode: z.string().regex(/^[0-9]{6}$/).optional(),
+    streamState: z.enum(['stopped', 'connecting', 'registered', 'retrying', 'blocked', 'degraded']).optional()
+  }).strict(), claimAccount: dingAccountSchema, unlinkAccount: z.null(),
   saveAssistant: dingAssistantSchema, setAssistant: dingAssistantSchema, retryAssistant: dingAssistantSchema,
   setNotifications: dingNotificationSchema, previewNotification: dingPreviewSchema, sendNotification: dingDeliverySchema,
   deliveries: z.object({ items: z.array(dingDeliverySchema).max(50), next: uuid.nullable() }).strict(), reconcileDelivery: dingDeliverySchema,
   inbox: z.object({ items: z.array(dingInboxSchema).max(50), next: uuid.nullable() }).strict(),
-  execute: dingInboxSchema, queryExecution: dingInboxSchema, cancelExecution: dingInboxSchema, cancelRead: z.null()
+  execute: dingInboxSchema, queryExecution: dingInboxSchema, cancelExecution: dingInboxSchema, cancelRead: z.null(),
+  beginRegistration: dingRegistrationAttemptSchema, registrationStatus: dingRegistrationAttemptSchema, cancelRegistration: dingRegistrationAttemptSchema
 } as const
 export type DingMethod = keyof typeof dingtalkRequests
 export type DingInput<M extends DingMethod> = z.infer<(typeof dingtalkRequests)[M]>
@@ -115,7 +157,8 @@ export const DINGTALK_IPC = {
   saveAssistant: 'dingtalk:saveAssistant', setAssistant: 'dingtalk:setAssistant', retryAssistant: 'dingtalk:retryAssistant',
   setNotifications: 'dingtalk:setNotifications', previewNotification: 'dingtalk:previewNotification', sendNotification: 'dingtalk:sendNotification',
   deliveries: 'dingtalk:deliveries', reconcileDelivery: 'dingtalk:reconcileDelivery', inbox: 'dingtalk:inbox',
-  execute: 'dingtalk:execute', queryExecution: 'dingtalk:queryExecution', cancelExecution: 'dingtalk:cancelExecution', cancelRead: 'dingtalk:cancelRead'
+  execute: 'dingtalk:execute', queryExecution: 'dingtalk:queryExecution', cancelExecution: 'dingtalk:cancelExecution', cancelRead: 'dingtalk:cancelRead',
+  beginRegistration: 'dingtalk:beginRegistration', registrationStatus: 'dingtalk:registrationStatus', cancelRegistration: 'dingtalk:cancelRegistration'
 } as const satisfies Record<DingMethod, string>
 /** Main mounts these in its explicit authenticated daemon method allowlist. */
 export const DINGTALK_DAEMON = {
@@ -125,7 +168,7 @@ export const DINGTALK_DAEMON = {
   setNotifications: 'dingtalk.workspace.setNotifications', previewNotification: 'dingtalk.workspace.previewNotification', sendNotification: 'dingtalk.workspace.sendNotification',
   deliveries: 'dingtalk.workspace.deliveries', reconcileDelivery: 'dingtalk.workspace.reconcileDelivery', inbox: 'dingtalk.workspace.inbox',
   execute: 'dingtalk.workspace.execute', queryExecution: 'dingtalk.workspace.queryExecution', cancelExecution: 'dingtalk.workspace.cancelExecution'
-} as const satisfies Record<Exclude<DingMethod, 'cancelRead'>, string>
+} as const satisfies Record<Exclude<DingMethod, 'cancelRead' | 'beginRegistration' | 'registrationStatus' | 'cancelRegistration'>, string>
 export const DINGTALK_RPC_REQUESTS = {
   'dingtalk.workspace.snapshot': dingtalkRequests.snapshot, 'dingtalk.workspace.saveApp': dingtalkRequests.saveApp,
   'dingtalk.workspace.verifyApp': dingtalkRequests.verifyApp, 'dingtalk.workspace.revokeApp': dingtalkRequests.revokeApp,
@@ -169,7 +212,16 @@ export function createDingTalkBridge(invoke: (channel: string, input: unknown) =
     const data = z.object({ ok: z.literal(true), data: z.unknown() }).parse(reply).data
     return { ok: true, data: dingtalkResults[method].parse(data) as DingOutput<M> }
   }
-  return { version: 1, snapshot: i => call('snapshot', i), saveApp: i => call('saveApp', i), verifyApp: i => call('verifyApp', i), revokeApp: i => call('revokeApp', i), authorizeAccount: i => call('authorizeAccount', i), claimAccount: i => call('claimAccount', i), unlinkAccount: i => call('unlinkAccount', i), saveAssistant: i => call('saveAssistant', i), setAssistant: i => call('setAssistant', i), retryAssistant: i => call('retryAssistant', i), setNotifications: i => call('setNotifications', i), previewNotification: i => call('previewNotification', i), sendNotification: i => call('sendNotification', i), deliveries: i => call('deliveries', i), reconcileDelivery: i => call('reconcileDelivery', i), inbox: i => call('inbox', i), execute: i => call('execute', i), queryExecution: i => call('queryExecution', i), cancelExecution: i => call('cancelExecution', i), cancelRead: i => call('cancelRead', i) }
+  return {
+    version: 1,
+    snapshot: i => call('snapshot', i), saveApp: i => call('saveApp', i), verifyApp: i => call('verifyApp', i), revokeApp: i => call('revokeApp', i),
+    authorizeAccount: i => call('authorizeAccount', i), claimAccount: i => call('claimAccount', i), unlinkAccount: i => call('unlinkAccount', i),
+    saveAssistant: i => call('saveAssistant', i), setAssistant: i => call('setAssistant', i), retryAssistant: i => call('retryAssistant', i),
+    setNotifications: i => call('setNotifications', i), previewNotification: i => call('previewNotification', i), sendNotification: i => call('sendNotification', i),
+    deliveries: i => call('deliveries', i), reconcileDelivery: i => call('reconcileDelivery', i), inbox: i => call('inbox', i),
+    execute: i => call('execute', i), queryExecution: i => call('queryExecution', i), cancelExecution: i => call('cancelExecution', i), cancelRead: i => call('cancelRead', i),
+    beginRegistration: i => call('beginRegistration', i), registrationStatus: i => call('registrationStatus', i), cancelRegistration: i => call('cancelRegistration', i)
+  }
 }
 export type DingApp = z.infer<typeof dingAppSchema>
 export type DingAccount = z.infer<typeof dingAccountSchema>
@@ -179,3 +231,5 @@ export type DingInbox = z.infer<typeof dingInboxSchema>
 export type DingExecution = z.infer<typeof dingExecutionSchema>
 export type DingDelivery = z.infer<typeof dingDeliverySchema>
 export type DingPreview = z.infer<typeof dingPreviewSchema>
+export type DingPairing = z.infer<typeof dingPairingSchema>
+export type DingRegistrationAttempt = z.infer<typeof dingRegistrationAttemptSchema>

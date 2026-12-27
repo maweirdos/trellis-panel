@@ -89,6 +89,7 @@ export interface CruxAutomationRuntimeState {
   readonly managedWorkspacePath: string
   readonly recentDirectories: readonly string[]
   readonly activeRuns: readonly CruxAutomationLiveRun[]
+  readonly teamRunsByAutomation?: Record<string, CruxAutomationRun[]>
   readonly timeZone: string
 }
 

@@ -80,14 +80,15 @@ async function checkIncoming(root: string, head: string, tree: string, paths: st
 }
 
 async function checkPublication(state: RepositoryState, indexFile: string, tree: string): Promise<void> {
+  const kept = new Set(state.snapshot.unstaged.map(item => item.path))
   const { repoRoot, head } = state.snapshot
   const [actual, pending, reference] = await Promise.all([
     runGit(repoRoot, ['write-tree'], { indexFile }),
-    runGit(repoRoot, ['diff', '--no-ext-diff', '--no-textconv', '--quiet', tree, '--'], { indexFile, allowFailure: true }),
+    runGit(repoRoot, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--name-only', '-z', tree, '--'], { indexFile, allowFailure: true }),
     runGit(repoRoot, ['rev-parse', 'HEAD', '--symbolic-full-name', 'HEAD']),
   ])
   const [current, ref] = reference.stdout.trimEnd().split(/\r?\n/)
-  if (actual.stdout.trim() !== tree || pending.code !== 0 || current !== head || ref !== state.headRef) {
+  if (actual.stdout.trim() !== tree || pending.code !== 0 || pending.stdout.split('\0').some(path => path && !kept.has(path)) || current !== head || ref !== state.headRef) {
     manual('合入期间原分支、文件或暂存区发生变化')
   }
 }
@@ -108,8 +109,9 @@ export async function integrate(
     }
     return await context.enqueue(selected, async () => {
       const state = await context.checked(selected, revision, options)
-      const { head, branch, repoRoot, clean } = state.snapshot
-      if (canonicalDirectory(repoRoot) !== selected || !head || !branch || !state.headRef || !clean) {
+      const { head, branch, repoRoot, clean, staged, unstaged, untracked } = state.snapshot
+      const beside = options.besideChanges === true && staged.length === 0
+      if (canonicalDirectory(repoRoot) !== selected || !head || !branch || !state.headRef || !clean && !beside) {
         throw new GitWorkspaceError(IpcErrorCode.Conflict, '请选择已检出目标分支且工作区干净的仓库根目录')
       }
       assertSwitchable(state)
@@ -135,6 +137,8 @@ export async function integrate(
       }
       const sign = diverged && await signingRequired(repoRoot)
       const paths = await changedTreePaths(repoRoot, head, tree)
+      const edited = new Set([...unstaged.map(item => item.path), ...untracked])
+      if (paths.some(path => edited.has(path))) manual('合入内容涉及尚未提交的文件')
       const { added, removed } = await checkIncoming(repoRoot, head, tree, paths)
       await guardContext(options)
       const summary = `${diverged ? '双亲合并' : '快进合入'} ${sourceHead}\n目标 ${branch} ${head}`
@@ -164,6 +168,8 @@ export async function integrate(
         transaction.assertCurrent()
         checkAbsentFiles(repoRoot, added)
         // Hold the live index lock until both the explicit branch CAS and index publication finish.
+        // Files edited back to what they were keep stale timestamps, which read-tree takes for local changes.
+        await runGit(repoRoot, ['update-index', '-q', '--refresh'], { indexFile, allowFailure: true })
         await runGit(repoRoot, ['read-tree', '-m', '-u', '--no-recurse-submodules', head, candidate], { indexFile })
         checkedOut = true
         await checkPublication(state, indexFile, tree)
@@ -202,7 +208,8 @@ export async function integrate(
         throw failure
       }
       const result = await context.success(selected, diverged ? '已完成双亲合并' : '已快进到所选提交', committed)
-      if (result.ok && (result.snapshot.head !== candidate || result.snapshot.branch !== branch || !result.snapshot.clean)) {
+      if (result.ok && (result.snapshot.head !== candidate || result.snapshot.branch !== branch 
+        || JSON.stringify([result.snapshot.staged, result.snapshot.unstaged, result.snapshot.untracked]) !== JSON.stringify([staged, unstaged, untracked]))) {
         throw new GitWorkspaceError(IpcErrorCode.Conflict, '合入后分支或文件发生变化，请重新核对', { committed, mutationCompleted: true })
       }
       return result

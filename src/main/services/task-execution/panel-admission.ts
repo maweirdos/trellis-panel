@@ -2,11 +2,13 @@ import { cruxStableWorkspaceGeneration, cruxWorkspaceSnapshot, cruxWorkspaceStat
 import { peekSnapshot } from '@main/services/crux/store'
 import { checkedDirectory, directoryIdentity, hash, pathKey } from '@main/services/private-conversations/files'
 import { effectiveTaskDescription, type CruxSnapshot } from '@shared/crux'
+import { normalizeAgentRuntimeKind, type SpaceKnowledgeScope } from '@shared/space-context'
 import {
   isExternalPanelTask,
   sameTaskExternalRef,
   PANEL_READONLY_UNAVAILABLE,
   PANEL_TEAM_UNAVAILABLE,
+  type TaskExecutionExecutor,
   type TaskExecutionLaunchBinding,
   type TaskExecutionLaunchRequest,
   type TaskExecutionLinkedTask,
@@ -15,6 +17,27 @@ import {
 } from '@shared/task-execution-session'
 
 type Source = TaskExecutionLaunchRequest | TaskExecutionSession
+
+export type PanelNormalizedDriverKind = NonNullable<ReturnType<typeof normalizeAgentRuntimeKind>>
+
+export interface PanelExecutorProfile {
+  readonly agentId: string
+  readonly runtimeKind: PanelNormalizedDriverKind | null
+  readonly knowledgeScope?: SpaceKnowledgeScope
+  readonly kbCollectionIds?: readonly string[]
+}
+
+export function resolvePanelExecutorAgentId(executor: TaskExecutionExecutor): string | undefined {
+  return executor.kind === 'defined_agent' ? executor.agentId : executor.captainAgentId
+}
+
+/** 统一归一化面板支持的 4 套原生执行引擎（含历史 `claude-code` / `claude` 别名）。 */
+export function normalizePanelDriverKind(kind?: string | null): PanelNormalizedDriverKind | null {
+  const trimmed = kind?.trim()
+  if (!trimmed) return null
+  if (trimmed === 'claude') return 'claudeCode'
+  return normalizeAgentRuntimeKind(trimmed)
+}
 
 export function assertPanelPurpose(source: Source): void {
   const isolation = 'workspace' in source ? source.workspace.isolation : source.isolation
@@ -27,17 +50,30 @@ export interface PanelSource {
   continuationDigest?: string
   brief?: { acceptanceCriteria: string[]; confirmedNotes: string[] }
   linkedTask?: TaskExecutionLinkedTask
+  executorProfile?: PanelExecutorProfile
 }
 
-function validateExecutorInSnapshot(source: Source, snapshot: CruxSnapshot) {
+function validateExecutorInSnapshot(
+  source: Source,
+  snapshot: CruxSnapshot,
+  expectedSpaceId?: string,
+) {
+  const isNewLaunch = !('workspace' in source)
+  const enforceSpace = isNewLaunch && Boolean(expectedSpaceId && !expectedSpaceId.startsWith('external:'))
   const executor = source.executor
   const crew = executor.kind === 'crew' ? snapshot.crews.find(item => item.id === executor.crewId) : undefined
   if (executor.kind === 'crew' && (!crew || crew.archived || crew.captain.kind !== 'agent' ||
     crew.captain.id !== executor.captainAgentId)) throw new Error('小队或队长已变化，请重新选择执行者。')
-  const agentId = executor.kind === 'defined_agent' ? executor.agentId : executor.captainAgentId
+  if (enforceSpace && crew && crew.spaceId !== expectedSpaceId) {
+    throw new Error('所选小队不属于当前任务所在空间，请重新选择。')
+  }
+  const agentId = resolvePanelExecutorAgentId(executor)
   const agent = snapshot.agents.find(item => item.id === agentId)
   if (!agent?.enabled || agent.archived || (agent.exclusiveCrewId && agent.exclusiveCrewId !== crew?.id)) {
     throw new Error('执行 Agent 不可用，请重新选择。')
+  }
+  if (enforceSpace && agent.spaceId !== expectedSpaceId) {
+    throw new Error('所选 Agent 不属于当前任务所在空间，请重新选择。')
   }
   const skills = agent.skillIds.map(id => snapshot.skills.find(skill => skill.id === id))
   if (!('workspace' in source)) {
@@ -49,7 +85,13 @@ function validateExecutorInSnapshot(source: Source, snapshot: CruxSnapshot) {
       throw new Error('Agent 指令或技能已变化，请重新选择执行者。')
     }
   }
-  return { agent, crew, skills }
+  const executorProfile: PanelExecutorProfile = {
+    agentId: agent.id,
+    runtimeKind: normalizePanelDriverKind(agent.runtimeKind),
+    ...(agent.knowledgeScope ? { knowledgeScope: agent.knowledgeScope } : {}),
+    ...(agent.kbCollectionIds?.length ? { kbCollectionIds: [...agent.kbCollectionIds] } : {}),
+  }
+  return { agent, crew, skills, executorProfile }
 }
 
 function resolveLinkedExternalTask(
@@ -92,16 +134,22 @@ function resolveLinkedExternalTask(
 
 function localSource(source: Source): PanelSource {
   const snapshot = peekSnapshot()
-  const { agent, crew, skills } = validateExecutorInSnapshot(source, snapshot)
   const owner = snapshot.members.find(member => member.role === 'owner')?.id
   if (isExternalPanelTask(source)) {
     const binding = !('workspace' in source) ? source.launchBinding : undefined
     const linkedTask = resolveLinkedExternalTask(snapshot, source.workspaceKey, source.externalRef, binding)
+    const { agent, crew, skills, executorProfile } = validateExecutorInSnapshot(
+      source,
+      snapshot,
+      linkedTask?.spaceId ?? binding?.linkedSpaceId,
+    )
     return {
       digest: hash(JSON.stringify([owner, source.externalRef, agent, crew, skills])),
       ...(linkedTask ? { linkedTask } : {}),
+      executorProfile,
     }
   }
+  const { agent, crew, skills, executorProfile } = validateExecutorInSnapshot(source, snapshot, source.spaceId)
   const task = snapshot.tasks.find(item => item.id === source.taskId && item.spaceId === source.spaceId)
   if (!task || !source.taskCreatedAt || task.createdAt !== source.taskCreatedAt ||
     !snapshot.spaces.some(space => space.id === source.spaceId && !space.archived)) {
@@ -138,6 +186,7 @@ function localSource(source: Source): PanelSource {
     continuationDigest: hash(JSON.stringify([...fixed, task.description, task.workflow?.deliveryState?.currentBaselineId,
       task.workflow?.history.at(-1)?.id, task.statusId, task.completedAt, agent, crew, skills])),
     brief: { acceptanceCriteria: criteria, confirmedNotes: notes },
+    executorProfile,
   }
 }
 
@@ -172,6 +221,7 @@ export async function capturePanelSource(
     }
   }
   let connectedLinkedTask: TaskExecutionLinkedTask | undefined
+  let connectedExecutorProfile: PanelExecutorProfile | undefined
   if (context.state === 'connected' && (legacy || firstTurn && source.externalRef?.providerId === 'jira' || Boolean(binding))) {
     const { context: fresh, snapshot: freshSnapshot } = await cruxWorkspaceSnapshot()
     if (!current() || generation !== cruxStableWorkspaceGeneration() || fresh.state !== 'connected' ||
@@ -188,8 +238,13 @@ export async function capturePanelSource(
       (binding?.authorizationRevision !== undefined && binding.authorizationRevision !== fresh.authorizationRevision)) {
       throw new Error('团队连接或权限已变化，请重新打开工单。')
     }
-    validateExecutorInSnapshot(source, freshSnapshot)
     connectedLinkedTask = resolveLinkedExternalTask(freshSnapshot, fresh.key, source.externalRef, binding)
+    const validated = validateExecutorInSnapshot(
+      source,
+      freshSnapshot,
+      connectedLinkedTask?.spaceId ?? binding?.linkedSpaceId,
+    )
+    connectedExecutorProfile = validated.executorProfile
   }
   const readSource = (): PanelSource => context.state === 'local'
     ? localSource(source)
@@ -207,6 +262,7 @@ export async function capturePanelSource(
           source.executor,
         ])),
         ...(connectedLinkedTask ? { linkedTask: connectedLinkedTask } : {}),
+        ...(connectedExecutorProfile ? { executorProfile: connectedExecutorProfile } : {}),
       }
   const captured = readSource()
   const sameAuthority = 'continuationDigest' in source && source.continuationDigest &&

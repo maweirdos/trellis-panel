@@ -1,7 +1,17 @@
 import { create } from 'zustand'
 import type { CruxRuntimeKind, CruxWorkingDirectoryMode } from '@shared/crux'
+import {
+  normalizeAgentRuntimeKind,
+  type LocalAgentExecutionSlotRecord,
+  type SpaceContextResult
+} from '@shared/space-context'
 import type { AcpAgentStatus } from '@shared/types'
-import { useCollaborationPlatform } from './collaboration-platform-store'
+import {
+  useCollaborationPlatform,
+  type AgentApprovalMode,
+  type AgentExtendedMeta,
+  type IsolationMode
+} from './collaboration-platform-store'
 
 export type LocalApprovalPolicy = 'follow-runtime' | 'on-request' | 'unless-trusted' | 'never' | 'auto-edit' | 'bypass'
 export type MachineVisibilityScope = 'personal' | 'spaces' | 'organization'
@@ -15,11 +25,27 @@ export interface LocalExecutionSlot {
   localWorkdirPath: string
 }
 
+export interface LocalAgentSlotSyncAdapter {
+  listAgentSlots: () => Promise<SpaceContextResult<Record<string, LocalAgentExecutionSlotRecord>>>
+  saveAgentSlot: (input: Omit<LocalAgentExecutionSlotRecord, 'updatedAt'>) => Promise<SpaceContextResult<LocalAgentExecutionSlotRecord>>
+  removeAgentSlot: (input: { agentId: string }) => Promise<SpaceContextResult<{ removed: boolean }>>
+}
+
 const STORAGE_KEY = 'crux.local.execution-slot.v2'
+
+let syncAdapter: LocalAgentSlotSyncAdapter | null = null
+let hydrationPromise: Promise<void> | null = null
+const mutatedDuringHydration = new Set<string>()
+
+export function registerLocalExecutionSlotSyncAdapter(adapter: LocalAgentSlotSyncAdapter | null): void {
+  syncAdapter = adapter
+}
 
 export const RUNTIME_KIND_OPTIONS: ReadonlyArray<{ value: CruxRuntimeKind; label: string }> = [
   { value: 'codex', label: 'Codex' },
-  { value: 'claude-code', label: 'Claude Code' },
+  { value: 'claudeCode', label: 'Claude Code' },
+  { value: 'pi', label: 'Pi SDK' },
+  { value: 'opencode', label: 'OpenCode' },
   { value: 'custom', label: '其他本机引擎' }
 ]
 
@@ -34,6 +60,19 @@ export const MACHINE_VISIBILITY_OPTIONS: ReadonlyArray<{ value: MachineVisibilit
   { value: 'organization', label: '全组织共享', description: '当前组织内具备权限的空间均可调度本机已启用的 Runtime。' }
 ]
 
+const CLAUDE_APPROVAL_OPTIONS: ReadonlyArray<{ value: LocalApprovalPolicy; label: string }> = [
+  { value: 'follow-runtime', label: '跟随 Runtime 默认' },
+  { value: 'auto-edit', label: '允许自动改写文件 (auto-edit)' },
+  { value: 'on-request', label: '每次命令需确认 (on-request)' },
+  { value: 'bypass', label: '跳过确认提示 (bypass)' }
+]
+
+const GENERIC_APPROVAL_OPTIONS: ReadonlyArray<{ value: LocalApprovalPolicy; label: string }> = [
+  { value: 'follow-runtime', label: '跟随 Runtime 默认' },
+  { value: 'on-request', label: '命令执行前询问' },
+  { value: 'never', label: '直接执行' }
+]
+
 export const APPROVAL_OPTIONS_BY_RUNTIME: Record<CruxRuntimeKind, ReadonlyArray<{ value: LocalApprovalPolicy; label: string }>> = {
   codex: [
     { value: 'follow-runtime', label: '跟随 Runtime 默认' },
@@ -41,17 +80,11 @@ export const APPROVAL_OPTIONS_BY_RUNTIME: Record<CruxRuntimeKind, ReadonlyArray<
     { value: 'unless-trusted', label: '仅受信命令自动执行 (unless-trusted)' },
     { value: 'never', label: '全自动免询问 (never)' }
   ],
-  'claude-code': [
-    { value: 'follow-runtime', label: '跟随 Runtime 默认' },
-    { value: 'auto-edit', label: '允许自动改写文件 (auto-edit)' },
-    { value: 'on-request', label: '每次命令需确认 (on-request)' },
-    { value: 'bypass', label: '跳过确认提示 (bypass)' }
-  ],
-  custom: [
-    { value: 'follow-runtime', label: '跟随 Runtime 默认' },
-    { value: 'on-request', label: '命令执行前询问' },
-    { value: 'never', label: '直接执行' }
-  ]
+  'claude-code': CLAUDE_APPROVAL_OPTIONS,
+  claudeCode: CLAUDE_APPROVAL_OPTIONS,
+  pi: GENERIC_APPROVAL_OPTIONS,
+  opencode: GENERIC_APPROVAL_OPTIONS,
+  custom: GENERIC_APPROVAL_OPTIONS
 }
 
 const DEFAULT_SLOT: LocalExecutionSlot = {
@@ -63,20 +96,22 @@ const DEFAULT_SLOT: LocalExecutionSlot = {
 }
 
 export function runtimeKindLabel(kind: CruxRuntimeKind): string {
-  return RUNTIME_KIND_OPTIONS.find((item) => item.value === kind)?.label ?? kind
+  const normalized = normalizeAgentRuntimeKind(kind) ?? kind
+  return RUNTIME_KIND_OPTIONS.find((item) => item.value === normalized)?.label ?? kind
 }
 
-/** 将具体引擎 ID 映射为协议层 CruxRuntimeKind。 */
+/** 将具体引擎 ID 映射为协议层 CruxRuntimeKind（覆盖全部 4 个真实引擎）。 */
 export function toCruxRuntimeKind(runtimeId: string): CruxRuntimeKind {
-  if (runtimeId === 'claude' || runtimeId === 'claude-code') return 'claude-code'
-  if (runtimeId === 'codex') return 'codex'
-  return 'custom'
+  const trimmed = runtimeId.trim()
+  if (trimmed === 'claude') return 'claudeCode'
+  return normalizeAgentRuntimeKind(trimmed) ?? 'custom'
 }
 
 export function resolveRuntimeInstanceId(kind: CruxRuntimeKind, runtimeId?: string): string | undefined {
   const id = runtimeId?.trim() || kind
   if (id === 'custom' || id.startsWith('custom:')) return undefined
-  return id === 'claude-code' ? 'claude' : id
+  if (id === 'claude-code' || id === 'claudeCode') return 'claude'
+  return id
 }
 
 export function resolveRuntimeBrandId(slot: Pick<LocalExecutionSlot, 'runtimeKind' | 'runtimeId'>): string {
@@ -116,8 +151,134 @@ export function resetIncompatibleApprovalForRuntime(
   runtime: CruxRuntimeKind,
   approval: LocalApprovalPolicy
 ): { approval: LocalApprovalPolicy; cleared: boolean } {
-  const valid = APPROVAL_OPTIONS_BY_RUNTIME[runtime].some((item) => item.value === approval)
+  const options = APPROVAL_OPTIONS_BY_RUNTIME[runtime] ?? GENERIC_APPROVAL_OPTIONS
+  const valid = options.some((item) => item.value === approval)
   return valid ? { approval, cleared: false } : { approval: 'follow-runtime', cleared: true }
+}
+
+function mapFrontendApprovalToRecord(
+  metaApproval: AgentApprovalMode | undefined,
+  policy: LocalApprovalPolicy | undefined
+): LocalAgentExecutionSlotRecord['approvalMode'] {
+  if (metaApproval === 'auto' || policy === 'never' || policy === 'bypass') return 'full-auto'
+  if (metaApproval === 'ask') return policy === 'on-request' ? 'suggest' : 'auto-edit'
+  if (policy === 'on-request') return 'suggest'
+  if (policy === 'auto-edit' || policy === 'unless-trusted') return 'auto-edit'
+  return undefined
+}
+
+function mapRecordApprovalToFrontend(
+  runtimeKind: CruxRuntimeKind,
+  approvalMode: LocalAgentExecutionSlotRecord['approvalMode']
+): { approvalPolicy?: LocalApprovalPolicy; metaApproval?: AgentApprovalMode } {
+  if (!approvalMode) return {}
+  if (approvalMode === 'suggest') {
+    return {
+      approvalPolicy: resetIncompatibleApprovalForRuntime(runtimeKind, 'on-request').approval,
+      metaApproval: 'ask'
+    }
+  }
+  if (approvalMode === 'auto-edit') {
+    const preferred: LocalApprovalPolicy = runtimeKind === 'claudeCode' || runtimeKind === 'claude-code'
+      ? 'auto-edit'
+      : runtimeKind === 'codex'
+        ? 'unless-trusted'
+        : 'follow-runtime'
+    return {
+      approvalPolicy: resetIncompatibleApprovalForRuntime(runtimeKind, preferred).approval,
+      metaApproval: 'ask'
+    }
+  }
+  const preferredFull: LocalApprovalPolicy = runtimeKind === 'claudeCode' || runtimeKind === 'claude-code'
+    ? 'bypass'
+    : 'never'
+  return {
+    approvalPolicy: resetIncompatibleApprovalForRuntime(runtimeKind, preferredFull).approval,
+    metaApproval: 'auto'
+  }
+}
+
+function mapFrontendIsolationToRecord(
+  workingDirectory: CruxWorkingDirectoryMode | undefined,
+  isolationMode: IsolationMode | undefined
+): LocalAgentExecutionSlotRecord['isolationMode'] {
+  if (workingDirectory === 'temp') return 'managed'
+  if (isolationMode === 'in_place') return 'direct'
+  if (isolationMode === 'worktree') return 'worktree'
+  return undefined
+}
+
+export function buildMainAgentSlotInput(
+  agentId: string,
+  override: Partial<LocalExecutionSlot> | undefined,
+  meta?: Pick<AgentExtendedMeta, 'approvalMode' | 'isolationMode'>
+): Omit<LocalAgentExecutionSlotRecord, 'updatedAt'> {
+  const kindSource = override?.runtimeKind ?? (override?.runtimeId ? toCruxRuntimeKind(override.runtimeId) : undefined)
+  const normalizedKind = normalizeAgentRuntimeKind(kindSource ?? (override?.runtimeId === 'claude' ? 'claudeCode' : override?.runtimeId)) ?? undefined
+  const engineInstanceId = kindSource || override?.runtimeId
+    ? resolveRuntimeInstanceId(kindSource ?? 'custom', override?.runtimeId)
+    : undefined
+  const model = override?.model && override.model !== 'follow-runtime' ? override.model.trim() : undefined
+  const approvalMode = mapFrontendApprovalToRecord(meta?.approvalMode, override?.approvalPolicy)
+  const isolationMode = mapFrontendIsolationToRecord(override?.workingDirectory, meta?.isolationMode)
+  const workingDirectory = override?.workingDirectory === 'repo'
+    ? 'repo'
+    : override?.workingDirectory === 'temp'
+      ? 'managed'
+      : undefined
+  const localWorkdirPath = override?.localWorkdirPath?.trim() || undefined
+
+  return {
+    agentId,
+    ...(normalizedKind ? { runtimeKind: normalizedKind } : {}),
+    ...(engineInstanceId ? { engineInstanceId } : {}),
+    ...(model ? { model } : {}),
+    ...(approvalMode ? { approvalMode } : {}),
+    ...(isolationMode ? { isolationMode } : {}),
+    ...(workingDirectory ? { workingDirectory } : {}),
+    ...(localWorkdirPath ? { localWorkdirPath } : {})
+  }
+}
+
+function recordToOverride(record: LocalAgentExecutionSlotRecord): {
+  override: Partial<LocalExecutionSlot>
+  metaPatch?: Partial<Pick<AgentExtendedMeta, 'approvalMode' | 'isolationMode'>>
+} {
+  const override: Partial<LocalExecutionSlot> = {}
+  const kindFromRecord = record.runtimeKind ?? (record.engineInstanceId ? toCruxRuntimeKind(record.engineInstanceId) : undefined)
+  if (kindFromRecord) override.runtimeKind = kindFromRecord
+  const instanceId = record.engineInstanceId?.trim() || (kindFromRecord ? resolveRuntimeInstanceId(kindFromRecord) : undefined)
+  if (instanceId) override.runtimeId = instanceId
+  if (record.model?.trim()) override.model = record.model.trim()
+  if (record.workingDirectory === 'repo') override.workingDirectory = 'repo'
+  else if (record.workingDirectory === 'managed') override.workingDirectory = 'temp'
+  if (typeof record.localWorkdirPath === 'string') override.localWorkdirPath = record.localWorkdirPath.trim()
+
+  const metaPatch: Partial<Pick<AgentExtendedMeta, 'approvalMode' | 'isolationMode'>> = {}
+  if (record.approvalMode) {
+    const mapped = mapRecordApprovalToFrontend(kindFromRecord ?? 'codex', record.approvalMode)
+    if (mapped.approvalPolicy) override.approvalPolicy = mapped.approvalPolicy
+    if (mapped.metaApproval) metaPatch.approvalMode = mapped.metaApproval
+  }
+  if (record.isolationMode === 'worktree') metaPatch.isolationMode = 'worktree'
+  else if (record.isolationMode === 'direct') metaPatch.isolationMode = 'in_place'
+
+  return {
+    override,
+    ...(Object.keys(metaPatch).length > 0 ? { metaPatch } : {})
+  }
+}
+
+function pushSlotToHost(agentId: string, override: Partial<LocalExecutionSlot> | undefined): void {
+  if (!syncAdapter || !agentId.trim()) return
+  const meta = useCollaborationPlatform.getState().agentMeta[agentId]
+  const payload = buildMainAgentSlotInput(agentId, override, meta)
+  void syncAdapter.saveAgentSlot(payload).catch(() => undefined)
+}
+
+function removeSlotFromHost(agentId: string): void {
+  if (!syncAdapter || !agentId.trim()) return
+  void syncAdapter.removeAgentSlot({ agentId }).catch(() => undefined)
 }
 
 interface PersistedState {
@@ -127,16 +288,32 @@ interface PersistedState {
   allowedSpaceIds: string[]
 }
 
+function normalizeStoredRuntimeKind(raw: unknown): CruxRuntimeKind | undefined {
+  if (typeof raw !== 'string') return undefined
+  const normalized = normalizeAgentRuntimeKind(raw)
+  if (normalized) return normalized
+  return raw === 'custom' ? 'custom' : undefined
+}
+
 function loadState(): PersistedState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem('crux.local.execution-slot.v1')
     if (!raw) return { defaultSlot: { ...DEFAULT_SLOT }, agentOverrides: {}, machineVisibility: 'personal', allowedSpaceIds: [] }
     const parsed = JSON.parse(raw) as Partial<PersistedState>
-    const runtime = parsed.defaultSlot?.runtimeKind
-    const runtimeKind: CruxRuntimeKind = runtime === 'claude-code' || runtime === 'custom' || runtime === 'codex' ? runtime : DEFAULT_SLOT.runtimeKind
+    const runtimeKind: CruxRuntimeKind = normalizeStoredRuntimeKind(parsed.defaultSlot?.runtimeKind) ?? DEFAULT_SLOT.runtimeKind
     const rawApproval = parsed.defaultSlot?.approvalPolicy ?? 'follow-runtime'
     const normalized = resetIncompatibleApprovalForRuntime(runtimeKind, rawApproval)
     const visibility = parsed.machineVisibility === 'spaces' || parsed.machineVisibility === 'organization' ? parsed.machineVisibility : 'personal'
+    const rawOverrides = parsed.agentOverrides && typeof parsed.agentOverrides === 'object' ? parsed.agentOverrides : {}
+    const agentOverrides: Record<string, Partial<LocalExecutionSlot>> = {}
+    for (const [id, entry] of Object.entries(rawOverrides)) {
+      if (!entry || typeof entry !== 'object') continue
+      const normalizedEntryKind = normalizeStoredRuntimeKind(entry.runtimeKind)
+      agentOverrides[id] = {
+        ...entry,
+        ...(normalizedEntryKind ? { runtimeKind: normalizedEntryKind } : {})
+      }
+    }
     return {
       defaultSlot: {
         runtimeKind,
@@ -146,7 +323,7 @@ function loadState(): PersistedState {
         workingDirectory: parsed.defaultSlot?.workingDirectory === 'repo' ? 'repo' : 'temp',
         localWorkdirPath: typeof parsed.defaultSlot?.localWorkdirPath === 'string' ? parsed.defaultSlot.localWorkdirPath : ''
       },
-      agentOverrides: parsed.agentOverrides && typeof parsed.agentOverrides === 'object' ? parsed.agentOverrides : {},
+      agentOverrides,
       machineVisibility: visibility,
       allowedSpaceIds: Array.isArray(parsed.allowedSpaceIds) ? parsed.allowedSpaceIds.filter((id): id is string => typeof id === 'string') : []
     }
@@ -175,6 +352,8 @@ interface LocalExecutionSlotStore extends PersistedState {
   setMachineVisibility: (visibility: MachineVisibilityScope, allowedSpaceIds?: string[]) => void
   setAgentOverride: (agentId: string, patch: Partial<LocalExecutionSlot>) => void
   clearAgentOverride: (agentId: string) => void
+  syncAgentSlot: (agentId: string) => void
+  hydrateAgentSlots: () => Promise<void>
   resolveAgentSlot: (agentId: string, sharedFallback?: { runtimeKind?: CruxRuntimeKind; workingDirectory?: CruxWorkingDirectoryMode }) => {
     slot: LocalExecutionSlot
     overridden: boolean
@@ -193,7 +372,8 @@ export const useLocalExecutionSlot = create<LocalExecutionSlotStore>()((set, get
 
   setDefaultSlot: (patch) => {
     const current = get().defaultSlot
-    const nextRuntime = patch.runtimeKind ?? (patch.runtimeId ? toCruxRuntimeKind(patch.runtimeId) : current.runtimeKind)
+    const nextRuntimeRaw = patch.runtimeKind ?? (patch.runtimeId ? toCruxRuntimeKind(patch.runtimeId) : current.runtimeKind)
+    const nextRuntime = normalizeStoredRuntimeKind(nextRuntimeRaw) ?? nextRuntimeRaw
     const runtimeId = 'runtimeId' in patch || nextRuntime !== current.runtimeKind ? patch.runtimeId : current.runtimeId
     const changed = resolveRuntimeInstanceId(nextRuntime, runtimeId) !== resolveRuntimeInstanceId(current.runtimeKind, current.runtimeId)
     const nextApprovalCandidate = patch.approvalPolicy ?? current.approvalPolicy
@@ -236,7 +416,10 @@ export const useLocalExecutionSlot = create<LocalExecutionSlotStore>()((set, get
     const current = state.agentOverrides[agentId]
     const binding = { ...current, ...patch }
     if (patch.runtimeId) binding.runtimeKind = toCruxRuntimeKind(patch.runtimeId)
-    else if (patch.runtimeKind && patch.runtimeKind !== current?.runtimeKind) delete binding.runtimeId
+    else if (patch.runtimeKind) {
+      binding.runtimeKind = normalizeStoredRuntimeKind(patch.runtimeKind) ?? patch.runtimeKind
+      if (binding.runtimeKind !== current?.runtimeKind) delete binding.runtimeId
+    }
     const nextRuntime = binding.runtimeKind ?? state.defaultSlot.runtimeKind
     const previousId = current?.runtimeKind && resolveRuntimeInstanceId(current.runtimeKind, current.runtimeId)
     if ((patch.runtimeKind || patch.runtimeId) && !patch.model && resolveRuntimeInstanceId(nextRuntime, binding.runtimeId) !== previousId) {
@@ -258,6 +441,8 @@ export const useLocalExecutionSlot = create<LocalExecutionSlotStore>()((set, get
       agentOverrides: nextOverrides,
       conflictNotice: checked.cleared ? `该 Agent 的本机 Runtime 已改为 ${runtimeKindLabel(nextRuntime)}，原不兼容审批策略已重置。` : null
     })
+    if (hydrationPromise) mutatedDuringHydration.add(agentId)
+    pushSlotToHost(agentId, binding)
   },
 
   clearAgentOverride: (agentId) => {
@@ -271,6 +456,79 @@ export const useLocalExecutionSlot = create<LocalExecutionSlotStore>()((set, get
       allowedSpaceIds: state.allowedSpaceIds
     })
     set({ agentOverrides: nextOverrides, conflictNotice: null })
+    if (hydrationPromise) mutatedDuringHydration.add(agentId)
+    removeSlotFromHost(agentId)
+  },
+
+  syncAgentSlot: (agentId) => {
+    const override = get().agentOverrides[agentId]
+    if (hydrationPromise) mutatedDuringHydration.add(agentId)
+    pushSlotToHost(agentId, override)
+  },
+
+  hydrateAgentSlots: async () => {
+    if (!syncAdapter) return
+    if (hydrationPromise) return hydrationPromise
+    const adapter = syncAdapter
+    mutatedDuringHydration.clear()
+    hydrationPromise = (async () => {
+      try {
+        const res = await adapter.listAgentSlots()
+        if (!res.ok) return
+        const remoteSlots = res.data
+        const state = get()
+        const mergedOverrides: Record<string, Partial<LocalExecutionSlot>> = { ...state.agentOverrides }
+        let changed = false
+        const platform = useCollaborationPlatform.getState()
+
+        for (const [agentId, record] of Object.entries(remoteSlots)) {
+          if (mutatedDuringHydration.has(agentId)) continue
+          const { override, metaPatch } = recordToOverride(record)
+          const existing = mergedOverrides[agentId]
+          const nextOverride: Partial<LocalExecutionSlot> = {
+            ...existing,
+            ...override,
+            localWorkdirPath: record.localWorkdirPath ?? ''
+          }
+          if (JSON.stringify(existing) !== JSON.stringify(nextOverride)) {
+            mergedOverrides[agentId] = nextOverride
+            changed = true
+          }
+          if (metaPatch) {
+            const currentMeta = platform.agentMeta[agentId]
+            if (
+              (metaPatch.approvalMode && currentMeta?.approvalMode !== metaPatch.approvalMode) ||
+              (metaPatch.isolationMode && currentMeta?.isolationMode !== metaPatch.isolationMode)
+            ) {
+              platform.updateAgentMeta(agentId, metaPatch)
+            }
+          }
+        }
+
+        // 将本机已有但主进程尚未落盘的旧 override 一次性同步到主进程真源。
+        for (const [agentId, localOverride] of Object.entries(state.agentOverrides)) {
+          if (remoteSlots[agentId]) continue
+          if (!localOverride || Object.keys(localOverride).length === 0) continue
+          pushSlotToHost(agentId, localOverride)
+        }
+
+        if (changed) {
+          persistState({
+            defaultSlot: state.defaultSlot,
+            agentOverrides: mergedOverrides,
+            machineVisibility: state.machineVisibility,
+            allowedSpaceIds: state.allowedSpaceIds
+          })
+          set({ agentOverrides: mergedOverrides })
+        }
+      } catch {
+        // 忽略主进程离线或预览模式错误。
+      } finally {
+        mutatedDuringHydration.clear()
+        hydrationPromise = null
+      }
+    })()
+    return hydrationPromise
   },
 
   resolveAgentSlot: (agentId, sharedFallback) => {

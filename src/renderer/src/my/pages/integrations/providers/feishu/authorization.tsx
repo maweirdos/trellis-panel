@@ -1,8 +1,8 @@
-import { Check, ExternalLink, LoaderCircle } from 'lucide-react'
+import { Check, ExternalLink } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type JSX, type ReactNode } from 'react'
 import { api as desktop } from '@/api'
 import { useIntegrationOwner } from '@/my/pages/integrations/hooks'
-import { Button } from '@/my/ui'
+import { Button, DisclosureGrid, KnockIndicator, ShimmerText, SkeletonBlock, SkeletonGroup } from '@/my/ui'
 import { useInteractionSignal } from '@/utils/interaction-scope'
 import type { FeishuAttempt, FeishuResult } from '@shared/feishu-integration'
 import { FeishuDialog, FeishuError } from './presentation'
@@ -19,10 +19,16 @@ interface Session {
 }
 
 const POLL_INTERVAL = 1000
+const ALLOWED_AUTH_HOSTS = new Set([
+  'open.feishu.cn',
+  'accounts.feishu.cn',
+  'open.larksuite.com',
+  'accounts.larksuite.com'
+])
 const attemptLabels: Record<FeishuAttempt['status'], string> = {
   starting: '正在准备授权…',
-  pending: '等待飞书授权',
-  connected: '飞书已授权',
+  pending: '等待扫码授权',
+  connected: '已授权',
   failed: '授权失败',
   expired: '授权已过期',
   cancelled: '授权已取消',
@@ -38,30 +44,64 @@ function feishuAuthorizationUrl(value: string | null): string | null {
   try {
     const link = new URL(value)
     return link.protocol === 'https:' && !link.username && !link.password && !link.port &&
-      (link.hostname === 'open.feishu.cn' || link.hostname === 'accounts.feishu.cn') ? link.href : null
+      ALLOWED_AUTH_HOSTS.has(link.hostname) ? link.href : null
   } catch {
     return null
   }
 }
 
-function AuthorizationCode({ url }: { url: string }): JSX.Element | null {
+function AuthorizationCode({ url }: { url: string }): JSX.Element {
   const [image, setImage] = useState('')
   const [failed, setFailed] = useState(false)
   useEffect(() => {
     let live = true
+    setImage('')
+    setFailed(false)
     void import('qrcode').then(({ toDataURL }) => toDataURL(url, { width: 400, margin: 4 })).then((value) => {
       if (live) setImage(value)
     }).catch(() => { if (live) setFailed(true) })
     return () => { live = false }
   }, [url])
-  if (failed) return <p role="status" className="my-item-description">无法显示二维码，请打开授权链接。</p>
-  return image ? <>
-    <img src={image} alt="飞书授权二维码" width={208} height={208} className="mx-auto block h-auto max-w-full rounded-my-base" draggable={false} />
-    <p className="my-item-description">用飞书扫码授权</p>
-  </> : null
+  if (failed) return <p role="status" className="my-item-description">二维码生成失败，请使用授权链接。</p>
+  return image ? (
+    <img src={image} alt="授权二维码" width={208} height={208} className="my-stream-reveal mx-auto block h-auto max-w-full rounded-my-base border border-my-line" draggable={false} />
+  ) : (
+    <SkeletonGroup className="mx-auto aspect-square w-[208px] max-w-full" aria-label="正在生成授权二维码">
+      <SkeletonBlock height="100%" width="100%" shape="base" />
+    </SkeletonGroup>
+  )
 }
 
-export function FeishuRegistrationDialog({ title, subtitle, controller, target, canStart, canRecover, open, onClose, onConnected, children }: {
+function AuthorizationQr({ url, expiresAt }: { url: string | null; expiresAt: number | null | undefined }): JSX.Element {
+  return (
+    <DisclosureGrid open={Boolean(url)}>
+      <div className="space-y-3 text-center">
+        <div className="mx-auto aspect-square w-[208px] max-w-full">
+          {url && <AuthorizationCode key={url} url={url} />}
+        </div>
+        {url && expiresAt && <p className="my-item-description tabular-nums">有效期至 {new Date(expiresAt).toLocaleTimeString()}</p>}
+      </div>
+    </DisclosureGrid>
+  )
+}
+
+function AuthorizationPhase({ label, working, connected }: {
+  label: string
+  working: boolean
+  connected: boolean
+}): JSX.Element {
+  return (
+    <div role="status" className="flex items-center justify-center gap-2 text-my-sm text-my-secondary">
+      {working && <KnockIndicator tone="warning" mode="reconnecting" />}
+      {connected && <Check size={15} aria-hidden="true" className="my-check-draw text-my-success-text" />}
+      <span key={label} className="my-phase-swap">
+        {connected ? <span className="my-work-done-flash text-my-primary">{label}</span> : <ShimmerText active={working}>{label}</ShimmerText>}
+      </span>
+    </div>
+  )
+}
+
+export function FeishuRegistrationDialog({ title, subtitle, controller, target, canStart, canRecover, open, onClose, onConnected, children, after }: {
   title: string
   subtitle?: string
   controller: FeishuRegistrationController
@@ -72,7 +112,8 @@ export function FeishuRegistrationDialog({ title, subtitle, controller, target, 
   onClose: () => void
   onConnected: () => void
   children: ReactNode
-}): JSX.Element | null {
+  after?: ReactNode
+}): JSX.Element {
   const state = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
   const [now, setNow] = useState(Date.now)
   const [openIssue, setOpenIssue] = useState('')
@@ -113,11 +154,11 @@ export function FeishuRegistrationDialog({ title, subtitle, controller, target, 
     onConnected()
   }, [ownsState, attempt, state.registered, state.targetKey, onConnected])
 
-  if (!open) return null
+  const isConnected = attempt?.status === 'connected' || Boolean(ownsState && state.registered)
   const label = ownsState && state.cancelling ? '正在取消授权…' : starting ? attemptLabels.starting
     : ownsState && state.unknownStart ? '授权结果待核实'
-    : ownsState && state.registered ? '飞书已授权'
-    : elapsed && attempt && waiting(attempt) ? '授权已到期 · 等待飞书确认'
+    : ownsState && state.registered ? '已授权'
+    : elapsed && attempt && waiting(attempt) ? '授权已到期 · 等待确认'
     : attempt ? attemptLabels[attempt.status] : ''
   const openAuthorization = (link: string): void => {
     const owner = visibleOwner.current
@@ -128,8 +169,8 @@ export function FeishuRegistrationDialog({ title, subtitle, controller, target, 
   }
   const canRetry = ownsState && Boolean(target) && !pending && !unresolved && !state.registered &&
     attempt?.status !== 'connected' && (Boolean(attempt) || Boolean(state.issue))
-  return <FeishuDialog title={title} subtitle={subtitle} onClose={onClose} footer={<>
-    <Button onClick={onClose}>关闭</Button>
+  return <FeishuDialog open={open} title={title} subtitle={subtitle} onClose={onClose} footer={<>
+    <Button variant={isConnected ? 'primary' : undefined} onClick={onClose}>{isConnected ? '完成' : '关闭'}</Button>
     {pending && <Button disabled={ownsState && state.cancelling} onClick={() => controller.cancel()}>取消授权</Button>}
     {url && <Button onClick={() => openAuthorization(url)}><ExternalLink size={14} aria-hidden="true" />打开授权链接</Button>}
     {ownsState && state.unknownStart && !pending && <Button variant="primary" disabled={!canRecover || state.reading || state.cancelling}
@@ -137,25 +178,20 @@ export function FeishuRegistrationDialog({ title, subtitle, controller, target, 
     {attempt && (unresolved || (pending && state.issue)) && <Button disabled={state.reading || state.cancelling}
       onClick={() => void controller.check()}>核对原授权</Button>}
     {attempt?.status === 'unknown' && <Button disabled={state.reading || state.cancelling}
-      onClick={() => controller.cancel(true)}>已核对飞书开放平台</Button>}
+      onClick={() => controller.cancel(true)}>已核对开放平台</Button>}
     {canRetry && <Button variant="primary" disabled={!canStart || state.cancelling} onClick={() => controller.retry()}>重新授权</Button>}
   </>}>
     {children}
-    {url && <div className="space-y-3 text-center"><AuthorizationCode key={url} url={url} /></div>}
-    {label && <div role="status" className="flex items-center justify-center gap-2 text-my-sm text-my-secondary">
-      {pending && !state.issue && <LoaderCircle size={15} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
-      {(attempt?.status === 'connected' || (ownsState && state.registered)) && <Check size={15} aria-hidden="true" />}
-      <span>{label}</span>
-    </div>}
-    {url && attempt?.expiresAt && <p className="my-item-description text-center">有效期至 {new Date(attempt.expiresAt).toLocaleTimeString()}</p>}
-    {attempt?.detail && !pending && <p className="my-item-description break-words">{attempt.detail}</p>}
-    {unresolved && !state.unknownStart && <p className="my-item-description">请核对飞书后台和 crux 的连接记录后，再发起新的授权。</p>}
+    <AuthorizationQr url={url} expiresAt={attempt?.expiresAt} />
+    {label && <AuthorizationPhase label={label} working={starting || (ownsState && state.cancelling)} connected={isConnected} />}
+    {attempt?.detail && !pending && !isConnected && <p className="my-item-description break-words">{attempt.detail}</p>}
     <FeishuError title={openIssue ? '打开授权链接失败' : state.cancelling ? '取消授权失败' : '无法确认授权状态'}
       message={openIssue || (ownsState ? state.issue : '')} />
+    {after}
   </FeishuDialog>
 }
 
-export function FeishuAuthorizationDialog({ title, subtitle, ownerKey, canStart, onClose, onConnected, begin, read, cancel, discardUnconfirmed, children, qr = false }: {
+export function FeishuAuthorizationDialog({ title, subtitle, ownerKey, canStart, onClose, onConnected, begin, read, cancel, discardUnconfirmed, children, qr = false, autoStart = qr }: {
   title: string
   subtitle?: string
   ownerKey: string
@@ -168,10 +204,12 @@ export function FeishuAuthorizationDialog({ title, subtitle, ownerKey, canStart,
   discardUnconfirmed?: ReadAttempt
   children?: ReactNode
   qr?: boolean
+  autoStart?: boolean
 }): JSX.Element {
   const owner = useIntegrationOwner(ownerKey)
   const signal = useInteractionSignal()
   const session = useRef<Session | null>(null)
+  const autoStarted = useRef(false)
   const [attempt, setAttempt] = useState<FeishuAttempt | null>(null)
   const [starting, setStarting] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -189,7 +227,13 @@ export function FeishuAuthorizationDialog({ title, subtitle, ownerKey, canStart,
     void cancel(original.id).catch(() => undefined)
   }
   useLayoutEffect(() => {
-    const detachCurrent = (): void => { if (session.current) detach(session.current) }
+    const detachCurrent = (): void => {
+      if (session.current) {
+        detach(session.current)
+        session.current = null
+      }
+      autoStarted.current = false
+    }
     signal?.addEventListener('abort', detachCurrent, { once: true })
     return () => {
       signal?.removeEventListener('abort', detachCurrent)
@@ -289,6 +333,12 @@ export function FeishuAuthorizationDialog({ title, subtitle, ownerKey, canStart,
       }
     }
   }
+  useEffect(() => {
+    if (!autoStart || !canStart || autoStarted.current || session.current || attempt || starting || unknownStart || issue) return
+    autoStarted.current = true
+    void start()
+  }, [autoStart, canStart, attempt, starting, unknownStart, issue])
+
   const requestCancel = (): void => {
     const ticket = session.current
     if (!ticket || !current(ticket)) return
@@ -309,7 +359,7 @@ export function FeishuAuthorizationDialog({ title, subtitle, ownerKey, canStart,
   }
   const label = cancelling ? '正在取消授权…' : starting ? attemptLabels.starting
     : unknownStart ? '授权结果待核实'
-    : elapsed && attempt && waiting(attempt) ? '授权已到期 · 等待飞书确认'
+    : elapsed && attempt && waiting(attempt) ? '授权已到期 · 等待确认'
     : attempt ? attemptLabels[attempt.status] : ''
   const showSetup = !pending && !unresolved && attempt?.status !== 'connected'
   const openAuthorization = (link: string): void => {
@@ -320,23 +370,19 @@ export function FeishuAuthorizationDialog({ title, subtitle, ownerKey, canStart,
     })
   }
   return <FeishuDialog title={title} subtitle={subtitle} onClose={close} footer={<>
-    {pending ? <Button disabled={cancelling} onClick={requestCancel}>取消授权</Button> : <Button onClick={close}>{attempt || unresolved ? '关闭' : '取消'}</Button>}
+    {pending
+      ? <Button disabled={cancelling} onClick={requestCancel}>取消授权</Button>
+      : attempt?.status !== 'connected' && <Button onClick={close}>{attempt || unresolved ? '关闭' : '取消'}</Button>}
     {url && <Button onClick={() => openAuthorization(url)}><ExternalLink size={14} aria-hidden="true" />打开授权链接</Button>}
     {attempt?.status === 'connected' && <Button variant="primary" onClick={onClose}>完成</Button>}
     {attempt && (unresolved || (pending && issue)) && <Button disabled={reading || cancelling} onClick={() => { if (session.current) void checkOriginal(session.current) }}>核对原授权</Button>}
-    {attempt?.status === 'unknown' && discardUnconfirmed && <Button disabled={reading || cancelling} onClick={() => { if (session.current) void cancelOriginal(session.current, true) }}>已核对飞书开放平台</Button>}
+    {attempt?.status === 'unknown' && discardUnconfirmed && <Button disabled={reading || cancelling} onClick={() => { if (session.current) void cancelOriginal(session.current, true) }}>已核对开放平台</Button>}
     {showSetup && <Button variant="primary" disabled={!canStart} onClick={() => void start()}>{attempt ? '重新授权' : qr ? '获取授权二维码' : '发起授权'}</Button>}
   </>}>
     {showSetup && children}
-    {qr && url && <div className="space-y-3 text-center"><AuthorizationCode key={url} url={url} /></div>}
-    {label && <div role="status" className="flex items-center justify-center gap-2 text-my-sm text-my-secondary">
-      {pending && !issue && <LoaderCircle size={15} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />}
-      {attempt?.status === 'connected' && <Check size={15} aria-hidden="true" />}
-      <span>{label}</span>
-    </div>}
-    {qr && url && attempt?.expiresAt && <p className="my-item-description text-center">有效期至 {new Date(attempt.expiresAt).toLocaleTimeString()}</p>}
-    {attempt?.detail && !pending && <p className="my-item-description break-words">{attempt.detail}</p>}
-    {unresolved && <p className="my-item-description">请核对飞书后台和 crux 的连接记录后，再发起新的授权。</p>}
+    {qr && <AuthorizationQr url={url} expiresAt={attempt?.expiresAt} />}
+    {label && <AuthorizationPhase label={label} working={starting || cancelling} connected={attempt?.status === 'connected'} />}
+    {attempt?.detail && !pending && attempt.status !== 'connected' && <p className="my-item-description break-words">{attempt.detail}</p>}
     <FeishuError title={openIssue ? '打开授权链接失败' : cancelling ? '取消授权失败' : '无法确认授权状态'} message={openIssue || issue} />
   </FeishuDialog>
 }

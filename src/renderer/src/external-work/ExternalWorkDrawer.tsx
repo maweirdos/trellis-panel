@@ -28,7 +28,7 @@ import { MarkdownView } from '@/components/MarkdownView'
 import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
 import { TaskLaunchAction } from '@/crux/execution/TaskLaunchAction'
 import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
-import { externalWorkToLaunchSubject } from '@workspace/collaboration/execution/subjects'
+import { fetchSpaceRepoState } from '@/crux/git/space-git-repos'
 import { useCrux } from '@/crux/store'
 import { PriorityIcon } from '@/my/icons'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
@@ -50,10 +50,10 @@ import {
 import {
   PANEL_READONLY_UNAVAILABLE,
   matchesExternalPanelIdentity,
-  type TaskExecutionContextReceiptFirstTurnState,
   type TaskExecutionSession,
 } from '@shared/task-execution-session'
 import type { CompanionHostBridge } from '@workspace/collaboration/companion/types'
+import { externalWorkToLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { canReadTaskSpace } from '@workspace/collaboration/task-detail/task-access'
 import {
   ExternalDeliveryPanel,
@@ -71,11 +71,9 @@ import {
 import { issueProjectChanged, linkedIssue } from './delivery-task'
 import { formatAttachmentSize, formatDateTime } from './format'
 import {
-  automaticJiraSpace,
+  createExternalLaunchPrepareHandler,
   isStartAction,
-  matchSpacesForExternalItem,
-  promoteExternalItemToSpace,
-  resolveEffectiveJiraMilestones,
+  resolveExternalTargetSpace,
 } from './jira-space-routing'
 import { externalLiveKey, useExternalWorkLiveCache } from './live-cache'
 import type { ExternalWorkFrontendPlugin, ExternalWorkSourceDescriptor } from './types'
@@ -500,7 +498,8 @@ export function ExternalWorkDrawer({
   const pendingOpenSession = useTaskExecutions((state) => state.pendingOpenSession)
   const executionSessions = useTaskExecutions((state) => state.sessions)
   const consumePendingOpenSession = useTaskExecutions((state) => state.consumePendingOpenSession)
-  const setLastJiraTargetSpaceId = useCollaborationPlatform((state) => state.setLastJiraTargetSpaceId)
+  const spaceSettings = useCollaborationPlatform((state) => state.spaceSettings)
+  const lastJiraTargetSpaceId = useCollaborationPlatform((state) => state.lastJiraTargetSpaceId)
   const linkedTasks = useMemo(
     () => cruxSnapshot?.tasks.filter(task => linkedIssue(task, activeItem.ref)) ?? [],
     [activeItem.ref, cruxSnapshot?.tasks]
@@ -514,12 +513,59 @@ export function ExternalWorkDrawer({
       : [],
     [context, cruxSnapshot],
   )
+  const targetSpaceResolution = useMemo(
+    () => resolveExternalTargetSpace({
+      item: activeItem,
+      availableSpaces,
+      spaceSettings,
+      lastPickedSpaceId: lastJiraTargetSpaceId,
+      detail,
+      linkedSpaceTask,
+    }),
+    [activeItem, availableSpaces, detail, lastJiraTargetSpaceId, linkedSpaceTask, spaceSettings],
+  )
+  const targetSpace = targetSpaceResolution.space
+  const linkedSpaceName = useMemo(
+    () => linkedSpaceTask
+      ? cruxSnapshot?.spaces.find(space => space.id === linkedSpaceTask.spaceId)?.name
+      : undefined,
+    [cruxSnapshot?.spaces, linkedSpaceTask],
+  )
+
+  useEffect(() => {
+    if (!targetSpace?.id || context.state === 'access-revoked') return
+    void fetchSpaceRepoState(context.key, targetSpace.id)
+  }, [context.key, context.state, targetSpace?.id])
+
   const launchSubject = useMemo(() => {
     const base = externalWorkToLaunchSubject(activeItem, detail, source.scope)
-    return linkedSpaceTask?.executor
-      ? { ...base, workspaceKey: context.key, executorRef: linkedSpaceTask.executor }
-      : { ...base, workspaceKey: context.key }
-  }, [activeItem, context.key, detail, linkedSpaceTask?.executor, source.scope])
+    const executorBelongsToTarget = Boolean(
+      linkedSpaceTask?.executor &&
+      targetSpace &&
+      (linkedSpaceTask.executor.kind === 'agent'
+        ? cruxSnapshot?.agents.some(a => a.id === linkedSpaceTask.executor!.id && a.spaceId === targetSpace.id)
+        : cruxSnapshot?.crews.some(c => c.id === linkedSpaceTask.executor!.id && c.spaceId === targetSpace.id)),
+    )
+    return {
+      ...base,
+      workspaceKey: context.key,
+      ...(targetSpace ? { targetSpaceId: targetSpace.id, targetSpaceName: targetSpace.name } : {}),
+      needsSpaceSelection: targetSpaceResolution.needsSelection,
+      spaceLocked: targetSpaceResolution.locked,
+      ...(executorBelongsToTarget && linkedSpaceTask?.executor ? { executorRef: linkedSpaceTask.executor } : {}),
+    }
+  }, [
+    activeItem,
+    context.key,
+    cruxSnapshot?.agents,
+    cruxSnapshot?.crews,
+    detail,
+    linkedSpaceTask?.executor,
+    source.scope,
+    targetSpace,
+    targetSpaceResolution.locked,
+    targetSpaceResolution.needsSelection,
+  ])
 
   const linkedTaskIdentity = useMemo(
     () =>
@@ -534,9 +580,6 @@ export function ExternalWorkDrawer({
     [linkedSpaceTask],
   )
 
-  const launchedSessionIdsRef = useRef<Set<string>>(new Set())
-  const autoLinkAttemptedRef = useRef<Set<string>>(new Set())
-
   const handleOpenLinkedSpaceTask = useCallback((taskId: string, spaceId?: string): void => {
     const crux = useCrux.getState()
     if (spaceId) crux.setCurrentSpace(spaceId)
@@ -545,115 +588,17 @@ export function ExternalWorkDrawer({
     crux.openTask(taskId)
   }, [])
 
-  // P0 #6/#7：不在 preparing/queued 阶段提前建空间任务；仅登记本次主动启动的会话 ID，待真实首轮入队/运行后再安全关联。
-  const handleSessionLaunched = useCallback((session: TaskExecutionSession): void => {
-    if (session.intent !== 'implement') return
-    launchedSessionIdsRef.current.add(session.id)
-  }, [])
-
-  useEffect(() => {
-    if (linkedSpaceTask || conflictingSource || !detail || error || availableSpaces.length === 0) return
-    if (context.state === 'access-revoked') return
-    const admittedStates = new Set<TaskExecutionContextReceiptFirstTurnState>([
-      'admitted',
-      'delivered',
-      'active',
-      'settled',
-    ])
-    const readySession = executionSessions.find((session) => {
-      if (!launchedSessionIdsRef.current.has(session.id)) return false
-      if (session.intent !== 'implement' || session.linkedTask || !session.threadId) return false
-      const firstTurnState = session.contextReceipt?.firstTurnState
-      const reachedExecution =
-        (firstTurnState !== undefined && admittedStates.has(firstTurnState)) ||
-        session.status === 'running' ||
-        session.status === 'completed' ||
-        session.status === 'awaiting_review'
-      if (!reachedExecution) return false
-      return matchesExternalPanelIdentity(session, launchSubject, linkedTaskIdentity).matched
-    })
-    if (!readySession) return
-
-    const dedupeKey = `${context.key}:${externalLiveKey(activeItem.ref)}:${source.scope.connectionRevision}:${readySession.id}`
-    if (autoLinkAttemptedRef.current.has(dedupeKey)) return
-
-    const platform = useCollaborationPlatform.getState()
-    const routing = matchSpacesForExternalItem(
-      activeItem,
-      availableSpaces,
-      platform.spaceSettings,
-      platform.lastJiraTargetSpaceId,
-      detail,
-    )
-    const target = automaticJiraSpace(
-      routing,
-      availableSpaces,
-      platform.spaceSettings,
-      platform.jiraGlobalDefaults,
-    )
-    if (!target) return
-
-    const mapping = platform.getSpaceJiraMapping(target.id)
-    const milestones = resolveEffectiveJiraMilestones(platform.jiraGlobalDefaults, mapping)
-    const isConnectedTeam = context.key !== 'local' && context.state === 'connected'
-    const validTeamActor =
-      isConnectedTeam && context.actorId && (target.memberIds.length === 0 || target.memberIds.includes(context.actorId))
-        ? context.actorId
-        : undefined
-    const localOwnerId =
-      context.key === 'local'
-        ? cruxSnapshot?.members.find(member => member.role === 'owner')?.id
-        : undefined
-    const assigneeIds = validTeamActor ? [validTeamActor] : localOwnerId ? [localOwnerId] : undefined
-
-    // 同一 session.id 仅尝试一次自动关联，失败/异常不删去重键，杜绝流式轮询期间重复 createTask 请求风暴
-    autoLinkAttemptedRef.current.add(dedupeKey)
-    const snapshotWorkspaceKey = context.key
-    const snapshotActorId = context.actorId
-    const snapshotIssueKey = externalLiveKey(activeItem.ref)
-
-    void promoteExternalItemToSpace({
-      item: activeItem,
-      detail,
-      spaceId: target.id,
-      spaceName: target.name,
-      desiredCategory: 'in_progress',
-      milestones,
-      startWorkflow: isConnectedTeam,
-      ...(assigneeIds ? { assigneeIds } : {}),
-    }).then((result) => {
-      const now = useCrux.getState().workspaceContext
-      if (
-        !mounted.current ||
-        now.key !== snapshotWorkspaceKey ||
-        now.actorId !== snapshotActorId ||
-        activeIssueKey.current !== snapshotIssueKey
-      ) {
-        return
-      }
-      if (result.ok) {
-        setLastJiraTargetSpaceId(target.id)
-      }
-    }).catch(() => {
-      // 保留该 session.id 的已尝试标记，避免后台轮询重试风暴
-    })
-  }, [
-    activeItem,
-    availableSpaces,
-    conflictingSource,
-    context.actorId,
-    context.key,
-    context.state,
-    cruxSnapshot?.members,
-    detail,
-    error,
-    executionSessions,
-    launchSubject,
-    linkedSpaceTask,
-    linkedTaskIdentity,
-    setLastJiraTargetSpaceId,
-    source.scope.connectionRevision,
-  ])
+  // 启动工作区前同步完成空间归属认领：先归入目标空间、自动指派给当前操作人（进「我的任务」）并写入所选 Agent，杜绝事后补录与跨空间串台。
+  const prepareBeforeLaunch = useMemo(
+    () =>
+      createExternalLaunchPrepareHandler({
+        item: activeItem,
+        detail,
+        defaultTargetSpaceId: targetSpace?.id,
+        conflictingSource,
+      }),
+    [activeItem, conflictingSource, detail, targetSpace?.id],
+  )
 
   useEffect(() => {
     const pending = executionSessions.find(session => session.id === pendingOpenSession?.sessionId)
@@ -858,7 +803,7 @@ export function ExternalWorkDrawer({
           companion={companion}
           variant="rail"
           disabled={!detail || Boolean(error) || conflictingSource}
-          onSessionLaunched={handleSessionLaunched}
+          prepareBeforeLaunch={prepareBeforeLaunch}
         />
 
         {linkedSpaceTask && (
@@ -867,7 +812,10 @@ export function ExternalWorkDrawer({
             className="ew-rail-linked-row"
             onClick={() => handleOpenLinkedSpaceTask(linkedSpaceTask.id, linkedSpaceTask.spaceId)}
           >
-            <span className="truncate">已关联空间任务 · <span className="font-mono">{linkedSpaceTask.id}</span></span>
+            <span className="truncate">
+              {linkedSpaceName ? `${linkedSpaceName} · ` : '已关联任务 · '}
+              <span className="font-mono">{linkedSpaceTask.id}</span>
+            </span>
             <ArrowUpRight size={12} className="shrink-0" aria-hidden="true" />
           </button>
         )}
@@ -1051,7 +999,7 @@ export function ExternalWorkDrawer({
                       companion={companion}
                       variant="inline"
                       disabled={!detail || Boolean(error) || conflictingSource}
-                      onSessionLaunched={handleSessionLaunched}
+                      prepareBeforeLaunch={prepareBeforeLaunch}
                     />
                     <span className="collab-inline-meta-divider" aria-hidden="true" />
                     <StatusActionDropdown

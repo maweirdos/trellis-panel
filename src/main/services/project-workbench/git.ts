@@ -1,3 +1,4 @@
+import { lstatSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, normalize, resolve } from 'node:path'
 import { DaemonError } from '@main/platform/errors'
@@ -30,9 +31,26 @@ function pointsTo(directory: string, file: string, expected: string, prefix = ''
   return value.startsWith(prefix) && !/[\r\n\0]/u.test(value) && pathKey(resolve(directory, value.slice(prefix.length))) === pathKey(expected)
 }
 
+const VERIFIED_LIMIT = 64
+const verifiedRoots = new Map<string, { readonly gitDir: string; readonly commonDir: string; readonly mark: string }>()
+
+/** Everything the ownership check rests on: which directories these are, and the files that tie them together. */
+function ownershipMark(root: string, gitDir: string, commonDir: string): string {
+  const identity = (path: string): string => {
+    const stat = lstatSync(path, { bigint: true, throwIfNoEntry: false })
+    return stat ? [stat.dev, stat.ino, stat.birthtimeNs, stat.mode, ...(stat.isFile() ? [stat.mtimeNs, stat.size] : [])].join(':') : '-'
+  }
+  return [root, join(root, '.git'), gitDir, commonDir, join(gitDir, 'gitdir'), join(gitDir, 'commondir'), join(gitDir, 'config.worktree'), join(commonDir, 'config')].map(identity).join('|')
+}
+
 export async function assertWorkbenchGitRoot(root: string, current: () => void): Promise<void> {
   current()
+  // One action asks this many times over; Git is only asked again once one of those files changed.
+  const known = verifiedRoots.get(root)
+  if (known && known.mark === ownershipMark(root, known.gitDir, known.commonDir)) return
+  verifiedRoots.delete(root)
   const { top, gitDir, commonDir } = await gitDirectories(root)
+  const mark = ownershipMark(root, gitDir, commonDir)
   current()
   if (pathKey(await realpath(top)) !== pathKey(root)) {
     throw new DaemonError('E_DENIED', '上级 Git 仓库不属于当前已授权目录。')
@@ -60,6 +78,8 @@ export async function assertWorkbenchGitRoot(root: string, current: () => void):
     }
   } catch { throw gitRootDenied() }
   current()
+  if (verifiedRoots.size >= VERIFIED_LIMIT) verifiedRoots.clear()
+  verifiedRoots.set(root, { gitDir, commonDir, mark })
 }
 
 export async function workbenchGitStatus(root: string, current: () => void) {
@@ -140,28 +160,8 @@ export async function workbenchStats(root: string, git: GitWorkspaceSnapshot, cu
   return sum(files)
 }
 
-async function branchBase(root: string, branch: string, head: string): Promise<string> {
-  const valid = await readGit(root, ['check-ref-format', `refs/heads/${branch}`])
-  if (valid.code !== 0) throw new DaemonError('E_INVALID_ARG', '比较分支无效。')
-  const ref = await readGit(root, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`])
-  const baseHead = ref.out.trim()
-  if (ref.code !== 0 || !objectId.test(baseHead)) throw new WorkbenchError('E_NOT_FOUND', '找不到所选本地分支。')
-  const mergeBase = (await checkedGit(root, ['merge-base', baseHead, head])).out.trim()
-  if (!objectId.test(mergeBase)) throw new DaemonError('E_IO', '无法核对分支的共同基点。')
-  return mergeBase
-}
-
-export async function workbenchBranchStats(root: string, branch: string, snapshot: GitWorkspaceSnapshot, current: () => void) {
-  const { head } = snapshot
-  if (!head) throw new DaemonError('E_UNAVAILABLE', '需要当前分支的首个提交才能比较。')
-  const base = await branchBase(root, branch, head)
-  current()
-  const result = await checkedGit(root, ['diff', ...diffOptions, '--numstat', '-z', base, head, '--'])
-  return { base, head, stats: sum(parseNumstat(result.out)) }
-}
-
 export async function workbenchDiff(
-  root: string, path: string, mode: 'uncommitted' | 'untracked' | 'branch', baseBranch: string | undefined, current: () => void,
+  root: string, path: string, mode: 'uncommitted' | 'untracked', current: () => void,
 ) {
   workbenchPath(path)
   const git = await workbenchGitStatus(root, current)
@@ -177,16 +177,6 @@ export async function workbenchDiff(
     const diff = binary || !bytes.length ? '' : `${header}@@ -0,0 +1,${additions} @@\n${lines.map(line => `+${line}`).join('\n')}\n${bytes.at(-1) !== 10 ? '\\ No newline at end of file\n' : ''}`
     return { ok: true as const, path, staged: false, added: additions, removed: 0, binary,
       diff: Buffer.from(diff).subarray(0, GIT_DIFF_CAP).toString('utf8'), truncated: Buffer.byteLength(diff) > GIT_DIFF_CAP || bytes.length > GIT_DIFF_CAP }
-  }
-  if (mode === 'branch') {
-    if (!baseBranch) throw new DaemonError('E_INVALID_ARG', '请选择用于比较的本地分支。')
-    const { base, head, stats } = await workbenchBranchStats(root, baseBranch, git, current)
-    const file = stats.files.find(change => change.path === path)
-    if (!file) throw new WorkbenchError('E_NOT_FOUND', '原文件不在所选分支差异中。')
-    const paths = [...(file.previousPath ? [workbenchPath(file.previousPath)] : []), path]
-    const result = await checkedGit(root, ['diff', ...diffOptions, base, head, '--', ...paths], { maxBytes: GIT_DIFF_CAP, allowTruncated: true })
-    return { ok: true as const, path, staged: false, added: file.additions, removed: file.deletions,
-      binary: file.binary, diff: result.out, truncated: result.truncated }
   }
   const entry = [...git.staged, ...git.unstaged].find(change => change.path === path)
   if (!entry) throw new WorkbenchError('E_NOT_FOUND', '原文件不再属于所选改动。')

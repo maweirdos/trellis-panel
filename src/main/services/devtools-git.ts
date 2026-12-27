@@ -41,7 +41,9 @@ const historyRequest = z.object({
 const commitRequest = z.object({ expectedRoot, hash: oid })
 const commitDiffRequest = commitRequest.extend({ path: z.string().min(1).max(32768) })
 const LOG_FORMAT = '%H%x00%P%x00%an%x00%at%x00%s'
-const RICH_LOG_FORMAT = '%x1e%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x1d)%x1e'
+const RICH_LOG_FORMAT = '%x1e%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%s%x1f%(trailers:key=Co-Authored-By,valueonly,separator=%x1d)%x1f%b%x1e'
+/** A page of history carries the beginning of each message; the commit itself has all of it. */
+const BODY_EXCERPT = 600
 const SINGLE_COMMIT_FORMAT = '%H%x00%P%x00%an%x00%ae%x00%at%x00%s%x00%b%x00%(trailers:key=Co-Authored-By,valueonly,separator=%x1d)'
 const DIFF_OPTIONS = ['--no-ext-diff', '--no-textconv', '--no-color', '--ignore-submodules=all', '-M', '-l200']
 
@@ -243,12 +245,13 @@ function commitsFromRichLog(output: string): GitHistoryCommit[] {
   for (let i = 1; i < segments.length; i += 2) {
     const header = segments[i]
     if (!header) continue
-    const [hash, parents, author, authorEmail, timestamp, subject, coAuthorsRaw] = header.split('\x1f')
+    const [hash, parents, author, authorEmail, timestamp, subject, coAuthorsRaw, body = ''] = header.split('\x1f')
     if (!oid.safeParse(hash).success || !Number.isFinite(Number(timestamp))) {
       throw new GitReadError(IpcErrorCode.Io, 'Git 提交元数据格式不可读')
     }
     const coAuthors = parseCoAuthors(coAuthorsRaw)
     const stats = parseShortstat(segments[i + 1] ?? '')
+    const excerpt = body.trim().slice(0, BODY_EXCERPT)
     commits.push({
       hash,
       parents: parents ? parents.split(' ').filter(Boolean) : [],
@@ -256,6 +259,7 @@ function commitsFromRichLog(output: string): GitHistoryCommit[] {
       ...(authorEmail ? { authorEmail } : {}),
       timestamp: Number(timestamp) * 1000,
       subject,
+      ...(excerpt ? { body: excerpt } : {}),
       ...(coAuthors ? { coAuthors } : {}),
       ...(stats ? { stats } : {})
     })

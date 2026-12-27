@@ -31,7 +31,14 @@ export function resolveWorkcopy(root: string): WorkcopyIdentity {
   if (!isAbsolute(root)) throw new DaemonError('E_INVALID_ARG', '需要原生上下文中的绝对工作目录。')
   const input = physical(root)
   let lines: string[]
-  try { lines = git(input.path, ['rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir']).split(/\r?\n/) }
+  const directories = ['rev-parse', '--path-format=absolute', '--show-toplevel', '--absolute-git-dir', '--git-common-dir']
+  // One call answers everything once there is a commit; an unborn branch needs the separate questions below.
+  let at: readonly string[] | null = null
+  try {
+    const all = git(input.path, [...directories, 'HEAD', '--symbolic-full-name', 'HEAD']).split(/\r?\n/)
+    if (all.length === 5 && /^[a-f0-9]{40,64}$/.test(all[3])) at = all
+  } catch { at = null }
+  try { lines = at ? at.slice(0, 3) : git(input.path, directories).split(/\r?\n/) }
   catch {
     if (hasGitAncestor(input.path)) throw new DaemonError('E_CONFLICT', '无法核验实际 Git 工作副本，请检查目录或 Git 后重试。')
     const id = hash(['directory', input.id])
@@ -41,13 +48,12 @@ export function resolveWorkcopy(root: string): WorkcopyIdentity {
   const repo = physical(resolve(input.path, lines[0])), directory = physical(resolve(input.path, lines[1])), common = physical(resolve(input.path, lines[2]))
   let branch: string | null, head: string | null
   try {
-    const value = git(repo.path, ['symbolic-ref', '-q', 'HEAD'])
-    branch = value || null
+    branch = at ? at[4] === 'HEAD' ? null : at[4] : git(repo.path, ['symbolic-ref', '-q', 'HEAD']) || null
   } catch (error) {
     if ((error as { status?: unknown }).status !== 1) throw new DaemonError('E_CONFLICT', '无法核验当前 Git 分支，请重新检查环境。')
     branch = null
   }
-  try { head = git(repo.path, ['rev-parse', '--verify', '--quiet', 'HEAD']) || null }
+  try { head = at ? at[3] : git(repo.path, ['rev-parse', '--verify', '--quiet', 'HEAD']) || null }
   catch (error) {
     if ((error as { status?: unknown }).status !== 1) throw new DaemonError('E_CONFLICT', '无法核验当前 Git HEAD，请重新检查环境。')
     head = null

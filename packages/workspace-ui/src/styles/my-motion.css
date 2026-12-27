@@ -805,7 +805,8 @@
 
 .my-root .my-check-draw path,
 .my-root .my-check-draw polyline {
-  stroke-dasharray: 18;
+  /* 不短于对勾全长（约 23），否则画完仍缺一截 */
+  stroke-dasharray: 24;
   stroke-dashoffset: 0;
   animation: my-check-draw var(--my-motion-fast) var(--my-ease-spring) backwards;
 }

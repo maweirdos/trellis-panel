@@ -16,14 +16,14 @@ import type { CruxSnapshot, CruxStatusCategory, CruxTaskType } from '@shared/cru
 export type ConfigurationKind = 'types' | 'statuses' | 'labels'
 
 const TITLES: Record<ConfigurationKind, string> = { types: '任务类型 & 工作流', statuses: '任务状态', labels: '任务标签' }
-const CATEGORIES: Array<[CruxStatusCategory, string, string]> = [
-  ['backlog', '待规划', '进入正式排期前的创意与储备工作'],
-  ['todo', '待开始', '已确认需求但尚未动手的任务'],
-  ['in_progress', '进行中', '正在由成员或 Agent 积极推进的工作'],
-  ['in_review', '待评审', '等待设计评审、代码审查、测试或验收'],
-  ['blocked', '受阻', '等待补充信息、外部依赖或人工确认'],
-  ['done', '已完成', '已通过验收并交付结束的任务'],
-  ['cancelled', '已取消', '不再推进或标记重复关闭的任务']
+const CATEGORIES: Array<[CruxStatusCategory, string]> = [
+  ['backlog', '待规划'],
+  ['todo', '待开始'],
+  ['in_progress', '进行中'],
+  ['in_review', '待评审'],
+  ['blocked', '受阻'],
+  ['done', '已完成'],
+  ['cancelled', '已取消']
 ]
 
 export function ConfigurationPage({ kind }: { kind: ConfigurationKind }): JSX.Element | null {
@@ -68,14 +68,9 @@ export function ConfigurationPage({ kind }: { kind: ConfigurationKind }): JSX.El
     <div className="flex min-h-0 flex-1 flex-col gap-3">
       <PageHeader
         title={TITLES[kind]}
-        description={kind === 'types'
-          ? '为每种任务类型定义可用状态与流转规则，看板与任务详情自动按规则流转。'
-          : kind === 'statuses'
-            ? '按 7 大标准状态分类管理空间状态；报表、看板与自动化始终以状态分类为基准。'
-            : '统一管理组织级与空间级任务标签。'}
         actions={
           <Tooltip label={canConfigure ? `新建${TITLES[kind]}` : '当前空间只读或无管理权限'} side="bottom">
-            <Button variant="primary" size="sm" disabled={busy || !canConfigure} onClick={() => { if (space) setEditing({ kind, spaceId: space.id }) }}>
+            <Button variant="soft" size="sm" disabled={busy || !canConfigure} onClick={() => { if (space) setEditing({ kind, spaceId: space.id }) }}>
               <Plus size={14} />新建
             </Button>
           </Tooltip>
@@ -97,19 +92,16 @@ export function ConfigurationPage({ kind }: { kind: ConfigurationKind }): JSX.El
         <div className="my-scrollbar flex min-h-0 flex-1 flex-col overflow-auto pr-1" style={{ scrollbarGutter: 'stable' }}>
           {kind === 'statuses' ? (
             <div className="flex flex-col gap-3">
-              {CATEGORIES.map(([catKey, catLabel, catDesc]) => {
+              {CATEGORIES.map(([catKey, catLabel]) => {
                 const group = statuses.filter((status) => status.category === catKey)
                 return (
                   <section key={catKey} className="my-card p-3.5">
                     <header className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <h2 className="my-item-title">{catLabel}</h2>
-                        <span className="text-my-2xs text-my-tertiary">{catDesc}</span>
-                      </div>
+                      <h2 className="my-item-title">{catLabel}</h2>
                       <span className="text-my-2xs tabular-nums text-my-tertiary">{group.length} 个状态</span>
                     </header>
                     {group.length === 0 ? (
-                      <p className="my-item-description">暂无此分类状态</p>
+                      <p className="text-my-xs text-my-tertiary">暂无状态</p>
                     ) : (
                       <ul className="divide-y divide-my-line">
                         {group.map((status) => {
@@ -151,7 +143,7 @@ export function ConfigurationPage({ kind }: { kind: ConfigurationKind }): JSX.El
                     const available = snapshot.taskStatuses.filter((status) => status.spaceId === spaceId && (!type.statusIds?.length || type.statusIds.includes(status.id))).sort((a, b) => a.order - b.order)
                     const wf = typeWorkflows[workflowKey(space.id, type.id)]
                     return (
-                      <tr key={type.id} className="border-b border-my-line transition-colors duration-100 last:border-b-0 hover:bg-my-layer-1-hover">
+                      <tr key={type.id} className="border-b border-my-line transition-colors duration-fast last:border-b-0 hover:bg-my-layer-1-hover">
                         <td className="px-3 py-2.5 text-my-primary">
                           <div className="flex items-center gap-2">
                             <span className="font-medium">{type.name}</span>
@@ -180,7 +172,7 @@ export function ConfigurationPage({ kind }: { kind: ConfigurationKind }): JSX.El
                     )
                   })}
                   {kind === 'labels' && labels.map((label) => (
-                    <tr key={label.id} className="border-b border-my-line transition-colors duration-100 last:border-b-0 hover:bg-my-layer-1-hover">
+                    <tr key={label.id} className="border-b border-my-line transition-colors duration-fast last:border-b-0 hover:bg-my-layer-1-hover">
                       <td className="px-3 py-2"><span className={label.archived ? 'opacity-50' : undefined}><LabelChip label={label} /></span>{label.archived && <span className="ml-2 text-my-xs text-my-tertiary">已归档</span>}</td>
                       <td className="px-3 py-2 text-my-secondary">{label.spaceId ? space.name : '组织'}</td>
                       <td className="px-3 py-2"><div className="flex justify-end"><Tooltip label={label.archived ? '标签已归档' : `归档 ${label.name}`}><button type="button" className="my-icon-control" disabled={busy || !canConfigure || label.archived} aria-label={`归档 ${label.name}`} onClick={() => void remove(label.id, label.name)}><Archive size={14} /></button></Tooltip></div></td>
@@ -363,14 +355,14 @@ function ConfigurationEditorForm({
               <Field label="名称"><input className={inputClass} autoFocus value={name} onChange={(event) => setName(event.target.value)} /></Field>
               {kind === 'types' && (
                 <>
-                  <Field label="流转模式" hint="自由模式允许在可用状态间任意切换；严格模式按「流转规则」矩阵控制下一步可流转状态。">
+                  <Field label="流转模式">
                     <Select
                       className="w-full"
                       value={workflowMode}
                       onChange={(val) => setWorkflowMode(val as WorkflowMode)}
                       options={[
-                        { value: 'simple', label: '自由流转模式（Simple）' },
-                        { value: 'strict', label: '严格流转规则模式（Transitions）' }
+                        { value: 'simple', label: '自由流转' },
+                        { value: 'strict', label: '严格流转矩阵' }
                       ]}
                     />
                   </Field>
@@ -420,7 +412,7 @@ function ConfigurationEditorForm({
               {!allStatuses && (
                 <div className="mt-2 grid grid-cols-2 gap-2">
                   {statuses.map((status) => (
-                    <label key={status.id} className="flex cursor-pointer items-center gap-2 rounded-my-base border border-my-line bg-my-panel px-2.5 py-2 transition-colors duration-100 hover:bg-my-layer-1-hover">
+                    <label key={status.id} className="flex cursor-pointer items-center gap-2 rounded-my-base border border-my-line bg-my-panel px-2.5 py-2 transition-colors duration-fast hover:bg-my-layer-1-hover">
                       <Checkbox
                         checked={statusIds.includes(status.id)}
                         ariaLabel={`启用状态 ${statusDisplayName(status)}`}
@@ -437,11 +429,14 @@ function ConfigurationEditorForm({
 
           {kind === 'types' && tab === 'transitions' && (
             <div className="flex flex-col gap-3">
-              <p className="my-item-description">
-                {workflowMode === 'strict'
-                  ? '勾选每个源状态允许直接流转到的目标状态；看板拖拽与任务详情流转栏将严格按此规则生效。'
-                  : '当前为自由流转模式，下方规则已预配置；如需强制生效，请在「基本信息」切换为严格流转规则模式。'}
-              </p>
+              {workflowMode !== 'strict' && (
+                <div className="flex items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2 text-my-xs">
+                  <span className="text-my-secondary">当前模式：自由流转</span>
+                  <Button size="sm" variant="soft" onClick={() => setWorkflowMode('strict')}>
+                    启用严格流转
+                  </Button>
+                </div>
+              )}
               <div className="flex flex-col gap-2.5">
                 {activeStatuses.map((source) => {
                   const allowed = transitions[source.id] ?? activeStatuses.filter((t) => t.id !== source.id).map((t) => t.id)
@@ -455,7 +450,7 @@ function ConfigurationEditorForm({
                         {activeStatuses.filter((target) => target.id !== source.id).map((target) => {
                           const checked = allowed.includes(target.id)
                           return (
-                            <label key={target.id} className={`flex cursor-pointer items-center gap-1.5 rounded-my-base border px-2 py-1 text-my-xs transition-colors duration-100 ${checked ? 'border-my-line-strong bg-my-panel text-my-primary' : 'border-my-line text-my-tertiary hover:bg-my-panel/60'}`}>
+                            <label key={target.id} className={`flex cursor-pointer items-center gap-1.5 rounded-my-base border px-2 py-1 text-my-xs transition-colors duration-fast ${checked ? 'border-my-line-strong bg-my-panel text-my-primary' : 'border-my-line text-my-tertiary hover:bg-my-panel/60'}`}>
                               <Checkbox
                                 checked={checked}
                                 ariaLabel={`允许 ${statusDisplayName(source)} 流转至 ${statusDisplayName(target)}`}

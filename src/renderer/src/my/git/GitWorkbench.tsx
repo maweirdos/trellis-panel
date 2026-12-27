@@ -1,53 +1,29 @@
 import { clsx } from 'clsx'
 import {
   Check, ChevronDown, ChevronRight, Folder, FolderGit2, FolderPlus,
-  GitBranch, GitFork, Link2, Loader2, Trash2, X
+  GitBranch, GitFork, Link2, Loader2, RefreshCw, Trash2, X
 } from 'lucide-react'
-import {
-  lazy,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-  type JSX,
-  type KeyboardEvent as ReactKeyboardEvent
-} from 'react'
-import { api, hasIpc } from '@/api'
+import { lazy, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { hasIpc } from '@/api'
 import { projectNameFromPath, projectRootKey } from '@/my/navigation'
-import { useInteractionActive } from '@/utils/interaction-scope'
 import { Button, DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, EmptyState, LazyStage, SearchInput, Tooltip } from '@/my/ui'
-import type { GitHistoryUncommitted } from '@shared/git-readonly'
-import type { GitWorkspaceSnapshot } from '@shared/git-workspace'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import type { TaskExecutionChildRepoKind, TaskExecutionRepoInspection } from '@shared/task-execution-session'
-import type { GitQuickActionHandlers } from './BranchActionsDropdown'
-import { GitQuickActionsModal, type GitQuickDialogKind } from './GitQuickActionsModal'
-import { HistoryView, type HistorySummarySnapshot } from './HistoryView'
-import {
-  fetchInspectionDedup,
-  fetchWorkspaceStatusDedup,
-  getCachedHistory,
-  getCachedInspection,
-  getCachedWorkspaceStatus,
-  invalidateRepoCache,
-  patchCachedHistoryUncommitted,
-  prefetchWorkspaceStatus,
-  setCachedWorkspaceStatus,
-  warmGitRepoHistory
-} from './git-cache'
+import { BranchActionsDropdown } from './BranchActionsDropdown'
+import { GitHistory, useHistoryRefresh } from './GitHistory'
+import { GitNewBranch } from './GitNewBranch'
+import { GitTabs, type GitTab } from './GitTabs'
+import { fetchInspectionDedup, getCachedHistory, getCachedInspection, invalidateRepoCache, warmGitRepoHistory } from './git-cache'
 import type { GitRepoChoice } from './types'
-
-const WorkspaceView = lazy(() => import('./WorkspaceView').then(m => ({ default: m.WorkspaceView })))
-
-export type GitWorkbenchTab = 'history' | 'workspace'
+import { useGitQuickActions } from './useGitQuickActions'
+import { useGitView } from './useGitView'
+import { useWorkspaceRoute } from './workspaceRouteStore'
 
 export interface GitWorkbenchProps {
   root: string | null
   mode?: 'page' | 'modal'
   frameless?: boolean
-  initialTab?: GitWorkbenchTab
+  initialTab?: GitTab
   repoChoices?: readonly GitRepoChoice[]
   pickingRepo?: boolean
   pickError?: string | null
@@ -60,6 +36,8 @@ export interface GitWorkbenchProps {
   onOpenTask?: (taskId: string) => void
   onClose?: () => void
 }
+
+const GitChanges = lazy(() => import('./GitChanges').then(m => ({ default: m.GitChanges })))
 
 interface RepoTreeEntry {
   path: string
@@ -103,7 +81,7 @@ function RepoTreeDropdown({
   treeEntries: readonly RepoTreeEntry[]
   choices: readonly GitRepoChoice[]
   picking?: boolean
-  onSelectActiveRepo: (path: string, targetTab?: GitWorkbenchTab) => void
+  onSelectActiveRepo: (path: string, targetTab?: GitTab) => void
   onSelectUmbrella?: (path: string) => void
   onPick?: () => void
   onRemovePinned?: (path: string) => void
@@ -184,11 +162,11 @@ function RepoTreeDropdown({
   const renderDirtyBadge = (entry: RepoTreeEntry, close: () => void): JSX.Element | null => {
     if (!entry.dirty && entry.changedCount <= 0) return null
     return (
-      <Tooltip label={`直达 ${entry.name} 的工作区更改`}>
+      <Tooltip label={`${entry.name} 的改动`}>
         <button
           type="button"
           className="my-git-mr-dirty-pill tabular-nums"
-          aria-label={`打开 ${entry.name} 的工作区更改`}
+          aria-label={`打开 ${entry.name} 的改动`}
           onClick={(e) => {
             e.stopPropagation()
             onSelectActiveRepo(entry.path, 'workspace')
@@ -254,7 +232,7 @@ function RepoTreeDropdown({
           <div className="my-scrollbar max-h-80 overflow-y-auto pb-1">
             {hasTree && showParentRow && (
               <>
-                <DropdownHeader>工作区仓库（{treeEntries.length}）</DropdownHeader>
+                <DropdownHeader>仓库（{treeEntries.length}）</DropdownHeader>
                 <div className="my-git-repo-tree" role="tree" aria-label="父子仓库树">
                   {/* Parent / Umbrella root node */}
                   {parentEntry && parentIsGit ? (
@@ -282,7 +260,7 @@ function RepoTreeDropdown({
                       <button
                         type="button"
                         className="my-git-repo-tree-hit"
-                        onPointerEnter={() => warmGitRepoHistory(parentEntry.path)}
+                        onPointerEnter={() => void warmGitRepoHistory(parentEntry.path)}
                         onClick={() => {
                           onSelectActiveRepo(parentEntry.path)
                           close()
@@ -340,7 +318,7 @@ function RepoTreeDropdown({
                               type="button"
                               className="my-git-repo-tree-hit"
                               title={child.path}
-                              onPointerEnter={() => warmGitRepoHistory(child.path)}
+                              onPointerEnter={() => void warmGitRepoHistory(child.path)}
                               onClick={() => {
                                 onSelectActiveRepo(child.path)
                                 close()
@@ -480,146 +458,11 @@ function RepoTreeDropdown({
   )
 }
 
-type LiveRepoPatch = {
-  branch?: string | null
-  changedCount?: number
-}
+const INSPECT_AFTER_MS = 220
 
-function uncommittedFromWorkspaceSnapshot(snap: GitWorkspaceSnapshot): GitHistoryUncommitted | null {
-  const unique = new Set(snap.untracked)
-  for (const file of snap.staged) unique.add(file.path)
-  for (const file of snap.unstaged) unique.add(file.path)
-  if (unique.size === 0) return null
-  return {
-    files: unique.size,
-    staged: snap.staged.length,
-    unstaged: snap.unstaged.length,
-    untracked: snap.untracked.length,
-    additions: null,
-    deletions: null,
-    conflicts: snap.conflicts
-  }
-}
-
-function GitViewTabs({
-  active,
-  historyCount,
-  uncommittedCount,
-  effectiveRepoPath,
-  onChange
-}: {
-  active: GitWorkbenchTab
-  historyCount: number | null
-  uncommittedCount: number | null
-  effectiveRepoPath: string | null
-  onChange: (next: GitWorkbenchTab) => void
-}): JSX.Element {
-  const trackRef = useRef<HTMLDivElement>(null)
-  const previousTab = useRef(active)
-  const [pill, setPill] = useState<{ x: number; w: number; ready: boolean; instant: boolean }>({
-    x: 0,
-    w: 0,
-    ready: false,
-    instant: true
-  })
-
-  const signature = `${active}:${historyCount ?? ''}:${uncommittedCount ?? ''}`
-
-  useLayoutEffect(() => {
-    const track = trackRef.current
-    if (active !== previousTab.current && document.activeElement === document.body && track && !track.closest('[hidden], [inert]')) {
-      track.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
-    }
-    previousTab.current = active
-  }, [active])
-
-  useLayoutEffect(() => {
-    const track = trackRef.current
-    if (!track) return
-    const sync = (resized = false): void => {
-      const selected = track.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-      if (!selected) {
-        setPill((prev) => (prev.ready ? { ...prev, ready: false } : prev))
-        return
-      }
-      const x = selected.offsetLeft
-      const w = selected.offsetWidth
-      setPill((prev) =>
-        prev.ready && prev.x === x && prev.w === w
-          ? prev
-          : { x, w, ready: true, instant: resized || !prev.ready }
-      )
-    }
-    sync()
-    const observer = new ResizeObserver(() => sync(true))
-    observer.observe(track)
-    for (const tab of track.querySelectorAll('[role="tab"]')) observer.observe(tab)
-    return () => observer.disconnect()
-  }, [signature])
-
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (event.altKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing) return
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
-    event.preventDefault()
-    const tabs = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')
-    const first = event.key === 'Home' || (event.key !== 'End' && active === 'workspace')
-    tabs[first ? 0 : 1].focus({ preventScroll: true })
-    onChange(first ? 'history' : 'workspace')
-  }
-
-  return (
-    <div
-      ref={trackRef}
-      className="my-tabs-track my-git-view-tabs"
-      role="tablist"
-      aria-label="Git 视图切换"
-      onKeyDown={handleKeyDown}
-    >
-      <span
-        className="my-tabs-indicator"
-        data-ready={pill.ready || undefined}
-        data-instant={pill.instant || undefined}
-        style={{ '--my-tab-x': `${pill.x}px`, '--my-tab-w': `${pill.w}px` } as CSSProperties}
-        aria-hidden="true"
-      />
-      <button
-        type="button"
-        role="tab"
-        aria-selected={active === 'history'}
-        tabIndex={active === 'history' ? 0 : -1}
-        className={clsx(
-          'my-control my-control-sm my-git-view-tab',
-          active === 'history' && 'is-active'
-        )}
-        onPointerEnter={() => { if (active !== 'history') warmGitRepoHistory(effectiveRepoPath) }}
-        onFocus={() => { if (active !== 'history') warmGitRepoHistory(effectiveRepoPath) }}
-        onClick={() => onChange('history')}
-      >
-        <span>提交历史</span>
-        {historyCount !== null && (
-          <span className="my-git-tab-count tabular-nums">{historyCount.toLocaleString()}</span>
-        )}
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={active === 'workspace'}
-        tabIndex={active === 'workspace' ? 0 : -1}
-        className={clsx(
-          'my-control my-control-sm my-git-view-tab',
-          active === 'workspace' && 'is-active'
-        )}
-        onPointerEnter={() => { if (active !== 'workspace') prefetchWorkspaceStatus(effectiveRepoPath) }}
-        onFocus={() => { if (active !== 'workspace') prefetchWorkspaceStatus(effectiveRepoPath) }}
-        onClick={() => onChange('workspace')}
-      >
-        <span>工作区更改</span>
-        {uncommittedCount !== null && uncommittedCount > 0 && (
-          <span className="my-git-tab-count is-dirty tabular-nums">{uncommittedCount.toLocaleString()}</span>
-        )}
-      </button>
-    </div>
-  )
+function cachedCount(root: string | null): number | null {
+  const cached = root ? getCachedHistory(root, 'HEAD') : null
+  return cached ? cached.totalCount ?? cached.commits.length : null
 }
 
 export function GitWorkbench({
@@ -641,96 +484,67 @@ export function GitWorkbench({
 }: GitWorkbenchProps): JSX.Element {
   const interactive = useInteractionActive()
   const shellRef = useRef<HTMLDivElement>(null)
-  const [tab, setTab] = useState<GitWorkbenchTab>(initialTab)
+  const [tab, setTab] = useState<GitTab>(initialTab)
   const [headerTrailingHost, setHeaderTrailingHost] = useState<HTMLDivElement | null>(null)
   const [activeRepoPath, setActiveRepoPath] = useState<string | null>(root)
-  const [inspection, setInspection] = useState<TaskExecutionRepoInspection | null>(() =>
-    root ? getCachedInspection(root) : null
-  )
-  const [historyCount, setHistoryCount] = useState<number | null>(() => {
-    const cached = root ? getCachedHistory(root, 'HEAD') : null
-    return cached ? (cached.totalCount ?? cached.commits.length) : null
-  })
-  const [uncommittedCount, setUncommittedCount] = useState<number | null>(() => {
-    const cachedWs = root ? getCachedWorkspaceStatus(root) : null
-    if (cachedWs) return uncommittedFromWorkspaceSnapshot(cachedWs)?.files ?? 0
-    const cached = root ? getCachedHistory(root, 'HEAD') : null
-    return cached?.uncommitted?.files ?? null
-  })
-  const [liveUncommitted, setLiveUncommitted] = useState<GitHistoryUncommitted | null | undefined>(() => {
-    const cachedWs = root ? getCachedWorkspaceStatus(root) : null
-    return cachedWs ? uncommittedFromWorkspaceSnapshot(cachedWs) : undefined
-  })
-  const [historyRefreshKey, setHistoryRefreshKey] = useState(0)
-  const [workspaceRefreshKey, setWorkspaceRefreshKey] = useState(0)
-  const [livePatches, setLivePatches] = useState<Record<string, LiveRepoPatch>>({})
-  const [quickDialog, setQuickDialog] = useState<GitQuickDialogKind | null>(null)
-  const [fetchingRemote, setFetchingRemote] = useState(false)
-  const [actionBanner, setActionBanner] = useState<{ tone: 'success' | 'error' | 'status'; text: string } | null>(null)
-
+  const [inspection, setInspection] = useState<TaskExecutionRepoInspection | null>(() => (root ? getCachedInspection(root) : null))
+  const [historyCount, setHistoryCount] = useState<number | null>(() => cachedCount(root))
+  const [focus, setFocus] = useState<{ readonly commit: string } | null>(null)
+  const [creating, setCreating] = useState(false)
+  /** The history's first page is on screen, so reading the changes no longer delays it. */
+  const [settledRepo, setSettledRepo] = useState<string | null>(null)
   const inspectReqRef = useRef(0)
-  const inspectStartedForRootRef = useRef<string | null>(null)
 
-  useEffect(() => {
-    if (!actionBanner || actionBanner.tone !== 'success') return
-    const timer = window.setTimeout(() => setActionBanner(null), 3500)
-    return () => window.clearTimeout(timer)
-  }, [actionBanner])
+  const effectiveRepoPath = activeRepoPath ?? root
+  const { entry, actions } = useWorkspaceRoute({
+    cwd: effectiveRepoPath ?? '', repoPath: '', freshness: '',
+    active: hasIpc && effectiveRepoPath !== null && (tab === 'workspace' || settledRepo === effectiveRepoPath),
+  })
+  const view = useGitView({ entry, actions, repoPath: undefined, paths: null, copy: false, readOnly: false })
+  const { snapshot } = view
+  const historyRefresh = useHistoryRefresh(effectiveRepoPath, view)
 
-  // Reset active sub-repo & hydrate inspection from SWR cache when outer umbrella root changes.
+  // Another project: its own first repository, and what is remembered of it.
   useEffect(() => {
     const cachedInspection = root ? getCachedInspection(root) : null
-    const initialRepo =
-      cachedInspection && !cachedInspection.isGit && cachedInspection.childRepos?.length
-        ? cachedInspection.childRepos[0].repoRoot
-        : root
-    inspectStartedForRootRef.current = null
+    const initialRepo = cachedInspection && !cachedInspection.isGit && cachedInspection.childRepos?.length ? cachedInspection.childRepos[0].repoRoot : root
     ++inspectReqRef.current
     setActiveRepoPath(initialRepo)
     setInspection(cachedInspection)
-    const cachedHistory = initialRepo ? getCachedHistory(initialRepo, 'HEAD') : null
-    const cachedWs = initialRepo ? getCachedWorkspaceStatus(initialRepo) : null
-    setHistoryCount(cachedHistory ? (cachedHistory.totalCount ?? cachedHistory.commits.length) : null)
-    const uncommitted = cachedWs ? uncommittedFromWorkspaceSnapshot(cachedWs) : undefined
-    setLiveUncommitted(uncommitted)
-    setUncommittedCount(cachedWs ? uncommitted?.files ?? 0 : cachedHistory?.uncommitted?.files ?? null)
-    setLivePatches({})
+    setHistoryCount(cachedCount(initialRepo))
   }, [root])
 
   const loadInspection = useCallback(async (targetRoot: string | null, force = false): Promise<void> => {
-    if (!targetRoot || !hasIpc || typeof api.taskExecution?.inspectRepo !== 'function') {
+    if (!targetRoot || !hasIpc) {
       setInspection(null)
       return
     }
     const ticket = ++inspectReqRef.current
-    try {
-      const data = await fetchInspectionDedup(targetRoot, { force })
-      if (inspectReqRef.current !== ticket || !data) return
-      setInspection(data)
-      const children = data.childRepos ?? []
-      if (!data.isGit && children.length > 0) {
-        setActiveRepoPath((prev) => {
-          const matchesChild = prev && children.some((c) => projectRootKey(c.repoRoot) === projectRootKey(prev))
-          return matchesChild ? prev : children[0].repoRoot
-        })
-      }
-    } catch {
-      // Non-fatal: single repo mode still works directly via root.
+    const data = await fetchInspectionDedup(targetRoot, { force })
+    if (inspectReqRef.current !== ticket || !data) return
+    setInspection(data)
+    const children = data.childRepos ?? []
+    if (!data.isGit && children.length > 0) {
+      setActiveRepoPath(prev => (children.some(child => projectRootKey(child.repoRoot) === projectRootKey(prev)) ? prev : children[0].repoRoot))
     }
   }, [])
 
-  // Stagger child-repo inspection behind initial History/Workspace paint so Windows git.exe processes
-  // never fight for NTFS I/O during the critical first 180ms.
+  // The history page counts for itself while it is open.
+  useEffect(() => {
+    if (historyRefresh === 0 || tab === 'history') return
+    let open = true
+    void warmGitRepoHistory(effectiveRepoPath).then(() => { if (open) setHistoryCount(cachedCount(effectiveRepoPath)) })
+    return () => { open = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only a change of the commits asks for a new count
+  }, [historyRefresh])
+
+  // Child repositories are looked for after the first paint: several git processes at once would hold it up on Windows.
   useEffect(() => {
     if (!root) {
       setInspection(null)
       return
     }
-    const timer = window.setTimeout(() => {
-      if (inspectStartedForRootRef.current === root) return
-      inspectStartedForRootRef.current = root
-      void loadInspection(root)
-    }, 220)
+    const timer = window.setTimeout(() => void loadInspection(root), INSPECT_AFTER_MS)
     return () => {
       window.clearTimeout(timer)
       ++inspectReqRef.current
@@ -743,18 +557,14 @@ export function GitWorkbench({
     if (children.length === 0) return []
     const list: RepoTreeEntry[] = []
 
-    const applyPatch = (entryPath: string, baseBranch: string | undefined, baseChanged: number, baseDirty: boolean) => {
-      const key = projectRootKey(entryPath)
-      const patch = key ? livePatches[key] : undefined
-      const branch = patch?.branch !== undefined ? (patch.branch ?? undefined) : baseBranch
-      const changedCount = patch?.changedCount !== undefined ? patch.changedCount : baseChanged
-      const dirty = patch?.changedCount !== undefined ? patch.changedCount > 0 : baseDirty
-      return { branch, changedCount, dirty }
-    }
+    const openKey = projectRootKey(effectiveRepoPath)
+    // The open repository's own numbers are fresher than the last look at the folder.
+    const live = (path: string, branch: string | undefined, changedCount: number, dirty: boolean): Pick<RepoTreeEntry, 'branch' | 'changedCount' | 'dirty'> =>
+      snapshot && projectRootKey(path) === openKey ? { branch: snapshot.branch ?? undefined, changedCount: view.files.length, dirty: view.files.length > 0 } : { branch, changedCount, dirty }
 
     if (inspection.isGit) {
       const parentOwnChanged = inspection.changedCount ?? 0
-      const patched = applyPatch(
+      const patched = live(
         inspection.repoRoot,
         inspection.currentBranch,
         parentOwnChanged,
@@ -772,7 +582,7 @@ export function GitWorkbench({
 
     for (const child of children) {
       const childChanged = child.changedCount ?? (child.dirty ? 1 : 0)
-      const patched = applyPatch(child.repoRoot, child.currentBranch, childChanged, child.dirty)
+      const patched = live(child.repoRoot, child.currentBranch, childChanged, child.dirty)
       list.push({
         path: child.repoRoot,
         name: child.repoName,
@@ -785,190 +595,35 @@ export function GitWorkbench({
     }
 
     return list
-  }, [inspection, livePatches])
+  }, [effectiveRepoPath, inspection, snapshot, view.files.length])
 
-  const effectiveRepoPath = activeRepoPath ?? root
   const activeRepoKey = projectRootKey(effectiveRepoPath)
-  const currentRepoKey = useRef(activeRepoKey)
-  currentRepoKey.current = activeRepoKey
 
-  const handleSelectActiveRepo = useCallback((path: string, targetTab?: GitWorkbenchTab): void => {
+  const handleSelectActiveRepo = useCallback((path: string, targetTab?: GitTab): void => {
     setActiveRepoPath(path)
-    const cached = getCachedHistory(path, 'HEAD')
-    const cachedWs = getCachedWorkspaceStatus(path)
-    if (cached) {
-      setHistoryCount(cached.totalCount ?? cached.commits.length)
-    } else {
-      setHistoryCount(null)
-    }
-    if (cachedWs) {
-      const nextUncommitted = uncommittedFromWorkspaceSnapshot(cachedWs)
-      setLiveUncommitted(nextUncommitted)
-      setUncommittedCount(nextUncommitted?.files ?? 0)
-    } else {
-      setLiveUncommitted(undefined)
-      setUncommittedCount(cached?.uncommitted?.files ?? null)
-    }
+    setHistoryCount(cachedCount(path))
+    setFocus(null)
     if (targetTab) setTab(targetTab)
   }, [])
-
-  const patchActiveRepoLive = useCallback(
-    (patch: LiveRepoPatch): void => {
-      if (!activeRepoKey) return
-      setLivePatches((prev) => {
-        const current = prev[activeRepoKey]
-        if (current && current.branch === patch.branch && current.changedCount === patch.changedCount) {
-          return prev
-        }
-        return {
-          ...prev,
-          [activeRepoKey]: { ...current, ...patch }
-        }
-      })
-    },
-    [activeRepoKey]
-  )
-
-  const handleHistorySummary = useCallback(
-    (summary: HistorySummarySnapshot): void => {
-      setHistoryCount(summary.totalCount)
-      if (summary.uncommittedFiles !== null) {
-        setUncommittedCount(summary.uncommittedFiles)
-        patchActiveRepoLive({ branch: summary.branch, changedCount: summary.uncommittedFiles })
-      } else {
-        patchActiveRepoLive({ branch: summary.branch })
-      }
-    },
-    [patchActiveRepoLive]
-  )
-
-  const handleWorkspaceSnapshot = useCallback(
-    (snapshot: GitWorkspaceSnapshot): void => {
-      if (!activeRepoKey || activeRepoKey !== currentRepoKey.current || projectRootKey(snapshot.root) !== activeRepoKey) return
-      const uncommitted = uncommittedFromWorkspaceSnapshot(snapshot)
-      const count = uncommitted?.files ?? 0
-      setLiveUncommitted(uncommitted)
-      setUncommittedCount(count)
-      patchActiveRepoLive({ branch: snapshot.branch, changedCount: count })
-      patchCachedHistoryUncommitted(snapshot.root, uncommitted)
-    },
-    [activeRepoKey, patchActiveRepoLive]
-  )
-
-  const handleCommitted = useCallback((): void => {
-    if (effectiveRepoPath) invalidateRepoCache(effectiveRepoPath)
-    if (root) invalidateRepoCache(root)
-    setHistoryRefreshKey((k) => k + 1)
-    setWorkspaceRefreshKey((k) => k + 1)
-    void loadInspection(root, true)
-  }, [effectiveRepoPath, loadInspection, root])
-
-  const handleRefreshAll = useCallback((): void => {
+  const openWork = useCallback((): void => setTab('workspace'), [])
+  const openHistory = useCallback((commit?: string): void => {
+    setFocus(commit ? { commit } : null)
+    setTab('history')
+  }, [])
+  const createBranch = useCallback((): void => setCreating(true), [])
+  const quickActions = useGitQuickActions({ view, entry, actions, onOpenWork: openWork, onCreateBranch: createBranch })
+  const refresh = useCallback((): void => {
     if (effectiveRepoPath) invalidateRepoCache(effectiveRepoPath)
     if (root) {
       invalidateRepoCache(root)
       void loadInspection(root, true)
     }
-    if (effectiveRepoPath && tab === 'history') {
-      const targetRepo = effectiveRepoPath
-      void fetchWorkspaceStatusDedup(targetRepo, { force: true })
-        .then((res) => {
-          if (res.ok) handleWorkspaceSnapshot(res.snapshot)
-        })
-        .catch(() => undefined)
-    }
-  }, [effectiveRepoPath, loadInspection, handleWorkspaceSnapshot, root, tab])
-
-  const handleHistoryInitialSettled = useCallback(
-    (info: { ok: boolean; notFound?: boolean; uncommittedFiles: number }): void => {
-      if (root && inspectStartedForRootRef.current !== root) {
-        inspectStartedForRootRef.current = root
-        void loadInspection(root)
-      }
-      if (info.ok && effectiveRepoPath) {
-        prefetchWorkspaceStatus(effectiveRepoPath, handleWorkspaceSnapshot)
-      }
-    },
-    [effectiveRepoPath, loadInspection, handleWorkspaceSnapshot, root]
-  )
-
-  const handleQuickActionCompleted = useCallback(
-    (snapshot: GitWorkspaceSnapshot, message: string): void => {
-      invalidateRepoCache(snapshot.root)
-      if (root && projectRootKey(root) !== projectRootKey(snapshot.root)) invalidateRepoCache(root)
-      setCachedWorkspaceStatus(snapshot.root, snapshot)
-      if (projectRootKey(snapshot.root) !== currentRepoKey.current) return
-      handleWorkspaceSnapshot(snapshot)
-      setActionBanner({ tone: 'success', text: message })
-      setHistoryRefreshKey((k) => k + 1)
-      setWorkspaceRefreshKey((k) => k + 1)
-      void loadInspection(root, true)
-    },
-    [handleWorkspaceSnapshot, loadInspection, root]
-  )
-
-  const handleQuickFetch = useCallback(async (): Promise<void> => {
-    if (!effectiveRepoPath || fetchingRemote || !hasIpc) return
-    setFetchingRemote(true)
-    setActionBanner({ tone: 'status', text: '正在获取远端最新引用…' })
-    try {
-      let snapshot = getCachedWorkspaceStatus(effectiveRepoPath)
-      if (!snapshot) {
-        const statusRes = await api.gitWorkspace.status({ expectedRoot: effectiveRepoPath })
-        if (statusRes.ok === false) {
-          setActionBanner({ tone: 'error', text: statusRes.error })
-          return
-        }
-        snapshot = statusRes.snapshot
-        setCachedWorkspaceStatus(effectiveRepoPath, snapshot)
-      }
-      let res = await api.gitWorkspace.fetch({
-        expectedRoot: effectiveRepoPath,
-        revision: snapshot.revision,
-        confirm: true
-      })
-      // If cached revision drifted, transparently refresh once and retry fetch.
-      if (res.ok === false && res.code === 'E_CONFLICT') {
-        const fresh = await api.gitWorkspace.status({ expectedRoot: effectiveRepoPath })
-        if (fresh.ok === true) {
-          setCachedWorkspaceStatus(effectiveRepoPath, fresh.snapshot)
-          res = await api.gitWorkspace.fetch({
-            expectedRoot: effectiveRepoPath,
-            revision: fresh.snapshot.revision,
-            confirm: true
-          })
-        }
-      }
-      if (res.ok === true) {
-        handleQuickActionCompleted(res.snapshot, res.message)
-      } else {
-        setActionBanner({ tone: 'error', text: res.error })
-      }
-    } catch (cause) {
-      setActionBanner({ tone: 'error', text: cause instanceof Error ? cause.message : '获取远端更新失败' })
-    } finally {
-      setFetchingRemote(false)
-    }
-  }, [effectiveRepoPath, fetchingRemote, handleQuickActionCompleted])
-
-  const quickActions = useMemo<GitQuickActionHandlers>(
-    () => ({
-      busy: fetchingRemote || Boolean(quickDialog),
-      fetching: fetchingRemote,
-      uncommittedCount,
-      onFetch: () => void handleQuickFetch(),
-      onUpdateProject: () => setQuickDialog({ kind: 'update-project' }),
-      onOpenCommit: () => setTab('workspace'),
-      onPush: () => setQuickDialog({ kind: 'push' }),
-      onCreateBranch: () => setQuickDialog({ kind: 'create-branch' }),
-      onSwitchBranch: (branchName: string) => setQuickDialog({ kind: 'switch-branch', branchName })
-    }),
-    [fetchingRemote, handleQuickFetch, quickDialog, uncommittedCount]
-  )
+    actions.refresh()
+  }, [actions, effectiveRepoPath, loadInspection, root])
 
   // Non-conflicting IDEA-style keyboard shortcuts while viewing the Git workbench.
   useEffect(() => {
-    if (!interactive || !effectiveRepoPath || !hasIpc || quickDialog) return
+    if (!interactive || !effectiveRepoPath || !hasIpc || creating || quickActions.busy) return
     const handleKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.isComposing || event.repeat || !(event.ctrlKey || event.metaKey)) return
       if (!shellRef.current || shellRef.current.closest('[hidden], [inert]')) return
@@ -977,18 +632,20 @@ export function GitWorkbench({
       const key = event.key.toLowerCase()
       if (!event.shiftKey && !event.altKey && key === 't') {
         event.preventDefault()
-        setQuickDialog({ kind: 'update-project' })
+        quickActions.onUpdateProject?.()
       } else if (event.shiftKey && !event.altKey && key === 'k') {
         event.preventDefault()
-        setQuickDialog({ kind: 'push' })
+        quickActions.onPush?.()
       } else if (!event.shiftKey && event.altKey && key === 'n') {
         event.preventDefault()
-        setQuickDialog({ kind: 'create-branch' })
+        quickActions.onCreateBranch?.()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [interactive, effectiveRepoPath, quickDialog])
+  }, [creating, interactive, effectiveRepoPath, quickActions])
+
+  const current = snapshot?.branches.find(branch => branch.current)
 
   if (!hasIpc) {
     return (
@@ -1057,95 +714,57 @@ export function GitWorkbench({
               onRemovePinned={onRemovePinnedRepo}
             />
             <span className="my-toolbar-divider" aria-hidden="true" />
-            <GitViewTabs
-              active={tab}
-              historyCount={historyCount}
-              uncommittedCount={uncommittedCount}
-              effectiveRepoPath={effectiveRepoPath}
-              onChange={setTab}
+            <GitTabs
+              active={tab} counts={{ workspace: view.files.length, history: historyCount }} onChange={setTab}
+              onWarm={next => { if (next === 'history') void warmGitRepoHistory(effectiveRepoPath) }}
             />
           </div>
-          <div ref={setHeaderTrailingHost} className="my-git-header-trailing" />
-        </header>
-        {(pickError || actionBanner) && (
-          <div className="my-git-ws-banner-strip">
-            {pickError && <span role="alert" className="text-my-xs text-my-danger-text">{pickError}</span>}
-            {actionBanner && (
-              <span
-                role={actionBanner.tone === 'error' ? 'alert' : 'status'}
-                className={clsx(
-                  'flex flex-1 items-center gap-1.5 text-my-xs',
-                  actionBanner.tone === 'error'
-                    ? 'text-my-danger-text'
-                    : actionBanner.tone === 'success'
-                      ? 'text-my-success-text'
-                      : 'text-my-secondary'
+          <div ref={setHeaderTrailingHost} className="my-git-header-trailing">
+            {tab === 'workspace' && (
+              <>
+                {snapshot && (
+                  <BranchActionsDropdown
+                    currentLabel={snapshot.branch ?? `HEAD · ${snapshot.head?.slice(0, 7) ?? ''}`} ariaLabel="当前分支"
+                    ahead={current?.ahead} behind={current?.behind} selectedId={snapshot.branch} quickActions={quickActions}
+                    sections={[{ id: 'local', label: '本地', defaultOpen: true, items: snapshot.branches.map(branch => ({
+                      id: branch.name, path: branch.name, kind: 'branch', current: branch.current, upstream: branch.upstream, ahead: branch.ahead, behind: branch.behind,
+                      disabled: branch.current || Boolean(branch.worktree) || quickActions.busy, trailing: branch.current ? '当前' : branch.worktree ? '副本' : undefined,
+                    })) }]}
+                    onSelectItem={name => quickActions.onSwitchBranch?.(name)}
+                  />
                 )}
-              >
-                {actionBanner.tone === 'status' ? (
-                  <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-                ) : actionBanner.tone === 'success' ? (
-                  <Check size={12} aria-hidden="true" />
-                ) : null}
-                <span className="min-w-0 flex-1 truncate">{actionBanner.text}</span>
-                {actionBanner.tone !== 'status' && (
-                  <button
-                    type="button"
-                    className="my-icon-control shrink-0"
-                    aria-label="关闭提示"
-                    onClick={() => setActionBanner(null)}
-                  >
-                    <X size={12} aria-hidden="true" />
+                <Tooltip label="刷新">
+                  <button type="button" className="my-icon-control my-git-header-icon-btn" aria-label="刷新" disabled={entry.loading || entry.busy !== null} onClick={refresh}>
+                    {entry.loading && entry.project ? <Loader2 size={14} className="motion-safe:animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
                   </button>
+                </Tooltip>
+                {mode === 'modal' && onClose && (
+                  <button type="button" className="my-icon-control my-git-header-icon-btn" aria-label="关闭" onClick={onClose}><X size={15} aria-hidden="true" /></button>
                 )}
-              </span>
+              </>
             )}
+          </div>
+        </header>
+        {(pickError || (tab === 'history' && !creating && entry.error)) && (
+          <div className="my-git-ws-banner-strip" role="alert">
+            <span className="min-w-0 flex-1 text-my-xs text-my-danger-text">{pickError ?? entry.error}</span>
+            {!pickError && <button type="button" className="my-icon-control shrink-0" aria-label="关闭提示" onClick={actions.dismissError}><X size={12} aria-hidden="true" /></button>}
           </div>
         )}
         <LazyStage variant="subview" revealKey={tab} className="min-h-0 flex-1">
           {tab === 'history' ? (
-            <HistoryView
-              key={activeRepoKey}
-              root={effectiveRepoPath}
-              mode={mode}
-              frameless={frameless}
-              embeddedHeaderHost={headerTrailingHost}
-              refreshSignal={historyRefreshKey}
-              knownTaskIds={knownTaskIds}
-              quickActions={quickActions}
-              deferUncommitted
-              externalUncommitted={liveUncommitted}
-              onOpenTask={onOpenTask}
-              onSummaryChange={handleHistorySummary}
-              onInitialSettled={handleHistoryInitialSettled}
-              onAfterRefresh={handleRefreshAll}
-              onClose={onClose}
-              onOpenWorkspace={() => setTab('workspace')}
+            <GitHistory
+              key={activeRepoKey} root={effectiveRepoPath} mode={mode} embeddedHeaderHost={headerTrailingHost}
+              view={view} refresh={historyRefresh} quickActions={quickActions} focus={focus} knownTaskIds={knownTaskIds} onOpenTask={onOpenTask} onOpenWork={openWork}
+              onSummaryChange={summary => setHistoryCount(summary.totalCount)} onInitialSettled={() => setSettledRepo(effectiveRepoPath)}
+              onAfterRefresh={refresh} onClose={onClose}
             />
           ) : (
-            <WorkspaceView
-              key={activeRepoKey}
-              root={effectiveRepoPath}
-              mode={mode}
-              frameless={frameless}
-              embeddedHeaderHost={headerTrailingHost}
-              refreshSignal={workspaceRefreshKey}
-              quickActions={quickActions}
-              onClose={onClose}
-              onOpenHistory={() => setTab('history')}
-              onSnapshot={handleWorkspaceSnapshot}
-              onAfterRefresh={handleRefreshAll}
-              onCommitted={handleCommitted}
-            />
+            <GitChanges key={activeRepoKey} view={view} entry={entry} actions={actions} onOpenHistory={openHistory} />
           )}
         </LazyStage>
       </div>
-      <GitQuickActionsModal
-        root={effectiveRepoPath}
-        dialog={quickDialog}
-        onClose={() => setQuickDialog(null)}
-        onCompleted={handleQuickActionCompleted}
-      />
+      <GitNewBranch open={creating} entry={entry} actions={actions} onClose={() => setCreating(false)} />
     </div>
   )
 }

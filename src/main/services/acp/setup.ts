@@ -18,7 +18,13 @@ import type {
   Settings,
   AcpRuntimeDefaults,
 } from '@shared/types'
-import { builtinCli, findExecutable, regularFile, resolveZcodeExecutableFor } from './builtin-executables'
+import {
+  fetchLatestAntigravityVersion,
+  isAntigravityStandardInstallPath,
+  MIN_ANTIGRAVITY_ACP_VERSION,
+  normalizeAntigravityVersion,
+} from './antigravity-startup'
+import { builtinCli, findExecutable, regularFile, resolveAntigravityExecutableFor, resolveZcodeExecutableFor } from './builtin-executables'
 import { builtinRuntimeEnvironment, resolveAdapterEntry, resolveBuiltinAcpLaunch, selectedPiCli, validateBuiltinAcpLaunch, validatePiSetup } from './builtin-launch'
 import { discoverLocalProviders, localProviderLaunchEnvironment, resolveAdmittedLocalProvider } from './local-providers'
 import { inspectManagedRuntime, MANAGED_RUNTIME_RECEIPT, MANAGED_RUNTIME_SETUP_TIMEOUT_MS, prepareManagedStagingDirectory, promoteStagedDirectory, removeDirectoryQuietly, type ManagedRuntimeInspection } from './managed-runtime-installation'
@@ -79,9 +85,15 @@ export function batchShell(executable: string, args: string[]): { target: string
   return { target, argv, batch }
 }
 
-function run(executable: string, args: string[], timeout = 5000): Promise<string> {
+function run(executable: string, args: string[], timeout = 5000, env?: NodeJS.ProcessEnv): Promise<string> {
   const { target, argv, batch } = batchShell(executable, args)
-  return new Promise((resolve, reject) => execFile(target, argv, { windowsHide: true, windowsVerbatimArguments: batch, timeout, maxBuffer: 1024 * 1024 }, (error, stdout) => error ? reject(error) : resolve(stdout.trim())))
+  return new Promise((resolve, reject) => execFile(target, argv, {
+    ...(env ? { env } : {}),
+    windowsHide: true,
+    windowsVerbatimArguments: batch,
+    timeout,
+    maxBuffer: 1024 * 1024,
+  }, (error, stdout) => error ? reject(error) : resolve(stdout.trim())))
 }
 
 async function externalNode({ sqlite = false, npm = false }: { sqlite?: boolean; npm?: boolean } = {}): Promise<NodeRuntime> {
@@ -202,19 +214,26 @@ async function cachedDiscoveryRead<T>(cache: Map<string, DiscoveryRead<T>>, key:
   finally { entry.pending = false }
 }
 
-async function runtimeVersion(source: string, executable: string, args: string[], refresh: boolean): Promise<string | undefined> {
+async function runtimeVersion(
+  source: string,
+  executable: string,
+  args: string[],
+  refresh: boolean,
+  env?: NodeJS.ProcessEnv,
+): Promise<string | undefined> {
   const key = JSON.stringify([source, executable, args])
   // Even --version can initialize a complete CLI and its child processes.
   if (!refresh) return runtimeVersions.get(key)?.value
   return cachedDiscoveryRead(runtimeVersions, key, refresh,
-    () => run(executable, args).then(versionToken, () => undefined))
+    () => run(executable, args, 5000, env).then(versionToken, () => undefined))
 }
 
 function nativeExecutableFor(id: NativeId, settings: Settings['acp']): { path: string; manual: boolean } | undefined {
   const manual = settings?.nativePaths?.[id]
   if (id === 'opencode') return resolveOpenCodeExecutable(manual, process.env)
-  if (manual) return isAbsolute(manual) && regularFile(manual) ? { path: manual, manual: true } : undefined
   const env = acpSpawnEnv(process.env, acpProcessEnv(settings?.runtimeDefaults?.[id] ?? {}, process.platform), process.platform)
+  if (id === 'antigravity') return resolveAntigravityExecutableFor(manual, env)
+  if (manual) return isAbsolute(manual) && regularFile(manual) ? { path: manual, manual: true } : undefined
   const auto = findExecutable(NATIVES[id].commandName, env)
   return auto ? { path: auto, manual: false } : undefined
 }
@@ -237,7 +256,24 @@ async function installedNativeVersion(id: NativeId, path: string): Promise<strin
     const cli = builtinCli(id, path)
     if (cli.version || id === 'pi-acp') return cli.version
   }
-  return versionToken(await run(path, ['--version']))
+  const env = id === 'antigravity'
+    ? { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true', NO_BROWSER: 'true' }
+    : undefined
+  const raw = versionToken(await run(path, ['--version'], 5000, env))
+  return id === 'antigravity' ? normalizeAntigravityVersion(raw) : raw
+}
+
+async function latestAntigravityVersion(source: string, queryRegistry: boolean): Promise<string | undefined> {
+  const key = JSON.stringify(['antigravity-manifest', process.platform, process.arch, source])
+  const cached = latestVersions.get(key)
+  if (!queryRegistry) return cached && Date.now() - cached.checkedAt < LATEST_VERSION_TTL_MS ? cached.version : undefined
+  const version = await fetchLatestAntigravityVersion()
+  latestVersions.set(key, { checkedAt: Date.now(), version })
+  if (latestVersions.size > 64) {
+    const oldest = latestVersions.keys().next().value
+    if (oldest !== undefined) latestVersions.delete(oldest)
+  }
+  return version
 }
 
 /** Registry evidence belongs to the selected executable, Node and package, never just a Runtime ID. */
@@ -390,25 +426,50 @@ async function probeBuiltin(config: AcpAgentConfig & { id: AcpPresetId }, settin
     const launch = resolveBuiltinAcpLaunch(userData, config.id)
     const { cli, pi, identity } = launch
     await validateBuiltinAcpLaunch(launch, inventoryNodeValidator(refresh))
-    const version = cli.version ?? (config.id === 'pi-acp' ? undefined : await runtimeVersion(identity,
-      cli.script ? launch.command : cli.entry, cli.script ? [cli.entry, '--version'] : ['--version'], refresh))
-    const latestVersion = config.id === 'zcode' ? undefined : await latestNativeVersion(NATIVES[config.id].npmPackage, identity, node, refresh)
+    const rawVersion = cli.version ?? (config.id === 'pi-acp' ? undefined : await runtimeVersion(
+      identity,
+      cli.script ? launch.command : cli.entry,
+      cli.script ? [cli.entry, '--version'] : ['--version'],
+      refresh,
+      config.id === 'antigravity' ? launch.env : undefined,
+    ))
+    const version = config.id === 'antigravity' ? normalizeAntigravityVersion(rawVersion) : rawVersion
+    const npmPackage = config.id === 'zcode' ? undefined : NATIVES[config.id].npmPackage
+    const latestVersion = config.id === 'zcode'
+      ? undefined
+      : config.id === 'antigravity'
+        ? await latestAntigravityVersion(identity, refresh)
+        : npmPackage
+          ? await latestNativeVersion(npmPackage, identity, node, refresh)
+          : undefined
     if (resolveBuiltinAcpLaunch(userData, config.id).identity !== identity) throw new Error('启动来源已变化，请重新探测')
     const comparison = compareReleaseVersions(version, latestVersion)
-    const setupBlockedReason = config.id === 'zcode' ? undefined : manual ? '自定义路径的程序请使用原安装方式升级，再重新探测'
-      : !parseReleaseVersion(version) ? refresh ? '无法核实程序版本，请使用原安装方式更新' : '点击探测查看本机版本和可用更新' : undefined
+    const antigravityDetected = config.id === 'antigravity' ? nativeExecutableFor('antigravity', settings) : undefined
+    const antigravityManual = Boolean(manual || antigravityDetected?.manual)
+    const antigravityStandard = config.id === 'antigravity' && !antigravityManual && isAntigravityStandardInstallPath(cli.path, launch.env)
+    const antigravityTooOld = config.id === 'antigravity' && version !== undefined
+      && (compareReleaseVersions(version, MIN_ANTIGRAVITY_ACP_VERSION) ?? 0) < 0
+    const setupBlockedReason = config.id === 'zcode' ? undefined
+      : config.id === 'antigravity'
+        ? antigravityManual ? '自定义路径的程序请使用原安装方式升级，再重新探测'
+          : !antigravityStandard ? '当前 Antigravity CLI 不属于官方标准可写安装目录，请使用原安装方式更新'
+            : !parseReleaseVersion(version) ? refresh ? '无法核实程序版本，请使用原安装方式更新' : '点击探测查看本机版本和可用更新'
+              : undefined
+        : manual ? '自定义路径的程序请使用原安装方式升级，再重新探测'
+          : !parseReleaseVersion(version) ? refresh ? '无法核实程序版本，请使用原安装方式更新' : '点击探测查看本机版本和可用更新' : undefined
     const updateStatus: AcpAgentStatus['updateStatus'] = comparison === undefined ? 'unknown'
       : comparison < 0 ? 'available' : comparison === 0 ? 'current' : 'ahead'
     const diagnostics = [
-      `${manual || config.id === 'zcode' && resolveZcodeExecutable()?.manual ? '手动指定' : '自动检测'} · ${config.name} · ${cli.path}`,
+      `${manual || (config.id === 'zcode' && resolveZcodeExecutable()?.manual) || antigravityManual ? '手动指定' : '自动检测'} · ${config.name} · ${cli.path}`,
       ...(cli.path === cli.entry ? [] : [`入口文件 · ${cli.entry}`]),
       ...(pi ? [`Pi CLI · ${pi.path}${pi.version ? `（v${pi.version}）` : ''}`] : []),
+      ...(antigravityTooOld ? [`当前 agy 版本（v${version}）低于 ${MIN_ANTIGRAVITY_ACP_VERSION}，请升级后使用完整 ACP 模型目录`] : []),
       ...(config.id === 'zcode' ? settings?.zcode?.adapter === 'community'
         ? [`社区适配器 · ${MANAGED_ADAPTERS.zcode.packageName}@${MANAGED_ADAPTERS.zcode.version}`]
         : [`内置适配器 · ${resolveAdapterEntry()}`, settings?.zcode?.enableAutomationTools ? '自动化计划工具已启用' : '自动化计划工具已禁用'] : []),
       ...(setupBlockedReason ? [setupBlockedReason] : []), NATIVE_TOOLS_DIAGNOSTIC,
     ]
-    return { ...base, nodePath: launch.node, available: true, health: 'not_checked', adapterVersion: version,
+    return { ...base, nodePath: launch.node, available: !antigravityTooOld, health: antigravityTooOld ? 'incompatible' : 'not_checked', adapterVersion: version,
       ...(config.id === 'zcode' ? {} : { latestVersion, updateStatus }),
       setupBlockedReason, diagnostics }
   } catch (error) {
@@ -416,7 +477,9 @@ async function probeBuiltin(config: AcpAgentConfig & { id: AcpPresetId }, settin
     const missingAdapter = config.id === 'zcode' && (settings?.zcode?.adapter === 'community'
       ? inspectInstalledManaged('zcode').status !== 'ready' : !resolveAdapterEntry())
     return { ...base, available: false, health: missingAdapter ? 'adapter_missing' : 'executable_missing',
-      setupBlockedReason: manual || config.id === 'pi-acp' && nativeExecutableFor(config.id, settings) && selectedPiCli(settings) ? reason : undefined,
+      setupBlockedReason: config.id === 'antigravity'
+        ? (manual ? reason : '请先在终端运行官方安装脚本安装 agy，或配置已安装的 agy 路径')
+        : manual || config.id === 'pi-acp' && nativeExecutableFor(config.id, settings) && selectedPiCli(settings) ? reason : undefined,
       diagnostics: [reason, ...(manual ? [`指定路径 · ${manual}`] : []), NATIVE_TOOLS_DIAGNOSTIC] }
   }
 }
@@ -781,11 +844,16 @@ function flushLines(pending: string, onLine: (line: string) => void): string {
 function runStreamed(
   executable: string,
   args: string[],
-  options: { timeout: number; onPid?: (pid: number) => void; onLine?: (line: string) => void }
+  options: { timeout: number; env?: NodeJS.ProcessEnv; onPid?: (pid: number) => void; onLine?: (line: string) => void }
 ): Promise<string> {
   const { target, argv, batch } = batchShell(executable, args)
   return new Promise((resolve, reject) => {
-    const child = spawn(target, argv, { windowsHide: true, windowsVerbatimArguments: batch, stdio: ['ignore', 'pipe', 'pipe'] })
+    const child = spawn(target, argv, {
+      ...(options.env ? { env: options.env } : {}),
+      windowsHide: true,
+      windowsVerbatimArguments: batch,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
     if (child.pid) options.onPid?.(child.pid)
     let settled = false
     let timedOut = false
@@ -837,6 +905,81 @@ function runStreamed(
   })
 }
 
+function antigravityUpdateEnv(settings: Settings['acp']): NodeJS.ProcessEnv {
+  const base = acpSpawnEnv(process.env, acpProcessEnv(settings?.runtimeDefaults?.antigravity ?? {}, process.platform), process.platform)
+  const next: NodeJS.ProcessEnv = {}
+  for (const [key, value] of Object.entries(base)) {
+    if (key.toUpperCase() === 'AGY_CLI_DISABLE_AUTO_UPDATE') continue
+    next[key] = value
+  }
+  return next
+}
+
+async function setupAntigravityUpdate(
+  config: AcpAgentConfig & { id: 'antigravity' },
+  settings: Settings['acp'],
+  tracker: SetupProgressTracker,
+): Promise<{ ok: true; agents: AcpAgentStatus[] } | IpcFail> {
+  const detected = nativeExecutableFor('antigravity', settings)
+  if (!detected) return tracker.fail(ipcFail(IpcErrorCode.NotFound, '未检测到本机 Antigravity CLI (agy)，请先在终端使用官方脚本安装'))
+  if (settings?.nativePaths?.antigravity || detected.manual) {
+    return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '已配置自定义 agy 路径，请使用原安装方式升级，再重新探测'))
+  }
+  const updateEnv = antigravityUpdateEnv(settings)
+  if (!isAntigravityStandardInstallPath(detected.path, updateEnv)) {
+    return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '当前 Antigravity CLI 不属于官方标准可写安装目录，请使用原安装方式更新'))
+  }
+  const source = nativeSourceIdentity(config, settings, detected)
+  tracker.setPhase('reading_version', '正在读取当前 Antigravity CLI 版本', `检测本机 ${detected.path}`)
+  let version: string | undefined
+  try { version = await installedNativeVersion('antigravity', detected.path) } catch { /* Report unreadable version below. */ }
+  if (!parseReleaseVersion(version)) {
+    return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '无法读取当前 Antigravity CLI 版本，未执行更新'))
+  }
+  tracker.patch({ currentVersion: version })
+  tracker.appendLog(`当前已安装版本：v${version}（${detected.path}）`)
+  tracker.setPhase('checking_registry', '正在查询官方发布版本', '查询 Antigravity CLI 发布清单')
+  const latest = await latestAntigravityVersion(source, true)
+  if (!latest) return tracker.fail(ipcFail(IpcErrorCode.Io, '无法读取官方最新版本，未执行更新；请检查网络后重试'))
+  if ((compareReleaseVersions(version, latest) ?? 0) > 0) {
+    return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '当前版本高于官方清单版本，未执行降级'))
+  }
+  const current = runtimeDefinitions().find(item => item.id === 'antigravity')
+  const currentSettings = getSettings().acp
+  if (!current || !isNative(current) || source !== nativeSourceIdentity(current, currentSettings, nativeExecutableFor('antigravity', currentSettings))) {
+    return tracker.fail(ipcFail(IpcErrorCode.Conflict, '程序或路径设置已变化，未执行更新；请重新探测'))
+  }
+  const commandSummary = 'agy update'
+  tracker.patch({ targetVersion: latest, commandSummary })
+  tracker.setPhase('installing', `正在通过 agy update 升级至 v${latest}`, `执行 ${commandSummary}`)
+  tracker.appendLog(`> ${detected.path} update`)
+  await runStreamed(detected.path, ['update'], {
+    timeout: MANAGED_RUNTIME_SETUP_TIMEOUT_MS,
+    env: updateEnv,
+    onPid: pid => tracker.patch({ pid }),
+    onLine: line => tracker.appendLog(line),
+  })
+  tracker.patch({ pid: undefined })
+  tracker.setPhase('verifying', '正在核验升级后的 agy 版本', `检查 ${detected.path}`)
+  const afterSettings = getSettings().acp
+  const after = nativeExecutableFor('antigravity', afterSettings)
+  if (!after || after.manual || !sameExecutable(after.path, detected.path)) {
+    return tracker.fail(ipcFail(IpcErrorCode.Conflict, 'agy update 已结束，但当前程序来源已变化，请重新探测并核对路径'))
+  }
+  let installedVersion: string | undefined
+  try { installedVersion = await installedNativeVersion('antigravity', after.path) } catch { /* Report mismatch below. */ }
+  const verifiedComparison = compareReleaseVersions(installedVersion, latest)
+  if (verifiedComparison === undefined || verifiedComparison < 0) {
+    return tracker.fail(ipcFail(IpcErrorCode.Io, `agy update 已结束，但当前版本（${installedVersion ?? '未知'}）未达到目标版本 v${latest}，请检查网络或终端输出`))
+  }
+  const finalVersion = installedVersion ?? latest
+  tracker.appendLog(`版本核验通过：v${finalVersion}`)
+  tracker.setPhase('refreshing', '正在刷新本机 Runtime 状态', '重新同步引擎清单')
+  const refreshed = await listAcpAgents(true)
+  tracker.succeed(version && version !== finalVersion ? `已从 v${version} 升级至 v${finalVersion}` : `已更新至 v${finalVersion}`, finalVersion)
+  return refreshed
+}
+
 async function setupNativeRuntime(
   config: AcpAgentConfig & { id: NativeId },
   settings: Settings['acp'],
@@ -845,6 +988,8 @@ async function setupNativeRuntime(
   tracker: SetupProgressTracker
 ): Promise<{ ok: true; agents: AcpAgentStatus[] } | IpcFail> {
   const spec = NATIVES[config.id]
+  const packageName = spec.npmPackage
+  if (!packageName) return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, `${spec.name} 不支持通过 npm 安装或升级`))
   const detected = nativeExecutableFor(config.id, settings)
   const installPi = config.id === 'pi-acp' && !selectedPiCli(settings)
   const repairPi = installPi && Boolean(detected)
@@ -861,7 +1006,6 @@ async function setupNativeRuntime(
   }
   const openCode = config.id === 'opencode'
   if (openCode && detected && openCodeRelease(version)?.major !== 2) return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '无法自动迁移 OpenCode，请指定 2.x CLI'))
-  const packageName = spec.npmPackage
   const prefix = await run(node.path, [npmCli, 'prefix', '-g'], 8000)
   if (!isAbsolute(prefix)) return tracker.fail(ipcFail(IpcErrorCode.InvalidArg, '无法确认 npm 全局安装目录，未安装任何软件包'))
   tracker.appendLog(`npm 全局安装目录：${prefix}`)
@@ -1049,11 +1193,14 @@ export async function setupAcpRuntime(id: string): Promise<{ ok: true; agents: A
   if (pending) return pending
   if (community && inspectInstalledManaged('zcode').status === 'ready') return listAcpAgents()
   const intent: 'install' | 'upgrade' = isNative(config)
-    ? (nativeExecutableFor(config.id, settings) && (config.id !== 'pi-acp' || selectedPiCli(settings)) ? 'upgrade' : 'install')
+    ? (config.id === 'antigravity' || (nativeExecutableFor(config.id, settings) && (config.id !== 'pi-acp' || selectedPiCli(settings))) ? 'upgrade' : 'install')
     : (!community && installedEntry(id as BuiltinId) ? 'upgrade' : 'install')
   const tracker = createSetupTracker(id, intent)
   const task = (async (): Promise<{ ok: true; agents: AcpAgentStatus[] } | IpcFail> => {
     try {
+      if (isNative(config) && config.id === 'antigravity') {
+        return await setupAntigravityUpdate(config as AcpAgentConfig & { id: 'antigravity' }, settings, tracker)
+      }
       const node = await externalNodeFor(settings, { npm: true })
       const npmCli = npmCliFor(node.path)
       if (!npmCli) return tracker.fail(ipcFail(IpcErrorCode.NotFound, '选定 Node 旁未找到 npm-cli.js，请选择包含 npm 的 Node 安装'))

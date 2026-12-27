@@ -1,10 +1,10 @@
-import { Archive, Filter, Globe, Layers, Lock, LogIn, Loader2, Pencil, Plus, RotateCcw, Sparkles, Users } from 'lucide-react'
+import { Archive, Globe, Layers, Lock, LogIn, Loader2, Pencil, Plus, RotateCcw, Sparkles, Users } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { api } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
 import { SpaceSetupWizard } from '@/crux/account/SpaceSetupWizard'
 import { SpaceCodeResources } from '@/crux/code-resources/SpaceCodeResources'
-import { useCollaborationPlatform, type EstimationScale } from '@/crux/collaboration-platform-store'
+import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
 import { SpaceGovernancePanel } from '@/crux/governance/SpaceGovernancePanel'
 import { useCrux, statusOf } from '@/crux/store'
 import { Field, inputClass, MemberChip, PageHeader, textareaClass, Select } from '@/crux/ui'
@@ -16,6 +16,12 @@ import { getSpaceTemplatePreset, resolveSpaceModules, SPACE_MODULE_META } from '
 
 const ROLE_LABEL: Record<CruxRole, string> = { owner: 'Owner', admin: '管理员', member: '成员' }
 
+const SPACE_SETTING_MODULES: ReadonlyArray<{ key: keyof CruxSpaceModules; label: string }> = [
+  ...SPACE_MODULE_META.slice(0, 5).map(({ key, label }) => ({ key, label })),
+  { key: 'git', label: 'Git' },
+  ...SPACE_MODULE_META.slice(5).map(({ key, label }) => ({ key, label }))
+]
+
 export function SpacesPage(): JSX.Element | null {
   const snapshot = useCrux((state) => state.snapshot)
   const spaceId = useCrux((state) => state.currentSpaceId)
@@ -26,8 +32,6 @@ export function SpacesPage(): JSX.Element | null {
   const busy = useCrux((state) => state.busy)
   const favorites = useCollaborationPlatform((state) => state.favorites)
   const toggleFavorite = useCollaborationPlatform((state) => state.toggleFavorite)
-  const getSpaceSettings = useCollaborationPlatform((state) => state.getSpaceSettings)
-  const updateSpaceSettings = useCollaborationPlatform((state) => state.updateSpaceSettings)
   const [keyword, setKeyword] = useState('')
   const [showArchived, setShowArchived] = useState(false)
   const [editing, setEditing] = useState<CruxSpace | null>(null)
@@ -48,14 +52,16 @@ export function SpacesPage(): JSX.Element | null {
   const pendingCount = space ? snapshot.tasks.filter((task) => task.spaceId === space.id && !['done', 'cancelled'].includes(statusOf(snapshot, task.statusId)?.category ?? '')).length : 0
   const resolvedModules = resolveSpaceModules(space)
   const templatePreset = space?.template ? getSpaceTemplatePreset(space.template) : null
-  const spaceExt = space ? getSpaceSettings(space.id) : null
-  const spaceAgents = space ? snapshot.agents.filter((agent) => agent.spaceId === space.id && !agent.archived && agent.enabled) : []
   const spaceStarred = Boolean(space && favorites.some((fav) => fav.kind === 'space' && fav.id === space.id))
   const displayWizardMode = wizardMode ?? lastWizardModeRef.current
 
   const toggleSpaceModule = async (moduleKey: keyof CruxSpaceModules, nextValue: boolean): Promise<void> => {
     if (!space || busy || !canConfigure) return
-    const nextModules: CruxSpaceModules = { ...resolvedModules, [moduleKey]: nextValue }
+    const nextModules: CruxSpaceModules = {
+      ...resolvedModules,
+      git: resolvedModules.git !== false,
+      [moduleKey]: nextValue
+    }
     await run('更新空间功能模块', () => api.crux.updateSpace({ id: space.id, enabledModules: nextModules }))
   }
 
@@ -65,7 +71,7 @@ export function SpacesPage(): JSX.Element | null {
     if (space.archived) { await run('恢复空间', () => api.crux.updateSpace({ id: targetId, archived: false })); return }
     if (canRead && pendingCount > 0) return
     const origin = workspace.key
-    if (!await confirmDialog({ title: `归档「${space.name}」？`, message: '归档后空间只读，任务、成员与历史记录保留，可随时恢复。未完成任务必须先完成、取消或调整归属。', confirmText: '归档空间' })) return
+    if (!await confirmDialog({ title: `归档「${space.name}」？`, message: '归档后空间变为只读，可随时恢复。', confirmText: '归档空间' })) return
     if (useCrux.getState().workspaceContext.key !== origin) return
     await run('归档空间', () => api.crux.updateSpace({ id: targetId, archived: true }))
   }
@@ -80,8 +86,8 @@ export function SpacesPage(): JSX.Element | null {
     <PageHeader
       title="空间设置"
       actions={workspace.canManage && (
-        <Button variant="primary" size="sm" disabled={busy} onClick={() => setWizardMode('create')}>
-          <Plus size={15} />新建空间
+        <Button variant="soft" size="sm" disabled={busy} onClick={() => setWizardMode('create')}>
+          <Plus size={14} />新建空间
         </Button>
       )}
     />
@@ -161,24 +167,23 @@ export function SpacesPage(): JSX.Element | null {
           <div className="border-t border-my-line pt-3" {...guideAnchorProps(GUIDE_ANCHORS.workspaceSpaceConfig)}>
             <div className="mb-2 flex items-center gap-2">
               <Layers size={16} className="text-my-icon-secondary" />
-              <h3 className="text-my-sm font-medium text-my-primary">功能模块开关</h3>
-              <span className="text-my-xs text-my-tertiary">关闭后从当前空间导航栏隐藏，已有数据不会丢失</span>
+              <h3 className="text-my-sm font-medium text-my-primary">功能模块</h3>
             </div>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {SPACE_MODULE_META.map((item) => (
-                <div key={item.key} className="flex items-center justify-between gap-3 rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2">
-                  <div className="min-w-0">
-                    <div className="my-item-title truncate">{item.label}</div>
-                    <div className="my-item-description truncate">{item.description}</div>
+              {SPACE_SETTING_MODULES.map((item) => {
+                const checked = item.key === 'git' ? resolvedModules.git !== false : Boolean(resolvedModules[item.key])
+                return (
+                  <div key={item.key} className="flex items-center justify-between gap-3 rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2">
+                    <div className="my-item-title min-w-0 truncate">{item.label}</div>
+                    <Switch
+                      label={item.label}
+                      checked={checked}
+                      disabled={busy || !canConfigure}
+                      onChange={(nextValue) => void toggleSpaceModule(item.key, nextValue)}
+                    />
                   </div>
-                  <Switch
-                    label={item.label}
-                    checked={resolvedModules[item.key]}
-                    disabled={busy || !canConfigure}
-                    onChange={(nextValue) => void toggleSpaceModule(item.key, nextValue)}
-                  />
-                </div>
-              ))}
+                )
+              })}
             </div>
           </div>
         )}
@@ -186,69 +191,6 @@ export function SpacesPage(): JSX.Element | null {
           <div className="flex items-center justify-between gap-3 border-t border-my-line pt-3">
             <span className="text-my-sm text-my-secondary">允许多个处理人</span>
             <Switch label="允许多个处理人" checked={space.multiAssignee} disabled={busy || !canConfigure} onChange={(multiAssignee) => void run('更新空间', () => api.crux.updateSpace({ id: space.id, multiAssignee }))} />
-          </div>
-        )}
-        {canRead && spaceExt && (
-          <div className="border-t border-my-line pt-3">
-            <div className="mb-2 flex items-center gap-2">
-              <Filter size={16} className="text-my-icon-secondary" />
-              <h3 className="text-my-sm font-medium text-my-primary">分拣责任与工作量估算</h3>
-              <span className="text-my-xs text-my-tertiary">配置待分拣需求的默认负责人、自动初检 Agent 与估算尺度</span>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field label="默认分拣负责人">
-                <Select
-                  className="w-full"
-                  disabled={!canConfigure}
-                  value={spaceExt.triageOwnerId ?? ''}
-                  onChange={(value) => updateSpaceSettings(space.id, { triageOwnerId: value || undefined })}
-                  options={[
-                    { value: '', label: '未指定（轮流分拣）' },
-                    ...members.map((member) => ({ value: member.id, label: member.name }))
-                  ]}
-                />
-              </Field>
-              <Field label="分拣自动初检 Agent">
-                <Select
-                  className="w-full"
-                  disabled={!canConfigure}
-                  value={spaceExt.triageAutoAgentId ?? ''}
-                  onChange={(value) => updateSpaceSettings(space.id, { triageAutoAgentId: value || undefined })}
-                  options={[
-                    { value: '', label: '不自动委派' },
-                    ...spaceAgents.map((agent) => ({ value: agent.id, label: `Agent · ${agent.name}` }))
-                  ]}
-                />
-              </Field>
-              <Field label="分拣超时提醒周期">
-                <Select
-                  className="w-full"
-                  disabled={!canConfigure}
-                  value={String(spaceExt.triageReminderHours)}
-                  onChange={(value) => updateSpaceSettings(space.id, { triageReminderHours: Number(value) || 24 })}
-                  options={[
-                    { value: '12', label: '12 小时未处理提醒' },
-                    { value: '24', label: '24 小时未处理提醒' },
-                    { value: '48', label: '48 小时未处理提醒' },
-                    { value: '72', label: '72 小时未处理提醒' }
-                  ]}
-                />
-              </Field>
-              <Field label="任务规模估算尺度">
-                <Select
-                  className="w-full"
-                  disabled={!canConfigure}
-                  value={spaceExt.estimationScale}
-                  onChange={(value) => updateSpaceSettings(space.id, { estimationScale: value as EstimationScale })}
-                  options={[
-                    { value: 'fibonacci', label: '斐波那契（1 / 2 / 3 / 5 / 8 / 13）' },
-                    { value: 'tshirt', label: 'T-Shirt 尺码（XS / S / M / L / XL）' },
-                    { value: 'linear', label: '线性点数（1 - 5）' },
-                    { value: 'none', label: '不启用估算' }
-                  ]}
-                />
-              </Field>
-            </div>
           </div>
         )}
         {canRead ? (
@@ -261,11 +203,11 @@ export function SpacesPage(): JSX.Element | null {
             <ul className="divide-y divide-my-line">{members.map((member) => <li key={member.id} className="flex items-center gap-2 py-2"><MemberChip member={member} /><span className="ml-auto text-my-xs text-my-tertiary">{member.title || ROLE_LABEL[member.role]}</span></li>)}</ul>
             {members.length === 0 && <p className="py-2 text-my-xs text-my-tertiary">暂无成员</p>}
           </div>
-        ) : <p className="text-my-xs text-my-tertiary">私有空间的内容与成员仅对空间成员开放。</p>}
+        ) : <p className="text-my-xs text-my-tertiary">私有空间 · 仅成员可见</p>}
       </section>}
       {space && (canRead || canConfigure) && <SpaceCodeResources spaceId={space.id} />}
       {space && canRead && <SingleSpaceJiraMappingCard space={space} disabled={busy || !canConfigure} />}
-      {space && isMember && actorId && workspace.state !== 'local' && Object.hasOwn(api, 'cruxGovernance') && api.cruxGovernance && <SpaceGovernancePanel key={`${workspace.key}:${actorId}:${space.id}`} api={api.cruxGovernance} workspaceKey={workspace.key} spaceId={space.id} actorId={actorId} people={members.map(member => ({ id: member.id, name: member.name }))} canManage={!space.archived && (workspace.canManage || space.ownerId === actorId)} />}
+      {space && isMember && actorId && workspace.state !== 'local' && api && Object.hasOwn(api, 'cruxGovernance') && api.cruxGovernance && <SpaceGovernancePanel key={`${workspace.key}:${actorId}:${space.id}`} api={api.cruxGovernance} workspaceKey={workspace.key} spaceId={space.id} actorId={actorId} people={members.map(member => ({ id: member.id, name: member.name }))} canManage={!space.archived && (workspace.canManage || space.ownerId === actorId)} />}
     </div>
     <SpaceEditor open={Boolean(editing)} space={editing ?? undefined} onClose={() => setEditing(null)} />
     <Modal open={wizardMode !== null} onClose={() => setWizardMode(null)} width={760} placement="center" ariaLabel={displayWizardMode === 'create' ? '新建空间' : '配置空间模板与模块'}>
@@ -338,16 +280,16 @@ function SpaceEditorForm({ space, onClose }: { space?: CruxSpace; onClose: () =>
       <div className="my-scrollbar min-h-0 overflow-y-auto pr-1" style={{ scrollbarGutter: 'stable' }}>
         <div className="flex flex-col gap-3">
           <Field label="空间名称"><input className={inputClass} autoFocus value={name} onChange={(event) => setName(event.target.value)} /></Field>
-          {!space && <Field label="任务前缀" hint="2～7 个英文字母或数字"><input className={`${inputClass} font-mono`} maxLength={7} value={key} aria-invalid={key.length > 0 && !validKey} onChange={(event) => setKey(event.target.value.toUpperCase())} /></Field>}
+          {!space && <Field label="任务前缀" hint="2–7 位字母或数字"><input className={`${inputClass} font-mono`} maxLength={7} value={key} aria-invalid={key.length > 0 && !validKey} onChange={(event) => setKey(event.target.value.toUpperCase())} /></Field>}
           <Field label="描述（选填）"><textarea className={textareaClass} rows={3} value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
-          <Field label="访问权限" hint={visibility === 'public' ? '组织成员可发现并自行加入。' : '仅空间成员可查看内容，由管理员添加成员。'}>
+          <Field label="访问权限">
             <Select
               className="w-full"
               value={visibility}
               onChange={(val) => setVisibility(val === 'private' ? 'private' : 'public')}
               options={[
                 { value: 'public', label: '组织内公开' },
-                { value: 'private', label: '私有' }
+                { value: 'private', label: '私有（仅成员）' }
               ]}
             />
           </Field>

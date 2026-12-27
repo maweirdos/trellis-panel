@@ -450,8 +450,8 @@
 }
 
 .companion-chat-host .acp-workspace-header {
-  height: 36px;
-  min-height: 36px;
+  height: var(--my-workspace-header-height);
+  min-height: var(--my-workspace-header-height);
   padding: 0 var(--my-space-14);
   background: var(--my-bg-chat-stage);
   border-bottom: 1px solid transparent;

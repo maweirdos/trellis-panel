@@ -1,9 +1,9 @@
-import { Download, Loader2, RefreshCw } from 'lucide-react'
+import { Download, Loader2, RefreshCw, SlidersHorizontal } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
 import { Select } from '@/components/Select'
 import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
-import { Button, Checkbox, EmptyState, Modal } from '@/my/ui'
+import { Button, Checkbox, DisclosureGrid, EmptyState, Modal } from '@/my/ui'
 import { useApp } from '@/store'
 import type { CruxIteration, CruxSnapshot, CruxSpace } from '@shared/crux'
 import { hasExternalWorkApi, type ExternalWorkItem } from '@shared/external-work'
@@ -61,6 +61,7 @@ function JiraVersionPullBody({
     [sources]
   )
   const spaceMapping = useCollaborationPlatform((s) => s.spaceSettings[space.id]?.jiraMapping)
+  const updateSpaceJiraMapping = useCollaborationPlatform((s) => s.updateSpaceJiraMapping)
   const jiraGlobalDefaults = useCollaborationPlatform((s) => s.jiraGlobalDefaults)
 
   const defaultSourceId = useMemo(() => {
@@ -72,6 +73,8 @@ function JiraVersionPullBody({
 
   const [sourceId, setSourceId] = useState(defaultSourceId)
   const [fixVersion, setFixVersion] = useState(iteration.name)
+  const [extraJql, setExtraJql] = useState(spaceMapping?.extraJql ?? '')
+  const [filterOpen, setFilterOpen] = useState(Boolean(spaceMapping?.extraJql?.trim()))
   const [items, setItems] = useState<ExternalWorkItem[]>([])
   const [activeJql, setActiveJql] = useState('')
   const [loading, setLoading] = useState(false)
@@ -110,8 +113,11 @@ function JiraVersionPullBody({
       setError('外部任务源桥接未就绪，请重启应用后再试。')
       return
     }
-    const jql = buildSpaceVersionJql(spaceMapping?.enabled ? spaceMapping : null, targetVer)
+    const jql = buildSpaceVersionJql(spaceMapping?.enabled ? spaceMapping : null, targetVer, extraJql)
     setActiveJql(jql)
+    if (extraJql !== (spaceMapping?.extraJql ?? '')) {
+      updateSpaceJiraMapping(space.id, { extraJql })
+    }
     setLoading(true)
     setError(null)
     try {
@@ -137,7 +143,7 @@ function JiraVersionPullBody({
     } finally {
       setLoading(false)
     }
-  }, [activeSource, fixVersion, iterationTaskIds, snapshot.tasks, spaceMapping])
+  }, [activeSource, extraJql, fixVersion, iterationTaskIds, snapshot.tasks, space.id, spaceMapping, updateSpaceJiraMapping])
 
   useEffect(() => {
     if (activeSource) {
@@ -191,42 +197,68 @@ function JiraVersionPullBody({
 
   return (
     <div className="flex max-h-[var(--my-modal-max-height)] min-w-0 flex-col gap-4 px-6 py-5">
-      <div className="shrink-0 space-y-1">
+      <div className="shrink-0">
         <h2 className="text-my-md font-medium text-my-primary">从 Jira 拉取版本工单 · {iteration.name}</h2>
-        <p className="my-item-description">
-          按修复版本（fixVersion）与「{space.name}」的 Jira 映射规则拉取新增工单，已在本版本中的单据自动跳过。
-        </p>
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-2">
-        {jiraSources.length > 1 && (
-          <Select
-            ariaLabel="选择 Jira 实例"
-            value={activeSource?.scope.connectionId ?? ''}
-            onChange={setSourceId}
+      <div className="shrink-0 space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {jiraSources.length > 1 && (
+            <Select
+              ariaLabel="选择 Jira 实例"
+              value={activeSource?.scope.connectionId ?? ''}
+              onChange={setSourceId}
+              disabled={loading || submitting}
+              options={jiraSources.map((src) => ({
+                value: src.scope.connectionId,
+                label: src.label
+              }))}
+            />
+          )}
+          <input
+            type="text"
+            className="my-input min-w-0 flex-1"
+            value={fixVersion}
             disabled={loading || submitting}
-            options={jiraSources.map((src) => ({
-              value: src.scope.connectionId,
-              label: src.label
-            }))}
+            onChange={(e) => setFixVersion(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') void queryVersion()
+            }}
+            placeholder="Jira 修复版本（fixVersion）"
+            aria-label="Jira 修复版本名称"
           />
-        )}
-        <input
-          type="text"
-          className="my-input min-w-0 flex-1"
-          value={fixVersion}
-          disabled={loading || submitting}
-          onChange={(e) => setFixVersion(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') void queryVersion()
-          }}
-          placeholder="输入 Jira 修复版本名称，如 V3.2.0（留空按空间规则检索）"
-          aria-label="Jira 修复版本名称"
-        />
-        <Button size="sm" variant="outline" disabled={loading || submitting || !activeSource} onClick={() => void queryVersion()}>
-          <RefreshCw size={12} className={loading ? 'animate-spin motion-reduce:animate-none' : undefined} />
-          <span>查询</span>
-        </Button>
+          <Button
+            size="sm"
+            variant={extraJql.trim() ? 'surface' : 'ghost'}
+            disabled={loading || submitting}
+            aria-expanded={filterOpen}
+            onClick={() => setFilterOpen((v) => !v)}
+          >
+            <SlidersHorizontal size={12} aria-hidden="true" />
+            <span>JQL 筛选</span>
+          </Button>
+          <Button size="sm" variant="outline" disabled={loading || submitting || !activeSource} onClick={() => void queryVersion()}>
+            <RefreshCw size={12} className={loading ? 'animate-spin motion-reduce:animate-none' : undefined} />
+            <span>查询</span>
+          </Button>
+        </div>
+
+        <DisclosureGrid open={filterOpen}>
+          <div className="pt-1">
+            <input
+              type="text"
+              className="my-input w-full font-mono text-my-xs"
+              value={extraJql}
+              disabled={loading || submitting}
+              onChange={(e) => setExtraJql(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void queryVersion()
+              }}
+              placeholder='附加 JQL，如 issuetype in ("需求", "缺陷")'
+              aria-label="版本拉单附加 JQL 筛选条件"
+            />
+          </div>
+        </DisclosureGrid>
       </div>
 
       {activeJql && (

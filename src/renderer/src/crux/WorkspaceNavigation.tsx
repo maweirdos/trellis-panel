@@ -6,7 +6,13 @@ import { useShallow } from 'zustand/react/shallow'
 import { formatRelativeTime } from '@/acp/conversation-selection'
 import { api, hasIpc } from '@/api'
 import { ActivityGlyph, ActivityHoverPeek, type ActivityPeekPayload } from '@/applications/ActivityPrimitives'
-import { buildActivitySections, type ActivityKind } from '@/applications/activity-model'
+import {
+  buildActivitySections,
+  resolveActivityStartedAtMs,
+  useDismissedFailedSessions,
+  useDismissedReviewSessions,
+  type ActivityKind,
+} from '@/applications/activity-model'
 import { useAssistantAttentionCount } from '@/bot-assistant/usePersonalAssistant'
 import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '@/conversation-workbench/SessionDeleteConfirmModal'
 import { useConversationNavigation } from '@/conversation-workbench/conversation-navigation-store'
@@ -95,6 +101,8 @@ function buildFocusConversations(
   sessions: readonly TaskExecutionSession[],
   aggregatedThreads: readonly ConversationAggregatedThread[] | undefined,
   focusedThreadId: string | undefined,
+  dismissedReviews: Readonly<Record<string, string>>,
+  dismissedFailed: Readonly<Record<string, string>>,
 ): {
   readonly inlineItems: readonly NavConversationEntry[]
   readonly foldedItems: readonly NavConversationEntry[]
@@ -110,7 +118,12 @@ function buildFocusConversations(
   }))
   const agentAvatarById = new Map(snapshot.agents.map((agent) => [agent.id, agent.avatarId]))
   const activityBySessionId = new Map(
-    buildActivitySections(sessions, { focused: null, isViewingChat: false }).all.map((item) => [item.id, item]),
+    buildActivitySections(sessions, {
+      focused: null,
+      isViewingChat: false,
+      dismissedReviews,
+      dismissedFailed,
+    }).all.map((item) => [item.id, item]),
   )
 
   const byThreadId = new Map<string, NavConversationEntry>()
@@ -131,7 +144,7 @@ function buildFocusConversations(
       : agentId
         ? agentAvatarById.get(agentId)
         : undefined
-    const startedAtMs = Date.parse(session.createdAt) || Date.parse(session.updatedAt) || 0
+    const startedAtMs = resolveActivityStartedAtMs(session)
     const updatedAtMs = Date.parse(session.updatedAt) || startedAtMs
     const displayKey = session.externalRef?.displayKey ?? session.taskId
 
@@ -250,6 +263,8 @@ export function WorkspaceNavigation({
   const { attentionCount: assistantAttentionCount } = useAssistantAttentionCount(true)
   const sessions = useWorkspaceSessions()
   const ensureSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
+  const dismissedReviews = useDismissedReviewSessions()
+  const dismissedFailed = useDismissedFailedSessions()
   const local = workspaceContext.state === 'local'
   const aggregatedThreads = useConversationNavigation((state) => local ? state.aggregatedThreads : undefined)
   const setAggregatedThreads = useConversationNavigation((state) => state.setAggregatedThreads)
@@ -340,8 +355,8 @@ export function WorkspaceNavigation({
   }, [module, currentSpaceId])
 
   const focusConversations = useMemo(
-    () => snapshot && buildFocusConversations(snapshot, sessions, aggregatedThreads, focusedThread?.threadId),
-    [aggregatedThreads, focusedThread?.threadId, sessions, snapshot],
+    () => snapshot && buildFocusConversations(snapshot, sessions, aggregatedThreads, focusedThread?.threadId, dismissedReviews, dismissedFailed),
+    [aggregatedThreads, dismissedFailed, dismissedReviews, focusedThread?.threadId, sessions, snapshot],
   )
   const conversationsRef = useRef<HTMLElement>(null)
   const conversationOrder = focusConversations?.inlineItems.map((entry) => entry.threadId).join('|') ?? ''
@@ -1226,7 +1241,7 @@ export function WorkspaceNavigation({
                     </div>
                   </div>
 
-                  {hasIpc && (
+                  {hasIpc && enabledModules.git !== false && (
                     <button
                       type="button"
                       onPointerEnter={() => {

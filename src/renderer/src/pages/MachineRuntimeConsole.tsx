@@ -900,7 +900,7 @@ export function MachineRuntimeConsole({
     const builtins: UnifiedRuntimeItem[] = agents.filter(agent => agent.launchKind !== 'custom').map((agent) => {
       const id = runtimeInstanceId(agent)
       const details = runtimeSettingsState(agent, modelCatalog, settings?.acp?.runtimeDefaults?.[id]?.modelId)
-      const updateAvailable = canInstallRuntime(agent) && agent.available && agent.updateStatus === 'available'
+      const updateAvailable = canInstallRuntime(agent) && (agent.available || agent.health === 'incompatible') && agent.updateStatus === 'available'
       const cliUpdateAvailable = Boolean(agent.cliUpdate && agent.cliUpdate.status === 'available' && agent.cliUpdate.latestVersion)
       const probeError = probeErrors[id]?.source === probeSource(agent) ? probeErrors[id].message : undefined
       const needsAttention = details.needsAttention || Boolean(probeError)
@@ -2183,7 +2183,7 @@ export function MachineRuntimeConsole({
   const isSelectedTesting = Boolean(selected && (pendingAction === `test:${selected.id}` || checkingRuntimeId === selected.id))
   const canTestSelected = Boolean(selected?.agent && canTestRuntime(selected.agent))
   const canPickPath = selected?.agent?.launchKind === 'native' && !selected.agent.openCodeServerConfigured || selected?.agent?.launchKind === 'bundled'
-  const needsInstall = selected?.agent?.setupRequired || selected?.agent?.launchKind === 'native' && !selected.agent.available
+  const needsInstall = selected?.agent?.setupRequired || selected?.agent?.launchKind === 'native' && !selected.agent.available && selected.agent.health !== 'incompatible'
   const verification = selected?.agent?.verification
   const migration = selected?.agent?.availableMigration
   const diagnostics = selected?.agent?.diagnostics ?? []
@@ -3189,7 +3189,7 @@ export function MachineRuntimeConsole({
                       <GlidePill target=".mc-model-row[data-selected=true]" activeKey={`${effectiveModel?.id}|${visibleRows}`} />
                       {groupedModelSections.length === 0 && !modelCatalogError && (
                         <div className="mc-empty" role="status">
-                          {modelCatalogDaemonOffline ? '后台服务已停止' : isModelCatalogLoading ? selected.id === 'dsh' && details?.driver?.read ? '正在读取 DSH 模型和思考档位…' : '正在读取模型…'
+                          {modelCatalogDaemonOffline ? '后台服务已停止' : isModelCatalogLoading ? (selected.id === 'dsh' || selected.id === 'antigravity') && details?.driver?.read ? `正在读取 ${selected.name} 模型和思考档位…` : '正在读取模型…'
                             : modelSearchQuery || modelSourceFilter !== 'all' ? '未找到匹配的模型'
                             : selected.custom ? '未填写模型名称'
                             : !catalogRoot ? '无法读取本机对话目录'
@@ -3244,8 +3244,8 @@ export function MachineRuntimeConsole({
                                     {item.isManual && <button type="button" className="mc-icon mc-remove" disabled={modelLocked}
                                       title={`移除 ${item.displayName}`} onClick={() => removeModel(item.id)}><Trash2 size={14} /></button>}
                                   </div>
-                                  {selected.id === 'dsh' && !item.isManual && !levels?.length && (
-                                    <div className="mc-adjust"><span className="mc-level" title="DSH 未返回此模型的思考档位">未提供</span></div>
+                                  {(selected.id === 'dsh' || selected.id === 'antigravity') && !item.isManual && !levels?.length && (
+                                    <div className="mc-adjust"><span className="mc-level" title={`${selected.name} 未返回此模型的思考档位`}>未提供</span></div>
                                   )}
                                   {!!levels?.length && (
                                     <div className={staggerModels ? 'mc-adjust my-stagger-item' : 'mc-adjust'}

@@ -449,14 +449,14 @@ export function warmSpaceGitForSpace(spaceId: string | null): void {
   if (!spaceId) return
   const repoPath = peekSpaceGitSelectedRepo(spaceId)
   if (repoPath) {
-    warmGitRepoHistory(repoPath)
+    void warmGitRepoHistory(repoPath)
     return
   }
   if (!cruxSpaceContextApi()) return
   const scopeKey = currentScopeKey()
   void fetchSpaceRepoState(scopeKey, spaceId).then((state) => {
     const target = state?.selectedRepoPath ?? state?.defaultRepoPath ?? state?.repos[0]?.path ?? null
-    if (target) warmGitRepoHistory(target)
+    if (target) void warmGitRepoHistory(target)
   })
 }
 

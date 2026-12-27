@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { accessSync, closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync, type BigIntStats } from 'node:fs'
+import { homedir } from 'node:os'
 import { basename, delimiter, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { z } from 'zod'
 import { readBounded } from '@main/platform/files'
@@ -116,6 +117,24 @@ export function resolveZcodeExecutableFor(manual: string | undefined, env: NodeJ
   return standard && isAbsolute(standard) && regularFile(standard) ? { path: standard, manual: false } : undefined
 }
 
+export function resolveAntigravityExecutableFor(manual: string | undefined, env: NodeJS.ProcessEnv): { path: string; manual: boolean } | undefined {
+  const configured = manual || env.AGY_EXECUTABLE?.trim()
+  if (configured) {
+    return isAbsolute(configured) && regularFile(configured) ? { path: configured, manual: true } : undefined
+  }
+  const onPath = findExecutable(ACP_PRESETS.antigravity.commandName, env)
+  if (onPath) return { path: onPath, manual: false }
+  const home = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) || homedir()
+  const candidates = process.platform === 'win32'
+    ? (() => {
+        const localAppData = Object.entries(env).findLast(([key]) => key.toUpperCase() === 'LOCALAPPDATA')?.[1]?.trim() || join(home, 'AppData', 'Local')
+        return [join(localAppData, 'agy', 'bin', 'agy.exe'), join(localAppData, 'agy', 'bin', 'agy.EXE')]
+      })()
+    : [join(home, '.local', 'bin', 'agy')]
+  const standard = candidates.find(candidate => isAbsolute(candidate) && regularFile(candidate))
+  return standard ? { path: standard, manual: false } : undefined
+}
+
 type CliId = AcpPresetId | 'pi'
 export type BuiltinCli = {
   path: string
@@ -149,6 +168,9 @@ function npmEntry(shim: string, id: CliId): string {
 
 function verifyPackageBin(entry: string, id: Exclude<CliId, 'zcode'>): { manifest: string; version: string } {
   const expected = id === 'pi' ? ACP_PRESETS['pi-acp'].dependency : ACP_PRESETS[id]
+  if (!expected.npmPackage) {
+    throw new Error(`${expected.name} 需要官方原生可执行文件 (${expected.commandName})，不能使用脚本入口`)
+  }
   for (let root = dirname(entry), depth = 0; depth < 6; depth++, root = dirname(root)) {
     const manifest = join(root, 'package.json')
     if (!regularFile(manifest)) continue
@@ -166,9 +188,12 @@ export function builtinCli(id: CliId, selected: string): BuiltinCli {
   if (!isAbsolute(selected) || !regularFile(selected)) throw new Error(`所选 ${id} 路径不可用，请重新指定`)
   const path = realpathSync.native(selected)
   const shim = process.platform === 'win32' && /\.(cmd|bat)$/i.test(path)
+  if (id === 'antigravity' && shim) {
+    throw new Error('Antigravity CLI 需要原生可执行文件 (agy.exe)，不支持批处理脚本')
+  }
   const entry = shim ? npmEntry(path, id) : path
-  if (id === 'gemini' && /^(?:agy|antigravity)(?:\.exe)?$/i.test(basename(entry))) {
-    throw new Error('所选程序是 Antigravity CLI，请选择 Gemini CLI 的 gemini 程序或 @google/gemini-cli 安装入口')
+  if (id === 'antigravity' && /^gemini(?:\.exe)?$/i.test(basename(entry))) {
+    throw new Error('所选程序是 Gemini CLI，请选择 Antigravity CLI 的 agy 可执行文件')
   }
   if (/\.[cm]?js$/i.test(entry)) {
     if (id === 'zcode') {

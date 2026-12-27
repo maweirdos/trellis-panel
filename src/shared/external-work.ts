@@ -232,6 +232,23 @@ export const externalWorkProjectSchema = z.object({
 }).strict()
 export type ExternalWorkProject = z.infer<typeof externalWorkProjectSchema>
 
+export const externalWorkNativeStatusCategorySchema = z.enum(['todo', 'in_progress', 'done', 'unknown'])
+export type ExternalWorkNativeStatusCategory = z.infer<typeof externalWorkNativeStatusCategorySchema>
+
+export const externalWorkStatusOptionSchema = z.object({
+  id: idSchema,
+  name: z.string().min(1).max(160),
+  nativeCategory: externalWorkNativeStatusCategorySchema
+}).strict()
+export type ExternalWorkStatusOption = z.infer<typeof externalWorkStatusOptionSchema>
+
+export const externalWorkComponentOptionSchema = z.object({
+  id: idSchema,
+  name: z.string().min(1).max(200),
+  projectKey: z.string().max(128).optional()
+}).strict()
+export type ExternalWorkComponentOption = z.infer<typeof externalWorkComponentOptionSchema>
+
 export const externalWorkCapabilitiesSchema = z.object({
   providerId: providerIdSchema,
   instanceId: z.string().min(1).max(256),
@@ -308,6 +325,7 @@ export type ExternalLinkPreview = z.infer<typeof externalLinkPreviewSchema>
 export const EXTERNAL_WORK_IPC = {
   capabilities: 'external-work:capabilities',
   projects: 'external-work:projects',
+  metadata: 'external-work:metadata',
   listItems: 'external-work:listItems',
   getItem: 'external-work:getItem',
   listActions: 'external-work:listActions',
@@ -320,6 +338,7 @@ export const EXTERNAL_WORK_IPC = {
 export const EXTERNAL_WORK_DAEMON = {
   capabilities: 'external.work.capabilities',
   projects: 'external.work.projects',
+  metadata: 'external.work.metadata',
   listItems: 'external.work.listItems',
   getItem: 'external.work.getItem',
   listActions: 'external.work.listActions',
@@ -332,6 +351,7 @@ export const EXTERNAL_WORK_DAEMON = {
 export const EXTERNAL_WORK_READ_METHODS = [
   'capabilities',
   'projects',
+  'metadata',
   'listItems',
   'getItem',
   'listActions',
@@ -347,6 +367,9 @@ export const EXTERNAL_WORK_MUTATING_METHODS = [
 export const externalWorkRequests = {
   capabilities: externalWorkScopeSchema,
   projects: externalWorkScopeSchema,
+  metadata: externalWorkScopeSchema.extend({
+    projectKeys: z.array(z.string().min(1).max(128)).max(20).optional()
+  }).strict(),
   listItems: externalWorkScopeSchema.extend({
     projectId: z.string().max(128).nullable().optional(),
     presetId: z.string().max(64).nullable().optional(),
@@ -393,6 +416,11 @@ export const externalWorkResults = {
   capabilities: externalWorkCapabilitiesSchema,
   projects: z.object({
     projects: z.array(externalWorkProjectSchema).max(EXTERNAL_WORK_LIMITS.maxProjects)
+  }).strict(),
+  metadata: z.object({
+    statuses: z.array(externalWorkStatusOptionSchema).max(300),
+    components: z.array(externalWorkComponentOptionSchema).max(300),
+    labels: z.array(z.string().min(1).max(200)).max(300)
   }).strict(),
   listItems: z.object({
     items: z.array(externalWorkItemSchema).max(EXTERNAL_WORK_LIMITS.pageSize),
@@ -452,6 +480,11 @@ export function hasExternalWorkLinkResolver(value: unknown): value is ExternalWo
   return typeof (value as Record<string, unknown>).resolveLink === 'function'
 }
 
+export function hasExternalWorkMetadataApi(value: unknown): value is ExternalWorkApi {
+  if (!hasExternalWorkApi(value)) return false
+  return typeof (value as Record<string, unknown>).metadata === 'function'
+}
+
 /** Preload 专用工厂：将通道调用收口在白名单方法内并执行响应契约校验。 */
 export function createExternalWorkBridge(invoke: (channel: string, input: unknown) => Promise<unknown>): ExternalWorkApi {
   async function call<M extends ExternalWorkMethod>(
@@ -497,6 +530,7 @@ export function createExternalWorkBridge(invoke: (channel: string, input: unknow
     version: EXTERNAL_WORK_VERSION,
     capabilities: (input) => call('capabilities', input),
     projects: (input) => call('projects', input),
+    metadata: (input) => call('metadata', input),
     listItems: (input) => call('listItems', input),
     getItem: (input) => call('getItem', input),
     listActions: (input) => call('listActions', input),

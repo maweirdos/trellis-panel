@@ -4,7 +4,8 @@ import { JiraRemote } from '@main/services/integrations/jira-workspace/lib/remot
 import { JiraWorkspaceRepository } from '@main/services/integrations/jira-workspace/repository'
 import { JiraWorkspaceError, jiraJobSource, sameGrant, sameRoot, type JiraCallbackPort, type JiraWorkspaceAuthority } from '@main/services/integrations/jira-workspace/types'
 import { JiraWorkspaceWorker } from '@main/services/integrations/jira-workspace/work'
-import { recordOf, rowsOf, textOf } from '@main/services/integrations/transport'
+import { extractJiraActor } from '@main/services/integrations/providers/jira-identity'
+import { rowsOf, textOf } from '@main/services/integrations/transport'
 import type { IntegrationJobLedger, IntegrationJobScheduler } from '@main/services/integrations/work-ports'
 import { jiraV2Myself, jiraV2Projects } from '@main/services/jira'
 import type { DaemonRequest, WorkspaceGrant } from '@shared/daemon'
@@ -59,8 +60,8 @@ export class JiraWorkspaceService {
   }
   async selectProject(input: JiraRequest<'selectProject'>): Promise<JiraData<'selectProject'>> {
     const grant = await this.capture(input); const remote = new JiraRemote(await this.authority.resolveBindingConnection(grant, input))
-    const myself = recordOf(await jiraV2Myself(remote.cfg, remote.options))
-    if (myself.active !== true || !textOf(myself.name)) throw new JiraWorkspaceError('E_DENIED', 'Jira instance credentials did not verify an active authenticated account.')
+    const actor = extractJiraActor(await jiraV2Myself(remote.cfg, remote.options))
+    if (!actor) throw new JiraWorkspaceError('E_DENIED', 'Jira instance credentials did not verify an active authenticated account.')
     const project = (await this.projects({ ...input, requestId: randomUUID() })).find((project) => project.id === input.projectId)
     if (!project || !(await remote.permissions(project.id)).BROWSE_PROJECTS) throw new JiraWorkspaceError('E_DENIED', 'Selected Jira project is not visible to this connection.')
     const source: IntegrationSource = { providerId: 'jira', connectionId: input.connectionId, connectionRevision: input.connectionRevision, bindingId: input.bindingId, bindingRevision: input.bindingRevision, instanceId: remote.connection.instanceId, remoteProjectId: project.id }
@@ -142,9 +143,9 @@ export class JiraWorkspaceService {
       if (personal.public.providerId !== 'jira' || personal.public.revision !== input.personalConnection.connectionRevision || personal.public.id !== input.personalConnection.connectionId) throw new JiraWorkspaceError('E_CONFLICT', 'Personal Jira credential revision changed.')
       const account = new JiraRemote(personal)
       if (new URL(account.cfg.baseUrl).href.replace(/\/+$/, '') !== new URL(source.cfg.baseUrl).href.replace(/\/+$/, '')) throw new JiraWorkspaceError('E_DENIED', 'Personal Jira account must belong to the same configured Jira server/context path.')
-      const myself = recordOf(await jiraV2Myself(account.cfg, account.options))
-      if (myself.active !== true || !textOf(myself.name)) throw new JiraWorkspaceError('E_DENIED', 'Personal Jira credentials did not verify an active account.')
-      verified = { remoteUserId: textOf(myself.key) || textOf(myself.name), username: textOf(myself.name), displayName: textOf(myself.displayName), personalConnectionId: personal.public.id, personalConnectionRevision: personal.public.revision }
+      const actor = extractJiraActor(await jiraV2Myself(account.cfg, account.options))
+      if (!actor) throw new JiraWorkspaceError('E_DENIED', 'Personal Jira credentials did not verify an active account.')
+      verified = { remoteUserId: actor.id, username: actor.name, displayName: actor.displayName, personalConnectionId: personal.public.id, personalConnectionRevision: personal.public.revision }
       await this.authority.resolvePersonalConnection(grant, input.personalConnection)
     }
     await this.source(grant, input.source)

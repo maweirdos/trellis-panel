@@ -3,54 +3,18 @@ import { LazyStage } from './controls/PageLoading'
 import { EmptyState } from './controls/ui'
 import type { OpenArtifactFrameProps } from './frame-types'
 
-export type WorkspaceDeliveryFlowState =
-  | 'ready_adopt'
-  | 'conflict'
-  | 'branch_mismatch'
-  | 'check_failed'
-  | 'adopted'
-  | 'delivered'
-  | 'direct_dirty'
-  | 'clean'
-
-export type WorkspaceDeliveryHoverPreview =
-  | 'adopt'
-  | 'push'
-  | 'direct_push'
-  | 'mr'
-  | 'conflict'
-
-export interface WorkspaceDeliveryAlternative {
-  readonly id: string
-  readonly label: string
-  readonly hoverPreview?: WorkspaceDeliveryHoverPreview
-  readonly onSelect: () => void
-}
-
 export interface WorkspaceDeliveryModel {
-  readonly flow: {
-    readonly isWorktree: boolean
-    readonly state: WorkspaceDeliveryFlowState
-    readonly conflictFileCount?: number
-  }
-  readonly primaryAction?: {
-    readonly statusLabel: string
-    readonly statusMeta?: string
-    readonly statusTone?: 'neutral' | 'danger' | 'warning' | 'success'
-    readonly buttonLabel: string
-    readonly buttonTone: 'primary' | 'soft' | 'danger'
-    readonly busy?: boolean
-    readonly hoverPreview?: WorkspaceDeliveryHoverPreview
-    readonly onExecute: () => void
-    /** Runs where the button is; the surface around it stays open. */
-    readonly inPlace?: boolean
-    readonly alternatives?: readonly WorkspaceDeliveryAlternative[]
-  }
-  readonly settledStatus?: {
+  /** The files of an isolated copy are already in the original folder. */
+  readonly broughtBack: boolean
+  /** The way to bring them there; absent when there is nothing to bring or it cannot happen now. */
+  readonly bringBack?: {
     readonly label: string
-    readonly trailing?: string
-    readonly trailingMono?: boolean
-    readonly tone: 'success' | 'neutral'
+    /** An earlier try stopped and waits for the user. */
+    readonly stuck: boolean
+    readonly busy: boolean
+    /** Runs where the button is; the surface around it stays open. */
+    readonly inPlace: boolean
+    readonly onExecute: () => void
   }
   readonly conditionalAlert?: {
     readonly tone: 'danger' | 'warning' | 'info' | 'neutral'
@@ -65,7 +29,6 @@ export interface WorkspaceDeliveryModel {
   readonly ticketRow?: {
     readonly keyLabel: string
     readonly submitted?: boolean
-    readonly primaryHighlight?: boolean
     readonly busy?: boolean
     readonly canSubmit: boolean
     readonly onSubmit?: () => void
@@ -126,20 +89,19 @@ export interface EmbeddedCruxChatConfig {
     readonly composerDock?: ReactNode
     readonly taskResult?: ReactNode
     readonly headerActions?: ReactNode
-    /** 统一顶栏工作区浮层的任务执行扩展钩子（结构化交付模型、隔离副本清理、提交历史、协作动作等） */
+    /** 统一顶栏工作区浮层的任务执行扩展钩子（结构化交付模型、隔离副本清理、协作动作等） */
     readonly workspacePopoverExtras?: {
       readonly badge?: {
         readonly tone: 'danger' | 'warning' | 'info' | 'success'
         readonly tooltip?: string
       } | null
       readonly deliveryModel?: WorkspaceDeliveryModel
-      readonly onOpenGitHistory?: (targetRoot?: string, initialTab?: 'workspace' | 'history') => void
       readonly onOpenWorktree?: () => void
       readonly onOpenParentSession?: () => void
       readonly extraFooter?: (close: () => void) => ReactNode
     }
     /** 外部按需请求打开统一代码变更面板（nonce 递增时触发） */
-    readonly openChangesRequest?: { readonly nonce: number; readonly scope?: 'turn' | 'workspace' | 'branch' }
+    readonly openChangesRequest?: { readonly nonce: number; readonly scope?: 'turn' | 'workspace' }
   }
 }
 

@@ -1,13 +1,16 @@
-import { ArrowDownToLine, CheckCheck, ChevronRight, Download, GitBranch, Loader2, Pencil, Play, Plus } from 'lucide-react'
-import { useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowDownToLine, ArrowUpRight, CheckCheck, ChevronRight, Download, GitBranch, Loader2, Pencil, Play, Plus } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
+import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import { useCrux, statusOf, isTriagePending } from '@/crux/store'
 import { Field, inputClass, textareaClass, StatusBadge, formatCollaborationTime, Select } from '@/crux/ui'
 import { JiraVersionPullModal } from '@/external-work/JiraVersionPullModal'
 import { useExternalWorkSources } from '@/external-work/useExternalWorkSources'
 import { Button, Checkbox, EmptyState, Modal, NumberTicker, SearchInput, Tabs, Tooltip, TriProgressBar, useFlipList } from '@/my/ui'
 import type { CruxIteration, CruxRecordVersionDeliveryInput, CruxSnapshot, CruxTask } from '@shared/crux'
+import type { CodeDeliveryRecord } from '@shared/task-code-delivery'
+import { matchesExternalPanelIdentity, type TaskExecutionSession } from '@shared/task-execution-session'
 import { FlowIcon } from '@workspace/collaboration/icons'
 import { NewTaskModal } from './TaskDetailDrawer'
 
@@ -29,6 +32,126 @@ function isFinished(snapshot: CruxSnapshot, task: CruxTask): boolean {
   return !task.triagePending && (task.workflow ? task.workflow.stage === 'done' : ['done', 'cancelled'].includes(statusOf(snapshot, task.statusId)?.category ?? ''))
 }
 
+interface AggregatedCodeDelivery {
+  id: string
+  taskId: string
+  taskTitle: string
+  repoName: string
+  branch: string
+  targetBranch?: string
+  revision?: string
+  fileCount: number
+  statusLabel: string
+  statusTone: 'success' | 'info' | 'warning' | 'danger'
+  verified?: 'passed' | 'failed'
+  at: string
+}
+
+const DELIVERY_TONE_CLASS: Record<AggregatedCodeDelivery['statusTone'], string> = {
+  success: 'bg-my-success-subtle text-my-success-text',
+  info: 'bg-my-info-subtle text-my-info-text',
+  warning: 'bg-my-warning-subtle text-my-warning-text',
+  danger: 'bg-my-danger-subtle text-my-danger-text'
+}
+
+function deliveryStatusFromRecord(record: CodeDeliveryRecord): { label: string; tone: AggregatedCodeDelivery['statusTone'] } {
+  if (record.status === 'failed') return { label: '交付失败', tone: 'danger' }
+  if (record.status === 'pending') return { label: '交付中', tone: 'info' }
+  if (record.action === 'release') return { label: '已发布', tone: 'success' }
+  if (record.action === 'push') return { label: '已推送', tone: 'success' }
+  if (record.action === 'integrate') return { label: '已集成', tone: 'success' }
+  if (record.action === 'review') return { label: '评审中', tone: 'info' }
+  if (record.action === 'commit') return { label: '已提交', tone: 'info' }
+  if (record.action === 'verify') return { label: '已验证', tone: 'success' }
+  return { label: '已记录', tone: 'info' }
+}
+
+function aggregateIterationDeliveries(
+  tasks: readonly CruxTask[],
+  sessions: readonly TaskExecutionSession[],
+  workspaceKey: string
+): AggregatedCodeDelivery[] {
+  const rows: AggregatedCodeDelivery[] = []
+  for (const task of tasks) {
+    const matched = sessions.filter((session) =>
+      matchesExternalPanelIdentity(session, {
+        workspaceKey,
+        spaceId: task.spaceId,
+        taskId: task.id,
+        taskCreatedAt: task.createdAt,
+        externalRef: task.externalRef
+      }).matched
+    )
+    for (const session of matched) {
+      const latestVerification = session.verifications?.at(-1)
+      const verified = latestVerification?.result
+      const records = session.codeDelivery?.records ?? []
+      const fileCount = session.delivery?.files.length ?? 0
+
+      if (records.length > 0) {
+        const byMember = new Map<string, CodeDeliveryRecord[]>()
+        for (const rec of records) {
+          const list = byMember.get(rec.key)
+          if (list) list.push(rec)
+          else byMember.set(rec.key, [rec])
+        }
+        for (const [memberKey, memberRecords] of byMember) {
+          const sorted = [...memberRecords].sort((a, b) => b.at.localeCompare(a.at))
+          const picked = sorted.find((r) => r.status === 'succeeded' && ['release', 'push', 'integrate', 'review', 'commit'].includes(r.action)) ?? sorted[0]
+          if (!picked) continue
+          const status = deliveryStatusFromRecord(picked)
+          const repoName = memberKey === '.' ? session.workspace.repoName : memberKey
+          const revision = (picked.head ?? picked.targetHead)?.slice(0, 7)
+          rows.push({
+            id: `${session.id}:${memberKey}:${picked.id}`,
+            taskId: task.id,
+            taskTitle: task.title,
+            repoName,
+            branch: picked.branch,
+            targetBranch: picked.target && picked.target !== picked.branch ? picked.target : undefined,
+            revision,
+            fileCount,
+            statusLabel: status.label,
+            statusTone: status.tone,
+            verified,
+            at: picked.at
+          })
+        }
+        continue
+      }
+
+      if (session.delivery?.adoptedAt || latestVerification || fileCount > 0) {
+        const branch = session.workspace.worktreeBranch ?? session.workspace.baseBranch ?? '—'
+        const target = session.delivery?.adoptTargetBranch
+          ?? (session.workspace.baseBranch && session.workspace.baseBranch !== branch ? session.workspace.baseBranch : undefined)
+        const revision = latestVerification?.members.find((m) => m.key === '.')?.head?.slice(0, 7)
+        const status: { label: string; tone: AggregatedCodeDelivery['statusTone'] } = session.delivery?.adoptedAt
+          ? { label: '已采纳', tone: 'success' }
+          : verified === 'passed'
+            ? { label: '已验证', tone: 'success' }
+            : verified === 'failed'
+              ? { label: '验证未通过', tone: 'danger' }
+              : { label: '待交付', tone: 'warning' }
+        rows.push({
+          id: `${session.id}:summary`,
+          taskId: task.id,
+          taskTitle: task.title,
+          repoName: session.workspace.repoName,
+          branch,
+          targetBranch: target,
+          revision,
+          fileCount,
+          statusLabel: status.label,
+          statusTone: status.tone,
+          verified,
+          at: session.delivery?.adoptedAt ?? latestVerification?.recordedAt ?? session.updatedAt
+        })
+      }
+    }
+  }
+  return rows.sort((a, b) => b.at.localeCompare(a.at))
+}
+
 function scopeTasks(snapshot: CruxSnapshot, iteration: CruxIteration): CruxTask[] {
   const ids = new Set(iteration.taskIds)
   return snapshot.tasks.filter((task) => task.spaceId === iteration.spaceId && ids.has(task.id))
@@ -37,9 +160,12 @@ function scopeTasks(snapshot: CruxSnapshot, iteration: CruxIteration): CruxTask[
 export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.Element | null {
   const snapshot = useCrux((state) => state.snapshot)
   const spaceId = useCrux((state) => state.currentSpaceId)
+  const workspaceKey = useCrux((state) => state.workspaceContext.key)
   const run = useCrux((state) => state.run)
   const busy = useCrux((state) => state.busy)
   const openTask = useCrux((state) => state.openTask)
+  const sessions = useTaskExecutions((state) => state.sessions)
+  const ensureExecutionsSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<'all' | CruxIteration['status']>('all')
   const [keyword, setKeyword] = useState('')
@@ -59,6 +185,8 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
     name: '', unfinishedCount: 0, carryOverTargets: []
   })
 
+  useEffect(() => ensureExecutionsSubscribed(), [ensureExecutionsSubscribed])
+
   const iterations = useMemo(() => {
     if (!snapshot) return []
     return snapshot.iterations
@@ -76,6 +204,11 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
   const animated = visibleIterations.length <= 40
   const order = animated ? visibleIterations.map(item => item.id).join('|') : ''
   useFlipList(listRef, order, { enabled: animated })
+
+  const autoDeliveries = useMemo(() => {
+    if (!snapshot || !selectedIteration) return []
+    return aggregateIterationDeliveries(scopeTasks(snapshot, selectedIteration), sessions, workspaceKey)
+  }, [snapshot, selectedIteration, sessions, workspaceKey])
 
   if (!snapshot) return null
 
@@ -127,7 +260,7 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
         <ChevronRight size={14} className="shrink-0 text-my-icon-tertiary" />
         <h1 className="font-medium text-my-primary">迭代</h1>
       </div>
-      <Button variant="primary" size="sm" disabled={busy || !writable} onClick={() => setEditing('new')}>
+      <Button variant="soft" size="sm" disabled={busy || !writable} onClick={() => setEditing('new')}>
         <Plus size={14} />新建迭代
       </Button>
     </header>
@@ -157,9 +290,8 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
     {iterations.length === 0 ? (
       <EmptyState
         title="暂无迭代"
-        description="创建迭代，规划周期内的任务范围与交付节奏。"
         action={writable ? (
-          <Button size="sm" variant="primary" onClick={() => setEditing('new')}>
+          <Button size="sm" variant="soft" onClick={() => setEditing('new')}>
             <Plus size={14} />新建迭代
           </Button>
         ) : undefined}
@@ -209,14 +341,105 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
                 </Button>
               </Tooltip>
             )}
-            {selected.status === 'pending' && <Tooltip label={predecessorReady ? '开始版本' : predecessor ? `等待 ${predecessor.name} 截版` : '前置版本不可用'}><button type="button" className="my-icon-control my-button-primary" disabled={busy || !writable || !predecessorReady} aria-label="开始版本" onClick={() => void run('开始版本', () => api.crux.updateIteration({ id: selected.id, status: 'active' }))}><Play size={15} /></button></Tooltip>}
-            {selected.status === 'active' && <Tooltip label="截版"><button type="button" className="my-icon-control my-button-primary" disabled={busy || !writable} aria-label="截版" onClick={() => { setConfirmEndId(selected.id); setCloseError(null) }}><CheckCheck size={15} /></button></Tooltip>}
+            {selected.status === 'pending' && <Tooltip label={predecessorReady ? '开始迭代' : predecessor ? `等待 ${predecessor.name} 截版` : '前置迭代不可用'}><button type="button" className="my-icon-control my-button-soft" disabled={busy || !writable || !predecessorReady} aria-label="开始迭代" onClick={() => void run('开始迭代', () => api.crux.updateIteration({ id: selected.id, status: 'active' }))}><Play size={15} /></button></Tooltip>}
+            {selected.status === 'active' && <Tooltip label="截版"><button type="button" className="my-icon-control my-button-soft" disabled={busy || !writable} aria-label="截版" onClick={() => { setConfirmEndId(selected.id); setCloseError(null) }}><CheckCheck size={15} /></button></Tooltip>}
           </>}
         </header>
         {selected.goal && <p className="shrink-0 whitespace-pre-wrap text-my-sm text-my-secondary">{selected.goal}</p>}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-my-line pb-2"><Tabs tabs={[{ id: 'tasks' as const, label: '任务范围', count: selected.taskIds.length }, { id: 'deliveries' as const, label: '交付来源', count: deliveries.length }]} active={pane} onChange={setPane} />{pane === 'tasks' ? <label className="flex cursor-pointer items-center gap-2 text-my-xs text-my-secondary"><Checkbox checked={unfinishedOnly} onChange={setUnfinishedOnly} ariaLabel={`仅查看未完成 ${pending.length}`} /><span>未完成 {pending.length}</span></label> : <Tooltip label="登记交付"><button type="button" className="my-icon-control" disabled={busy || !writable || iterations.length < 2} aria-label="登记交付" onClick={() => setDeliveryTarget(selected.id)}><Plus size={15} /></button></Tooltip>}</div>
-        {pane === 'tasks' ? <div className="flex min-h-0 flex-1 flex-col">{renderTasks ? renderTasks(shownTasks, selected) : <div className="my-scrollbar min-h-0 flex-1 overflow-y-auto" style={{ scrollbarGutter: 'stable' }}>{shownTasks.length === 0 ? <EmptyState title={unfinishedOnly ? '没有未完成任务' : '暂无范围任务'} /> : <ul>{shownTasks.map((task) => <li key={task.id}><button type="button" className="my-control flex w-full items-center gap-2 border-b border-my-line px-3 py-2 text-left hover:bg-my-layer-1-hover" onClick={() => openTask(task.id)}><span className="font-mono text-my-xs text-my-tertiary">{task.id}</span><span className="min-w-0 flex-1 truncate text-my-sm text-my-primary">{task.title}</span><StatusBadge status={statusOf(snapshot, task.statusId)} /></button></li>)}</ul>}</div>}</div> : <div className="my-scrollbar min-h-0 flex-1 overflow-auto rounded-my-base border border-my-line" style={{ scrollbarGutter: 'stable' }}>
-          {deliveries.length === 0 ? <EmptyState title="暂无交付来源" /> : <table className="w-full border-collapse text-left text-my-sm"><thead className="sticky top-0 bg-my-canvas text-my-xs text-my-tertiary"><tr className="border-b border-my-line">{['来源版本', '类型', '引用', '修订', '登记'].map((label) => <th key={label} className="px-3 py-2 font-medium">{label}</th>)}</tr></thead><tbody>{deliveries.map((delivery) => <tr key={delivery.id} className="border-b border-my-line hover:bg-my-layer-1-hover"><td className="px-3 py-2 text-my-secondary">{iterations.find((item) => item.id === delivery.sourceIterationId)?.name ?? delivery.sourceIterationId}</td><td className="px-3 py-2 text-my-secondary">{delivery.kind === 'code' ? '代码' : '制品'}</td><td className="px-3 py-2 text-my-primary">{delivery.name && <span className="block">{delivery.name}</span>}<span className="break-all font-mono text-my-xs">{delivery.reference}</span></td><td className="break-all px-3 py-2 font-mono text-my-xs text-my-secondary">{delivery.revision ?? '—'}</td><td className="px-3 py-2 text-my-xs text-my-tertiary"><span className="block">{snapshot.members.find((member) => member.id === delivery.actorId)?.name ?? delivery.actorId}</span>{formatCollaborationTime(delivery.at)}</td></tr>)}</tbody></table>}
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-my-line pb-2"><Tabs tabs={[{ id: 'tasks' as const, label: '任务范围', count: selected.taskIds.length }, { id: 'deliveries' as const, label: '代码交付', count: autoDeliveries.length + deliveries.length }]} active={pane} onChange={setPane} />{pane === 'tasks' ? <label className="flex cursor-pointer items-center gap-2 text-my-xs text-my-secondary"><Checkbox checked={unfinishedOnly} onChange={setUnfinishedOnly} ariaLabel={`仅查看未完成 ${pending.length}`} /><span>未完成 {pending.length}</span></label> : <Tooltip label="登记交付"><button type="button" className="my-icon-control" disabled={busy || !writable || iterations.length < 2} aria-label="登记交付" onClick={() => setDeliveryTarget(selected.id)}><Plus size={15} /></button></Tooltip>}</div>
+        {pane === 'tasks' ? <div key="tasks" className="my-stream-reveal flex min-h-0 flex-1 flex-col">{renderTasks ? renderTasks(shownTasks, selected) : <div className="my-scrollbar min-h-0 flex-1 overflow-y-auto" style={{ scrollbarGutter: 'stable' }}>{shownTasks.length === 0 ? <EmptyState title={unfinishedOnly ? '没有未完成任务' : '暂无范围任务'} /> : <ul>{shownTasks.map((task) => <li key={task.id}><button type="button" className="my-control flex w-full items-center gap-2 border-b border-my-line px-3 py-2 text-left hover:bg-my-layer-1-hover" onClick={() => openTask(task.id)}><span className="font-mono text-my-xs text-my-tertiary">{task.id}</span><span className="min-w-0 flex-1 truncate text-my-sm text-my-primary">{task.title}</span><StatusBadge status={statusOf(snapshot, task.statusId)} /></button></li>)}</ul>}</div>}</div> : <div key="deliveries" className="my-scrollbar my-stream-reveal flex min-h-0 flex-1 flex-col gap-3 overflow-auto" style={{ scrollbarGutter: 'stable' }}>
+          {autoDeliveries.length === 0 && deliveries.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center rounded-my-base border border-my-line">
+              <EmptyState title="暂无代码交付" />
+            </div>
+          ) : <>
+            {autoDeliveries.length > 0 && (
+              <section className="overflow-auto rounded-my-base border border-my-line" aria-label="执行代码交付汇总">
+                <header className="flex items-center justify-between border-b border-my-line bg-my-panel-header px-3 py-2">
+                  <span className="text-my-xs font-medium text-my-secondary">任务执行交付</span>
+                  <span className="text-my-2xs tabular-nums text-my-tertiary">{autoDeliveries.length} 项</span>
+                </header>
+                <table className="w-full border-collapse text-left text-my-sm">
+                  <thead className="bg-my-canvas text-my-xs text-my-tertiary">
+                    <tr className="border-b border-my-line">
+                      {['任务', '仓库 / 分支', '状态', '修订', '时间'].map((label) => (
+                        <th key={label} className="px-3 py-2 font-medium">{label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {autoDeliveries.map((row) => (
+                      <tr key={row.id} className="border-b border-my-line last:border-b-0 hover:bg-my-layer-1-hover">
+                        <td className="px-3 py-2">
+                          <button
+                            type="button"
+                            onClick={() => openTask(row.taskId)}
+                            className="inline-flex max-w-64 items-center gap-1.5 text-left text-my-primary hover:underline"
+                          >
+                            <span className="shrink-0 font-mono text-my-xs text-my-tertiary">{row.taskId}</span>
+                            <span className="truncate text-my-sm">{row.taskTitle}</span>
+                            <ArrowUpRight size={12} className="shrink-0 text-my-icon-tertiary" />
+                          </button>
+                        </td>
+                        <td className="px-3 py-2">
+                          <span className="block text-my-xs font-medium text-my-primary">{row.repoName}</span>
+                          <span className="font-mono text-my-2xs text-my-secondary">
+                            {row.branch}{row.targetBranch ? ` → ${row.targetBranch}` : ''}
+                          </span>
+                        </td>
+                        <td className="px-3 py-2">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className={`rounded-my-base px-1.5 py-0.5 text-my-2xs ${DELIVERY_TONE_CLASS[row.statusTone]}`}>
+                              {row.statusLabel}
+                            </span>
+                            {row.verified && row.statusLabel !== '已验证' && row.statusLabel !== '验证未通过' && (
+                              <span className={`rounded-my-base px-1.5 py-0.5 text-my-2xs ${row.verified === 'passed' ? 'bg-my-success-subtle text-my-success-text' : 'bg-my-danger-subtle text-my-danger-text'}`}>
+                                {row.verified === 'passed' ? '已验证' : '验证失败'}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2 font-mono text-my-xs text-my-secondary">
+                          {row.revision ?? (row.fileCount > 0 ? `${row.fileCount} 文件` : '—')}
+                        </td>
+                        <td className="px-3 py-2 text-my-xs tabular-nums text-my-tertiary">
+                          {formatCollaborationTime(row.at)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
+            {deliveries.length > 0 && (
+              <section className="overflow-auto rounded-my-base border border-my-line" aria-label="手动登记交付">
+                <header className="flex items-center justify-between border-b border-my-line bg-my-panel-header px-3 py-2">
+                  <span className="text-my-xs font-medium text-my-secondary">版本登记记录</span>
+                  <span className="text-my-2xs tabular-nums text-my-tertiary">{deliveries.length} 项</span>
+                </header>
+                <table className="w-full border-collapse text-left text-my-sm">
+                  <thead className="bg-my-canvas text-my-xs text-my-tertiary">
+                    <tr className="border-b border-my-line">
+                      {['来源迭代', '类型', '引用', '修订', '登记'].map((label) => (
+                        <th key={label} className="px-3 py-2 font-medium">{label}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {deliveries.map((delivery) => (
+                      <tr key={delivery.id} className="border-b border-my-line last:border-b-0 hover:bg-my-layer-1-hover">
+                        <td className="px-3 py-2 text-my-secondary">{iterations.find((item) => item.id === delivery.sourceIterationId)?.name ?? delivery.sourceIterationId}</td>
+                        <td className="px-3 py-2 text-my-secondary">{delivery.kind === 'code' ? '代码' : '制品'}</td>
+                        <td className="px-3 py-2 text-my-primary">{delivery.name && <span className="block">{delivery.name}</span>}<span className="break-all font-mono text-my-xs">{delivery.reference}</span></td>
+                        <td className="break-all px-3 py-2 font-mono text-my-xs text-my-secondary">{delivery.revision ?? '—'}</td>
+                        <td className="px-3 py-2 text-my-xs text-my-tertiary"><span className="block">{snapshot.members.find((member) => member.id === delivery.actorId)?.name ?? delivery.actorId}</span>{formatCollaborationTime(delivery.at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+            )}
+          </>}
         </div>}
       </section>}
     </>}
@@ -254,7 +477,7 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
             </Button>
           </div>
         ) : (
-          <p className="text-my-sm text-my-secondary">将本版本标记为已截版，保留当前任务范围、任务和交付记录。</p>
+          <p className="text-my-sm text-my-secondary">截版后不可再新增任务，已有任务与交付记录保留。</p>
         )}
         {closeError && <p role="alert" className="text-my-xs text-my-danger-text">{closeError}</p>}
         <div className="flex justify-end gap-2">

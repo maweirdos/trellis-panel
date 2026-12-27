@@ -51,7 +51,7 @@ export function registerCruxAutomationIpc(deps: WindowDeps): void {
   handle(ipcInvoke.cruxAutomation.getRuntimeState, async (event) => {
     const auth = assertMainFrame(deps, event)
     if (!auth.ok) return auth.result
-    return wrap(() => cruxAutomationRuntime.getRuntimeState())
+    return wrap(() => cruxAutomationRuntime.getRuntimeStateAsync())
   })
 
   handle(ipcInvoke.cruxAutomation.listEngines, async (event, raw: unknown) => {
@@ -99,8 +99,8 @@ export function registerCruxAutomationIpc(deps: WindowDeps): void {
     if (!parsed.success) {
       return { ok: false, code: 'INVALID_ARGS', error: '标记参数无效' }
     }
-    return wrap(() => ({
-      marked: cruxAutomationRuntime.markSeen(parsed.data ?? {}),
+    return wrap(async () => ({
+      marked: await cruxAutomationRuntime.markSeen(parsed.data ?? {}),
     }))
   })
 }

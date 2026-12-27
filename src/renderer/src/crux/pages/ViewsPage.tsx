@@ -66,13 +66,16 @@ export function ViewsPage(): JSX.Element | null {
         groupBy
       })
     )
-    if (result?.ok) setCreating(false)
+    if (result?.ok) {
+      if (editingId && activeViewId === editingId) applySavedView(editingId)
+      setCreating(false)
+    }
   }
 
   const remove = async (view: CruxView): Promise<void> => {
     const ok = await confirmDialog({
       title: `删除视图「${view.name}」？`,
-      message: '删除后仅移除保存的筛选条件，不会删除任何任务数据。',
+      message: '仅移除该视图配置，不影响任务数据。',
       confirmText: '删除视图',
       danger: true
     })
@@ -96,11 +99,10 @@ export function ViewsPage(): JSX.Element | null {
     <div className="flex min-h-0 flex-1 flex-col gap-4">
       <PageHeader
         title="视图"
-        description="保存常用任务筛选与分组规则，在任务工作区中一键切换复查。"
         actions={
           <Button
             size="sm"
-            variant="primary"
+            variant="soft"
             disabled={!currentSpaceId || busy || readOnly}
             onClick={() => openEditor()}
           >
@@ -127,15 +129,10 @@ export function ViewsPage(): JSX.Element | null {
       {views.length === 0 ? (
         <EmptyState
           icon={<FlowIcon name="board" size={28} />}
-          title={keyword.trim() ? '未找到匹配视图' : '还没有保存的视图'}
-          description={
-            keyword.trim()
-              ? '尝试清空或调整搜索关键词。'
-              : '将高频的筛选条件与分组方式保存为视图，随时回到任务工作区继续推进。'
-          }
+          title={keyword.trim() ? '无匹配视图' : '暂无视图'}
           action={
             !keyword.trim() && currentSpaceId && !readOnly ? (
-              <Button size="sm" variant="primary" onClick={() => openEditor()}>
+              <Button size="sm" variant="soft" onClick={() => openEditor()}>
                 <Plus size={14} />
                 <span>新建视图</span>
               </Button>
@@ -236,7 +233,7 @@ export function ViewsPage(): JSX.Element | null {
                 <input
                   value={name}
                   onChange={(event) => setName(event.target.value)}
-                  placeholder="例如：本周高优先级 Bug"
+                  placeholder="视图名称"
                   className={inputClass}
                 />
               </Field>

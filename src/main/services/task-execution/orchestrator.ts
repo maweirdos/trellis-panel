@@ -10,6 +10,11 @@ import {
   cruxWorkspaceStatus,
   executeCruxWorkspace,
 } from '@main/services/crux/connection-service'
+import {
+  getLocalAgentSlot,
+  resolveSpaceExecutionRepo,
+} from '@main/services/crux/space-context-store'
+import { peekSnapshot } from '@main/services/crux/store'
 import { callBotDaemon } from '@main/services/daemon-client/bots'
 import {
   applyConversationCommand,
@@ -26,6 +31,7 @@ import { observeConversationWorkspace } from '@main/services/daemon-client/runti
 import { checkedDirectory, directoryIdentity, pathKey } from '@main/services/private-conversations/files'
 import { workbenchFile } from '@main/services/project-workbench/files'
 import { getSettings } from '@main/services/store'
+import { releaseTerminalsInDirectory } from '@main/services/terminal/worktree-coordinator'
 import { getProjectGeneration, getProjectRoot } from '@main/state'
 import { BOT_DAEMON } from '@shared/bot-domain'
 import {
@@ -45,6 +51,7 @@ import type { ConversationDriverDescriptor, ConversationDriverSummary } from '@s
 import { providerIdSchema } from '@shared/integrations'
 import { ipcEvent } from '@shared/ipc-channels'
 import { IpcErrorCode } from '@shared/ipc-errors'
+import type { LocalAgentExecutionSlotRecord } from '@shared/space-context'
 import {
   taskAdoptionPreviewRequestSchema, taskAdoptionRequestSchema,
   type TaskAdoptionMember, type TaskAdoptionPreview, type TaskAdoptionPreviewRequest, type TaskAdoptionRequest,
@@ -61,6 +68,7 @@ import {
   type TaskExecutionEngineChoice,
   type TaskExecutionEvent,
   type TaskExecutionHandToBotInput,
+  type TaskExecutionIsolation,
   type TaskExecutionLaunchRequest,
   type TaskExecutionListEnginesInput,
   type TaskExecutionListFilter,
@@ -70,6 +78,7 @@ import {
   type TaskExecutionRespondApprovalInput,
   type TaskExecutionResult,
   type TaskExecutionRunChecksInput,
+  type TaskExecutionRuntimeMode,
   type TaskExecutionSession,
   type TaskExecutionStatus,
   type TaskExecutionSteerInput,
@@ -78,6 +87,7 @@ import {
   type TaskTurnDelivery,
   formatUserFacingExecutionError,
   isActiveTaskExecutionStatus,
+  isExternalPanelTask,
   panelSelectionError,
   sameTaskExternalRef,
   PANEL_READONLY_UNAVAILABLE,
@@ -92,6 +102,7 @@ import {
   buildContextInspectionSnapshot,
   buildInitialWirePayload,
   computeTaskBriefDigest,
+  resolveTaskExecutionKbContext,
 } from './context-envelope'
 import {
   createInitialContextReceipt,
@@ -108,8 +119,11 @@ import {
   assertPanelDirectories,
   assertPanelPurpose,
   capturePanelSource,
+  normalizePanelDriverKind,
   panelExecutionDirectory,
+  resolvePanelExecutorAgentId,
   workspaceIdentity,
+  type PanelExecutorProfile,
 } from './panel-admission'
 import {
   extractMessageText,
@@ -245,6 +259,23 @@ function succeed<T>(data: T): TaskExecutionResult<T> {
 }
 
 const personalModeDrivers = new Set(['codex', 'claudeCode', 'pi', 'opencode'])
+
+function mapSlotApprovalToRuntimeMode(
+  approvalMode?: LocalAgentExecutionSlotRecord['approvalMode'],
+): TaskExecutionRuntimeMode | undefined {
+  if (approvalMode === 'suggest') return 'approval-required'
+  if (approvalMode === 'auto-edit') return 'auto-accept-edits'
+  if (approvalMode === 'full-auto') return 'full-access'
+  return undefined
+}
+
+function mapSlotIsolationMode(
+  isolationMode?: LocalAgentExecutionSlotRecord['isolationMode'],
+): TaskExecutionIsolation | undefined {
+  if (isolationMode === 'worktree') return 'worktree'
+  if (isolationMode === 'direct') return 'direct'
+  return undefined
+}
 
 function needsLiveDescriptorRefresh(descriptor: ConversationDriverDescriptor): boolean {
   return Boolean(
@@ -407,7 +438,7 @@ export class TaskExecutionOrchestrator {
   private readonly runFailureCache = new Map<string, Map<string, string>>()
   private readonly pendingQueuedRequests = new Map<
     string,
-    { req: TaskExecutionLaunchRequest; current: () => boolean }
+    { req: TaskExecutionLaunchRequest; current: () => boolean; executorProfile?: PanelExecutorProfile }
   >()
   private readonly writeLocks = new Map<string, Promise<void>>()
   private readonly trustedRoots = new Map<string, { root: string; identity: string }>()
@@ -694,7 +725,7 @@ export class TaskExecutionOrchestrator {
     }
     try {
       const expectedDriver = targetInstanceId === engine.instanceId
-        ? (!engine.configurationKey && engine.instanceId === 'claude' && engine.driverKind === 'claude' ? 'claudeCode' : engine.driverKind)
+        ? (normalizePanelDriverKind(engine.driverKind) ?? engine.driverKind)
         : undefined
       const choices = await this.discoverEngineChoices(executionCwd, targetInstanceId, current, expectedDriver, false)
       const chosen = choices.find(choice => choice.instanceId === targetInstanceId)
@@ -726,8 +757,7 @@ export class TaskExecutionOrchestrator {
     current: () => boolean,
     refresh = false,
   ): Promise<TaskExecutionEngine> {
-    const driverKind = !req.configurationKey && req.instanceId === 'claude' && req.driverKind === 'claude'
-      ? 'claudeCode' : req.driverKind
+    const driverKind = normalizePanelDriverKind(req.driverKind) ?? req.driverKind
     const refreshedInstances = new Set<string>()
     let choices = await this.discoverEngineChoices(executionCwd, req.instanceId, current, driverKind, refresh, refreshedInstances)
     let chosen = choices.find(choice => choice.instanceId === req.instanceId)
@@ -857,7 +887,7 @@ export class TaskExecutionOrchestrator {
 
         const [sessionId, entry] = nextEntry
         this.pendingQueuedRequests.delete(sessionId)
-        const result = await this.startPreparedSession(sessionId, entry.req, entry.current)
+        const result = await this.startPreparedSession(sessionId, entry.req, entry.current, undefined, entry.executorProfile)
         if (!result.ok) {
           const existing = this.sessions.get(sessionId)
           if (existing && existing.status === 'queued') {
@@ -1839,11 +1869,186 @@ export class TaskExecutionOrchestrator {
     }
   }
 
+  private resolveExecutorProfileForKb(
+    req: TaskExecutionLaunchRequest,
+    captured?: PanelExecutorProfile,
+  ): PanelExecutorProfile | undefined {
+    if (captured) return captured
+    if (req.workspaceKey !== 'local') return undefined
+    const agentId = resolvePanelExecutorAgentId(req.executor)
+    if (!agentId) return undefined
+    try {
+      const agent = peekSnapshot().agents.find((item) => item.id === agentId)
+      if (!agent) return undefined
+      return {
+        agentId: agent.id,
+        runtimeKind: normalizePanelDriverKind(agent.runtimeKind),
+        ...(agent.knowledgeScope ? { knowledgeScope: agent.knowledgeScope } : {}),
+        ...(agent.kbCollectionIds?.length ? { kbCollectionIds: [...agent.kbCollectionIds] } : {}),
+      }
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * 当调用方未显式覆盖仓库、引擎实例、模型、权限或隔离模式时，
+   * 在主进程按「显式参数 > 本机 Agent 执行槽 > 空间默认绑定仓库」补齐默认执行参数。
+   */
+  private async hydrateLaunchInputFromSpaceContext(
+    rawInput: TaskExecutionLaunchRequest,
+    current: () => boolean,
+  ): Promise<{ readonly input: TaskExecutionLaunchRequest; readonly preInspected?: TaskExecutionRepoInspection }> {
+    if (!rawInput || typeof rawInput !== 'object') {
+      return { input: rawInput }
+    }
+
+    const draft = { ...rawInput } as Partial<TaskExecutionLaunchRequest> & Record<string, unknown>
+    const scopeKey = typeof draft.workspaceKey === 'string' && draft.workspaceKey.trim()
+      ? draft.workspaceKey.trim()
+      : 'local'
+    const spaceId = typeof draft.spaceId === 'string' && draft.spaceId.trim()
+      ? draft.spaceId.trim()
+      : null
+    const agentId =
+      draft.executor && typeof draft.executor === 'object'
+        ? resolvePanelExecutorAgentId(draft.executor as TaskExecutionLaunchRequest['executor'])
+        : undefined
+    const slot = agentId ? getLocalAgentSlot(agentId) : null
+
+    if (typeof draft.driverKind === 'string' && draft.driverKind.trim()) {
+      draft.driverKind = normalizePanelDriverKind(draft.driverKind) ?? draft.driverKind.trim()
+    }
+
+    let preInspected: TaskExecutionRepoInspection | undefined
+    const explicitRepoRoot = typeof draft.repoRoot === 'string' && draft.repoRoot.trim()
+      ? draft.repoRoot.trim()
+      : null
+
+    if (!explicitRepoRoot) {
+      const resolvedRepo = resolveSpaceExecutionRepo({
+        scopeKey,
+        spaceId,
+        agentId,
+        explicitRepoPath: null,
+        preferRepo: true,
+      })
+      if (resolvedRepo.mode === 'directory' && resolvedRepo.repoPath) {
+        try {
+          const inspection = await inspectRepository(resolvedRepo.repoPath, { bypassCache: true })
+          draft.repoRoot = inspection.repoRoot
+          draft.repoIdentity = inspection.repoIdentity
+          preInspected = inspection
+        } catch {
+          // 仓库无效时交由后续 schema / inspect 路径统一返回明确提示
+        }
+      }
+    } else if (typeof draft.repoIdentity !== 'string' || !draft.repoIdentity.trim()) {
+      try {
+        const inspection = await inspectRepository(explicitRepoRoot, { bypassCache: true })
+        draft.repoRoot = inspection.repoRoot
+        draft.repoIdentity = inspection.repoIdentity
+        preInspected = inspection
+      } catch {
+        // 保持原始错误提示
+      }
+    }
+
+    if (!draft.isolation) {
+      const slotIsolation = mapSlotIsolationMode(slot?.isolationMode)
+      draft.isolation = slotIsolation ?? (preInspected && !preInspected.safeForWorktree ? 'direct' : 'worktree')
+    }
+
+    if (!draft.runtimeMode) {
+      draft.runtimeMode = mapSlotApprovalToRuntimeMode(slot?.approvalMode) ?? 'approval-required'
+    }
+
+    const effectiveRepoRoot = typeof draft.repoRoot === 'string' && draft.repoRoot.trim()
+      ? draft.repoRoot.trim()
+      : ''
+    const needsModel = typeof draft.model !== 'string' || !draft.model.trim() || draft.model.trim() === 'follow-runtime'
+    const needsInstance = typeof draft.instanceId !== 'string' || !draft.instanceId.trim()
+    const needsDriver = typeof draft.driverKind !== 'string' || !draft.driverKind.trim()
+    const needsConfigKey = typeof draft.configurationKey !== 'string' || !draft.configurationKey.trim()
+
+    if (effectiveRepoRoot && (needsInstance || needsDriver || needsConfigKey || needsModel)) {
+      try {
+        await this.ensureDaemonReady()
+        if (current()) {
+          const driversRes = await listConversationDrivers(effectiveRepoRoot, current)
+          if (driversRes.ok && current()) {
+            let snapshotAgentRuntime: ReturnType<typeof normalizePanelDriverKind> = null
+            if (scopeKey === 'local' && agentId) {
+              try {
+                const localAgent = peekSnapshot().agents.find((item) => item.id === agentId)
+                snapshotAgentRuntime = normalizePanelDriverKind(localAgent?.runtimeKind)
+              } catch {
+                // 忽略快照读取异常
+              }
+            }
+
+            const preferredInstanceId = !needsInstance
+              ? (draft.instanceId as string).trim()
+              : slot?.engineInstanceId?.trim() || undefined
+            const preferredDriverKind =
+              (!needsDriver ? normalizePanelDriverKind(draft.driverKind as string) : null) ??
+              normalizePanelDriverKind(slot?.runtimeKind) ??
+              snapshotAgentRuntime
+
+            const supportedDrivers = driversRes.drivers.filter((driver) => personalModeDrivers.has(driver.driverKind))
+            const matchedDriver =
+              (preferredInstanceId
+                ? supportedDrivers.find((driver) => driver.instanceId === preferredInstanceId)
+                : undefined) ??
+              (preferredDriverKind
+                ? supportedDrivers.find((driver) => driver.driverKind === preferredDriverKind)
+                : undefined) ??
+              supportedDrivers[0]
+
+            if (matchedDriver) {
+              const choice = await this.describeSingleDriverChoice(effectiveRepoRoot, matchedDriver, current, false)
+              if (!choice.unavailableReason && choice.configurationKey && choice.models.length > 0) {
+                if (needsInstance) draft.instanceId = choice.instanceId
+                if (needsDriver) draft.driverKind = choice.driverKind
+                if (needsConfigKey) draft.configurationKey = choice.configurationKey
+                if (needsModel) {
+                  const slotModel = slot?.model?.trim()
+                  const slotModelAllowed =
+                    slotModel &&
+                    slotModel !== 'follow-runtime' &&
+                    (!slot?.engineInstanceId || slot.engineInstanceId === choice.instanceId) &&
+                    (!slot?.runtimeKind || normalizePanelDriverKind(slot.runtimeKind) === choice.driverKind) &&
+                    choice.models.some((item) => item.id === slotModel)
+                  const resolvedModel =
+                    (slotModelAllowed ? slotModel : undefined) ??
+                    (choice.selectedModel && choice.models.some((item) => item.id === choice.selectedModel)
+                      ? choice.selectedModel
+                      : undefined) ??
+                    choice.models.find((item) => item.isDefault)?.id ??
+                    choice.models[0]?.id
+                  if (resolvedModel) draft.model = resolvedModel
+                }
+              }
+            }
+          }
+        }
+      } catch {
+        // 引擎补全失败时不遮蔽参数校验与明确错误提示
+      }
+    }
+
+    return {
+      input: draft as TaskExecutionLaunchRequest,
+      ...(preInspected ? { preInspected } : {}),
+    }
+  }
+
   async launch(
     input: TaskExecutionLaunchRequest,
     current: () => boolean = () => true,
   ): Promise<TaskExecutionResult<TaskExecutionSession>> {
-    const parsed = taskExecutionLaunchRequestSchema.safeParse(input)
+    const hydrated = await this.hydrateLaunchInputFromSpaceContext(input, current)
+    const parsed = taskExecutionLaunchRequestSchema.safeParse(hydrated.input)
     if (!parsed.success) return fail('请明确选择工作目录、引擎实例、模型和权限，并核对参数。', 'INVALID_ARGS')
     const req = parsed.data
     if (req.repairOf) {
@@ -1862,13 +2067,15 @@ export class TaskExecutionOrchestrator {
     let source: Awaited<ReturnType<typeof capturePanelSource>>
     let engine: TaskExecutionEngine
     let deliveryRules: TaskExecutionSession['deliveryRules']
-    let preInspected: TaskExecutionRepoInspection | undefined
+    let preInspected: TaskExecutionRepoInspection | undefined = hydrated.preInspected
     try {
       source = await capturePanelSource(req, () => !this.disposed && current() &&
         directoryIdentity(req.repoRoot) === req.repoIdentity)
       if (req.reviewContext) return fail(PANEL_READONLY_UNAVAILABLE)
       if (req.isolation === 'worktree' || req.members) {
-        const inspection = await inspectRepository(req.repoRoot, { bypassCache: true })
+        const inspection = preInspected && pathKey(preInspected.repoRoot) === pathKey(req.repoRoot)
+          ? preInspected
+          : await inspectRepository(req.repoRoot, { bypassCache: true })
         if (req.isolation === 'worktree' && (!inspection.safeForWorktree || inspection.childRepos?.some(child => !child.safeForWorktree))) {
           return fail('所选仓库无法创建完整工作树，请重新选择仓库或明确选择原地执行。')
         }
@@ -1965,8 +2172,15 @@ export class TaskExecutionOrchestrator {
       updatedAt: createdAt,
     }
     this.saveAndEmit(preparingSession)
-    if (blocker) this.pendingQueuedRequests.set(sessionId, { req, current: source.isCurrent })
-    else void this.startPreparedSession(sessionId, req, source.isCurrent, preInspected)
+    if (blocker) {
+      this.pendingQueuedRequests.set(sessionId, {
+        req,
+        current: source.isCurrent,
+        executorProfile: source.executorProfile,
+      })
+    } else {
+      void this.startPreparedSession(sessionId, req, source.isCurrent, preInspected, source.executorProfile)
+    }
     return succeed(preparingSession)
   }
 
@@ -1975,11 +2189,13 @@ export class TaskExecutionOrchestrator {
     req: TaskExecutionLaunchRequest,
     current: () => boolean,
     preInspected?: TaskExecutionRepoInspection,
+    capturedExecutorProfile?: PanelExecutorProfile,
   ): Promise<TaskExecutionResult<TaskExecutionSession>> {
     const original = this.sessions.get(sessionId)
     if (!original) return fail('已取消任务启动。')
     const { createdAt, sourceDigest, continuationDigest } = original
     let linkedTask = original.linkedTask
+    let executorProfile = capturedExecutorProfile
 
     let prepared: TaskExecutionWorkspace | undefined
     let submitted = false
@@ -2025,8 +2241,19 @@ export class TaskExecutionOrchestrator {
         !this.stopRequestedDuringPreparation.has(sessionId)) {
         const refreshedSource = await capturePanelSource(req, isCurrent)
         linkedTask = refreshedSource.linkedTask ?? linkedTask
+        executorProfile = refreshedSource.executorProfile ?? executorProfile
       }
-      const wire = buildInitialWirePayload(req, workspace)
+      const effectiveKbSpaceId = linkedTask?.spaceId ?? (isExternalPanelTask(req) ? null : req.spaceId)
+      const effectiveKbTaskId = linkedTask?.taskId ?? (isExternalPanelTask(req) ? null : req.taskId)
+      const effectiveProfile = this.resolveExecutorProfileForKb(req, executorProfile)
+      const kbContext = await resolveTaskExecutionKbContext(req, {
+        spaceId: effectiveKbSpaceId,
+        taskId: effectiveKbTaskId,
+        knowledgeScope: effectiveProfile?.knowledgeScope,
+        kbCollectionIds: effectiveProfile?.kbCollectionIds,
+      })
+      if (!isCurrent()) throw new Error('任务或执行目录已变化，已取消发送。')
+      const wire = buildInitialWirePayload(req, workspace, kbContext)
       const contextSnapshot = buildContextInspectionSnapshot(req, workspace, wire, engine.driverKind)
 
       // 若用户在启动选项勾选"仅准备工作区"或在准备期间点了"停止/打断首轮"，保留已就绪的工作树与上下文，不自动发出首轮消息
@@ -2050,6 +2277,8 @@ export class TaskExecutionOrchestrator {
             engine.driverKind,
             stoppedAt,
             true,
+            undefined,
+            kbContext,
           ),
           executor: req.executor,
           intent: req.intent,
@@ -2130,6 +2359,8 @@ export class TaskExecutionOrchestrator {
         engine.driverKind,
         workspaceReadyAt,
         false,
+        undefined,
+        kbContext,
       )
       const initialSession: TaskExecutionSession = {
         id: sessionId,
@@ -3827,6 +4058,13 @@ export class TaskExecutionOrchestrator {
 
         if (inspection && session.workspace.worktreePath) {
           const root = assertPanelDirectories(session.workspace)
+          const terminalTargets = [root, ...(session.workspace.childWorktrees ?? []).map(c => c.worktreePath)]
+          for (const dir of terminalTargets) {
+            const released = await releaseTerminalsInDirectory(dir)
+            if (released.remainingCount > 0) {
+              return fail('工作树内仍有未退出的内嵌终端，请先关闭终端后再删除会话。', 'WORKTREE_BUSY')
+            }
+          }
           const reviewed = inspection
           if (!wasActive && !reviewed.dirty && !reviewed.adopted) {
             const resources = await inspectResources(session, null)

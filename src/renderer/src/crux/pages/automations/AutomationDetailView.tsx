@@ -14,12 +14,14 @@ import {
   Trash2,
   Unlink,
 } from 'lucide-react'
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
 import { openFocusedConversationInHome } from '@/crux/execution/navigation'
+import { cruxSpaceContextApi, useSpaceGitRepos } from '@/crux/git/space-git-repos'
 import { statusDisplayName, useCrux } from '@/crux/store'
 import { Field, Select, inputClass, textareaClass } from '@/crux/ui'
+import { projectRootKey } from '@/my/navigation'
 import { Button, DisclosureGrid, Dropdown, DropdownItem, Segmented, Switch, Tooltip } from '@/my/ui'
 import type {
   CruxAgent,
@@ -230,7 +232,10 @@ export function AutomationDetailView({
 }: AutomationDetailViewProps): JSX.Element {
   const runCrux = useCrux((s) => s.run)
   const busy = useCrux((s) => s.busy)
-  const shared = useCrux((s) => s.workspaceContext.state !== 'local')
+  const canManage = useCrux((s) => s.workspaceContext.state === 'local' || s.workspaceContext.canManage)
+  const spaceRepos = useSpaceGitRepos(spaceId)
+  const hasDesktopSpaceContext = Boolean(cruxSpaceContextApi())
+  const preferredSpaceRepo = spaceRepos.defaultRepoPath ?? spaceRepos.boundRepos[0]?.path ?? ''
 
   const initialDraft = useMemo(
     () => buildInitialDraft({ existing, template, duplicateFrom, statuses, agents, members }),
@@ -240,10 +245,26 @@ export function AutomationDetailView({
   )
 
   const [draft, setDraft] = useState<DraftValues>(initialDraft)
+  const dirTouchedRef = useRef(false)
   const [advancedOpen, setAdvancedOpen] = useState<boolean>(() => Boolean(initialDraft.precheckCommand))
   const [saving, setSaving] = useState(false)
   const [runningNow, setRunningNow] = useState(false)
   const [stoppingNow, setStoppingNow] = useState(false)
+
+  useEffect(() => {
+    dirTouchedRef.current = false
+  }, [existing?.id, template?.id, duplicateFrom?.id])
+
+  // 新建规则且模式为仓库目录时，自动预填当前空间默认仓库
+  useEffect(() => {
+    if (existing || duplicateFrom || dirTouchedRef.current) return
+    if (draft.workspaceMode !== 'repo' || draft.workingDirectory.trim() || !preferredSpaceRepo) return
+    setDraft((prev) =>
+      prev.workspaceMode === 'repo' && !prev.workingDirectory.trim()
+        ? { ...prev, workingDirectory: preferredSpaceRepo }
+        : prev,
+    )
+  }, [existing, duplicateFrom, draft.workspaceMode, draft.workingDirectory, preferredSpaceRepo])
 
   // 当已有规则在外部刷新（如启停开关）且用户未修改对应字段时同步 enabled 状态
   useEffect(() => {
@@ -252,14 +273,24 @@ export function AutomationDetailView({
   }, [existing?.enabled, existing])
 
   // 打开已有规则详情页时自动清除该规则的未读标记
-  const unseenCount = useMemo(
-    () => (existing ? existing.runs.filter((item) => item.seen === false).length : 0),
-    [existing],
-  )
+  const existingId = existing?.id
+  const teamLocalRuns = existingId ? runtime.teamRunsByAutomation[existingId] : undefined
+  const unseenCount = useMemo(() => {
+    if (!existing) return 0
+    const seenIds = new Set<string>()
+    let count = 0
+    for (const item of [...(teamLocalRuns ?? []), ...existing.runs]) {
+      if (seenIds.has(item.id)) continue
+      seenIds.add(item.id)
+      if (item.seen === false) count += 1
+    }
+    return count
+  }, [existing, teamLocalRuns])
+  const markSeen = runtime.markSeen
   useEffect(() => {
-    if (!existing || unseenCount === 0) return
-    void runtime.markSeen({ automationId: existing.id })
-  }, [existing, unseenCount, runtime])
+    if (!existingId || unseenCount === 0) return
+    void markSeen({ automationId: existingId })
+  }, [existingId, unseenCount, markSeen])
 
   // 加载本机可用引擎与模型列表
   const engineQueryCwd =
@@ -335,12 +366,18 @@ export function AutomationDetailView({
   )
 
   const nextRunAt = useMemo(() => {
+    if (runtime.isSharedWorkspace) return null
     if (!existing || !existing.enabled || existing.trigger.kind !== 'schedule') return null
     const schedule = normalizeAutomationSchedule(existing.trigger)
     if (!schedule) return null
     const after = Math.max(existing.checkedThrough ?? 0, runtime.nowMs)
     return nextAutomationRuns(schedule, after, { count: 1 })[0]?.at ?? null
-  }, [existing, runtime.nowMs])
+  }, [existing, runtime.nowMs, runtime.isSharedWorkspace])
+
+  const nonSpaceRecentDirs = useMemo(() => {
+    const spaceKeys = new Set(spaceRepos.boundRepos.map((repo) => projectRootKey(repo.path)))
+    return runtime.state.recentDirectories.filter((dir) => !spaceKeys.has(projectRootKey(dir)))
+  }, [spaceRepos.boundRepos, runtime.state.recentDirectories])
 
   const promptStats = useMemo(() => {
     const text = draft.instruction
@@ -349,7 +386,7 @@ export function AutomationDetailView({
   }, [draft.instruction])
 
   const submit = async (): Promise<void> => {
-    if (validationError || saving) return
+    if (!canManage || validationError || saving) return
     const [kind, id] = draft.targetValue.split(':') as ['agent' | 'crew' | 'member' | 'none', string]
     const execution: CruxAutomationExecutionConfig | undefined = isAgentTarget
       ? {
@@ -413,10 +450,10 @@ export function AutomationDetailView({
   }
 
   const handleDelete = async (): Promise<void> => {
-    if (!existing) return
+    if (!existing || !canManage) return
     const ok = await confirmDialog({
       title: `删除自动化「${existing.name}」？`,
-      message: '删除后该规则将停止触发，运行记录一并移除（已生成的历史对话保留在对话列表中）。',
+      message: '删除后将停止触发并移除运行记录，无法撤销。',
       confirmText: '删除规则',
       danger: true,
     })
@@ -474,10 +511,14 @@ export function AutomationDetailView({
             type="text"
             aria-label="自动化规则名称"
             className="auto-title-input"
-            placeholder="输入自动化规则名称，例如：早间受阻任务梳理"
+            placeholder="规则名称"
+            readOnly={!canManage}
             value={draft.name}
-            autoFocus={!existing && !template && !duplicateFrom}
-            onChange={(event) => patch('name', event.target.value)}
+            autoFocus={canManage && !existing && !template && !duplicateFrom}
+            onChange={(event) => {
+              if (!canManage) return
+              patch('name', event.target.value)
+            }}
           />
           {existing ? (
             liveRun ? (
@@ -492,9 +533,11 @@ export function AutomationDetailView({
               <span className="hidden shrink-0 text-my-xs tabular-nums text-my-tertiary sm:inline">
                 {!existing.enabled
                   ? '已暂停'
-                  : nextRunAt !== null
-                    ? `下次 ${formatSchedulePreview(nextRunAt, runtime.nowMs)}（${formatRelativeCountdown(nextRunAt, runtime.nowMs)}）`
-                    : '事件监听中'}
+                  : runtime.isSharedWorkspace
+                    ? '手动运行'
+                    : nextRunAt !== null
+                      ? `下次 ${formatSchedulePreview(nextRunAt, runtime.nowMs)}（${formatRelativeCountdown(nextRunAt, runtime.nowMs)}）`
+                      : '事件监听中'}
               </span>
             )
           ) : (
@@ -534,56 +577,60 @@ export function AutomationDetailView({
 
               <Switch
                 checked={existing.enabled}
+                disabled={busy || !canManage}
                 label=""
                 onChange={(enabled) => {
+                  if (!canManage) return
                   patch('enabled', enabled)
                   void runCrux('切换自动化状态', () => api.crux.toggleAutomation({ id: existing.id, enabled }))
                 }}
               />
 
-              <Dropdown
-                align="right"
-                width={156}
-                trigger={({ toggle, open }) => (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label="更多操作"
-                    aria-expanded={open}
-                    onClick={toggle}
-                  >
-                    <MoreHorizontal size={14} />
-                  </Button>
-                )}
-              >
-                {(close) => (
-                  <>
-                    <DropdownItem
-                      onClick={() => {
-                        close()
-                        onDuplicate(existing)
-                      }}
+              {canManage && (
+                <Dropdown
+                  align="right"
+                  width={156}
+                  trigger={({ toggle, open }) => (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label="更多操作"
+                      aria-expanded={open}
+                      onClick={toggle}
                     >
-                      <Copy size={13} />
-                      <span>复制为新规则</span>
-                    </DropdownItem>
-                    <DropdownItem
-                      danger
-                      onClick={() => {
-                        close()
-                        void handleDelete()
-                      }}
-                    >
-                      <Trash2 size={13} />
-                      <span>删除规则</span>
-                    </DropdownItem>
-                  </>
-                )}
-              </Dropdown>
+                      <MoreHorizontal size={14} />
+                    </Button>
+                  )}
+                >
+                  {(close) => (
+                    <>
+                      <DropdownItem
+                        onClick={() => {
+                          close()
+                          onDuplicate(existing)
+                        }}
+                      >
+                        <Copy size={13} />
+                        <span>复制为新规则</span>
+                      </DropdownItem>
+                      <DropdownItem
+                        danger
+                        onClick={() => {
+                          close()
+                          void handleDelete()
+                        }}
+                      >
+                        <Trash2 size={13} />
+                        <span>删除规则</span>
+                      </DropdownItem>
+                    </>
+                  )}
+                </Dropdown>
+              )}
             </>
           )}
 
-          {(!existing || dirty) && (
+          {canManage && (!existing || dirty) && (
             <>
               {existing && (
                 <Button size="sm" variant="ghost" disabled={saving} onClick={() => setDraft(initialDraft)}>
@@ -618,10 +665,7 @@ export function AutomationDetailView({
         <div role="status" className="auto-approval-banner">
           <ShieldAlert size={16} className="shrink-0 text-my-warning-text" />
           <div className="min-w-0 flex-1">
-            <div className="text-my-xs font-medium text-my-primary">本次运行正在等待你的权限批准</div>
-            <p className="text-my-2xs text-my-secondary">
-              Agent 请求执行超出当前规则权限范围的操作；在审批完成前，该规则的后续计划触发会被自动跳过。
-            </p>
+            <div className="text-my-xs font-medium text-my-primary">等待权限批准</div>
           </div>
           {liveRun.threadId && liveRun.threadCwd && (
             <Button size="sm" variant="soft" onClick={openActiveConversation}>
@@ -636,17 +680,16 @@ export function AutomationDetailView({
       <div className="auto-detail-scroller my-scrollbar">
         <div className="auto-detail-grid">
           <div className="auto-config-column">
-            {/* 1. 触发条件 */}
+            <fieldset disabled={!canManage} className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0">
+              {/* 1. 触发条件 */}
             <section className="auto-section-card">
               <header className="auto-section-head">
                 <h2 className="text-my-sm font-medium text-my-primary">触发条件</h2>
-                <span className="text-my-2xs text-my-tertiary">
-                  {draft.triggerKind === 'schedule'
-                    ? shared
-                      ? '按团队服务时区触发'
-                      : `按本机时区（${runtime.state.timeZone}）触发`
-                    : '在当前空间发生匹配事件时触发'}
-                </span>
+                {draft.triggerKind === 'schedule' && (
+                  <span className="text-my-2xs text-my-tertiary">
+                    {runtime.isSharedWorkspace ? '共享空间 · 手动触发' : runtime.state.timeZone}
+                  </span>
+                )}
               </header>
               <div className="auto-section-body space-y-4">
                 <Segmented value={draft.triggerKind} size="sm" ariaLabel="触发类型" className="my-scrollbar max-w-full overflow-x-auto whitespace-nowrap">
@@ -681,7 +724,7 @@ export function AutomationDetailView({
                     allowPastOnce={scheduleUnchanged || !draft.enabled}
                   />
                 ) : (
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div key={draft.triggerKind} className="my-stream-reveal grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {draft.triggerKind === 'task_status' && (
                       <Field label="当任务进入状态">
                         <Select
@@ -693,7 +736,7 @@ export function AutomationDetailView({
                       </Field>
                     )}
                     {draft.triggerKind === 'comment' && (
-                      <Field label="评论包含关键词" hint="区分具体标记词，如 @review、@qa">
+                      <Field label="评论关键词">
                         <input
                           className={inputClass}
                           value={draft.triggerValue}
@@ -704,10 +747,10 @@ export function AutomationDetailView({
                     )}
                     {draft.triggerKind === 'task_created' && (
                       <Field label="触发事件">
-                        <input className={inputClass} value="空间内创建任意新任务" readOnly disabled />
+                        <input className={inputClass} value="新任务创建" readOnly disabled />
                       </Field>
                     )}
-                    <Field label="限定专项范围（可选）">
+                    <Field label="限定专项（可选）">
                       <Select
                         className="w-full"
                         value={draft.projectId}
@@ -748,26 +791,13 @@ export function AutomationDetailView({
                   />
                 </Field>
 
-                <Field
-                  label={isAgentTarget ? '执行指令（Prompt）' : '提醒内容'}
-                  hint={
-                    isAgentTarget
-                      ? isEventTrigger
-                        ? '触发时自动附带该任务的正文、验收标准和最近评论，无需重复粘贴。'
-                        : '触发时自动附带当前空间的未完成/受阻/高优任务摘要与所选工作目录上下文。'
-                      : '触发时发送至目标成员收件箱。'
-                  }
-                >
+                <Field label={isAgentTarget ? '执行指令' : '提醒内容'}>
                   <textarea
                     className={textareaClass}
                     style={{ minHeight: '128px' }}
                     value={draft.instruction}
                     onChange={(event) => patch('instruction', event.target.value)}
-                    placeholder={
-                      isAgentTarget
-                        ? '清晰描述每次触发时 Agent 要检查什么、产出什么格式、哪些事情不要自动做…'
-                        : '输入要推送给成员的提醒内容…'
-                    }
+                    placeholder={isAgentTarget ? '输入执行指令' : '输入提醒内容'}
                   />
                 </Field>
               </div>
@@ -778,18 +808,12 @@ export function AutomationDetailView({
               <section className="auto-section-card">
                 <header className="auto-section-head">
                   <h2 className="text-my-sm font-medium text-my-primary">运行环境与权限</h2>
-                  <span className="text-my-2xs text-my-tertiary">只在你授予的目录和权限范围内行事</span>
                 </header>
                 <div className="auto-section-body space-y-4">
                   {/* 工作目录 */}
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="my-item-title">工作目录</div>
-                        <div className="my-item-description">
-                          文档梳理选托管工作区；代码检查、跑测试或改仓库选本机项目目录。
-                        </div>
-                      </div>
+                      <div className="my-item-title">工作目录</div>
                       <Segmented value={draft.workspaceMode} size="sm" ariaLabel="工作目录模式">
                         <button
                           type="button"
@@ -802,22 +826,79 @@ export function AutomationDetailView({
                         <button
                           type="button"
                           aria-pressed={draft.workspaceMode === 'repo'}
-                          onClick={() => patch('workspaceMode', 'repo')}
+                          onClick={() => {
+                            patch('workspaceMode', 'repo')
+                            if (!draft.workingDirectory.trim() && preferredSpaceRepo) {
+                              patch('workingDirectory', preferredSpaceRepo)
+                            }
+                          }}
                           className="my-segment my-segment-label"
                         >
-                          本机项目目录
+                          空间仓库
                         </button>
                       </Segmented>
                     </div>
 
-                    <DisclosureGrid open={draft.workspaceMode === 'repo'}>
+                    <DisclosureGrid open={draft.workspaceMode === 'repo'} animated={spaceRepos.boundRepos.length <= 40}>
                       <div className="space-y-2 pt-2">
+                        {spaceRepos.boundRepos.length > 0 ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-my-2xs text-my-tertiary">空间仓库：</span>
+                            {spaceRepos.boundRepos.map((repo) => {
+                              const selected = projectRootKey(draft.workingDirectory) === projectRootKey(repo.path)
+                              const isDefault = Boolean(
+                                spaceRepos.defaultRepoPath &&
+                                projectRootKey(spaceRepos.defaultRepoPath) === projectRootKey(repo.path),
+                              )
+                              return (
+                                <button
+                                  key={repo.id}
+                                  type="button"
+                                  aria-pressed={selected}
+                                  title={repo.path}
+                                  onClick={() => {
+                                    dirTouchedRef.current = true
+                                    patch('workingDirectory', repo.path)
+                                  }}
+                                  className="auto-dir-chip"
+                                >
+                                  <span>{repo.name || basenameOf(repo.path)}</span>
+                                  {isDefault && <span className="text-my-2xs text-my-tertiary">默认</span>}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        ) : hasDesktopSpaceContext ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-my-2xs text-my-tertiary">当前空间暂无绑定仓库</span>
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              disabled={spaceRepos.picking}
+                              onClick={() => {
+                                void spaceRepos.pickAndAddRepo().then((picked) => {
+                                  if (picked) {
+                                    dirTouchedRef.current = true
+                                    patch('workingDirectory', picked)
+                                  }
+                                })
+                              }}
+                            >
+                              <FolderOpen size={13} />
+                              <span>绑定空间仓库</span>
+                            </Button>
+                          </div>
+                        ) : null}
+
                         <div className="flex items-center gap-2">
                           <input
                             className={`${inputClass} flex-1 font-mono text-my-xs`}
                             value={draft.workingDirectory}
-                            onChange={(event) => patch('workingDirectory', event.target.value)}
-                            placeholder="选择或输入本机项目根目录绝对路径"
+                            onChange={(event) => {
+                              dirTouchedRef.current = true
+                              patch('workingDirectory', event.target.value)
+                            }}
+                            placeholder="本地仓库路径"
                           />
                           {runtime.desktopCapable && (
                             <Button
@@ -825,7 +906,10 @@ export function AutomationDetailView({
                               variant="outline"
                               onClick={() => {
                                 void runtime.pickDirectory().then((picked) => {
-                                  if (picked) patch('workingDirectory', picked)
+                                  if (picked) {
+                                    dirTouchedRef.current = true
+                                    patch('workingDirectory', picked)
+                                  }
                                 })
                               }}
                             >
@@ -834,16 +918,20 @@ export function AutomationDetailView({
                             </Button>
                           )}
                         </div>
-                        {runtime.state.recentDirectories.length > 0 && (
+
+                        {spaceRepos.boundRepos.length === 0 && nonSpaceRecentDirs.length > 0 && (
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-my-2xs text-my-tertiary">最近项目：</span>
-                            {runtime.state.recentDirectories.slice(0, 5).map((dir) => (
+                            <span className="text-my-2xs text-my-tertiary">最近目录：</span>
+                            {nonSpaceRecentDirs.slice(0, 4).map((dir) => (
                               <button
                                 key={dir}
                                 type="button"
+                                aria-pressed={projectRootKey(draft.workingDirectory) === projectRootKey(dir)}
                                 title={dir}
-                                onClick={() => patch('workingDirectory', dir)}
-                                aria-pressed={draft.workingDirectory === dir}
+                                onClick={() => {
+                                  dirTouchedRef.current = true
+                                  patch('workingDirectory', dir)
+                                }}
                                 className="auto-dir-chip"
                               >
                                 {basenameOf(dir)}
@@ -919,12 +1007,7 @@ export function AutomationDetailView({
 
                   {/* 权限边界 */}
                   <div className="space-y-2 border-t border-my-line pt-3.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <div>
-                        <div className="my-item-title">无人值守权限上限</div>
-                        <div className="my-item-description">超出上限的操作会自动暂停并通知你到会话中批准。</div>
-                      </div>
-                    </div>
+                    <div className="my-item-title">无人值守权限上限</div>
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="权限档位">
                       {PERMISSION_LEVELS.map((mode) => {
                         const meta = PERMISSION_MODE_META[mode]
@@ -953,22 +1036,15 @@ export function AutomationDetailView({
                     {draft.runtimeMode === 'full-access' && (
                       <div role="note" className="auto-danger-note">
                         <AlertTriangle size={14} className="shrink-0" />
-                        <span>
-                          完全访问模式下，自动化会在无人值守时直接修改文件与执行终端命令；建议仅在已做 Git 隔离或可信项目目录启用。
-                        </span>
+                        <span>无人值守时将直接修改文件并执行命令，请仅用于可信目录。</span>
                       </div>
                     )}
 
                     <div className="flex items-center justify-between gap-3 pt-1">
-                      <div>
-                        <div className="my-item-title">只读分析模式（Plan）</div>
-                        <div className="my-item-description">
-                          强制 Agent 仅阅读检索与输出方案/报告，不尝试直接写代码。
-                        </div>
-                      </div>
+                      <div className="my-item-title">只读规划模式（Plan）</div>
                       <Switch
                         checked={draft.interactionMode === 'plan'}
-                        label=""
+                        label="只读规划模式"
                         onChange={(on) => patch('interactionMode', on ? 'plan' : 'default')}
                       />
                     </div>
@@ -977,12 +1053,7 @@ export function AutomationDetailView({
                   {/* 会话策略与超时 */}
                   <div className="border-t border-my-line pt-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <div className="my-item-title">会话策略</div>
-                        <div className="my-item-description">
-                          每次新建会话可避免历史干扰；复用同一会话适合持续日报或周报追踪。
-                        </div>
-                      </div>
+                      <div className="my-item-title">会话策略</div>
                       <Segmented value={draft.threadMode} size="sm" ariaLabel="会话策略">
                         <button
                           type="button"
@@ -1005,7 +1076,7 @@ export function AutomationDetailView({
 
                     <DisclosureGrid open={Boolean(existing?.boundThreadId && draft.threadMode === 'continue' && !draft.clearBoundThread)}>
                       <div className="mt-3 flex items-center justify-between gap-2 rounded-my-base bg-my-layer-3 px-3 py-2 text-my-xs text-my-secondary">
-                        <span className="truncate">当前已绑定续聊会话，下次运行将继续追加到该线程。</span>
+                        <span className="truncate">已绑定续聊会话</span>
                         <Button
                           size="sm"
                           variant="ghost"
@@ -1018,7 +1089,7 @@ export function AutomationDetailView({
                     </DisclosureGrid>
 
                     <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <Field label="单次超时上限" hint="超时自动中止，防止无人值守卡死">
+                      <Field label="单次超时上限">
                         <Select
                           className="w-full"
                           value={String(draft.timeLimitMinutes)}
@@ -1033,26 +1104,20 @@ export function AutomationDetailView({
 
                     <DisclosureGrid open={isEventTrigger}>
                       <div className="mt-3 flex items-center justify-between gap-3">
-                        <div>
-                          <div className="my-item-title">自动写回任务评论</div>
-                          <div className="my-item-description">执行完成后把 Agent 结论摘要回写到触发任务的评论区。</div>
-                        </div>
+                        <div className="my-item-title">自动写回任务评论</div>
                         <Switch
                           checked={draft.writeBackTaskComment}
-                          label=""
+                          label="自动写回任务评论"
                           onChange={(on) => patch('writeBackTaskComment', on)}
                         />
                       </div>
                     </DisclosureGrid>
 
                     <div className="mt-3 flex items-center justify-between gap-3">
-                      <div>
-                        <div className="my-item-title">结果推送收件箱</div>
-                        <div className="my-item-description">执行完成、失败或超时后在收件箱生成可追溯条目。</div>
-                      </div>
+                      <div className="my-item-title">结果推送收件箱</div>
                       <Switch
                         checked={draft.notifyInbox}
-                        label=""
+                        label="结果推送收件箱"
                         onChange={(on) => patch('notifyInbox', on)}
                       />
                     </div>
@@ -1060,6 +1125,8 @@ export function AutomationDetailView({
                 </div>
               </section>
             )}
+
+            </fieldset>
 
             {/* 4. 高级：0-Token 前置检查脚本 */}
             {isAgentTarget && (
@@ -1072,7 +1139,7 @@ export function AutomationDetailView({
                 >
                   <Terminal size={14} className="shrink-0 text-my-icon-tertiary" />
                   <span className="my-item-title flex-1 text-left">
-                    0-Token 前置检查脚本（Precheck）
+                    前置检查脚本（Precheck）
                     {draft.precheckCommand.trim() && (
                       <span className="ml-2 rounded-my-base bg-my-layer-3 px-1.5 py-0.5 text-my-2xs text-my-secondary">
                         已配置
@@ -1087,33 +1154,32 @@ export function AutomationDetailView({
                 </button>
                 <DisclosureGrid open={advancedOpen}>
                   <div className="auto-section-body space-y-3 border-t border-my-line">
-                    <p className="my-item-description">
-                      自动触发前先在工作目录执行该 Shell 命令：退出码为 0 才唤醒模型，非 0 则记录为「前置检查跳过」且不消耗 Token。手动点击「立即运行」会故意跳过前置检查，方便调试提示词。
-                    </p>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
-                      <Field label="检查命令">
-                        <input
-                          className={`${inputClass} font-mono text-my-xs`}
-                          spellCheck={false}
-                          placeholder="例如：git status --porcelain | findstr ."
-                          value={draft.precheckCommand}
-                          onChange={(event) => patch('precheckCommand', event.target.value)}
-                        />
-                      </Field>
-                      <Field label="超时（秒）">
-                        <input
-                          type="number"
-                          min={5}
-                          max={120}
-                          className={`${inputClass} tabular-nums`}
-                          value={draft.precheckTimeoutSeconds}
-                          onChange={(event) => {
-                            const num = Number(event.target.value)
-                            patch('precheckTimeoutSeconds', Number.isFinite(num) ? Math.min(120, Math.max(5, num)) : 30)
-                          }}
-                        />
-                      </Field>
-                    </div>
+                    <fieldset disabled={!canManage} className="m-0 border-0 p-0">
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
+                        <Field label="检查命令（退出码 0 才执行）">
+                          <input
+                            className={`${inputClass} font-mono text-my-xs`}
+                            spellCheck={false}
+                            placeholder="git status --porcelain"
+                            value={draft.precheckCommand}
+                            onChange={(event) => patch('precheckCommand', event.target.value)}
+                          />
+                        </Field>
+                        <Field label="超时（秒）">
+                          <input
+                            type="number"
+                            min={5}
+                            max={120}
+                            className={`${inputClass} tabular-nums`}
+                            value={draft.precheckTimeoutSeconds}
+                            onChange={(event) => {
+                              const num = Number(event.target.value)
+                              patch('precheckTimeoutSeconds', Number.isFinite(num) ? Math.min(120, Math.max(5, num)) : 30)
+                            }}
+                          />
+                        </Field>
+                      </div>
+                    </fieldset>
                   </div>
                 </DisclosureGrid>
               </section>
@@ -1127,6 +1193,8 @@ export function AutomationDetailView({
               liveRun={liveRun}
               nowMs={runtime.nowMs}
               desktopCapable={runtime.desktopCapable}
+              isSharedWorkspace={runtime.isSharedWorkspace}
+              teamLocalRuns={existing ? runtime.teamRunsByAutomation[existing.id] : undefined}
               onStopRun={runtime.stopRun}
             />
           </div>

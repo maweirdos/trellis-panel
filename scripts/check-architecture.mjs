@@ -473,7 +473,7 @@ const STATIC_CLOSURE_RULES = [
     ],
     packages: ['@legendapp/list', 'effect', 'marked']
   },
-  { entry: 'src/renderer/src/my/git/GitWorkbench.tsx', files: ['src/renderer/src/my/git/WorkspaceView.tsx'], packages: [] },
+  { entry: 'src/renderer/src/my/git/GitWorkbench.tsx', files: ['src/renderer/src/my/git/GitChanges.tsx'], packages: [] },
   {
     entry: 'src/renderer/src/crux/TaskWorkspace.tsx',
     files: [

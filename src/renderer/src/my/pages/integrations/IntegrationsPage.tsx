@@ -1,24 +1,37 @@
 import '@workspace/styles/preferences.css'
 import './integration.css'
 import { clsx } from 'clsx'
-import { ChevronRight, LayoutGrid, LoaderCircle, RefreshCw, Search, X } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, LayoutGrid, RefreshCw, Search, X } from 'lucide-react'
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
+import { api } from '@/api'
+import { openExternalSourceInMyTasks } from '@/external-work'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
 import { ContextSidebarPane } from '@/my/layout/ContextRegion'
 import { projectRootKey } from '@/my/navigation'
-import { Button, DisclosureGrid, ModalPresence, Tooltip } from '@/my/ui'
+import { Button, DisclosureGrid, EmptyState, KnockIndicator, LoadingState, ModalPresence, NumberTicker, Segmented, Tooltip } from '@/my/ui'
+import { useApp } from '@/store'
 import { InteractionScope, useInteractionActive } from '@/utils/interaction-scope'
-import { INTEGRATION_DIRECTORY, INTEGRATION_DIRECTORY_GROUPS, type IntegrationDirectoryId } from '@shared/integration-directory'
+import { INTEGRATION_DIRECTORY, INTEGRATION_DIRECTORY_GROUPS, type IntegrationDirectoryEntry, type IntegrationDirectoryId } from '@shared/integration-directory'
 import { INTEGRATION_CATALOG, type DeliveryReceipt, type IntegrationBinding, type IntegrationConnection } from '@shared/integrations'
-import { PreferenceSection } from '@workspace/controls/PreferenceSection'
 import { ConnectionEditor } from './ConnectionEditor'
 import { BindingEditor, ConnectionPanel } from './ConnectionPanel'
 import { IntegrationProductIcon } from './IntegrationProductIcon'
 import { IntegrationProviderFrame } from './IntegrationProviderFrame'
-import { IntegrationSection } from './IntegrationSections'
+import { IntegrationJobStatus, IntegrationSection } from './IntegrationSections'
+import { useDelayedLoading } from './connect/helpers'
 import { LegacyKnowledgeSettings } from './LegacyKnowledgeSettings'
 import { integrationBridgeMessage, integrationBridgeState } from './bridge'
+import {
+  connectionDisplayName,
+  connectionStatusMeta,
+  entryCapabilityLabel,
+  extractConnectionHost,
+  looksLikeHostLabel,
+  type ConnectionStatusMeta
+} from './connection-presentation'
 import { useIntegrationOwner, useIntegrationSnapshot } from './hooks'
+import { useMessagingIntegrationStatus } from './messaging-status'
 import { PROVIDER_WORKSPACE_EXTENSIONS } from './provider-extensions'
 import type { ProviderWorkspaceExtensions, ProviderWorkspaceProps } from './provider-workspace'
 
@@ -26,6 +39,21 @@ type IntegrationDialog = { owner: string } & (
   | { kind: 'connect' | 'edit'; selection: string; connection?: IntegrationConnection }
   | { kind: 'binding'; binding?: IntegrationBinding }
 )
+
+type OverviewFilter = 'all' | 'connected' | 'available'
+
+interface ResolvedEntryStatus {
+  readonly connected: boolean
+  readonly count: number
+  readonly hasFailure: boolean
+  readonly navTone: 'success' | 'warning' | 'danger' | 'neutral'
+  readonly navTitle: string
+  readonly status: ConnectionStatusMeta | null
+  readonly heroIdentity: string
+  readonly overviewMeta: string
+  readonly consoleUrl: string | null
+  readonly countUnit: '实例' | '应用'
+}
 
 function IntegrationDisclosure({ label, className = '', children }: { label: string; className?: string; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(false)
@@ -37,7 +65,7 @@ function IntegrationDisclosure({ label, className = '', children }: { label: str
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+        <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={open || undefined} aria-hidden="true" />
         <span>{label}</span>
       </button>
       <DisclosureGrid open={open}>{children}</DisclosureGrid>
@@ -48,7 +76,9 @@ function IntegrationDisclosure({ label, className = '', children }: { label: str
 /** 全站标准主从左右分栏的应用集成工作区：左侧固定可调宽导航目录，右侧原地承载总览或集成配置。 */
 export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }: { extensions?: ProviderWorkspaceExtensions }): JSX.Element {
   const { root, data, error, loading, mainOutdated, refresh } = useIntegrationSnapshot()
+  const showRefresh = useDelayedLoading(loading)
   const [selected, setSelected] = useState<IntegrationDirectoryId | null>(null)
+  const [overviewFilter, setOverviewFilter] = useState<OverviewFilter>('all')
   const [query, setQuery] = useState('')
   const [connectionId, setConnectionId] = useState('')
   const [dialog, setDialog] = useState<IntegrationDialog | null>(null)
@@ -64,6 +94,7 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
   const active = useInteractionActive()
   const bridge = integrationBridgeState()
   const nativeAvailable = bridge === 'ready' && !mainOutdated
+  const messaging = useMessagingIntegrationStatus({ active, selected })
 
   const entry = INTEGRATION_DIRECTORY.find((item) => item.id === selected)
   const isFeishu = entry?.id === 'feishu'
@@ -128,7 +159,7 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
     if (terms.length === 0) return INTEGRATION_DIRECTORY
     return INTEGRATION_DIRECTORY.filter((item) => {
       const groupName = INTEGRATION_DIRECTORY_GROUPS.find((g) => g.id === item.category)?.name ?? ''
-      const searchable = [item.name, item.description, item.providerId, groupName]
+      const searchable = [item.name, item.description, item.providerId, groupName, entryCapabilityLabel(item)]
         .join(' ')
         .normalize('NFKC')
         .toLocaleLowerCase()
@@ -136,12 +167,182 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
     })
   }, [terms])
 
-  const showOverviewItem = terms.length === 0 || terms.every((term) => '总览 概览 全部 归属 说明 overview'.includes(term))
+  const showOverviewItem = terms.length === 0 || terms.every((term) => '总览 概览 全部 overview'.includes(term))
 
-  const totalConnections = useMemo(
-    () => data?.connections.length ?? 0,
-    [data?.connections]
-  )
+  const entryStatusMap = useMemo(() => {
+    const map = new Map<IntegrationDirectoryId, ResolvedEntryStatus>()
+    const savedConnections = data?.connections ?? []
+
+    const fromSaved = (
+      item: IntegrationDirectoryEntry,
+      savedList: readonly IntegrationConnection[],
+      fallbackStatus: ConnectionStatusMeta | null
+    ): ResolvedEntryStatus => {
+      if (savedList.length === 0) {
+        return {
+          connected: false,
+          count: 0,
+          hasFailure: false,
+          navTone: 'neutral',
+          navTitle: '未连接',
+          status: fallbackStatus,
+          heroIdentity: '',
+          overviewMeta: entryCapabilityLabel(item),
+          consoleUrl: null,
+          countUnit: '实例'
+        }
+      }
+      const primary = savedList[0]
+      const itemProvider = catalog.find((p) => p.id === item.providerId)
+      const status = connectionStatusMeta(primary, itemProvider)
+      const hasFailure = savedList.some((saved) => saved.enabled && saved.check === 'failed')
+      const hasWarning = !hasFailure && savedList.some((saved) =>
+        saved.enabled && saved.check !== 'authenticated' && !(itemProvider?.category === 'messaging' && saved.check === 'configured')
+      )
+      const allDisabled = savedList.every((saved) => !saved.enabled)
+      const navTone = hasFailure ? 'danger' : hasWarning ? 'warning' : allDisabled ? 'neutral' : 'success'
+      const host = extractConnectionHost(primary, itemProvider)
+      const primaryLabel = host || connectionDisplayName(primary, itemProvider)
+      const navTitle = hasFailure
+        ? `${savedList.length} 个连接（含异常）`
+        : savedList.length > 1
+          ? `${savedList.length} 个已保存连接`
+          : `${status.label} · ${primaryLabel}`
+      return {
+        connected: true,
+        count: savedList.length,
+        hasFailure,
+        navTone,
+        navTitle,
+        status,
+        heroIdentity: '',
+        overviewMeta: primaryLabel,
+        consoleUrl: null,
+        countUnit: '实例'
+      }
+    }
+
+    for (const item of INTEGRATION_DIRECTORY) {
+      if (item.id === 'feishu') {
+        if (messaging.feishu.connected || messaging.feishu.hasFailure) {
+          const status = messaging.feishu.status
+          const navTone = status?.tone ?? 'neutral'
+          map.set(item.id, {
+            connected: messaging.feishu.connected,
+            count: messaging.feishu.count,
+            hasFailure: messaging.feishu.hasFailure,
+            navTone,
+            navTitle: messaging.feishu.identityLabel
+              ? `${status?.label ?? '已连接'} · ${messaging.feishu.identityLabel}`
+              : (status?.label ?? '已连接'),
+            status,
+            heroIdentity: messaging.feishu.identityLabel,
+            overviewMeta: messaging.feishu.overviewMeta,
+            consoleUrl: messaging.feishu.consoleUrl,
+            countUnit: '应用'
+          })
+          continue
+        }
+        const legacy = savedConnections.filter((saved) => saved.providerId === 'feishu')
+        if (legacy.length > 0) {
+          map.set(item.id, fromSaved(item, legacy, messaging.feishu.status))
+          continue
+        }
+        map.set(item.id, {
+          connected: false,
+          count: 0,
+          hasFailure: false,
+          navTone: 'neutral',
+          navTitle: '未连接',
+          status: messaging.feishu.status,
+          heroIdentity: '',
+          overviewMeta: entryCapabilityLabel(item),
+          consoleUrl: null,
+          countUnit: '应用'
+        })
+        continue
+      }
+
+      if (item.id === 'dingtalk') {
+        if (messaging.dingtalk.connected || messaging.dingtalk.hasFailure) {
+          const status = messaging.dingtalk.status
+          const navTone = status?.tone ?? 'neutral'
+          const count = messaging.dingtalk.count
+          map.set(item.id, {
+            connected: messaging.dingtalk.connected,
+            count,
+            hasFailure: messaging.dingtalk.hasFailure,
+            navTone,
+            navTitle: count > 1
+              ? `${count} 个钉钉应用`
+              : messaging.dingtalk.identityLabel
+                ? `${status?.label ?? '已连接'} · ${messaging.dingtalk.identityLabel}`
+                : (status?.label ?? '已连接'),
+            status,
+            heroIdentity: messaging.dingtalk.identityLabel,
+            overviewMeta: messaging.dingtalk.overviewMeta,
+            consoleUrl: messaging.dingtalk.consoleUrl,
+            countUnit: '应用'
+          })
+          continue
+        }
+        const legacy = savedConnections.filter((saved) => saved.providerId === 'dingtalk')
+        if (legacy.length > 0) {
+          map.set(item.id, fromSaved(item, legacy, messaging.dingtalk.status))
+          continue
+        }
+        map.set(item.id, {
+          connected: false,
+          count: 0,
+          hasFailure: false,
+          navTone: 'neutral',
+          navTitle: '未连接',
+          status: messaging.dingtalk.status,
+          heroIdentity: '',
+          overviewMeta: entryCapabilityLabel(item),
+          consoleUrl: null,
+          countUnit: '应用'
+        })
+        continue
+      }
+
+      const savedList = savedConnections.filter((saved) => saved.providerId === item.providerId)
+      const fallbackStatus: ConnectionStatusMeta | null = data || !loading
+        ? { label: '未连接', tone: 'neutral', pulse: 'offline' }
+        : null
+      map.set(item.id, fromSaved(item, savedList, fallbackStatus))
+    }
+
+    return map
+  }, [catalog, data, loading, messaging.dingtalk, messaging.feishu])
+
+  const connectedEntryCount = useMemo(() => {
+    let total = 0
+    for (const item of INTEGRATION_DIRECTORY) {
+      if (entryStatusMap.get(item.id)?.connected) total++
+    }
+    return total
+  }, [entryStatusMap])
+
+  const totalConnections = useMemo(() => {
+    const coreNonMessaging = data?.connections.filter((saved) => saved.providerId !== 'feishu' && saved.providerId !== 'dingtalk').length ?? 0
+    const feishuCount = entryStatusMap.get('feishu')?.count ?? 0
+    const dingtalkCount = entryStatusMap.get('dingtalk')?.count ?? 0
+    return coreNonMessaging + feishuCount + dingtalkCount
+  }, [data?.connections, entryStatusMap])
+
+  const overviewGroups = useMemo(() => {
+    return INTEGRATION_DIRECTORY_GROUPS.map((group) => {
+      const items = INTEGRATION_DIRECTORY.filter((item) => {
+        if (item.category !== group.id) return false
+        const isConnected = Boolean(entryStatusMap.get(item.id)?.connected)
+        if (overviewFilter === 'connected') return isConnected
+        if (overviewFilter === 'available') return !isConnected
+        return true
+      })
+      return { group, items }
+    }).filter(({ items }) => items.length > 0)
+  }, [entryStatusMap, overviewFilter])
 
   const clearSearch = (): void => {
     setQuery('')
@@ -203,9 +404,116 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
   const receipts = connection ? data?.receipts.filter((receipt) => receipt.connectionId === connection.id) ?? [] : []
   const currentDialog = active && dialog && (dialog.kind === 'binding' ? dialog.owner === owner : dialog.selection === selectionOwner) ? dialog : null
 
+  const activeEntryStatus = context ? entryStatusMap.get(context.entry.id) : undefined
+
+  const heroStatus = useMemo((): ReactNode => {
+    if (!context) return null
+    const status = sharedConnection
+      ? (connection
+        ? connectionStatusMeta(connection, context.provider)
+        : (data || !loading ? { label: '未连接', tone: 'neutral', pulse: 'offline' } as const : null))
+      : (activeEntryStatus?.status ?? null)
+    if (!status) return null
+    return (
+      <span className="integration-status-pill" data-tone={status.tone}>
+        {status.tone !== 'neutral' && (
+          <KnockIndicator
+            tone={status.tone === 'danger' ? 'danger' : status.tone === 'warning' ? 'warning' : 'success'}
+            mode={status.pulse}
+            active={status.pulse !== 'offline'}
+          />
+        )}
+        <span>{status.label}</span>
+      </span>
+    )
+  }, [activeEntryStatus?.status, connection, context, data, loading, sharedConnection])
+
+  const heroMeta = useMemo((): ReactNode => {
+    if (!context) return null
+    const categoryName = INTEGRATION_DIRECTORY_GROUPS.find((g) => g.id === context.entry.category)?.name
+    const identity = !sharedConnection ? activeEntryStatus?.heroIdentity : ''
+    const multiCount = sharedConnection
+      ? (connections.length > 1 ? `${connections.length} 个实例` : '')
+      : (activeEntryStatus && activeEntryStatus.count > 1 ? `${activeEntryStatus.count} 个${activeEntryStatus.countUnit}` : '')
+    if (!categoryName && !identity && !multiCount) return null
+    return (
+      <>
+        {categoryName && <span className="text-my-tertiary">{categoryName}</span>}
+        {identity && (
+          <>
+            {categoryName && <span className="integration-meta-sep" aria-hidden="true">·</span>}
+            <span className="text-my-secondary">{identity}</span>
+          </>
+        )}
+        {multiCount && (
+          <>
+            {(categoryName || identity) && <span className="integration-meta-sep" aria-hidden="true">·</span>}
+            <span className="tabular-nums text-my-secondary">{multiCount}</span>
+          </>
+        )}
+      </>
+    )
+  }, [activeEntryStatus, connections.length, context, sharedConnection])
+
+  const heroActions = useMemo((): ReactNode => {
+    if (!context || flowActive) return null
+    if (context.entry.id === 'jira') {
+      if (connection?.enabled) {
+        return (
+          <Button
+            size="sm"
+            variant="soft"
+            onClick={() => openExternalSourceInMyTasks(connection.id)}
+          >
+            <span>前往「我的任务」</span>
+            <ArrowUpRight size={13} aria-hidden="true" />
+          </Button>
+        )
+      }
+      return null
+    }
+    if (context.entry.providerId === 'weknora' && connection?.enabled && root) {
+      return (
+        <Button size="sm" variant="soft" onClick={() => useApp.getState().setPage('knowledge')}>
+          <span>打开知识库</span>
+          <ArrowUpRight size={13} aria-hidden="true" />
+        </Button>
+      )
+    }
+    if (sharedConnection && context.entry.providerId === 'gitlab') {
+      return (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => navigate(context.entry.kind === 'tasks' ? 'gitlab-repositories' : 'gitlab-issues-self-managed')}
+        >
+          <span>{context.entry.kind === 'tasks' ? '仓库与 Merge Request' : 'GitLab Issues'}</span>
+          <ChevronRight size={13} aria-hidden="true" />
+        </Button>
+      )
+    }
+    if (!sharedConnection && activeEntryStatus?.consoleUrl) {
+      const consoleUrl = activeEntryStatus.consoleUrl
+      return (
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            void api?.openExternal?.(consoleUrl)?.catch(() => undefined)
+          }}
+        >
+          <span>开放平台</span>
+          <ArrowUpRight size={13} aria-hidden="true" />
+        </Button>
+      )
+    }
+    return null
+  }, [activeEntryStatus?.consoleUrl, connection, context, flowActive, navigate, root, sharedConnection])
+
   const connectionPanel = context && (
     <ConnectionPanel
       provider={context.provider}
+      deployment={context.entry.deployment}
       connection={connection}
       root={root}
       bindings={context.bindings}
@@ -235,10 +543,14 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
               type="button"
               className="my-icon-control"
               aria-label="刷新集成状态"
+              aria-busy={loading}
               disabled={bridge !== 'ready' || loading}
-              onClick={() => void refresh()}
+              onClick={() => {
+                void refresh()
+                void messaging.refresh()
+              }}
             >
-              <RefreshCw size={14} className={loading ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
+              <RefreshCw size={14} className={showRefresh ? 'animate-spin motion-reduce:animate-none' : undefined} aria-hidden="true" />
             </button>
           </Tooltip>
         </header>
@@ -309,9 +621,9 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
                 <ul className="integration-nav-list">
                   {items.map((item) => {
                     const isSelected = selected === item.id
-                    const count = item.id === 'feishu'
-                      ? undefined
-                      : data?.connections.filter((saved) => saved.providerId === item.providerId).length
+                    const info = entryStatusMap.get(item.id)
+                    const showIndicator = Boolean(info && (info.connected || info.hasFailure))
+                    const showCount = Boolean(info && info.count > 1)
                     return (
                       <li key={item.id}>
                         <button
@@ -326,9 +638,22 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
                             <IntegrationProductIcon provider={item.providerId} size="sm" />
                           </span>
                           <span className="integration-nav-title" title={item.name}>{item.name}</span>
-                          {count !== undefined && count > 0 && (
-                            <span className="integration-nav-badge is-connected tabular-nums" title={`${count} 个已保存连接`}>
-                              {count}
+                          {showIndicator && info && (
+                            <span
+                              className={clsx(
+                                'integration-nav-status',
+                                `is-${info.navTone}`,
+                                !showCount && 'is-dot-only'
+                              )}
+                              title={info.navTitle}
+                              aria-label={info.navTitle}
+                            >
+                              <KnockIndicator
+                                tone={info.navTone === 'neutral' ? 'info' : info.navTone}
+                                active={false}
+                                className="integration-nav-indicator"
+                              />
+                              {showCount && <span className="integration-nav-count tabular-nums">{info.count}</span>}
                             </span>
                           )}
                         </button>
@@ -342,9 +667,8 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
 
           {!showOverviewItem && filteredDirectory.length === 0 && (
             <div className="integration-nav-empty">
-              <p className="integration-nav-empty-title">未找到相关集成</p>
-              <p>试试其他平台名称或关键词。</p>
-              <Button size="sm" variant="ghost" onClick={clearSearch}>清除搜索</Button>
+              <p className="integration-nav-empty-title">未找到匹配集成</p>
+              <Button size="sm" variant="ghost" onClick={clearSearch}>清除筛选</Button>
             </div>
           )}
         </nav>
@@ -352,46 +676,45 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
 
       <div ref={mainScrollRef} className="integration-main my-scrollbar">
         <div className="integration-main-inner">
-          <div key={selected ?? 'overview'} className="my-subview-stage integration-page space-y-6">
-            {!isFeishu && !nativeAvailable && (
-              <p role="status" className="rounded-my-base border border-my-line bg-my-layer-1 p-4 text-my-sm text-my-secondary">
-                {mainOutdated ? error : integrationBridgeMessage(bridge)}
-              </p>
+          <div key={selected ?? 'overview'} className="my-subview-stage integration-page space-y-5">
+            {(!context || sharedConnection) && !nativeAvailable && (
+              <FeedbackNotice
+                variant="bar"
+                tone="warning"
+                title={mainOutdated ? '主进程版本已过期' : '桌面连接接口不可用'}
+                description={mainOutdated ? error : integrationBridgeMessage(bridge)}
+              />
             )}
-            {!isFeishu && loading && !data && (
-              <p role="status" className="flex items-center gap-2 text-my-sm text-my-tertiary">
-                <LoaderCircle size={15} className="animate-spin motion-reduce:animate-none" />
-                正在读取连接…
-              </p>
+            {(!context || sharedConnection) && loading && !data && (
+              <LoadingState layout="inline" size="sm" delayed label="读取连接" />
             )}
 
             {context ? (
-              <IntegrationProviderFrame entry={context.entry} flowActive={flowActive}>
+              <IntegrationProviderFrame
+                entry={context.entry}
+                status={heroStatus}
+                meta={heroMeta}
+                actions={heroActions}
+                flowActive={flowActive}
+              >
                 <InteractionScope key={isFeishu ? `feishu:${projectRootKey(root)}` : selectionOwner} active={active}>
                   {BeforeConnection && !flowActive && <BeforeConnection key={owner} {...context} />}
                   {sharedConnection && !isFeishu && !flowActive && connectionPanel}
                   {Content && <Content key={isFeishu ? undefined : owner} {...context} />}
                   {context.entry.providerId === 'weknora' && !flowActive && <LegacyKnowledgeSettings />}
-                  {sharedConnection && !flowActive && context.entry.providerId === 'gitlab' && (
-                    <div className="flex justify-end">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => navigate(context.entry.kind === 'tasks' ? 'gitlab-repositories' : 'gitlab-issues-self-managed')}
-                      >
-                        {context.entry.kind === 'tasks' ? '仓库与 Merge Request' : 'GitLab Issues'}
-                        <ChevronRight size={13} />
-                      </Button>
-                    </div>
-                  )}
                   {isFeishu && !flowActive && connection && (
-                    <IntegrationDisclosure label="已有群通知（仅发送）" className="rounded-my-base border border-my-line bg-my-layer-1 px-4 py-3">
+                    <IntegrationDisclosure label="已有群通知（仅发送）" className="rounded-my-base border border-my-line bg-my-panel px-4 py-3">
                       <div className="mt-3 space-y-3">
                         {error && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-my-sm">
-                            <span role="alert" className="break-words text-my-danger-text">{error}</span>
-                            <Button size="sm" disabled={loading} onClick={() => void refresh()}>重试读取通知</Button>
-                          </div>
+                          <FeedbackNotice
+                            variant="bar-compact"
+                            tone="error"
+                            title="无法读取群通知"
+                            description={error}
+                            actions={
+                              <Button size="sm" variant="outline" disabled={loading} onClick={() => void refresh()}>重试读取</Button>
+                            }
+                          />
                         )}
                         {connectionPanel}
                         <NotificationReceipts receipts={receipts} />
@@ -406,6 +729,7 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
                       <ConnectionEditor
                         key={`${selectionOwner}:${activeDialog.kind}`}
                         provider={context.provider}
+                        deployment={context.entry.deployment}
                         connection={activeDialog.connection}
                         connections={connections}
                         authorizationAvailable={authorizationAvailable}
@@ -415,7 +739,7 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
                           editorSavedId.current = null
                         }}
                         onSaved={async (value) => {
-                          await refresh(context.provider.id === 'jira')
+                          await refresh(true)
                           if (value && dialogRef.current === activeDialog) editorSavedId.current = value.id
                         }}
                       />
@@ -437,54 +761,117 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
                 </InteractionScope>
               </IntegrationProviderFrame>
             ) : (
-              <div className="preferences-page" data-integration-directory {...guideAnchorProps(GUIDE_ANCHORS.integrationsOverview)}>
-                <header className="settings-page-heading">
-                  <span className="settings-page-icon" aria-hidden="true">
-                    <LayoutGrid size={18} strokeWidth={1.7} />
-                  </span>
-                  <div className="settings-page-copy">
-                    <h2 className="my-text-balance">应用集成</h2>
+              <div className="integration-hub" data-integration-directory {...guideAnchorProps(GUIDE_ANCHORS.integrationsOverview)}>
+                <header className="integration-hub-header">
+                  <div className="integration-hub-identity">
+                    <h2 className="integration-hub-title my-text-balance">应用集成</h2>
+                    <span className="integration-hub-counter" data-has-active={connectedEntryCount > 0 || undefined}>
+                      {connectedEntryCount > 0 && <KnockIndicator tone="success" mode="online" />}
+                      <span>
+                        已接入 <NumberTicker value={connectedEntryCount} /> / {INTEGRATION_DIRECTORY.length}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="integration-hub-controls">
+                    <Segmented size="sm" value={overviewFilter} ariaLabel="筛选集成状态" className="integration-hub-filter">
+                      {([
+                        { id: 'all', label: '全部' },
+                        { id: 'connected', label: '已连接' },
+                        { id: 'available', label: '未连接' }
+                      ] as const).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          className="my-segment my-segment-label"
+                          aria-pressed={overviewFilter === tab.id}
+                          onClick={() => setOverviewFilter(tab.id)}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </Segmented>
                   </div>
                 </header>
 
-                {INTEGRATION_DIRECTORY_GROUPS.map((group) => (
-                  <PreferenceSection key={group.id} id={`integration-group-${group.id}`} title={group.name}>
-                    <div className="integration-directory-grid">
-                      {INTEGRATION_DIRECTORY.filter((item) => item.category === group.id).map((item) => {
-                        const count = item.id === 'feishu'
-                          ? undefined
-                          : data?.connections.filter((saved) => saved.providerId === item.providerId).length
-                        return (
-                          <button
-                            key={item.id}
-                            type="button"
-                            data-integration-entry={item.id}
-                            onClick={() => navigate(item.id)}
-                            className="integration-directory-item"
-                          >
-                            <IntegrationProductIcon provider={item.providerId} size="md" />
-                            <div className="min-w-0 flex-1">
-                              <p className="my-item-title">{item.name}</p>
-                              <p className="my-item-description mt-1">{item.description}</p>
-                            </div>
-                            {count !== undefined && count > 0 && (
-                              <span className="my-item-description shrink-0 tabular-nums">{count} 个连接</span>
-                            )}
-                            <ChevronRight size={15} className="shrink-0 text-my-icon-tertiary" />
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </PreferenceSection>
-                ))}
+                {overviewGroups.length === 0 ? (
+                  <EmptyState
+                    size="compact"
+                    title={overviewFilter === 'connected' ? '暂无已连接集成' : '所有集成均已接入'}
+                    action={
+                      <Button size="sm" variant="outline" onClick={() => setOverviewFilter('all')}>
+                        查看全部
+                      </Button>
+                    }
+                  />
+                ) : (
+                  overviewGroups.map(({ group, items }) => (
+                    <section key={group.id} id={`integration-group-${group.id}`} className="integration-hub-group" aria-labelledby={`integration-hub-${group.id}`}>
+                      <header className="integration-hub-group-head">
+                        <h3 id={`integration-hub-${group.id}`} className="integration-hub-group-title">{group.name}</h3>
+                        <span className="integration-hub-group-count">{items.length}</span>
+                      </header>
+                      <div className="integration-catalog-grid">
+                        {items.map((item) => {
+                          const info = entryStatusMap.get(item.id)
+                          const isConnected = Boolean(info?.connected)
+                          const showPill = Boolean(info && (info.connected || info.hasFailure) && info.status)
+                          const status = info?.status ?? null
+                          const metaLabel = info?.overviewMeta || entryCapabilityLabel(item)
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              data-integration-entry={item.id}
+                              data-connected={isConnected || undefined}
+                              onClick={() => navigate(item.id)}
+                              className="integration-catalog-card"
+                            >
+                              <span className="integration-catalog-tile" aria-hidden="true">
+                                <IntegrationProductIcon provider={item.providerId} size="md" />
+                              </span>
+                              <span className="integration-catalog-body">
+                                <span className="integration-catalog-top">
+                                  <span className="integration-catalog-name">{item.name}</span>
+                                  {showPill && status && (
+                                    <span className="integration-status-pill" data-tone={status.tone}>
+                                      {status.tone !== 'neutral' && (
+                                        <KnockIndicator
+                                          tone={status.tone === 'danger' ? 'danger' : status.tone === 'warning' ? 'warning' : 'success'}
+                                          mode={status.pulse}
+                                          active={status.pulse !== 'offline'}
+                                        />
+                                      )}
+                                      <span>{info && info.count > 1 ? `${info.count} 个${info.countUnit}` : status.label}</span>
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="integration-catalog-meta">
+                                  <span className={clsx('integration-catalog-meta-text', isConnected && looksLikeHostLabel(metaLabel) && 'font-mono')}>
+                                    {metaLabel}
+                                  </span>
+                                </span>
+                              </span>
+                              <ChevronRight size={15} className="integration-catalog-chevron" aria-hidden="true" />
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </section>
+                  ))
+                )}
               </div>
             )}
 
-            {!isFeishu && error && bridge === 'ready' && !mainOutdated && (
-              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-my-base border border-my-line p-4 text-my-sm">
-                <span className="text-my-danger-text">{error}</span>
-                <Button size="sm" disabled={loading} onClick={() => void refresh()}>重试读取</Button>
-              </div>
+            {(!context || sharedConnection) && error && bridge === 'ready' && !mainOutdated && (
+              <FeedbackNotice
+                variant="bar"
+                tone="error"
+                title="无法读取应用集成"
+                description={error}
+                actions={
+                  <Button size="sm" variant="outline" disabled={loading} onClick={() => void refresh()}>重试读取</Button>
+                }
+              />
             )}
           </div>
         </div>
@@ -494,7 +881,6 @@ export function IntegrationsPage({ extensions = PROVIDER_WORKSPACE_EXTENSIONS }:
 }
 
 function NotificationReceipts({ receipts }: { receipts: readonly DeliveryReceipt[] }): JSX.Element {
-  const states = { pending: '等待确认', delivered: '已送达', failed: '发送失败', uncertain: '结果待核实' }
   return (
     <IntegrationSection title="发送记录">
       {receipts.length === 0 ? (
@@ -504,16 +890,14 @@ function NotificationReceipts({ receipts }: { receipts: readonly DeliveryReceipt
           <div key={receipt.requestId} className="integration-list-row">
             <div className="min-w-0 flex-1">
               <p className="my-item-title break-words">{receipt.destination}</p>
-              <p className="my-item-description mt-1">{new Date(receipt.createdAt).toLocaleString()}</p>
+              <p className="my-item-description mt-1 tabular-nums">{new Date(receipt.createdAt).toLocaleString()}</p>
               {receipt.detail && (
                 <IntegrationDisclosure label="结果详情" className="mt-2">
                   <p className="mt-2 break-words text-my-sm">{receipt.detail}</p>
                 </IntegrationDisclosure>
               )}
             </div>
-            <span className={`text-my-xs ${receipt.state === 'uncertain' ? 'text-my-warning-text' : 'text-my-secondary'}`}>
-              {states[receipt.state]}
-            </span>
+            <IntegrationJobStatus state={receipt.state} />
           </div>
         ))
       )}

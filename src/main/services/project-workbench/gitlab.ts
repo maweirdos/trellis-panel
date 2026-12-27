@@ -12,6 +12,9 @@ const webUrl = z.string().url().max(8192)
 const projectSchema = z.object({ id: z.number().int().positive().safe(), path_with_namespace: z.string(), web_url: webUrl })
 const mrSchema = z.object({ iid: z.number().int().positive().safe(), title: z.string(), state: z.string(), web_url: webUrl,
   source_branch: z.string(), target_branch: z.string(), source_project_id: z.number(), target_project_id: z.number() })
+const listedMrSchema = mrSchema.extend({ sha: z.string().nullish(), draft: z.boolean().optional(), merged_at: z.string().nullish() })
+const pipelineSchema = z.object({ head_pipeline: z.object({ id: z.number().int().positive().safe() }).nullish() })
+const jobSchema = z.object({ name: z.string(), status: z.string(), duration: z.number().nullish(), web_url: z.string(), allow_failure: z.boolean().optional() })
 const accountSchema = z.object({ id: z.number().int().positive().safe(), username: z.string() })
 const branchSchema = z.object({ name: z.string(), commit: z.object({ id: z.string() }) })
 type GitlabAction = Extract<ProjectWorkbenchAction, { kind: 'gitlab.status' | 'gitlab.pr.create' | 'gitlab.issue.open' }>
@@ -128,13 +131,24 @@ export async function workbenchGitlab(action: GitlabAction, scope: GitlabScope):
     return target.href
   }
   if (action.kind === 'gitlab.status') {
-    const list = initial.branch ? await call(`${projectPath}/merge_requests?${new URLSearchParams({ source_branch: initial.branch, state: 'opened', per_page: '20' })}`, z.array(mrSchema).max(20)) : []
-    const row = list.find(mr => mr.source_project_id === project.id && mr.target_project_id === project.id && mr.source_branch === initial.branch)
+    const query = new URLSearchParams({ source_branch: initial.branch ?? '', state: 'all', order_by: 'updated_at', per_page: '20' })
+    const list = (initial.branch ? await call(`${projectPath}/merge_requests?${query}`, z.array(listedMrSchema).max(20)) : [])
+      .filter(mr => mr.source_project_id === project.id && mr.target_project_id === project.id && mr.source_branch === initial.branch)
+    // A merged request only describes the branch while the branch has gained nothing since.
+    const row = list.find(mr => mr.state === 'opened') ?? list.find(mr => mr.state === 'merged' && mr.sha === initial.head)
+    const pipeline = row?.state === 'opened' ? (await call(`${projectPath}/merge_requests/${row.iid}`, pipelineSchema)).head_pipeline : null
+    const jobs = pipeline ? await call(`${projectPath}/pipelines/${pipeline.id}/jobs?per_page=30`, z.array(jobSchema).max(30)) : []
     await checkRemote()
-    return { ok: true, kind: action.kind, status: { ok: true, mr: row ? {
-      iid: row.iid, title: row.title, state: row.state, webUrl: checkedUrl(row.web_url, 'merge_requests', row.iid),
-      sourceBranch: row.source_branch, targetBranch: row.target_branch,
-    } : null, pipeline: null } }
+    return { ok: true, kind: action.kind, pull: row ? {
+      number: row.iid, title: row.title, url: checkedUrl(row.web_url, 'merge_requests', row.iid), base: row.target_branch,
+      state: row.state === 'merged' ? 'merged' : row.draft ? 'draft' : 'open', mergedAt: row.merged_at ? Date.parse(row.merged_at) : null,
+      checks: jobs.filter(job => job.status !== 'manual').map(job => ({
+        name: job.name, seconds: job.duration ? Math.round(job.duration) : null,
+        url: job.web_url.startsWith(`${project.web_url.replace(/\/+$/, '')}/-/jobs/`) ? job.web_url : null,
+        outcome: ['success', 'skipped'].includes(job.status) || job.status === 'failed' && job.allow_failure ? 'passed' as const
+          : ['failed', 'canceled'].includes(job.status) ? 'failed' as const : 'pending' as const,
+      })),
+    } : null }
   }
   if (action.kind === 'gitlab.issue.open') {
     const issue = await call(`${projectPath}/issues/${action.iid}`, z.object({ iid: z.literal(action.iid), project_id: z.literal(project.id), web_url: webUrl }))

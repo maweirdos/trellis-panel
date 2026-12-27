@@ -63,8 +63,8 @@ rebinding an engineering project. Explicit space management uses the existing
 team destination. Refresh through the existing bootstrap; do not add a header
 poller or fabricate membership/data for browser previews.
 
-The compact engineering tools row reuses `ProjectSwitcher`, `DevelopmentScopeTag`,
-`GitBranchControl` and `ApplicationPanel`. It is available in bound engineering
+The compact engineering tools row reuses `ProjectSwitcher`, `DevelopmentScopeTag`
+and `ApplicationPanel`. It is available in bound engineering
 directory areas and open task surfaces. Team/settings domains, API chat, creations and the
 personal team-task list retain their existing page design without this row.
 Preserve source mounting, native mutation guards and running-process authority;

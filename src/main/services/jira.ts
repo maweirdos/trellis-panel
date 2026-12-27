@@ -641,7 +641,12 @@ export function jiraV2ServerInfo(cfg: JiraConfig, opts: JiraFetchOptions): Promi
 export function jiraV2Projects(cfg: JiraConfig, opts: JiraFetchOptions): Promise<unknown> { return workspaceV2(cfg, 'project', opts) }
 export function jiraV2Fields(cfg: JiraConfig, opts: JiraFetchOptions): Promise<unknown> { return workspaceV2(cfg, 'field', opts) }
 export function jiraV2Priorities(cfg: JiraConfig, opts: JiraFetchOptions): Promise<unknown> { return workspaceV2(cfg, 'priority', opts) }
+export function jiraV2Statuses(cfg: JiraConfig, opts: JiraFetchOptions): Promise<unknown> { return workspaceV2(cfg, 'status', opts) }
 export function jiraV2ProjectStatuses(cfg: JiraConfig, projectId: string, opts: JiraFetchOptions): Promise<unknown> { return workspaceV2(cfg, `project/${encodeURIComponent(projectId)}/statuses`, opts) }
+export function jiraV2ProjectComponents(cfg: JiraConfig, projectId: string, opts: JiraFetchOptions): Promise<unknown> { return workspaceV2(cfg, `project/${encodeURIComponent(projectId)}/components`, opts) }
+export function jiraV2LabelSuggestions(cfg: JiraConfig, query: string, opts: JiraFetchOptions): Promise<unknown> {
+  return workspaceV2(cfg, `jql/autocompletedata/suggestions?fieldName=labels&fieldValue=${encodeURIComponent(query)}`, opts)
+}
 export function jiraV2Assignable(cfg: JiraConfig, projectId: string, query: string, opts: JiraFetchOptions): Promise<unknown> {
   return workspaceV2(cfg, `user/assignable/search?project=${encodeURIComponent(projectId)}&username=${encodeURIComponent(query)}&startAt=0&maxResults=50`, opts)
 }

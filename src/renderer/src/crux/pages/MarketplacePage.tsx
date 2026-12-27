@@ -2,10 +2,7 @@ import './marketplace.css'
 import {
   ArrowRight,
   Bot,
-  Check,
   CheckCircle2,
-  Copy,
-  Info,
   LayoutGrid,
   List,
   MessageCircle,
@@ -33,10 +30,10 @@ import {
   type AgentMarketTemplate,
   type SkillMarketPreset
 } from '@/crux/collaboration-platform-store'
-import { matchDetectedRuntime, runtimeKindLabel } from '@/crux/local-execution-slot'
+import { matchDetectedRuntime, runtimeKindLabel, useLocalExecutionSlot } from '@/crux/local-execution-slot'
 import { useCrux } from '@/crux/store'
 import { Select } from '@/crux/ui'
-import { usePresence } from '@/my/motion'
+import { MOTION_NORMAL_MS, usePresence } from '@/my/motion'
 import {
   Button,
   EmptyState,
@@ -47,28 +44,23 @@ import {
   useRetainedValue
 } from '@/my/ui'
 import { useApp } from '@/store'
-import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import type { CruxAgent, CruxSkill } from '@shared/crux'
 import type { AcpAgentStatus } from '@shared/types'
 import {
   MarketplaceInspector,
-  MarketConnectorVisual,
   MarketSkillIcon,
   type TemplateInstallCustomization
 } from './MarketplaceInspector'
 import {
-  CONNECTOR_PRESETS,
   getSkillVisualMeta,
   isolationModeLabel,
   MARKET_TRACKS,
   marketItemKey,
   matchInstalledSkill,
   matchInstalledTemplateAgents,
-  matchMountedConnectorAgents,
   matchesMarketTrack,
   parseNumberedSteps,
-  type ConnectorPreset,
   type MarketStatusFilter,
   type MarketTab,
   type MarketTrackId,
@@ -76,18 +68,20 @@ import {
   type SelectedMarketItem
 } from './marketplace-catalog'
 
-const INSPECTOR_EXIT_MS = 210
-
-/**
- * 能力市场（Agent 岗位模板 · 技能手册 Skills · MCP 连接器）：
- * - 顶栏单基线对齐 + 目标空间联动
- * - 三层空间能力装配流水线可视化（实时映射当前空间真实已装配覆盖度）
- * - 容器查询自适应网格 / 紧凑清单双视图 + 领域筛选 + 状态筛选
- * - 常驻 CSS Grid 轨道平滑推拉的右侧可视化配置抽屉
- */
-export function MarketplacePage(): JSX.Element | null {
-  const { snapshot, currentSpaceId, busy, run, setCurrentSpace, setModule } = useCrux(useShallow((s) => ({ snapshot: s.snapshot, currentSpaceId: s.currentSpaceId, busy: s.busy, run: s.run, setCurrentSpace: s.setCurrentSpace, setModule: s.setModule })))
-  const { agentMeta, updateAgentMeta, recordAgentInstructionVersion, getAgentMeta } = useCollaborationPlatform(useShallow((s) => ({ agentMeta: s.agentMeta, updateAgentMeta: s.updateAgentMeta, recordAgentInstructionVersion: s.recordAgentInstructionVersion, getAgentMeta: s.getAgentMeta })))
+export function MarketplacePage({ host = 'desktop' }: { host?: 'desktop' | 'web' } = {}): JSX.Element | null {
+  const { snapshot, currentSpaceId, busy, run, setCurrentSpace, setModule } = useCrux(useShallow((s) => ({
+    snapshot: s.snapshot,
+    currentSpaceId: s.currentSpaceId,
+    busy: s.busy,
+    run: s.run,
+    setCurrentSpace: s.setCurrentSpace,
+    setModule: s.setModule
+  })))
+  const { updateAgentMeta, recordAgentInstructionVersion } = useCollaborationPlatform(useShallow((s) => ({
+    updateAgentMeta: s.updateAgentMeta,
+    recordAgentInstructionVersion: s.recordAgentInstructionVersion
+  })))
+  const setAgentSlotOverride = useLocalExecutionSlot((s) => s.setAgentOverride)
   const [detectedRuntimes, setDetectedRuntimes] = useState<AcpAgentStatus[]>(getRuntimeInventorySnapshot)
 
   const [tab, setTab] = useState<MarketTab>('all')
@@ -109,12 +103,12 @@ export function MarketplacePage(): JSX.Element | null {
 
   useEffect(() => {
     const unsubscribe = subscribeRuntimeInventory(setDetectedRuntimes)
-    if (typeof api?.acpAgents === 'function') void ensureRuntimeInventoryLoaded()
+    if (host === 'desktop' && api && Object.hasOwn(api, 'acpAgents') && typeof api.acpAgents === 'function') void ensureRuntimeInventoryLoaded()
     return unsubscribe
-  }, [])
+  }, [host])
 
   const inspectorOpen = Boolean(selected)
-  const inspectorPresence = usePresence(inspectorOpen, INSPECTOR_EXIT_MS)
+  const inspectorPresence = usePresence(inspectorOpen, MOTION_NORMAL_MS)
   const retainedSelected = useRetainedValue(selected)
 
   useEffect(() => {
@@ -144,7 +138,6 @@ export function MarketplacePage(): JSX.Element | null {
       : (activeSpaces[0]?.id ?? '')
   const spaceAgents = snapshot.agents.filter((a) => !a.archived && a.spaceId === effectiveSpaceId)
 
-  // 计算当前目标空间的真实装配状态（严格基于真实快照与本地持久元数据）
   const templateStatusMap = new Map<string, CruxAgent[]>(
     AGENT_MARKET_TEMPLATES.map((tpl) => [
       tpl.id,
@@ -157,18 +150,11 @@ export function MarketplacePage(): JSX.Element | null {
       matchInstalledSkill(snapshot.skills, effectiveSpaceId, sk.name)
     ])
   )
-  const connectorStatusMap = new Map<string, CruxAgent[]>(
-    CONNECTOR_PRESETS.map((conn) => [
-      conn.id,
-      matchMountedConnectorAgents(spaceAgents, effectiveSpaceId, conn.commandOrUrl, getAgentMeta)
-    ])
-  )
 
   const installedTemplateCount = AGENT_MARKET_TEMPLATES.filter((t) => (templateStatusMap.get(t.id)?.length ?? 0) > 0).length
   const installedSkillCount = SKILL_MARKET_PRESETS.filter((s) => Boolean(skillStatusMap.get(s.id))).length
-  const mountedConnectorCount = CONNECTOR_PRESETS.filter((c) => (connectorStatusMap.get(c.id)?.length ?? 0) > 0).length
-  const totalCatalogCount = AGENT_MARKET_TEMPLATES.length + SKILL_MARKET_PRESETS.length + CONNECTOR_PRESETS.length
-  const totalInstalledCount = installedTemplateCount + installedSkillCount + mountedConnectorCount
+  const totalCatalogCount = AGENT_MARKET_TEMPLATES.length + SKILL_MARKET_PRESETS.length
+  const totalInstalledCount = installedTemplateCount + installedSkillCount
 
   const q = keyword.trim().toLowerCase()
 
@@ -188,17 +174,10 @@ export function MarketplacePage(): JSX.Element | null {
     if (!passesStatus(installed)) return false
     return `${s.name} ${s.category} ${s.description}`.toLowerCase().includes(q)
   })
-  const queryConnectors = CONNECTOR_PRESETS.filter((c) => {
-    const mounted = (connectorStatusMap.get(c.id)?.length ?? 0) > 0
-    if (!passesStatus(mounted)) return false
-    return `${c.name} ${c.category} ${c.description} ${c.commandOrUrl} ${c.capabilities.join(' ')}`.toLowerCase().includes(q)
-  })
 
-  // 当前分类 Tab 下可用的场景轨道（聚合成 4 条跨品类组合轨道，零冗余碎标签）
   const activeTabItemsForTracks = [
     ...(tab === 'all' || tab === 'templates' ? queryTemplates : []),
-    ...(tab === 'all' || tab === 'skills' ? querySkills : []),
-    ...(tab === 'all' || tab === 'connectors' ? queryConnectors : [])
+    ...(tab === 'all' || tab === 'skills' ? querySkills : [])
   ]
   const availableTracks = MARKET_TRACKS
     .map((track) => ({
@@ -218,14 +197,10 @@ export function MarketplacePage(): JSX.Element | null {
   const skills = tab === 'all' || tab === 'skills'
     ? querySkills.filter((s) => matchTrack(s.category))
     : []
-  const connectors = tab === 'all' || tab === 'connectors'
-    ? queryConnectors.filter((c) => matchTrack(c.category))
-    : []
 
   const visibleEntries: SelectedMarketItem[] = [
     ...templates.map((item): SelectedMarketItem => ({ kind: 'template', item })),
-    ...skills.map((item): SelectedMarketItem => ({ kind: 'skill', item })),
-    ...connectors.map((item): SelectedMarketItem => ({ kind: 'connector', item }))
+    ...skills.map((item): SelectedMarketItem => ({ kind: 'skill', item }))
   ]
 
   const activeKey = selected ? marketItemKey(selected) : null
@@ -281,19 +256,20 @@ export function MarketplacePage(): JSX.Element | null {
     if (res?.ok) {
       const created = [...res.data.agents].reverse().find((a) => a.spaceId === effectiveSpaceId && a.name === name)
       if (created) {
-        updateAgentMeta(created.id, {
-          isolationMode,
-          quickReplies: tpl.quickReplies.map((qr, i) => ({ id: `qr-${Date.now()}-${i}`, ...qr }))
+        updateAgentMeta(created.id, { isolationMode })
+        setAgentSlotOverride(created.id, {
+          runtimeKind,
+          workingDirectory: tpl.workingDirectory
         })
         recordAgentInstructionVersion(created.id, tpl.instructions, '来自市场模板')
       }
       setJustInstalledId(tpl.id)
       setCurrentSpace(effectiveSpaceId)
-      const targetSpaceName = activeSpaces.find((s) => s.id === effectiveSpaceId)?.name ?? '当前空间'
+      const targetSpaceName = activeSpaces.find((s) => s.id === effectiveSpaceId)?.name ?? ''
       useApp.getState().pushToast({
         kind: 'success',
         title: `已创建 Agent「${name}」`,
-        body: `已装配至「${targetSpaceName}」，可直接发起对话或继续微调配置。`
+        body: targetSpaceName || undefined
       })
     }
   }
@@ -342,9 +318,7 @@ export function MarketplacePage(): JSX.Element | null {
     useApp.getState().pushToast({
       kind: 'success',
       title: `已安装技能「${preset.name}」`,
-      body: boundCount > 0
-        ? `已同步附加给 ${boundCount} 个 Agent，可在技能库随时调整。`
-        : (options.spaceScoped ? '已添加到当前空间技能库。' : '已设为全组织共享技能。')
+      body: boundCount > 0 ? `已绑定 ${boundCount} 个 Agent` : (options.spaceScoped ? '当前空间' : '组织共享')
     })
   }
 
@@ -371,48 +345,10 @@ export function MarketplacePage(): JSX.Element | null {
     if (res?.ok) {
       useApp.getState().pushToast({
         kind: 'success',
-        title: bind ? `已为「${agent.name}」附加技能` : `已解除「${agent.name}」技能绑定`,
+        title: bind ? `已绑定「${agent.name}」` : `已解绑「${agent.name}」`,
         body: skill.name
       })
     }
-  }
-
-  const handleToggleConnectorMount = (agentId: string, conn: ConnectorPreset, mount: boolean): void => {
-    const agent = spaceAgents.find((a) => a.id === agentId)
-    if (!agent) return
-    const meta = getAgentMeta(agentId)
-    const exists = meta.mcpEndpoints.some((ep) => ep.commandOrUrl === conn.commandOrUrl)
-    const nextEndpoints = mount
-      ? (exists
-          ? meta.mcpEndpoints.map((ep) => ep.commandOrUrl === conn.commandOrUrl ? { ...ep, enabled: true } : ep)
-          : [...meta.mcpEndpoints, { id: `mcp-${Date.now()}`, name: conn.name, commandOrUrl: conn.commandOrUrl, enabled: true }])
-      : meta.mcpEndpoints.filter((ep) => ep.commandOrUrl !== conn.commandOrUrl)
-
-    updateAgentMeta(agentId, { mcpEndpoints: nextEndpoints })
-    setJustInstalledId(mount ? conn.id : null)
-    useApp.getState().pushToast({
-      kind: 'success',
-      title: mount ? `已挂载到「${agent.name}」` : `已从「${agent.name}」移除挂载`,
-      body: conn.name
-    })
-  }
-
-  const handleMountConnectorAll = (conn: ConnectorPreset, agentIds: string[]): void => {
-    if (agentIds.length === 0) return
-    for (const agentId of agentIds) {
-      const meta = getAgentMeta(agentId)
-      const exists = meta.mcpEndpoints.some((ep) => ep.commandOrUrl === conn.commandOrUrl)
-      const nextEndpoints = exists
-        ? meta.mcpEndpoints.map((ep) => ep.commandOrUrl === conn.commandOrUrl ? { ...ep, enabled: true } : ep)
-        : [...meta.mcpEndpoints, { id: `mcp-${Date.now()}-${agentId.slice(-4)}`, name: conn.name, commandOrUrl: conn.commandOrUrl, enabled: true }]
-      updateAgentMeta(agentId, { mcpEndpoints: nextEndpoints })
-    }
-    setJustInstalledId(conn.id)
-    useApp.getState().pushToast({
-      kind: 'success',
-      title: `已批量挂载「${conn.name}」`,
-      body: `已启用至 ${agentIds.length} 个 Agent。`
-    })
   }
 
   const handleOpenAgentConfig = (agentId: string): void => {
@@ -435,8 +371,6 @@ export function MarketplacePage(): JSX.Element | null {
   }
 
   const hasActiveFilters = Boolean(keyword.trim() || tab !== 'all' || statusFilter !== 'all' || effectiveTrack !== 'all')
-  // 确保 agentMeta 变更触发最新渲染
-  void agentMeta
 
   return (
     <div
@@ -444,23 +378,16 @@ export function MarketplacePage(): JSX.Element | null {
       data-inspector-open={inspectorOpen ? 'true' : 'false'}
       data-inspector-expanded={inspectorExpanded ? 'true' : 'false'}
     >
-      {/* 左侧主目录工作区 */}
       <div className="collab-market-canvas">
-        {/* 单基线顶栏：与左侧模块栏及侧栏页头齐平 */}
         <header className="collab-market-topbar">
           <div className="flex min-w-0 items-center gap-2">
             <h1 className="truncate text-my-lg font-medium text-my-primary">市场</h1>
-            <Tooltip label="发现并一键装配 Agent 岗位模板、可复用技能手册（Skills）与外部 MCP 连接器。" side="bottom" wrap>
-              <button type="button" aria-label="关于能力市场" className="my-icon-control shrink-0 text-my-icon-tertiary">
-                <Info size={14} />
-              </button>
-            </Tooltip>
             {activeSpaces.length > 0 && (
               <>
                 <span className="my-toolbar-divider" aria-hidden="true" />
                 <Select
                   size="sm"
-                  ariaLabel="当前查看与装配的目标空间"
+                  ariaLabel="目标空间"
                   value={effectiveSpaceId}
                   onChange={setTargetSpaceId}
                   options={activeSpaces.map((s) => ({ value: s.id, label: `${s.name} (${s.key})` }))}
@@ -475,16 +402,16 @@ export function MarketplacePage(): JSX.Element | null {
               size="sm"
               value={keyword}
               onChange={setKeyword}
-              placeholder="搜索模板、技能或连接器"
+              placeholder="搜索模板或技能"
               ariaLabel="搜索市场"
-              className="w-48 sm:w-56"
+              className="w-44 sm:w-52"
             />
             <span className="my-toolbar-divider" aria-hidden="true" />
-            <Segmented value={viewMode} size="sm" ariaLabel="目录展示视图">
-              <Tooltip label="卡片网格视图">
+            <Segmented value={viewMode} size="sm" ariaLabel="展示视图">
+              <Tooltip label="网格">
                 <button
                   type="button"
-                  aria-label="卡片网格视图"
+                  aria-label="网格视图"
                   aria-pressed={viewMode === 'grid'}
                   onClick={() => setViewMode('grid')}
                   className="my-segment"
@@ -492,10 +419,10 @@ export function MarketplacePage(): JSX.Element | null {
                   <LayoutGrid size={14} />
                 </button>
               </Tooltip>
-              <Tooltip label="紧凑清单视图">
+              <Tooltip label="清单">
                 <button
                   type="button"
-                  aria-label="紧凑清单视图"
+                  aria-label="清单视图"
                   aria-pressed={viewMode === 'list'}
                   onClick={() => setViewMode('list')}
                   className="my-segment"
@@ -504,70 +431,64 @@ export function MarketplacePage(): JSX.Element | null {
                 </button>
               </Tooltip>
             </Segmented>
+            {host === 'desktop' && (
+              <>
+                <span className="my-toolbar-divider" aria-hidden="true" />
+                <Button
+                  size="sm"
+                  variant={inspectorOpen ? 'outline' : 'soft'}
+                  onClick={() => useApp.getState().setPage('gateway')}
+                >
+                  <Plug size={13} />
+                  <span>MCP 服务</span>
+                </Button>
+              </>
+            )}
           </div>
         </header>
 
-        {/* 主滚动区 */}
         <div className="collab-scroll collab-market-scroll">
           <div className="collab-market-body">
-            {/* 空间能力装配流水线总览条（真实反映当前空间装配进度，点击联动筛选） */}
-            <section aria-label="当前空间能力装配总览" className="flex flex-col gap-2">
+            <section aria-label="空间装配概览" className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
-                <span className="text-my-xs font-medium text-my-secondary">空间能力装配链路</span>
+                <span className="text-my-xs font-medium text-my-secondary">空间装配</span>
                 <span className="text-my-2xs tabular-nums text-my-tertiary">
-                  当前空间已启用 {totalInstalledCount} / {totalCatalogCount} 项能力
+                  {totalInstalledCount} / {totalCatalogCount}
                 </span>
               </div>
 
-              <div className="collab-market-pipeline">
+              <div className="grid grid-cols-1 items-stretch gap-2 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
                 <PipelineStageCard
                   icon={<Bot size={15} />}
                   title="Agent 岗位"
-                  subtitle="定义角色、引擎与工作方式"
                   active={tab === 'templates'}
                   installedCount={installedTemplateCount}
                   totalCount={AGENT_MARKET_TEMPLATES.length}
                   segments={AGENT_MARKET_TEMPLATES.map((t) => (templateStatusMap.get(t.id)?.length ?? 0) > 0)}
                   onClick={() => togglePipelineStage('templates')}
                 />
-                <span className="collab-market-pipeline-arrow" aria-hidden="true">
+                <span className="collab-market-pipeline-arrow hidden sm:flex" aria-hidden="true">
                   <ArrowRight size={14} />
                 </span>
                 <PipelineStageCard
                   icon={<Wrench size={15} />}
                   title="技能手册 Skills"
-                  subtitle="沉淀团队可复用的检查清单"
                   active={tab === 'skills'}
                   installedCount={installedSkillCount}
                   totalCount={SKILL_MARKET_PRESETS.length}
                   segments={SKILL_MARKET_PRESETS.map((s) => Boolean(skillStatusMap.get(s.id)))}
                   onClick={() => togglePipelineStage('skills')}
                 />
-                <span className="collab-market-pipeline-arrow" aria-hidden="true">
-                  <ArrowRight size={14} />
-                </span>
-                <PipelineStageCard
-                  icon={<Plug size={15} />}
-                  title="外部连接器 MCP"
-                  subtitle="接入仓库、数据库与浏览器"
-                  active={tab === 'connectors'}
-                  installedCount={mountedConnectorCount}
-                  totalCount={CONNECTOR_PRESETS.length}
-                  segments={CONNECTOR_PRESETS.map((c) => (connectorStatusMap.get(c.id)?.length ?? 0) > 0)}
-                  onClick={() => togglePipelineStage('connectors')}
-                />
               </div>
             </section>
 
-            {/* 分类页签 + 状态筛选 + 领域微胶囊 */}
             <div className="flex flex-col gap-2.5">
               <div className="collab-market-filter-row">
                 <Tabs
                   tabs={[
-                    { id: 'all' as MarketTab, label: '全部', count: queryTemplates.length + querySkills.length + queryConnectors.length },
+                    { id: 'all' as MarketTab, label: '全部', count: queryTemplates.length + querySkills.length },
                     { id: 'templates' as MarketTab, label: 'Agent 模板', count: queryTemplates.length },
-                    { id: 'skills' as MarketTab, label: '技能 Skills', count: querySkills.length },
-                    { id: 'connectors' as MarketTab, label: '连接器 MCP', count: queryConnectors.length }
+                    { id: 'skills' as MarketTab, label: '技能 Skills', count: querySkills.length }
                   ]}
                   active={tab}
                   onChange={(next) => {
@@ -584,7 +505,7 @@ export function MarketplacePage(): JSX.Element | null {
                     onClick={() => setStatusFilter('all')}
                     className="my-segment my-segment-label"
                   >
-                    全部状态
+                    全部
                   </button>
                   <button
                     type="button"
@@ -606,7 +527,7 @@ export function MarketplacePage(): JSX.Element | null {
               </div>
 
               {availableTracks.length > 1 && (
-                <div className="collab-market-domain-strip my-fade-scroll-x" role="group" aria-label="按协作场景筛选">
+                <div className="collab-market-domain-strip my-fade-scroll-x" role="group" aria-label="场景筛选">
                   <button
                     type="button"
                     aria-pressed={effectiveTrack === 'all'}
@@ -632,12 +553,10 @@ export function MarketplacePage(): JSX.Element | null {
               )}
             </div>
 
-            {/* 市场目录结果 */}
             {visibleEntries.length === 0 ? (
               <EmptyState
-                icon={<ShoppingBag size={26} />}
-                title="没有匹配的市场能力"
-                description={hasActiveFilters ? '当前搜索词或筛选条件下暂无结果，可以清空筛选条件重新浏览。' : '暂无可用能力条目。'}
+                icon={<ShoppingBag size={24} />}
+                title={hasActiveFilters ? '无匹配项' : '暂无可用能力'}
                 action={
                   hasActiveFilters ? (
                     <Button size="sm" variant="outline" onClick={resetAllFilters}>
@@ -728,55 +647,15 @@ export function MarketplacePage(): JSX.Element | null {
                     })}
                   </CatalogSection>
                 )}
-
-                {connectors.length > 0 && (
-                  <CatalogSection
-                    title="MCP 与外部连接器"
-                    count={connectors.length}
-                    installedCount={connectors.filter((c) => (connectorStatusMap.get(c.id)?.length ?? 0) > 0).length}
-                    viewMode={viewMode}
-                  >
-                    {connectors.map((conn) => {
-                      const entry: SelectedMarketItem = { kind: 'connector', item: conn }
-                      const key = marketItemKey(entry)
-                      const mountedAgents = connectorStatusMap.get(conn.id) ?? []
-
-                      return (
-                        <ConnectorCatalogItem
-                          key={conn.id}
-                          connector={conn}
-                          viewMode={viewMode}
-                          selected={activeKey === key}
-                          mountedAgents={mountedAgents}
-                          spaceAgentCount={spaceAgents.length}
-                          triggerRef={(el) => {
-                            if (el) cardTriggerRefs.current.set(key, el)
-                            else cardTriggerRefs.current.delete(key)
-                          }}
-                          onSelect={(el) => selectMarketItem(entry, el)}
-                          onQuickMount={(el) => {
-                            const unmounted = spaceAgents.filter((a) => !mountedAgents.some((m) => m.id === a.id))
-                            if (unmounted.length === 1) {
-                              handleToggleConnectorMount(unmounted[0].id, conn, true)
-                            } else {
-                              selectMarketItem(entry, el)
-                            }
-                          }}
-                        />
-                      )
-                    })}
-                  </CatalogSection>
-                )}
               </div>
             )}
           </div>
         </div>
       </div>
 
-      {/* 右侧常驻 CSS Grid 推拉抽屉 */}
       <aside
         ref={inspectorSlotRef}
-        aria-label="市场能力详情与配置面板"
+        aria-label="能力详情"
         aria-hidden={!inspectorOpen || undefined}
         className="collab-market-inspector-slot"
       >
@@ -793,7 +672,6 @@ export function MarketplacePage(): JSX.Element | null {
             allSkills={snapshot.skills}
             detectedRuntimes={detectedRuntimes}
             justInstalledId={justInstalledId}
-            getAgentMeta={getAgentMeta}
             onTargetSpaceChange={setTargetSpaceId}
             onStepSelection={stepSelection}
             onToggleExpand={() => setInspectorExpanded((prev) => !prev)}
@@ -801,8 +679,6 @@ export function MarketplacePage(): JSX.Element | null {
             onInstallTemplate={handleInstallTemplate}
             onInstallSkill={handleInstallSkill}
             onToggleSkillBindAgent={handleToggleSkillBindAgent}
-            onToggleConnectorMount={handleToggleConnectorMount}
-            onMountConnectorAll={handleMountConnectorAll}
             onOpenAgentConfig={handleOpenAgentConfig}
             onStartAgentChat={handleStartAgentChat}
             onNavigateModule={setModule}
@@ -813,12 +689,9 @@ export function MarketplacePage(): JSX.Element | null {
   )
 }
 
-/* ==================== 子视图展示件（低嵌套、单一职责） ==================== */
-
 function PipelineStageCard({
   icon,
   title,
-  subtitle,
   active,
   installedCount,
   totalCount,
@@ -827,7 +700,6 @@ function PipelineStageCard({
 }: {
   icon: JSX.Element
   title: string
-  subtitle: string
   active: boolean
   installedCount: number
   totalCount: number
@@ -843,15 +715,12 @@ function PipelineStageCard({
     >
       <div className="flex items-center gap-2.5">
         <span className="collab-market-stage-icon" aria-hidden="true">{icon}</span>
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="truncate text-my-sm font-medium text-my-primary">{title}</span>
-            <span className="shrink-0 text-my-xs font-medium tabular-nums text-my-secondary">
-              <span className="text-my-primary">{installedCount}</span>
-              <span className="text-my-tertiary"> / {totalCount}</span>
-            </span>
-          </div>
-          <div className="collab-market-stage-subtitle my-item-description mt-0.5 truncate">{subtitle}</div>
+        <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+          <span className="truncate text-my-sm font-medium text-my-primary">{title}</span>
+          <span className="shrink-0 text-my-xs font-medium tabular-nums text-my-secondary">
+            <span className="text-my-primary">{installedCount}</span>
+            <span className="text-my-tertiary"> / {totalCount}</span>
+          </span>
         </div>
       </div>
 
@@ -886,11 +755,11 @@ function CatalogSection({
       <div className="flex items-center justify-between gap-2 px-0.5">
         <div className="flex items-center gap-2">
           <h2 className="text-my-xs font-medium text-my-secondary">{title}</h2>
-          <span className="text-my-2xs tabular-nums text-my-tertiary">{count} 项</span>
+          <span className="text-my-2xs tabular-nums text-my-tertiary">{count}</span>
         </div>
         {installedCount > 0 && (
           <span className="text-my-2xs tabular-nums text-my-tertiary">
-            当前空间已装配 {installedCount} 项
+            已装配 {installedCount}
           </span>
         )}
       </div>
@@ -1017,7 +886,7 @@ function TemplateCatalogItem({
         <div className="flex min-w-0 items-center gap-2 overflow-hidden text-my-2xs text-my-tertiary">
           <span
             className="inline-flex shrink-0 items-center gap-1 text-my-secondary"
-            title={runtimeReady ? `${runtimeKindLabel(template.runtimeKind)} 本机已就绪` : `${runtimeKindLabel(template.runtimeKind)} 待配置`}
+            title={runtimeReady ? `${runtimeKindLabel(template.runtimeKind)} 已就绪` : `${runtimeKindLabel(template.runtimeKind)} 待配置`}
           >
             <ToolBrandIcon brand={runtimeBrandId} size={13} />
             <span>{runtimeKindLabel(template.runtimeKind)}</span>
@@ -1037,7 +906,7 @@ function TemplateCatalogItem({
           ) : (
             <Button size="sm" variant="soft" disabled={busy || !canInstall} onClick={onQuickCreate}>
               <Plus size={13} />
-              <span>一键创建</span>
+              <span>创建</span>
             </Button>
           )}
         </div>
@@ -1101,11 +970,11 @@ function SkillCatalogItem({
           <p className="my-item-description mt-0.5 truncate">{preset.description}</p>
         </div>
         <div className="hidden shrink-0 items-center gap-2 text-my-2xs tabular-nums text-my-tertiary sm:flex">
-          <span>{stepCount} 条核查项</span>
+          <span>{stepCount} 条</span>
         </div>
         <div className="relative z-[2] flex shrink-0 items-center gap-1">
           {installed ? (
-            <Button size="sm" variant="outline" onClick={onOpenSkills}>去查看</Button>
+            <Button size="sm" variant="outline" onClick={onOpenSkills}>查看</Button>
           ) : (
             <Button size="sm" variant="soft" disabled={busy} onClick={onQuickInstall}>
               <Plus size={13} />
@@ -1156,7 +1025,7 @@ function SkillCatalogItem({
             ))}
           </span>
           <span className="shrink-0 tabular-nums">
-            {boundCount > 0 ? `${boundCount} Agent 使用中` : `${stepCount} 步清单`}
+            {boundCount > 0 ? `${boundCount} Agent` : `${stepCount} 步`}
           </span>
         </div>
 
@@ -1166,156 +1035,9 @@ function SkillCatalogItem({
           ) : (
             <Button size="sm" variant="soft" disabled={busy} onClick={onQuickInstall}>
               <Plus size={13} />
-              <span>安装技能</span>
+              <span>安装</span>
             </Button>
           )}
-        </div>
-      </div>
-    </article>
-  )
-}
-
-function ConnectorCatalogItem({
-  connector,
-  viewMode,
-  selected,
-  mountedAgents,
-  spaceAgentCount,
-  triggerRef,
-  onSelect,
-  onQuickMount
-}: {
-  connector: ConnectorPreset
-  viewMode: MarketViewMode
-  selected: boolean
-  mountedAgents: readonly CruxAgent[]
-  spaceAgentCount: number
-  triggerRef: (el: HTMLButtonElement | null) => void
-  onSelect: (el: HTMLButtonElement) => void
-  onQuickMount: (el: HTMLElement) => void
-}): JSX.Element {
-  const { status, copy } = useCopyFeedback(`card-conn:${connector.id}`)
-  const copied = status === 'copied'
-  const isMounted = mountedAgents.length > 0
-
-  if (viewMode === 'list') {
-    return (
-      <article className="collab-market-list-row" data-selected={selected || undefined}>
-        <button
-          ref={triggerRef}
-          type="button"
-          aria-pressed={selected}
-          aria-label={`查看 ${connector.name} 详情`}
-          onClick={(e) => onSelect(e.currentTarget)}
-          className="collab-market-card-trigger"
-        />
-        <MarketConnectorVisual connector={connector} size={18} tileClassName="!h-9 !w-9" />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <span className="my-item-title truncate">{connector.name}</span>
-            <span className="my-chip bg-my-layer-3 text-my-tertiary">{connector.accessLabel}</span>
-            {isMounted && (
-              <span className="collab-market-status-pill">
-                <CheckCircle2 size={11} />
-                <span>已挂载 {mountedAgents.length}</span>
-              </span>
-            )}
-          </div>
-          <p className="my-item-description mt-0.5 truncate">{connector.description}</p>
-        </div>
-        <div className="hidden shrink-0 items-center gap-1.5 text-my-2xs text-my-tertiary sm:flex">
-          <span>{connector.transport}</span>
-        </div>
-        <div className="relative z-[2] flex shrink-0 items-center gap-1">
-          <Tooltip label={copied ? '已复制命令' : '复制启动命令'}>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={`复制 ${connector.name} 启动命令`}
-              onClick={() => void copy(connector.commandOrUrl)}
-            >
-              {copied ? <Check size={13} className="my-star-pop text-my-success-text" /> : <Copy size={13} />}
-            </Button>
-          </Tooltip>
-          <Button
-            size="sm"
-            variant={isMounted ? 'outline' : 'soft'}
-            disabled={spaceAgentCount === 0}
-            onClick={(e) => onQuickMount(e.currentTarget)}
-          >
-            {isMounted ? <span>管理挂载</span> : <><Plus size={13} /><span>挂载</span></>}
-          </Button>
-        </div>
-      </article>
-    )
-  }
-
-  return (
-    <article className="collab-market-card" data-selected={selected || undefined}>
-      <button
-        ref={triggerRef}
-        type="button"
-        aria-pressed={selected}
-        aria-label={`查看 ${connector.name} 详情`}
-        onClick={(e) => onSelect(e.currentTarget)}
-        className="collab-market-card-trigger"
-      />
-
-      <div className="collab-market-card-head">
-        <MarketConnectorVisual connector={connector} size={20} />
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-2">
-            <span className="my-item-title truncate">{connector.name}</span>
-            {isMounted && (
-              <span className="collab-market-status-pill">
-                <CheckCircle2 size={11} />
-                <span>已挂载 {mountedAgents.length}</span>
-              </span>
-            )}
-          </div>
-          <p className="my-item-description collab-market-card-desc mt-1">{connector.description}</p>
-        </div>
-      </div>
-
-      <div className="collab-market-card-footer">
-        <div className="flex min-w-0 items-center gap-2 overflow-hidden text-my-2xs text-my-tertiary">
-          <span className="truncate text-my-secondary">{connector.accessLabel}</span>
-          <span className="shrink-0">·</span>
-          {isMounted ? (
-            <span className="inline-flex shrink-0 items-center gap-1.5">
-              <span className="flex items-center -space-x-1">
-                {mountedAgents.slice(0, 3).map((agent) => (
-                  <span key={agent.id} className="rounded-full ring-1 ring-[var(--my-bg-panel)]">
-                    <AgentAvatar avatarId={agent.avatarId} size={16} />
-                  </span>
-                ))}
-              </span>
-              <span className="tabular-nums">{mountedAgents.length} Agent</span>
-            </span>
-          ) : (
-            <span className="truncate font-mono">{connector.transport}</span>
-          )}
-        </div>
-
-        <div className="collab-market-card-actions">
-          <Tooltip label={copied ? '已复制命令' : '复制启动命令'}>
-            <Button
-              size="sm"
-              variant="ghost"
-              aria-label={`复制 ${connector.name} 启动命令`}
-              onClick={() => void copy(connector.commandOrUrl)}
-            >
-              {copied ? <Check size={13} className="my-star-pop text-my-success-text" /> : <Copy size={13} />}
-            </Button>
-          </Tooltip>
-          <Button
-            size="sm"
-            variant={isMounted ? 'outline' : 'soft'}
-            disabled={spaceAgentCount === 0}
-            onClick={(e) => onQuickMount(e.currentTarget)}
-          >
-            {isMounted ? <span>管理挂载</span> : <><Plus size={13} /><span>挂载</span></>}
-          </Button>
         </div>
       </div>
     </article>

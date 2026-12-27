@@ -1,17 +1,20 @@
 import { ExternalLink } from 'lucide-react'
-import { useId, useRef, useState, type FormEvent, type JSX, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type JSX, type ReactNode } from 'react'
 import { api as desktop } from '@/api'
 import { Select } from '@/components/Select'
 import { useIntegrationAction } from '@/my/pages/integrations/hooks'
-import { Button, Switch } from '@/my/ui'
+import { Button, DisclosureGrid, Segmented, SummaryDisclosure, Switch, useRetainedValue } from '@/my/ui'
 import {
   type FeishuApi,
+  type FeishuBrand,
   type FeishuConnection,
   type FeishuInput,
   type FeishuOutput,
   feishuRequests,
 } from '@shared/feishu-integration'
-import { FeishuDialog, FeishuError } from './presentation'
+import { FeishuRegistrationDialog } from './authorization'
+import { feishuConsoleUrl, FeishuDialog, FeishuError, FeishuSecretField } from './presentation'
+import type { FeishuRegistrationController, RegistrationTarget } from './registration'
 
 export interface FeishuModel {
   value: string
@@ -43,28 +46,71 @@ function ModelField({ models, value, onChange, disabled, openModels }: {
   </div>
 }
 
-export function OrganizationSetup({ api, available, onClose, onSaved, children }: {
+export function OrganizationSetup({ api, available, registration, open, existing, onClose, onSaved, children }: {
   api: FeishuApi
   available: boolean
+  registration: FeishuRegistrationController
+  open: boolean
+  existing?: FeishuConnection | null
   onClose: () => void
   onSaved: () => void
   children: ReactNode
 }): JSX.Element {
   const form = useId()
   const secret = useRef<HTMLInputElement>(null)
+  const [brand, setBrand] = useState<FeishuBrand>(existing?.brand ?? 'feishu')
   const [appId, setAppId] = useState('')
   const [hasSecret, setHasSecret] = useState(false)
   const [openError, setOpenError] = useState('')
   const [uncertain, setUncertain] = useState(false)
-  const action = useIntegrationAction('feishu-organization-setup')
+  const action = useIntegrationAction(`feishu-organization-setup:${existing?.id ?? 'new'}:${existing?.revision ?? 0}`)
+  const retained = useRetainedValue(open ? { existing: existing ?? null } : null)
+  const shownExisting = open ? (existing ?? null) : (retained?.existing ?? null)
+  const effectiveBrand = shownExisting?.brand ?? brand
+  const isUpdate = Boolean(shownExisting)
+  const existingRevision = shownExisting?.revision ?? 0
+  const existingAppId = shownExisting?.appId
+
+  useEffect(() => {
+    if (open) return
+    if (secret.current) secret.current.value = ''
+    setHasSecret(false)
+    setOpenError('')
+  }, [open])
+
+  const target = useMemo<RegistrationTarget>(() => ({
+    key: JSON.stringify(['organization', effectiveBrand, existingAppId ?? 'new', existingRevision]),
+    begin: () => api.beginRegistration({
+      expectedRoot: null,
+      kind: 'organization',
+      brand: effectiveBrand,
+      name: shownExisting?.name || (effectiveBrand === 'lark' ? 'Crux Lark' : 'Crux 飞书'),
+      ...(existingAppId ? { appId: existingAppId } : {})
+    }),
+    isConnected: async () => {
+      const result = await api.snapshot({ expectedRoot: null })
+      if (!result.ok) return result
+      const org = result.data.organization
+      if (!org) return { ok: true, data: false }
+      return { ok: true, data: existingAppId ? org.appId === existingAppId && org.revision > existingRevision : true }
+    },
+    read: (attemptId) => api.registrationStatus({ expectedRoot: null, attemptId }),
+    cancel: (attemptId) => api.cancelRegistration({ expectedRoot: null, attemptId }),
+    discard: (attemptId) => api.cancelRegistration({ expectedRoot: null, attemptId, discardUnconfirmed: true })
+  }), [api, effectiveBrand, shownExisting?.name, existingAppId, existingRevision])
+
   const appIdValid = feishuRequests.connectOrganization.shape.appId.safeParse(appId.trim()).success
   const appIdError = Boolean(appId.trim()) && !appIdValid
-  const close = (): void => { if (!action.busy) onClose() }
-  const save = (event: FormEvent): void => {
+  const consoleUrl = feishuConsoleUrl(effectiveBrand)
+
+  const saveManual = (event: FormEvent): void => {
     event.preventDefault()
     if (action.busy || uncertain || !available || !action.current()) return
     const credentials = feishuRequests.connectOrganization.safeParse({
-      expectedRoot: null, appId: appId.trim(), appSecret: secret.current?.value.trim()
+      expectedRoot: null,
+      appId: appId.trim(),
+      appSecret: secret.current?.value.trim(),
+      brand: effectiveBrand
     })
     if (!credentials.success) return
     void action.run(async () => {
@@ -76,50 +122,116 @@ export function OrganizationSetup({ api, available, onClose, onSaved, children }
     }).then((result) => {
       if (!result || !action.current()) return
       if (secret.current) secret.current.value = ''
+      setAppId('')
+      setHasSecret(false)
+      registration.cancel()
+      registration.select(null, false)
       onSaved()
       onClose()
     })
   }
-  return <FeishuDialog title="绑定飞书应用" onClose={close} footer={<>
-    <Button onClick={close} disabled={action.busy}>取消</Button>
-    <Button type="submit" form={form} variant="primary" disabled={action.busy || uncertain || !available || !appIdValid || !hasSecret}>
-      {action.busy ? '正在验证…' : '验证并连接'}
-    </Button>
-  </>}>
-    <form id={form} onSubmit={save} className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="my-item-title">企业自建应用</p>
-        <Button size="sm" variant="ghost" onClick={() => {
-          setOpenError('')
-          void desktop.openExternal('https://open.feishu.cn/app').catch(() => {
-            if (action.current()) setOpenError('无法打开系统浏览器。请在浏览器访问 open.feishu.cn/app。')
-          })
-        }}>飞书开放平台<ExternalLink size={14} aria-hidden="true" /></Button>
-      </div>
-      <ol className="my-item-description list-decimal space-y-1 pl-4">
-        <li>创建企业自建应用，添加机器人能力。</li>
-        <li>在下方填写凭据，验证并连接。</li>
-        <li>返回飞书的「事件与回调」，使用长连接订阅「接收消息」。</li>
-        <li>发布应用版本，按飞书提示完成审批。</li>
-      </ol>
-      <FeishuError title="无法打开飞书开放平台" message={openError} />
-      <label className="block space-y-1">
-        <span className="my-item-title">App ID</span>
-        <input className="my-input w-full" autoComplete="off" spellCheck={false} required maxLength={104}
-          aria-invalid={appIdError || undefined} aria-describedby={appIdError ? `${form}-app-id-error` : undefined}
-          value={appId} disabled={action.busy} onChange={(event) => setAppId(event.target.value)} />
-        {appIdError && <span id={`${form}-app-id-error`} className="block text-my-xs text-my-danger-text">请从飞书开放平台的「凭证与基础信息」复制 App ID。</span>}
-      </label>
-      <label className="block space-y-1">
-        <span className="my-item-title">App Secret</span>
-        <input ref={secret} className="my-input w-full" type="password" autoComplete="off" required maxLength={512}
-          disabled={action.busy} onChange={(event) => setHasSecret(Boolean(event.target.value.trim()))} />
-      </label>
-    </form>
-    {children}
-    <FeishuError title={uncertain ? '应用绑定结果待核对' : '连接组织应用失败'} message={action.error}
-      actions={uncertain ? <Button size="sm" onClick={onSaved}>核对绑定状态</Button> : undefined} />
-  </FeishuDialog>
+
+  const manualFallback = !isUpdate ? (
+    <div className="border-t border-my-line pt-3">
+      <SummaryDisclosure summary="手动填写企业应用凭据">
+        <form id={form} onSubmit={saveManual} className="space-y-3 pt-1">
+          <div className="flex items-center justify-end">
+            <Button size="sm" variant="ghost" onClick={() => {
+              setOpenError('')
+              void desktop.openExternal(consoleUrl).catch(() => {
+                if (action.current()) setOpenError(`无法打开浏览器，请访问 ${consoleUrl.replace('https://', '')}。`)
+              })
+            }}>
+              打开开放平台<ExternalLink size={13} aria-hidden="true" />
+            </Button>
+          </div>
+          <FeishuError title="无法打开开放平台" message={openError} />
+          <label className="block space-y-1">
+            <span className="my-item-title">App ID</span>
+            <input
+              className="my-input w-full"
+              autoComplete="off"
+              spellCheck={false}
+              required
+              maxLength={104}
+              placeholder="cli_..."
+              aria-invalid={appIdError || undefined}
+              aria-describedby={appIdError ? `${form}-app-id-error` : undefined}
+              value={appId}
+              disabled={action.busy}
+              onChange={(event) => setAppId(event.target.value)}
+            />
+          </label>
+          <DisclosureGrid open={appIdError}>
+            <p id={`${form}-app-id-error`} className="text-my-xs text-my-danger-text">
+              {/* craft-ok: error 仅在 App ID 校验失败时显示可直接修正的格式 */}
+              App ID 需以 cli_ 开头并包含 16 位十六进制字符。
+            </p>
+          </DisclosureGrid>
+          <FeishuSecretField
+            label="App Secret"
+            inputRef={secret}
+            disabled={action.busy}
+            onHasValue={setHasSecret}
+          />
+          <div className="flex justify-end">
+            <Button
+              type="submit"
+              size="sm"
+              variant="outline"
+              disabled={action.busy || uncertain || !available || !appIdValid || !hasSecret}
+            >
+              {action.busy ? '验证中…' : '验证并连接'}
+            </Button>
+          </div>
+          <FeishuError
+            title={uncertain ? '应用绑定结果待核对' : '连接组织应用失败'}
+            message={action.error}
+            actions={uncertain ? <Button size="sm" onClick={onSaved}>核对状态</Button> : undefined}
+          />
+        </form>
+      </SummaryDisclosure>
+    </div>
+  ) : undefined
+
+  return (
+    <FeishuRegistrationDialog
+      title={isUpdate ? '扫码更新应用权限' : '连接组织应用'}
+      subtitle={shownExisting?.name}
+      controller={registration}
+      target={target}
+      open={open}
+      canStart={available && (!shownExisting || Boolean(existingAppId))}
+      canRecover={available}
+      onClose={() => { if (!action.busy) onClose() }}
+      onConnected={onSaved}
+      after={manualFallback}
+    >
+      {!isUpdate && (
+        <div className="flex items-center justify-between gap-3">
+          <span className="my-item-title">服务版本</span>
+          <Segmented size="sm" value={effectiveBrand} ariaLabel="选择飞书或 Lark">
+            {([
+              { id: 'feishu', label: '飞书' },
+              { id: 'lark', label: 'Lark' }
+            ] as const).map((option) => (
+              <button
+                key={option.id}
+                type="button"
+                className="my-segment my-segment-label whitespace-nowrap"
+                aria-pressed={effectiveBrand === option.id}
+                disabled={action.busy}
+                onClick={() => setBrand(option.id)}
+              >
+                {option.label}
+              </button>
+            ))}
+          </Segmented>
+        </div>
+      )}
+      {children}
+    </FeishuRegistrationDialog>
+  )
 }
 
 export function ConnectionSetup({ api, root, connection, available, models, defaultModel, openModels, onClose, onSaved }: {
@@ -144,6 +256,9 @@ export function ConnectionSetup({ api, root, connection, available, models, defa
   const groupsValid = feishuRequests.configure.shape.allowedChatIds.safeParse(groupIds).success
   const assistant = connection.kind === 'assistant'
   const missingGroup = enabled && assistant && !groupIds.length
+  const groupsError = useRetainedValue(!groupsValid
+    ? '最多 50 个以 oc_ 开头的群聊 ID。'
+    : missingGroup ? '启用前至少添加一个群聊。' : null)
   const missingModel = enabled && assistant && !modelFields
   const valid = available && groupsValid && !missingGroup && !missingModel
   const close = (): void => { if (!action.busy) onClose() }
@@ -162,24 +277,22 @@ export function ConnectionSetup({ api, root, connection, available, models, defa
   return <FeishuDialog title={assistant ? '设置空间任务助手' : '设置 Agent 智能体'}
     subtitle={connection.name} onClose={close} footer={<>
       <Button onClick={close} disabled={action.busy}>取消</Button>
-      <Button type="submit" form={form} variant="primary" disabled={!valid || action.busy}>{action.busy ? '保存中…' : '保存'}</Button>
+      <Button type="submit" aria-busy={action.busy} form={form} variant="primary" disabled={!valid || action.busy}><span className="min-w-[4em]">{action.busy ? '保存中…' : '保存'}</span></Button>
     </>}>
     <form id={form} onSubmit={save} className="space-y-4">
       {assistant && <ModelField models={models} value={model} onChange={setModel} disabled={action.busy} openModels={openModels} />}
       <label className="block space-y-1">
         <span className="my-item-title">允许接入的群聊 ID{assistant ? '' : '（可选）'}</span>
         <textarea className="my-input min-h-20 w-full" rows={3} value={groups} disabled={action.busy}
-          maxLength={6200} spellCheck={false} aria-invalid={!groupsValid || missingGroup}
-          aria-describedby={`${form}-groups-help`} onChange={(event) => setGroups(event.target.value)} />
+          maxLength={6200} spellCheck={false} placeholder="oc_..." aria-invalid={!groupsValid || missingGroup}
+          aria-describedby={(!groupsValid || missingGroup) ? `${form}-groups-help` : undefined}
+          onChange={(event) => setGroups(event.target.value)} />
       </label>
-      <p id={`${form}-groups-help`} className={groupsValid && !missingGroup ? 'my-item-description' : 'text-my-xs text-my-danger-text'}>
-        {!groupsValid ? '请输入最多 50 个以 oc_ 开头的群聊 ID，每行一个。' :
-          missingGroup ? '至少添加一个群聊才能启用接收。' : '每行一个群聊 ID。'}
-      </p>
+      <DisclosureGrid open={!groupsValid || missingGroup}>
+        <p id={`${form}-groups-help`} className="text-my-xs text-my-danger-text">{groupsError}</p>
+      </DisclosureGrid>
       <ChatPicker api={api} root={root} connection={connection} selected={groupIds} disabled={!available || action.busy || groupIds.length >= 50}
         onAdd={(id) => setGroups((current) => `${current.trim()}${current.trim() ? '\n' : ''}${id}`)} />
-      <p className="my-item-description">首次使用时，成员在 crux 网页的「飞书账号」获取绑定码，按提示私聊此机器人。
-        {assistant ? '绑定后可在选定的群里 @ 助手处理任务。' : '绑定后可私聊 Agent，也可在选定的群里 @ Agent。'}</p>
       <div className="flex items-center justify-between gap-3">
         <span className="my-item-title">启用消息接收</span>
         <Switch checked={enabled} onChange={setEnabled} label="启用消息接收" disabled={action.busy} />
@@ -228,10 +341,10 @@ function ChatPicker({ api, root, connection, selected, disabled, onAdd }: {
           onChange={(id) => { if (!disabled && action.current() && matches.some((chat) => chat.id === id)) onAdd(id) }} />
       </>}
       {!matches.length && <p role="status" className="my-item-description">
-        {chats.length ? '没有匹配的可添加群聊' : '机器人暂未加入可选群聊，可填写群聊 ID。'}
+        {chats.length ? '无匹配群聊' : '暂无可选群聊'}
       </p>}
       <Button size="sm" variant="ghost" disabled={disabled || action.busy} onClick={list}>刷新群列表</Button>
     </>}
-    {action.error && <FeishuError title="无法读取群列表，可填写群聊 ID" message={action.error} />}
+    {action.error && <FeishuError title="读取群列表失败" message={action.error} />}
   </div>
 }

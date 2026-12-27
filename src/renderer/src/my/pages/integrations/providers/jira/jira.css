@@ -1,52 +1,831 @@
-.jira-connection-status,
-.jira-job-status-panel {
-  border: 1px solid var(--my-border-subtle-1);
-  border-radius: var(--my-radius-base);
-  background: var(--my-bg-panel);
-  padding: var(--my-space-16) var(--my-space-20);
+/* Jira 集成详情：视觉联动拓扑、3 里程碑状态管道与空间路由样式（严格消费 Crux 令牌与统一 10px 圆角） */
+
+/* ---------------- 联动拓扑舞台（以视觉与动效直接表意，替代大段解释文字） ---------------- */
+@keyframes jiraFlowPulseOnce {
+  from { stroke-dashoffset: 100; }
+  to { stroke-dashoffset: 0; }
 }
 
-.jira-connection-status {
-  box-shadow: var(--my-shadow-raised-100);
+@keyframes jiraHoverBreath {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.72; }
 }
 
-.jira-status-pill {
-  display: inline-flex;
-  min-height: var(--my-space-24);
+.my-root .jira-flow-stage {
+  container-type: inline-size;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-8);
+  padding: var(--my-space-14) var(--my-space-16);
+  border-bottom: 1px solid var(--my-border-subtle);
+  background: color-mix(in oklab, var(--my-bg-panel-header) 55%, var(--my-bg-panel));
+}
+
+.my-root .jira-flow-svg {
+  display: block;
+  width: 100%;
+  max-width: 780px;
+  height: auto;
+  aspect-ratio: 760 / 136;
+  margin-inline: auto;
+  overflow: visible;
+  user-select: none;
+}
+
+.my-root .jira-flow-inner-link {
+  stroke: var(--my-border-strong);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+.my-root .jira-flow-node-box {
+  fill: var(--my-bg-panel);
+  stroke: var(--my-border-subtle-1);
+  stroke-width: 1;
+  transition:
+    stroke var(--my-motion-fast) var(--my-ease-out),
+    fill var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-flow-node[data-focused='true'] .jira-flow-node-box {
+  stroke: var(--my-border-strong-1);
+  fill: var(--my-bg-layer-3);
+}
+
+.my-root .jira-flow-node {
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-flow-node[data-dimmed='true'] {
+  opacity: 0.38;
+}
+
+.my-root .jira-flow-node-label {
+  fill: var(--my-txt-primary);
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-medium);
+  font-family: var(--my-font-sans);
+}
+
+.my-root .jira-flow-node-sub {
+  fill: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-normal);
+  font-family: var(--my-font-sans);
+}
+
+.my-root .jira-flow-edge {
+  fill: none;
+  stroke: var(--my-border-strong);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  transition:
+    stroke var(--my-motion-fast) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-flow-edge[data-enabled='false'] {
+  stroke: var(--my-border-subtle-1);
+  stroke-dasharray: 4 4;
+  opacity: 0.55;
+}
+
+.my-root .jira-flow-edge[data-dimmed='true'] {
+  opacity: 0.22;
+}
+
+.my-root .jira-flow-edge[data-tone='promote'][data-enabled='true'] {
+  stroke: var(--my-txt-info-primary);
+}
+
+.my-root .jira-flow-edge[data-tone='bounce'][data-enabled='true'] {
+  stroke: var(--my-txt-warning-primary);
+}
+
+.my-root .jira-flow-orbit {
+  fill: none;
+  stroke: var(--my-border-subtle-1);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  transition:
+    stroke var(--my-motion-fast) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-flow-orbit[data-enabled='true'] {
+  stroke: var(--my-txt-success-primary);
+}
+
+.my-root .jira-flow-orbit[data-enabled='false'] {
+  stroke-dasharray: 6 8;
+  opacity: 0.4;
+}
+
+.my-root .jira-flow-orbit[data-dimmed='true'] {
+  opacity: 0.2;
+}
+
+/* The path stays mounted. A hover only adds the second animation. */
+.my-root :is(.jira-flow-edge, .jira-flow-orbit)[pathLength][data-enabled='true'] {
+  stroke-dasharray: 100;
+  animation: jiraFlowPulseOnce var(--my-motion-slow) var(--my-ease-out) backwards;
+}
+
+.my-root :is(.jira-flow-edge, .jira-flow-orbit)[data-breathing='true'][data-enabled='true'] {
+  animation:
+    jiraFlowPulseOnce var(--my-motion-slow) var(--my-ease-out) backwards,
+    jiraHoverBreath calc(var(--my-motion-slow) * 5) var(--my-ease-standard) var(--my-motion-slow) infinite;
+}
+
+.my-root .jira-flow-edge-tag {
+  font-size: var(--my-text-2xs);
+  font-family: var(--my-font-sans);
+  fill: var(--my-txt-tertiary);
+  transition:
+    fill var(--my-motion-fast) var(--my-ease-out),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-flow-edge-tag[data-active='true'] {
+  fill: var(--my-txt-secondary);
+}
+
+.my-root .jira-flow-edge-tag[data-focused='true'] {
+  fill: var(--my-txt-primary);
+}
+
+.my-root .jira-flow-edge-tag[data-dimmed='true'] {
+  opacity: 0.25;
+}
+
+@container (max-width: 620px) {
+  .my-root .jira-flow-node-label {
+    font-size: var(--my-text-xl);
+  }
+
+  .my-root .jira-flow-node-sub,
+  .my-root .jira-flow-edge-tag {
+    font-size: var(--my-text-lg);
+  }
+}
+
+.my-root .jira-flow-stage-dot-todo {
+  fill: var(--my-bg-panel);
+  stroke: var(--my-txt-tertiary);
+  stroke-width: 1.5;
+}
+
+.my-root .jira-flow-stage-dot-progress {
+  fill: var(--my-txt-info-primary);
+}
+
+.my-root .jira-flow-stage-dot-review {
+  fill: var(--my-txt-warning-primary);
+}
+
+/* ---------------- 联动开关行 ---------------- */
+.my-root .jira-rule-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.my-root .jira-rule-row {
+  display: flex;
   align-items: center;
-  border-radius: var(--my-radius-full);
-  padding: var(--my-space-2) var(--my-space-9);
-  font-size: var(--my-text-xs);
-  line-height: var(--my-line-ui);
+  justify-content: space-between;
+  gap: var(--my-space-14);
+  padding: var(--my-space-11) var(--my-settings-panel-padding);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-rule-row + .jira-rule-row {
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.my-root .jira-rule-row:hover,
+.my-root .jira-rule-row:focus-within {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.my-root .jira-rule-main {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
+.my-root .jira-rule-indicator {
+  width: var(--my-space-6);
+  height: var(--my-space-6);
+  border-radius: var(--my-radius-round);
+  background: var(--my-border-strong-1);
+  flex-shrink: 0;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-rule-indicator[data-tone='promote'][data-enabled='true'] {
+  background: var(--my-txt-info-primary);
+}
+
+.my-root .jira-rule-indicator[data-tone='watch'][data-enabled='true'] {
+  background: var(--my-txt-success-primary);
+}
+
+.my-root .jira-rule-indicator[data-tone='bounce'][data-enabled='true'] {
+  background: var(--my-txt-warning-primary);
+}
+
+.my-root .jira-rule-tag {
+  display: inline-flex;
+  align-items: center;
+  height: var(--my-chip-height);
+  padding: 0 var(--my-space-6);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
   white-space: nowrap;
 }
 
-.jira-status-pill-authenticated {
-  background: var(--my-bg-success-subtle);
-  color: var(--my-txt-success-primary);
+.my-root .jira-info-trigger {
+  display: inline-grid;
+  place-items: center;
+  width: var(--my-space-20);
+  height: var(--my-space-20);
+  border-radius: var(--my-radius-round);
+  color: var(--my-txt-icon-tertiary);
+  cursor: pointer;
+  transition:
+    color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
 }
 
-.jira-status-pill-failed {
-  background: var(--my-bg-danger-subtle);
-  color: var(--my-txt-danger-primary);
+.my-root .jira-info-trigger:hover,
+.my-root .jira-info-trigger:focus-visible {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-icon-primary);
 }
 
-.jira-status-pill-configured,
-.jira-status-pill-unverified {
-  background: var(--my-bg-warning-subtle);
-  color: var(--my-txt-warning-primary);
+.my-root .jira-info-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
 }
 
-.jira-status-pill-disabled {
-  background: var(--my-bg-layer-3);
+/* ---------------- 3 里程碑状态管道（真实元数据看板分桶） ---------------- */
+.my-root .jira-milestone-footer {
+  border-top: 1px solid var(--my-border-subtle);
+  padding: var(--my-space-12) var(--my-settings-panel-padding) var(--my-space-14);
+}
+
+.my-root .jira-milestone-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+}
+
+.my-root .jira-milestone-track {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--my-space-8);
+}
+
+@container (min-width: 560px) {
+  .my-root .jira-milestone-track {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.my-root .jira-milestone-col-shell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-canvas);
+  transition: border-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-milestone-col-shell:hover {
+  border-color: var(--my-border-strong);
+}
+
+.my-root .jira-milestone-col-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding: var(--my-space-8) var(--my-space-10) var(--my-space-6);
+}
+
+.my-root .jira-milestone-col-head {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  font-size: var(--my-text-xs);
+  color: var(--my-txt-primary);
+}
+
+.my-root .jira-milestone-col-body {
+  padding: 0 var(--my-space-10) var(--my-space-10);
+  min-height: var(--my-space-30);
+}
+
+.my-root .jira-milestone-dot {
+  width: var(--my-space-7);
+  height: var(--my-space-7);
+  border-radius: var(--my-radius-round);
+  flex-shrink: 0;
+}
+
+.my-root .jira-milestone-dot[data-stage='todo'] {
+  border: 1.5px solid var(--my-txt-tertiary);
+  background: transparent;
+}
+
+.my-root .jira-milestone-dot[data-stage='progress'] {
+  background: var(--my-txt-info-primary);
+}
+
+.my-root .jira-milestone-dot[data-stage='review'] {
+  background: var(--my-txt-warning-primary);
+}
+
+.my-root .jira-stage-add-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--my-space-3);
+  width: var(--my-space-22);
+  height: var(--my-space-22);
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: var(--my-radius-base);
+  color: var(--my-txt-icon-secondary);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-stage-add-btn.has-label {
+  width: auto;
+  padding: 0 var(--my-space-7);
+  border-color: var(--my-border-subtle);
   color: var(--my-txt-secondary);
 }
 
-.jira-job-status-panel {
-  background: var(--my-bg-layer-1);
+.my-root .jira-stage-add-btn:hover,
+.my-root .jira-stage-add-btn[aria-expanded='true'] {
+  border-color: var(--my-border-subtle);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-icon-primary);
 }
 
-.jira-job-status-row {
+.my-root .jira-stage-add-btn:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-root .jira-milestone-pills {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-4);
+}
+
+.my-root .jira-status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  max-width: 100%;
+  height: var(--my-space-22);
+  padding: 0 var(--my-space-7);
+  border-radius: var(--my-radius-base);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
+}
+
+.my-root .jira-status-chip.is-explicit {
+  border: 1px solid var(--my-border-subtle-1);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-primary);
+}
+
+.my-root .jira-status-chip.is-native {
+  border: 1px dashed var(--my-border-subtle-1);
+  background: transparent;
+  color: var(--my-txt-tertiary);
+}
+
+.my-root :is(.jira-status-chip, .jira-token-chip).my-filter-chip[data-state='closing'] {
+  pointer-events: none;
+  animation: none;
+  opacity: 0;
+}
+
+.my-root .jira-status-more-btn {
+  display: inline-flex;
+  align-items: center;
+  height: var(--my-space-22);
+  padding: 0 var(--my-space-6);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-status-more-btn:is(:hover, :focus-visible, [aria-expanded='true']) {
+  border-color: var(--my-border-strong);
+  color: var(--my-txt-primary);
+}
+
+.my-root .jira-status-more-btn:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-root :is(.jira-stage-add-btn, .jira-status-more-btn, .jira-picker-empty-trigger, .jira-picker-add-btn, .jira-token-chip-remove):enabled:active,
+.my-root .jira-space-head:has(.jira-space-trigger:active) {
+  background-color: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root .jira-status-empty {
+  display: inline-flex;
+  align-items: center;
+  height: var(--my-space-22);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+}
+
+.my-root .jira-status-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+}
+
+.my-root .jira-bounce-status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-10);
+  padding-top: var(--my-space-10);
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.my-root .jira-bounce-status-label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  flex-shrink: 0;
+}
+
+.my-root .jira-bounce-status-chips {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--my-space-5);
+  min-width: 0;
+}
+
+/* ---------------- 通用真实元数据多选胶囊与下拉 ---------------- */
+.my-root .jira-picker-bar {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+}
+
+.my-root .jira-picker-empty-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-5);
+  height: var(--my-space-26);
+  padding: 0 var(--my-space-9);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-picker-empty-trigger:hover,
+.my-root .jira-picker-empty-trigger[aria-expanded='true'] {
+  border-color: var(--my-border-strong);
+  background: var(--my-bg-layer-2-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .jira-picker-empty-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-root .jira-token-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  max-width: 100%;
+  height: var(--my-space-24);
+  padding: 0 var(--my-space-6) 0 var(--my-space-8);
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+  line-height: 1;
+}
+
+.my-root .jira-token-chip.is-mono {
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+}
+
+.my-root .jira-token-chip-remove {
+  display: inline-grid;
+  place-items: center;
+  width: var(--my-space-16);
+  height: var(--my-space-16);
+  flex-shrink: 0;
+  border-radius: var(--my-radius-round);
+  color: var(--my-txt-icon-tertiary);
+  cursor: pointer;
+  transition:
+    color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-token-chip-remove:enabled:hover {
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-icon-primary);
+}
+
+.my-root .jira-token-chip-remove:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+}
+
+.my-root .jira-picker-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-space-24);
+  padding: 0 var(--my-space-8);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-picker-add-btn:hover,
+.my-root .jira-picker-add-btn[aria-expanded='true'] {
+  border-color: var(--my-border-strong);
+  background: var(--my-bg-layer-transparent-hover);
+  color: var(--my-txt-primary);
+}
+
+.my-root .jira-picker-add-btn:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-1);
+}
+
+.my-root .jira-picker-dropdown {
+  padding: var(--my-space-4);
+}
+
+.my-root .jira-picker-search-wrap {
+  position: relative;
+  margin-bottom: var(--my-space-4);
+}
+
+.my-root .jira-picker-search-icon {
+  position: absolute;
+  top: 50%;
+  left: var(--my-space-8);
+  transform: translateY(-50%);
+  color: var(--my-txt-icon-tertiary);
+  pointer-events: none;
+}
+
+.my-root .jira-picker-search-input {
+  width: 100%;
+  height: var(--my-space-28);
+  padding: 0 var(--my-space-8) 0 var(--my-space-26);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-input);
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-xs);
+  outline: none;
+  transition: border-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-picker-search-input:focus {
+  border-color: var(--my-border-strong-1);
+}
+
+.my-root .jira-picker-search-input::placeholder {
+  color: var(--my-txt-placeholder);
+}
+
+.my-root .jira-picker-list {
+  max-height: 240px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-2);
+}
+
+.my-root .jira-picker-option-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  min-width: 0;
+  width: 100%;
+}
+
+.my-root .jira-picker-option-sub {
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  max-width: 55%;
+}
+
+.my-root .jira-picker-empty-menu {
+  padding: var(--my-space-10) var(--my-space-8);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  text-align: center;
+}
+
+.my-root .jira-picker-error-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--my-space-8);
+  padding: var(--my-space-10) var(--my-space-8);
+  color: var(--my-txt-warning-primary);
+  font-size: var(--my-text-xs);
+  text-align: center;
+}
+
+/* ---------------- 空间路由卡片行 ---------------- */
+.my-root .jira-space-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.my-root .jira-space-item + .jira-space-item {
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+.my-root .jira-space-head {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-10);
+  padding: var(--my-space-11) var(--my-settings-panel-padding);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .jira-space-head:is(:hover, :focus-within) {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.my-root .jira-space-trigger {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--my-space-10);
+  min-width: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
+.my-root .jira-space-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-2);
+  border-radius: var(--my-control-radius);
+}
+
+.my-root .jira-space-monogram {
+  display: inline-grid;
+  place-items: center;
+  width: var(--my-space-22);
+  height: var(--my-space-22);
+  flex-shrink: 0;
+  border-radius: var(--my-radius-base);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-medium);
+  line-height: 1;
+}
+
+.my-root .jira-space-rules {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-5);
+  min-width: 0;
+  margin-left: auto;
+}
+
+.my-root .jira-space-key {
+  flex-shrink: 0;
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-2xs);
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .jira-space-body {
+  border-top: 1px solid var(--my-border-subtle);
+  padding: var(--my-space-14) var(--my-settings-panel-padding) var(--my-space-16);
+  background: color-mix(in oklab, var(--my-bg-canvas) 45%, var(--my-bg-panel));
+}
+
+.my-root .jira-space-row-field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-10);
+}
+
+.my-root .jira-space-field-label {
+  width: var(--my-space-80);
+  flex-shrink: 0;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+}
+
+.my-root .jira-space-subblock {
+  border-top: 1px solid var(--my-border-subtle);
+  padding-top: var(--my-space-12);
+}
+
+.my-root .jira-space-subblock-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  cursor: pointer;
+}
+
+.my-root .jira-space-subblock-trigger:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-2);
+  border-radius: var(--my-control-radius);
+}
+
+.my-root .jira-space-narrow-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--my-space-12);
+  padding-top: var(--my-space-10);
+}
+
+@container (min-width: 520px) {
+  .my-root .jira-space-narrow-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ---------------- 作业状态与编辑抽屉 ---------------- */
+.my-root .jira-job-status-panel {
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+  padding: var(--my-space-14) var(--my-settings-panel-padding);
+}
+
+.my-root .jira-job-status-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -55,19 +834,41 @@
   padding-top: var(--my-space-12);
 }
 
-.jira-job-status-row:first-child {
+.my-root .jira-job-status-row:first-child {
   border-top: 0;
   padding-top: 0;
 }
 
-.my-modal-backdrop:has(> .my-modal-panel > .jira-plan-drawer) {
+.my-root .my-modal-backdrop:has(> .my-modal-panel > .jira-plan-drawer) {
   align-items: stretch;
   justify-content: flex-end;
   padding: 0;
 }
 
-.my-modal-panel:has(> .jira-plan-drawer) {
+.my-root .my-modal-panel:has(> .jira-plan-drawer) {
   height: 100%;
   max-height: 100%;
   border-radius: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .jira-flow-node-box,
+  .my-root .jira-flow-node,
+  .my-root .jira-flow-edge,
+  .my-root .jira-flow-orbit,
+  .my-root .jira-flow-edge-tag,
+  .my-root .jira-rule-row,
+  .my-root .jira-rule-indicator,
+  .my-root .jira-info-trigger,
+  .my-root .jira-milestone-col-shell,
+  .my-root .jira-stage-add-btn,
+  .my-root .jira-status-more-btn,
+  .my-root .jira-token-chip-remove,
+  .my-root .jira-picker-empty-trigger,
+  .my-root .jira-picker-add-btn,
+  .my-root .jira-picker-search-input,
+  .my-root .jira-space-head {
+    transition: none;
+    animation: none !important;
+  }
 }

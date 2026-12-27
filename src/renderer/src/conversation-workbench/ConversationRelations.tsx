@@ -31,7 +31,7 @@ function isTerminal(status: ConversationThreadRelation['status']): boolean {
   return status === 'completed' || status === 'failed' || status === 'cancelled'
 }
 
-function isAgent(item: ConversationThreadRelation): boolean {
+export function isAgent(item: ConversationThreadRelation): boolean {
   return item.kind === 'delegated' || item.kind === 'native-activity'
 }
 

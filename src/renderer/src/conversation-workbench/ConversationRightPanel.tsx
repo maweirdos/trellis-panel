@@ -3,7 +3,7 @@ import { clsx } from 'clsx'
 import {
   Activity,
   FileCode,
-  FileDiff,
+  GitBranch,
   FolderTree,
   Layers,
   LoaderCircle,
@@ -77,7 +77,7 @@ function clampPanelWidth(candidate: number, containerWidth: number): number {
 const surfaceTypes = {
   file: { label: '文件', icon: FileCode },
   files: { label: '文件', icon: FolderTree },
-  changes: { label: '差异', icon: FileDiff },
+  changes: { label: 'Git', icon: GitBranch },
   thread: { label: '侧聊', icon: MessageSquare },
   artifact: { label: '产物', icon: Layers },
   terminal: { label: '终端', icon: Terminal },
@@ -93,11 +93,9 @@ export function useNarrowConversationPanel(): boolean {
 function resolveSurfaceTitle(
   surface: ConversationRightPanelSurface,
   threadTitle: (threadId: string) => string | undefined,
-  changesLabel?: string,
   terminalLabel?: string,
 ): string {
   const { label } = surfaceTypes[surface.kind]
-  if (surface.kind === 'changes' && changesLabel) return changesLabel
   if (surface.kind === 'terminal') return terminalLabel || label
   if (surface.kind === 'file') {
     const parts = surface.path.replace(/\\/g, '/').split('/').filter(Boolean)
@@ -112,11 +110,10 @@ function resolveSurfaceTitle(
 function resolveSurfaceTooltip(
   surface: ConversationRightPanelSurface,
   threadTitle: (threadId: string) => string | undefined,
-  changesLabel?: string,
   terminalLabel?: string,
 ): string {
   if (surface.kind === 'file') return surface.path
-  return resolveSurfaceTitle(surface, threadTitle, changesLabel, terminalLabel)
+  return resolveSurfaceTitle(surface, threadTitle, terminalLabel)
 }
 
 export interface ConversationFullscreenToolbarProps {
@@ -238,8 +235,8 @@ export function ConversationFullscreenToolbar({
         </div>
         {surfaces.map((surface, index) => {
           const { icon: Icon } = surfaceTypes[surface.kind]
-          const title = resolveSurfaceTitle(surface, threadTitle, undefined, terminalLabel)
-          const tooltip = resolveSurfaceTooltip(surface, threadTitle, undefined, terminalLabel)
+          const title = resolveSurfaceTitle(surface, threadTitle, terminalLabel)
+          const tooltip = resolveSurfaceTooltip(surface, threadTitle, terminalLabel)
           const selected = activeTab === 'panel' && surface.id === activeSurface?.id
           return (
             <div
@@ -318,7 +315,6 @@ export function ConversationRightPanel({
   narrow,
   expanded = false,
   hideToolbar = false,
-  changesLabel,
   terminalLabel,
   surfaceMode,
   launcher,
@@ -333,7 +329,6 @@ export function ConversationRightPanel({
   narrow: boolean
   expanded?: boolean
   hideToolbar?: boolean
-  changesLabel?: string
   terminalLabel?: string
   surfaceMode?: 'inspector'
   launcher?: ReactNode
@@ -617,8 +612,8 @@ export function ConversationRightPanel({
             <div className="conversation-right-tabs" role="tablist" aria-label="工作区面板标签">
               {renderedSurfaces.map((surface, index) => {
                 const { icon: Icon } = surfaceTypes[surface.kind]
-                const title = resolveSurfaceTitle(surface, threadTitle, changesLabel, terminalLabel)
-                const tooltip = resolveSurfaceTooltip(surface, threadTitle, changesLabel, terminalLabel)
+                const title = resolveSurfaceTitle(surface, threadTitle, terminalLabel)
+                const tooltip = resolveSurfaceTooltip(surface, threadTitle, terminalLabel)
                 const selected = surface.id === renderedActive?.id
                 return <div key={surface.id} role="presentation" className="conversation-right-tab" data-selected={selected} draggable
                   onDragStart={event => {

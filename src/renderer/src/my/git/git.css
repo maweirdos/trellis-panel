@@ -473,6 +473,34 @@
   overflow: visible;
 }
 
+/* 提交图的统一图形：空间历史与会话线路共用。虚线圈未提交，空心圈是当前所在，实心点已走过，浅圈还没到。 */
+.my-git-node > circle { r: 0px; fill: none; stroke: none; }
+.my-git-node > .is-halo { fill: color-mix(in oklab, var(--my-git-node, var(--my-git-lane-0)) 22%, transparent); }
+.my-git-node > .is-core { fill: var(--my-git-node, var(--my-git-lane-0)); }
+.my-git-node > .is-ring { stroke: var(--my-git-node, var(--my-git-lane-0)); stroke-width: 0px; stroke-dasharray: 3 0; }
+.my-git-node[data-mark='uncommitted'] > .is-ring { r: 5.5px; stroke-width: 1.6px; stroke-dasharray: 2.6 2.3; }
+.my-git-node[data-mark='head'] > .is-ring { r: 5.6px; stroke-width: 2.5px; fill: var(--my-git-node-cutout, var(--my-bg-panel)); }
+.my-git-node[data-mark='ahead'] > .is-ring { r: 4px; stroke: var(--my-border-strong-1); stroke-width: 1.5px; }
+.my-git-node[data-mark='spine'] > .is-halo { r: 7px; }
+.my-git-node[data-mark='spine'] > .is-core { r: 3.2px; }
+.my-git-node[data-mark='branch'] > .is-core { r: 3.4px; }
+.my-git-node[data-selected][data-mark='head'] > .is-halo { r: 8.5px; }
+.my-git-node[data-selected][data-mark='spine'] > .is-halo { r: 8px; }
+.my-git-node[data-selected][data-mark='branch'] > .is-halo { r: 6.5px; }
+.my-git-node[data-selected][data-mark='spine'] > .is-core { r: 3.8px; }
+.my-git-node[data-selected][data-mark='branch'] > .is-core { r: 4px; }
+.my-git-node[data-large][data-mark='uncommitted'] > .is-ring { r: 10.5px; stroke-dasharray: 3.6 3; }
+.my-git-node[data-large][data-mark='head'] > .is-ring { r: 10.2px; stroke-width: 2.2px; }
+.my-git-node[data-large][data-mark='ahead'] > .is-ring { r: 10.2px; }
+.my-git-node[data-large][data-mark='spine'] > .is-halo { r: 9px; }
+.my-git-node[data-large][data-mark='spine'] > .is-core { r: 4.2px; }
+
+.my-git-diff-fill { flex: 1 1 0; min-height: 0; overflow: auto; overscroll-behavior: contain; border: 1px solid var(--my-border-subtle); border-radius: var(--my-radius-base); background: var(--my-bg-canvas); }
+
+.my-git-rail { flex: none; width: var(--my-space-20); overflow: hidden; }
+.my-git-rail line { stroke: var(--my-git-node, var(--my-git-lane-0)); stroke-width: 1.7px; stroke-linecap: round; }
+.my-git-rail[data-last] { mask-image: linear-gradient(to bottom, #000 60%, transparent); }
+
 .my-root .my-git-commit-list {
   position: relative;
   z-index: 1;
@@ -809,7 +837,7 @@
 .my-root .my-git-hover-card {
   position: fixed;
   z-index: var(--my-z-tooltip);
-  width: min(var(--my-space-288), calc(100vw - var(--my-space-20)));
+  width: min(304px, calc(100vw - var(--my-space-20)));
   border: 1px solid var(--my-border-subtle-1);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-elevated);
@@ -868,6 +896,11 @@
   margin-block: var(--my-space-12);
   background: var(--my-border-subtle);
 }
+
+/* 说明先于其余；行数封顶，再长的提交也撑不开卡片 */
+.my-root :is(.my-git-hover-subject, .my-git-hover-message) { display: -webkit-box; margin: 0; overflow: hidden; -webkit-box-orient: vertical; line-height: var(--my-line-ui); overflow-wrap: anywhere; }
+.my-root .my-git-hover-subject { -webkit-line-clamp: 2; font-size: var(--my-text-sm); font-weight: var(--my-weight-medium); }
+.my-root .my-git-hover-message { margin-block-start: var(--my-space-4); -webkit-line-clamp: 3; color: var(--my-txt-secondary); font-size: var(--my-text-xs); white-space: pre-line; }
 
 .my-root .my-git-hover-meta {
   display: flex;
@@ -1476,137 +1509,6 @@
   padding: var(--my-space-8) var(--my-space-16);
 }
 
-.my-root .my-git-ws-split {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: minmax(220px, 44%) minmax(0, 1fr);
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-}
-
-@container (min-width: 760px) {
-  .my-root .my-git-ws-split {
-    grid-template-columns: clamp(276px, 30%, 380px) minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr);
-  }
-}
-
-.my-root .my-git-ws-sidebar {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  border-bottom: 1px solid var(--my-border-subtle);
-  background: var(--my-bg-panel);
-}
-
-@container (min-width: 760px) {
-  .my-root .my-git-ws-sidebar {
-    border-bottom: 0;
-    border-right: 1px solid var(--my-border-subtle);
-  }
-}
-
-.my-root .my-git-ws-search {
-  flex-shrink: 0;
-  padding: var(--my-space-12) var(--my-space-14);
-  border-bottom: 1px solid var(--my-border-subtle);
-}
-
-.my-root .my-git-ws-tree {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-gutter: stable;
-  padding: var(--my-space-12) var(--my-space-14);
-}
-
-.my-root .my-git-ws-group {
-  margin-bottom: var(--my-space-16);
-}
-
-.my-root .my-git-ws-group:last-child {
-  margin-bottom: 0;
-}
-
-.my-root .my-git-ws-group-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--my-space-8);
-  padding: var(--my-space-6) var(--my-space-8);
-}
-
-.my-root .my-git-ws-group-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--my-space-6);
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-medium);
-  transition: color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-git-ws-group-toggle:hover {
-  color: var(--my-txt-primary);
-}
-
-.my-root .my-git-ws-group-action {
-  padding: var(--my-space-2) var(--my-space-6);
-  border-radius: var(--my-control-radius);
-  color: var(--my-txt-tertiary);
-  font-size: var(--my-text-2xs);
-  transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-git-ws-group-action:hover:not(:disabled) {
-  background: var(--my-git-row-hover);
-  color: var(--my-txt-primary);
-}
-
-.my-root .my-git-ws-group-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--my-space-2);
-  margin: var(--my-space-4) 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.my-root .my-git-ws-row-item {
-  min-width: 0;
-}
-
-.my-root .my-git-ws-file-row {
-  display: flex;
-  align-items: center;
-  gap: var(--my-space-4);
-  min-width: 0;
-  padding-right: var(--my-space-6);
-  border-radius: var(--my-control-radius);
-  transition: background-color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-git-ws-file-row:hover {
-  background: var(--my-git-row-hover);
-}
-
-.my-root .my-git-ws-file-row.is-selected {
-  background: var(--my-git-row-selected);
-}
-
-.my-root .my-git-ws-file-hit {
-  display: flex;
-  align-items: center;
-  gap: var(--my-space-10);
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: var(--my-space-7) var(--my-space-8);
-  text-align: left;
-}
-
 .my-root .my-git-ws-status-dot {
   display: inline-flex;
   align-items: center;
@@ -1640,74 +1542,6 @@
 .my-root .my-git-ws-status-dot[data-tone='conflict'] {
   background: var(--my-bg-danger-subtle);
   color: var(--my-txt-danger-primary);
-}
-
-.my-root .my-git-ws-quick-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  width: var(--my-space-22);
-  height: var(--my-space-22);
-  border-radius: var(--my-control-radius);
-  color: var(--my-txt-icon-tertiary);
-  opacity: 0;
-  transition: opacity var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-git-ws-file-row:hover .my-git-ws-quick-btn,
-.my-root .my-git-ws-file-row.is-selected .my-git-ws-quick-btn,
-.my-root .my-git-ws-quick-btn:focus-visible {
-  opacity: 1;
-}
-
-.my-root .my-git-ws-quick-btn:hover:not(:disabled) {
-  background: var(--my-bg-layer-3-hover);
-  color: var(--my-txt-primary);
-}
-
-.my-root .my-git-ws-commit-box {
-  display: flex;
-  flex-shrink: 0;
-  flex-direction: column;
-  padding: var(--my-space-14) var(--my-space-16);
-  border-top: 1px solid var(--my-border-subtle);
-  background: var(--my-bg-panel);
-}
-
-.my-root .my-git-ws-commit-drawer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--my-space-8);
-  padding-bottom: var(--my-space-10);
-}
-
-.my-root .my-git-ws-commit-input {
-  width: 100%;
-  resize: none;
-  font-size: var(--my-text-xs);
-  line-height: var(--my-line-ui);
-}
-
-.my-root .my-git-ws-preview {
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  min-width: 0;
-  overflow: hidden;
-  padding: var(--my-space-16) var(--my-space-20);
-}
-
-.my-root .my-git-ws-preview .my-git-diff {
-  max-height: none;
-}
-
-.my-root .my-git-ws-preview-head {
-  display: flex;
-  align-items: center;
-  gap: var(--my-space-10);
-  padding-bottom: var(--my-space-12);
-  border-bottom: 1px solid var(--my-border-subtle);
 }
 
 /* ---------------- Workbench Shell, Repo Tree Dropdown & IDEA Branch Tree ---------------- */
@@ -1979,18 +1813,12 @@
 
 /* Keep feedback on the row surface, independent of its secondary action. */
 .my-root .my-git-row-shell:has(.my-git-row-hit:active),
-.my-root .my-git-ws-file-row:has(.my-git-ws-file-hit:active),
-.my-root .my-git-repo-tree-row:has(.my-git-repo-tree-hit:active),
-.my-root :is(
-  .my-git-file, .my-git-row, .my-git-body-toggle, .my-git-hash-chip,
-  .my-git-ws-group-toggle, .my-git-ws-group-action, .my-git-ws-quick-btn,
-  .my-git-repo-tree-folder, .my-git-repo-tree-toggle, .my-git-tree-inline-action
-):enabled:active {
+.my-root .my-git-repo-tree-row:has(.my-git-repo-tree-hit:active) {
   background-color: var(--my-bg-layer-transparent-active);
   transition-duration: var(--my-motion-press);
 }
 
-.my-root :is(.my-git-ws-file-hit, .my-git-repo-tree-hit):focus-visible {
+.my-root :is(.my-git-repo-tree-hit):focus-visible {
   outline: var(--my-focus-width) solid var(--my-focus-ring);
   outline-offset: calc(-1 * var(--my-focus-width));
   border-radius: var(--my-control-radius);

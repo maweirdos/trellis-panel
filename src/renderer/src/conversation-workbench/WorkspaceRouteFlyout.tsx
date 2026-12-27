@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { usePresence } from '@/my/motion'
+import { MOTION_NORMAL_MS, prefersReducedMotion, usePresence } from '@/my/motion'
 import { useEscLayer } from '@/utils/use-esc-layer'
 
 const OPEN_DELAY_MS = 200
@@ -71,7 +71,11 @@ export function useRouteFlyout(enabled: boolean, held: boolean): RouteFlyoutCont
 interface Place { readonly left: number; readonly top: number; readonly width: number; readonly maxHeight: number }
 
 /** 卡片左侧的浮层；左边放不下时收窄，再不够就落在触发区下方。 */
-function placeBeside(card: DOMRect, anchor: DOMRect): Place {
+function placeBeside(column: HTMLElement, anchor: DOMRect): Place {
+  // Where the column rests, not where its entrance has carried it so far.
+  const frame = column.offsetParent?.getBoundingClientRect()
+  const left = (frame?.left ?? 0) + column.offsetLeft
+  const card = { left, top: (frame?.top ?? 0) + column.offsetTop, right: left + column.offsetWidth }
   const room = card.left - GAP - EDGE
   if (room >= MIN_WIDTH) {
     const width = Math.min(WIDTH, room)
@@ -82,15 +86,16 @@ function placeBeside(card: DOMRect, anchor: DOMRect): Place {
   return { left: Math.max(EDGE, card.right - width), top, width, maxHeight: Math.min(MAX_HEIGHT, window.innerHeight - top - EDGE) }
 }
 
-export function WorkspaceRouteFlyout({ control, anchorRef, returnFocusRef, header, footer, children }: {
+export function WorkspaceRouteFlyout({ control, anchorRef, returnFocusRef, contentKey, header, children }: {
   readonly control: RouteFlyoutControl
   readonly anchorRef: RefObject<HTMLElement | null>
   readonly returnFocusRef: RefObject<HTMLElement | null>
+  /** Names what is on show; when it changes, the surface grows or shrinks to the new contents. */
+  readonly contentKey: string
   readonly header: ReactNode
-  readonly footer: ReactNode
   readonly children: ReactNode
 }): JSX.Element | null {
-  const { open, close, pin } = control
+  const { open, close, pin, hover } = control
   const presence = usePresence(open)
   const surfaceRef = useRef<HTMLDivElement | null>(null)
   const [place, setPlace] = useState<Place | null>(null)
@@ -100,7 +105,7 @@ export function WorkspaceRouteFlyout({ control, anchorRef, returnFocusRef, heade
     const anchor = anchorRef.current
     const card = anchor?.closest<HTMLElement>('.cwp-floating-card')
     if (!anchor || !card) return
-    const update = (): void => setPlace(placeBeside(card.getBoundingClientRect(), anchor.getBoundingClientRect()))
+    const update = (): void => setPlace(placeBeside(card, anchor.getBoundingClientRect()))
     update()
     const observer = new ResizeObserver(update)
     observer.observe(card)
@@ -110,6 +115,27 @@ export function WorkspaceRouteFlyout({ control, anchorRef, returnFocusRef, heade
       window.removeEventListener('resize', update)
     }
   }, [anchorRef, presence.mounted])
+
+  const height = useRef(0)
+  useLayoutEffect(() => {
+    const surface = surfaceRef.current
+    if (!surface) { height.current = 0; return }
+    const [from, to] = [height.current, surface.offsetHeight]
+    if (!from || Math.abs(from - to) < 1 || prefersReducedMotion()) return
+    surface.dataset.resizing = 'true'
+    const animation = surface.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: MOTION_NORMAL_MS, easing: getComputedStyle(surface).getPropertyValue('--my-ease-spring').trim() })
+    const settle = (): void => { delete surface.dataset.resizing }
+    animation.onfinish = settle
+    return () => { animation.cancel(); settle() }
+  }, [contentKey])
+  // The height before the next change, whatever made it what it is.
+  useEffect(() => {
+    const surface = surfaceRef.current
+    if (!presence.mounted || !surface) return
+    const observer = new ResizeObserver(() => { height.current = surface.offsetHeight })
+    observer.observe(surface)
+    return () => { observer.disconnect(); height.current = 0 }
+  }, [presence.mounted])
 
   useEscLayer(open, { kind: 'overlay', id: 'workspace-route-flyout', onClose: close, returnFocusRef })
 
@@ -132,15 +158,15 @@ export function WorkspaceRouteFlyout({ control, anchorRef, returnFocusRef, heade
       ref={surfaceRef}
       className="cwr-flyout"
       role="dialog"
-      aria-label="代码改动"
+      aria-label="代码"
       data-state={presence.state}
       aria-hidden={presence.state === 'closing' || undefined}
       style={place ? { left: place.left, top: place.top, width: place.width, maxHeight: place.maxHeight } : { opacity: 0 }}
       onPointerDown={pin}
+      {...hover}
     >
       <div className="cwr-flyout-head">{header}</div>
-      <div className="cwr-flyout-body my-scrollbar">{children}</div>
-      {footer}
+      {children}
     </div>,
     root,
   )

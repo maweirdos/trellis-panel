@@ -200,6 +200,7 @@ export const JIRA_WORKSPACE_METHODS = [
 export const EXTERNAL_WORK_METHODS = [
   'external.work.capabilities',
   'external.work.projects',
+  'external.work.metadata',
   'external.work.listItems',
   'external.work.getItem',
   'external.work.listActions',
@@ -358,6 +359,7 @@ export const PROVIDER_READ_METHOD_NAMES = [
   'jenkins.workspace.deliveryRead',
   'external.work.capabilities',
   'external.work.projects',
+  'external.work.metadata',
   'external.work.listItems',
   'external.work.getItem',
   'external.work.listActions',

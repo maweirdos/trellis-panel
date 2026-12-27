@@ -922,11 +922,11 @@
   background: var(--my-bg-canvas);
 }
 
-/* 任务伴随舞台单层轻顶栏：锁定 36px 单行不换行，通过完整 min-width: 0 + overflow 链杜绝分栏宽度下与右侧按钮相撞 */
+/* 任务伴随舞台单层轻顶栏：高度与右侧面板共用同一令牌，单行不换行，通过完整 min-width: 0 + overflow 链杜绝分栏宽度下与右侧按钮相撞 */
 .my-root .te-stage .acp-workspace-header {
   container-type: inline-size;
-  height: 36px;
-  min-height: 36px;
+  height: var(--my-workspace-header-height);
+  min-height: var(--my-workspace-header-height);
   flex-wrap: nowrap;
   padding: 0 var(--my-space-14);
   gap: var(--my-space-8);

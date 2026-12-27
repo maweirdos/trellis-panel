@@ -439,10 +439,7 @@ export function registerIpc(deps: WindowDeps): void {
     'git-workspace',
     collectChannels(ipcInvoke.gitWorkspace),
     () => import('./git-workspace'),
-    (mod) => mod.registerGitWorkspaceIpc({
-      ...deps,
-      resolveTaskContext: async (query, expected) => (await ensureTaskWorkspace()).resolveContext(query, expected)
-    })
+    (mod) => mod.registerGitWorkspaceIpc(deps)
   )
 
   registerLazyIpc(

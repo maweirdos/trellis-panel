@@ -342,10 +342,12 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
   without an fsync durability guarantee, so power loss can still leave the marker or
   either file unconfirmed; do not claim cross-file crash atomicity.
 - `src/shared/acp-runtime-catalog.ts` 的 `ACP_PRESETS` 定义四个允许 `[1, 2]`
-  的主对话实例。`gemini` 运行 `gemini --acp`，`dsh` 运行 `dsh --profile acp`，
-  `pi-acp` 运行社区适配器并锁定独立 Pi CLI，`zcode` 默认由随包 `zcode-acp`
-  连接所选 `zcode app-server --stdio`。原生 `pi` 只使用 SDK。新连接直接
-  协商，原 `acp-v1-bridge` 记录仅作历史证据，保留原进程的停止与回收权。
+  的主对话实例。`antigravity` 运行 `agy acp`（复用宿主机 `agy login` 会话，
+  要求 `agy >= 1.5.1`，拒绝 `.cmd`/`.bat`/脚本与 `gemini` 误选），`dsh` 运行
+  `dsh --profile acp`，`pi-acp` 运行社区适配器并锁定独立 Pi CLI，`zcode` 默认由
+  随包 `zcode-acp` 连接所选 `zcode app-server --stdio`。原生 `pi` 只使用 SDK。
+  新连接直接协商，原 `acp-v1-bridge` 与历史 `gemini` 记录仅作历史证据，
+  保留原进程的停止与回收权。
 - 设置探测和对话启动使用 `resolveBuiltinAcpLaunch`。手选路径失效时停止，
   避免另一份同名程序接管。Windows npm 入口核实包名、`bin` 和物理脚本路径，
   再交给独立 Node 启动。保持 `local-*` 的原生可执行文件及来源校验。每次
@@ -353,9 +355,11 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
   首次生成的默认配置不改变身份，账号或自定义配置变化时必须阻止复用。
 - v1 配置响应使用 `id`，写入使用 `configId`，分组 `group` 在驱动边界
   转为 `groupId`。只接受唯一的模型选择器和不重复的候选值。仅有 `models`
-  时保留 `availableModels` 与 `currentModelId`。Gemini 指定模型用独立
-  `--model` 参数启动并核对当前值。`session/set_model` 返回空对象不能证明切换。
-  配置结果未知时冻结派发。审批携带原始 `optionId`，禁止按同类决定取首项。
+  时保留 `availableModels` 与 `currentModelId`。`session/set_model` 返回空对象不能证明切换。
+  与当前状态完全一致的 `config_option_update` 回推通知必须幂等忽略，
+  禁止递增 `revision` 或错误清空 `PerModelEffortCatalog` 缓存导致后续 `set_config_option` 误报冲突。
+  配置结果未知时冻结派发。审批携带原始 `optionId`，禁止按同类决定取首项；
+  `interaction_*` 权限项映射为单选提问，`elicitation/create` 支持 `qN` 数值排序、`_other` 折叠与 `array`/`anyOf` 多选。
 - ZCode 内置适配器只展示原生目录中可用的模型。`zcode.thoughtLevel` 的候选值按模型 ID
   匹配。回合结束后服务端可能递增 `stateRevision` 而不发配置通知。下一次
   改配置或发送前用 `session/read` 核对原会话、模型和思考档位，再携带
@@ -374,7 +378,11 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
   写入 `model` 并核对回执，绑定和派发都要求当前模式为 `guarded`。
   目录候选和选模回执不能证明订阅或推理权限。切换适配器时重新获取目录，
   保留完整原生选择器及历史绑定，禁止在 `/` 和 `\` 分隔符间自动转换。
-- Gemini 的启动与目录指纹包含工程设置、可能生效的环境文件和信任配置。
+- Antigravity (`antigravity`) 正常启动与 `--version` 探测必须注入
+  `AGY_CLI_DISABLE_AUTO_UPDATE=true` 与 `NO_BROWSER=true`（防止 Windows 后台更新器闪框与拉起浏览器）；
+  单文件 `agy.exe` 体积超过 256 MiB，启动指纹哈希上限为 768 MiB；
+  对话驱动在 `initialize` 后必须显式调用 `authenticate`（按环境变量匹配 `gemini-api-key` / `agent-platform` / `oauth-personal`），否则 `session/new` 不返回 `model` 与 `thought_level`；
+  仅标准官方可写路径（`%LOCALAPPDATA%\agy\bin\agy.exe` / `~/.local/bin/agy`）允许经 `setupAcpRuntime('antigravity')` 去除 `AGY_CLI_DISABLE_AUTO_UPDATE` 后执行 `agy update`，未安装或自定义路径禁止走 npm。
   本地登记文件损坏只影响本地扩展的发现，保留文件并报告原因。
 - `setupAcpRuntime(id)` 只在用户点击安装或升级时调用。使用已验证的外部
   Node 和 npm，核对全局前缀、已有来源与目标版本，再安装精确版本。超时
@@ -388,8 +396,9 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
   只允许带密码的本机回环服务，需用 `server.info` 确认 v2 版本。
 - `ConversationDriverDescriptor.catalogWarning` 只描述目录不完整的原因。
   ZCode 的 `_meta.cruxZcodeProviderLabel` 用于展示分组，选模保留原始 ID。
-  DSH 仅在需要完整目录时用独立临时会话补齐思考档位，结束时关闭该会话。
-  同一连接按模型 ID、分组和名称复用已确认的档位，配置通知使缓存失效。
+  DSH 与 Antigravity 通过共享的 `PerModelEffortCatalog` 在需要完整目录时用独立临时会话补齐思考档位，结束时关闭该会话；
+  探测会话的 `config_option_update` 仅更新探测配置本身，不得使主缓存失效。
+  同一连接按模型 ID、分组和名称复用已确认的档位，仅实质变化的配置通知使缓存失效。
   `reasoning_effort` 的空字符串表示供应商默认值，写回时保留原值。
 - `services/acp/connection-probe.ts` implements 测试连接: it spawns the real
   launch argv, sends exactly one ACP `initialize` over NDJSON (30s for the four
@@ -565,7 +574,8 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
 | Foreign active root / request | `E_DENIED`; owner unchanged; historical foreign resume returns `E_NOT_FOUND` |
 | Busy, occupied directory, duplicate restore, connection cap | `E_CONFLICT`; preserve draft and owner |
 | Missing adapter/Node, bad profile/cwd/task/option | Explicit setup/validation error; no hidden download or replacement |
-| Gemini 握手前输出终端 OAuth 授权提示 | 提示在 Gemini CLI 登录，不回显授权地址，其他非法帧仍拒绝 |
+| Antigravity 握手/认证输出终端 OAuth 授权链接或 `No browser is available here` | 拦截并提示在终端运行 `agy login`，剥离授权地址，其他非法帧仍拒绝 |
+| Antigravity CLI 版本低于 `1.5.1` | 标记 `incompatible` 并提示升级 `agy`，标准可写安装保留一键升级入口 |
 | OpenCode CLI 缺失且未配置服务 | 显示安装或指定 CLI 路径，禁止 ACP 握手 |
 | ZCode 订阅无法确认 | 保留原生服务返回的可用模型与原因，禁止补造 GLM 选项 |
 | Invalid or ambiguous original option ID | `E_INVALID_ARG`; legitimate request stays pending |
@@ -583,7 +593,7 @@ Material snapshots distinguish sourceRevision/includedRevision/sourceBytes/inclu
 
 ## 5. Good / Base / Bad Cases
 
-DSH 只有当前模型返回思考档位时，逐项校验其他模型。单项缺少证据时保留该模型并标明未确认，禁止复制首个模型的档位。
+DSH 与 Antigravity 只有当前模型返回思考档位时，逐项校验其他模型。单项缺少证据时保留该模型并标明未确认，禁止复制首个模型的档位。
 
 - Image input: good is image-only content arriving on the ACP wire and in saved user-message history; base is an unsupported engine rejecting before publication; bad is dropping the image or replacing it with a local path/text assertion.
 
@@ -1025,7 +1035,7 @@ connection reservations, verified-idle candidates, recent-use pinning, and an
 atomic release claim. Existing `killOwned` / `closeOwned` / ACP shutdown /
 Windows Job cleanup remain the only process-termination authorities.
 
-Current family declarations are explicit for Codex, Claude, OpenCode, DSH,
+Current family declarations are explicit for Codex, Claude, OpenCode, Antigravity, DSH,
 ZCode, Pi, and unknown/legacy records. All currently supported launch paths use
 independent process owners (`sharedProcess:false`,
 `runtimeThreadCapacity:1`). Shared-process or multi-thread capacity may only be

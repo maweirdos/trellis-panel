@@ -142,12 +142,15 @@ export class AcpSessionConfig {
     }
   }
 
-  update(options: readonly SessionConfigOption[]): void {
-    if (options.some(option => option.category === 'model')) this.legacy = undefined
+  update(options: readonly SessionConfigOption[]): boolean {
+    const clearsLegacy = this.legacy !== undefined && options.some(option => option.category === 'model')
+    if (!clearsLegacy && JSON.stringify(this.options) === JSON.stringify(options)) return false
+    if (clearsLegacy) this.legacy = undefined
     this.options = options
     this.revision++
     this.cached = undefined
     this.observedAt = new Date().toISOString()
+    return true
   }
 
   catalog(): ModelCatalog {

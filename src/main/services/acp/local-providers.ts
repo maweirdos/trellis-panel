@@ -9,7 +9,7 @@ import { RESERVED_RUNTIME_IDS } from './runtime-catalog'
 const MAX_PROVIDERS = 64
 const RESERVED_PROVIDER_IDS = RESERVED_RUNTIME_IDS
 const WINDOWS_EXECUTABLE_EXTENSIONS = new Set(['.exe', '.cmd', '.bat'])
-const PREVIOUSLY_REGISTERABLE_IDS = new Set(['gemini', 'pi-acp'])
+const PREVIOUSLY_REGISTERABLE_IDS = new Set(['gemini', 'pi-acp', 'antigravity'])
 
 export class LocalProviderValidationError extends Error {
   constructor(message: string) { super(message); this.name = 'LocalProviderValidationError' }

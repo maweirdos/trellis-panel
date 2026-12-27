@@ -4,23 +4,35 @@
 
 Ordinary conversations and authorized tasks use `ConversationWorkbench`. The host supplies the conversation scope. The composer stays mounted when the first message is admitted or when the user selects another thread. Drafts, controls and reading positions use the host scope and thread identity.
 
-### Workspace card and code route
+### Workspace cards and Git flow
 
-`workspaceRouteStore.ts` is the only reader of repository state for the floating card and the changes drawer; `buildRoute` turns it into the one answer to where the code is now. Neither surface may derive its own step.
+A card is there only while it holds something. The code card is always present; the activity card holds what asks for the user and what is running; the artifact card holds what this conversation made. No card repeats what the composer, the header or another card already shows. `workspaceRouteStore.ts` is the only reader of repository state for the card, the flyout, the side panel, the space Git page and the Git window; `useGitView` turns it into what can be done now. No surface derives its own step.
 
-- The route holds stops only (changes, local, remote, PR, base). Commits and checks are contents of a stop, never nodes on the line, so the line has one direction. Passed is solid, the next stretch is a coloured dashed line with an arrow, the rest is grey. Unread state is grey, never done.
-- Each action sits in the row of the stop it brings the code to: bring back or commit at local, pull and push at remote, create at PR. `offers` in `useWorkspaceRouteView` is the only list of them; there is no split button and no second entry for the same step. One of them is solid; the card's button turns soft while the flyout shows the same step.
-- Changes run on the left line and turn inwards into the main line below the files. With no files at hand there is one line.
-- A commit names its files (`git.commit` requires `paths`) and leaves everything else staged as it was. The default choice is the files this conversation changed. A push leaves the computer and keeps its native confirmation; a PR is confirmed by the form that shows its branches and text.
-- A merged PR describes the branch only while its head is the branch's head.
-- `WorkspaceRouteMap` is the one place to work with changes. The card shows it in `WorkspaceRouteFlyout` on hover or click, and the drawer is the same map pinned to the side; choices, message and range live in the store so moving between them loses nothing. The card steps aside while the drawer shows changes.
-- Everything Git happens on the route: a step that needs details unfolds its form under its own stop (`RouteForms`, state in the store). Bringing a copy back runs in place when nothing stands in the way; conflicts, branch and version differences open the delivery dialog.
-- Discard and stash share one operation (`git.shelve`): the named files are saved as a native stash commit first and removed only if they still match it. Stashes go to the repository's stash list, discarded files to `refs/worktree/crux/discarded/` for 7 days, at most 20. Both offer undo at once and stay listed in `RouteShelf`, a bar at the bottom of the drawer and the flyout, outside the route. An isolated copy lists only its own branch's entries. Other files and their staging are never touched. Restoring writes nothing when any file would collide.
-- Files, select-all and the commit box are one block with one left and right edge (`--cwr-edge`); forms use the same edges. On the card every hover block spans the full row, like the route strip above it.
+- Git has one set of components, in `src/renderer/src/my/git/`. Every surface shows the same two pages through `GitTabs`: changes (`GitWork`, beside a diff in `GitChanges`) and history (`GitHistory`). A new place for Git composes these; it never brings its own file list, commit box, diff, branch form or IPC.
+- A conversation names its `threadId`. A repository opened on its own leaves it out: `conversationProjectWorkbench` then checks the folder instead of a conversation, every changed file belongs to the next commit, and the message is not drafted because no engine is bound.
+- `GraphNode` draws every mark of the history and of `GitMap`: a dashed ring is not committed, a hollow ring is where the branch stands, a dot is behind, a pale ring is still to come. The work runs in lane 0, its source branch in lane 4. A ring is large only when something stands inside it. `useHistoryRefresh` rereads the commits after any page moved the branch.
+- The background service restarts with the app. Checking the conversation only reads, so a check it cut off is made again (`readThroughRestart`); its own wording is never shown.
+- The flyout is not a DOM child of its row. Both carry the same hover handlers, or moving into it closes it.
+
+- A copy is a place that holds several repositories; a branch is a line inside one. The copy is named once, on its card, by its icon and title. Its main repository carries the project's name, never the folder's (`repoName`). Actions on the copy are in the card's menu, actions on the work are at its stops.
+- `GitMap` shows the source branch as one line and the work as another that leaves it, passes commit, push and request, and comes back. Commits the source gained belong to the source line, never to the work's own stops. A branch that merges nowhere is a single line. A solid line is drawn only once a stop is behind (`stopsOf`).
+- The map is also the navigation. `GitWork` shows the contents of one stop and the single action for it, and both the flyout and the panel show the same `GitWork`. Choosing nothing follows the work; a step that moves the code on returns to that (`ADVANCING`).
+- One number: the files to commit, the count at the stop, on the button and on the card are all `chosen`. In a copy every file belongs to the task. Elsewhere, files of other conversations are held apart below and never hold back the next step.
+- Files are grouped by module; the heading says what they share, a row only what tells it apart (`groupFiles`). A changed file carries no mark; new, deleted and renamed ones do. Tests come last and quieter.
+- Repositories with nothing uncommitted and nothing unpushed are not listed on the card; the repository menu still reaches them. Unless one was chosen, the repository this conversation last worked in comes first (`recentFolders`, `inspect.near`).
+- Files changed on both sides are said before pulling (`arriving.touches`). They usually still merge, so pulling comes first; only a real clash is offered to the conversation.
+- Rounds are a filter on the file list. There is no separate branch comparison.
+- Cleaning a copy is offered only once nothing in any of its repositories is undelivered. Handing a task to testing is offered on the card once its code left this computer and no check failed; the menu always has it.
+- A commit names its files and leaves everything else staged as it was. The latest unpushed commit can be taken back or corrected; merge commits cannot.
+- Pushing to the branch's own remote asks nothing. A branch others share (`isSharedBranch`) is confirmed in place with its target shown, and the main process refuses it without `shared`.
+- Pulling works over uncommitted files. When the incoming commits touch none of them they stay where they are; otherwise they are set aside and put back. Both merges are tried in the object database first: a clash changes nothing, names the files and can be handed to the conversation.
+- `revision` covers what a user can see change, never the index file's own bytes: any program that runs `git status` rewrites those. When only something else moved, such as another copy's commit, the store repeats the action once on the state it just read.
+- After a push or a new request of a task's copy, `recordPublishedCode` tells the task.
+- Discard and stash share one operation (`git.shelve`): the named files are saved as a native stash commit first and removed only if they still match it. Stashes go to the repository's stash list, discarded files to `refs/worktree/crux/discarded/` for 7 days, at most 20. Both offer undo at once and stay listed in `RouteShelf`. An isolated copy lists only its own branch's entries. Restoring writes nothing when any file would collide.
+- A merged request describes the branch only while its head is the branch's head.
 - A file unfolds its diff in place and the list stays. The full diff is a separate action.
 - The commit message is drafted only on request, by the conversation's own engine (`CommitMessageService` on `TextTaskRunner`). Protected files are named, never quoted. Text typed meanwhile wins over the draft.
-- `projectDeliveryStep` decides the step of a task's code on every page. An isolated copy without it would offer a commit instead of bringing it back.
-- An isolated copy uses the delivery model's action and lists every file, because bringing it back takes them all.
+- One Git process costs about 0.1 s on Windows. Before adding a read to a write procedure, count its processes; repeated ownership and HEAD checks are answered from files.
 
 Use `conversation-storage.ts` for work-root selection and `workbench-persistence.ts` for scoped lists, selected threads, roles, pending commands and side cleanup. Keep existing storage keys. Persist up to 60 summaries per scope for 24 hours. Never restore approval counts from disk. Validate commands before reuse and treat missing or corrupt storage as unavailable.
 

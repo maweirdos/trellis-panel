@@ -10,7 +10,7 @@
   background: var(--my-bg-canvas);
 }
 
-/* ---------------- 左栏导航（对齐 SettingsNavigation / 全站侧栏基线） ---------------- */
+/* ---------------- 左栏导航（严格对齐 SettingsNavigation 与 Windows 400 锐利中文字重） ---------------- */
 .my-root .integration-sidebar {
   min-height: 0;
 }
@@ -81,8 +81,9 @@
   margin: 0 0 var(--my-space-4);
   padding-inline: var(--my-space-10);
   color: var(--my-txt-tertiary);
-  font-size: var(--my-text-xs);
+  font-size: var(--my-text-2xs);
   font-weight: var(--my-weight-normal);
+  letter-spacing: 0.03em;
   line-height: var(--my-line-ui);
 }
 
@@ -113,11 +114,13 @@
 }
 
 .my-root .integration-nav-item[aria-current='page'] {
-  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-primary);
+  font-weight: var(--my-weight-normal);
 }
 
 .my-root .integration-nav-item:active {
   background: var(--my-bg-navigation-selected);
+  transition-duration: var(--my-motion-press);
 }
 
 .my-root .integration-nav-icon {
@@ -127,8 +130,10 @@
   width: var(--my-space-20);
   height: var(--my-space-20);
   color: var(--my-txt-icon-secondary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
 }
 
+.my-root .integration-nav-item:hover .integration-nav-icon,
 .my-root .integration-nav-item[aria-current='page'] .integration-nav-icon {
   color: var(--my-txt-icon-primary);
 }
@@ -146,9 +151,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: var(--my-space-4);
   min-width: var(--my-space-18);
   height: var(--my-space-18);
-  padding-inline: var(--my-space-5);
+  padding-inline: var(--my-space-6);
   border-radius: var(--my-radius-full);
   background: var(--my-bg-layer-3);
   color: var(--my-txt-tertiary);
@@ -156,9 +162,68 @@
   line-height: 1;
 }
 
-.my-root .integration-nav-badge.is-connected {
+.my-root .integration-nav-status {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--my-space-5);
+  height: var(--my-space-18);
+  padding-inline: var(--my-space-6);
+  border-radius: var(--my-radius-full);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
+}
+
+.my-root .integration-nav-status.is-dot-only {
+  width: var(--my-space-16);
+  padding-inline: 0;
+  background: transparent;
+}
+
+.my-root .integration-nav-status:not(.is-dot-only).is-success {
   background: var(--my-bg-success-subtle);
   color: var(--my-txt-success-primary);
+}
+
+.my-root .integration-nav-status:not(.is-dot-only).is-warning {
+  background: var(--my-bg-warning-subtle);
+  color: var(--my-txt-warning-primary);
+}
+
+.my-root .integration-nav-status:not(.is-dot-only).is-danger {
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-danger-primary);
+}
+
+.my-root .integration-nav-status:not(.is-dot-only).is-neutral {
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .integration-nav-status .my-knock-dot {
+  width: var(--my-space-6);
+  height: var(--my-space-6);
+}
+
+.my-root .integration-nav-status.is-dot-only.is-success .my-knock-dot {
+  box-shadow: 0 0 0 var(--my-space-2) var(--my-bg-success-subtle);
+}
+
+.my-root .integration-nav-status.is-dot-only.is-warning .my-knock-dot {
+  box-shadow: 0 0 0 var(--my-space-2) var(--my-bg-warning-subtle);
+}
+
+.my-root .integration-nav-status.is-dot-only.is-danger .my-knock-dot {
+  box-shadow: 0 0 0 var(--my-space-2) var(--my-bg-danger-subtle);
+}
+
+.my-root .integration-nav-status.is-neutral .integration-nav-indicator {
+  color: var(--my-txt-tertiary);
+}
+
+.my-root .integration-nav-count {
+  font-variant-numeric: tabular-nums;
 }
 
 .my-root .integration-nav-empty {
@@ -179,7 +244,7 @@
 .my-root .integration-nav-empty-title {
   color: var(--my-txt-primary);
   font-size: var(--my-text-sm);
-  font-weight: var(--my-weight-medium);
+  font-weight: var(--my-weight-normal);
 }
 
 .my-root .integration-brand-plate {
@@ -188,7 +253,7 @@
   padding: var(--my-space-2);
 }
 
-/* ---------------- 右栏主内容区（独立单滚动容器 + 居中阅读列） ---------------- */
+/* ---------------- 右栏主内容区（独立单滚动容器 + 宽适桌面阅读列） ---------------- */
 .my-root .integration-main {
   flex: 1;
   min-width: 0;
@@ -203,9 +268,15 @@
 .my-root .integration-main-inner {
   box-sizing: border-box;
   width: 100%;
-  max-width: calc(var(--my-settings-content-width) + var(--my-page-inset) * 2);
+  max-width: calc(920px + var(--my-page-inset) * 2);
   margin-inline: auto;
   padding: var(--my-settings-page-top) var(--my-page-inset) var(--my-page-bottom-inset);
+}
+
+@container (max-width: 680px) {
+  .my-root .integration-main-inner {
+    padding-inline: var(--my-space-16);
+  }
 }
 
 .my-root .integration-page {
@@ -214,66 +285,230 @@
 
 .my-root .integration-main .preference-section {
   background: var(--my-bg-panel);
+  border-color: var(--my-border-subtle);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
 }
 
-.my-root .integration-page .settings-page-heading h2 {
+/* ---------------- 总览：Linear / Raycast 风格集成目录中心 ---------------- */
+.my-root .integration-hub {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-24);
+  min-width: 0;
+}
+
+.my-root .integration-hub-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-12);
+  padding-bottom: var(--my-space-18);
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+
+.my-root .integration-hub-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-12);
+  min-width: 0;
+}
+
+.my-root .integration-hub-title {
+  margin: 0;
   font-size: var(--my-settings-title-size);
   line-height: var(--my-line-heading);
   font-weight: var(--my-weight-semibold);
   letter-spacing: var(--my-tracking-tight);
   color: var(--my-txt-primary);
-  overflow-wrap: anywhere;
 }
 
-.my-root .integration-ownership-grid {
+.my-root .integration-hub-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  height: var(--my-space-24);
+  padding: 0 var(--my-space-9);
+  overflow: hidden;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-panel);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.my-root .integration-hub-counter[data-has-active='true'] {
+  border-color: var(--my-border-success-subtle);
+  background: var(--my-bg-success-subtle);
+  color: var(--my-txt-success-primary);
+}
+
+.my-root .integration-hub-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+}
+
+.my-root .integration-hub-filter .my-segment {
+  width: auto;
+  min-width: var(--my-space-56);
+  padding-inline: var(--my-space-10);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
+}
+
+.my-root .integration-hub-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--my-space-10);
+  min-width: 0;
+}
+
+.my-root .integration-hub-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-8);
+  padding-inline: var(--my-space-2);
+}
+
+.my-root .integration-hub-group-title {
+  margin: 0;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-medium);
+  letter-spacing: 0.02em;
+}
+
+.my-root .integration-hub-group-count {
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-2xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.my-root .integration-catalog-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: var(--my-space-12);
+  gap: var(--my-space-10);
 }
 
-@container (min-width: 600px) {
-  .my-root .integration-ownership-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+@container (min-width: 580px) {
+  .my-root .integration-catalog-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
-.my-root .integration-directory-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  padding-block: var(--my-space-4);
-  margin-inline: calc(var(--my-space-16) * -1);
-}
-
-.my-root .integration-directory-item {
+.my-root .integration-catalog-card {
   position: relative;
   display: flex;
   align-items: center;
-  gap: var(--my-space-16);
+  gap: var(--my-space-14);
   min-width: 0;
-  padding: var(--my-space-16);
+  padding: var(--my-space-14) var(--my-space-16);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
   text-align: left;
-  border-radius: var(--my-radius-lg);
-  background: transparent;
-  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+  cursor: pointer;
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
 
-.my-root .integration-directory-item + .integration-directory-item::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  inset-inline: var(--my-space-16);
-  border-top: 1px solid var(--my-border-subtle);
+.my-root .integration-catalog-card:hover {
+  border-color: var(--my-border-strong);
+  background: var(--my-bg-layer-2-hover);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-200);
 }
 
-.my-root .integration-directory-item:hover {
-  background: var(--my-bg-layer-1-hover);
+.my-root .integration-catalog-card:active {
+  background: var(--my-bg-layer-2-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
-.my-root .integration-directory-item:focus-visible {
+.my-root .integration-catalog-card:focus-visible {
   outline: var(--my-focus-width) solid var(--my-focus-ring);
   outline-offset: var(--my-space-2);
 }
 
+.my-root .integration-catalog-card[data-connected='true'] {
+  border-color: var(--my-border-subtle-1);
+}
+
+.my-root .integration-catalog-tile {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: var(--my-space-40);
+  height: var(--my-space-40);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+}
+
+.my-root .integration-catalog-tile > :is(img, span, svg) {
+  width: var(--my-space-22);
+  height: var(--my-space-22);
+}
+
+.my-root .integration-catalog-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--my-space-4);
+  min-width: 0;
+}
+
+.my-root .integration-catalog-top {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
+.my-root .integration-catalog-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-sm);
+  font-weight: var(--my-weight-normal);
+  line-height: var(--my-line-ui);
+}
+
+.my-root .integration-catalog-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  min-width: 0;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  line-height: var(--my-line-ui);
+}
+
+.my-root .integration-catalog-meta-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-root .integration-catalog-chevron {
+  flex-shrink: 0;
+  color: var(--my-txt-icon-tertiary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .integration-catalog-card:hover .integration-catalog-chevron {
+  color: var(--my-txt-icon-primary);
+}
+
+/* ---------------- 详情页：产品身份 Hero 与统一状态胶囊 ---------------- */
 .my-root .integration-provider-frame {
   width: 100%;
   margin-inline: auto;
@@ -289,16 +524,14 @@
   margin-inline: auto;
 }
 
-.my-root .integration-detail-drawer {
-  width: var(--my-integration-drawer-width);
-  max-width: 100%;
-}
-
 .my-root .integration-product-hero {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--my-space-16);
-  padding-bottom: var(--my-space-24);
+  padding-bottom: var(--my-space-20);
+  margin-bottom: var(--my-space-20);
+  border-bottom: 1px solid var(--my-border-subtle);
   text-align: left;
 }
 
@@ -309,22 +542,209 @@
   flex-shrink: 0;
   width: var(--my-space-48);
   height: var(--my-space-48);
-  border: 1px solid var(--my-border-subtle);
-  border-radius: var(--my-radius-lg);
+  border: 1px solid var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
   background: var(--my-bg-layer-3);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
 }
 
-.my-root .integration-product-tile > :is(img, span) {
+.my-root .integration-product-tile > :is(img, span, svg) {
   width: var(--my-space-28);
   height: var(--my-space-28);
+}
+
+.my-root .integration-product-heading-col {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--my-space-4);
+  min-width: 180px;
+}
+
+.my-root .integration-product-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-10);
+}
+
+.my-root .integration-product-title {
+  margin: 0;
+  font-size: var(--my-settings-title-size);
+  line-height: var(--my-line-heading);
+  font-weight: var(--my-weight-semibold);
+  letter-spacing: var(--my-tracking-tight);
+  color: var(--my-txt-primary);
+}
+
+.my-root .integration-product-subline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-height: calc(var(--my-text-xs) * var(--my-line-ui));
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  line-height: var(--my-line-ui);
+}
+
+.my-root .integration-hero-actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-8);
+  margin-left: auto;
+}
+
+.my-root .integration-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  height: var(--my-space-22);
+  padding: 0 var(--my-space-9);
+  overflow: hidden;
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  font-weight: var(--my-weight-normal);
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root :is(.integration-status-pill, .integration-hub-counter) .my-knock-dot,
+.my-root .integration-provider-sections .preference-row-hint .my-knock-dot {
+  width: var(--my-space-6);
+  height: var(--my-space-6);
+}
+
+.my-root :is(.integration-status-pill, .integration-hub-counter) .my-signal-pulse[data-pulse='online']::after,
+.my-root :is(.integration-status-pill, .integration-hub-counter) .my-signal-pulse[data-pulse='reconnecting']::after,
+.my-root .integration-provider-sections .preference-row-hint .my-signal-pulse[data-pulse='online']::after,
+.my-root .integration-provider-sections .preference-row-hint .my-signal-pulse[data-pulse='reconnecting']::after {
+  inset: 0;
+  border-width: 1px;
+}
+
+.my-root .integration-status-pill[data-tone='success'] {
+  border-color: var(--my-border-success-subtle);
+  background: var(--my-bg-success-subtle);
+  color: var(--my-txt-success-primary);
+}
+
+.my-root .integration-status-pill[data-tone='warning'] {
+  border-color: var(--my-border-warning-subtle);
+  background: var(--my-bg-warning-subtle);
+  color: var(--my-txt-warning-primary);
+}
+
+.my-root .integration-status-pill[data-tone='danger'] {
+  border-color: var(--my-border-danger-subtle);
+  background: var(--my-bg-danger-subtle);
+  color: var(--my-txt-danger-primary);
+}
+
+.my-root .integration-status-pill[data-tone='info'] {
+  border-color: var(--my-border-info-subtle);
+  background: var(--my-bg-info-subtle);
+  color: var(--my-txt-info-primary);
 }
 
 .my-root .integration-provider-sections {
   display: flex;
   flex-direction: column;
-  gap: var(--my-space-20);
+  gap: var(--my-space-16);
 }
 
+/* ---------------- 实例连接卡（去重、高信噪比、结构化元数据） ---------------- */
+.my-root .integration-instance-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-16);
+}
+
+.my-root .integration-instance-info {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--my-space-6);
+  min-width: 0;
+}
+
+.my-root .integration-instance-headline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
+}
+
+.my-root .integration-instance-name {
+  min-width: 0;
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-md);
+  font-weight: var(--my-weight-medium);
+  line-height: var(--my-line-ui);
+  overflow-wrap: anywhere;
+}
+
+.my-root .integration-instance-name.is-mono {
+  font-family: var(--my-font-mono);
+  font-size: var(--my-text-sm);
+}
+
+.my-root .integration-instance-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-6);
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+  line-height: var(--my-line-ui);
+}
+
+.my-root .integration-meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  height: var(--my-chip-height);
+  padding: 0 var(--my-space-7);
+  border: 1px solid var(--my-border-subtle);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-layer-3);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-2xs);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.my-root .integration-meta-chip.is-mono {
+  font-family: var(--my-font-mono);
+}
+
+.my-root .integration-meta-sep {
+  color: var(--my-txt-tertiary);
+  opacity: 0.45;
+  user-select: none;
+}
+
+.my-root .integration-instance-actions {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-6);
+}
+
+/* ---------------- 共享分组与条目行 ---------------- */
 .my-root .integration-section .preference-section-heading p {
   font-size: var(--my-text-item-description);
   font-weight: var(--my-weight-normal);
@@ -336,11 +756,34 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--my-space-16);
-  padding: var(--my-space-16) var(--my-space-20);
+  gap: var(--my-space-14);
+  padding: var(--my-space-14) var(--my-settings-panel-padding);
   border: 1px solid var(--my-border-subtle);
-  border-radius: var(--my-radius-lg);
-  background: var(--my-bg-layer-1);
+  border-radius: var(--my-radius-base);
+  background: var(--my-bg-panel);
+  box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
+}
+
+.my-root .integration-scope-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--my-space-10);
+  padding: var(--my-space-12) var(--my-settings-panel-padding);
+  border: 1px dashed var(--my-border-subtle-1);
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  color: var(--my-txt-tertiary);
+  font-size: var(--my-text-xs);
+}
+
+.my-root .integration-scope-capabilities {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--my-space-8);
+  min-width: 0;
 }
 
 .my-root .integration-list-row,
@@ -349,7 +792,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--my-space-12);
-  padding-block: var(--my-space-12);
+  padding-block: var(--my-space-10);
 }
 
 .my-root .integration-list-row + .integration-list-row,
@@ -361,21 +804,127 @@
   align-items: flex-start;
 }
 
-.my-root .integration-disclosure > summary {
-  width: fit-content;
-  cursor: pointer;
-  color: var(--my-txt-item-title);
-  font-size: var(--my-text-item-title);
-  font-weight: var(--my-weight-medium);
-  line-height: var(--my-line-ui);
+.my-root .integration-plan-trigger {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
 }
 
-.my-root .integration-disclosure > summary:focus-visible {
+.my-root :is(.integration-plan-trigger, .integration-history-toggle, .integration-disclosure > button) {
+  border-radius: var(--my-control-radius);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root :is(.integration-plan-trigger, .integration-history-toggle, .integration-disclosure > button):enabled:hover {
+  background-color: var(--my-bg-layer-transparent-hover);
+}
+
+.my-root :is(.integration-plan-trigger, .integration-history-toggle, .integration-disclosure > button):enabled:active {
+  background-color: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+.my-root :is(.integration-plan-trigger, .integration-history-toggle, .integration-disclosure > button):focus-visible {
   outline: var(--my-focus-width) solid var(--my-focus-ring);
   outline-offset: var(--my-space-2);
-  border-radius: var(--my-control-radius);
 }
 
+.my-root .integration-sync-step,
+.my-root .integration-job-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  color: var(--my-txt-tertiary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .integration-sync-step[aria-current='step'] {
+  color: var(--my-txt-primary);
+}
+
+.my-root .integration-job-status {
+  flex-shrink: 0;
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+}
+
+.my-root .integration-job-status[data-attention='true'] {
+  color: var(--my-txt-warning-primary);
+}
+
+/* ---------------- 集成编辑右侧抽屉（复用 Modal 托管，贴右全高 + 水平滑移进退场） ---------------- */
+.my-root .my-modal-backdrop:has(> .my-modal-panel > .integration-drawer) {
+  align-items: stretch;
+  justify-content: flex-end;
+  padding: 0;
+}
+
+.my-root .my-modal-panel:has(> .integration-drawer) {
+  height: 100%;
+  max-height: 100%;
+  max-width: 100%;
+  border-block: 0;
+  border-inline-end: 0;
+  border-radius: 0;
+}
+
+@starting-style {
+  .my-root .my-modal-panel[data-placement='center'][data-state='open']:has(> .integration-drawer) {
+    transform: translateX(var(--my-motion-shift-drawer));
+  }
+}
+
+.my-root .my-modal-panel[data-placement='center'][data-state='closing']:has(> .integration-drawer) {
+  transform: translateX(var(--my-motion-shift-drawer));
+}
+
+.my-root .integration-drawer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+.my-root .integration-drawer-header {
+  flex-shrink: 0;
+  padding: var(--my-space-20);
+  border-bottom: 1px solid var(--my-border-subtle);
+}
+
+.my-root .integration-drawer-title {
+  overflow: hidden;
+  color: var(--my-txt-primary);
+  font-size: var(--my-text-lg);
+  font-weight: var(--my-weight-medium);
+  line-height: var(--my-line-heading);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.my-root .integration-drawer-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--my-space-20);
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding: var(--my-space-20);
+}
+
+.my-root .integration-drawer-footer {
+  display: flex;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--my-space-8);
+  padding: var(--my-space-16) var(--my-space-20);
+  border-top: 1px solid var(--my-border-subtle);
+}
+
+/* ---------------- 认证方式分段控件 ---------------- */
 .my-root .integration-auth-methods {
   display: flex;
   width: 100%;
@@ -423,26 +972,29 @@
   outline-offset: var(--my-space-2);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .my-root .integration-directory-item {
-    transition: none;
+@container (max-width: 560px) {
+  .my-root .integration-hero-actions {
+    margin-left: 0;
+    width: 100%;
+  }
+
+  .my-root .integration-instance-actions {
+    width: 100%;
   }
 }
 
-.my-root .integration-sync-step {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--my-space-4);
-  color: var(--my-txt-tertiary);
-  transition: color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .integration-sync-step[aria-current='step'] {
-  color: var(--my-txt-primary);
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .my-root .integration-sync-step {
+  .my-root .integration-status-pill,
+  .my-root .integration-sync-step,
+  .my-root .integration-job-status,
+  .my-root :is(.integration-plan-trigger, .integration-history-toggle, .integration-disclosure > button),
+  .my-root .integration-catalog-card,
+  .my-root .integration-catalog-chevron,
+  .my-root .integration-nav-icon {
     transition: none;
+  }
+
+  .my-root .my-modal-panel[data-placement='center']:has(> .integration-drawer) {
+    animation: none !important;
   }
 }

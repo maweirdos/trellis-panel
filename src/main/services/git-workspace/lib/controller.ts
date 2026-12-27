@@ -6,13 +6,12 @@ import { commit } from '@main/services/git-workspace/procedures/commit'
 import { createBranch } from '@main/services/git-workspace/procedures/create-branch'
 import { fetchRemote } from '@main/services/git-workspace/procedures/fetch'
 import { integrate } from '@main/services/git-workspace/procedures/integrate'
-import { pullFastForward } from '@main/services/git-workspace/procedures/pull'
 import { push } from '@main/services/git-workspace/procedures/push'
 import { dropShelf, keepShelf, shelf, shelve, unshelve } from '@main/services/git-workspace/procedures/shelve'
-import { stage } from '@main/services/git-workspace/procedures/stage'
 import { status } from '@main/services/git-workspace/procedures/status'
 import { switchBranch } from '@main/services/git-workspace/procedures/switch-branch'
-import { unstage } from '@main/services/git-workspace/procedures/unstage'
+import { uncommit } from '@main/services/git-workspace/procedures/uncommit'
+import { update } from '@main/services/git-workspace/procedures/update'
 import { GitWorkspaceError, type GitWorkspaceOperationOptions, type GitWorkspaceProcedureContext, type RepositoryState } from '@main/services/git-workspace/types'
 import { resolveWorkcopy, assertWorkcopyObservation } from '@main/services/workcopy-use'
 import { acquireWorkcopyUse, releaseWorkcopyUse } from '@main/services/workcopy-use/client'
@@ -101,14 +100,11 @@ export class GitWorkspaceService {
   status(root: string, input?: unknown): Promise<GitWorkspaceStatusResult> {
     return status(root, input)
   }
-  stage(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
-    return stage(this.context('git-mutation', options), root, input, options)
-  }
-  unstage(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
-    return unstage(this.context('git-mutation', options), root, input, options)
-  }
   commit(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
     return commit(this.context('git-mutation', options), root, input, options)
+  }
+  uncommit(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
+    return uncommit(this.context('git-mutation', options), root, input, options)
   }
   shelf(root: string): Promise<GitWorkspaceShelfEntry[]> {
     return shelf(root)
@@ -129,6 +125,16 @@ export class GitWorkspaceService {
   integrate(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
     return integrate(this.context('tree-change', options), root, input, options)
   }
+  /** Pulls with uncommitted files in place: they are set aside, the branch moves, and they come back. */
+  update(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
+    return update({
+      context: this.context('git-mutation', options),
+      status: () => this.status(root),
+      shelve: value => this.shelve(root, value, options),
+      unshelve: value => this.unshelve(root, value, options),
+      integrate: (value, besideChanges) => this.integrate(root, value, { ...options, besideChanges }),
+    }, root, input, options)
+  }
   createBranch(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
     const request = gitWorkspaceCreateBranchSchema.safeParse(input)
     return createBranch(this.context(request.success && request.data.switchAfter ? 'tree-change' : 'git-mutation', options), root, input, options)
@@ -141,8 +147,5 @@ export class GitWorkspaceService {
   }
   fetch(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
     return fetchRemote(this.context('git-mutation', options), root, input, options)
-  }
-  pull(root: string, input: unknown, options: GitWorkspaceOperationOptions = {}): Promise<GitWorkspaceMutationResult> {
-    return pullFastForward(this.context('tree-change', options), root, input, options)
   }
 }

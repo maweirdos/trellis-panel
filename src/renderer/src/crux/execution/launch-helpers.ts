@@ -1,9 +1,11 @@
 import { getRuntimeInventorySnapshot } from '@/acp/useRuntimeInventoryRefresh'
 import { useCollaborationPlatform, type RuntimeLaunchConfig } from '@/crux/collaboration-platform-store'
+import { fetchSpaceRepoState, readCachedSpaceRepoState } from '@/crux/git/space-git-repos'
 import { matchDetectedRuntime, useLocalExecutionSlot, type LocalExecutionSlot } from '@/crux/local-execution-slot'
 import { useCrux } from '@/crux/store'
 import { projectRootKey } from '@/my/navigation'
 import type { CruxAgent, CruxCrew, CruxSnapshot, CruxTask } from '@shared/crux'
+import { normalizeAgentRuntimeKind, resolveSpaceWorkingDirectory, type SpaceRepoState } from '@shared/space-context'
 import {
   type LinkedSpaceTaskIdentity,
   type PanelIdentityMatch,
@@ -33,17 +35,71 @@ import { cruxTaskToLaunchSubject, type TaskLaunchSubject } from '@workspace/coll
 import { planLaunchBranches, type BranchPlan } from './launch-branches'
 import { useTaskExecutions } from './useTaskExecutions'
 
+function peekSpaceRepos(scopeKey: string | undefined, spaceId: string | undefined): SpaceRepoState | null {
+  if (!scopeKey || !spaceId || spaceId.startsWith('external:')) return null
+  const cached = readCachedSpaceRepoState(scopeKey, spaceId)
+  if (!cached) {
+    void fetchSpaceRepoState(scopeKey, spaceId)
+  }
+  return cached
+}
+
+useCrux.subscribe((state, prev) => {
+  if (
+    state.currentSpaceId &&
+    (state.currentSpaceId !== prev.currentSpaceId || state.workspaceContext.key !== prev.workspaceContext.key)
+  ) {
+    void fetchSpaceRepoState(state.workspaceContext.key, state.currentSpaceId, { force: true })
+  }
+})
+
 export type ExecutorChoice =
   | { key: string; kind: 'defined_agent'; agent: CruxAgent }
   | { key: string; kind: 'crew'; crew: CruxCrew }
 
 export type LaunchBlockerCode =
+  | 'SPACE_REQUIRED'
   | 'REPO_REQUIRED'
   | 'BRANCH_DECISION'
   | 'ENGINE_REQUIRED'
   | 'WORKTREE_UNSAFE'
   | 'SCOPE_ERROR'
   | 'TRANSIENT_ERROR'
+
+export interface TaskLaunchPrepareInput {
+  readonly choice: ExecutorChoice
+  readonly spaceId?: string
+  readonly rememberSpaceRule?: boolean
+}
+
+export type TaskLaunchPrepareResult =
+  | {
+      readonly ok: true
+      readonly linkedTask?: CruxTask
+      readonly snapshot?: CruxSnapshot
+      readonly targetSpaceId?: string
+    }
+  | { readonly ok: false; readonly error: string }
+
+export type TaskLaunchPrepareHandler = (input: TaskLaunchPrepareInput) => Promise<TaskLaunchPrepareResult>
+
+/** 解析当前启动主体对应的真实协作空间 ID（用于严格隔离 Agent、小队与空间仓库，避免 external:* 跳过空间上下文）。 */
+export function effectiveLaunchSpaceId(
+  subject?: Pick<TaskLaunchSubject, 'spaceId' | 'targetSpaceId'> | null,
+): string | null {
+  const target = subject?.targetSpaceId?.trim()
+  if (target && !target.startsWith('external:')) return target
+  const space = subject?.spaceId?.trim()
+  if (space && !space.startsWith('external:')) return space
+  return null
+}
+
+/** 校验执行者严格归属目标空间（防止跨空间选到其他空间的 Agent 或小队）。 */
+export function choiceBelongsToSpace(choice: ExecutorChoice, spaceId: string | null): boolean {
+  if (!spaceId || spaceId.startsWith('external:')) return true
+  if (choice.kind === 'defined_agent') return choice.agent.spaceId === spaceId
+  return choice.crew.spaceId === spaceId
+}
 
 export const INTENT_OPTIONS: ReadonlyArray<{
   readonly value: TaskExecutionIntent
@@ -212,20 +268,23 @@ export function pickPreferredEngineAndModel(
   }
 }
 
-/** 判断当前任务上下文是否存在可用的执行 Agent 或小队。 */
+/** 判断当前任务上下文是否存在可用的执行 Agent 或小队（严格按目标空间隔离）。 */
 export function hasLaunchExecutors(
   snapshot: CruxSnapshot | null | undefined,
   subject?: TaskLaunchSubject,
   task?: CruxTask,
 ): boolean {
-  const spaceId = subject?.spaceId ?? task?.spaceId ?? 'default'
-  const isExternal = spaceId.startsWith('external:')
-  const hasAgent = (snapshot?.agents ?? []).some(
+  const resolvedSpaceId = effectiveLaunchSpaceId(subject) ?? (task?.spaceId && !task.spaceId.startsWith('external:') ? task.spaceId : null)
+  if (subject?.needsSpaceSelection && !resolvedSpaceId) return false
+  const agents = (snapshot?.agents ?? []).filter(
     (agent) => agent.enabled && !agent.archived && !agent.exclusiveCrewId,
   )
+  const hasAgent = resolvedSpaceId
+    ? agents.some((agent) => agent.spaceId === resolvedSpaceId)
+    : agents.length > 0
   if (hasAgent) return true
   return (snapshot?.crews ?? []).some(
-    (crew) => !crew.archived && (isExternal || crew.spaceId === spaceId),
+    (crew) => !crew.archived && (!resolvedSpaceId || crew.spaceId === resolvedSpaceId),
   )
 }
 
@@ -261,15 +320,19 @@ export function listLaunchExecutors(
   readonly allAgents: readonly CruxAgent[]
   readonly definedCrews: readonly CruxCrew[]
 } {
-  const isExternal = subject.spaceId.startsWith('external:')
+  const resolvedSpaceId = effectiveLaunchSpaceId(subject)
+  if (subject.needsSpaceSelection && !resolvedSpaceId) {
+    return { spaceAgents: [], otherAgents: [], allAgents: [], definedCrews: [] }
+  }
   const enabled = (snapshot?.agents ?? []).filter(
     (agent) => agent.enabled && !agent.archived && !agent.exclusiveCrewId,
   )
-  const spaceAgents = isExternal ? enabled : enabled.filter((a) => a.spaceId === subject.spaceId)
-  const otherAgents = isExternal ? [] : enabled.filter((a) => a.spaceId !== subject.spaceId)
-  const allAgents = isExternal ? enabled : [...spaceAgents, ...otherAgents]
+  // 严格空间边界：确定目标空间后，只允许展示和选择该空间内的 Agent 与小队，绝不串台到其他空间。
+  const spaceAgents = resolvedSpaceId ? enabled.filter((a) => a.spaceId === resolvedSpaceId) : enabled
+  const otherAgents: readonly CruxAgent[] = []
+  const allAgents = spaceAgents
   const definedCrews = (snapshot?.crews ?? []).filter(
-    (crew) => !crew.archived && (isExternal || crew.spaceId === subject.spaceId),
+    (crew) => !crew.archived && (!resolvedSpaceId || crew.spaceId === resolvedSpaceId),
   )
   return { spaceAgents, otherAgents, allAgents, definedCrews }
 }
@@ -288,8 +351,8 @@ export function recommendLaunchAgent({
   subject, snapshot, sessions = useTaskExecutions.getState().sessions, agents = snapshot.agents,
   repoRoot, spaceId,
 }: LaunchAgentOptions): { agent: CruxAgent; reason?: string } | undefined {
-  const targetSpace = spaceId ?? subject.spaceId
-  const restricted = spaceId !== undefined || usesTeamTaskEntry(subject)
+  const targetSpace = spaceId ?? effectiveLaunchSpaceId(subject) ?? subject.spaceId
+  const restricted = !targetSpace.startsWith('external:') || usesTeamTaskEntry(subject)
   const candidates = agents.filter(agent => agent.enabled && !agent.archived && !agent.exclusiveCrewId &&
     (!restricted || agent.spaceId === targetSpace))
   if (!candidates.length) return undefined
@@ -307,10 +370,13 @@ export function recommendLaunchAgent({
       if (item.spaceId === targetSpace && item.projectId === task.projectId) projectTasks.set(item.id, item.createdAt)
     }
   }
-  // 只有任务自身或项目记忆能确定目标仓库。不能用某个候选自己的目录证明它匹配任务。
+  // 只有任务自身、空间绑定仓库或项目记忆能确定目标仓库。不能用某个候选自己的目录证明它匹配任务。
   const taskRepo = repoRoot || resolveExistingSessionRepo(sessions, subject)
+  const scopeKey = subject.workspaceKey ?? useCrux.getState().workspaceContext.key
+  const spaceRepos = peekSpaceRepos(scopeKey, targetSpace)
+  const spaceBoundRepo = resolveSpaceWorkingDirectory({ spaceRepos, preferRepo: true }).repoPath ?? ''
   const rememberedRepo = useCollaborationPlatform.getState().getProjectRepo(projectRepoMemoryKey(subject))
-  const repoKey = projectRootKey(taskRepo || rememberedRepo)
+  const repoKey = projectRootKey(taskRepo || spaceBoundRepo || rememberedRepo)
   const source = subject.externalRef
   const history = new Map<string, { project: boolean; repo: boolean; completed: number; used: number }>()
   for (const session of sessions) {
@@ -339,7 +405,7 @@ export function recommendLaunchAgent({
   let ranked = candidates.map(agent => {
     const past = history.get(agent.id)
     const { slot } = slots.resolveAgentSlot(agent.id, agent)
-    const directory = taskRepo || resolveAgentBoundRepo(agent, slot) || rememberedRepo
+    const directory = taskRepo || resolveAgentBoundRepo(agent, slot) || spaceBoundRepo || rememberedRepo
     const sameRepo = past?.repo && projectRootKey(directory) === repoKey
     const runtime = slot.runtimeId ? matchDetectedRuntime(inventory, slot.runtimeKind, slot.runtimeId) : undefined
     const available = runtime && runtime.enabled && runtime.available && !runtime.setupRequired &&
@@ -487,12 +553,13 @@ export function resolveUniqueLinkedSpaceTask(
 function buildLaunchBinding(
   subject: TaskLaunchSubject,
   snapshot: CruxSnapshot | null | undefined,
+  linkedTaskOverride?: CruxTask | null,
 ): TaskExecutionLaunchBinding | undefined {
   const ctx = useCrux.getState().workspaceContext
   if (ctx.key !== subject.workspaceKey) return undefined
-  const linked = isExternalPanelTask(subject)
+  const linked = linkedTaskOverride ?? (isExternalPanelTask(subject)
     ? resolveUniqueLinkedSpaceTask(snapshot, subject.externalRef)
-    : undefined
+    : undefined)
   const binding: TaskExecutionLaunchBinding = {
     ...(ctx.actorId ? { actorId: ctx.actorId } : {}),
     ...(ctx.connectionId ? { connectionId: ctx.connectionId } : {}),
@@ -515,7 +582,7 @@ export function usesTeamTaskEntry(subject: TaskLaunchSubject): boolean {
   return subject.workspaceKey !== 'local' && !isExternalPanelTask(subject)
 }
 
-/** 严格按「同任务/工单已有执行目录 -> Agent 绑定目录 -> 项目/空间记忆目录」三级解析，绝不兜底主面板仓库。 */
+/** 严格按「同任务已有执行目录 -> Agent 本机执行槽/绑定目录 -> 空间绑定仓库 -> 项目记忆目录」解析，绝不兜底主面板仓库。 */
 export function resolveCandidateRepo(
   sessions: readonly TaskExecutionSession[],
   subject: TaskLaunchSubject,
@@ -523,6 +590,7 @@ export function resolveCandidateRepo(
   slot: Pick<LocalExecutionSlot, 'workingDirectory' | 'localWorkdirPath'> | undefined,
   getProjectRepo: (key: string) => string | undefined,
   linkedTask?: LinkedSpaceTaskIdentity | null,
+  spaceRepos?: Pick<SpaceRepoState, 'defaultRepoPath' | 'selectedRepoPath' | 'repos'> | null,
 ): string {
   let effectiveLinked = linkedTask
   if (effectiveLinked === undefined && isExternalPanelTask(subject)) {
@@ -539,12 +607,28 @@ export function resolveCandidateRepo(
       }
     }
   }
-  return (
-    resolveExistingSessionRepo(sessions, subject, effectiveLinked)
-    || resolveAgentBoundRepo(policyAgent, slot)
-    || getProjectRepo(projectRepoMemoryKey(subject))
-    || ''
-  )
+  const existingRepo = resolveExistingSessionRepo(sessions, subject, effectiveLinked)
+  if (existingRepo) return existingRepo
+
+  const agentBoundRepo = resolveAgentBoundRepo(policyAgent, slot)
+  const effectiveSpaceId = effectiveLaunchSpaceId(subject)
+    ?? (isExternalPanelTask(subject) ? effectiveLinked?.spaceId : undefined)
+  const scopeKey = subject.workspaceKey ?? useCrux.getState().workspaceContext.key
+  const resolvedSpaceRepos = spaceRepos !== undefined
+    ? spaceRepos
+    : peekSpaceRepos(scopeKey, effectiveSpaceId)
+  const resolved = resolveSpaceWorkingDirectory({
+    explicitRepoPath: agentBoundRepo || null,
+    agentSlot: slot
+      ? {
+          workingDirectory: slot.workingDirectory === 'temp' ? 'managed' : slot.workingDirectory,
+          localWorkdirPath: slot.localWorkdirPath,
+        }
+      : null,
+    spaceRepos: resolvedSpaceRepos,
+    preferRepo: true,
+  })
+  return resolved.repoPath || getProjectRepo(projectRepoMemoryKey(subject)) || ''
 }
 
 export function buildExecutorPayload(
@@ -614,8 +698,9 @@ export function panelRuntimeMode(agentId: string | undefined, slot: LocalExecuti
   if (!agentId || !slot) return 'approval-required'
   // 必须通过 getAgentMeta 读取带默认值的完整配置（默认 approvalMode='auto'），避免未手动打开过设置页的 Agent 被误判为审批执行
   const meta = useCollaborationPlatform.getState().getAgentMeta(agentId)
-  if (meta.approvalMode === 'ask' || slot.approvalPolicy === 'on-request') return 'approval-required'
+  if (slot.approvalPolicy === 'on-request') return 'approval-required'
   if (slot.approvalPolicy === 'unless-trusted' || slot.approvalPolicy === 'auto-edit') return 'auto-accept-edits'
+  if (meta.approvalMode === 'ask') return 'approval-required'
   return slot.approvalPolicy === 'never' || slot.approvalPolicy === 'bypass' ||
     (slot.approvalPolicy === 'follow-runtime' && meta.approvalMode === 'auto') ? 'full-access' : 'approval-required'
 }
@@ -626,21 +711,40 @@ export function persistAgentRuntimeMode(
   mode: TaskExecutionRuntimeMode,
 ): void {
   const { updateAgentMeta } = useCollaborationPlatform.getState()
-  const { setAgentOverride } = useLocalExecutionSlot.getState()
+  const { agentOverrides, setAgentOverride } = useLocalExecutionSlot.getState()
+  const normalized = normalizeAgentRuntimeKind(runtimeKind)
+  const currentOverride = agentOverrides[agentId]
+  const runtimePatch =
+    !currentOverride?.runtimeKind || normalizeAgentRuntimeKind(currentOverride.runtimeKind) !== normalized
+      ? { runtimeKind: normalized ?? runtimeKind }
+      : {}
+
   if (mode === 'approval-required') {
     updateAgentMeta(agentId, { approvalMode: 'ask' })
-    setAgentOverride(agentId, { approvalPolicy: 'on-request' })
+    setAgentOverride(agentId, { ...runtimePatch, approvalPolicy: 'on-request' })
     return
   }
   if (mode === 'auto-accept-edits' || mode === 'auto') {
-    updateAgentMeta(agentId, { approvalMode: 'auto' })
-    setAgentOverride(agentId, {
-      approvalPolicy: runtimeKind === 'claude-code' ? 'auto-edit' : 'unless-trusted',
-    })
+    if (normalized === 'claudeCode') {
+      updateAgentMeta(agentId, { approvalMode: 'follow_runtime' })
+      setAgentOverride(agentId, { ...runtimePatch, approvalPolicy: 'auto-edit' })
+      return
+    }
+    if (normalized === 'codex') {
+      updateAgentMeta(agentId, { approvalMode: 'follow_runtime' })
+      setAgentOverride(agentId, { ...runtimePatch, approvalPolicy: 'unless-trusted' })
+      return
+    }
+    // pi / opencode / custom 不支持中间档自动改文件策略，保守退回审批执行，严禁静默提权至 full-access
+    updateAgentMeta(agentId, { approvalMode: 'ask' })
+    setAgentOverride(agentId, { ...runtimePatch, approvalPolicy: 'on-request' })
     return
   }
   updateAgentMeta(agentId, { approvalMode: 'auto' })
-  setAgentOverride(agentId, { approvalPolicy: 'follow-runtime' })
+  setAgentOverride(agentId, {
+    ...runtimePatch,
+    approvalPolicy: normalized === 'claudeCode' ? 'bypass' : 'never',
+  })
 }
 
 type PanelLaunchInput = {
@@ -660,15 +764,20 @@ type PanelLaunchInput = {
   maxConcurrency?: number
   userNote?: string
   delegatedByBot?: TaskExecutionLaunchRequest['delegatedByBot']
+  linkedTaskOverride?: CruxTask | null
 }
 
 export function buildPanelLaunch(input: PanelLaunchInput): TaskExecutionResult<TaskExecutionLaunchRequest> {
-  const { subject, snapshot, choice, engine, repo, intent, isolation, model, modelOptions } = input
+  const { subject, snapshot, choice, engine, repo, intent, isolation, model, modelOptions, linkedTaskOverride } = input
   const error = panelScopeError(subject) ?? panelSelectionError(engine, model, modelOptions)
   if (error) return { ok: false, error }
   if (intent !== 'implement' || isolation === 'readonly') return { ok: false, error: PANEL_READONLY_UNAVAILABLE }
   if (isolation === 'worktree' && (!repo.safeForWorktree || repo.childRepos?.some(child => !child.safeForWorktree))) {
     return { ok: false, error: '无法创建完整工作树。请选择其他仓库，或在高级选项中明确选择原地执行。' }
+  }
+  const targetSpaceId = linkedTaskOverride?.spaceId ?? effectiveLaunchSpaceId(subject)
+  if (!choiceBelongsToSpace(choice, targetSpaceId)) {
+    return { ok: false, error: '所选 Agent 或小队不属于当前任务所在空间，请重新选择。' }
   }
   const executor = buildExecutorPayload(choice, snapshot)
   const { workspaceKey } = subject
@@ -680,9 +789,12 @@ export function buildPanelLaunch(input: PanelLaunchInput): TaskExecutionResult<T
     input.baseBranch ? { overrides: { '.': { base: input.baseBranch } } } : {})
   if (branches.blocker) return { ok: false, error: branches.blocker }
   const baseBranch = branches.members.find(member => member.relPath === '.')?.baseBranch
-  const launchBinding = buildLaunchBinding(subject, snapshot)
+  const launchBinding = buildLaunchBinding(subject, snapshot, linkedTaskOverride)
+  const displaySpaceName = targetSpaceId
+    ? snapshot?.spaces.find(space => space.id === targetSpaceId)?.name
+    : snapshot?.spaces.find(space => space.id === subject.spaceId)?.name
   return { ok: true, data: {
-    workspaceKey, spaceId: subject.spaceId, spaceName: snapshot?.spaces.find(space => space.id === subject.spaceId)?.name,
+    workspaceKey, spaceId: subject.spaceId, spaceName: displaySpaceName,
     taskId: subject.taskId, taskCreatedAt: subject.taskCreatedAt, taskUpdatedAt: task?.updatedAt,
     taskTitle: subject.taskTitle, taskDescription: subject.taskDescription,
     acceptanceCriteria: subject.acceptanceCriteria, confirmedNotes: subject.confirmedNotes,
@@ -717,10 +829,18 @@ export async function launchQuickPanel(
   snapshot: CruxSnapshot | null | undefined,
   choice: ExecutorChoice,
   current: () => boolean = () => true,
+  prepareBeforeLaunch?: TaskLaunchPrepareHandler,
 ): Promise<TaskExecutionResult<TaskExecutionSession>> {
   const error = panelScopeError(subject)
   if (error) return { ok: false, code: 'SCOPE_ERROR', error }
   if (subject.defaultIntent !== 'implement') return { ok: false, code: 'SCOPE_ERROR', error: PANEL_READONLY_UNAVAILABLE }
+  if (subject.needsSpaceSelection) {
+    return { ok: false, code: 'SPACE_REQUIRED', error: '请先选择该工单归属的空间。' }
+  }
+  const targetSpaceId = effectiveLaunchSpaceId(subject)
+  if (!choiceBelongsToSpace(choice, targetSpaceId)) {
+    return { ok: false, code: 'SCOPE_ERROR', error: '所选 Agent 或小队不属于当前任务所在空间，请重新选择。' }
+  }
   const agent = resolvePolicyAgent(choice, snapshot)
   if (!agent) return { ok: false, code: 'SCOPE_ERROR', error: '请选择有可用 Agent 队长的小队。' }
   if (!current()) return { ok: false, code: 'TRANSIENT_ERROR', error: '工单或工作区已变化，请重新打开。' }
@@ -749,7 +869,13 @@ export async function launchQuickPanel(
   const meta = platform.getAgentMeta(agent.id)
   const runtimeMode = panelRuntimeMode(agent.id, slot)
   const isolation = meta.isolationMode === 'in_place' ? 'direct' : 'worktree'
-  const candidate = resolveCandidateRepo(store.sessions, subject, agent, slot, platform.getProjectRepo)
+  const linkedSpaceId = targetSpaceId
+    ?? (isExternalPanelTask(subject) ? resolveUniqueLinkedSpaceTask(snapshot, subject.externalRef)?.spaceId : undefined)
+  const spaceRepos = linkedSpaceId && !linkedSpaceId.startsWith('external:')
+    ? await fetchSpaceRepoState(subject.workspaceKey ?? initialCtx.key, linkedSpaceId, { force: true })
+    : null
+  if (!current() || !authorityUnchanged()) return { ok: false, code: 'TRANSIENT_ERROR', error: '工单或工作区已变化，请重新打开。' }
+  const candidate = resolveCandidateRepo(store.sessions, subject, agent, slot, platform.getProjectRepo, undefined, spaceRepos)
   if (!candidate) return { ok: false, code: 'REPO_REQUIRED', error: '请先选择工作目录。' }
   const inspected = await store.inspectRepo(candidate)
   if (!inspected.ok) return { ok: false, code: 'REPO_REQUIRED', error: inspected.error }
@@ -779,10 +905,27 @@ export async function launchQuickPanel(
   if (!engine) return { ok: false, code: 'ENGINE_REQUIRED', error: '未找到原引擎实例，请重新选择。' }
   const selectionErr = panelSelectionError(engine, picked.model, picked.modelOptions)
   if (selectionErr) return { ok: false, code: 'ENGINE_REQUIRED', error: selectionErr }
+
+  let effectiveSnapshot = snapshot
+  let preparedLinkedTask: CruxTask | undefined
+  if (prepareBeforeLaunch) {
+    const prepared = await prepareBeforeLaunch({
+      choice,
+      ...(linkedSpaceId ? { spaceId: linkedSpaceId } : {}),
+    })
+    if (!prepared.ok) return { ok: false, code: 'SCOPE_ERROR', error: prepared.error }
+    if (!current() || !authorityUnchanged()) {
+      return { ok: false, code: 'TRANSIENT_ERROR', error: '工单或工作区已变化，请重新打开。' }
+    }
+    preparedLinkedTask = prepared.linkedTask
+    if (prepared.snapshot) effectiveSnapshot = prepared.snapshot
+  }
+
   const request = buildPanelLaunch({
-    subject, snapshot, choice, repo, engine, model: picked.model, modelOptions: picked.modelOptions,
+    subject, snapshot: effectiveSnapshot, choice, repo, engine, model: picked.model, modelOptions: picked.modelOptions,
     intent: subject.defaultIntent, isolation, runtimeMode, skipInitialTurn: getPreferredSkipInitialTurn(),
     maxConcurrency: meta.concurrency, branches,
+    ...(preparedLinkedTask ? { linkedTaskOverride: preparedLinkedTask } : {}),
   })
   if (!request.ok) return { ok: false, code: 'TRANSIENT_ERROR', error: request.error }
   const latest = useCollaborationPlatform.getState()

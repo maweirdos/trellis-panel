@@ -29,6 +29,15 @@ export type HoverCardTarget =
 const GAP = 10
 const VIEWPORT_MARGIN = 12
 
+const TRAILER = /^[A-Z][\w-]*: \S/
+
+/** The message without its blank lines and the lines tools add at its end: the card shows a fixed number of lines. */
+function messageOf(body: string | undefined): string {
+  const parts = (body ?? '').trim().split(/\n\s*\n/)
+  while (parts.length > 0 && parts[parts.length - 1].split('\n').every((line) => TRAILER.test(line))) parts.pop()
+  return parts.join('\n').split('\n').map((line) => line.trimEnd()).filter(Boolean).join('\n')
+}
+
 export function CommitHoverCard({
   target,
   portalRoot,
@@ -117,7 +126,7 @@ export function CommitHoverCard({
               </svg>
             </span>
             <div className="min-w-0 flex-1">
-              <div className="truncate text-my-sm font-medium text-my-primary">工作区未提交更改</div>
+              <div className="truncate text-my-sm font-medium text-my-primary">未提交的更改</div>
               {current.uncommitted.conflicts && (
                 <div className="truncate text-my-xs text-my-danger-text">存在合并冲突</div>
               )}
@@ -164,28 +173,22 @@ export function CommitHoverCard({
             : humanCoAuthors.length > 0
               ? `与 ${humanCoAuthors.map((c) => c.name).join('、')} 协作`
               : commit.authorEmail || null
-          const branchDisplay =
-            branchLabel ??
-            refs.find((r) => r.kind === 'branch')?.name ??
-            refs.find((r) => r.kind === 'remote')?.name ??
-            activeBranch ??
-            'HEAD'
+          const message = messageOf(commit.body)
+          const branch = branchLabel ?? refs.find((ref) => ref.kind !== 'tag')?.name ?? activeBranch
           const isCopied = copiedHash === commit.hash
 
           return (
             <div className="my-git-hover-body">
               <div className="my-git-hover-head">
-                <CommitAvatar
-                  name={commit.author}
-                  email={commit.authorEmail}
-                  coAuthors={commit.coAuthors}
-                  size={30}
-                />
+                <CommitAvatar name={commit.author} email={commit.authorEmail} coAuthors={commit.coAuthors} size={30} />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-my-sm font-medium text-my-primary">{commit.author}</div>
                   {subtitle && <div className="truncate text-my-xs text-my-tertiary">{subtitle}</div>}
                 </div>
               </div>
+              <div className="my-git-hover-divider" />
+              <p className="my-git-hover-subject">{commit.subject || '（无提交说明）'}</p>
+              {message && <p className="my-git-hover-message">{message}</p>}
               <div className="my-git-hover-divider" />
               <dl className="my-git-hover-meta">
                 <div className="my-git-hover-row">
@@ -212,28 +215,26 @@ export function CommitHoverCard({
                       {stats ? (
                         <>
                           <span>{stats.files} 个文件</span>
-                          <span className="ml-1.5 text-my-success-text">+{stats.additions}</span>
-                          <span className="ml-1 text-my-danger-text">−{stats.deletions}</span>
+                          {stats.additions > 0 && <span className="ml-1.5 text-my-success-text">+{stats.additions}</span>}
+                          {stats.deletions > 0 && <span className="ml-1 text-my-danger-text">−{stats.deletions}</span>}
                         </>
-                      ) : (
-                        <span className="text-my-tertiary">合并提交</span>
-                      )}
+                      ) : '合并提交'}
                     </dd>
                   </div>
                 )}
                 <div className="my-git-hover-row">
                   <dt>提交于</dt>
-                  <dd title={new Date(commit.timestamp).toLocaleString()}>
-                    {formatReadableRelativeTime(commit.timestamp)}
-                  </dd>
+                  <dd title={new Date(commit.timestamp).toLocaleString()}>{formatReadableRelativeTime(commit.timestamp)}</dd>
                 </div>
-                <div className="my-git-hover-row">
-                  <dt>分支</dt>
-                  <dd className="flex items-center justify-end gap-1 truncate">
-                    <GitBranch size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                    <span className="truncate">{branchDisplay}</span>
-                  </dd>
-                </div>
+                {branch && (
+                  <div className="my-git-hover-row">
+                    <dt>分支</dt>
+                    <dd className="flex items-center justify-end gap-1 truncate">
+                      <GitBranch size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+                      <span className="truncate" title={branch}>{branch}</span>
+                    </dd>
+                  </div>
+                )}
               </dl>
             </div>
           )

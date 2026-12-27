@@ -7,7 +7,6 @@ import {
   ChevronRight,
   ChevronUp,
   Copy,
-  Database,
   ExternalLink,
   FileCheck2,
   FolderGit2,
@@ -16,22 +15,16 @@ import {
   Maximize2,
   MessageCircle,
   Minimize2,
-  MonitorCheck,
-  Plug,
   Plus,
   ScanEye,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
-  Terminal,
   X
 } from 'lucide-react'
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import { ToolBrandIcon } from '@/components/ToolBrandIcon'
 import { AgentAvatar, AgentAvatarPicker } from '@/crux/AgentAvatar'
-import { AppBrandIcon } from '@/crux/AppBrandIcon'
 import type {
-  AgentExtendedMeta,
   AgentMarketTemplate,
   IsolationMode,
   SkillMarketPreset
@@ -42,7 +35,7 @@ import {
   runtimeKindLabel
 } from '@/crux/local-execution-slot'
 import { Field, inputClass, Select } from '@/crux/ui'
-import { Button, Checkbox, DisclosureGrid, Segmented, Switch, Tooltip } from '@/my/ui'
+import { Button, Checkbox, DisclosureGrid, Segmented, Tooltip } from '@/my/ui'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import type {
   CruxAgent,
@@ -58,10 +51,8 @@ import {
   marketItemKey,
   matchInstalledSkill,
   matchInstalledTemplateAgents,
-  matchMountedConnectorAgents,
   parseNumberedSteps,
   workingDirectoryLabel,
-  type ConnectorPreset,
   type SelectedMarketItem,
   type SkillVisualKind
 } from './marketplace-catalog'
@@ -79,37 +70,6 @@ export function MarketSkillIcon({ kind, size = 18 }: { kind: SkillVisualKind; si
     case 'ui-check':
       return <ScanEye size={size} />
   }
-}
-
-export function MarketConnectorVisual({
-  connector,
-  size = 20,
-  tileClassName = ''
-}: {
-  connector: ConnectorPreset
-  size?: number
-  tileClassName?: string
-}): JSX.Element {
-  if (connector.brandId) {
-    return (
-      <span
-        className={`collab-market-icon-tile ${tileClassName}`}
-        data-brand-plate={connector.brandTone === 'plate' ? 'true' : undefined}
-      >
-        <AppBrandIcon brand={connector.brandId} size={size} />
-      </span>
-    )
-  }
-  const Icon = connector.fallbackIcon === 'database'
-    ? Database
-    : connector.fallbackIcon === 'browser'
-      ? MonitorCheck
-      : Plug
-  return (
-    <span className={`collab-market-icon-tile ${tileClassName}`}>
-      <Icon size={size} className="text-my-icon-secondary" />
-    </span>
-  )
 }
 
 export interface TemplateInstallCustomization {
@@ -131,7 +91,6 @@ export interface MarketplaceInspectorProps {
   allSkills: readonly CruxSkill[]
   detectedRuntimes: readonly AcpAgentStatus[]
   justInstalledId: string | null
-  getAgentMeta: (agentId: string) => AgentExtendedMeta
   onTargetSpaceChange: (spaceId: string) => void
   onStepSelection: (delta: -1 | 1) => void
   onToggleExpand: () => void
@@ -139,8 +98,6 @@ export interface MarketplaceInspectorProps {
   onInstallTemplate: (tpl: AgentMarketTemplate, custom: TemplateInstallCustomization) => Promise<void>
   onInstallSkill: (preset: SkillMarketPreset, options: { spaceScoped: boolean; bindAgentIds: string[] }) => Promise<void>
   onToggleSkillBindAgent: (skill: CruxSkill, agentId: string, bind: boolean) => Promise<void>
-  onToggleConnectorMount: (agentId: string, connector: ConnectorPreset, mount: boolean) => void
-  onMountConnectorAll: (connector: ConnectorPreset, agentIds: string[]) => void
   onOpenAgentConfig: (agentId: string) => void
   onStartAgentChat: (agent: CruxAgent) => void
   onNavigateModule: (module: 'all-agents' | 'skills') => void
@@ -158,7 +115,6 @@ export function MarketplaceInspector({
   allSkills,
   detectedRuntimes,
   justInstalledId,
-  getAgentMeta,
   onTargetSpaceChange,
   onStepSelection,
   onToggleExpand,
@@ -166,18 +122,12 @@ export function MarketplaceInspector({
   onInstallTemplate,
   onInstallSkill,
   onToggleSkillBindAgent,
-  onToggleConnectorMount,
-  onMountConnectorAll,
   onOpenAgentConfig,
   onStartAgentChat,
   onNavigateModule
 }: MarketplaceInspectorProps): JSX.Element {
   const itemKey = marketItemKey(selected)
-  const headerLabel = selected.kind === 'template'
-    ? 'Agent 模板详情'
-    : selected.kind === 'skill'
-      ? '技能手册详情'
-      : 'MCP 连接器详情'
+  const headerLabel = selected.kind === 'template' ? 'Agent 模板' : '技能手册'
 
   return (
     <div className="collab-market-inspector-inner">
@@ -265,21 +215,6 @@ export function MarketplaceInspector({
           onNavigateSkills={() => onNavigateModule('skills')}
         />
       )}
-
-      {selected.kind === 'connector' && (
-        <ConnectorInspectorContent
-          key={itemKey}
-          connector={selected.item}
-          activeSpaces={activeSpaces}
-          effectiveSpaceId={effectiveSpaceId}
-          spaceAgents={spaceAgents}
-          getAgentMeta={getAgentMeta}
-          onTargetSpaceChange={onTargetSpaceChange}
-          onToggleMount={onToggleConnectorMount}
-          onMountAll={onMountConnectorAll}
-          onNavigateAgents={() => onNavigateModule('all-agents')}
-        />
-      )}
     </div>
   )
 }
@@ -318,7 +253,7 @@ function StepsOrRawSection({
   title,
   rawText,
   ownerKey,
-  stepsLabel = '步骤视图',
+  stepsLabel = '步骤',
   rawLabel = '原文'
 }: {
   title: string
@@ -410,7 +345,6 @@ function TemplateInspectorContent({
   const [draftRuntimeKind, setDraftRuntimeKind] = useState<CruxRuntimeKind>(template.runtimeKind)
   const [draftIsolationMode, setDraftIsolationMode] = useState<IsolationMode>(template.isolationMode)
   const [customizeOpen, setCustomizeOpen] = useState(false)
-  const [activeQuickIdx, setActiveQuickIdx] = useState(0)
 
   const installedAgents = useMemo(
     () => matchInstalledTemplateAgents(spaceAgents, effectiveSpaceId, template.name),
@@ -421,18 +355,15 @@ function TemplateInspectorContent({
   const runtimeReady = Boolean(matchedRuntime && matchedRuntime.available && !matchedRuntime.setupRequired)
   const runtimeBrandId = draftRuntimeKind === 'custom' ? 'pi' : draftRuntimeKind
   const disabledReason = !effectiveSpaceId
-    ? '请先创建或加入一个非归档空间'
+    ? '需先选择空间'
     : !draftName.trim()
-      ? '请先填写 Agent 名称'
+      ? '需填写名称'
       : null
-
-  const activeQuickReply = template.quickReplies[activeQuickIdx] ?? template.quickReplies[0]
 
   return (
     <>
       <div className="collab-scroll my-fade-scroll min-h-0 flex-1">
         <div className="collab-market-inspector-stage flex flex-col gap-4 p-4">
-          {/* 顶部身份卡片：支持创建前更换头像 */}
           <div className="flex items-start gap-3">
             <AgentAvatarPicker
               size="md"
@@ -448,7 +379,7 @@ function TemplateInspectorContent({
                 {installedAgents.length > 0 && (
                   <span className="collab-market-status-pill">
                     <CheckCircle2 size={11} />
-                    <span>空间已有 {installedAgents.length} 个</span>
+                    <span>已有 {installedAgents.length}</span>
                   </span>
                 )}
               </div>
@@ -456,22 +387,21 @@ function TemplateInspectorContent({
             </div>
           </div>
 
-          {/* 实时执行拓扑可视化图：直观呈现 岗位 → 引擎 → 工作区 关系 */}
-          <section className="flex flex-col gap-1.5" aria-label="执行架构预览">
+          <section className="flex flex-col gap-1.5" aria-label="运行拓扑">
             <div className="flex items-center justify-between pl-0.5">
-              <span className="text-my-xs font-medium text-my-secondary">运行拓扑预览</span>
+              <span className="text-my-xs font-medium text-my-secondary">运行拓扑</span>
               <span className="inline-flex items-center gap-1.5 text-my-2xs text-my-tertiary">
                 <span
                   className="collab-presence-dot"
                   data-state={runtimeReady ? 'idle' : 'blocked'}
                 />
-                <span>{runtimeReady ? '本机引擎已就绪' : '本机待检测/配置引擎'}</span>
+                <span>{runtimeReady ? '已就绪' : '待配置'}</span>
               </span>
             </div>
             <div className="collab-market-topology">
               <div className="collab-market-topo-node">
                 <AgentAvatar avatarId={draftAvatarId} size={24} />
-                <span className="w-full truncate text-my-2xs text-my-primary">岗位 Agent</span>
+                <span className="w-full truncate text-my-2xs text-my-primary">Agent</span>
               </div>
               <div className="collab-market-topo-edge" aria-hidden="true">
                 <ArrowRight size={13} />
@@ -496,10 +426,9 @@ function TemplateInspectorContent({
             </div>
           </section>
 
-          {/* 空间选择 + 可折叠高级定制 */}
           <section className="flex flex-col gap-3 rounded-my-base border border-my-line bg-my-panel p-3.5">
             {activeSpaces.length > 0 && (
-              <Field label="安装到空间">
+              <Field label="目标空间">
                 <Select
                   className="w-full"
                   value={effectiveSpaceId}
@@ -518,7 +447,7 @@ function TemplateInspectorContent({
               >
                 <span className="inline-flex items-center gap-1.5">
                   <SlidersHorizontal size={13} className="text-my-icon-tertiary" />
-                  <span>创建前微调参数</span>
+                  <span>参数配置</span>
                 </span>
                 <span className="inline-flex items-center gap-1.5 text-my-2xs text-my-tertiary">
                   <span>{runtimeKindLabel(draftRuntimeKind)} · {isolationModeLabel(draftIsolationMode)}</span>
@@ -536,7 +465,7 @@ function TemplateInspectorContent({
                       placeholder={template.name}
                     />
                   </Field>
-                  <Field label="推荐执行引擎">
+                  <Field label="执行引擎">
                     <Select
                       className="w-full"
                       value={draftRuntimeKind}
@@ -544,7 +473,7 @@ function TemplateInspectorContent({
                       options={RUNTIME_KIND_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
                     />
                   </Field>
-                  <Field label="目录隔离方式">
+                  <Field label="目录隔离">
                     <Segmented value={draftIsolationMode} size="sm" ariaLabel="目录隔离方式" className="w-full">
                       <button
                         type="button"
@@ -552,7 +481,7 @@ function TemplateInspectorContent({
                         onClick={() => setDraftIsolationMode('worktree')}
                         className="my-segment my-segment-label flex-1"
                       >
-                        Worktree 隔离
+                        Worktree
                       </button>
                       <button
                         type="button"
@@ -560,7 +489,7 @@ function TemplateInspectorContent({
                         onClick={() => setDraftIsolationMode('in_place')}
                         className="my-segment my-segment-label flex-1"
                       >
-                        当前目录原地
+                        当前目录
                       </button>
                     </Segmented>
                   </Field>
@@ -569,10 +498,9 @@ function TemplateInspectorContent({
             </div>
           </section>
 
-          {/* 当前空间已有实例直达 */}
           {installedAgents.length > 0 && (
             <section className="flex flex-col gap-2">
-              <div className="pl-0.5 text-my-xs font-medium text-my-secondary">当前空间已创建实例</div>
+              <div className="pl-0.5 text-my-xs font-medium text-my-secondary">已创建实例</div>
               <div className="flex flex-col gap-1.5">
                 {installedAgents.map((agent) => (
                   <div key={agent.id} className="collab-market-mount-row">
@@ -594,45 +522,14 @@ function TemplateInspectorContent({
             </section>
           )}
 
-          {/* 预设快捷指令可交互预览 */}
-          {template.quickReplies.length > 0 && (
-            <section className="flex flex-col gap-2">
-              <div className="flex items-center justify-between pl-0.5">
-                <span className="text-my-xs font-medium text-my-secondary">内置快捷指令</span>
-                <span className="text-my-2xs tabular-nums text-my-tertiary">{template.quickReplies.length} 条</span>
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {template.quickReplies.map((qr, idx) => (
-                  <button
-                    key={qr.label}
-                    type="button"
-                    aria-pressed={activeQuickIdx === idx}
-                    onClick={() => setActiveQuickIdx(idx)}
-                    className="collab-market-quick-chip"
-                  >
-                    <Sparkles size={12} className="text-my-icon-tertiary" />
-                    <span>{qr.label}</span>
-                  </button>
-                ))}
-              </div>
-              {activeQuickReply && (
-                <div className="rounded-my-base border border-my-line bg-my-panel px-3 py-2.5 text-my-xs leading-relaxed text-my-secondary">
-                  {activeQuickReply.prompt}
-                </div>
-              )}
-            </section>
-          )}
-
-          {/* 可视化步骤时间线 / 原始系统指令切换 */}
           <StepsOrRawSection
-            title="内置系统指令"
+            title="系统指令"
             rawText={template.instructions}
             ownerKey={`tpl:${template.id}`}
           />
         </div>
       </div>
 
-      {/* 固定底部操作栏（全屏唯一 W4 primary 按钮） */}
       <footer className="collab-market-inspector-footer">
         <div className="flex items-center gap-2">
           {disabledReason ? (
@@ -640,7 +537,7 @@ function TemplateInspectorContent({
               <span className="flex flex-1">
                 <Button size="sm" variant="primary" className="w-full justify-center" disabled>
                   <Plus size={14} />
-                  <span>使用此模板创建 Agent</span>
+                  <span>创建 Agent</span>
                 </Button>
               </span>
             </Tooltip>
@@ -660,12 +557,12 @@ function TemplateInspectorContent({
               {justInstalled ? (
                 <>
                   <Check size={14} className="my-star-pop" />
-                  <span>已创建到空间 · 可再建副本</span>
+                  <span>已创建 · 再建副本</span>
                 </>
               ) : (
                 <>
                   <Plus size={14} />
-                  <span>{installedAgents.length > 0 ? '再创建一个 Agent 实例' : '使用此模板创建 Agent'}</span>
+                  <span>{installedAgents.length > 0 ? '再建实例' : '创建 Agent'}</span>
                 </>
               )}
             </Button>
@@ -734,7 +631,6 @@ function SkillInspectorContent({
     <>
       <div className="collab-scroll my-fade-scroll min-h-0 flex-1">
         <div className="collab-market-inspector-stage flex flex-col gap-4 p-4">
-          {/* 顶部技能身份 */}
           <div className="flex items-start gap-3">
             <span className="collab-tone-avatar grid h-10 w-10 shrink-0 place-items-center rounded-my-base" data-tone={visual.tone}>
               <MarketSkillIcon kind={visual.icon} size={19} />
@@ -754,7 +650,6 @@ function SkillInspectorContent({
             </div>
           </div>
 
-          {/* 技能装配状态拓扑 */}
           <div className="collab-market-topology" data-cols="2">
             <div className="collab-market-topo-node">
               <span className="text-my-sm font-semibold tabular-nums text-my-primary">{steps.length} 条</span>
@@ -765,17 +660,16 @@ function SkillInspectorContent({
             </div>
             <div className="collab-market-topo-node">
               <span className="text-my-sm font-semibold tabular-nums text-my-primary">
-                {installedSkill ? `${boundAgents.length} 个 Agent` : `${preBindIds.length} 个待绑定`}
+                {installedSkill ? `${boundAgents.length} Agent` : `${preBindIds.length} 待绑定`}
               </span>
               <span className="w-full truncate text-my-2xs text-my-tertiary">
                 {installedSkill
-                  ? (installedSkill.spaceId ? '当前空间技能' : '全组织共享')
-                  : (spaceScoped ? '将安装到空间' : '将全组织共享')}
+                  ? (installedSkill.spaceId ? '空间技能' : '组织共享')
+                  : (spaceScoped ? '仅当前空间' : '组织共享')}
               </span>
             </div>
           </div>
 
-          {/* 安装范围配置 */}
           <section className="flex flex-col gap-3 rounded-my-base border border-my-line bg-my-panel p-3.5">
             {activeSpaces.length > 0 && (
               <Field label="目标空间">
@@ -789,7 +683,7 @@ function SkillInspectorContent({
             )}
 
             {!installedSkill && (
-              <Field label="技能共享范围">
+              <Field label="共享范围">
                 <Segmented value={spaceScoped ? 'space' : 'org'} size="sm" ariaLabel="技能共享范围" className="w-full">
                   <button
                     type="button"
@@ -797,7 +691,7 @@ function SkillInspectorContent({
                     onClick={() => setSpaceScoped(true)}
                     className="my-segment my-segment-label flex-1"
                   >
-                    仅当前空间
+                    当前空间
                   </button>
                   <button
                     type="button"
@@ -805,27 +699,24 @@ function SkillInspectorContent({
                     onClick={() => setSpaceScoped(false)}
                     className="my-segment my-segment-label flex-1"
                   >
-                    全组织共享
+                    组织共享
                   </button>
                 </Segmented>
               </Field>
             )}
           </section>
 
-          {/* 一步附加到 Agent（已安装支持实时开关，未安装支持安装时同步绑定） */}
           <section className="flex flex-col gap-2">
             <div className="flex items-center justify-between pl-0.5">
-              <span className="text-my-xs font-medium text-my-secondary">
-                {installedSkill ? '附加给 Agent（勾选实时生效）' : '安装后自动附加给 Agent（可选）'}
-              </span>
+              <span className="text-my-xs font-medium text-my-secondary">绑定 Agent</span>
               <span className="text-my-2xs tabular-nums text-my-tertiary">
-                {installedSkill ? `${boundAgents.length}/${spaceAgents.length}` : `已选 ${preBindIds.length}`}
+                {installedSkill ? `${boundAgents.length}/${spaceAgents.length}` : `${preBindIds.length}`}
               </span>
             </div>
 
             {spaceAgents.length === 0 ? (
               <div className="collab-empty-inset">
-                <span className="text-my-xs text-my-tertiary">当前空间暂无活跃 Agent，安装后可在技能库中随时绑定。</span>
+                <span className="text-my-xs text-my-tertiary">暂无活跃 Agent</span>
               </div>
             ) : (
               <div className="flex flex-col gap-1.5">
@@ -842,7 +733,7 @@ function SkillInspectorContent({
                       <Checkbox
                         checked={checked}
                         disabled={busy}
-                        ariaLabel={`附加给 ${agent.name}`}
+                        ariaLabel={`绑定 ${agent.name}`}
                         onChange={(next) => {
                           if (installedSkill) void onToggleBindAgent(installedSkill, agent.id, next)
                           else togglePreBind(agent.id, next)
@@ -851,7 +742,7 @@ function SkillInspectorContent({
                       <AgentAvatar avatarId={agent.avatarId} size={22} />
                       <span className="my-item-title min-w-0 flex-1 truncate">{agent.name}</span>
                       <span className="text-my-2xs text-my-tertiary">
-                        {checked ? (installedSkill ? '已生效' : '将绑定') : '未绑定'}
+                        {checked ? (installedSkill ? '已绑定' : '将绑定') : '未绑定'}
                       </span>
                     </label>
                   )
@@ -860,12 +751,11 @@ function SkillInspectorContent({
             )}
           </section>
 
-          {/* 结构化检查步骤 / SKILL.md 源码 */}
           <StepsOrRawSection
-            title="SKILL.md 操作步骤"
+            title="SKILL.md"
             rawText={preset.content}
             ownerKey={`skill:${preset.id}`}
-            stepsLabel="核查清单"
+            stepsLabel="清单"
             rawLabel="源码"
           />
         </div>
@@ -877,7 +767,7 @@ function SkillInspectorContent({
             <>
               <Button size="sm" variant="primary" className="flex-1 justify-center" onClick={onNavigateSkills}>
                 <ExternalLink size={14} />
-                <span>前往技能库编辑与管理</span>
+                <span>查看技能库</span>
               </Button>
               <Button
                 size="sm"
@@ -900,226 +790,18 @@ function SkillInspectorContent({
               {justInstalled ? (
                 <>
                   <Check size={14} className="my-star-pop" />
-                  <span>已添加到技能库</span>
+                  <span>已入库</span>
                 </>
               ) : (
                 <>
                   <Plus size={14} />
                   <span>
                     {preBindIds.length > 0
-                      ? `安装并绑定到 ${preBindIds.length} 个 Agent`
-                      : '安装到空间技能库'}
+                      ? `安装并绑定 (${preBindIds.length})`
+                      : '安装技能'}
                   </span>
                 </>
               )}
-            </Button>
-          )}
-        </div>
-      </footer>
-    </>
-  )
-}
-
-function ConnectorInspectorContent({
-  connector,
-  activeSpaces,
-  effectiveSpaceId,
-  spaceAgents,
-  getAgentMeta,
-  onTargetSpaceChange,
-  onToggleMount,
-  onMountAll,
-  onNavigateAgents
-}: {
-  connector: ConnectorPreset
-  activeSpaces: readonly CruxSpace[]
-  effectiveSpaceId: string
-  spaceAgents: readonly CruxAgent[]
-  getAgentMeta: (agentId: string) => AgentExtendedMeta
-  onTargetSpaceChange: (spaceId: string) => void
-  onToggleMount: (agentId: string, connector: ConnectorPreset, mount: boolean) => void
-  onMountAll: (connector: ConnectorPreset, agentIds: string[]) => void
-  onNavigateAgents: () => void
-}): JSX.Element {
-  const mountedAgents = matchMountedConnectorAgents(spaceAgents, effectiveSpaceId, connector.commandOrUrl, getAgentMeta)
-  const unmountedAgents = spaceAgents.filter((a) => !mountedAgents.some((m) => m.id === a.id))
-  const disabledReason = spaceAgents.length === 0 ? '请先在目标空间创建至少一个 Agent' : null
-
-  return (
-    <>
-      <div className="collab-scroll my-fade-scroll min-h-0 flex-1">
-        <div className="collab-market-inspector-stage flex flex-col gap-4 p-4">
-          {/* 顶部连接器身份 */}
-          <div className="flex items-start gap-3">
-            <MarketConnectorVisual connector={connector} size={20} />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h2 className="text-my-md font-medium text-my-primary">{connector.name}</h2>
-                <span className="my-chip bg-my-layer-3 text-my-secondary">{connector.category}</span>
-                {mountedAgents.length > 0 && (
-                  <span className="collab-market-status-pill">
-                    <CheckCircle2 size={11} />
-                    <span>已挂载 {mountedAgents.length} 个</span>
-                  </span>
-                )}
-              </div>
-              <p className="mt-1.5 text-my-xs leading-relaxed text-my-secondary">{connector.description}</p>
-            </div>
-          </div>
-
-          {/* MCP 连接桥拓扑可视化 */}
-          <section className="flex flex-col gap-2" aria-label="MCP 连接桥预览">
-            <div className="collab-market-topology" data-cols="2">
-              <div className="collab-market-topo-node">
-                {mountedAgents.length > 0 ? (
-                  <div className="flex items-center -space-x-1.5">
-                    {mountedAgents.slice(0, 3).map((agent) => (
-                      <span key={agent.id} className="rounded-full ring-2 ring-[var(--my-bg-layer-3)]">
-                        <AgentAvatar avatarId={agent.avatarId} size={22} />
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <span className="text-my-sm font-semibold tabular-nums text-my-secondary">{spaceAgents.length}</span>
-                )}
-                <span className="w-full truncate text-my-2xs text-my-primary">
-                  {mountedAgents.length > 0 ? `已连 ${mountedAgents.length} 个 Agent` : '等待挂载 Agent'}
-                </span>
-              </div>
-              <div className="collab-market-topo-edge" aria-hidden="true">
-                <span className="text-my-2xs text-my-tertiary">{connector.transport}</span>
-                <div className="flex items-center gap-1">
-                  <span className="collab-market-topo-line" />
-                  <ArrowRight size={12} />
-                </div>
-              </div>
-              <div className="collab-market-topo-node">
-                <MarketConnectorVisual connector={connector} size={18} tileClassName="!h-7 !w-7" />
-                <span className="w-full truncate text-my-2xs text-my-primary">{connector.accessLabel}</span>
-              </div>
-            </div>
-
-            {/* 提供的能力清单 */}
-            <div className="flex flex-wrap gap-1.5">
-              {connector.capabilities.map((cap) => (
-                <span key={cap} className="my-chip border border-my-line bg-my-panel text-my-secondary">
-                  {cap}
-                </span>
-              ))}
-            </div>
-          </section>
-
-          {/* 空间切换 */}
-          {activeSpaces.length > 0 && (
-            <section className="rounded-my-base border border-my-line bg-my-panel p-3.5">
-              <Field label="目标空间">
-                <Select
-                  className="w-full"
-                  value={effectiveSpaceId}
-                  onChange={onTargetSpaceChange}
-                  options={activeSpaces.map((s) => ({ value: s.id, label: `${s.name} (${s.key})` }))}
-                />
-              </Field>
-            </section>
-          )}
-
-          {/* 实时多 Agent 挂载开关矩阵 */}
-          <section className="flex flex-col gap-2">
-            <div className="flex items-center justify-between pl-0.5">
-              <span className="text-my-xs font-medium text-my-secondary">挂载到目标 Agent</span>
-              <span className="text-my-2xs tabular-nums text-my-tertiary">
-                {mountedAgents.length} / {spaceAgents.length} 已挂载
-              </span>
-            </div>
-
-            {spaceAgents.length === 0 ? (
-              <div className="collab-empty-inset">
-                <span className="text-my-xs text-my-tertiary">当前空间还没有可用的 Agent</span>
-                <Button size="sm" variant="outline" onClick={onNavigateAgents}>
-                  <Plus size={13} />
-                  <span>前往创建 Agent</span>
-                </Button>
-              </div>
-            ) : (
-              <div className="flex flex-col gap-1.5">
-                {spaceAgents.map((agent) => {
-                  const mounted = mountedAgents.some((m) => m.id === agent.id)
-                  const brandId = agent.runtimeKind === 'custom' ? 'pi' : agent.runtimeKind
-                  return (
-                    <div
-                      key={agent.id}
-                      className="collab-market-mount-row"
-                      data-mounted={mounted || undefined}
-                    >
-                      <AgentAvatar avatarId={agent.avatarId} size={24} />
-                      <div className="min-w-0 flex-1">
-                        <div className="my-item-title truncate">{agent.name}</div>
-                        <div className="mt-0.5 flex items-center gap-1 text-my-2xs text-my-tertiary">
-                          <ToolBrandIcon brand={brandId} size={11} />
-                          <span className="truncate">{runtimeKindLabel(agent.runtimeKind)}</span>
-                          <span>·</span>
-                          <span className={mounted ? 'text-my-success-text' : ''}>
-                            {mounted ? '已挂载' : '未挂载'}
-                          </span>
-                        </div>
-                      </div>
-                      <Switch
-                        checked={mounted}
-                        label={`${mounted ? '取消挂载' : '挂载'} ${connector.name} 到 ${agent.name}`}
-                        onChange={(next) => onToggleMount(agent.id, connector, next)}
-                      />
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-          </section>
-
-          {/* MCP 启动命令与一键复制 */}
-          <section className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between pl-0.5">
-              <span className="inline-flex items-center gap-1.5 text-my-xs font-medium text-my-secondary">
-                <Terminal size={13} className="text-my-icon-tertiary" />
-                <span>MCP 启动命令</span>
-              </span>
-              <CopyTextButton ownerKey={`conn:${connector.id}`} text={connector.commandOrUrl} label="复制命令" />
-            </div>
-            <code className="block break-all rounded-my-base border border-my-line bg-my-panel p-3 font-mono text-my-2xs leading-relaxed text-my-secondary">
-              {connector.commandOrUrl}
-            </code>
-          </section>
-        </div>
-      </div>
-
-      <footer className="collab-market-inspector-footer">
-        <div className="flex items-center gap-2">
-          {disabledReason ? (
-            <Tooltip label={disabledReason} wrap>
-              <span className="flex flex-1">
-                <Button size="sm" variant="primary" className="w-full justify-center" disabled>
-                  <Plus size={14} />
-                  <span>一键挂载到 Agent</span>
-                </Button>
-              </span>
-            </Tooltip>
-          ) : unmountedAgents.length > 0 ? (
-            <Button
-              size="sm"
-              variant="primary"
-              className="flex-1 justify-center"
-              onClick={() => onMountAll(connector, unmountedAgents.map((a) => a.id))}
-            >
-              <Plus size={14} />
-              <span>
-                {unmountedAgents.length === 1
-                  ? `一键挂载到 ${unmountedAgents[0].name}`
-                  : `一键挂载到全部未绑定 Agent (${unmountedAgents.length})`}
-              </span>
-            </Button>
-          ) : (
-            <Button size="sm" variant="primary" className="flex-1 justify-center" onClick={onNavigateAgents}>
-              <Check size={14} className="my-star-pop" />
-              <span>已挂载至空间全部 Agent · 去管理</span>
             </Button>
           )}
         </div>

@@ -98,6 +98,8 @@ export interface WorkItemsSource {
     /** 协作空间右键快捷动作：发起或续聊关联 Agent */
     canStartAgent?: (issue: Issue) => boolean
     onStartAgent?: (issueId: string) => void
+    /** 协作空间任务类型目录，用于按类型分组 */
+    issueTypes?: ReadonlyArray<{ id: string; name: string }>
     /** 洞察面板点选具体状态联动筛选（协作空间按 statusId，原生按 stateGroup） */
     insightActiveStatusIds?: readonly string[]
     onInsightToggleStatus?: (statusId: string) => void

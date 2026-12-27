@@ -39,6 +39,7 @@ export function createStableDingTalkStreamFactory(input: {
     // it and subscribe only to robot callbacks; EVENT's default ACK is unsafe.
     client.config.subscriptions = []; client.config.autoReconnect = false
     let closed = false, connecting = false, attempts = 0, retryAt = 0
+    let activeAgent: { destroy?(): void } | undefined
     const controller = new AbortController()
     // Stable 2.1.5 has no public proxy/HTTP/backpressure options. This guarded,
     // version-specific adaptation changes only SDK connection inputs; framing,
@@ -48,9 +49,14 @@ export function createStableDingTalkStreamFactory(input: {
     client.getEndpoint = async () => {
       const url = await input.rest.gateway(app, client.config.subscriptions, controller.signal)
       const network = await input.network.socketOptions(url)
-      if (closed) throw new IntegrationError('Stream 已停止', 'denied')
+      if (closed) {
+        if (network.mode === 'proxy') (network.agent as { destroy?(): void } | undefined)?.destroy?.()
+        throw new IntegrationError('Stream 已停止', 'denied')
+      }
       if (network.mode === 'proxy' && !network.agent) throw new IntegrationError('已配置代理但 Stream 代理 Agent 不可用', 'denied')
-      Object.assign(ssl, { rejectUnauthorized: true, handshakeTimeout: 15000, maxPayload: 256 * 1024, followRedirects: false, agent: network.mode === 'proxy' ? network.agent : undefined })
+      activeAgent?.destroy?.()
+      activeAgent = network.mode === 'proxy' ? (network.agent as { destroy?(): void }) : undefined
+      Object.assign(ssl, { rejectUnauthorized: true, handshakeTimeout: 15000, maxPayload: 256 * 1024, followRedirects: false, agent: activeAgent })
       Reflect.set(client, 'dw_url', url)
       return client
     }
@@ -85,6 +91,6 @@ export function createStableDingTalkStreamFactory(input: {
       if (client.connected && !client.registered && Date.now() - connectStarted > 20000) { client.disconnect(); retryAt = Date.now() + 5000 }
       if (!connecting && !client.connected && Date.now() >= retryAt) { connectStarted = Date.now(); void connect().catch(() => { attempts++; retryAt = Date.now() + 60000; health('degraded', 'Stream 网络适配不可用，请检查代理和凭据') }) }
     }, 1000)
-    return { async close() { closed = true; clearInterval(monitor); controller.abort(); client.disconnect() } }
+    return { async close() { closed = true; clearInterval(monitor); controller.abort(); client.disconnect(); activeAgent?.destroy?.(); activeAgent = undefined } }
   } }
 }

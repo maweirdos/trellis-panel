@@ -1,4 +1,3 @@
-import { createServer } from 'node:http'
 import type { AuthorizationServer, Client, TokenEndpointResponse } from 'oauth4webapi'
 import { z } from 'zod'
 import { openHostExternalUrl } from '@main/platform/host-env'
@@ -8,6 +7,7 @@ import { integrationFetch, readRemoteJson, recordOf, textOf } from '@main/servic
 import { IntegrationError, verifiedGitlabIdentitySchema, type VerifiedGitlabIdentity, type AuthorizationPort, type ResolvedConnection } from '@main/services/integrations/types'
 import { GITLAB_WRITE_SCOPES } from '@shared/gitlab-integration'
 import { GITLAB_OAUTH_REDIRECT_URI, GITLAB_OAUTH_SCOPES } from '@shared/integrations'
+import { sharedLoopbackOAuthServer } from './loopback-oauth-server'
 
 const tokenSchema = z.object({
   baseUrl: z.string(), clientId: z.string(), accessToken: z.string().min(1).max(8192),
@@ -79,48 +79,20 @@ function tokensFrom(c: ResolvedConnection, response: TokenEndpointResponse, requ
 
 /** Only the exact loopback callback with this attempt's state can complete it. */
 function browserCallback(authorizationUrl: URL, expectedState: string, signal: AbortSignal): Promise<URL> {
-  return new Promise((resolve, reject) => {
-    const redirect = new URL(GITLAB_OAUTH_REDIRECT_URI)
-    let settled = false
-    let received = false
-    const finish = (error?: IntegrationError, url?: URL): void => {
-      if (settled) return
-      settled = true
-      signal.removeEventListener('abort', abort)
-      server.close()
-      server.closeAllConnections()
-      if (error) reject(error)
-      else if (url) resolve(url)
+  return sharedLoopbackOAuthServer.receive({
+    redirectUri: GITLAB_OAUTH_REDIRECT_URI,
+    expectedState,
+    signal,
+    abortMessage: '授权已取消或超时，请重新发起登录',
+    successHtml: '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>crux</title><h1>已收到授权回调</h1><p>请返回 crux 查看登录结果。可以关闭此页面。</p></html>',
+    waitForResponseFlush: true,
+    onListening: async () => {
+      try {
+        await openHostExternalUrl(authorizationUrl.href)
+      } catch {
+        throw new IntegrationError('无法打开系统浏览器，请检查默认浏览器设置', 'io')
+      }
     }
-    const abort = (): void => finish(new IntegrationError('授权已取消或超时，请重新发起登录', 'denied'))
-    const server = createServer({ maxHeaderSize: 8192 }, (request, response) => {
-      response.setHeader('Cache-Control', 'no-store')
-      response.setHeader('Referrer-Policy', 'no-referrer')
-      response.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
-      response.setHeader('Content-Type', 'text/html; charset=utf-8')
-      let callback: URL
-      try { callback = new URL(request.url || '/', redirect.origin) }
-      catch { response.writeHead(400).end('Invalid callback'); return }
-      if (request.method !== 'GET' || request.headers.host !== redirect.host || callback.origin !== redirect.origin || callback.pathname !== redirect.pathname) {
-        response.writeHead(404).end('Not found'); return
-      }
-      if (callback.searchParams.getAll('state').length !== 1 || callback.searchParams.get('state') !== expectedState) {
-        response.writeHead(400).end('Invalid authorization state'); return
-      }
-      if (settled || received) { response.writeHead(409).end('Authorization already received'); return }
-      received = true
-      response.end('<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>crux</title><h1>已收到授权回调</h1><p>请返回 crux 查看登录结果。可以关闭此页面。</p></html>', () => finish(undefined, callback))
-    })
-    server.headersTimeout = 10000
-    server.requestTimeout = 10000
-    server.once('error', () => finish(new IntegrationError('无法监听本机授权端口 17654，请关闭其他授权窗口或检查端口占用', 'io')))
-    if (signal.aborted) { abort(); return }
-    signal.addEventListener('abort', abort, { once: true })
-    server.listen(Number(redirect.port), '127.0.0.1', () => {
-      server.unref()
-      if (signal.aborted || settled) { server.close(); server.closeAllConnections(); return }
-      void openHostExternalUrl(authorizationUrl.href).catch(() => finish(new IntegrationError('无法打开系统浏览器，请检查默认浏览器设置', 'io')))
-    })
   })
 }
 

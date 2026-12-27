@@ -158,6 +158,7 @@ const GROUP_BY_OPTIONS: Array<{ id: GroupBy; label: string }> = [
   { id: 'state', label: '状态' },
   { id: 'priority', label: '优先级' },
   { id: 'assignee', label: '负责人' },
+  { id: 'type', label: '类型' },
   { id: 'package', label: '模块' },
   { id: 'cycle', label: '周期' },
   { id: 'labels', label: '标签' },
@@ -213,6 +214,7 @@ type GroupMeta =
   | { kind: 'state'; state: WorkItemState }
   | { kind: 'priority'; priority: Priority }
   | { kind: 'assignee'; member: Member | null }
+  | { kind: 'type'; typeId: string | null; name: string }
   | { kind: 'label'; label: Label | null }
   | { kind: 'package'; pkg: string }
   | { kind: 'cycle'; cycle: string }
@@ -287,6 +289,32 @@ function buildGroups(
       issues: sorted.filter((i) => issueAssigneeIds(source, i).length === 0)
     })
     return byMember
+  }
+  if (groupBy === 'type') {
+    const knownTypes = source.presentation?.issueTypes ?? []
+    const knownIds = new Set(knownTypes.map((item) => item.id))
+    const byType: IssueGroup[] = knownTypes.map((item) => ({
+      key: `type:${item.id}`,
+      title: item.name,
+      meta: { kind: 'type', typeId: item.id, name: item.name },
+      issues: sorted.filter((i) => i.typeId === item.id)
+    }))
+    const unknownIds = Array.from(new Set(sorted.map((i) => i.typeId).filter((id): id is string => Boolean(id && !knownIds.has(id)))))
+    for (const id of unknownIds) {
+      byType.push({
+        key: `type:${id}`,
+        title: id,
+        meta: { kind: 'type', typeId: id, name: id },
+        issues: sorted.filter((i) => i.typeId === id)
+      })
+    }
+    byType.push({
+      key: 'type:none',
+      title: '未分类',
+      meta: { kind: 'type', typeId: null, name: '未分类' },
+      issues: sorted.filter((i) => !i.typeId)
+    })
+    return byType
   }
   if (groupBy === 'cycle') {
     const versions = source.presentation?.cycleMode === 'version'
@@ -389,6 +417,9 @@ function GroupBadge({ meta, size = 12 }: { meta: GroupMeta; size?: number }): JS
         style={{ width: size + 6, height: size + 6 }}
       />
     )
+  }
+  if (meta.kind === 'type') {
+    return <Tag size={size} className="shrink-0 text-my-icon-secondary" />
   }
   if (meta.kind === 'cycle') {
     return <Calendar size={size} className="shrink-0 text-my-icon-secondary" />
@@ -2626,7 +2657,11 @@ function WorkItemsPageInner(): JSX.Element {
   }
 
   const groupOptions = GROUP_BY_OPTIONS
-    .filter((o) => (o.id !== 'labels' || data.labels.length > 0) && (workItemsView !== 'iterations' || o.id === 'cycle'))
+    .filter((o) =>
+      (o.id !== 'labels' || data.labels.length > 0) &&
+      (o.id !== 'type' || Boolean(source.presentation?.issueTypes?.length) || groupBy === 'type') &&
+      (workItemsView !== 'iterations' || o.id === 'cycle')
+    )
     .map((o) => ({
       value: o.id,
       label: o.id === 'cycle' && source.presentation?.cycleMode === 'version' ? '版本' : o.id === 'package' && source.kind === 'collaboration' ? '专项' : o.label

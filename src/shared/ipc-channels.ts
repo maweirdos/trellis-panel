@@ -151,6 +151,8 @@ export const ipcInvoke = {
   integration: {
     authorize: 'integration:authorize', cancelAuthorization: 'integration:cancelAuthorization',
     cancelRead: 'integration:cancelRead',
+    probeOnboarding: 'integration:probeOnboarding', probeInstance: 'integration:probeInstance',
+    importLocalCredential: 'integration:importLocalCredential', importLegacyWeKnora: 'integration:importLegacyWeKnora',
     list: 'integration:list', saveConnection: 'integration:saveConnection', removeConnection: 'integration:removeConnection', inspect: 'integration:inspect',
     saveBinding: 'integration:saveBinding', removeBinding: 'integration:removeBinding', repositories: 'integration:repositories', pullRequests: 'integration:pullRequests',
     links: 'integration:links', attach: 'integration:attach', unlink: 'integration:unlink', previewNotification: 'integration:previewNotification', sendNotification: 'integration:sendNotification',
@@ -331,16 +333,7 @@ export const ipcInvoke = {
     devRunGet: 'devtools:devRunGet'
   },
   gitWorkspace: {
-    status: 'gitWorkspace:status',
-    diff: 'gitWorkspace:diff',
-    stage: 'gitWorkspace:stage',
-    unstage: 'gitWorkspace:unstage',
-    commit: 'gitWorkspace:commit',
-    createBranch: 'gitWorkspace:createBranch',
-    switchBranch: 'gitWorkspace:switchBranch',
-    push: 'gitWorkspace:push',
-    fetch: 'gitWorkspace:fetch',
-    pull: 'gitWorkspace:pull'
+    status: 'gitWorkspace:status'
   },
   appRuntime: {
     taskRemote: 'appRuntime:taskRemote',

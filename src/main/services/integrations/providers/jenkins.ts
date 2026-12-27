@@ -26,5 +26,5 @@ export async function inspectJenkinsConnection(connection: ResolvedConnection, s
   if (identity.authenticated !== true || identity.anonymous !== false || identity.name !== user) {
     throw new IntegrationError('无法确认 Jenkins 登录身份，请核对用户名和 API Token。', 'denied')
   }
-  return 'Jenkins 账号认证通过。作业权限在项目中核对。'
+  return `Jenkins 认证成功 · ${user}`
 }

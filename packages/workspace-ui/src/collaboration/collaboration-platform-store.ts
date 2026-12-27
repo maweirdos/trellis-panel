@@ -65,12 +65,6 @@ export interface MachineCleanupPolicy {
   maxStorageUsageGiB: number
 }
 
-export interface AgentQuickReply {
-  id: string
-  label: string
-  prompt: string
-}
-
 export interface AgentInstructionVersion {
   id: string
   instructions: string
@@ -78,25 +72,7 @@ export interface AgentInstructionVersion {
   note?: string
 }
 
-export interface AgentMcpEndpoint {
-  id: string
-  name: string
-  commandOrUrl: string
-  enabled: boolean
-}
-
-export type GitAuthorMode = 'user_and_agent' | 'user' | 'owner' | 'computer' | 'manual'
 export type AgentApprovalMode = 'follow_runtime' | 'ask' | 'auto'
-export type AgentCollabMode = 'follow_runtime' | 'autonomous' | 'supervised'
-
-export interface AgentTriggerConfig {
-  onAssign: boolean
-  onMention: boolean
-  onDirectChat: boolean
-  onCrewJoin?: boolean
-  onWorkflowInvoke?: boolean
-  imChannels: string[]
-}
 
 export interface AgentExtendedMeta {
   visibility: AgentVisibility
@@ -104,16 +80,7 @@ export interface AgentExtendedMeta {
   customRuntimeId?: string
   concurrency: number
   approvalMode?: AgentApprovalMode
-  collabMode?: AgentCollabMode
-  knowledgeEnabled: boolean
-  triggers: AgentTriggerConfig
-  gitAuthorMode: GitAuthorMode
-  gitAuthorName?: string
-  gitAuthorEmail?: string
-  coAuthoredBy?: boolean
-  quickReplies: AgentQuickReply[]
   instructionVersions: AgentInstructionVersion[]
-  mcpEndpoints: AgentMcpEndpoint[]
 }
 
 export interface TaskTypeWorkflowConfig {
@@ -122,21 +89,6 @@ export interface TaskTypeWorkflowConfig {
   /** 源状态 ID -> 允许流转的目标状态 ID 列表 */
   transitions: Record<string, string[]>
   updatedAt: string
-}
-
-export interface AiTaskAction {
-  id: string
-  spaceId: string | null
-  title: string
-  description: string
-  prompt: string
-  pinned: boolean
-  order: number
-}
-
-export interface TriageSnoozeEntry {
-  until: string
-  reason?: string
 }
 
 export interface GetStartedState {
@@ -154,19 +106,19 @@ export interface FavoriteItem {
   pinnedAt: string
 }
 
-export type EstimationScale = 'none' | 'fibonacci' | 'tshirt' | 'linear'
-
 export interface JiraMilestoneMapping {
-  /** 对应「待处理 / Todo」里程碑的 Jira 状态关键词（逗号分隔） */
-  todoKeywords: string
-  /** 对应「进行中 / In Progress」里程碑的 Jira 状态关键词（逗号分隔） */
-  inProgressKeywords: string
-  /** 对应「待验收 / In Review」里程碑的 Jira 状态关键词（逗号分隔） */
-  reviewKeywords: string
+  /** 显式归入「待处理」的真实 Jira 状态名（精确匹配） */
+  todoStatuses: string[]
+  /** 显式归入「进行中」的真实 Jira 状态名（精确匹配） */
+  inProgressStatuses: string[]
+  /** 显式归入「待验收」的真实 Jira 状态名（精确匹配） */
+  reviewStatuses: string[]
+  /** 可选：显式标记为「测试打回」的真实 Jira 状态名（精确匹配） */
+  bounceStatuses: string[]
 }
 
 export interface JiraGlobalDefaults {
-  /** 全局默认 3 里程碑映射；空间未单独覆盖时继承此处 */
+  /** 全局默认状态映射；未显式指定的状态自动继承 Jira 原生 statusCategory，空间未单独覆写时继承此处 */
   milestones: JiraMilestoneMapping
   /** 在 Jira 池点「开始开发」或以实现意图启动工作区时，自动升格为对应空间任务 */
   autoPromoteOnImplement: boolean
@@ -180,15 +132,15 @@ export interface SpaceJiraMapping {
   enabled: boolean
   /** 指定绑定的 Jira 连接 ID；留空表示匹配任意已启用的 Jira 连接 */
   connectionId?: string
-  /** 匹配的 Jira 项目 Key（如 HONSKY），支持中英文逗号分隔多个 */
-  projectKeys: string
-  /** 可选：按 Jira 组件（Component）关键词匹配，逗号分隔 */
-  componentKeywords: string
-  /** 可选：按 Jira 标签（Label）关键词匹配，逗号分隔 */
-  labelKeywords: string
-  /** 可选：附加 JQL 条件（用于版本按需拉单或精准过滤） */
+  /** 绑定的真实 Jira 项目 Key 列表（空数组表示匹配全部项目） */
+  projectKeys: string[]
+  /** 可选：精确匹配的真实 Jira 组件名列表 */
+  components: string[]
+  /** 可选：精确匹配的真实 Jira 标签名列表 */
+  labels: string[]
+  /** 可选：版本按需拉单时的附加 JQL（仅在版本拉单弹窗使用） */
   extraJql: string
-  /** 是否覆盖全局默认 3 里程碑映射 */
+  /** 是否覆盖全局默认状态映射 */
   overrideMilestones?: boolean
   milestones?: JiraMilestoneMapping
   /** 是否覆盖全局 autoPromoteOnImplement，undefined 表示继承全局 */
@@ -198,10 +150,6 @@ export interface SpaceJiraMapping {
 }
 
 export interface SpaceExtendedSettings {
-  triageOwnerId?: string
-  triageAutoAgentId?: string
-  triageReminderHours: number
-  estimationScale: EstimationScale
   jiraMapping?: SpaceJiraMapping
 }
 
@@ -328,7 +276,6 @@ export interface AgentMarketTemplate {
   workingDirectory: CruxWorkingDirectoryMode
   isolationMode: IsolationMode
   instructions: string
-  quickReplies: Array<{ label: string; prompt: string }>
 }
 
 export const AGENT_MARKET_TEMPLATES: readonly AgentMarketTemplate[] = [
@@ -346,11 +293,7 @@ export const AGENT_MARKET_TEMPLATES: readonly AgentMarketTemplate[] = [
       '2. 若关键业务规则不明确，先在交互确认中向负责人提问，不要盲目假设。',
       '3. 在独立 worktree 或指定工程目录中实施最小可行改动，复用项目既有规范。',
       '4. 改动完成后执行类型检查与构建验证，汇报改动清单、验证命令结果与遗留风险。'
-    ].join('\n'),
-    quickReplies: [
-      { label: '先给出技术方案', prompt: '先分析受影响的文件并给出实现方案与风险点，确认后再改代码。' },
-      { label: '执行完整自检', prompt: '请运行类型检查、代码规范与构建命令，并汇报逐项结果。' }
-    ]
+    ].join('\n')
   },
   {
     id: 'tpl-code-reviewer',
@@ -358,18 +301,14 @@ export const AGENT_MARKET_TEMPLATES: readonly AgentMarketTemplate[] = [
     category: '质量保障',
     avatarId: 'quality',
     description: '专注审查代码 diff、类型安全、边界条件与回归风险，输出结构化评审意见。',
-    runtimeKind: 'claude-code',
+    runtimeKind: 'claudeCode',
     workingDirectory: 'repo',
     isolationMode: 'in_place',
     instructions: [
       '1. 对照任务验收标准与代码改动，按「阻断问题 / 风险建议 / 可选优化」分级输出评审结论。',
       '2. 重点检查竞态条件、空值边界、权限越界、向后兼容性与性能退化。',
       '3. 每条问题给出具体文件位置、根因说明和可执行修复建议。'
-    ].join('\n'),
-    quickReplies: [
-      { label: '检查边界与回归风险', prompt: '重点排查这次改动可能引入的空值、竞态和兼容性回归问题。' },
-      { label: '核对验收标准', prompt: '逐条对照任务验收标准，列出已满足项和未覆盖项。' }
-    ]
+    ].join('\n')
   },
   {
     id: 'tpl-product-analyst',
@@ -377,18 +316,14 @@ export const AGENT_MARKET_TEMPLATES: readonly AgentMarketTemplate[] = [
     category: '产品规划',
     avatarId: 'research',
     description: '将模糊想法整理为结构化需求说明、验收标准与可拆分的子任务清单。',
-    runtimeKind: 'claude-code',
+    runtimeKind: 'claudeCode',
     workingDirectory: 'temp',
     isolationMode: 'in_place',
     instructions: [
       '1. 梳理核心用户场景、业务目标、非目标边界与异常流程。',
       '2. 输出清晰可测的验收标准（Acceptance Criteria），避免空泛形容词。',
       '3. 若需求规模较大，主动建议拆分为可独立交付的子任务并标明依赖关系。'
-    ].join('\n'),
-    quickReplies: [
-      { label: '补全验收标准', prompt: '请为当前任务补充 3-5 条清晰、可验证的验收标准。' },
-      { label: '拆解子任务', prompt: '按研发与测试可独立交付的粒度，将当前任务拆解为子任务列表。' }
-    ]
+    ].join('\n')
   },
   {
     id: 'tpl-qa-verifier',
@@ -403,10 +338,7 @@ export const AGENT_MARKET_TEMPLATES: readonly AgentMarketTemplate[] = [
       '1. 根据需求说明与代码变更整理主流程、异常路径、边界输入和兼容性测试清单。',
       '2. 执行可自动化的校验脚本并汇总实测结果，区分已验证与待人工确认项。',
       '3. 发现缺陷时给出稳定复现步骤、实际结果、预期结果和定位线索。'
-    ].join('\n'),
-    quickReplies: [
-      { label: '生成回归测试清单', prompt: '基于当前任务内容和改动范围，生成一份核心回归测试用例清单。' }
-    ]
+    ].join('\n')
   },
   {
     id: 'tpl-doc-writer',
@@ -414,55 +346,13 @@ export const AGENT_MARKET_TEMPLATES: readonly AgentMarketTemplate[] = [
     category: '文档协作',
     avatarId: 'documentation',
     description: '汇总任务讨论、执行进展与交付记录，整理面向团队同步的清晰简报。',
-    runtimeKind: 'claude-code',
+    runtimeKind: 'claudeCode',
     workingDirectory: 'temp',
     isolationMode: 'in_place',
     instructions: [
       '1. 阅读任务描述、评论与执行历史，提炼当前结论、阻塞点和下一步责任人。',
       '2. 用简洁大白话输出团队可读的同步文档或变更说明，保留关键事实依据。'
-    ].join('\n'),
-    quickReplies: [
-      { label: '生成进展同步摘要', prompt: '请用简洁要点总结这个任务目前已完成内容、卡点和下一步行动。' }
-    ]
-  }
-]
-
-const DEFAULT_AI_TASK_ACTIONS: AiTaskAction[] = [
-  {
-    id: 'ai-act-breakdown',
-    spaceId: null,
-    title: '拆解执行步骤',
-    description: '结合任务正文与验收标准拆解为清晰步骤和子任务建议',
-    prompt: '请阅读当前任务描述与上下文，将工作拆解为 3-6 个可执行步骤，并指出关键风险与前置依赖。',
-    pinned: true,
-    order: 0
-  },
-  {
-    id: 'ai-act-plan',
-    spaceId: null,
-    title: '生成技术方案',
-    description: '分析改动影响面、关键数据流与验证计划',
-    prompt: '请为当前任务起草简洁可执行的技术方案：包含目标边界、核心改动模块、兼容风险与验证方式。',
-    pinned: true,
-    order: 1
-  },
-  {
-    id: 'ai-act-review',
-    spaceId: null,
-    title: '核对验收与风险',
-    description: '检查遗漏边界、回归点与待确认问题',
-    prompt: '请对照当前任务目标与已有讨论，列出尚未明确的业务问题、潜在回归风险与验收检查项。',
-    pinned: true,
-    order: 2
-  },
-  {
-    id: 'ai-act-summary',
-    spaceId: null,
-    title: '总结任务进展',
-    description: '将历史评论与执行结果浓缩为一页同步简报',
-    prompt: '请总结本任务的当前进展、已确认决策、待决阻塞点以及建议的下一步流转动作。',
-    pinned: false,
-    order: 3
+    ].join('\n')
   }
 ]
 
@@ -479,29 +369,20 @@ const DEFAULT_AGENT_META: AgentExtendedMeta = {
   isolationMode: 'worktree',
   concurrency: 2,
   approvalMode: 'auto',
-  collabMode: 'follow_runtime',
-  knowledgeEnabled: true,
-  triggers: {
-    onAssign: true,
-    onMention: true,
-    onDirectChat: true,
-    onCrewJoin: true,
-    onWorkflowInvoke: true,
-    imChannels: []
-  },
-  gitAuthorMode: 'user_and_agent',
-  coAuthoredBy: true,
-  quickReplies: [],
-  instructionVersions: [],
-  mcpEndpoints: []
+  instructionVersions: []
 }
 
 const STORAGE_KEY = 'crux.platform.v1'
 
+const LEGACY_DEFAULT_TODO_KEYWORDS = '待办, 开放, 待处理, Open, To Do'
+const LEGACY_DEFAULT_PROGRESS_KEYWORDS = '开发中, 进行中, 处理中, 重新打开, In Progress, Reopened'
+const LEGACY_DEFAULT_REVIEW_KEYWORDS = '开发完成, 待测试, 测试中, 待验收, Review, QA, Testing'
+
 export const DEFAULT_JIRA_MILESTONES: JiraMilestoneMapping = {
-  todoKeywords: '待办, 开放, 待处理, Open, To Do',
-  inProgressKeywords: '开发中, 进行中, 处理中, 重新打开, In Progress, Reopened',
-  reviewKeywords: '开发完成, 待测试, 测试中, 待验收, Review, QA, Testing'
+  todoStatuses: [],
+  inProgressStatuses: [],
+  reviewStatuses: [],
+  bounceStatuses: []
 }
 
 export const DEFAULT_JIRA_GLOBAL_DEFAULTS: JiraGlobalDefaults = {
@@ -513,16 +394,93 @@ export const DEFAULT_JIRA_GLOBAL_DEFAULTS: JiraGlobalDefaults = {
 
 export const DEFAULT_SPACE_JIRA_MAPPING: SpaceJiraMapping = {
   enabled: false,
-  projectKeys: '',
-  componentKeywords: '',
-  labelKeywords: '',
+  projectKeys: [],
+  components: [],
+  labels: [],
   extraJql: '',
   overrideMilestones: false
 }
 
-const DEFAULT_SPACE_SETTINGS: SpaceExtendedSettings = {
-  triageReminderHours: 24,
-  estimationScale: 'fibonacci'
+function normalizeExactTokenList(raw: unknown): string[] {
+  const parts = Array.isArray(raw)
+    ? raw.filter((item): item is string => typeof item === 'string')
+    : typeof raw === 'string'
+      ? raw.split(/[,，;\n]+/)
+      : []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const part of parts) {
+    const trimmed = part.trim()
+    if (!trimmed) continue
+    const key = trimmed.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push(trimmed)
+  }
+  return out
+}
+
+function sanitizeJiraMilestones(raw: unknown): JiraMilestoneMapping {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      todoStatuses: [],
+      inProgressStatuses: [],
+      reviewStatuses: [],
+      bounceStatuses: []
+    }
+  }
+  const rec = raw as Record<string, unknown>
+  const migrateBucket = (arrayVal: unknown, legacyStr: unknown, legacyDefault: string): string[] => {
+    if (Array.isArray(arrayVal)) return normalizeExactTokenList(arrayVal)
+    if (typeof legacyStr === 'string' && legacyStr.trim() && legacyStr.trim() !== legacyDefault) {
+      return normalizeExactTokenList(legacyStr)
+    }
+    return []
+  }
+  return {
+    todoStatuses: migrateBucket(rec.todoStatuses, rec.todoKeywords, LEGACY_DEFAULT_TODO_KEYWORDS),
+    inProgressStatuses: migrateBucket(rec.inProgressStatuses, rec.inProgressKeywords, LEGACY_DEFAULT_PROGRESS_KEYWORDS),
+    reviewStatuses: migrateBucket(rec.reviewStatuses, rec.reviewKeywords, LEGACY_DEFAULT_REVIEW_KEYWORDS),
+    bounceStatuses: normalizeExactTokenList(rec.bounceStatuses)
+  }
+}
+
+function sanitizeSpaceJiraMapping(raw: unknown): SpaceJiraMapping {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_SPACE_JIRA_MAPPING }
+  const rec = raw as Record<string, unknown>
+  const projectKeys = normalizeExactTokenList(rec.projectKeys)
+  const components = Array.isArray(rec.components)
+    ? normalizeExactTokenList(rec.components)
+    : normalizeExactTokenList(rec.componentKeywords)
+  const labels = Array.isArray(rec.labels)
+    ? normalizeExactTokenList(rec.labels)
+    : normalizeExactTokenList(rec.labelKeywords)
+  const milestones = rec.milestones ? sanitizeJiraMilestones(rec.milestones) : undefined
+  return {
+    enabled: Boolean(rec.enabled),
+    ...(typeof rec.connectionId === 'string' && rec.connectionId.trim() ? { connectionId: rec.connectionId.trim() } : {}),
+    projectKeys,
+    components,
+    labels,
+    extraJql: typeof rec.extraJql === 'string' ? rec.extraJql : '',
+    overrideMilestones: Boolean(rec.overrideMilestones),
+    ...(milestones ? { milestones } : {}),
+    ...(typeof rec.autoPromoteOnImplement === 'boolean' ? { autoPromoteOnImplement: rec.autoPromoteOnImplement } : {}),
+    ...(typeof rec.autoReopenOnBounce === 'boolean' ? { autoReopenOnBounce: rec.autoReopenOnBounce } : {})
+  }
+}
+
+function sanitizeSpaceSettingsMap(raw: unknown): Record<string, SpaceExtendedSettings> {
+  if (!raw || typeof raw !== 'object') return {}
+  const clean: Record<string, SpaceExtendedSettings> = {}
+  for (const [spaceId, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Partial<SpaceExtendedSettings>
+    if (rec.jiraMapping && typeof rec.jiraMapping === 'object') {
+      clean[spaceId] = { jiraMapping: sanitizeSpaceJiraMapping(rec.jiraMapping) }
+    }
+  }
+  return clean
 }
 
 function randomInviteCode(): string {
@@ -536,18 +494,33 @@ interface PersistedPlatformState {
   keepAwake: { enabled: boolean; duration: '30m' | '1h' | '2h' | '5h' | 'permanent' }
   agentMeta: Record<string, AgentExtendedMeta>
   typeWorkflows: Record<string, TaskTypeWorkflowConfig>
-  aiTaskActions: AiTaskAction[]
-  triageSnoozes: Record<string, TriageSnoozeEntry>
   getStarted: GetStartedState
   favorites: FavoriteItem[]
   spaceSettings: Record<string, SpaceExtendedSettings>
   jiraGlobalDefaults: JiraGlobalDefaults
   lastJiraTargetSpaceId: string | null
   orgInviteLink: OrgInviteLinkConfig
-  crewQuickReplies: Record<string, AgentQuickReply[]>
   projectRepoMemory: Record<string, string>
   effortEmblemStyle: EffortEmblemStyle
   effortTrackTone: EffortTrackTone
+}
+
+function sanitizeAgentMetaMap(raw: unknown): Record<string, AgentExtendedMeta> {
+  if (!raw || typeof raw !== 'object') return {}
+  const clean: Record<string, AgentExtendedMeta> = {}
+  for (const [id, entry] of Object.entries(raw as Record<string, unknown>)) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Partial<AgentExtendedMeta>
+    clean[id] = {
+      visibility: rec.visibility === 'personal' ? 'personal' : 'space',
+      isolationMode: rec.isolationMode === 'in_place' ? 'in_place' : 'worktree',
+      ...(typeof rec.customRuntimeId === 'string' && rec.customRuntimeId.trim() ? { customRuntimeId: rec.customRuntimeId.trim() } : {}),
+      concurrency: typeof rec.concurrency === 'number' && Number.isFinite(rec.concurrency) && rec.concurrency > 0 ? rec.concurrency : DEFAULT_AGENT_META.concurrency,
+      approvalMode: rec.approvalMode === 'ask' || rec.approvalMode === 'follow_runtime' || rec.approvalMode === 'auto' ? rec.approvalMode : DEFAULT_AGENT_META.approvalMode,
+      instructionVersions: Array.isArray(rec.instructionVersions) ? rec.instructionVersions : []
+    }
+  }
+  return clean
 }
 
 function defaultState(): PersistedPlatformState {
@@ -558,8 +531,6 @@ function defaultState(): PersistedPlatformState {
     keepAwake: { enabled: false, duration: '1h' },
     agentMeta: {},
     typeWorkflows: {},
-    aiTaskActions: [...DEFAULT_AI_TASK_ACTIONS],
-    triageSnoozes: {},
     getStarted: { dismissed: false, collapsed: false, skipped: false },
     favorites: [],
     spaceSettings: {},
@@ -574,7 +545,6 @@ function defaultState(): PersistedPlatformState {
       defaultRole: 'member',
       updatedAt: new Date().toISOString()
     },
-    crewQuickReplies: {},
     projectRepoMemory: {},
     effortEmblemStyle: 'logo',
     effortTrackTone: 'glacier'
@@ -592,28 +562,22 @@ function loadPlatformState(): PersistedPlatformState {
       runtimeLaunchConfigs: parsed.runtimeLaunchConfigs && typeof parsed.runtimeLaunchConfigs === 'object' ? parsed.runtimeLaunchConfigs : base.runtimeLaunchConfigs,
       cleanupPolicy: parsed.cleanupPolicy ? { ...DEFAULT_CLEANUP_POLICY, ...parsed.cleanupPolicy } : base.cleanupPolicy,
       keepAwake: parsed.keepAwake ? { ...base.keepAwake, ...parsed.keepAwake } : base.keepAwake,
-      agentMeta: parsed.agentMeta && typeof parsed.agentMeta === 'object' ? parsed.agentMeta : base.agentMeta,
+      agentMeta: sanitizeAgentMetaMap(parsed.agentMeta),
       typeWorkflows: parsed.typeWorkflows && typeof parsed.typeWorkflows === 'object' ? parsed.typeWorkflows : base.typeWorkflows,
-      aiTaskActions: Array.isArray(parsed.aiTaskActions) && parsed.aiTaskActions.length > 0 ? parsed.aiTaskActions : base.aiTaskActions,
-      triageSnoozes: parsed.triageSnoozes && typeof parsed.triageSnoozes === 'object' ? parsed.triageSnoozes : base.triageSnoozes,
       getStarted: parsed.getStarted ? { ...base.getStarted, ...parsed.getStarted } : base.getStarted,
       favorites: Array.isArray(parsed.favorites) ? parsed.favorites : base.favorites,
-      spaceSettings: parsed.spaceSettings && typeof parsed.spaceSettings === 'object' ? parsed.spaceSettings : base.spaceSettings,
+      spaceSettings: sanitizeSpaceSettingsMap(parsed.spaceSettings),
       jiraGlobalDefaults: parsed.jiraGlobalDefaults && typeof parsed.jiraGlobalDefaults === 'object'
         ? {
             ...DEFAULT_JIRA_GLOBAL_DEFAULTS,
             ...parsed.jiraGlobalDefaults,
-            milestones: {
-              ...DEFAULT_JIRA_MILESTONES,
-              ...(parsed.jiraGlobalDefaults.milestones ?? {})
-            }
+            milestones: sanitizeJiraMilestones(parsed.jiraGlobalDefaults.milestones)
           }
         : base.jiraGlobalDefaults,
       lastJiraTargetSpaceId: typeof parsed.lastJiraTargetSpaceId === 'string' && parsed.lastJiraTargetSpaceId.trim()
         ? parsed.lastJiraTargetSpaceId
         : null,
       orgInviteLink: parsed.orgInviteLink ? { ...base.orgInviteLink, ...parsed.orgInviteLink } : base.orgInviteLink,
-      crewQuickReplies: parsed.crewQuickReplies && typeof parsed.crewQuickReplies === 'object' ? parsed.crewQuickReplies : base.crewQuickReplies,
       projectRepoMemory: parsed.projectRepoMemory && typeof parsed.projectRepoMemory === 'object' ? parsed.projectRepoMemory : base.projectRepoMemory,
       effortEmblemStyle: readEmblemStyle(parsed.effortEmblemStyle, base.effortEmblemStyle),
       effortTrackTone: parsed.effortTrackTone && EFFORT_TRACK_TONES.has(parsed.effortTrackTone) ? parsed.effortTrackTone : base.effortTrackTone
@@ -632,15 +596,12 @@ function savePlatformState(state: PersistedPlatformState): void {
       keepAwake: state.keepAwake,
       agentMeta: state.agentMeta,
       typeWorkflows: state.typeWorkflows,
-      aiTaskActions: state.aiTaskActions,
-      triageSnoozes: state.triageSnoozes,
       getStarted: state.getStarted,
       favorites: state.favorites,
       spaceSettings: state.spaceSettings,
       jiraGlobalDefaults: state.jiraGlobalDefaults,
       lastJiraTargetSpaceId: state.lastJiraTargetSpaceId,
       orgInviteLink: state.orgInviteLink,
-      crewQuickReplies: state.crewQuickReplies,
       projectRepoMemory: state.projectRepoMemory,
       effortEmblemStyle: state.effortEmblemStyle,
       effortTrackTone: state.effortTrackTone
@@ -699,24 +660,15 @@ interface CollaborationPlatformStore extends PersistedPlatformState {
   updateAgentMeta: (agentId: string, patch: Partial<AgentExtendedMeta>) => void
   recordAgentInstructionVersion: (agentId: string, instructions: string, note?: string) => void
   saveTypeWorkflow: (spaceId: string, typeId: string, config: Omit<TaskTypeWorkflowConfig, 'updatedAt'>) => void
-  saveAiTaskAction: (action: Omit<AiTaskAction, 'id' | 'order'> & { id?: string }) => void
-  togglePinAiTaskAction: (id: string) => void
-  removeAiTaskAction: (id: string) => void
-  snoozeTriageTask: (taskId: string, until: string, reason?: string) => void
-  clearTriageSnooze: (taskId: string) => void
   setGetStarted: (patch: Partial<GetStartedState>) => void
   toggleFavorite: (kind: FavoriteKind, id: string, spaceId?: string) => void
   isFavorite: (kind: FavoriteKind, id: string) => boolean
-  getSpaceSettings: (spaceId: string) => SpaceExtendedSettings
-  updateSpaceSettings: (spaceId: string, patch: Partial<SpaceExtendedSettings>) => void
   updateJiraGlobalDefaults: (patch: Partial<Omit<JiraGlobalDefaults, 'milestones'>> & { milestones?: Partial<JiraMilestoneMapping> }) => void
   getSpaceJiraMapping: (spaceId: string) => SpaceJiraMapping
   updateSpaceJiraMapping: (spaceId: string, patch: Partial<Omit<SpaceJiraMapping, 'milestones'>> & { milestones?: Partial<JiraMilestoneMapping> }) => void
   setLastJiraTargetSpaceId: (spaceId: string | null) => void
   updateOrgInviteLink: (patch: Partial<OrgInviteLinkConfig>) => void
   regenerateOrgInviteLink: () => void
-  getCrewQuickReplies: (crewId: string) => AgentQuickReply[]
-  setCrewQuickReplies: (crewId: string, replies: AgentQuickReply[]) => void
   getProjectRepo: (scopeKey: string) => string | undefined
   rememberProjectRepo: (scopeKey: string, repoPath: string) => void
 }
@@ -737,15 +689,12 @@ export const useCollaborationPlatform = create<CollaborationPlatformStore>()((se
       keepAwake: s.keepAwake,
       agentMeta: s.agentMeta,
       typeWorkflows: s.typeWorkflows,
-      aiTaskActions: s.aiTaskActions,
-      triageSnoozes: s.triageSnoozes,
       getStarted: s.getStarted,
       favorites: s.favorites,
       spaceSettings: s.spaceSettings,
       jiraGlobalDefaults: s.jiraGlobalDefaults,
       lastJiraTargetSpaceId: s.lastJiraTargetSpaceId,
       orgInviteLink: s.orgInviteLink,
-      crewQuickReplies: s.crewQuickReplies,
       projectRepoMemory: s.projectRepoMemory,
       effortEmblemStyle: s.effortEmblemStyle,
       effortTrackTone: s.effortTrackTone
@@ -812,17 +761,16 @@ export const useCollaborationPlatform = create<CollaborationPlatformStore>()((se
 
     getAgentMeta: (agentId) => {
       const found = get().agentMeta[agentId]
-      if (!found) return { ...DEFAULT_AGENT_META, triggers: { ...DEFAULT_AGENT_META.triggers } }
+      if (!found) return { ...DEFAULT_AGENT_META, instructionVersions: [] }
       return {
         ...DEFAULT_AGENT_META,
-        ...found,
-        triggers: { ...DEFAULT_AGENT_META.triggers, ...found.triggers }
+        ...found
       }
     },
 
     updateAgentMeta: (agentId, patch) => {
       const current = snapshotPersisted()
-      const prev = current.agentMeta[agentId] ?? { ...DEFAULT_AGENT_META }
+      const prev = current.agentMeta[agentId] ?? { ...DEFAULT_AGENT_META, instructionVersions: [] }
       commit({
         ...current,
         agentMeta: {
@@ -836,7 +784,7 @@ export const useCollaborationPlatform = create<CollaborationPlatformStore>()((se
       const trimmed = instructions.trim()
       if (!trimmed) return
       const current = snapshotPersisted()
-      const prev = current.agentMeta[agentId] ?? { ...DEFAULT_AGENT_META }
+      const prev = current.agentMeta[agentId] ?? { ...DEFAULT_AGENT_META, instructionVersions: [] }
       if (prev.instructionVersions[0]?.instructions === trimmed) return
       const nextVersion: AgentInstructionVersion = {
         id: uid('ver'),
@@ -867,46 +815,6 @@ export const useCollaborationPlatform = create<CollaborationPlatformStore>()((se
       })
     },
 
-    saveAiTaskAction: (action) => {
-      const current = snapshotPersisted()
-      const existing = action.id ? current.aiTaskActions.find((item) => item.id === action.id) : undefined
-      const aiTaskActions = existing
-        ? current.aiTaskActions.map((item) => item.id === existing.id ? { ...item, ...action, id: existing.id } : item)
-        : [...current.aiTaskActions, { ...action, id: uid('ai-act'), order: current.aiTaskActions.length }]
-      commit({ ...current, aiTaskActions })
-    },
-
-    togglePinAiTaskAction: (id) => {
-      const current = snapshotPersisted()
-      commit({
-        ...current,
-        aiTaskActions: current.aiTaskActions.map((item) => item.id === id ? { ...item, pinned: !item.pinned } : item)
-      })
-    },
-
-    removeAiTaskAction: (id) => {
-      const current = snapshotPersisted()
-      commit({
-        ...current,
-        aiTaskActions: current.aiTaskActions.filter((item) => item.id !== id)
-      })
-    },
-
-    snoozeTriageTask: (taskId, until, reason) => {
-      const current = snapshotPersisted()
-      commit({
-        ...current,
-        triageSnoozes: { ...current.triageSnoozes, [taskId]: { until, reason } }
-      })
-    },
-
-    clearTriageSnooze: (taskId) => {
-      const current = snapshotPersisted()
-      const next = { ...current.triageSnoozes }
-      delete next[taskId]
-      commit({ ...current, triageSnoozes: next })
-    },
-
     setGetStarted: (patch) => {
       const current = snapshotPersisted()
       commit({ ...current, getStarted: { ...current.getStarted, ...patch } })
@@ -923,23 +831,6 @@ export const useCollaborationPlatform = create<CollaborationPlatformStore>()((se
 
     isFavorite: (kind, id) => get().favorites.some((item) => item.kind === kind && item.id === id),
 
-    getSpaceSettings: (spaceId) => {
-      const found = get().spaceSettings[spaceId]
-      return found ? { ...DEFAULT_SPACE_SETTINGS, ...found } : { ...DEFAULT_SPACE_SETTINGS }
-    },
-
-    updateSpaceSettings: (spaceId, patch) => {
-      const current = snapshotPersisted()
-      const prev = current.spaceSettings[spaceId] ?? { ...DEFAULT_SPACE_SETTINGS }
-      commit({
-        ...current,
-        spaceSettings: {
-          ...current.spaceSettings,
-          [spaceId]: { ...prev, ...patch }
-        }
-      })
-    },
-
     updateJiraGlobalDefaults: (patch) => {
       const current = snapshotPersisted()
       const prev = current.jiraGlobalDefaults
@@ -948,7 +839,9 @@ export const useCollaborationPlatform = create<CollaborationPlatformStore>()((se
         jiraGlobalDefaults: {
           ...prev,
           ...patch,
-          milestones: patch.milestones ? { ...prev.milestones, ...patch.milestones } : prev.milestones
+          milestones: patch.milestones
+            ? sanitizeJiraMilestones({ ...prev.milestones, ...patch.milestones })
+            : prev.milestones
         }
       })
     },
@@ -956,28 +849,24 @@ export const useCollaborationPlatform = create<CollaborationPlatformStore>()((se
     getSpaceJiraMapping: (spaceId) => {
       const raw = get().spaceSettings[spaceId]?.jiraMapping
       if (!raw) return { ...DEFAULT_SPACE_JIRA_MAPPING }
-      return {
-        ...DEFAULT_SPACE_JIRA_MAPPING,
-        ...raw,
-        ...(raw.milestones ? { milestones: { ...DEFAULT_JIRA_MILESTONES, ...raw.milestones } } : {})
-      }
+      return sanitizeSpaceJiraMapping(raw)
     },
 
     updateSpaceJiraMapping: (spaceId, patch) => {
       const current = snapshotPersisted()
-      const prevSpace = current.spaceSettings[spaceId] ?? { ...DEFAULT_SPACE_SETTINGS }
+      const prevSpace = current.spaceSettings[spaceId] ?? {}
       const prevMap = prevSpace.jiraMapping
-        ? { ...DEFAULT_SPACE_JIRA_MAPPING, ...prevSpace.jiraMapping }
+        ? sanitizeSpaceJiraMapping(prevSpace.jiraMapping)
         : { ...DEFAULT_SPACE_JIRA_MAPPING }
       const { milestones: milestonePatch, ...restPatch } = patch
       const nextMilestones: JiraMilestoneMapping | undefined = milestonePatch
-        ? { ...DEFAULT_JIRA_MILESTONES, ...(prevMap.milestones ?? {}), ...milestonePatch }
+        ? sanitizeJiraMilestones({ ...(prevMap.milestones ?? DEFAULT_JIRA_MILESTONES), ...milestonePatch })
         : prevMap.milestones
-      const nextMapping: SpaceJiraMapping = {
+      const nextMapping: SpaceJiraMapping = sanitizeSpaceJiraMapping({
         ...prevMap,
         ...restPatch,
         ...(nextMilestones ? { milestones: nextMilestones } : {})
-      }
+      })
       commit({
         ...current,
         spaceSettings: {
@@ -1013,16 +902,6 @@ export const useCollaborationPlatform = create<CollaborationPlatformStore>()((se
           code: randomInviteCode(),
           updatedAt: new Date().toISOString()
         }
-      })
-    },
-
-    getCrewQuickReplies: (crewId) => get().crewQuickReplies[crewId] ?? [],
-
-    setCrewQuickReplies: (crewId, replies) => {
-      const current = snapshotPersisted()
-      commit({
-        ...current,
-        crewQuickReplies: { ...current.crewQuickReplies, [crewId]: replies }
       })
     },
 

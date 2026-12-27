@@ -1,30 +1,84 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { api } from '@/api'
 import { useInteractionSignal } from '@/utils/interaction-scope'
-import { connectionFields, type IntegrationConnection, type IntegrationResult, type ProviderManifest, type SaveConnectionInput } from '@shared/integrations'
+import {
+  JIRA_OAUTH_REDIRECT_URI,
+  connectionAuthentication,
+  connectionFields,
+  type ConfigField,
+  type IntegrationConnection,
+  type IntegrationResult,
+  type ProviderManifest,
+  type SaveConnectionInput
+} from '@shared/integrations'
 import { useIntegrationOwner } from './hooks'
 
 export type BindingPhase = 'idle' | 'saving' | 'verifying' | 'authorizing' | 'cancelling' | 'complete' | 'refreshing' | 'uncertain' | 'stale'
-type BindingMode = 'save' | 'verify' | 'authorize'
+export type BindingMode = 'save' | 'verify' | 'authorize'
 interface BindingState { phase: BindingPhase; error: string; outcome?: 'saved' | 'bound'; candidates?: IntegrationConnection[] }
-interface Attempt { mode: BindingMode; requestId?: string; input?: SaveConnectionInput; base?: IntegrationConnection; verificationStarted?: boolean }
+interface Attempt { mode: BindingMode; requestId?: string; input?: SaveConnectionInput; base?: IntegrationConnection; verificationStarted?: boolean; direct?: boolean }
 type RefreshConnection = (value: IntegrationConnection) => Promise<void>
+
+function expectedCheckFor(provider: ProviderManifest): 'authenticated' | 'configured' {
+  return provider.category === 'messaging' ? 'configured' : 'authenticated'
+}
 
 function sameConfiguration(left: IntegrationConnection, right: IntegrationConnection): boolean {
   return left.id === right.id && left.providerId === right.providerId && left.enabled === right.enabled && left.name === right.name
     && JSON.stringify(Object.entries(left.config).sort()) === JSON.stringify(Object.entries(right.config).sort())
 }
 
+function fieldsForMatch(provider: ProviderManifest, config: Record<string, string>, legacy: boolean): ConfigField[] {
+  if (legacy && provider.id === 'gitlab') {
+    return [
+      { key: 'baseUrl', label: '实例地址', required: true },
+      { key: 'user', label: '用户名', required: true },
+      { key: 'password', label: '密码', secret: true, required: true },
+      { key: 'project', label: '原有项目路径' }
+    ]
+  }
+  return connectionFields(provider, legacy && provider.id === 'jira' ? { ...config, authMethod: 'basic' } : config)
+}
+
+function normalizeUrlValue(providerId: ProviderManifest['id'], raw: string): string | null {
+  try {
+    const normalized = new URL(raw).href.replace(/\/+$/, '')
+    return providerId === 'weknora' ? normalized.replace(/\/api\/v1$/i, '') : normalized
+  } catch {
+    return null
+  }
+}
+
+/** Canonical auth-relevant config fingerprint used to decide whether an edit needs re-verification. */
+export function authConfigurationFingerprint(provider: ProviderManifest, config: Record<string, string>): string {
+  const method = connectionAuthentication(provider, config)?.id ?? 'direct'
+  const rawBase = config.baseUrl?.trim() || provider.fields.find((field) => field.key === 'baseUrl')?.defaultValue || ''
+  const base = rawBase ? (normalizeUrlValue(provider.id, rawBase) ?? rawBase) : ''
+  const user = config.user?.trim() ?? ''
+  const clientId = method === 'oauth2' ? config.clientId?.trim() ?? '' : ''
+  const redirectUri = provider.id === 'jira' && method === 'oauth2' ? (config.redirectUri ?? JIRA_OAUTH_REDIRECT_URI) : ''
+  return JSON.stringify([provider.id, base, method, user, clientId, redirectUri])
+}
+
 /** Public configuration is only used to recognize a pending broadcast, never to infer identity. */
 function matchesSave(provider: ProviderManifest, saved: IntegrationConnection, input: SaveConnectionInput): boolean {
   if (saved.providerId !== input.providerId || saved.name !== input.name.trim() || saved.enabled !== input.enabled) return false
-  const keys = connectionFields(provider, input.config).filter((field) => !field.secret).map((field) => field.key)
+  const selectedFields = fieldsForMatch(provider, input.config, saved.legacy)
+  const fieldByKey = new Map(selectedFields.map((field) => [field.key, field]))
+  const keys = selectedFields.filter((field) => !field.secret).map((field) => field.key)
   if (provider.authentication && !saved.legacy) keys.push('authMethod')
   if (provider.id === 'jira' && input.config.authMethod === 'oauth2') keys.push('redirectUri')
   return keys.every((key) => {
+    const field = fieldByKey.get(key)
     let value = input.config[key]?.trim() ?? ''
-    if (key === 'baseUrl') { try { value = new URL(value).href.replace(/\/+$/, '') } catch { return false } }
+    if (!value && field?.defaultValue !== undefined) value = field.defaultValue
+    if (key === 'baseUrl') {
+      const normalized = normalizeUrlValue(provider.id, value)
+      if (!normalized) return false
+      value = normalized
+    }
     if (key === 'redirectUri' && input.config[key] === undefined) return true
+    if ((key === 'jql' || key === 'statusMap') && input.config[key] === undefined) return true
     return (saved.config[key] ?? '') === value
   })
 }
@@ -36,10 +90,10 @@ function uncertainFailure(result: IntegrationResult<unknown>): boolean {
   return !result.ok && ['E_UNKNOWN', 'E_IO', 'E_TIMEOUT', 'E_UNAVAILABLE', 'E_RESET_REQUIRED'].includes(result.code)
 }
 function hasCredentials(provider: ProviderManifest, value: IntegrationConnection): boolean {
-  return connectionFields(provider, value.config).every((field) => !field.secret || !field.required || value.hasSecrets.includes(field.key))
+  return fieldsForMatch(provider, value.config, value.legacy).every((field) => !field.secret || !field.required || value.hasSecrets.includes(field.key))
 }
 
-/** One stable owner for save, native verification, cancellation and recovery. */
+/** One stable owner for save, native verification, OAuth authorization, local import, cancellation and recovery across all providers. */
 export function useConnectionBinding({ provider, connection, connections, authorizationAvailable, followChanges = false }: {
   provider: ProviderManifest; connection?: IntegrationConnection; connections?: readonly IntegrationConnection[]; authorizationAvailable: boolean; followChanges?: boolean
 }) {
@@ -99,6 +153,9 @@ export function useConnectionBinding({ provider, connection, connections, author
     if (observed && attempt?.requestId && observed.revision === expected.revision + 1 && sameConfiguration(observed, expected) && observed.check === 'authenticated' && observed.hasSecrets.includes('oauthTokens')) {
       return
     }
+    if (observed && attempt?.direct && observed.providerId === provider.id) {
+      return
+    }
     abandon()
     if (followChanges && observed) {
       versions.current.clear(); commit(observed); lastInput.current = null
@@ -129,6 +186,7 @@ export function useConnectionBinding({ provider, connection, connections, author
     const attempt: Attempt = { mode, input, base: savedRef.current }
     request.current = attempt
     let step: BindingPhase = 'idle'
+    const requiredCheck = expectedCheckFor(provider)
     try {
       let value = savedRef.current
       const submitted = input ? signature(input) : null
@@ -166,7 +224,7 @@ export function useConnectionBinding({ provider, connection, connections, author
           return false
         }
         const verified = result.data
-        if (!sameConfiguration(verified, value) || !verified.enabled || verified.check !== 'authenticated' || !hasCredentials(provider, verified)
+        if (!sameConfiguration(verified, value) || !verified.enabled || verified.check !== requiredCheck || !hasCredentials(provider, verified)
           || (mode === 'authorize' ? verified.revision !== value.revision + 1 || !verified.hasSecrets.includes('oauthTokens') : verified.revision !== value.revision)) {
           setStatus({ phase: 'idle', error: verified.detail || '身份尚未验证，请检查凭据后重试。' }); return false
         }
@@ -178,6 +236,36 @@ export function useConnectionBinding({ provider, connection, connections, author
       if (owns(attempt)) {
         unresolved.current = attempt
         setStatus({ phase: 'uncertain', error: step === 'saving' ? '保存结果待核实，请读取连接后继续，避免重复创建。' : '未能确认绑定结果，请先读取连接核实。' })
+      }
+      return false
+    } finally { if (request.current === attempt) request.current = null }
+  }
+
+  /** Direct main-side verified import (local CLI / Git credential or legacy WeKnora) through the same binding lifecycle. */
+  const runDirect = async (action: () => Promise<IntegrationResult<IntegrationConnection>>, onSaved: RefreshConnection): Promise<boolean> => {
+    if (!current() || stale.current || request.current || unresolved.current || (stateRef.current.outcome && stateRef.current.error)) return false
+    const attempt: Attempt = { mode: 'verify', base: savedRef.current, verificationStarted: true, direct: true }
+    request.current = attempt
+    setStatus({ phase: 'verifying', error: '' })
+    try {
+      const result = await action()
+      if (!owns(attempt)) return false
+      if (!result.ok) {
+        if (uncertainFailure(result)) { unresolved.current = attempt; setStatus({ phase: 'uncertain', error: '导入结果待核实，请读取连接后确认。' }) }
+        else setStatus({ phase: 'idle', error: result.error })
+        return false
+      }
+      const imported = result.data
+      if (imported.providerId !== provider.id) {
+        unresolved.current = attempt; setStatus({ phase: 'uncertain', error: '返回的连接类型不匹配，请读取连接核实。' }); return false
+      }
+      commit(imported)
+      setStatus({ phase: 'complete', error: '', outcome: imported.check === expectedCheckFor(provider) ? 'bound' : 'saved' })
+      return await refresh(onSaved)
+    } catch {
+      if (owns(attempt)) {
+        unresolved.current = attempt
+        setStatus({ phase: 'uncertain', error: '导入结果待核实，请读取连接后确认。' })
       }
       return false
     } finally { if (request.current === attempt) request.current = null }
@@ -198,6 +286,7 @@ export function useConnectionBinding({ provider, connection, connections, author
     const uncertain = unresolved.current
     if (!uncertain || request.current || !current() || stale.current) return false
     request.current = uncertain; setStatus({ phase: 'refreshing', error: '' })
+    const requiredCheck = expectedCheckFor(provider)
     try {
       if (uncertain.requestId) {
         const cancelled = await api.integrations.cancelAuthorization(uncertain.requestId)
@@ -210,7 +299,7 @@ export function useConnectionBinding({ provider, connection, connections, author
       const value = savedRef.current
       const observed = value && result.data.connections.find((item) => item.id === value.id)
       if (uncertain.verificationStarted && uncertain.base && observed && sameConfiguration(observed, uncertain.base)
-        && observed.check === 'authenticated' && observed.enabled && hasCredentials(provider, observed)
+        && observed.check === requiredCheck && observed.enabled && hasCredentials(provider, observed)
         && (uncertain.requestId ? observed.revision === uncertain.base.revision + 1 && observed.hasSecrets.includes('oauthTokens') : observed.revision === uncertain.base.revision)) {
         commit(observed); unresolved.current = null
         setStatus({ phase: 'complete', outcome: 'bound', error: '' }); return await refresh(onSaved)
@@ -231,6 +320,6 @@ export function useConnectionBinding({ provider, connection, connections, author
     setStatus({ phase: 'idle', error: '' })
   }
   const busy = ['saving', 'verifying', 'authorizing', 'cancelling', 'refreshing'].includes(state.phase)
-  return { state, saved, busy, current, run, cancel, abandon, refresh, reconcile, resume,
+  return { state, saved, busy, current, run, runDirect, cancel, abandon, refresh, reconcile, resume,
     clearError: () => { if (!busy && stateRef.current.phase === 'idle') setStatus({ phase: 'idle', error: '' }) } }
 }

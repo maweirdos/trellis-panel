@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, readlinkSync, type Stats } from 'node:fs'
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readFileSync, readSync, readlinkSync, type Stats } from 'node:fs'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { canonicalDirectory } from '@main/services/acp/metadata'
 import { ensureNoActiveWorktreeFilters, fastResolveRepoMeta } from '@main/services/git-filter-safety'
@@ -188,18 +188,38 @@ function parseRemotesVerbose(output: string): { remotes: GitWorkspaceRemote[]; r
   return { remotes, remoteConfig }
 }
 
+/** HEAD and what its branch points at, read as files; null when this repository stores them in another form. */
+function headMark(gitDirectory: string, commonDirectory: string): string | null {
+  const read = (path: string): string | null => {
+    try { return readFileSync(path, 'utf8') }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+  }
+  try {
+    const head = read(join(gitDirectory, 'HEAD'))
+    const ref = /^ref: (refs\/heads\/\S+)\s*$/.exec(head ?? '')?.[1]
+    if (head === null || ref === 'refs/heads/.invalid' || !ref && !/^[a-f0-9]{40,64}\s*$/.test(head)) return null
+    const packed = lstatSync(join(commonDirectory, 'packed-refs'), { throwIfNoEntry: false })
+    return JSON.stringify([head, ref ? read(join(commonDirectory, ref)) : null, packed?.mtimeMs, packed?.size])
+  } catch { return null }
+}
+
 export async function repositoryState(inputRoot: string, options: { verifyStable?: boolean } = {}): Promise<RepositoryState> {
   const verifyStable = options.verifyStable !== false
   const root = canonicalDirectory(inputRoot)
   // Wave 1 (0ms when .git dir fast-path or cache hits; 1 rev-parse fallback otherwise).
   let repoRoot: string
   let gitDirectory: string
+  let commonDirectory: string
   let indexPath: string
   let objectFormat: 'sha1' | 'sha256'
   try {
     const meta = await fastResolveRepoMeta(root)
     repoRoot = meta.repoRoot
     gitDirectory = meta.gitDirectory
+    commonDirectory = meta.commonDirectory
     indexPath = meta.indexPath
     objectFormat = meta.objectFormat
   } catch (error) {
@@ -215,6 +235,7 @@ export async function repositoryState(inputRoot: string, options: { verifyStable
   // Filter safety hits shared cache in <0.2ms when History already verified this repo.
   await rejectActiveFilters(repoRoot, gitDirectory)
 
+  const mark = headMark(gitDirectory, commonDirectory)
   // Single 4-process parallel wave: `for-each-ref` already exposes HEAD branch & OID via `%(HEAD)` + `%(objectname)`.
   const [status, entries, branchResult, remotesVerbose] = await Promise.all([
     runGit(repoRoot, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=dirty']),
@@ -263,13 +284,18 @@ export async function repositoryState(inputRoot: string, options: { verifyStable
   const indexBytes = readIndex(indexPath)
   const untrackedSet = new Set(parsed.untracked)
   const paths = [...new Set([...parsed.staged, ...parsed.unstaged].flatMap((item) => [item.path, ...(item.origPath ? [item.origPath] : [])]).concat(parsed.untracked))]
-  const revision = digest(JSON.stringify({ root, repoRoot, head, headRef, entries: entries.stdout, index: indexBytes ? digest(indexBytes) : null, status: status.stdout, refs: branchResult.stdout, branches, remotes: remoteConfig, operation, worktree: worktreeIdentity(repoRoot, paths, untrackedSet) }))
+  // Not the index file itself: any program that runs `git status` rewrites its timestamps, while its entries stay the same.
+  const revision = digest(JSON.stringify({ root, repoRoot, head, headRef, entries: entries.stdout, status: status.stdout, refs: branchResult.stdout, branches, remotes: remoteConfig, operation, worktree: worktreeIdentity(repoRoot, paths, untrackedSet) }))
   if (verifyStable) {
-    const [headAgain, refAgain] = await Promise.all([
-      runGit(repoRoot, ['rev-parse', '--verify', 'HEAD'], { allowFailure: true }),
-      runGit(repoRoot, ['symbolic-ref', '-q', 'HEAD'], { allowFailure: true })
-    ])
-    if ((headAgain.code === 0 ? headAgain.stdout.trim() : null) !== head || (refAgain.code === 0 ? refAgain.stdout.trim() : null) !== headRef || digest(readIndex(indexPath) ?? Buffer.alloc(0)) !== digest(indexBytes ?? Buffer.alloc(0))) throw new GitWorkspaceError(IpcErrorCode.Conflict, 'Git 状态在读取时发生变化，请刷新重试')
+    const steady = async (): Promise<boolean> => {
+      if (mark !== null) return headMark(gitDirectory, commonDirectory) === mark
+      const [headAgain, refAgain] = await Promise.all([
+        runGit(repoRoot, ['rev-parse', '--verify', 'HEAD'], { allowFailure: true }),
+        runGit(repoRoot, ['symbolic-ref', '-q', 'HEAD'], { allowFailure: true })
+      ])
+      return (headAgain.code === 0 ? headAgain.stdout.trim() : null) === head && (refAgain.code === 0 ? refAgain.stdout.trim() : null) === headRef
+    }
+    if (!await steady() || digest(readIndex(indexPath) ?? Buffer.alloc(0)) !== digest(indexBytes ?? Buffer.alloc(0))) throw new GitWorkspaceError(IpcErrorCode.Conflict, 'Git 状态在读取时发生变化，请刷新重试')
   }
   return { snapshot: { root, repoRoot, revision, head, branch, unborn: head === null, detached: head !== null && branch === null, clean: paths.length === 0, ...parsed, branches, remotes, operation, observedAt: Date.now() }, gitDirectory, indexPath, indexBytes, indexEntries: entries.stdout, statusRaw: status.stdout, headRef, objectZero: '0'.repeat(objectFormat === 'sha256' ? 64 : 40) }
 }

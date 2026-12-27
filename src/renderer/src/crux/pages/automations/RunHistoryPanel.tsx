@@ -13,7 +13,7 @@ import {
   Terminal,
   XCircle,
 } from 'lucide-react'
-import { useState, type JSX } from 'react'
+import { useMemo, useState, type JSX } from 'react'
 import { openFocusedConversationInHome } from '@/crux/execution/navigation'
 import { useCrux } from '@/crux/store'
 import { formatCollaborationTime } from '@/crux/ui'
@@ -86,6 +86,8 @@ export interface RunHistoryPanelProps {
   readonly liveRun?: CruxAutomationLiveRun
   readonly nowMs: number
   readonly desktopCapable: boolean
+  readonly isSharedWorkspace?: boolean
+  readonly teamLocalRuns?: readonly CruxAutomationRun[]
   readonly onStopRun: (automationId: string, runId: string) => Promise<boolean>
 }
 
@@ -94,6 +96,8 @@ export function RunHistoryPanel({
   liveRun,
   nowMs,
   desktopCapable,
+  isSharedWorkspace = false,
+  teamLocalRuns,
   onStopRun,
 }: RunHistoryPanelProps): JSX.Element {
   const openTask = useCrux((s) => s.openTask)
@@ -101,6 +105,7 @@ export function RunHistoryPanel({
   const [stoppingId, setStoppingId] = useState<string | null>(null)
 
   const nextRunAt = (() => {
+    if (isSharedWorkspace) return null
     if (!automation || !automation.enabled || automation.trigger.kind !== 'schedule') return null
     const schedule = normalizeAutomationSchedule(automation.trigger)
     if (!schedule) return null
@@ -108,7 +113,21 @@ export function RunHistoryPanel({
     return nextAutomationRuns(schedule, after, { count: 1 })[0]?.at ?? null
   })()
 
-  const runs = automation?.runs ?? []
+  const localRunIds = useMemo(
+    () => new Set((teamLocalRuns ?? []).map((item) => item.id)),
+    [teamLocalRuns],
+  )
+
+  const runs = useMemo(() => {
+    const merged = new Map<string, CruxAutomationRun>()
+    for (const run of automation?.runs ?? []) {
+      merged.set(run.id, run)
+    }
+    for (const run of teamLocalRuns ?? []) {
+      merged.set(run.id, run)
+    }
+    return [...merged.values()].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0))
+  }, [automation?.runs, teamLocalRuns])
 
   const openRunThread = (run: CruxAutomationRun, title: string, agentId?: string): void => {
     const threadId = run.threadId ?? (liveRun?.runId === run.id ? liveRun.threadId : undefined)
@@ -153,17 +172,11 @@ export function RunHistoryPanel({
 
       {!automation ? (
         <div className="auto-runs-empty">
-          <p className="my-item-title">创建后将在此显示运行记录</p>
-          <p className="my-item-description">保存规则后可随时点「立即运行」验证效果，并直达对应对话查看过程。</p>
+          <p className="my-item-title">保存后显示运行记录</p>
         </div>
       ) : runs.length === 0 ? (
         <div className="auto-runs-empty">
-          <p className="my-item-title">还没有运行记录</p>
-          <p className="my-item-description">
-            {nextRunAt !== null
-              ? '可点击右上角「立即运行」先试一次，或等待下次计划触发。'
-              : '点击右上角「立即运行」先测试效果，或触发对应的任务事件。'}
-          </p>
+          <p className="my-item-title">暂无运行记录</p>
         </div>
       ) : (
         <ul className="auto-runs-list my-scrollbar">
@@ -198,6 +211,11 @@ export function RunHistoryPanel({
                       <span className="auto-status-pill" data-tone={meta.tone}>
                         {meta.label}
                       </span>
+                      {localRunIds.has(run.id) && (
+                        <span className="auto-status-pill" data-tone="neutral">
+                          本机运行
+                        </span>
+                      )}
                       <span className="truncate text-my-xs text-my-secondary">{run.trigger}</span>
                       <span className="ml-auto shrink-0 text-my-2xs tabular-nums text-my-tertiary">
                         {formatCollaborationTime(run.at)}
