@@ -448,7 +448,7 @@ export function ContextReceiptStrip({
               const displayTitle = cleanDisplayTitle(item.title)
               const category = itemCategoryLabel(item, session.workspace.isolation)
               const staggerStyle = orderedItems.length <= 40
-                ? ({ '--my-stagger-delay': `${Math.min(index, 5) * 45}ms` } as CSSProperties)
+                ? ({ '--my-stagger-delay': `calc(${Math.min(index, 5)} * var(--my-motion-press))` } as CSSProperties)
                 : undefined
               return (
                 <li

@@ -1,4 +1,4 @@
-/* 全局 Agent CLI 主动更新卡片与垂直柔光波涛动效（消费 my-tokens.css，适配 light / dark / midnight 与三档密度） */
+/* 全局运行环境更新卡片与活动反馈。 */
 
 .my-runtime-update-dock-slot {
   display: grid;
@@ -76,20 +76,13 @@
   border-color: color-mix(in oklab, var(--my-border-success-subtle) 65%, var(--my-border-subtle));
 }
 
-/* 垂直柔光波涛 Canvas 层（零死白描边、满格 100% 填满后平滑淡出） */
-.my-runtime-update-wave-canvas {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  opacity: 1;
-  transition: opacity 520ms var(--my-ease-out);
+/* 只有实际运行中的卡片扫光。日志条数无法表示剩余工作量。 */
+.my-root .my-runtime-update-card.my-work-running-sweep::after {
+  background: radial-gradient(ellipse at 50% 100%, var(--my-bg-info-subtle), transparent 72%);
 }
 
-.my-runtime-update-wave-canvas.is-fading {
-  opacity: 0;
+.my-root .my-runtime-update-card.my-work-running-sweep:not([data-motion='running'])::after {
+  animation-play-state: paused;
 }
 
 /* 完成态极轻一次性过屏微光 */
@@ -105,7 +98,7 @@
     var(--my-bg-success-subtle) 50%,
     transparent 76%
   );
-  animation: my-runtime-update-done-sweep 760ms var(--my-ease-out) forwards;
+  animation: my-runtime-update-done-sweep calc(2 * var(--my-motion-slow)) var(--my-ease-out) backwards;
 }
 
 /* 前景主体内容 */
@@ -341,8 +334,12 @@
 }
 
 .my-runtime-update-subtitle[data-failed],
-.my-runtime-update-row:is([data-state='failed'], [data-state='unknown']) .my-runtime-update-subtitle {
+.my-runtime-update-row[data-state='failed'] .my-runtime-update-subtitle {
   color: var(--my-txt-danger-primary);
+}
+
+:is(.my-runtime-update-row, .my-runtime-update-card)[data-state='unknown'] .my-runtime-update-subtitle {
+  color: var(--my-txt-warning-primary);
 }
 
 .my-runtime-update-busy {
@@ -568,7 +565,6 @@
   }
 
   .my-runtime-update-dock-slot,
-  .my-runtime-update-wave-canvas,
   .my-runtime-update-cta,
   .my-runtime-update-marks > .my-runtime-update-icon,
   .my-runtime-update-row-action,

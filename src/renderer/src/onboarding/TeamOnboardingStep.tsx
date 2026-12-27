@@ -9,20 +9,21 @@ import {
   Globe,
   Laptop,
   Link2,
-  LoaderCircle,
   LogIn,
   Plus,
   Users
 } from 'lucide-react'
-import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type ForwardedRef, type JSX, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ForwardedRef, type JSX, type KeyboardEvent } from 'react'
 import { api, hasIpc } from '@/api'
+import { invitationStates, organizationRoleLabels, workspaceRoleLabels } from '@/crux/account/AccountFlowInvitation'
 import { renderTemplateIcon } from '@/crux/account/SpaceSetupWizard'
 import {
   desktopAccountAdapter,
+  DesktopAccountReplyError,
   type DesktopAccountAdapter
 } from '@/crux/account/desktop-account-adapter'
 import { useCrux } from '@/crux/store'
-import { Button, DisclosureGrid } from '@/my/ui'
+import { Button, DisclosureGrid, LazyStage, Segmented, useRetainedValue } from '@/my/ui'
 import type { CruxSpace, CruxSpaceTemplate } from '@shared/crux'
 import {
   DEFAULT_SPACE_MODULES,
@@ -57,6 +58,7 @@ export type TeamSubView = 'choose' | 'auth' | 'orgs' | 'org-setup' | 'space-init
 export type TeamStageVisual =
   | 'personal'
   | 'team-auth'
+  | 'team-register'
   | 'team-orgs'
   | 'team-connected'
   | 'team-offline'
@@ -162,19 +164,34 @@ export function TeamOnboardingStep({
 
   const [accountsSnapshot, setAccountsSnapshot] = useState<DesktopConnectedAccountSnapshot>(emptyConnectedSnapshot)
   const [accountsLoading, setAccountsLoading] = useState(false)
+  const accountRead = useRef(0)
+  const connectAttempt = useRef(0)
   const [workingLabel, setWorkingLabel] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  type AuthField = 'origin' | 'username' | 'password' | 'confirmPassword'
+  const authForm = useRef<HTMLFormElement>(null)
+  const errorId = useId()
+  const [error, setIssue] = useState<{ message: string; field?: AuthField } | null>(null)
+  const setError = useCallback((message: string | null, field?: AuthField) => {
+    setIssue(message ? { message, field } : null)
+  }, [])
+  const visibleError = useRetainedValue(error?.message)
+  const authField = (name: AuthField) => ({
+    name,
+    'aria-invalid': error?.field === name || undefined,
+    'aria-errormessage': error?.field === name ? errorId : undefined
+  })
 
   const [session, setSession] = useState<DesktopAccountSession | null>(null)
   const [authMode, setAuthMode] = useState<AccountAuthMode>('login')
   const [draft, setDraft] = useState(() => createInitialDraft())
   const [showPassword, setShowPassword] = useState(false)
   const [originOpen, setOriginOpen] = useState(() => !createInitialDraft().origin.trim())
+  const originEdited = useRef(false)
   const [inviteOpen, setInviteOpen] = useState(false)
   const [authOptionsCache, setAuthOptionsCache] = useState<{ origin: string; options: DesktopTeamAuthOptions } | null>(null)
 
   const [orgSetupTab, setOrgSetupTab] = useState<'create' | 'invite'>('create')
-  const [inspectedInvitation, setInspectedInvitation] = useState<DesktopScopeInvitation | null>(null)
+  const [inspection, setInspection] = useState<{ accountId: string; receipt: DesktopScopeInvitation } | null>(null)
 
   const [setupSpaceId, setSetupSpaceId] = useState<string | null>(null)
   const [setupOrgName, setSetupOrgName] = useState<string | null>(null)
@@ -208,37 +225,60 @@ export function TeamOnboardingStep({
     return first ? accountToSession(first) : null
   }, [session, activeAccounts])
 
+  // A shareable link can be accepted by one account and pending for another.
+  const inspectedInvitation = inspection && inspection.accountId === resolvedSession?.accountId &&
+    inspection.receipt.url === draft.invitationToken.trim() ? inspection.receipt : null
+  const invitationState = inspectedInvitation && invitationStates[inspectedInvitation.status]
+  const visibleInvitation = useRetainedValue(inspectedInvitation)
+
   const hasSavedWorkspaces = useMemo(
     () => accountsSnapshot.accounts.some((account) => account.workspaces.length > 0),
     [accountsSnapshot.accounts]
   )
 
   const localBusy = workingLabel !== null
+  useLayoutEffect(() => {
+    if (!error?.field || localBusy || subView !== 'auth') return
+    // 首次展开服务地址时，等折叠层挂载并解除 inert 后再交还焦点。
+    const frame = requestAnimationFrame(() => {
+      const input = error.field && authForm.current?.elements.namedItem(error.field)
+      if (input instanceof HTMLInputElement && !input.closest('[inert]')) input.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [error, localBusy, subView])
   useEffect(() => {
     onBusyChange(localBusy)
   }, [localBusy, onBusyChange])
 
-  const loadAccounts = useCallback(async (silent = false): Promise<DesktopConnectedAccountSnapshot> => {
+  const loadAccounts = useCallback(async (silent = false): Promise<DesktopConnectedAccountSnapshot | null> => {
     if (!hasIpc) return emptyConnectedSnapshot
+    const ticket = ++accountRead.current
     if (!silent) setAccountsLoading(true)
     try {
       const next = await adapter.loadConnectedAccounts(currentConnectionRef.current)
+      if (ticket !== accountRead.current) return null
       setAccountsSnapshot(next)
-      if (next.suggestedOrigin) {
-        setDraft((prev) => (prev.origin === createInitialDraft().origin ? { ...prev, origin: next.suggestedOrigin! } : prev))
+      const suggestedOrigin = next.suggestedOrigin
+      if (suggestedOrigin && !originEdited.current) {
+        setDraft(prev => ({ ...prev, origin: suggestedOrigin }))
         setOriginOpen(false)
       }
       return next
     } catch {
-      return emptyConnectedSnapshot
+      if (ticket === accountRead.current && !silent) setError('账号读取失败，请重试。')
+      return null
     } finally {
-      if (!silent) setAccountsLoading(false)
+      if (ticket === accountRead.current) setAccountsLoading(false)
     }
   }, [adapter])
 
   useEffect(() => {
     void loadAccounts(false)
-    return adapter.subscribe(() => { void loadAccounts(true) })
+    const unsubscribe = adapter.subscribe(() => { void loadAccounts(true) })
+    return () => {
+      accountRead.current++
+      unsubscribe()
+    }
   }, [adapter, loadAccounts])
 
   useEffect(() => {
@@ -248,16 +288,16 @@ export function TeamOnboardingStep({
     }
   }, [setupSpace, subView])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     onSpaceTemplatePreview(subView === 'space-init' ? spaceTemplate : null)
     return () => onSpaceTemplatePreview(null)
   }, [subView, spaceTemplate, onSpaceTemplatePreview])
 
-  // Keep right-hand 0° abstract stage synchronized with live Step 3 state
-  useEffect(() => {
-    const originHost = draft.origin.trim() ? formatOriginHost(draft.origin) : 'crux.work'
+  // Commit the preview and footer before the new form is painted.
+  useLayoutEffect(() => {
+    const originHost = formatOriginHost(draft.origin)
     if (subView === 'auth') {
-      onStageVisualChange('team-auth', originHost)
+      onStageVisualChange(authMode === 'register' ? 'team-register' : 'team-auth', originHost)
       return
     }
     if (subView === 'orgs' || subView === 'org-setup') {
@@ -281,7 +321,7 @@ export function TeamOnboardingStep({
       return
     }
     onStageVisualChange('team-auth', originHost)
-  }, [subView, workMode, workspace.state, spaceTemplate, draft.origin, onStageVisualChange])
+  }, [subView, workMode, workspace.state, spaceTemplate, draft.origin, authMode, onStageVisualChange])
 
   const enterWorkspaceAtomically = useCallback(async (
     targetSession: DesktopAccountSession,
@@ -329,11 +369,12 @@ export function TeamOnboardingStep({
     try {
       await task()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      const rejected = cause instanceof DesktopAccountReplyError && cause.code === 'UNAUTHORIZED'
+      setError(cause instanceof Error ? cause.message : String(cause), rejected && authForm.current ? 'password' : undefined)
     } finally {
       setWorkingLabel(null)
     }
-  }, [])
+  }, [setError])
 
   const submitAuth = useCallback(async (): Promise<void> => {
     if (localBusy) return
@@ -345,23 +386,23 @@ export function TeamOnboardingStep({
     const username = draft.username.trim()
     if (!trimmedOrigin) {
       setOriginOpen(true)
-      setError('请输入团队服务地址。')
+      setError('请输入团队服务地址。', 'origin')
       return
     }
     if (!username) {
-      setError('请输入用户名。')
+      setError('请输入用户名。', 'username')
       return
     }
     if (!teamLocalUsernameSchema.safeParse(username).success) {
-      setError('用户名需以字母或数字开头，长度 3～64 位（支持 . _ -）。')
+      setError('用户名需以字母或数字开头，长度 3～64 位（支持 . _ -）。', 'username')
       return
     }
     if (!draft.password) {
-      setError('请输入密码。')
+      setError('请输入密码。', 'password')
       return
     }
     if (authMode === 'register' && draft.confirmPassword !== draft.password) {
-      setError('两次输入的密码不一致。')
+      setError('两次输入的密码不一致。', 'confirmPassword')
       return
     }
 
@@ -409,9 +450,9 @@ export function TeamOnboardingStep({
         setWorkingLabel('正在核对邀请链接…')
         try {
           const info = await adapter.inspectInvitation(activeSession, pendingInvite)
-          setInspectedInvitation(info)
+          setInspection({ accountId: activeSession.accountId, receipt: info })
         } catch (inviteCause) {
-          setInspectedInvitation(null)
+          setInspection(null)
           throw new Error(friendlyInvitationError(inviteCause))
         }
         return
@@ -438,6 +479,7 @@ export function TeamOnboardingStep({
     if (localBusy) return
     if (account.state !== 'active') {
       const remembered = account.localUsername || readRememberedUsername(account.accountId) || ''
+      if (account.origin) originEdited.current = true
       setDraft((prev) => ({
         ...prev,
         origin: account.origin || prev.origin,
@@ -520,20 +562,20 @@ export function TeamOnboardingStep({
     await runAction('正在核对邀请链接…', async () => {
       try {
         const info = await adapter.inspectInvitation(resolvedSession, url)
-        setInspectedInvitation(info)
+        setInspection({ accountId: resolvedSession.accountId, receipt: info })
       } catch (cause) {
-        setInspectedInvitation(null)
+        setInspection(null)
         throw new Error(friendlyInvitationError(cause))
       }
     })
   }, [adapter, draft.invitationToken, localBusy, onSubViewChange, resolvedSession, runAction])
 
   const submitAcceptInvitation = useCallback(async (): Promise<void> => {
-    if (localBusy || !resolvedSession || !inspectedInvitation) return
+    if (localBusy || !resolvedSession || !inspectedInvitation || !invitationStates[inspectedInvitation.status].enabled) return
     if (inspectedInvitation.status === 'accepted') {
       await runAction(`正在进入「${inspectedInvitation.organizationName}」…`, async () => {
         const { organizationId, workspaceId, organizationName, space } = inspectedInvitation
-        setInspectedInvitation(null)
+        setInspection(null)
         setDraft((prev) => ({ ...prev, invitationToken: '' }))
         await loadAccounts(true)
         await enterWorkspaceAtomically(resolvedSession, organizationId, workspaceId, organizationName, space?.id)
@@ -550,7 +592,7 @@ export function TeamOnboardingStep({
       }
       releaseCommandId(commandKey, commandId)
       const { organizationId, workspaceId, organizationName, space } = inspectedInvitation
-      setInspectedInvitation(null)
+      setInspection(null)
       setDraft((prev) => ({ ...prev, invitationToken: '' }))
       await loadAccounts(true)
       await enterWorkspaceAtomically(resolvedSession, organizationId, workspaceId, organizationName, space?.id)
@@ -587,13 +629,21 @@ export function TeamOnboardingStep({
     })
   }, [localBusy, onSelectSpaceId, onTeamReady, runAction, runCrux, setCurrentSpace, setupOrgName, setupSpace, spaceName, spaceTemplate, workspace.projectName])
 
+  // A late account lookup cannot navigate back to a team form after leaving this step.
+  useLayoutEffect(() => {
+    if (workMode === 'personal') connectAttempt.current++
+  }, [workMode])
+  useLayoutEffect(() => () => { connectAttempt.current++ }, [subView])
+
   const beginTeamConnect = useCallback(async (): Promise<void> => {
+    const attempt = ++connectAttempt.current
     setError(null)
     if (!hasIpc) {
       onSubViewChange('auth')
       return
     }
     const latest = accountsSnapshot.accounts.length > 0 ? accountsSnapshot : await loadAccounts(false)
+    if (!latest || attempt !== connectAttempt.current) return
     const hasActive = latest.accounts.some((a) => a.state === 'active')
     if (latest.accounts.some((a) => a.workspaces.length > 0)) {
       onSubViewChange('orgs')
@@ -695,7 +745,7 @@ export function TeamOnboardingStep({
   }), [handlePrimary, handleBack])
 
   // Sync unified footer CTA spec back to OnboardingWizard
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (subView === 'choose') {
       if (workMode === 'personal') {
         onFooterChange({
@@ -743,11 +793,9 @@ export function TeamOnboardingStep({
         primaryLabel: workingLabel ?? (
           orgSetupTab === 'create'
             ? '创建并继续'
-            : inspectedInvitation
-              ? '确认加入团队'
-              : '核对邀请链接'
+            : invitationState?.action ?? '核对邀请链接'
         ),
-        primaryDisabled: localBusy
+        primaryDisabled: localBusy || (orgSetupTab === 'invite' && invitationState?.enabled === false)
       })
       return
     }
@@ -765,7 +813,7 @@ export function TeamOnboardingStep({
   }, [
     activeSpace,
     authMode,
-    inspectedInvitation,
+    invitationState,
     localBusy,
     onFooterChange,
     orgSetupTab,
@@ -797,28 +845,15 @@ export function TeamOnboardingStep({
     : teamAbnormal
       ? `${workspace.projectName ?? '团队空间'}`
       : '接入或创建团队空间'
-  const teamRowSub = teamConnected
-    ? activeSpace
-      ? `默认空间：${activeSpace.name} · ${getSpaceTemplatePreset(activeSpace.template).label}`
-      : '已连接，同步团队任务与文档'
-    : workspace.state === 'offline'
-      ? '当前离线，需检查网络或重新连接'
-      : workspace.state === 'access-revoked'
-        ? '登录状态已失效，需重新验证账号'
-        : '登录团队账号、创建组织或接受邀请链接'
+  const teamRowSub = teamConnected && activeSpace
+    ? `${activeSpace.name} · ${getSpaceTemplatePreset(activeSpace.template).label}`
+    : null
 
   return (
     <div className="ob-step-block" key={`team-${subView}`}>
-      {error && (
-        <div role="alert" className="ob-error-banner">
-          <p>{error}</p>
-        </div>
-      )}
-
       {subView === 'choose' && (
         <>
-          <h1 className="ob-step-title">选择你的工作方式</h1>
-          <p className="ob-step-desc">个人使用免费免登录，团队协作可随时接入或切换。</p>
+          <h1 className="ob-step-title">工作方式</h1>
 
           <div className="ob-hairline-list has-top-rule" role="radiogroup" aria-label="工作方式">
             <div
@@ -838,11 +873,10 @@ export function TeamOnboardingStep({
               <span className="ob-r-icon"><Laptop size={16} /></span>
               <div className="ob-r-copy">
                 <div className="ob-r-title">本机个人使用</div>
-                <div className="ob-r-sub">免登录 · 对话与文件仅保存在本机</div>
               </div>
               <span className="ob-r-trail">
                 <span className={`ob-chk-box${workMode === 'personal' ? ' is-on' : ''}`} aria-hidden="true">
-                  {workMode === 'personal' && <Check size={11} strokeWidth={2.5} />}
+                  {workMode === 'personal' && <Check className="my-check-draw" size={11} strokeWidth={2.5} />}
                 </span>
               </span>
             </div>
@@ -883,7 +917,7 @@ export function TeamOnboardingStep({
                     </span>
                   )}
                 </div>
-                <div className="ob-r-sub">{teamRowSub}</div>
+                {teamRowSub && <div className="ob-r-sub">{teamRowSub}</div>}
               </div>
               <span className="ob-r-trail">
                 {teamConnected && (
@@ -901,17 +935,16 @@ export function TeamOnboardingStep({
                   </Button>
                 )}
                 <span className={`ob-chk-box${workMode === 'team' ? ' is-on' : ''}`} aria-hidden="true">
-                  {workMode === 'team' && <Check size={11} strokeWidth={2.5} />}
+                  {workMode === 'team' && <Check className="my-check-draw" size={11} strokeWidth={2.5} />}
                 </span>
               </span>
             </div>
           </div>
 
-          {workMode === 'team' && teamConnected && activeSpaces.length > 1 && (
+          <DisclosureGrid open={workMode === 'team' && teamConnected && activeSpaces.length > 1} animated={activeSpaces.length <= 40}>
             <div className="ob-space-picker-block">
               <div className="ob-sec-kicker">
-                <span>进入哪个空间</span>
-                <span>{isEngineeringSpace(activeSpace) ? '研发空间可关联 Git 仓库' : '非研发空间将直接进入'}</span>
+                <span>团队空间</span>
               </div>
               <div className="ob-space-pills" role="radiogroup" aria-label="团队空间">
                 {activeSpaces.map((space) => {
@@ -938,20 +971,19 @@ export function TeamOnboardingStep({
                 })}
               </div>
             </div>
-          )}
+          </DisclosureGrid>
         </>
       )}
 
       {subView === 'auth' && (
         <>
           <div className="ob-title-row">
-            <h1 className="ob-step-title">{authMode === 'login' ? '登录团队账号' : '创建团队账号'}</h1>
-            <div className="ob-mini-seg" role="tablist" aria-label="登录或注册">
+            <h1 className="ob-step-title">团队账号</h1>
+            <Segmented value={authMode} size="sm" ariaLabel="登录或注册">
               <button
                 type="button"
-                role="tab"
-                aria-selected={authMode === 'login'}
-                className={`ob-mini-seg-btn${authMode === 'login' ? ' is-active' : ''}`}
+                aria-pressed={authMode === 'login'}
+                className="my-segment my-segment-label"
                 disabled={localBusy}
                 onClick={() => { setError(null); setAuthMode('login') }}
               >
@@ -959,22 +991,22 @@ export function TeamOnboardingStep({
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={authMode === 'register'}
-                className={`ob-mini-seg-btn${authMode === 'register' ? ' is-active' : ''}`}
+                aria-pressed={authMode === 'register'}
+                className="my-segment my-segment-label"
                 disabled={localBusy}
                 onClick={() => { setError(null); setAuthMode('register') }}
               >
                 注册
               </button>
-            </div>
+            </Segmented>
           </div>
-          <p className="ob-step-desc">
-            {authMode === 'login' ? '连接团队空间后即可同步看板、文档与协作评审。' : '注册后可直接创建新团队或粘贴邀请链接加入。'}
-          </p>
 
           <form
+            ref={authForm}
             className="ob-form-stack"
+            onKeyDown={event => {
+              if (event.key === 'Enter' && event.repeat && !event.nativeEvent.isComposing) event.preventDefault()
+            }}
             onSubmit={(e) => {
               e.preventDefault()
               void submitAuth()
@@ -983,39 +1015,24 @@ export function TeamOnboardingStep({
             <label className="ob-field">
               <span className="ob-field-label">用户名</span>
               <input
+                {...authField('username')}
                 className="my-input"
                 type="text"
                 autoComplete="username"
-                placeholder="例如：alex"
                 value={draft.username}
                 disabled={localBusy}
                 onChange={(e) => { setError(null); setDraft((prev) => ({ ...prev, username: e.target.value })) }}
               />
             </label>
 
-            {authMode === 'register' && (
-              <label className="ob-field">
-                <span className="ob-field-label">显示名称（可选）</span>
-                <input
-                  className="my-input"
-                  type="text"
-                  autoComplete="name"
-                  placeholder="默认与用户名一致"
-                  value={draft.displayName}
-                  disabled={localBusy}
-                  onChange={(e) => { setError(null); setDraft((prev) => ({ ...prev, displayName: e.target.value })) }}
-                />
-              </label>
-            )}
-
             <label className="ob-field">
               <span className="ob-field-label">密码</span>
               <div className="ob-password-wrap">
                 <input
+                  {...authField('password')}
                   className="my-input ob-password-input"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete={authMode === 'login' ? 'current-password' : 'new-password'}
-                  placeholder="输入密码"
                   value={draft.password}
                   disabled={localBusy}
                   onChange={(e) => { setError(null); setDraft((prev) => ({ ...prev, password: e.target.value })) }}
@@ -1031,20 +1048,32 @@ export function TeamOnboardingStep({
               </div>
             </label>
 
-            {authMode === 'register' && (
+            <DisclosureGrid open={authMode === 'register'} innerClassName="ob-registration-fields">
               <label className="ob-field">
                 <span className="ob-field-label">确认密码</span>
                 <input
+                  {...authField('confirmPassword')}
                   className="my-input"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="new-password"
-                  placeholder="再次输入密码"
                   value={draft.confirmPassword}
                   disabled={localBusy}
                   onChange={(e) => { setError(null); setDraft((prev) => ({ ...prev, confirmPassword: e.target.value })) }}
                 />
               </label>
-            )}
+              <label className="ob-field">
+                <span className="ob-field-label">显示名称（可选）</span>
+                <input
+                  className="my-input"
+                  type="text"
+                  autoComplete="name"
+                  placeholder={draft.username.trim()}
+                  value={draft.displayName}
+                  disabled={localBusy}
+                  onChange={(e) => { setError(null); setDraft((prev) => ({ ...prev, displayName: e.target.value })) }}
+                />
+              </label>
+            </DisclosureGrid>
 
             <div className="ob-auth-disclosures">
               <button
@@ -1054,18 +1083,21 @@ export function TeamOnboardingStep({
                 onClick={() => setOriginOpen((prev) => !prev)}
               >
                 <Globe size={13} aria-hidden="true" />
-                <span>服务地址 · {formatOriginHost(draft.origin)}</span>
+                <span className="truncate">{draft.origin.trim() ? formatOriginHost(draft.origin) : '服务地址'}</span>
                 <ChevronDown size={13} className={`ob-chev${originOpen ? ' is-open' : ''}`} />
               </button>
               <DisclosureGrid open={originOpen}>
                 <div className="ob-disclosure-body">
                   <input
+                    {...authField('origin')}
                     className="my-input font-mono"
                     type="url"
+                    aria-label="服务地址"
                     placeholder="https://team.example.com"
                     value={draft.origin}
                     disabled={localBusy}
                     onChange={(e) => {
+                      originEdited.current = true
                       setError(null)
                       setAuthOptionsCache(null)
                       setDraft((prev) => ({ ...prev, origin: e.target.value }))
@@ -1081,7 +1113,7 @@ export function TeamOnboardingStep({
                 onClick={() => setInviteOpen((prev) => !prev)}
               >
                 <Link2 size={13} aria-hidden="true" />
-                <span>我有团队邀请链接</span>
+                <span>团队邀请链接</span>
                 <ChevronDown size={13} className={`ob-chev${inviteOpen ? ' is-open' : ''}`} />
               </button>
               <DisclosureGrid open={inviteOpen}>
@@ -1089,13 +1121,15 @@ export function TeamOnboardingStep({
                   <input
                     className="my-input font-mono"
                     type="url"
-                    placeholder="粘贴完整邀请链接，登录后自动核对"
+                    aria-label="团队邀请链接"
                     value={draft.invitationToken}
                     disabled={localBusy}
                     onChange={(e) => {
                       const val = e.target.value
                       const inferredOrigin = extractInvitationOrigin(val)
+                      if (inferredOrigin) originEdited.current = true
                       setError(null)
+                      setInspection(null)
                       setDraft((prev) => ({
                         ...prev,
                         invitationToken: val,
@@ -1113,15 +1147,8 @@ export function TeamOnboardingStep({
 
       {subView === 'orgs' && (
         <>
-          <h1 className="ob-step-title">选择要进入的团队</h1>
-          <p className="ob-step-desc">点选已有团队直接连接，或创建新团队、接受邀请。</p>
-
-          {accountsLoading ? (
-            <div className="ob-loading-row">
-              <LoaderCircle size={15} className="animate-spin" />
-              <span>正在同步账号与团队…</span>
-            </div>
-          ) : (
+          <h1 className="ob-step-title">选择团队</h1>
+          <LazyStage variant="page" layout="flow" loading={accountsLoading} animateOnlyAfterLoad label="正在同步团队">
             <div className="ob-hairline-list has-top-rule">
               {accountsSnapshot.accounts.flatMap((account) =>
                 account.workspaces.map((choice) => {
@@ -1165,7 +1192,7 @@ export function TeamOnboardingStep({
                 })
               )}
             </div>
-          )}
+          </LazyStage>
 
           <div className="ob-org-actions">
             <button
@@ -1201,13 +1228,12 @@ export function TeamOnboardingStep({
       {subView === 'org-setup' && (
         <>
           <div className="ob-title-row">
-            <h1 className="ob-step-title">{orgSetupTab === 'create' ? '创建你的团队' : '加入已有团队'}</h1>
-            <div className="ob-mini-seg" role="tablist" aria-label="创建或加入团队">
+            <h1 className="ob-step-title">团队</h1>
+            <Segmented value={orgSetupTab} size="sm" ariaLabel="创建或加入团队">
               <button
                 type="button"
-                role="tab"
-                aria-selected={orgSetupTab === 'create'}
-                className={`ob-mini-seg-btn${orgSetupTab === 'create' ? ' is-active' : ''}`}
+                aria-pressed={orgSetupTab === 'create'}
+                className="my-segment my-segment-label"
                 disabled={localBusy}
                 onClick={() => { setError(null); setOrgSetupTab('create') }}
               >
@@ -1216,26 +1242,21 @@ export function TeamOnboardingStep({
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={orgSetupTab === 'invite'}
-                className={`ob-mini-seg-btn${orgSetupTab === 'invite' ? ' is-active' : ''}`}
+                aria-pressed={orgSetupTab === 'invite'}
+                className="my-segment my-segment-label"
                 disabled={localBusy}
                 onClick={() => { setError(null); setOrgSetupTab('invite') }}
               >
                 <Link2 size={12} />
-                邀请
+                加入
               </button>
-            </div>
+            </Segmented>
           </div>
-          <p className="ob-step-desc">
-            {orgSetupTab === 'create'
-              ? '创建团队后会自动生成默认空间，随后选个工作场景即可开工。'
-              : '粘贴管理员发来的邀请链接，核对后直接加入对应团队。'}
-          </p>
 
           {orgSetupTab === 'create' ? (
             <form
-              className="ob-form-stack"
+              key="create"
+              className="ob-form-stack my-fade"
               onSubmit={(e) => {
                 e.preventDefault()
                 void submitCreateOrganization()
@@ -1246,7 +1267,6 @@ export function TeamOnboardingStep({
                 <input
                   className="my-input"
                   type="text"
-                  placeholder="例如：Honsky 研发团队"
                   value={draft.organizationName}
                   disabled={localBusy}
                   onChange={(e) => {
@@ -1283,7 +1303,8 @@ export function TeamOnboardingStep({
             </form>
           ) : (
             <form
-              className="ob-form-stack"
+              key="invite"
+              className="ob-form-stack my-fade"
               onSubmit={(e) => {
                 e.preventDefault()
                 if (inspectedInvitation) void submitAcceptInvitation()
@@ -1300,30 +1321,43 @@ export function TeamOnboardingStep({
                   disabled={localBusy}
                   onChange={(e) => {
                     setError(null)
-                    setInspectedInvitation(null)
+                    setInspection(null)
                     setDraft((prev) => ({ ...prev, invitationToken: e.target.value }))
                   }}
                 />
               </label>
 
-              {inspectedInvitation && (
-                <div className="ob-hairline-list has-top-rule">
-                  <div className="ob-hl-row">
-                    <span className="ob-r-icon"><Building2 size={15} /></span>
-                    <div className="ob-r-copy">
-                      <div className="ob-r-title">{inspectedInvitation.organizationName}</div>
-                      <div className="ob-r-sub">
-                        {inspectedInvitation.space ? `默认加入空间：${inspectedInvitation.space.name}` : '已核对有效，点击下方确认加入'}
+              <DisclosureGrid open={Boolean(inspectedInvitation)}>
+                {visibleInvitation && (
+                  <div className="ob-hairline-list has-top-rule ob-mt-16">
+                    <div className="ob-hl-row">
+                      <span className="ob-r-icon"><Building2 size={15} /></span>
+                      <div className="ob-r-copy">
+                        <div className="ob-r-title" title={visibleInvitation.organizationName}>{visibleInvitation.organizationName}</div>
+                        <div className="ob-r-sub break-words">
+                          {visibleInvitation.workspaceName}
+                          {visibleInvitation.space && ` · ${visibleInvitation.space.name}`}
+                        </div>
                       </div>
+                      <span className={invitationStates[visibleInvitation.status].enabled ? 'ob-ok-tag' : 'ob-warn-tag'} role="status">
+                        {invitationStates[visibleInvitation.status].enabled
+                          ? <Check className="my-check-draw" size={12} strokeWidth={2.4} />
+                          : <AlertCircle size={13} />}
+                        {invitationStates[visibleInvitation.status].label}
+                      </span>
                     </div>
-                    <span className="ob-ok-tag">
-                      <Check size={12} strokeWidth={2.4} />
-                      可加入
-                    </span>
+                    <dl className="ob-r-sub grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 pb-3">
+                      <dt>团队角色</dt>
+                      <dd>{visibleInvitation.organizationRoles.map(role => organizationRoleLabels[role]).join('、')}</dd>
+                      <dt>协作职责</dt>
+                      <dd>{visibleInvitation.workspaceRoles.map(role => workspaceRoleLabels[role]).join('、')}</dd>
+                      <dt>有效期至</dt>
+                      <dd className="tabular-nums">{new Date(visibleInvitation.expiresAt).toLocaleString('zh-CN')}</dd>
+                    </dl>
                   </div>
-                </div>
-              )}
-              <button type="submit" className="sr-only" tabIndex={-1} aria-hidden="true">提交</button>
+                )}
+              </DisclosureGrid>
+              <button type="submit" disabled={localBusy || invitationState?.enabled === false} className="sr-only" tabIndex={-1} aria-hidden="true">提交</button>
             </form>
           )}
         </>
@@ -1333,10 +1367,8 @@ export function TeamOnboardingStep({
         <>
           <div className="ob-sec-kicker">
             <span>{setupOrgName ?? workspace.projectName ?? '团队空间'} · 默认空间</span>
-            <span>{spaceTemplate === 'software' ? '含代码仓库步骤' : '非研发将直接进空间'}</span>
           </div>
-          <h1 className="ob-step-title">这个空间主要做什么？</h1>
-          <p className="ob-step-desc">按场景预选看板模块，后续可在空间设置随时调整。</p>
+          <h1 className="ob-step-title">空间类型</h1>
 
           <label className="ob-field ob-space-name-field">
             <span className="ob-field-label">空间名称</span>
@@ -1405,6 +1437,11 @@ export function TeamOnboardingStep({
           </DisclosureGrid>
         </>
       )}
+      <DisclosureGrid open={Boolean(error)}>
+        <div id={errorId} role="alert" className="ob-error-banner">
+          <p>{visibleError}</p>
+        </div>
+      </DisclosureGrid>
     </div>
   )
 }

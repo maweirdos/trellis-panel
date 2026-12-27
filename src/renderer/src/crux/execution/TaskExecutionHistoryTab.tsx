@@ -17,6 +17,7 @@ import type { CompanionHostBridge } from '@workspace/collaboration/companion/typ
 import { executorDisplayName, isSessionActive, statusToneLabel, toAvatarId } from '@workspace/collaboration/execution/helpers'
 import type { TaskLaunchSubject } from '@workspace/collaboration/execution/subjects'
 import { TaskCollaborationActions } from './TaskCollaboration'
+import { ExecutionStatusLabel } from './TaskExecutionStatusPill'
 import { TaskLaunchPopover } from './TaskLaunchPopover'
 import { taskExecutionApi } from './api'
 import { matchesPanelTask, resolveLaunchSubject } from './launch-helpers'
@@ -308,12 +309,7 @@ export function TaskExecutionHistoryTab({
                         {executorDisplayName(session.executor)}
                       </span>
                       <span className="te-tone-pill shrink-0" data-tone={statusInfo.tone}>
-                        <span
-                          className="te-status-dot"
-                          data-active={statusInfo.active ? 'true' : undefined}
-                          data-waiting={session.status === 'awaiting_approval' || session.status === 'reconciling' ? 'true' : undefined}
-                        />
-                        <span>{statusInfo.label}</span>
+                        <ExecutionStatusLabel session={session} label={statusInfo.label} />
                       </span>
                       {session.intent !== 'implement' && (
                         <span className="collab-history-tag">

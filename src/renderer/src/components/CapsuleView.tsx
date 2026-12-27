@@ -1,9 +1,12 @@
 import { clsx } from 'clsx'
-import { ArrowUpRight, CheckSquare, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Circle, CircleCheck, CircleDot, ClipboardCheck, Code2, Copy, FileCode2, FileText, FolderOpen, GitBranch, ListTodo, Loader2, Maximize2, Minimize2, PanelsTopLeft, Pin, PinOff, Square, SquarePen, X } from 'lucide-react'
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { ArrowUpRight, CheckSquare, ChevronLeft, ChevronRight, Circle, CircleCheck, CircleDot, ClipboardCheck, Code2, FileCode2, FileText, FolderOpen, GitBranch, ListTodo, Maximize2, Minimize2, PanelsTopLeft, Pin, PinOff, Square, SquarePen, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
+import { FeedbackNotice, summarizeFeedbackMessage } from '@/my/FeedbackNotice'
+import { BrandLoader, CopyMorphIcon, DisclosureGrid, useRetainedValue } from '@/my/ui'
 import { useApp } from '@/store'
 import { statusLabel } from '@/utils/labels'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import { errorMessage } from '@shared/errors'
 import { FloatingFrame, FloatingIconButton, readFloatingPreference, writeFloatingPreference } from './FloatingWindow'
 import { PriorityBadge, StatusBadge } from './badges'
@@ -25,12 +28,15 @@ export function CapsuleView(): JSX.Element {
   const [shape, setShape] = useState<Shape>(initialShape)
   const [onTop, setOnTop] = useState(() => new URLSearchParams(window.location.search).get('pinned') !== 'false')
   const [selectedTask, setSelectedTask] = useState<{ root: string | null; dirName: string | null }>({ root: null, dirName: null })
-  const [busy, setBusy] = useState(false)
+  const [updating, setUpdating] = useState<{ owner: SelectionOwner; index: number } | null>(null)
+  const [switching, setSwitching] = useState(false)
+  const [pinning, setPinning] = useState(false)
   const [feedback, setFeedback] = useState<{ owner: SelectionOwner; message: string } | null>(null)
   const [expandedOwner, setExpandedOwner] = useState<SelectionOwner | null>(null)
   const [openingDocument, setOpeningDocument] = useState<{ owner: SelectionOwner; path: string; request: number } | null>(null)
-  const mutationLock = useRef(false)
-  const shapeLock = useRef(false)
+  const body = useRef<HTMLDivElement>(null)
+  // Guard a second activation in the same event turn, before React commits aria-disabled.
+  const locks = useRef({ shape: false, pin: false, subtask: false })
   const documentRequest = useRef(0)
   const selectionOwner = useRef<SelectionOwner>({ root: null, taskPath: null })
   const mounted = useRef(true)
@@ -72,7 +78,6 @@ export function CapsuleView(): JSX.Element {
   const status = current?.record?.status
   const documents = current && root ? capsuleDocuments(current, root) : []
   const phaseIndex = CAPSULE_PHASES.findIndex((item) => item.phase === current?.phase)
-  const phaseHint = CAPSULE_PHASES[phaseIndex]?.hint ?? `当前状态：${statusLabel(status)}`
   const statusTone = status === 'in_progress' ? 'bg-my-warning' : status === 'review' ? 'bg-my-label-purple-strong' : status === 'completed' || status === 'done' ? 'bg-my-success' : 'bg-my-icon-tertiary'
 
   // An object identity fences late replies even after A -> B -> A selection changes.
@@ -80,10 +85,31 @@ export function CapsuleView(): JSX.Element {
     selectionOwner.current = { root, taskPath: current?.path ?? null }
   }
   const owner = selectionOwner.current
+  const copyText = current ? `${current.dirName} ${current.record?.title ?? ''}` : ''
+  const copy = useCopyFeedback(shape === 'card' ? JSON.stringify([root, owner.taskPath, copyText]) : null)
+  const copying = copy.status === 'copying'
   const error = feedback?.owner === owner ? feedback.message : null
+  const message = error || current?.parseError
+  const retainedError = useRetainedValue(message)
+  const notice = summarizeFeedbackMessage(retainedError)
   const setError = (message: string | null): void => setFeedback(message === null ? null : { owner, message })
   const subtasksExpanded = expandedOwner === owner
   const ownsView = (expectedOwner = owner): boolean => mounted.current && selectionOwner.current === expectedOwner
+
+  useLayoutEffect(() => {
+    const viewport = body.current
+    const focused = document.activeElement
+    if (!message || !viewport || !(focused instanceof HTMLButtonElement) || !viewport.contains(focused)) return
+    // A notice reduces the viewport from below. Preserve the focused row only while it still owns focus.
+    if (focused.getBoundingClientRect().bottom > viewport.getBoundingClientRect().bottom) return
+    const observer = new ResizeObserver(() => {
+      if (document.activeElement !== focused) return observer.disconnect()
+      const clipped = focused.getBoundingClientRect().bottom - viewport.getBoundingClientRect().bottom
+      if (clipped > 0) viewport.scrollTop += Math.ceil(clipped)
+    })
+    observer.observe(viewport)
+    return () => observer.disconnect()
+  }, [message, owner, shape])
 
   const run = async (action: () => Promise<unknown>, expectedOwner = owner): Promise<void> => {
     if (!ownsView(expectedOwner)) return
@@ -93,13 +119,20 @@ export function CapsuleView(): JSX.Element {
     }
   }
   const switchShape = async (next: Shape): Promise<void> => {
-    if (shapeLock.current || shape === next) return
-    shapeLock.current = true
+    if (locks.current.shape || shape === next) return
+    locks.current.shape = true
+    setSwitching(true)
+    setError(null)
     try {
       await api.setCapsuleShape(next)
       if (mounted.current) setShape(next)
       writeFloatingPreference(SHAPE_KEY, next)
-    } catch (cause) { if (ownsView()) setError(errorMessage(cause) ?? '窗口切换失败') } finally { shapeLock.current = false }
+    } catch (cause) {
+      if (ownsView()) setError(errorMessage(cause) ?? '窗口切换失败，请重试')
+    } finally {
+      locks.current.shape = false
+      if (mounted.current) setSwitching(false)
+    }
   }
   const selectTask = (direction: number): void => {
     if (!displayTasks.length) return
@@ -108,8 +141,19 @@ export function CapsuleView(): JSX.Element {
     setSelectedTask({ root, dirName: next.dirName })
     setError(null)
   }
-  const toggleOnTop = (): void => {
-    void run(async () => { const next = !onTop; await api.setCapsuleOnTop(next); if (mounted.current) setOnTop(next) })
+  const toggleOnTop = async (): Promise<void> => {
+    if (locks.current.pin) return
+    locks.current.pin = true
+    setPinning(true)
+    try {
+      await run(async () => {
+        await api.setCapsuleOnTop(!onTop)
+        if (mounted.current) setOnTop(!onTop)
+      })
+    } finally {
+      locks.current.pin = false
+      if (mounted.current) setPinning(false)
+    }
   }
   const openMain = async (): Promise<void> => {
     await run(async () => {
@@ -119,7 +163,7 @@ export function CapsuleView(): JSX.Element {
     })
   }
   const openDocument = async (document: CapsuleDocument): Promise<void> => {
-    if (!ownsView() || !root || !current) return
+    if (!ownsView() || !root || !current || (openingDocument?.owner === owner && openingDocument.path === document.file.path)) return
     const liveSnapshot = useApp.getState().snapshot
     const liveTask = liveSnapshot?.meta.root === root
       ? liveSnapshot.tasks.find((task) => task.path === current.path && task.dirName === current.dirName)
@@ -143,13 +187,13 @@ export function CapsuleView(): JSX.Element {
     }
   }
   const toggleSubtask = async (index: number): Promise<void> => {
-    if (!current?.record || mutationLock.current) return
+    if (!current?.record || locks.current.subtask) return
     const subtasks = [...(current.record.subtasks ?? [])]
     const item = subtasks[index]
     if (!item || !/\[[ xX]\]/.test(item)) return
     subtasks[index] = DONE_SUBTASK.test(item) ? item.replace(DONE_SUBTASK, '[ ]') : item.replace(/\[ \]/, '[x]')
-    mutationLock.current = true
-    setBusy(true)
+    locks.current.subtask = true
+    setUpdating({ owner, index })
     try {
       await run(async () => {
         const result = await api.updateTask(current.path, { subtasks }, current.taskJsonMtime)
@@ -158,30 +202,40 @@ export function CapsuleView(): JSX.Element {
         if (ownsView() && latest?.meta.root === root) useApp.getState().setSnapshot(latest)
       })
     } finally {
-      mutationLock.current = false
-      if (mounted.current) setBusy(false)
+      locks.current.subtask = false
+      if (mounted.current) setUpdating(null)
     }
   }
 
-  const windowActions = <div className="no-drag flex shrink-0 items-center gap-0.5">
-    <FloatingIconButton label={shape === 'pill' ? '展开任务悬浮窗' : '收起为任务状态条'} onClick={() => void switchShape(shape === 'pill' ? 'card' : 'pill')}>{shape === 'pill' ? <Maximize2 size={14} /> : <Minimize2 size={14} />}</FloatingIconButton>
-    {shape === 'card' && <FloatingIconButton label={onTop ? '取消置顶' : '置顶窗口'} aria-pressed={onTop} onClick={toggleOnTop}>{onTop ? <Pin size={14} /> : <PinOff size={14} />}</FloatingIconButton>}
-    {shape === 'pill' && <FloatingIconButton label="打开主面板" onClick={() => void openMain()}><ArrowUpRight size={15} /></FloatingIconButton>}
-    <FloatingIconButton label="隐藏任务悬浮窗" onClick={() => void run(() => api.closeCapsule())}><X size={15} /></FloatingIconButton>
+  const windowActions = <div key="window-actions" className="no-drag flex shrink-0 items-center gap-0.5">
+    <FloatingIconButton className="my-icon-control" label={shape === 'pill' ? '展开任务悬浮窗' : '收起为任务状态条'}
+      aria-busy={switching || undefined} aria-disabled={switching || undefined} onClick={() => void switchShape(shape === 'pill' ? 'card' : 'pill')}>
+      {switching ? <BrandLoader size={14} className="my-page-loading-indicator" /> : shape === 'pill' ? <Maximize2 size={14} /> : <Minimize2 size={14} />}
+    </FloatingIconButton>
+    {shape === 'card' && <FloatingIconButton className="my-icon-control" label={onTop ? '取消置顶' : '置顶窗口'}
+      aria-pressed={onTop} aria-busy={pinning || undefined} aria-disabled={pinning || undefined} onClick={() => void toggleOnTop()}>
+      {pinning ? <BrandLoader size={14} className="my-page-loading-indicator" /> : onTop ? <Pin size={14} /> : <PinOff size={14} />}
+    </FloatingIconButton>}
+    {shape === 'pill' && <FloatingIconButton className="my-icon-control" label="打开主面板" onClick={() => void openMain()}><ArrowUpRight size={15} /></FloatingIconButton>}
+    <FloatingIconButton className="my-icon-control" label="隐藏任务悬浮窗" onClick={() => void run(() => api.closeCapsule())}><X size={15} /></FloatingIconButton>
   </div>
 
   if (shape === 'pill') return <FloatingFrame strip>
-    <div className="drag-region my-floating-strip my-capsule-strip" title={error ?? '拖动可移动任务状态条'}>
+    <header className="drag-region my-floating-strip my-capsule-strip">
       <span className={clsx('my-floating-dot', current ? statusTone : 'bg-my-icon-tertiary')} />
-      <div className="min-w-0 flex-1">
+      <div key={current?.path} className="my-subview-stage min-w-0 flex-1">
         <div className="my-item-title truncate" title={current?.record?.title ?? current?.dirName}>{current?.record?.title ?? current?.dirName ?? (snapshot ? '暂无任务' : '未打开项目')}</div>
-        <div className={clsx('my-item-description truncate', error && 'text-my-danger-text')}>
-          {error ?? `${snapshot?.meta.name ?? '任务状态条'}${progress ? ` · 子任务 ${progress.done}/${progress.total}` : ' · 展开查看详情'}`}
+        <div role={error ? 'alert' : undefined} className={clsx('my-item-description flex items-center gap-1.5 truncate', error && 'text-my-danger-text')}>
+          {error ? <span className="truncate">{notice.summary ?? '操作失败，请重试'}</span> : <>
+            <span className="truncate">{snapshot?.meta.name}</span>
+            {current && <span className="shrink-0">{statusLabel(status)}</span>}
+            {progress && <span className="shrink-0 tabular-nums" aria-label={`子任务 ${progress.done}/${progress.total}`}>{progress.done}/{progress.total}</span>}
+          </>}
         </div>
       </div>
-      {displayTasks.length > 1 && <button type="button" className="no-drag my-floating-count" onClick={() => selectTask(1)} title="切换到下一个任务">{safeIndex + 1}/{displayTasks.length}</button>}
+      {displayTasks.length > 1 && <button type="button" className="no-drag my-floating-count my-composer-control" onClick={() => selectTask(1)} title="下一个任务" aria-label={`下一个任务，当前 ${safeIndex + 1}/${displayTasks.length}`}>{safeIndex + 1}/{displayTasks.length}</button>}
       {windowActions}
-    </div>
+    </header>
   </FloatingFrame>
 
   return <FloatingFrame>
@@ -190,8 +244,7 @@ export function CapsuleView(): JSX.Element {
       <span className="my-item-title min-w-0 flex-1 truncate" title={snapshot?.meta.root}>{snapshot?.meta.name ?? '未打开项目'}</span>
       {windowActions}
     </header>
-    <div className="no-drag my-floating-body my-capsule-body my-scrollbar">
-      {(error || current?.parseError) && <p role="alert" className="my-capsule-error select-text">{error ?? current?.parseError}</p>}
+    <div ref={body} className="no-drag my-floating-body my-capsule-body my-scrollbar">
       {current ? <>
         <section className="my-capsule-current" aria-label="当前任务">
           <div className="my-capsule-task-bar">
@@ -203,11 +256,14 @@ export function CapsuleView(): JSX.Element {
             </div>
           </div>
           <div className="my-capsule-title-row">
-            <h1 className="my-capsule-title min-w-0 flex-1 select-text" title={current.record?.title ?? current.dirName}>{current.record?.title ?? current.dirName}</h1>
-            <FloatingIconButton label="复制任务信息" onClick={() => void run(async () => {
-              await api.copyToClipboard(`${current.dirName} ${current.record?.title ?? ''}`)
-              if (ownsView()) useApp.getState().pushToast({ kind: 'info', title: '已复制任务信息' })
-            })}><Copy size={14} /></FloatingIconButton>
+            <h1 key={current.path} className="my-subview-stage my-capsule-title min-w-0 flex-1 select-text" title={current.record?.title ?? current.dirName}>{current.record?.title ?? current.dirName}</h1>
+            <FloatingIconButton className="my-icon-control relative" label={copy.status === 'error' ? '重试复制任务信息' : '复制任务信息'}
+              aria-busy={copying || undefined} aria-disabled={copying || undefined} onClick={() => void copy.copy(copyText)}>
+              <CopyMorphIcon copied={copy.status === 'copied'} error={copy.status === 'error'} size={14}
+                className={clsx('motion-safe:transition-opacity duration-fast', copying && 'opacity-0 delay-[var(--my-motion-loading-delay)]')} />
+              {copying && <BrandLoader size={14} className="my-page-loading-indicator absolute" />}
+            </FloatingIconButton>
+            <span className="sr-only" role="status">{copy.status === 'copied' ? '任务信息已复制' : copy.status === 'error' ? '复制失败，请重试' : ''}</span>
           </div>
           <div className="my-capsule-metadata">
             <span className="my-capsule-meta-line select-text" title={`${current.record?.assignee || '未分配'} · ${current.dirName}`}>{current.jiraKey || current.dirName}</span>
@@ -219,8 +275,8 @@ export function CapsuleView(): JSX.Element {
           {documents.length ? <div className="my-capsule-documents">{documents.slice(0, 3).map((document) => {
             const opening = openingDocument?.owner === owner && openingDocument.path === document.file.path
             const Icon = document.group === 'execution' ? FileCode2 : document.group === 'validation' ? ClipboardCheck : FileText
-            return <button key={document.file.path} type="button" className="my-capsule-document" disabled={opening} aria-busy={opening || undefined} aria-label={`阅读：${document.file.name}`} title={`${document.file.name}\n${document.modifiedTitle}\n${document.file.path}`} onClick={() => void openDocument(document)}>
-              <span className="my-capsule-document-icon">{opening ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Icon size={15} aria-hidden="true" />}</span>
+            return <button key={document.file.path} type="button" className="my-capsule-document my-composer-control" aria-disabled={opening || undefined} aria-busy={opening || undefined} aria-label={`阅读：${document.file.name}`} title={`${document.file.name}\n${document.modifiedTitle}\n${document.file.path}`} onClick={() => void openDocument(document)}>
+              <span className="my-capsule-document-icon">{opening ? <BrandLoader size={15} className="my-page-loading-indicator" /> : <Icon size={15} aria-hidden="true" />}</span>
               <span className="my-capsule-document-name">{document.label}</span>
               <span className="my-capsule-document-kind">{document.kind}</span>
               <time className="my-capsule-document-time" dateTime={document.modifiedAt} title={document.modifiedTitle}>{document.modified}</time>
@@ -229,25 +285,48 @@ export function CapsuleView(): JSX.Element {
           })}</div> : <p className="my-capsule-materials-empty">暂无任务资料</p>}
         </section>
         <section className="my-capsule-workflow" aria-label="本地任务阶段">
-          <div className="my-capsule-section-header"><h2>任务进度</h2><span className="my-capsule-workflow-source">本地任务阶段</span></div>
+          <div className="my-capsule-section-header">
+            <h2>任务进度</h2>
+            {progress ? (
+              <button type="button" className="my-capsule-text-action my-composer-control tabular-nums" aria-expanded={subtasksExpanded}
+                aria-controls="my-capsule-subtasks" onClick={() => setExpandedOwner(subtasksExpanded ? null : owner)}>
+                子任务 {progress.done}/{progress.total}
+                <ChevronRight size={12} className="my-disclosure-chevron" data-open={subtasksExpanded} aria-hidden="true" />
+              </button>
+            ) : <button type="button" className="my-capsule-text-action my-composer-control" onClick={() => void openMain()}>查看 <ChevronRight size={12} aria-hidden="true" /></button>}
+          </div>
           <ol className="my-capsule-stages" aria-label={phaseIndex >= 0 ? `当前阶段：${CAPSULE_PHASES[phaseIndex].label}` : '当前任务阶段未知'}>{CAPSULE_PHASES.map((stage, index) => <li key={stage.phase} className={clsx('my-capsule-stage', index === phaseIndex && 'is-current')} aria-current={index === phaseIndex ? 'step' : undefined}>
             {index === phaseIndex ? (stage.phase === 'completed' ? <CircleCheck size={15} aria-hidden="true" /> : <CircleDot size={15} aria-hidden="true" />) : <Circle size={15} aria-hidden="true" />}<span>{stage.label}</span>
           </li>)}</ol>
-          <div className="my-capsule-workflow-next"><span title={phaseHint}>{phaseHint}</span>{progress ? <button type="button" className="my-capsule-text-action" aria-expanded={subtasksExpanded} aria-controls="my-capsule-subtasks" onClick={() => setExpandedOwner(subtasksExpanded ? null : owner)}>子任务 {progress.done}/{progress.total} {subtasksExpanded ? <ChevronUp size={12} aria-hidden="true" /> : <ChevronDown size={12} aria-hidden="true" />}</button> : <button type="button" className="my-capsule-text-action" onClick={() => void openMain()}>查看 <ChevronRight size={12} aria-hidden="true" /></button>}</div>
         </section>
-        {progress && subtasksExpanded && <section id="my-capsule-subtasks" className="my-capsule-subtasks" aria-label="子任务">
-          <div className="my-capsule-section-header"><h2>子任务</h2><span className="tabular-nums">{progress.done} / {progress.total}</span></div>
-          <div className="my-floating-progress-track" role="progressbar" aria-label="子任务完成进度" aria-valuenow={progress.done} aria-valuemin={0} aria-valuemax={progress.total}><span style={{ width: `${progress.done / progress.total * 100}%` }} /></div>
-          <div className="mt-2 space-y-1">{taskSubtasks.map((item, index) => {
-            const checked = DONE_SUBTASK.test(item)
-            return <button key={index} type="button" role="checkbox" aria-checked={checked} disabled={busy || !/\[[ xX]\]/.test(item)} onClick={() => void toggleSubtask(index)} className="my-floating-subtask">
-              {checked ? <CheckSquare size={15} className="shrink-0 text-my-success-text" /> : <Square size={15} className="shrink-0 text-my-icon-tertiary" />}
-              <span className={clsx('min-w-0 break-words text-left', checked && 'text-my-tertiary line-through')}>{item.replace(/^\s*[-*]?\s*\[[ xX]\]\s*/, '')}</span>
-            </button>
-          })}</div>
-        </section>}
-      </> : <div className="my-floating-empty"><ListTodo size={28} className="text-my-icon-tertiary" /><p className="my-item-title">{snapshot ? '当前项目暂无任务' : '打开项目后开始工作'}</p><p className="my-item-description">任务与主面板保持同步，可随时收起为状态条。</p></div>}
+        {progress && (
+          <DisclosureGrid key={current.path} open={subtasksExpanded} mode="flow" animated={progress.total <= 40}>
+            <section id="my-capsule-subtasks" className="my-capsule-subtasks" aria-label="子任务">
+              <div className="my-floating-progress-track" role="progressbar" aria-label="子任务完成进度" aria-valuenow={progress.done} aria-valuemin={0} aria-valuemax={progress.total}>
+                <span className="motion-reduce:!transition-none" style={{ width: `${progress.done / progress.total * 100}%` }} />
+              </div>
+              <div className="mt-2 space-y-1">{taskSubtasks.map((item, index) => {
+                const checked = DONE_SUBTASK.test(item)
+                const pending = updating?.owner === owner && updating.index === index
+                return <button key={index} type="button" role="checkbox" aria-checked={checked} disabled={!/\[[ xX]\]/.test(item)}
+                  aria-disabled={!!updating || undefined} aria-busy={pending || undefined} onClick={() => void toggleSubtask(index)}
+                  className="my-floating-subtask my-composer-control">
+                  {pending ? <BrandLoader size={15} className="my-page-loading-indicator mt-0.5" />
+                    : checked ? <CheckSquare size={15} className="shrink-0 text-my-success-text" />
+                      : <Square size={15} className="shrink-0 text-my-icon-tertiary" />}
+                  <span className={clsx('min-w-0 break-words text-left', checked && 'text-my-tertiary line-through')}>{item.replace(/^\s*[-*]?\s*\[[ xX]\]\s*/, '')}</span>
+                </button>
+              })}</div>
+            </section>
+          </DisclosureGrid>
+        )}
+      </> : <div className="my-floating-empty"><ListTodo size={28} className="text-my-icon-tertiary" /><p className="my-item-title">{snapshot ? '当前项目暂无任务' : '未打开项目'}</p></div>}
     </div>
+    <DisclosureGrid key={current?.path} open={!!message} mode="flow" className="no-drag shrink-0">
+      <div className="my-scrollbar max-h-24 overflow-y-auto px-2">
+        <FeedbackNotice variant="bar-compact" title={notice.summary ?? '操作失败，请重试'} diagnostic={notice.diagnostic} />
+      </div>
+    </DisclosureGrid>
     <footer className="no-drag my-floating-footer my-capsule-footer">
       <button type="button" className="my-capsule-footer-action" aria-label="打开当前工程" disabled={!root} onClick={() => root && void run(() => api.openInEditor(root))}><Code2 size={15} aria-hidden="true" /><span>工程</span></button>
       <button type="button" className="my-capsule-footer-action" aria-label="打开任务目录" disabled={!current} onClick={() => current && void run(() => api.revealInExplorer(current.path))}><FolderOpen size={15} aria-hidden="true" /><span>目录</span></button>

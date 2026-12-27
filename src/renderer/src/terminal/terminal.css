@@ -1,71 +1,42 @@
 /* Crux embedded terminal surface & motion layer (Paradigm C: Right Panel Native + Stage-Scoped Bottom Dock). */
 /* All colors, radii, spacing, and motion tokens come strictly from my-tokens.css. */
 
-/* ---------------- 1. Enter / Exit Keyframes (ClearType-safe transform: none) ---------------- */
+/* Position and opacity reverse from the current frame during a rapid reopen. */
+@media (prefers-reduced-motion: no-preference) {
+  .my-root .my-terminal-dock:not([data-maximized='true']) {
+    transition: opacity var(--my-motion-fast) var(--my-ease-out),
+      transform var(--my-motion-normal) var(--my-ease-spring);
+  }
 
-@keyframes my-terminal-dock-bottom-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, var(--my-motion-shift-drawer), 0);
+  .my-root .my-terminal-find-bar {
+    transition: opacity var(--my-motion-fast) var(--my-ease-out),
+      transform var(--my-motion-fast) var(--my-ease-spring);
   }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
 
-@keyframes my-terminal-dock-bottom-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
+  .my-root .my-terminal-dock[data-state='closing']:not([data-maximized='true']),
+  .my-root .my-terminal-find-bar[data-state='closing'] {
+    transition-duration: var(--my-motion-exit);
+    transition-timing-function: var(--my-ease-exit);
   }
-  to {
-    opacity: 0;
-    transform: translate3d(0, var(--my-motion-shift-md), 0);
-  }
-}
 
-@keyframes my-terminal-find-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, calc(-1 * var(--my-motion-shift-xs)), 0) scale(var(--my-motion-tooltip-scale));
+  .my-root .my-terminal-dock[data-state='closing']:not([data-maximized='true']) {
+    transform: translateY(var(--my-motion-shift-md));
   }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
 
-@keyframes my-terminal-find-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+  .my-root .my-terminal-find-bar[data-state='closing'] {
+    transform: translateY(calc(-1 * var(--my-motion-shift-xs)));
   }
-  to {
-    opacity: 0;
-    transform: translate3d(0, calc(-1 * var(--my-motion-shift-xs)), 0) scale(var(--my-motion-tooltip-scale));
-  }
-}
 
-@keyframes my-terminal-size-pill-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, var(--my-motion-shift-xs), 0);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
+  @starting-style {
+    .my-root .my-terminal-dock:not([data-maximized='true']) {
+      opacity: 0;
+      transform: translateY(var(--my-motion-shift-drawer));
+    }
 
-@keyframes my-terminal-size-pill-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, var(--my-motion-shift-xs), 0);
+    .my-root .my-terminal-find-bar {
+      opacity: 0;
+      transform: translateY(calc(-1 * var(--my-motion-shift-xs)));
+    }
   }
 }
 
@@ -114,13 +85,10 @@
   border-top: 0;
 }
 
-.my-root .my-terminal-dock[data-state='open']:not([data-maximized='true']) {
-  animation: my-terminal-dock-bottom-in var(--my-motion-normal) var(--my-ease-spring) backwards;
-}
-
-.my-root .my-terminal-dock[data-state='closing'] {
+.my-root .my-terminal-dock[data-state='closing'],
+.my-root .my-terminal-find-bar[data-state='closing'] {
+  opacity: 0;
   pointer-events: none;
-  animation: my-terminal-dock-bottom-out var(--my-motion-exit) var(--my-ease-exit) both;
 }
 
 .my-root .my-terminal-dock.is-resizing {
@@ -240,10 +208,6 @@
   color: var(--my-txt-danger-primary);
 }
 
-.my-root .my-terminal-close-btn.my-shake {
-  animation: my-shake-anim 260ms var(--my-ease-standard);
-}
-
 .my-root .my-terminal-close-ring {
   position: absolute;
   inset: 0;
@@ -265,7 +229,7 @@
   opacity: 1;
   stroke-dashoffset: 0;
   transition:
-    stroke-dashoffset var(--my-terminal-hold-ms, 420ms) linear,
+    stroke-dashoffset var(--my-motion-hold-confirm) linear,
     opacity var(--my-motion-press) var(--my-ease-out);
 }
 
@@ -472,7 +436,7 @@
 }
 
 .my-root .my-terminal-tab[data-flash='done'] {
-  animation: my-diff-flash 420ms var(--my-ease-out);
+  animation: my-diff-flash var(--my-motion-hold-confirm) var(--my-ease-out);
 }
 
 .my-root .my-terminal-tab-trigger {
@@ -590,9 +554,6 @@
   font-size: var(--my-text-xs);
   font-weight: var(--my-weight-normal);
   cursor: pointer;
-  transition:
-    background-color var(--my-motion-fast) var(--my-ease-out),
-    border-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .my-root .my-terminal-quote-pill:hover {
@@ -609,15 +570,6 @@
 .my-root .my-terminal-quote-pill:focus-visible {
   outline: var(--my-focus-width) solid var(--my-focus-ring);
   outline-offset: 1px;
-}
-
-.my-root .my-terminal-quote-pill[data-state='open'] {
-  animation: my-terminal-size-pill-in var(--my-motion-fast) var(--my-ease-spring) backwards;
-}
-
-.my-root .my-terminal-quote-pill[data-state='closing'] {
-  pointer-events: none;
-  animation: my-terminal-size-pill-out var(--my-motion-exit) var(--my-ease-exit) both;
 }
 
 /* ---------------- 6. Stage, Split Panes & Viewport ---------------- */
@@ -928,19 +880,6 @@
   box-shadow: var(--my-surface-rim), var(--my-shadow-overlay-100);
 }
 
-.my-root .my-terminal-find-bar[data-state='open'] {
-  animation: my-terminal-find-in var(--my-motion-fast) var(--my-ease-spring) backwards;
-}
-
-.my-root .my-terminal-find-bar[data-state='open'].my-shake {
-  animation: my-shake-anim 260ms var(--my-ease-standard);
-}
-
-.my-root .my-terminal-find-bar[data-state='closing'] {
-  pointer-events: none;
-  animation: my-terminal-find-out var(--my-motion-exit) var(--my-ease-exit) both;
-}
-
 .my-root .my-terminal-find-input {
   width: var(--my-space-176);
   min-width: var(--my-space-96);
@@ -999,31 +938,15 @@
   pointer-events: none;
 }
 
-.my-root .my-terminal-size-pill[data-state='open'] {
-  animation: my-terminal-size-pill-in var(--my-motion-fast) var(--my-ease-out) backwards;
-}
-
-.my-root .my-terminal-size-pill[data-state='closing'] {
-  animation: my-terminal-size-pill-out var(--my-motion-exit) var(--my-ease-exit) both;
-}
-
 /* ---------------- 9. Reduced Motion Guard ---------------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .my-root .my-terminal-dock[data-state='open'],
-  .my-root .my-terminal-dock[data-state='closing'],
   .my-root .my-terminal-tab,
   .my-root .my-terminal-tab[data-flash='done'],
   .my-root .my-terminal-pane,
   .my-root .my-terminal-pane-status-bar,
   .my-root .my-terminal-pane-error,
-  .my-root .my-terminal-find-bar[data-state='open'],
-  .my-root .my-terminal-find-bar[data-state='open'].my-shake,
-  .my-root .my-terminal-find-bar[data-state='closing'],
-  .my-root .my-terminal-size-pill[data-state='open'],
-  .my-root .my-terminal-size-pill[data-state='closing'],
-  .my-root .my-terminal-quote-pill[data-state='open'],
-  .my-root .my-terminal-quote-pill[data-state='closing'],
+  .my-root .my-terminal-find-counter.my-shake,
   .my-root .my-terminal-close-btn.my-shake {
     animation: none;
   }

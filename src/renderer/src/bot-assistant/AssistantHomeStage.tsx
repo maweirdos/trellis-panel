@@ -1,19 +1,13 @@
 import './assistant.css'
 import { BookmarkPlus, Eye, GitPullRequest, RefreshCw, Sparkles } from 'lucide-react'
 import { useMemo, useState, type JSX } from 'react'
+import { DisclosureGrid, NumberTicker, useRetainedValue } from '@/my/ui'
 import { pickAssistantSuggestions, type AssistantStarterSuggestion } from './assistant-suggestions'
 
 interface AssistantWelcomeHeaderProps {
   readonly attentionCount: number
   readonly runningCount: number
   readonly onOpenActivity: () => void
-}
-
-function resolveGreeting(hour: number): string {
-  if (hour >= 5 && hour < 12) return '上午好，有什么交给我来推进？'
-  if (hour >= 12 && hour < 18) return '下午好，手头哪件事需要我盯着？'
-  if (hour >= 18 && hour < 23) return '晚上好，今晚想先推进哪一块？'
-  return '夜深了，有事尽管吩咐我'
 }
 
 /**
@@ -26,32 +20,33 @@ export function AssistantWelcomeHeader({
   runningCount,
   onOpenActivity,
 }: AssistantWelcomeHeaderProps): JSX.Element {
-  const greeting = useMemo(() => resolveGreeting(new Date().getHours()), [])
   const hasNotice = attentionCount > 0 || runningCount > 0
+  const notice = useRetainedValue(hasNotice ? { attentionCount, runningCount } : null)
 
   return (
     <div className="acp-conversation-start bot-welcome-stage">
-      <h1 className="my-text-balance">{greeting}</h1>
-      {hasNotice && (
-        <div className="mt-3 flex justify-center">
-          <button
-            type="button"
-            onClick={onOpenActivity}
-            className="bot-status-pill"
-          >
-            <span
-              aria-hidden="true"
-              className="bot-attention-dot"
-              data-tone={attentionCount > 0 ? 'warning' : 'success'}
-            />
-            <span className="tabular-nums">
-              {attentionCount > 0
-                ? `${attentionCount} 项等你拍板 · 点击处理`
-                : `${runningCount} 项正在后台推进`}
-            </span>
-          </button>
-        </div>
-      )}
+      <h1 className="my-text-balance">CruxBot</h1>
+      <DisclosureGrid open={hasNotice}>
+        {notice && (
+          <div className="mt-3 flex justify-center">
+            <button
+              type="button"
+              onClick={onOpenActivity}
+              className="bot-status-pill"
+            >
+              <span
+                aria-hidden="true"
+                className="bot-attention-dot"
+                data-tone={notice.attentionCount > 0 ? 'warning' : 'success'}
+              />
+              <span className="tabular-nums">
+                <NumberTicker value={notice.attentionCount || notice.runningCount} />
+                {notice.attentionCount > 0 ? ' 项待确认' : ' 项进行中'}
+              </span>
+            </button>
+          </div>
+        )}
+      </DisclosureGrid>
     </div>
   )
 }
@@ -94,7 +89,7 @@ export function AssistantSuggestionRows({
       aria-label="常用起步指令"
       onMouseLeave={() => onHoverPrompt(null)}
     >
-      <div className="space-y-0.5" onMouseLeave={() => onHoverPrompt(null)}>
+      <div key={batch} className={batch ? 'my-subview-stage space-y-0.5' : 'space-y-0.5'} onMouseLeave={() => onHoverPrompt(null)}>
         {items.map(item => (
           <button
             key={item.id}

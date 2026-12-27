@@ -1,6 +1,6 @@
 /* 思考强度滑块：全应用唯一的凹槽、滑块、图案与外观选择样式 */
 
-@property --ef-power {
+@property --ef-position {
   syntax: '<number>';
   inherits: true;
   initial-value: 0;
@@ -30,7 +30,8 @@
 .ef-rail {
   --ef-ink: color-mix(in oklab, var(--ef-tone) calc(20% + var(--ef-power) * 60%), var(--my-txt-tertiary));
   --ef-glow: color-mix(in oklab, var(--ef-mist) calc(20% + var(--ef-power) * 70%), var(--my-txt-tertiary));
-  --ef-position: 0;
+  --ef-position: var(--ef-drag, var(--ef-index));
+  --ef-power: calc(var(--ef-position) / max(1, var(--ef-scale) - 1));
   --ef-scale: var(--ef-count);
   position: relative;
   display: grid;
@@ -43,10 +44,15 @@
   user-select: none;
   touch-action: pan-y;
   outline: none;
-  transition: --ef-ink var(--my-motion-normal) var(--my-ease-standard), --ef-glow var(--my-motion-normal) var(--my-ease-standard);
+  transition:
+    --ef-ink var(--my-motion-normal) var(--my-ease-standard),
+    --ef-glow var(--my-motion-normal) var(--my-ease-standard),
+    --ef-position var(--my-motion-fast) var(--my-ease-spring);
 }
+.ef-rail[data-following=true] { transition-property: --ef-ink, --ef-glow; }
 .ef-rail[data-live=true] { --ef-ink: var(--ef-tone); --ef-glow: var(--ef-mist); }
 .ef-rail[aria-disabled=true] { opacity: .55; cursor: default; }
+.ef-rail[aria-disabled=true] .ef-knob { cursor: default; }
 .ef-rail[data-dragging=true], .ef-rail[data-dragging=true] .ef-knob { cursor: grabbing; }
 
 .ef-groove {
@@ -65,7 +71,7 @@
   border-radius: inherit;
   box-shadow: var(--ef-well-shade);
 }
-.ef-groove::before {
+.ef-look-style .ef-groove::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -75,6 +81,35 @@
   background-size: calc(100% / max(1, var(--ef-count) - 1)) 100%;
   background-origin: content-box;
 }
+.ef-ticks {
+  position: absolute;
+  inset-inline: calc(var(--my-control-height) / 2);
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.ef-ticks i {
+  width: 0;
+  display: grid;
+  place-content: center;
+}
+.ef-ticks i::before {
+  content: '';
+  width: var(--my-space-3);
+  height: var(--my-space-3);
+  border-radius: var(--my-radius-round);
+  background: color-mix(in oklab, var(--my-txt-primary) 30%, transparent);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out), box-shadow var(--my-motion-fast) var(--my-ease-out);
+}
+.ef-ticks i[data-filled=true]::before { background: color-mix(in oklab, var(--ef-paper) 55%, transparent); }
+.ef-ticks i[data-target=true]::before {
+  background: var(--ef-ink);
+  box-shadow:
+    0 0 0 var(--my-space-2) var(--ef-paper),
+    0 0 0 var(--my-space-3) color-mix(in oklab, var(--ef-ink) 72%, transparent),
+    0 0 0 var(--my-space-6) color-mix(in oklab, var(--ef-glow) 18%, transparent);
+  transition-duration: var(--my-dur-micro);
+}
 .ef-field { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--ef-ink); }
 .ef-glyph { display: block; width: 100%; height: 100%; border-radius: inherit; }
 .ef-fill {
@@ -83,7 +118,6 @@
   border-radius: inherit;
   background: linear-gradient(90deg, color-mix(in oklab, var(--ef-glow) calc(18% + var(--ef-power) * 14%), transparent), color-mix(in oklab, var(--ef-glow) calc(24% + var(--ef-power) * 28%), transparent));
   transform: translateX(calc(var(--my-control-height) - 100% + var(--ef-position) * var(--ef-step)));
-  transition: opacity var(--my-motion-normal) var(--my-ease-standard);
 }
 .ef-runner {
   position: absolute;
@@ -95,6 +129,7 @@
   pointer-events: none;
 }
 .ef-knob {
+  position: relative;
   display: grid;
   place-items: center;
   flex: none;
@@ -104,15 +139,38 @@
   border-radius: var(--my-radius-round);
   background: var(--ef-porcelain);
   box-shadow: var(--ef-knob-shade);
-  transition: color var(--my-motion-normal) var(--my-ease-standard), box-shadow var(--my-motion-fast) var(--my-ease-out);
+  pointer-events: auto;
+  cursor: grab;
+  transition: background-color var(--my-motion-normal) var(--my-ease-standard), box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
-.ef-rail .ef-knob { pointer-events: auto; cursor: grab; transition: background-color var(--my-motion-normal) var(--my-ease-standard), box-shadow var(--my-motion-fast) var(--my-ease-out); }
 .ef-rail[data-active=true] .ef-knob { color: var(--ef-porcelain); background: var(--ef-ink); }
 .ef-runner[data-solid=true] .ef-knob { background: transparent; }
-.ef-rail[data-dragging=true] .ef-knob { box-shadow: 0 0 0 1px color-mix(in oklab, var(--ef-ink) 55%, transparent), var(--ef-knob-shade); }
+.ef-rail[role=slider]:not([aria-disabled=true], [data-dragging=true]):hover .ef-knob {
+  box-shadow: var(--ef-knob-shade), 0 0 0 var(--my-space-2) color-mix(in oklab, var(--ef-ink) 15%, transparent);
+}
+.ef-rail[role=slider][data-dragging=true] .ef-knob {
+  box-shadow: var(--my-shadow-pressed), 0 0 0 1px color-mix(in oklab, var(--ef-ink) 62%, transparent);
+  transition-duration: var(--my-motion-normal), var(--my-motion-press);
+}
+.ef-rail[role=slider] .ef-knob::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  transition: box-shadow var(--my-motion-fast) var(--my-ease-snappy);
+}
+.ef-rail[data-following=true] .ef-knob::before {
+  box-shadow: clamp(calc(-1 * var(--my-motion-shift-xs)), var(--ef-pull), var(--my-motion-shift-xs)) 0 0 var(--my-space-2) color-mix(in oklab, var(--ef-ink) 28%, transparent);
+  transition: none;
+}
 .ef-rail[data-keyboard=true] .ef-knob { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: var(--my-space-2); }
 
 .ef-axis {
+  --ef-interval: calc((100% - var(--my-control-height)) / max(1, var(--ef-stops) - 1));
+  --ef-label-width: min(var(--my-space-44), var(--ef-interval));
+  --ef-label-inset: calc((var(--my-control-height) - var(--ef-label-width)) / 2);
   position: relative;
   display: flex;
   justify-content: space-between;
@@ -121,8 +179,7 @@
 }
 .ef-stop {
   flex: none;
-  width: var(--my-space-44);
-  margin-inline: calc((var(--my-control-height) - var(--my-space-44)) / 2);
+  width: var(--ef-label-width);
   line-height: var(--my-space-22);
   color: var(--my-txt-tertiary);
   font-size: var(--my-text-xs);
@@ -132,23 +189,31 @@
   overflow: hidden;
   transition: color var(--my-motion-fast) var(--my-ease-out);
 }
+.ef-stop:nth-child(1 of .ef-stop) { margin-inline-start: var(--ef-label-inset); }
+.ef-stop:last-child { margin-inline-end: var(--ef-label-inset); }
 .ef-stop[data-lit=true] { color: var(--my-txt-primary); }
 .ef-stop-glide {
   position: absolute;
   z-index: -1;
-  inset: 0 auto 0 calc((var(--my-control-height) - var(--my-space-44)) / 2);
+  inset: 0 auto 0 var(--ef-label-inset);
   display: flex;
   align-items: center;
-  width: calc((100% - var(--my-control-height)) / max(1, var(--ef-stops) - 1));
+  width: var(--ef-interval);
   transform: translateX(calc(var(--ef-lit) * 100%));
-  animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) backwards;
-  transition: transform var(--my-motion-fast) var(--my-ease-spring), opacity var(--my-motion-exit) var(--my-ease-exit);
+  transition: transform var(--my-motion-fast) var(--my-ease-spring), opacity var(--my-motion-fast) var(--my-ease-out);
 }
-.ef-stop-glide[data-state=closing] { opacity: 0; }
+@starting-style {
+  .ef-stop-glide { opacity: 0; }
+}
+.ef-stop-glide[data-state=closing] {
+  opacity: 0;
+  transition-duration: var(--my-motion-fast), var(--my-motion-exit);
+  transition-timing-function: var(--my-ease-spring), var(--my-ease-exit);
+}
 .ef-stop-glide::before {
   content: '';
   flex: none;
-  width: var(--my-space-44);
+  width: min(100%, var(--my-space-44));
   height: var(--my-space-22);
   border-radius: var(--my-radius-full);
   background: var(--my-bg-layer-transparent-active);
@@ -164,7 +229,6 @@
   color: var(--my-txt-secondary);
   font-size: var(--my-text-xs);
   border-radius: var(--my-radius-base);
-  transition: color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
 }
 .ef-look-style :is(.ef-rail, .ef-knob) { cursor: pointer; }
 .ef-look :is(.ef-look-style, .ef-look-tone):hover { background: var(--my-bg-layer-transparent-hover); color: var(--my-txt-primary); }
@@ -181,7 +245,6 @@
   font-size: var(--my-text-xs);
   white-space: nowrap;
   border-radius: var(--my-radius-base);
-  transition: color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
 }
 .ef-look-tone i { flex: none; width: var(--my-space-12); height: var(--my-space-12); border-radius: var(--my-radius-round); background: var(--ef-tone); }
 
@@ -195,11 +258,22 @@
   height: var(--my-space-22);
   color: var(--my-txt-tertiary);
   border-radius: var(--my-radius-base);
-  transition: color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
 }
 .ef-look-trigger:is(:hover, [aria-expanded=true]) { color: var(--my-txt-primary); background: var(--my-bg-layer-transparent-hover); }
 .ef-look-trigger:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: 1px; }
+.ef-look-style, .ef-look-tone, .ef-look-trigger {
+  transition-property: color, background-color, box-shadow;
+  transition-duration: var(--my-motion-fast);
+  transition-timing-function: var(--my-ease-out);
+}
+.ef-look :is(.ef-look-style, .ef-look-tone):active, .ef-look-trigger:active {
+  background: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .ef-rail, .ef-fill, .ef-knob, .ef-stop, .ef-stop-glide, .ef-look-style, .ef-look-tone { transition: none; animation: none; }
+  .ef-rail, .ef-rail .ef-knob, .ef-rail[role=slider] .ef-knob::before, .ef-ticks i::before,
+  .ef-stop, .ef-stop-glide, .ef-stop-glide[data-state=closing], .ef-look-style, .ef-look-tone, .ef-look-trigger { transition: none !important; }
+  .ef-rail[data-following=true] .ef-knob::before { box-shadow: none; }
 }

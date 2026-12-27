@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, hasIpc } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
 import { ConversationArchiveManager } from '@/conversation-workbench/ConversationArchiveManager'
-import { Button, Checkbox } from '@/my/ui'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { Button, Checkbox, LazyStage, ShimmerText } from '@/my/ui'
 import { useInteractionSignal } from '@/utils/interaction-scope'
 import type { StorageCacheId, StorageCleanItem, StorageScanResult } from '@shared/storage'
 import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
@@ -37,7 +38,7 @@ export function StorageSettings(): JSX.Element {
   const bridge = hasIpc && typeof api.storage?.scan === 'function' ? api.storage : null
   const [scan, setScan] = useState<StorageScanResult | null>(null)
   const [selected, setSelected] = useState<StorageCacheId[]>([])
-  const [busy, setBusy] = useState<'scan' | 'clean' | 'open' | null>(null)
+  const [busy, setBusy] = useState<'scan' | 'clean' | 'open' | null>(bridge ? 'scan' : null)
   const [error, setError] = useState<string | null>(null)
   const [results, setResults] = useState<StorageCleanItem[]>([])
   const mounted = useRef(false)
@@ -96,10 +97,10 @@ export function StorageSettings(): JSX.Element {
   const archiveManagement = <>
     <PreferenceSection id="storage-data" title="数据管理">
       <TrellisMigrationSettings />
-      <PreferenceRow label="归档会话" hint="读取或恢复已归档的会话。">
+      <PreferenceRow label="归档会话">
         <Button size="sm" variant="outline" onClick={() => setArchiveOpen(true)}>管理归档</Button>
       </PreferenceRow>
-      <PreferenceRow label="任务观测" hint="在对应任务的详情中查看和管理观测记录。"><span className="text-my-sm text-my-secondary">任务详情</span></PreferenceRow>
+      <PreferenceRow label="任务观测"><span className="text-my-sm text-my-secondary">任务详情</span></PreferenceRow>
     </PreferenceSection>
     <ConversationArchiveManager open={archiveOpen} onClose={() => setArchiveOpen(false)} />
   </>
@@ -108,7 +109,7 @@ export function StorageSettings(): JSX.Element {
 
   return <div className="preferences-page">
     <PreferenceSection id="storage-usage" title="本机存储">
-      <PreferenceRow label="应用数据占用" hint={scan?.dataIncomplete ? '统计不完整，仅显示已读取的文件；项目目录不包含在内。' : '应用数据目录内的文件大小，不包含项目目录。'}>
+      <PreferenceRow label="应用数据占用" hint={scan?.dataIncomplete ? '部分文件未统计' : undefined}>
         <span role="status" className="text-my-sm text-my-secondary">{!scan ? (busy === 'scan' ? '正在统计…' : '尚未统计') : scan.dataBytes === null ? '无法统计' : `${scan.dataIncomplete ? '已统计 ' : ''}${sizeLabel(scan.dataBytes)}`}</span>
       </PreferenceRow>
     </PreferenceSection>
@@ -117,8 +118,12 @@ export function StorageSettings(): JSX.Element {
         <Button size="sm" variant="outline" disabled={Boolean(busy) || !scan} onClick={() => void openDirectory()}><FolderOpen size={14} />打开目录</Button>
       </PreferenceRow>
     </PreferenceSection>
-    <PreferenceSection id="storage-cache" title="缓存清理" action={<Button size="sm" variant="ghost" disabled={Boolean(busy)} onClick={() => void refresh()}><RefreshCw size={14} />{busy === 'scan' ? '扫描中…' : '重新扫描'}</Button>}>
-      {!scan && <p className="py-4 text-my-sm text-my-tertiary">{busy === 'scan' ? '正在扫描可清理缓存…' : '扫描后查看缓存。'}</p>}
+    <PreferenceSection id="storage-cache" title="缓存清理" action={
+      <Button size="sm" variant="ghost" disabled={Boolean(busy)} aria-busy={busy === 'scan'} onClick={() => void refresh()}>
+        <RefreshCw size={14} className={busy === 'scan' && scan ? 'motion-safe:animate-spin' : undefined} />重新扫描
+      </Button>
+    }>
+      <LazyStage layout="flow" loading={!scan && busy === 'scan'} label="正在扫描缓存" animateOnlyAfterLoad>
       {scan?.items.map(item => {
         const content = CACHE_CONTENT[item.id]
         const checked = selected.includes(item.id)
@@ -127,9 +132,15 @@ export function StorageSettings(): JSX.Element {
           <label className="flex items-center gap-2 text-my-sm text-my-secondary"><Checkbox ariaLabel={`选择${content.label}`} checked={checked} disabled={Boolean(busy) || item.status !== 'available' || item.bytes === 0} onChange={enabled => { setSelected(previous => enabled ? [...previous, item.id] : previous.filter(id => id !== item.id)) }} />选择</label>
         </PreferenceRow>
       })}
-      {scan && <div className="preference-actions"><span className="my-item-description mr-auto">扫描不会删除文件。</span><Button size="sm" variant="outline" disabled={Boolean(busy) || selected.length === 0} onClick={() => void clean()}>{busy === 'clean' ? '处理中…' : '清理所选'}</Button></div>}
+      {scan && <div className="preference-actions">
+        <Button size="sm" variant="outline" disabled={Boolean(busy) || selected.length === 0} aria-busy={busy === 'clean'} onClick={() => void clean()}>
+          <ShimmerText active={busy === 'clean'}>{busy === 'clean' ? '正在清理' : '清理所选'}</ShimmerText>
+        </Button>
+      </div>}
+      </LazyStage>
     </PreferenceSection>
-    {error && <p role="alert" className="text-my-sm text-my-danger-text">{error}</p>}
+    {error && <FeedbackNotice variant="bar-compact" title="存储操作未完成" description={error}
+      actions={<Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => void refresh()}>重新扫描</Button>} />}
     {results.length > 0 && <PreferenceSection id="storage-result" title="清理结果"><ul className="space-y-2 py-4 text-my-sm text-my-secondary" aria-live="polite">{results.map(item => <li key={item.id}>{resultLabel(item)}</li>)}</ul></PreferenceSection>}
     {archiveManagement}
   </div>

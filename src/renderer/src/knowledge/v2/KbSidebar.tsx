@@ -20,7 +20,7 @@ import { ActionMenu, type ActionMenuEntry } from '@/crux/ActionMenu'
 import { useCrux } from '@/crux/store'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
 import { ContextSidebarPane } from '@/my/layout/ContextRegion'
-import { Dropdown, DropdownDivider, DropdownItem, Segmented, Tooltip } from '@/my/ui'
+import { DisclosureGrid, Dropdown, DropdownDivider, DropdownItem, NumberTicker, Segmented, Tooltip } from '@/my/ui'
 import type { KbCollection, KbScope, KbWorkspaceStats } from '@shared/kb-v2'
 import type { KbDropState } from './KbDragOverlay'
 import { collectionIcon } from './kb-v2-helpers'
@@ -223,10 +223,10 @@ export function KbSidebar({
             ))}
           </Segmented>
 
-          {scopeFilter === 'team' && accessibleSpaces.length > 0 && (
+          <DisclosureGrid open={scopeFilter === 'team' && accessibleSpaces.length > 0}>
             <Select
               size="sm"
-              className="w-full"
+              className="mt-1.5 w-full"
               ariaLabel="团队空间"
               value={currentSpaceId ?? accessibleSpaces[0]?.id ?? ''}
               onChange={(nextId) => {
@@ -237,7 +237,7 @@ export function KbSidebar({
                 label: space.name
               }))}
             />
-          )}
+          </DisclosureGrid>
         </div>
       )}
 
@@ -262,6 +262,7 @@ export function KbSidebar({
                     type="button"
                     className="my-icon-control"
                     aria-label={label}
+                    aria-busy={syncing}
                     disabled={syncing}
                     onClick={() => {
                       if (syncTeamOnly) {
@@ -276,7 +277,7 @@ export function KbSidebar({
                       }
                     }}
                   >
-                    <RefreshCw size={12} className={clsx(syncing && 'animate-spin')} />
+                    <RefreshCw size={12} className={clsx(syncing && 'motion-safe:animate-spin')} />
                   </button>
                 </Tooltip>
               )
@@ -291,7 +292,7 @@ export function KbSidebar({
           >
             <BookOpen size={15} aria-hidden="true" />
             <span className="kb2-nav-label">全部知识</span>
-            <span className="kb2-nav-count">{totalDocs}</span>
+            {(stats || collections.length > 0) && <NumberTicker className="kb2-nav-count" value={totalDocs} />}
           </button>
 
           {collections.map((collection) => {

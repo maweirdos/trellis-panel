@@ -2,7 +2,7 @@ import { Loader2, X } from 'lucide-react'
 import { useEffect, useMemo, useState, type JSX } from 'react'
 import { api } from '@/api'
 import { Select } from '@/components/Select'
-import { Button, Checkbox, Modal } from '@/my/ui'
+import { Button, Checkbox, LazyStage, Modal, useRetainedValue } from '@/my/ui'
 import type { GitWorkspaceMutationResult, GitWorkspaceSnapshot } from '@shared/git-workspace'
 import { fetchWorkspaceStatusDedup, getCachedWorkspaceStatus, invalidateRepoCache, setCachedWorkspaceStatus } from './git-cache'
 
@@ -43,6 +43,7 @@ export function GitQuickActionsModal({
 }: GitQuickActionsModalProps): JSX.Element | null {
   const [snapshot, setSnapshot] = useState<GitWorkspaceSnapshot | null>(null)
   const [loading, setLoading] = useState(false)
+  const [retry, setRetry] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [branchName, setBranchName] = useState('')
@@ -60,8 +61,8 @@ export function GitQuickActionsModal({
     }
     let active = true
     const cached = getCachedWorkspaceStatus(root)
+    setSnapshot(cached)
     if (cached) {
-      setSnapshot(cached)
       const defaults = pushDefaults(cached)
       setBranchName('')
       setSwitchAfter(Boolean(cached.clean && cached.head))
@@ -87,13 +88,15 @@ export function GitQuickActionsModal({
         }
       })
       .catch((cause) => {
-        if (active) setError(cause instanceof Error ? cause.message : '读取仓库状态失败')
+        if (!active) return
+        setSnapshot(null)
+        setError(cause instanceof Error ? cause.message : '读取仓库状态失败')
       })
       .finally(() => {
         if (active) setLoading(false)
       })
     return () => { active = false }
-  }, [dialog, root])
+  }, [dialog, root, retry])
 
   const branchLabel = useMemo(() => {
     if (!snapshot) return ''
@@ -157,12 +160,13 @@ export function GitQuickActionsModal({
     }
   }
 
+  const shown = useRetainedValue(dialog)
   const title =
-    dialog?.kind === 'create-branch'
+    shown?.kind === 'create-branch'
       ? '新建分支'
-      : dialog?.kind === 'switch-branch'
+      : shown?.kind === 'switch-branch'
         ? '切换本地分支'
-        : dialog?.kind === 'push'
+        : shown?.kind === 'push'
           ? '推送分支'
           : '更新项目（快进拉取）'
 
@@ -181,26 +185,33 @@ export function GitQuickActionsModal({
             : Boolean(snapshot.clean && snapshot.branch && snapshot.head && snapshot.remotes.length > 0))
   )
 
-  return (
-    <Modal open={Boolean(dialog)} placement="center" onClose={() => { if (!busy) onClose() }} ariaLabel={title}>
-      {dialog && (
-        <div className="my-git-workspace-form my-scrollbar">
-          <header className="flex items-center gap-3">
-            <h2 className="min-w-0 flex-1 text-my-md font-medium text-my-primary">{title}</h2>
-            <button type="button" className="my-icon-control" aria-label="关闭弹窗" disabled={busy} onClick={onClose}>
-              <X size={15} />
-            </button>
-          </header>
+  const form = useRetainedValue(
+    dialog && (
+      <div className="my-git-workspace-form my-scrollbar">
+        <header className="flex items-center gap-3">
+          <h2 className="min-w-0 flex-1 text-my-md font-medium text-my-primary">{title}</h2>
+          <button type="button" className="my-icon-control" aria-label="关闭弹窗" disabled={busy} onClick={onClose}>
+            <X size={15} />
+          </button>
+        </header>
 
-          {loading && !snapshot && (
-            <div className="flex items-center gap-2 py-4 text-my-xs text-my-tertiary" role="status">
-              <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-              <span>核对仓库状态…</span>
-            </div>
-          )}
+        {error && (
+          <div className="my-git-notice flex items-center gap-2 text-my-danger-text" role="alert">
+            <span className="min-w-0 flex-1">{error}</span>
+            {!snapshot && (
+              <Button variant="ghost" size="sm" onClick={() => setRetry((value) => value + 1)}>重试</Button>
+            )}
+          </div>
+        )}
 
-          {error && <p role="alert" className="my-git-notice text-my-danger-text">{error}</p>}
-
+        <LazyStage
+          layout="flow"
+          variant="page"
+          animateOnlyAfterLoad
+          label="核对仓库状态"
+          loading={!snapshot && !error}
+          contentClassName="gap-4"
+        >
           {snapshot && (
             <>
               {snapshot.conflicts && (
@@ -219,13 +230,12 @@ export function GitQuickActionsModal({
                       autoFocus
                       value={branchName}
                       onChange={(e) => setBranchName(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter' && canSubmit) void submit() }}
-                      placeholder="例如 feat/purchase-plan"
+                      onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229 && canSubmit) void submit() }}
                       disabled={busy}
                     />
                   </label>
                   <p className="text-my-xs text-my-tertiary">
-                    基于当前提交 <span className="font-mono text-my-secondary">{snapshot.head?.slice(0, 8) ?? '无'}</span>（{branchLabel}）创建。
+                    {branchLabel} · <span className="font-mono text-my-secondary">{snapshot.head?.slice(0, 8) ?? '无提交'}</span>
                   </p>
                   <label className="flex items-center gap-2 text-my-xs text-my-secondary">
                     <Checkbox checked={switchAfter} onChange={setSwitchAfter} disabled={!snapshot.clean || busy} />
@@ -316,9 +326,6 @@ export function GitQuickActionsModal({
                           disabled={busy}
                         />
                       </label>
-                      <p className="text-my-xs text-my-tertiary">
-                        仅快进拉取（<code className="font-mono">--ff-only</code>），存在分叉时自动中止。
-                      </p>
                       {!snapshot.clean && (
                         <p role="alert" className="text-my-xs text-my-warning-text">工作区存在未提交更改，请先提交或清理后再更新项目。</p>
                       )}
@@ -328,16 +335,22 @@ export function GitQuickActionsModal({
               )}
             </>
           )}
+        </LazyStage>
 
-          <footer className="flex justify-end gap-2 pt-1">
-            <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>取消</Button>
-            <Button variant="primary" size="sm" disabled={!canSubmit} onClick={() => void submit()}>
-              {busy ? <Loader2 size={13} className="animate-spin" /> : null}
-              {dialog.kind === 'update-project' ? '开始更新' : dialog.kind === 'push' ? '确认推送' : '确认'}
-            </Button>
-          </footer>
-        </div>
-      )}
+        <footer className="flex justify-end gap-2 pt-1">
+          <Button variant="ghost" size="sm" disabled={busy} onClick={onClose}>取消</Button>
+          <Button variant="primary" size="sm" disabled={!canSubmit} onClick={() => void submit()}>
+            {busy ? <Loader2 size={13} className="animate-spin" /> : null}
+            {dialog.kind === 'update-project' ? '开始更新' : dialog.kind === 'push' ? '确认推送' : '确认'}
+          </Button>
+        </footer>
+      </div>
+    )
+  )
+
+  return (
+    <Modal open={Boolean(dialog)} placement="center" onClose={() => { if (!busy) onClose() }} ariaLabel={title}>
+      {form}
     </Modal>
   )
 }

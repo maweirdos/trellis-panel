@@ -1,3 +1,5 @@
+import { Check } from 'lucide-react'
+import type { ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { PRIORITY_LABEL, statusDisplayName, useCrux, visibleLabels, type CruxTaskFilterState } from '@/crux/store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from '@/crux/task-workspace-adapter'
@@ -8,10 +10,32 @@ import type { CruxPriority, CruxStatusCategory } from '@shared/crux'
 
 const PRIORITY_OPTIONS: CruxPriority[] = ['urgent', 'high', 'medium', 'low', 'none']
 
-function toggleListValue(list: string[] | undefined, value: string): string[] | undefined {
+function toggleListValue<T extends string>(list: T[] | undefined, value: T): T[] | undefined {
   const current = list ?? []
   const next = current.includes(value) ? current.filter((item) => item !== value) : [...current, value]
   return next.length ? next : undefined
+}
+
+function FilterOption({ selected, onClick, children }: {
+  selected: boolean
+  onClick: () => void
+  children: ReactNode
+}): JSX.Element {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onClick}
+      className="my-prop-chip my-tab-item max-w-full gap-1 active:bg-my-layer-2"
+    >
+      {children}
+      <Check
+        size={12}
+        aria-hidden="true"
+        className={`shrink-0 motion-safe:transition-opacity duration-fast ease-out ${selected ? 'my-check-draw' : 'opacity-0'}`}
+      />
+    </button>
+  )
 }
 
 export function TaskFilters({
@@ -86,19 +110,14 @@ export function TaskFilters({
               const selected = value.statusIds?.includes(status.id) ?? false
               const category: CruxStatusCategory = status.category
               return (
-                <button
+                <FilterOption
                   key={status.id}
-                  type="button"
+                  selected={selected}
                   onClick={() => onChange({ statusIds: toggleListValue(value.statusIds, status.id) })}
-                  className={`my-filter-chip inline-flex items-center gap-1.5 rounded-my-base border px-2 py-1 text-my-xs ${
-                    selected
-                      ? 'border-my-accent bg-my-accent-subtle text-my-primary'
-                      : 'border-my-line bg-my-canvas text-my-secondary hover:bg-my-layer-1'
-                  }`}
                 >
                   <StateGroupIcon stateGroup={CRUX_STATE_GROUPS[category]} size={12} color={cruxStatusColor(category)} />
-                  <span>{statusDisplayName(status)}</span>
-                </button>
+                  <span className="truncate">{statusDisplayName(status)}</span>
+                </FilterOption>
               )
             })}
           </div>
@@ -111,25 +130,14 @@ export function TaskFilters({
           {PRIORITY_OPTIONS.map((priority) => {
             const selected = value.priorities?.includes(priority) ?? false
             return (
-              <button
+              <FilterOption
                 key={priority}
-                type="button"
-                onClick={() => {
-                  const current = value.priorities ?? []
-                  const next = current.includes(priority)
-                    ? current.filter((item) => item !== priority)
-                    : [...current, priority]
-                  onChange({ priorities: next.length ? next : undefined })
-                }}
-                className={`my-filter-chip inline-flex items-center gap-1.5 rounded-my-base border px-2 py-1 text-my-xs ${
-                  selected
-                    ? 'border-my-accent bg-my-accent-subtle text-my-primary'
-                    : 'border-my-line bg-my-canvas text-my-secondary hover:bg-my-layer-1'
-                }`}
+                selected={selected}
+                onClick={() => onChange({ priorities: toggleListValue(value.priorities, priority) })}
               >
                 <PriorityIcon priority={priority} size={12} />
                 <span>{PRIORITY_LABEL[priority]}</span>
-              </button>
+              </FilterOption>
             )
           })}
         </div>
@@ -142,18 +150,13 @@ export function TaskFilters({
             {types.map((type) => {
               const selected = value.typeIds?.includes(type.id) ?? false
               return (
-                <button
+                <FilterOption
                   key={type.id}
-                  type="button"
+                  selected={selected}
                   onClick={() => onChange({ typeIds: toggleListValue(value.typeIds, type.id) })}
-                  className={`my-filter-chip inline-flex items-center rounded-my-base border px-2 py-1 text-my-xs ${
-                    selected
-                      ? 'border-my-accent bg-my-accent-subtle text-my-primary'
-                      : 'border-my-line bg-my-canvas text-my-secondary hover:bg-my-layer-1'
-                  }`}
                 >
-                  {type.name}
-                </button>
+                  <span className="truncate">{type.name}</span>
+                </FilterOption>
               )
             })}
           </div>
@@ -167,18 +170,13 @@ export function TaskFilters({
             {members.map((member) => {
               const selected = value.assigneeIds?.includes(member.id) ?? false
               return (
-                <button
+                <FilterOption
                   key={member.id}
-                  type="button"
+                  selected={selected}
                   onClick={() => onChange({ assigneeIds: toggleListValue(value.assigneeIds, member.id) })}
-                  className={`my-filter-chip inline-flex items-center rounded-my-base border px-2 py-1 text-my-xs ${
-                    selected
-                      ? 'border-my-accent bg-my-accent-subtle text-my-primary'
-                      : 'border-my-line bg-my-canvas text-my-secondary hover:bg-my-layer-1'
-                  }`}
                 >
-                  {member.name}
-                </button>
+                  <span className="truncate">{member.name}</span>
+                </FilterOption>
               )
             })}
           </div>
@@ -192,18 +190,13 @@ export function TaskFilters({
             {labels.map((label) => {
               const selected = value.labelIds?.includes(label.id) ?? false
               return (
-                <button
+                <FilterOption
                   key={label.id}
-                  type="button"
+                  selected={selected}
                   onClick={() => onChange({ labelIds: toggleListValue(value.labelIds, label.id) })}
-                  className={`my-filter-chip inline-flex items-center rounded-my-base border px-2 py-1 text-my-xs ${
-                    selected
-                      ? 'border-my-accent bg-my-accent-subtle text-my-primary'
-                      : 'border-my-line bg-my-canvas text-my-secondary hover:bg-my-layer-1'
-                  }`}
                 >
-                  {label.name}
-                </button>
+                  <span className="truncate">{label.name}</span>
+                </FilterOption>
               )
             })}
           </div>

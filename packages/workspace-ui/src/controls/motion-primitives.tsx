@@ -1,5 +1,5 @@
 import { clsx } from 'clsx'
-import { Check, Copy, TriangleAlert } from 'lucide-react'
+import { Check, Copy, Star, TriangleAlert } from 'lucide-react'
 import {
   useEffect,
   useLayoutEffect,
@@ -13,33 +13,19 @@ import {
 import { MOTION_NORMAL_MS, prefersReducedMotion } from './presence'
 
 const DIGITS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const
-const SPRING_EASE = 'cubic-bezier(0.16, 1, 0.3, 1)'
 
 /* ---------------- 1. 扫光与阶段切换文案 (ShimmerText) ---------------- */
 
 export function ShimmerText({
   children,
   active = true,
-  phaseKey,
   className
 }: {
   children: ReactNode
   active?: boolean
-  phaseKey?: string | number
   className?: string
 }): JSX.Element {
-  return (
-    <span
-      key={phaseKey}
-      className={clsx(
-        active && 'my-shimmer-text',
-        phaseKey !== undefined && 'my-phase-swap',
-        className
-      )}
-    >
-      {children}
-    </span>
-  )
+  return <span className={clsx(active && 'my-shimmer-text', className)}>{children}</span>
 }
 
 /* ---------------- 2. 里程表滚动数字 (NumberTicker) ---------------- */
@@ -56,7 +42,8 @@ export function NumberTicker({
   const formatted = String(value)
   const reduced = prefersReducedMotion()
 
-  if (reduced || formatted.length > 14 || !/\d/.test(formatted)) {
+  const digits = formatted.match(/\d/g)
+  if (reduced || !digits || digits.length > 12 || formatted.length > 14) {
     return (
       <span className={clsx('tabular-nums', className)} aria-label={ariaLabel}>
         {formatted}
@@ -65,15 +52,19 @@ export function NumberTicker({
   }
 
   const chars = formatted.split('')
-  let digitSlot = 0
+  // 整数按个位对齐，小数按小数点对齐。分数两侧各自保留数位。
+  let group = 0
+  let decimal = -1
 
   return (
     <span className={clsx('my-ticker', className)} aria-label={ariaLabel ?? formatted}>
       {chars.map((char, index) => {
         if (char >= '0' && char <= '9') {
           const digit = Number(char)
-          const key = `d-${digitSlot}`
-          digitSlot += 1
+          const place = decimal >= 0
+            ? decimal - index
+            : formatted.slice(index + 1).split(/[^\d,]/, 1)[0].replaceAll(',', '').length
+          const key = `d-${group}-${place}`
           return (
             <span key={key} className="my-ticker-col" aria-hidden="true">
               <span
@@ -86,6 +77,12 @@ export function NumberTicker({
               </span>
             </span>
           )
+        }
+        if (char === '.') {
+          decimal = index
+        } else if (char !== ',') {
+          group += 1
+          decimal = -1
         }
         return (
           <span key={`s-${index}-${char}`} className="my-ticker-sep" aria-hidden="true">
@@ -172,6 +169,15 @@ interface FlipPosition {
   readonly top: number
 }
 
+interface FlipAnchor extends FlipPosition {
+  readonly parent: HTMLElement
+}
+
+function cancelListMotion(running: Map<HTMLElement, Animation>): void {
+  for (const animation of running.values()) animation.cancel()
+  running.clear()
+}
+
 /**
  * 轻量零依赖 FLIP 空间让位钩子：记录重排前后子元素位置并执行 `translate3d(dx, dy, 0) → none`。
  * 仅用于常规文档流容器（如看板列、置顶会话分组、任务卡片）；严禁用于 `LegendList` 虚拟列表顶层行。
@@ -179,63 +185,94 @@ interface FlipPosition {
 export function useFlipList(
   containerRef: RefObject<HTMLElement | null>,
   orderKey: string,
-  options?: {
-    itemSelector?: string
-    idAttribute?: string
-    durationMs?: number
-    enabled?: boolean
-  }
+  options?: { enabled?: boolean }
 ): void {
-  const itemSelector = options?.itemSelector ?? '[data-flip-id]'
-  const idAttribute = options?.idAttribute ?? 'flipId'
-  const durationMs = options?.durationMs ?? MOTION_NORMAL_MS
   const enabled = options?.enabled ?? true
-  const prevRectsRef = useRef<Map<string, FlipPosition>>(new Map())
-  const runningRef = useRef<WeakMap<HTMLElement, Animation>>(new WeakMap())
+  const prevRectsRef = useRef(new Map<string, FlipAnchor>())
+  const previousOrder = useRef(orderKey)
+  const runningRef = useRef(new Map<HTMLElement, Animation>())
+
+  useLayoutEffect(() => {
+    const running = runningRef.current
+    return () => cancelListMotion(running)
+  }, [])
 
   useLayoutEffect(() => {
     const container = containerRef.current
-    if (!container) return
+    const running = runningRef.current
+    const prevRects = prevRectsRef.current
+    const orderChanged = previousOrder.current !== orderKey
+    previousOrder.current = orderKey
+    if (!container || !enabled || prefersReducedMotion() || !container.getClientRects().length) {
+      cancelListMotion(running)
+      // 拖拽期间暂停让位。放下前顺序未变时保留抓取前的位置。
+      if (!container || enabled || orderChanged) prevRects.clear()
+      return
+    }
 
-    // 坐标相对容器，滚动或整块位移不会被误认为重排。
+    const nextRects = new Map<string, FlipAnchor>()
+    prevRectsRef.current = nextRects
     const origin = container.getBoundingClientRect()
+    if (!origin.width || !origin.height) {
+      cancelListMotion(running)
+      return
+    }
+    const scaleX = container.offsetWidth / origin.width
+    const scaleY = container.offsetHeight / origin.height
+    // 看板可以横向滚动，每列还有独立的纵向滚动。每层只读一次。
+    const offsets = new Map<HTMLElement, FlipPosition>()
+    const scrollOf = (parent: HTMLElement): FlipPosition => {
+      const known = offsets.get(parent)
+      if (known) return known
+      const outer = parent !== container && parent.parentElement ? scrollOf(parent.parentElement) : null
+      const offset = {
+        left: parent.scrollLeft + (outer?.left ?? 0),
+        top: parent.scrollTop + (outer?.top ?? 0)
+      }
+      offsets.set(parent, offset)
+      return offset
+    }
     const positionOf = (el: HTMLElement): FlipPosition => {
       const rect = el.getBoundingClientRect()
-      return { left: rect.left - origin.left, top: rect.top - origin.top }
+      return { left: (rect.left - origin.left) * scaleX, top: (rect.top - origin.top) * scaleY }
     }
-    const prevRects = prevRectsRef.current
-    const nextRects = new Map<string, FlipPosition>()
-    const animates = enabled && prevRects.size > 0 && !prefersReducedMotion()
-    for (const el of container.querySelectorAll<HTMLElement>(itemSelector)) {
-      const id = el.dataset[idAttribute]
-      if (!id) continue
-      const visual = positionOf(el)
-      const running = runningRef.current.get(el)
-      running?.cancel()
-      const after = running ? positionOf(el) : visual
-      nextRects.set(id, after)
+    // 打断时先整批读完视觉位置，再取消旧动画、测量布局，最后统一写入。
+    const visual = new Map<HTMLElement, FlipPosition>()
+    for (const el of running.keys()) visual.set(el, positionOf(el))
+    cancelListMotion(running)
+    const moves: Array<{ el: HTMLElement; dx: number; dy: number }> = []
+    for (const el of container.querySelectorAll<HTMLElement>('[data-flip-id]')) {
+      const id = el.dataset.flipId
+      const parent = el.parentElement
+      if (!id || !parent) continue
+      const after = positionOf(el)
+      const scroll = scrollOf(parent)
+      nextRects.set(id, { parent, left: after.left + scroll.left, top: after.top + scroll.top })
       const before = prevRects.get(id)
-      if (!animates || !before || typeof el.animate !== 'function') continue
-      // 上一段位移还没走完时，从当前画面位置接续。
-      const dx = before.left - after.left + visual.left - after.left
-      const dy = before.top - after.top + visual.top - after.top
+      if (!before) continue
+      const previousScroll = scrollOf(before.parent)
+      const current = visual.get(el)
+      const dx = before.left - previousScroll.left - after.left + (current ? current.left - after.left : 0)
+      const dy = before.top - previousScroll.top - after.top + (current ? current.top - after.top : 0)
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue
+      moves.push({ el, dx, dy })
+    }
+    if (!moves.length) return
+    const easing = getComputedStyle(container).getPropertyValue('--my-ease-spring').trim()
+    for (const { el, dx, dy } of moves) {
       const animation = el.animate(
         [
           { transform: `translate3d(${dx}px, ${dy}px, 0)` },
           { transform: 'none' }
         ],
-        {
-          duration: durationMs,
-          easing: SPRING_EASE
-        }
+        { duration: MOTION_NORMAL_MS, easing }
       )
-      animation.onfinish = () => runningRef.current.delete(el)
-      runningRef.current.set(el, animation)
+      running.set(el, animation)
+      animation.onfinish = () => {
+        if (running.get(el) === animation) running.delete(el)
+      }
     }
-
-    prevRectsRef.current = nextRects
-  }, [containerRef, orderKey, itemSelector, idAttribute, durationMs, enabled])
+  }, [containerRef, orderKey, enabled])
 }
 
 /* ---------------- 5. 菜单 / 命令面板共享光枕跟随 (useGlideHighlight) ---------------- */
@@ -278,11 +315,13 @@ export function useGlideHighlight(
       const containerRect = container.getBoundingClientRect()
       const targetRect = target.getBoundingClientRect()
       if (targetRect.height <= 0) return
-      const y = targetRect.top - containerRect.top + container.scrollTop
+      const y = targetRect.top - containerRect.top + container.scrollTop - container.clientTop
       const h = targetRect.height
       const instant = !hasPositionedRef.current || prefersReducedMotion()
       hasPositionedRef.current = true
-      setBox({ y, h, visible: true, instant })
+      setBox(previous => previous.visible && previous.y === y && previous.h === h
+        ? previous
+        : { y, h, visible: true, instant })
     }
 
     measure()
@@ -305,6 +344,22 @@ export function useGlideHighlight(
 }
 
 /* ---------------- 6. 图标形态切换：复制 ↔ 对勾 (CopyMorphIcon) ---------------- */
+
+/** 调用方按对象标识设 key，让已收藏的对象在首次显示时保持静止。 */
+export function FavoriteStar({ active, size, className }: {
+  active: boolean
+  size: number
+  className?: string
+}): JSX.Element {
+  const star = useRef<SVGSVGElement>(null)
+  const previous = useRef(active)
+  useLayoutEffect(() => {
+    star.current?.toggleAttribute('data-new-favorite', active && !previous.current)
+    previous.current = active
+  }, [active])
+
+  return <Star ref={star} size={size} fill={active ? 'currentColor' : 'none'} className={className} aria-hidden="true" />
+}
 
 export function CopyMorphIcon({
   copied,

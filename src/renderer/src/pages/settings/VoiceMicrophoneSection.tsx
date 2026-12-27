@@ -7,7 +7,7 @@ import {
   type BrowserMicrophone,
 } from '@/conversation-workbench/speech/browserMicrophones'
 import workletUrl from '@/conversation-workbench/speech/pcmWorklet.ts?worker&url'
-import { Button } from '@/my/ui'
+import { Button, DisclosureGrid, useFlipList } from '@/my/ui'
 import type { SpeechSettings, SpeechShortcutMode } from '@shared/speech'
 import {
   forgetMicrophone,
@@ -22,10 +22,16 @@ import { PreferenceRow, PreferenceSection } from '@workspace/controls/Preference
 const LOOPBACK_SECONDS = 10
 const WAVE_WEIGHTS = [0.45, 0.72, 0.95, 0.85, 0.62, 1, 0.78, 0.55, 0.88, 0.68, 0.5, 0.38]
 
-const SHORTCUT_MODE_META: Record<SpeechShortcutMode, { label: string; hint: string }> = {
-  auto: { label: '自动', hint: '轻按 Ctrl+Shift+D 切换开关，长按则松手结束。' },
-  hold: { label: '按住说话', hint: '按住 Ctrl+Shift+D 时持续录音，松手即开始转写。' },
-  toggle: { label: '切换模式', hint: '按一次 Ctrl+Shift+D 开始录音，再按一次结束。' },
+function ShortcutPreview({ mode }: { mode: SpeechShortcutMode }): JSX.Element {
+  return (
+    <span className="voice-shortcut" key={mode}>
+      <kbd className="my-kbd">Ctrl</kbd> + <kbd className="my-kbd">Shift</kbd> + <kbd className="my-kbd">D</kbd>
+      <span aria-hidden="true" className="voice-shortcut-gestures">
+        {mode !== 'hold' && <span className="voice-shortcut-taps"><i /><i /></span>}
+        {mode !== 'toggle' && <span className="voice-shortcut-hold"><i /></span>}
+      </span>
+    </span>
+  )
 }
 
 function formatTime(seconds: number): string {
@@ -37,8 +43,8 @@ function VoiceWaveform({ level }: { level: number }): JSX.Element {
   return (
     <div className="voice-waveform" aria-hidden="true">
       {WAVE_WEIGHTS.map((weight, index) => {
-        const height = Math.max(4, Math.min(20, Math.round(4 + level * weight * 16)))
-        return <span key={index} className="voice-waveform-bar" style={{ height }} />
+        const scale = Math.max(0.2, Math.min(1, 0.2 + level * weight * 0.8))
+        return <span key={index} className="voice-waveform-bar" style={{ transform: `scaleY(${scale})` }} />
       })}
     </div>
   )
@@ -142,6 +148,8 @@ export function VoiceMicrophoneSection({
   const urlRef = useRef<string | null>(null)
   const orderRef = useRef(settings.microphones)
   orderRef.current = settings.microphones
+  const listRef = useRef<HTMLOListElement>(null)
+  useFlipList(listRef, settings.microphones.map(microphoneEntryKey).join('|'), { enabled: settings.microphones.length <= 40 })
 
   const refreshDevices = useCallback(async () => {
     try {
@@ -324,9 +332,8 @@ export function VoiceMicrophoneSection({
     <PreferenceSection id="voice-input" title="输入">
       <PreferenceRow
         label="麦克风优先级"
-        hint="语音输入会按顺序自动选用第一个已连接的设备。"
         detail={
-          <ol className="voice-mic-list" aria-label="麦克风优先级列表">
+          <ol ref={listRef} className="voice-mic-list" aria-label="麦克风优先级列表">
             {settings.microphones.map((entry, index) => {
               const key = microphoneEntryKey(entry)
               const matched =
@@ -338,7 +345,7 @@ export function VoiceMicrophoneSection({
               const inUse = key === inUseKey
               const offline = entry.kind === 'device' && devicesKnown && !matched
               return (
-                <li key={key} className="voice-mic-row">
+                <li key={key} className="voice-mic-row" data-flip-id={key}>
                   <span className="voice-mic-rank">{index + 1}</span>
                   <span className="voice-mic-name">{name}</span>
                   {inUse ? (
@@ -350,18 +357,24 @@ export function VoiceMicrophoneSection({
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={index === 0}
+                      aria-disabled={index === 0}
+                      className="aria-disabled:opacity-50"
                       aria-label={`上移 ${name}`}
-                      onClick={() => void onUpdate({ microphones: moveMicrophone(settings.microphones, key, -1) })}
+                      onClick={() => {
+                        if (index > 0) void onUpdate({ microphones: moveMicrophone(settings.microphones, key, -1) })
+                      }}
                     >
                       <ArrowUp size={13} aria-hidden="true" />
                     </Button>
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={index === settings.microphones.length - 1}
+                      aria-disabled={index === settings.microphones.length - 1}
+                      className="aria-disabled:opacity-50"
                       aria-label={`下移 ${name}`}
-                      onClick={() => void onUpdate({ microphones: moveMicrophone(settings.microphones, key, 1) })}
+                      onClick={() => {
+                        if (index < settings.microphones.length - 1) void onUpdate({ microphones: moveMicrophone(settings.microphones, key, 1) })
+                      }}
                     >
                       <ArrowDown size={13} aria-hidden="true" />
                     </Button>
@@ -388,43 +401,7 @@ export function VoiceMicrophoneSection({
         </Button>
       </PreferenceRow>
 
-      <PreferenceRow
-        label="测试麦克风"
-        hint="本地试录最多 10 秒并直接回放，音频不离开本机，也不经过模型转写。"
-        detail={
-          testError || phase !== 'idle' ? (
-            <div className="voice-test-bar">
-              {testError ? (
-                <p role="alert" className="min-w-0 flex-1 text-my-xs text-my-danger-text">
-                  {testError}
-                </p>
-              ) : phase === 'starting' ? (
-                <span role="status" className="min-w-0 flex-1 text-my-xs text-my-secondary">
-                  正在打开麦克风…
-                </span>
-              ) : phase === 'recording' ? (
-                <>
-                  <span className="voice-rec-dot" aria-hidden="true" />
-                  <VoiceWaveform level={level} />
-                  <span className="ml-auto text-my-xs text-my-tertiary tabular-nums">
-                    {formatTime(elapsed)} / {formatTime(LOOPBACK_SECONDS)}
-                  </span>
-                </>
-              ) : phase === 'ready' && recording ? (
-                <MicrophonePlayback key={recording.url} src={recording.url} duration={recording.duration} />
-              ) : null}
-              <Button
-                size="sm"
-                variant="ghost"
-                aria-label={phase === 'ready' ? '丢弃试录' : '取消麦克风测试'}
-                onClick={cancelTest}
-              >
-                <X size={13} aria-hidden="true" />
-              </Button>
-            </div>
-          ) : undefined
-        }
-      >
+      <PreferenceRow label="测试麦克风" hint={`本机试录 · ${LOOPBACK_SECONDS} 秒`}>
         {phase === 'recording' || phase === 'starting' ? (
           <Button
             size="sm"
@@ -436,20 +413,45 @@ export function VoiceMicrophoneSection({
             }}
           >
             <Square size={13} aria-hidden="true" />
-            停止
+            停止录音
           </Button>
         ) : (
           <Button size="sm" variant="outline" onClick={() => void startTest()}>
             {phase === 'ready' ? <RotateCcw size={13} aria-hidden="true" /> : <Mic size={13} aria-hidden="true" />}
-            {phase === 'ready' ? '重录' : '开始录音'}
+            {phase === 'ready' ? '重新录音' : '开始录音'}
           </Button>
         )}
       </PreferenceRow>
 
-      <PreferenceRow
-        label="听写快捷键"
-        hint={SHORTCUT_MODE_META[settings.shortcutMode].hint}
-      >
+      <DisclosureGrid open={Boolean(testError) || phase !== 'idle'}>
+        <div className="voice-test-bar">
+          {testError ? (
+            <p role="alert" className="min-w-0 flex-1 text-my-xs text-my-danger-text">{testError}</p>
+          ) : phase === 'starting' ? (
+            <span role="status" className="min-w-0 flex-1 text-my-xs text-my-secondary">正在打开麦克风…</span>
+          ) : phase === 'recording' ? (
+            <>
+              <span className="voice-rec-dot" aria-hidden="true" />
+              <VoiceWaveform level={level} />
+              <span className="ml-auto text-my-xs text-my-tertiary tabular-nums">
+                {formatTime(elapsed)} / {formatTime(LOOPBACK_SECONDS)}
+              </span>
+            </>
+          ) : phase === 'ready' && recording ? (
+            <MicrophonePlayback key={recording.url} src={recording.url} duration={recording.duration} />
+          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-label={phase === 'ready' ? '丢弃试录' : '取消麦克风测试'}
+            onClick={cancelTest}
+          >
+            <X size={13} aria-hidden="true" />
+          </Button>
+        </div>
+      </DisclosureGrid>
+
+      <PreferenceRow label="听写快捷键" hint={<ShortcutPreview mode={settings.shortcutMode} />}>
         <Select<SpeechShortcutMode>
           size="sm"
           ariaLabel="听写快捷键模式"

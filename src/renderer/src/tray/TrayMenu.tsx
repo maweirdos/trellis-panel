@@ -9,9 +9,10 @@ import { ToolBrandIcon } from '@/components/ToolBrandIcon'
 import { BrandMark } from '@/my/BrandMark'
 import { BrandWordmark } from '@/my/BrandWordmark'
 import { ensureBrandCjkFontLoaded } from '@/my/appearance'
-import { Button, DropdownDivider, DropdownItem } from '@/my/ui'
+import { Button, DropdownDivider, DropdownItem, useRetainedValue } from '@/my/ui'
 import { isDarkTheme, themeColorScheme } from '@shared/theme'
 import type { TrayAction, TrayMenuApi, TrayMenuState, TrayService, TrayWorkspace } from '@shared/tray-menu'
+import { usePresence } from '@workspace/controls/presence'
 import { bindInteractions, focusFirst, panelTitles, placeMenu, syncTriggers, type Panel } from './flyout'
 
 declare global {
@@ -69,12 +70,11 @@ function ServiceActions({ service, act }: { service: TrayService; act: Act }): J
   }, [busy, refreshing])
   return <>
     {startup && <div className="tray-preference"><span>启动方式</span><span>{startupLabel[startup]}</span></div>}
-    {uncertain ? <p className="tray-help">上次操作的结果尚未确认，请打开后台设置核对。</p>
-      : state === 'unavailable' && <p className="tray-help">尚未确认后台状态，请刷新或打开后台设置核对。</p>}
-    <DropdownItem disabled={busy || refreshing} icon={<RefreshCw />} onClick={() => {
+    {uncertain && <p role="alert" className="tray-help">上次操作结果待核对</p>}
+    <DropdownItem disabled={busy || refreshing} icon={<RefreshCw className={refreshing ? 'tray-refresh motion-safe:animate-spin' : undefined} />} onClick={() => {
       refreshFocus.current = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null
       act({ type: 'refresh' })
-    }}>{refreshing ? '正在刷新' : '刷新状态'}</DropdownItem>
+    }}><span role="status">{refreshing ? '正在刷新' : '刷新状态'}</span></DropdownItem>
     <DropdownItem icon={<SlidersHorizontal />} onClick={() => act({ type: 'daemon-settings' })}>后台设置</DropdownItem>
     {state === 'stopped' && <>
       <DropdownDivider />
@@ -163,6 +163,9 @@ function trailing(content: ReactNode): JSX.Element {
 function MenuSession({ state }: { state: TrayMenuState }): JSX.Element {
   const { requestId, workspace, service, theme, fontSize, fontFamily } = state
   const [panel, setPanel] = useState<Panel | null>(null)
+  const lastPanel = useRetainedValue(panel)
+  const presence = usePresence(panel !== null)
+  const retainedPanel = panel ?? (presence.mounted ? lastPanel : null)
   const slot = useRef<HTMLDivElement>(null)
   const primary = useRef<HTMLDivElement>(null)
   const detail = useRef<HTMLDivElement>(null)
@@ -191,14 +194,16 @@ function MenuSession({ state }: { state: TrayMenuState }): JSX.Element {
     if (!container || !menu) return
     const entry = syncTriggers(menu, panel)
     if (panel && !entry) {
+      if (detail.current?.contains(document.activeElement) || document.activeElement === document.body) focusFirst(menu)
       setPanel(null)
       return
     }
+    detail.current?.toggleAttribute('inert', !panel)
     const place = (): void => placeMenu(container, state.anchor, entry, detail.current, bridge.current)
     place()
     const observer = new ResizeObserver(place)
     observer.observe(container)
-    if (detail.current) observer.observe(detail.current)
+    if (panel && detail.current) observer.observe(detail.current)
     const list = menu.querySelector('.my-scrollbar')
     list?.addEventListener('scroll', place)
     window.addEventListener('resize', place)
@@ -211,11 +216,12 @@ function MenuSession({ state }: { state: TrayMenuState }): JSX.Element {
 
   useLayoutEffect(() => {
     if (!primary.current) return
-    if (detail.current && enterByKey.current) focusFirst(detail.current)
+    const activeDetail = panel ? detail.current : null
+    if (activeDetail && enterByKey.current) focusFirst(activeDetail)
     enterByKey.current = false
     return bindInteractions({
       primary: primary.current,
-      detail: detail.current,
+      detail: activeDetail,
       pointer,
       change: (next, keyboard = false) => {
         enterByKey.current = keyboard
@@ -268,17 +274,18 @@ function MenuSession({ state }: { state: TrayMenuState }): JSX.Element {
         </div>
       </div>
     </div>
-    {panel && <>
-      <div ref={bridge} className="tray-bridge" aria-hidden="true" />
-      <div ref={detail} className="my-menu tray-detail" key={panel} id="tray-flyout" role="group" aria-label={panelTitles[panel]}>
+    {retainedPanel && <>
+      {panel && <div ref={bridge} className="tray-bridge" aria-hidden="true" />}
+      <div ref={detail} className="my-pop my-menu tray-detail" key={retainedPanel} id="tray-flyout"
+        data-state={presence.state} role="group" aria-hidden={!panel || undefined} aria-label={panelTitles[retainedPanel]}>
         <div className="tray-heading">
-          <strong>{panelTitles[panel]}</strong>
-          {panel === 'service' && <ServiceStatus service={service} />}
+          <strong>{panelTitles[retainedPanel]}</strong>
+          {retainedPanel === 'service' && <ServiceStatus service={service} />}
         </div>
         <DropdownDivider />
         <div className="my-scrollbar">
-          {panel === 'service' ? <ServiceActions service={service} act={act} />
-            : workspace ? <WorkspaceItems panel={panel} workspace={workspace} available={available} act={act}
+          {retainedPanel === 'service' ? <ServiceActions service={service} act={act} />
+            : workspace ? <WorkspaceItems panel={retainedPanel} workspace={workspace} available={available} act={act}
               showService={() => { enterByKey.current = true; setPanel('service') }} />
             : <DropdownItem className="tray-more" icon={<Monitor />} onClick={() => act({ type: 'runtimes' })}>管理机器与 Runtime</DropdownItem>}
         </div>

@@ -1,5 +1,5 @@
 import { Check, ChevronRight, FolderGit2, RefreshCw } from 'lucide-react'
-import { useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useContext, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { Select } from '@/components/Select'
 import { useCrux } from '@/crux/store'
 import { TaskAdoptionReview, TaskCriteriaEditor } from '@/crux/task-materials/TaskAdoptionReview'
@@ -17,7 +17,7 @@ import { RULE_TREE_AUTO_GROUP_THRESHOLD, buildRuleTree, filterRuleItems } from '
 import { requiresWorkflowCodeDelivery, taskAdoptionImpact, type TaskInputBundle, type TaskInputCandidates, type TaskInputRead } from '@shared/team-task-inputs'
 import { CollaborationPolicySummary } from './CollaborationPolicyEditor'
 import { ExecutionDefinitionPreview } from './WorkflowComposer'
-import { GovernanceRecovery, useGovernanceCommands } from './governance-state'
+import { GovernanceActivity, GovernanceRecovery, useGovernanceCommands } from './governance-state'
 
 export type TaskInputPreparation = 'loading' | 'ready' | 'manual'
 export type TaskInputPanelProps = {
@@ -67,7 +67,9 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
   const [draftSource, setDraftSource] = useState<string>()
   const [inputs, setInputs] = useState<TaskInputRead | null>(null), [candidates, setCandidates] = useState<TaskInputCandidates | null>(null)
   const [selection, setSelection] = useState<Selection>({ documents: [], rules: [], template: null }), [selectionRevision, setSelectionRevision] = useState<number | null>(null)
-  const [loading, setLoading] = useState(true), [error, setError] = useState(''), [review, setReview] = useState(false), [preview, setPreview] = useState<Preview | null>(null), [previewing, setPreviewing] = useState(false), [reason, setReason] = useState('')
+  const [loading, setLoading] = useState(true), [error, setError] = useState(''), [review, setReview] = useState(false), [preview, setPreview] = useState<Preview | null>(null), [previewing, setPreviewing] = useState(false)
+  const reviewId = useId()
+  const reviewTriggerId = useId()
   const [ruleQuery, setRuleQuery] = useState(''), [collapsedRepos, setCollapsedRepos] = useState<Record<string, boolean>>({})
   const [templateChosen, setTemplateChosen] = useState(false)
   useEffect(() => { onRead?.(loading || error ? null : inputs) }, [inputs, loading, error, onRead])
@@ -78,7 +80,7 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
     const generation = alive.current, requestId = ++loadId.current
     if (resetSelection) initialized.current = false
     previewId.current++
-    setPreviewing(false); setPreview(null); setReason(''); setReview(false)
+    setPreviewing(false); setPreview(null); setReview(false)
     setLoading(true); setError('')
     try {
       const results = await Promise.allSettled([api.inputs(scope), api.candidates(scope)])
@@ -297,7 +299,7 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
   }
   const canPrepare = Boolean(inputs && !current && adoption?.canAdopt && !adoption.fence.activeExecutionId &&
     !adoption.fixedPostChanged && !adoption.currentDelivery && !adoption.passedTest && !adoption.fence.baselineId &&
-    selectedTemplate && !request && !edited.current && !review && !previewing && !blocked && !commands.error)
+    selectedTemplate && !request && !edited.current && !review && !previewing && !blocked && !commands.error && !commands.pendingError)
   const ready = Boolean(inputs && current && inputs.admission.status === 'ready' && !taskBriefChanged(inputs))
   const preparation: TaskInputPreparation = loading || commands.busy ? 'loading' : ready || canPrepare ? 'ready' : 'manual'
   useEffect(() => { onPreparationChange?.(preparation) }, [preparation, onPreparationChange])
@@ -324,6 +326,8 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
     docs.length && `文档 ${selectedDocs.length}`].filter(Boolean).join(' · ')
   const showSetup = needsTemplateChoice || Boolean(roleIssue || adoptionMissing || request || candidates?.blockers.length)
   const showDescription = Boolean(adoption?.brief.description)
+  const reviewOpen = review && mayAdopt && !staleRequest && !quick
+  const adopting = commands.activity?.action === 'adopt'
   return <section aria-label="本轮采用" className="task-input-panel min-w-0">
     {error && <p role="alert" className="text-my-xs text-my-danger-text">{error}<Button size="sm" variant="ghost" onClick={() => void load()}>重新核对</Button></p>}
     <LazyStage layout="flow" loading={loading && !inputs} label="核对需求">
@@ -463,7 +467,7 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
       {comparison && !previewing && <div className="space-y-3 rounded-my-base border border-my-line p-3">
         <header className="flex items-center gap-2">
           <h4 className="min-w-0 flex-1 text-my-sm font-medium text-my-primary">{comparison.title}</h4>
-          <Button size="sm" variant="ghost" onClick={() => { setPreview(null); setReason('') }}>关闭比较</Button>
+          <Button size="sm" variant="ghost" onClick={() => setPreview(null)}>关闭比较</Button>
         </header>
         <div className="task-material-comparison">
           {[comparison.previous, comparison.selected].map((item, i) => item && <div key={i} className="min-w-0">
@@ -473,16 +477,17 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
             </div>
           </div>)}
         </div>
-        {comparison.withdrawal && <SummaryDisclosure className="border-t border-my-line pt-3 text-my-xs text-my-secondary" summary="撤回该版批准并要求重审">
-          <div className="space-y-2">
-            <p>撤回后，后续执行需要重新审阅。</p>
-            <textarea className={textareaClass} aria-label="文档批准撤回原因" maxLength={2000} placeholder="撤回原因" value={reason} onChange={event => setReason(event.target.value)} />
-            <Button size="sm" variant="danger" disabled={commands.locked || !reason.trim()} onClick={() => {
-              if (preview?.withdrawal) void commands.submit({ action: 'withdrawDocument', commandId: crypto.randomUUID(),
-                expectedEpoch: inputs.epoch, expectedRevision: inputs.revision, spaceId, taskCreatedAt, ...preview.withdrawal, reason })
-            }}>确认撤回批准</Button>
-          </div>
-        </SummaryDisclosure>}
+        {comparison.withdrawal && <DocumentWithdrawal
+          key={JSON.stringify([comparison.withdrawal.documentId, comparison.withdrawal.versionId])}
+          locked={commands.locked}
+          submitting={commands.activity?.action === 'withdrawDocument'}
+          onWithdraw={reason => {
+            if (preview?.withdrawal) void commands.submit({
+              action: 'withdrawDocument', commandId: crypto.randomUUID(), expectedEpoch: inputs.epoch,
+              expectedRevision: inputs.revision, spaceId, taskCreatedAt, ...preview.withdrawal, reason
+            })
+          }}
+        />}
       </div>}
       </LazyStage>
       </DisclosureGrid>
@@ -499,24 +504,50 @@ function TaskInputs({ api, workspaceKey, spaceId, taskId, taskCreatedAt, canAdop
       </div>}
       {staleRequest && <p role="alert" className="text-my-xs text-my-warning-text">评审或采用依据已更新，请重新阅读原文。</p>}
       {mayAdopt && <div className="flex flex-wrap items-center gap-2">
-        {quick ? <Button size="sm" variant="primary" disabled={blocked} onClick={() => void adopt()}><Check size={14} />确认需求</Button>
-          : !review && <Button size="sm" variant="primary" disabled={blocked} onClick={() => setReview(true)}>预览本轮采用</Button>}
+        {quick ? <Button size="sm" variant="primary" disabled={blocked} aria-busy={adopting} onClick={() => void adopt()}><Check size={14} />确认需求</Button>
+          : <Button id={reviewTriggerId} size="sm" variant="soft" aria-expanded={reviewOpen} aria-controls={reviewId}
+            disabled={reviewOpen ? commands.busy : blocked} onClick={() => setReview(!reviewOpen)}>
+            <ChevronRight size={14} className="my-disclosure-chevron" data-open={reviewOpen} aria-hidden="true" />
+            预览本轮采用
+          </Button>}
         {(edited.current || request || stale) && <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => { documents?.setRequest(null); void load(true) }}>{current ? '恢复当前采用' : '恢复建议'}</Button>}
         {adoptionMissing && <span className="text-my-xs text-my-warning-text">请选择必需的需求说明和规则。</span>}
       </div>}
-      <DisclosureGrid mode="flow" open={review && mayAdopt && !staleRequest && !quick}>
-      <div aria-label="确认本轮采用" className="space-y-3 rounded-my-base border border-my-line bg-my-panel p-3">
+      <DisclosureGrid mode="flow" open={reviewOpen} animated={selectedDocs.length + selectedRules.length + criteria.length <= 40}>
+      <div id={reviewId} aria-label="确认本轮采用" className="space-y-3 rounded-my-base border border-my-line bg-my-panel p-3">
         <h4 className="text-my-sm font-medium text-my-primary">{approving ? `批准 v${selectedView?.selected.number} 并采用` : '确认本轮依据'}</h4>
         <TaskAdoptionReview inputs={inputs} documents={selectedDocs} rules={selectedRules} template={selectedTemplate} criteria={criteria} impact={impact} />
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="primary" disabled={blocked} onClick={() => void adopt()}><Check size={14} />{approving ? '批准并采用' : '确认本轮采用'}</Button>
-          <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => setReview(false)}>取消</Button>
+          <Button size="sm" variant="primary" disabled={blocked} aria-busy={adopting} onClick={() => void adopt()}><Check size={14} />{approving ? '批准并采用' : '确认本轮采用'}</Button>
+          <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => {
+            setReview(false)
+            document.getElementById(reviewTriggerId)?.focus({ preventScroll: true })
+          }}>取消</Button>
+          {adopting && <GovernanceActivity label="提交中" />}
         </div>
       </div>
       </DisclosureGrid>
       {current && <SummaryDisclosure summary="当前输入回执"><p className="break-all">{current.bundleId}</p><code className="break-all">{current.digest}</code><p className="mt-1">采纳人 {current.adoptedBy} · {new Date(current.adoptedAt).toLocaleString()}</p></SummaryDisclosure>}
     </div>}
     </LazyStage>
-    <GovernanceRecovery commands={{ ...commands, notice: commands.pending.length ? commands.notice : '' }} />
+    <GovernanceRecovery commands={commands} />
   </section>
+}
+
+function DocumentWithdrawal({ locked, submitting, onWithdraw }: {
+  locked: boolean
+  submitting: boolean
+  onWithdraw(reason: string): void
+}): JSX.Element {
+  const [reason, setReason] = useState('')
+  return <SummaryDisclosure className="border-t border-my-line pt-3 text-my-xs text-my-secondary" summary="撤回该版批准并要求重审">
+    <div className="space-y-2">
+      {/* craft-ok: risk task-inputs.ts 对已撤回批准的文档阻断本轮执行并要求重审 */}
+      <p>撤回后，后续执行需要重新审阅。</p>
+      <textarea className={textareaClass} aria-label="文档批准撤回原因" maxLength={2000} placeholder="撤回原因" value={reason}
+        disabled={submitting} onChange={event => setReason(event.target.value)} />
+      <Button size="sm" variant="danger" disabled={locked || !reason.trim()} aria-busy={submitting}
+        onClick={() => onWithdraw(reason)}>确认撤回批准</Button>
+    </div>
+  </SummaryDisclosure>
 }

@@ -2,7 +2,8 @@ import './conversation-composer-menu.css'
 import { Autocomplete } from '@base-ui/react/autocomplete'
 import { Blocks, FileText, Folder, MessagesSquare, Package, Paperclip, Settings, UserRound, type LucideIcon } from 'lucide-react'
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react'
-import { MOTION_POP_EXIT_MS, prefersReducedMotion, usePresence, type PresenceState } from '@/my/motion'
+import { prefersReducedMotion, usePresence, type PresenceState } from '@/my/motion'
+import { useGlideHighlight } from '@/my/ui'
 import type { ConversationDriverSkillSource } from '@shared/conversation/driverCatalog'
 import { parseLeadingSlashCommand } from '@shared/conversation/slashCommands'
 import { ComposerCommandMenuLayer } from './ComposerCommandMenuLayer'
@@ -113,7 +114,7 @@ export const ConversationComposerMenu = memo(function ConversationComposerMenu({
   open, id, anchor, items, activeIndex, triggerKind, highlightSource, highlightSeq = 0,
   isLoading, emptyStateText, onHighlight, onSelect,
 }: ComposerMenuProps) {
-  const presence = usePresence(open, MOTION_POP_EXIT_MS)
+  const presence = usePresence(open)
   const snapshotRef = useRef<{
     readonly id: string
     readonly anchorEl: HTMLElement | null
@@ -204,19 +205,15 @@ const ComposerMenuList = memo(function ComposerMenuList({
   const drawerRef = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
-  const pillRef = useRef<HTMLDivElement>(null)
+  const activeRef = useRef<HTMLDivElement>(null)
 
   const [listHeight, setListHeight] = useState<number | null>(null)
   const [heightReady, setHeightReady] = useState(false)
   const [isOverflowing, setIsOverflowing] = useState(false)
-  const [pillReady, setPillReady] = useState(false)
-  const [pillInstant, setPillInstant] = useState(false)
 
   const [tooltipOpen, setTooltipOpen] = useState(false)
   const [hoveredPointerIndex, setHoveredPointerIndex] = useState<number | null>(null)
 
-  const prevItemsSigRef = useRef<string>('')
-  const pillMountedRef = useRef(false)
   const heightReadyRef = useRef(false)
   const tipTimerRef = useRef<number | null>(null)
   const lastModeRef = useRef<ComposerMenuHighlightSource | null>(null)
@@ -335,55 +332,9 @@ const ComposerMenuList = memo(function ComposerMenuList({
     }
   }, [open, items.length, maxHeight])
 
-  // Measured sliding highlight pill (immune to enter scale via offsetTop/offsetHeight).
-  useLayoutEffect(() => {
-    const pill = pillRef.current
-    const inner = innerRef.current
-    const option = getOptionEl(activeItemId)
-    if (!pill || !inner || !option || items.length === 0) {
-      setPillReady(false)
-      pillMountedRef.current = false
-      prevItemsSigRef.current = itemsSignature
-      return
-    }
-
-    const listChanged = prevItemsSigRef.current !== itemsSignature
-    prevItemsSigRef.current = itemsSignature
-    const needsInstant = !pillMountedRef.current || listChanged || prefersReducedMotion()
-    pillMountedRef.current = true
-
-    let instantRaf: number | null = null
-    if (needsInstant) {
-      setPillInstant(true)
-    }
-
-    const syncPill = () => {
-      const target = getOptionEl(activeItemId)
-      if (!target || !pillRef.current) return
-      pillRef.current.style.transform = `translate3d(${target.offsetLeft}px, ${target.offsetTop}px, 0)`
-      pillRef.current.style.width = `${target.offsetWidth}px`
-      pillRef.current.style.height = `${target.offsetHeight}px`
-    }
-
-    syncPill()
-    setPillReady(true)
-
-    if (needsInstant && !prefersReducedMotion()) {
-      instantRaf = requestAnimationFrame(() => {
-        instantRaf = null
-        setPillInstant(false)
-      })
-    }
-
-    const observer = new ResizeObserver(syncPill)
-    observer.observe(inner)
-    observer.observe(option)
-
-    return () => {
-      observer.disconnect()
-      if (instantRaf !== null) cancelAnimationFrame(instantRaf)
-    }
-  }, [activeItemId, itemsSignature, items.length, getOptionEl])
+  // 异步结果可能把同一条候选移到另一个分组，重新绑定实际节点。
+  const glideKey = activeItemId && `${itemsSignature}\0${activeItemId}`
+  const glide = useGlideHighlight(innerRef, activeRef, glideKey, { insetX: 6 })
 
   // Reset tooltip when filtered list changes so fast typing never flashes stale bubbles.
   useEffect(() => {
@@ -464,7 +415,7 @@ const ComposerMenuList = memo(function ComposerMenuList({
       >
         {items.length > 0 && (
           <div
-            className="conversation-command-list-wrap"
+            className="my-command-results-wrap conversation-command-list-wrap"
             data-ready={heightReady ? 'true' : undefined}
             style={listHeight !== null ? { height: listHeight } : undefined}
           >
@@ -478,10 +429,11 @@ const ComposerMenuList = memo(function ComposerMenuList({
             >
               <div ref={innerRef} className="conversation-command-list-inner">
                 <div
-                  ref={pillRef}
-                  className="conversation-command-pill"
-                  data-ready={pillReady ? 'true' : undefined}
-                  data-instant={pillInstant ? 'true' : undefined}
+                  key={itemsSignature}
+                  className="my-glide-pill"
+                  data-visible={glide.visible || undefined}
+                  data-instant={glide.instant || undefined}
+                  style={glide.style}
                   aria-hidden="true"
                 />
                 {sections.map((section, sectionIndex) => (
@@ -503,6 +455,7 @@ const ComposerMenuList = memo(function ComposerMenuList({
                           item={item}
                           triggerKind={triggerKind}
                           isActive={index === activeIndex}
+                          activeRef={activeRef}
                           describedByTooltipId={tooltipOpen && tooltipItem?.id === item.id ? tooltipId : undefined}
                           onPointerEnter={(rowEl) => handleRowPointerEnter(index, item, rowEl)}
                           onSelect={onSelect}
@@ -533,9 +486,10 @@ const ComposerMenuList = memo(function ComposerMenuList({
 })
 
 function ComposerCommandMenuItem({
-  optionId, item, triggerKind, isActive, describedByTooltipId, onPointerEnter, onSelect,
+  optionId, item, triggerKind, isActive, activeRef, describedByTooltipId, onPointerEnter, onSelect,
 }: {
   readonly optionId: string
+  readonly activeRef: RefObject<HTMLDivElement>
   readonly item: ComposerMenuItem
   readonly triggerKind?: TriggerKind
   readonly isActive: boolean
@@ -556,7 +510,7 @@ function ComposerCommandMenuItem({
 
   return (
     <Autocomplete.Item
-      render={<div id={optionId} />}
+      render={<div id={optionId} ref={isActive ? activeRef : undefined} />}
       value={item.id}
       data-slot="command-item"
       data-composer-item-id={item.id}

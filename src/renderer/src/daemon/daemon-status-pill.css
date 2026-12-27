@@ -1,8 +1,36 @@
 /* Shell-level singleton daemon status pill and anchored non-modal popover. */
+.my-root .my-daemon-pill-slot {
+  display: inline-grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: end;
+  overflow: clip;
+  overflow-clip-margin: var(--my-space-4);
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    grid-template-columns var(--my-motion-fast) var(--my-ease-spring);
+}
+
+.my-root .my-daemon-pill-slot[data-state='closing'] {
+  grid-template-columns: minmax(0, 0fr);
+  opacity: 0;
+  pointer-events: none;
+  transition-duration: var(--my-motion-exit);
+  transition-timing-function: var(--my-ease-exit);
+}
+
+@starting-style {
+  .my-root .my-daemon-pill-slot {
+    opacity: 0;
+    grid-template-columns: minmax(0, 0fr);
+  }
+}
+
 .my-root .my-daemon-pill {
   display: inline-flex;
   align-items: center;
   gap: var(--my-space-6);
+  width: max-content;
   height: var(--my-header-control-height);
   max-width: var(--my-space-224);
   padding-inline: var(--my-space-10);
@@ -20,18 +48,20 @@
   transition:
     background-color var(--my-motion-fast) var(--my-ease-out),
     border-color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out),
     color var(--my-motion-fast) var(--my-ease-out);
-  animation: my-daemon-pill-in var(--my-motion-normal) var(--my-ease-spring) backwards;
 }
 
-.my-root .my-daemon-pill:hover:not(:disabled) {
+.my-root button.my-daemon-pill:hover:not(:disabled) {
   background: var(--my-button-soft-hover);
   border-color: var(--my-button-soft-border-hover);
   color: var(--my-txt-primary);
 }
 
-.my-root .my-daemon-pill:active:not(:disabled) {
+.my-root button.my-daemon-pill:active:not(:disabled) {
   background: var(--my-button-soft-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
 .my-root .my-daemon-pill[aria-expanded='true'] {
@@ -52,32 +82,12 @@
   cursor: default;
 }
 
-.my-root .my-daemon-pill.is-nudging {
-  animation: my-daemon-pill-nudge 320ms var(--my-ease-out) backwards;
+.my-root .my-daemon-pill:not([data-motion='running']) .my-signal-pulse::after {
+  display: none;
 }
 
-.my-root .my-daemon-pill-dot {
-  width: var(--my-space-6);
-  height: var(--my-space-6);
-  flex: 0 0 auto;
-  border-radius: var(--my-radius-round);
-  background: var(--my-bg-info-primary);
-}
-
-.my-root .my-daemon-pill-dot[data-tone='warning'] {
-  background: var(--my-bg-warning-primary);
-}
-
-.my-root .my-daemon-pill-dot[data-tone='danger'] {
-  background: var(--my-bg-danger-primary);
-}
-
-.my-root .my-daemon-pill-dot[data-tone='success'] {
-  background: var(--my-bg-success-primary);
-}
-
-.my-root .my-daemon-pill-dot.is-pulsing {
-  animation: my-daemon-dot-pulse 2s ease-in-out infinite;
+.my-root .my-daemon-spinner {
+  animation-delay: var(--my-motion-loading-delay);
 }
 
 .my-root .my-daemon-pill-label {
@@ -86,6 +96,9 @@
 }
 
 .my-root .my-daemon-pill-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
   padding-inline-start: var(--my-space-6);
   border-inline-start: 1px solid var(--my-border-subtle-1);
   color: var(--my-txt-tertiary);
@@ -112,12 +125,9 @@
   font-size: var(--my-text-ui);
   line-height: var(--my-line-ui);
   -webkit-app-region: no-drag;
-  animation: my-daemon-pop-in var(--my-motion-normal) var(--my-ease-spring) backwards;
-}
-
-.my-root .my-daemon-popover[data-state='closing'] {
-  pointer-events: none;
-  animation: my-daemon-pop-out var(--my-motion-fast) var(--my-ease-exit) both;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 
 .my-root .my-daemon-pop-head {
@@ -165,9 +175,24 @@
   font-size: var(--my-text-xs);
 }
 
+.my-root .my-daemon-pop-session-list {
+  display: grid;
+  gap: var(--my-space-6);
+  max-height: calc(6lh + 5 * var(--my-space-6));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  font-size: var(--my-text-item-title);
+}
+
+@media (max-height: 620px) {
+  .my-root .my-daemon-pop-session-list {
+    max-height: calc(3lh + 2 * var(--my-space-6));
+  }
+}
+
 .my-root .my-daemon-pop-session-name {
   min-width: 0;
-  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -190,22 +215,6 @@
   border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-layer-1);
-}
-
-.my-root .my-daemon-pop-setting-copy {
-  min-width: 0;
-  flex: 1;
-}
-
-.my-root .my-daemon-pop-setting-title {
-  color: var(--my-txt-primary);
-  font-size: var(--my-text-xs);
-}
-
-.my-root .my-daemon-pop-setting-hint {
-  margin-top: var(--my-space-2);
-  color: var(--my-txt-tertiary);
-  font-size: var(--my-text-2xs);
 }
 
 .my-root .my-daemon-pop-error {
@@ -267,13 +276,9 @@
   outline-offset: var(--my-space-1);
 }
 
-.my-root .my-daemon-pop-details-chevron {
-  flex-shrink: 0;
-  transition: transform var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .my-daemon-pop-details-chevron.is-open {
-  transform: rotate(90deg);
+.my-root .my-daemon-pop-details-trigger:active {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
 }
 
 .my-root .my-daemon-pop-details-body {
@@ -311,39 +316,13 @@
   white-space: pre-wrap;
 }
 
-@keyframes my-daemon-pill-in {
-  from { opacity: 0; transform: translateY(-2px) scale(0.97); }
-  to { opacity: 1; transform: none; }
-}
-
-@keyframes my-daemon-pill-nudge {
-  0%, 100% { transform: none; }
-  25% { transform: translateX(-3px); }
-  75% { transform: translateX(3px); }
-}
-
-@keyframes my-daemon-dot-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.42; }
-}
-
-@keyframes my-daemon-pop-in {
-  from { opacity: 0; transform: translateY(-4px) scale(0.985); }
-  to { opacity: 1; transform: none; }
-}
-
-@keyframes my-daemon-pop-out {
-  from { opacity: 1; transform: none; }
-  to { opacity: 0; transform: translateY(-3px) scale(0.985); }
-}
-
 @media (prefers-reduced-motion: reduce) {
+  .my-root .my-daemon-pill-slot,
   .my-root .my-daemon-pill,
-  .my-root .my-daemon-pill.is-nudging,
-  .my-root .my-daemon-pill-dot.is-pulsing,
-  .my-root .my-daemon-popover,
-  .my-root .my-daemon-popover[data-state='closing'] {
-    animation: none;
+  .my-root .my-daemon-pop-details-trigger {
     transition: none;
+  }
+  .my-root .my-daemon-spinner {
+    animation: none;
   }
 }

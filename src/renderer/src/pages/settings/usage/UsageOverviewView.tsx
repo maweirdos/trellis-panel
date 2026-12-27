@@ -234,7 +234,7 @@ export function UsageOverviewView({
         >
           <div className="usage-metric-top">
             <span className="inline-flex items-center gap-1.5 usage-metric-label">
-              {mode === 'cost' && <span className="usage-kpi-active-dot" aria-hidden="true" />}
+              <span className="usage-kpi-active-dot" aria-hidden="true" />
               <span>估算费用</span>
               <Tooltip label={pricingTooltip} wrap>
                 <span
@@ -260,7 +260,7 @@ export function UsageOverviewView({
         >
           <div className="usage-metric-top">
             <span className="inline-flex items-center gap-1.5 usage-metric-label">
-              {mode === 'tokens' && <span className="usage-kpi-active-dot" aria-hidden="true" />}
+              <span className="usage-kpi-active-dot" aria-hidden="true" />
               <span>Token 总量</span>
             </span>
             <DeltaInline delta={report.comparison?.tokensDeltaPercent} />
@@ -282,7 +282,7 @@ export function UsageOverviewView({
         >
           <div className="usage-metric-top">
             <span className="inline-flex items-center gap-1.5 usage-metric-label">
-              {mode === 'requests' && <span className="usage-kpi-active-dot" aria-hidden="true" />}
+              <span className="usage-kpi-active-dot" aria-hidden="true" />
               <span>请求次数</span>
             </span>
             <DeltaInline delta={report.comparison?.eventsDeltaPercent} />
@@ -388,7 +388,7 @@ export function UsageOverviewView({
                     stroke="var(--my-bg-layer-3)"
                     strokeWidth={RING_STROKE}
                   />
-                  {ringArcs.map(({ item, path }, arcIdx) => {
+                  {ringArcs.map(({ item, path }) => {
                     const isDimmed = hoverCompId !== null && hoverCompId !== item.id
                     const isActive = hoverCompId === item.id
                     return (
@@ -403,7 +403,6 @@ export function UsageOverviewView({
                         className="usage-comp-ring-arc usage-donut-arc-enter"
                         style={{
                           opacity: isDimmed ? 0.28 : 1,
-                          animationDelay: `${arcIdx * 36}ms`,
                         }}
                         onMouseEnter={() => setHoverCompId(item.id)}
                         onClick={() => {
@@ -569,7 +568,6 @@ export function UsageOverviewView({
                                 style={{
                                   width: `${Math.max(2, Math.min(100, barRatio))}%`,
                                   background: COMPOSITION_TONES[Math.min(idx, COMPOSITION_TONES.length - 1)],
-                                  animationDelay: `${Math.min(idx * 24, 180)}ms`,
                                 }}
                               />
                             </div>

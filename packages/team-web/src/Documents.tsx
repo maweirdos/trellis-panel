@@ -16,6 +16,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -33,14 +34,18 @@ import type {
 } from '@shared/kb-v2'
 import {
   Button,
+  DisclosureGrid,
   Dropdown,
   DropdownDivider,
   DropdownItem,
+  EmptyState,
+  LazyStage,
   Modal,
   SearchInput,
   Segmented,
   useRetainedValue
 } from '@workspace/controls/ui'
+import { MOTION_CLAMP_MS, MOTION_SLOW_MS, usePresence } from '@workspace/controls/presence'
 import { useEscLayer } from '@workspace/controls/use-esc-layer'
 import {
   fileToKbUploadItem,
@@ -65,6 +70,7 @@ import {
   type TeamPublishedDocument,
   type TeamSession
 } from './contracts'
+import { authEvents } from './client'
 import { usePage } from './hooks'
 import { KbDocumentList, type KbViewMode } from './kb/KbDocumentList'
 import {
@@ -101,17 +107,27 @@ const DROP_FORMAT_CHIPS = ['MD', 'PDF', 'DOCX', 'XLSX', 'CSV', 'JSON', 'CODE'] a
 export function Documents({
   project,
   session,
-  authEpoch
+  authEpoch,
+  onDenied
 }: {
   project: TeamProject
   session: TeamSession
   authEpoch: number
+  onDenied: (scope: string) => void
 }): JSX.Element {
   const scopeKey = `${session.person.userId}:${project.projectId}:${authEpoch}`
-  const ctx = useMemo<KbRequestContext>(
-    () => ({ projectId: project.projectId, session }),
-    [project.projectId, session]
-  )
+  const shellRef = useRef<HTMLElement>(null)
+  const denied = useRef(false)
+  const ctx = useMemo<KbRequestContext>(() => ({
+    projectId: project.projectId,
+    session,
+    onAccessDenied(status) {
+      if (!shellRef.current || denied.current) return
+      denied.current = true
+      onDenied(`${session.person.userId}:${project.projectId}`)
+      authEvents.dispatchEvent(new CustomEvent('denied', { detail: status }))
+    }
+  }), [project.projectId, session, onDenied])
 
   const materials = usePage(
     scopeKey,
@@ -124,14 +140,34 @@ export function Documents({
   const [viewMode, setViewMode] = useState<KbViewMode>('grid')
   const [searchQuery, setSearchQuery] = useState('')
   const [searchMode, setSearchMode] = useState<KbRetrievalMode>('hybrid')
-  const [searchResponse, setSearchResponse] = useState<KbSearchResponse | null>(null)
-  const [searching, setSearching] = useState(false)
+  const [searchAttempt, setSearchAttempt] = useState(0)
+  const [knowledgeRevision, setKnowledgeRevision] = useState(0)
+  const searchRequest = useMemo(() => {
+    const query = searchQuery.trim()
+    if (!kbAvailable || !query || nav.kind === 'materials' || nav.kind === 'hit-testing') return null
+    return { query, mode: searchMode, collectionIds: nav.kind === 'collection' ? [nav.collectionId] : undefined, topK: 20 }
+  }, [kbAvailable, nav, searchMode, searchQuery, searchAttempt, knowledgeRevision])
+  const [searchResult, setSearchResult] = useState<{
+    request: NonNullable<typeof searchRequest>
+    response: KbSearchResponse | null
+    error: string
+  } | null>(null)
+  const search = searchResult?.request === searchRequest ? searchResult : null
 
   const [stats, setStats] = useState<KbWorkspaceStats | null>(null)
   const [collections, setCollections] = useState<KbCollection[]>([])
-  const [documents, setDocuments] = useState<KbDocument[]>([])
-  const [totalDocuments, setTotalDocuments] = useState(0)
-  const [loadingDocs, setLoadingDocs] = useState(false)
+  const [list, setList] = useState<{
+    nav: KbNavSelection
+    documents: KbDocument[]
+    total: number
+    error: string
+  } | null>(null)
+  const page = list?.nav === nav ? list : null
+  const activeNav = useRef(nav)
+  const listRequest = useRef(0)
+  const updateDocument = (doc: KbDocument): void => {
+    setList((prev) => prev && { ...prev, documents: prev.documents.map((item) => item.id === doc.id ? doc : item) })
+  }
   const [syncing, setSyncing] = useState(false)
   const [uploadingDrop, setUploadingDrop] = useState(false)
   const [dragging, setDragging] = useState(false)
@@ -141,7 +177,6 @@ export function Documents({
   const [justLandedIds, setJustLandedIds] = useState<ReadonlySet<string>>(() => new Set())
   const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null)
   const dragDepthRef = useRef(0)
-  const shellRef = useRef<HTMLElement>(null)
   const hoveredDropColRef = useRef<string | null>(null)
   const peekStateRef = useRef<TwKbPeekState | null>(null)
   const activeDragRef = useRef<TwKbActiveDrag | null>(null)
@@ -174,8 +209,23 @@ export function Documents({
   }, [])
 
   const [drawer, setDrawer] = useState<DrawerTarget | null>(null)
+  const openDocument = (documentId: string, highlightChunkSeq?: number): void => {
+    setDrawer({ kind: 'kb', documentId, highlightChunkSeq, revision: 0 })
+  }
+  const openHit = (hit: KbSearchHit): void => openDocument(hit.documentId, hit.chunkSeq)
+  const refreshReader = useCallback((documentId: string): void => {
+    setDrawer((current) => current?.kind === 'kb' && current.documentId === documentId
+      ? { ...current, revision: current.revision + 1 }
+      : current)
+  }, [])
+  const retainedDrawer = useRetainedValue(drawer)
+  const drawerPresence = usePresence(Boolean(drawer))
   const [mobileRailOpen, setMobileRailOpen] = useState(false)
+  const railPresence = usePresence(mobileRailOpen)
+  const drawerOpen = drawerPresence.mounted && Boolean(drawer)
   const [banner, setBanner] = useState<StatusBanner>(null)
+  const alert = uploadingDrop ? { tone: 'neutral' as const, text: '正在导入文件…', action: undefined } : banner
+  const retainedAlert = useRetainedValue(alert)
 
   const [collectionModalOpen, setCollectionModalOpen] = useState(false)
   const [editingCollection, setEditingCollection] = useState<KbCollection | null>(null)
@@ -187,11 +237,46 @@ export function Documents({
   const [adoptTarget, setAdoptTarget] = useState<{ doc: KbDocument; chunkSeq?: number } | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<DeleteConfirm>(null)
   const [deleting, setDeleting] = useState(false)
-  const [drawerRefreshNonce, setDrawerRefreshNonce] = useState(0)
   const retainedAdoptTarget = useRetainedValue(adoptTarget)
   const retainedDeleteConfirm = useRetainedValue(deleteConfirm)
 
   const stageRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    activeNav.current = nav
+    return () => { listRequest.current++ }
+  }, [nav, ctx])
+
+  useLayoutEffect(() => {
+    const stage = stageRef.current
+    const rail = shellRef.current?.querySelector<HTMLElement>('.tw-kb-rail')
+    if (!stage || !rail) return
+    const narrow = window.matchMedia('(max-width: 960px)')
+    const overlay = window.matchMedia('(max-width: 1180px)')
+    const content = stage.querySelector<HTMLElement>('.tw-kb-content')
+    const sync = (): void => {
+      if (!narrow.matches && mobileRailOpen) setMobileRailOpen(false)
+      rail.inert = narrow.matches && !mobileRailOpen
+      stage.inert = narrow.matches && mobileRailOpen
+      if (content) content.inert = overlay.matches && drawerOpen
+    }
+    sync()
+    if (mobileRailOpen) rail.querySelector<HTMLElement>('.tw-kb-mobile-rail-btn')?.focus({ preventScroll: true })
+    narrow.addEventListener('change', sync)
+    overlay.addEventListener('change', sync)
+    return () => {
+      narrow.removeEventListener('change', sync)
+      overlay.removeEventListener('change', sync)
+      if (mobileRailOpen && narrow.matches) {
+        stage.inert = false
+        queueMicrotask(() => {
+          if (document.activeElement === document.body || rail.contains(document.activeElement)) {
+            stage.querySelector<HTMLElement>('.tw-kb-mobile-rail-btn')?.focus({ preventScroll: true })
+          }
+        })
+      }
+    }
+  }, [mobileRailOpen, drawerOpen])
 
   useEscLayer(mobileRailOpen, {
     kind: 'overlay',
@@ -199,19 +284,21 @@ export function Documents({
     onClose: () => setMobileRailOpen(false)
   })
 
+  const metadataRequest = useRef(0)
   const refreshMetadata = useCallback(
     async (signal?: AbortSignal): Promise<void> => {
+      const ticket = ++metadataRequest.current
       try {
         const [statsRes, colsRes] = await Promise.all([
-          kbGetStats({ ...ctx, signal, notifyDenied: false }),
-          kbListCollections({ ...ctx, signal, notifyDenied: false })
+          kbGetStats({ ...ctx, signal }),
+          kbListCollections({ ...ctx, signal })
         ])
-        if (signal?.aborted) return
+        if (signal?.aborted || ticket !== metadataRequest.current) return
         setKbAvailable(true)
         setStats(statsRes.stats)
         setCollections(colsRes.collections)
       } catch (err) {
-        if (signal?.aborted) return
+        if (signal?.aborted || ticket !== metadataRequest.current) return
         if (isKbNotFoundError(err)) {
           setKbAvailable(false)
           setStats(null)
@@ -228,28 +315,29 @@ export function Documents({
   const refreshDocuments = useCallback(
     async (signal?: AbortSignal): Promise<void> => {
       if (!kbAvailable || nav.kind === 'materials' || nav.kind === 'hit-testing') return
-      setLoadingDocs(true)
+      if (activeNav.current !== nav) return
+      const ticket = ++listRequest.current
       try {
         const res = await kbListDocuments(
-          { ...ctx, signal, notifyDenied: false },
+          { ...ctx, signal },
           {
             collectionId: nav.kind === 'collection' ? nav.collectionId : undefined,
             limit: 100
           }
         )
-        if (signal?.aborted) return
-        setDocuments(res.documents)
-        setTotalDocuments(res.total)
+        if (signal?.aborted || ticket !== listRequest.current) return
+        setList({ nav, documents: res.documents, total: res.total, error: '' })
       } catch (err) {
-        if (signal?.aborted) return
+        if (signal?.aborted || ticket !== listRequest.current) return
         if (isKbNotFoundError(err)) {
           setKbAvailable(false)
           setNav({ kind: 'materials' })
           return
         }
-        setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '文档读取失败' })
-      } finally {
-        if (!signal?.aborted) setLoadingDocs(false)
+        const error = err instanceof Error ? err.message : '文档读取失败'
+        setList((prev) => prev?.nav === nav && prev.documents.length
+          ? { ...prev, error }
+          : { nav, documents: [], total: 0, error })
       }
     },
     [ctx, kbAvailable, nav]
@@ -259,51 +347,35 @@ export function Documents({
     const controller = new AbortController()
     void refreshMetadata(controller.signal)
     return () => controller.abort()
-  }, [refreshMetadata, authEpoch])
+  }, [refreshMetadata, authEpoch, knowledgeRevision])
 
   useEffect(() => {
     const controller = new AbortController()
     void refreshDocuments(controller.signal)
     return () => controller.abort()
-  }, [refreshDocuments, authEpoch])
+  }, [refreshDocuments, authEpoch, knowledgeRevision])
 
   // 实时混合检索（防抖 240ms）
   useEffect(() => {
-    const trimmed = searchQuery.trim()
-    if (!kbAvailable || !trimmed || nav.kind === 'materials' || nav.kind === 'hit-testing') {
-      setSearchResponse(null)
-      setSearching(false)
-      return
-    }
+    if (!searchRequest) return
     const controller = new AbortController()
-    setSearching(true)
     const timer = window.setTimeout(() => {
-      void kbSearch(
-        { ...ctx, signal: controller.signal, notifyDenied: false },
-        {
-          query: trimmed,
-          mode: searchMode,
-          collectionIds: nav.kind === 'collection' ? [nav.collectionId] : undefined,
-          topK: 20
-        }
-      )
-        .then((res) => {
-          if (!controller.signal.aborted) setSearchResponse(res.response)
+      void kbSearch({ ...ctx, signal: controller.signal }, searchRequest)
+        .then(({ response }) => {
+          if (!controller.signal.aborted) setSearchResult({ request: searchRequest, response, error: '' })
         })
         .catch((err) => {
           if (!controller.signal.aborted) {
-            setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '检索失败' })
+            const error = err instanceof Error ? err.message : '检索失败'
+            setSearchResult({ request: searchRequest, response: null, error })
           }
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setSearching(false)
         })
     }, 240)
     return () => {
       window.clearTimeout(timer)
       controller.abort()
     }
-  }, [ctx, kbAvailable, nav, searchMode, searchQuery])
+  }, [ctx, searchRequest])
 
   // 快捷键：/ 聚焦搜索，N 新建笔记或发布固定版
   useEffect(() => {
@@ -365,7 +437,7 @@ export function Documents({
     landedTimerRef.current = window.setTimeout(() => {
       landedTimerRef.current = null
       setJustLandedIds(new Set())
-    }, 1800)
+    }, MOTION_SLOW_MS)
   }, [])
 
   const clearPeek = useCallback((): void => {
@@ -376,6 +448,13 @@ export function Documents({
     peekSeqRef.current += 1
     setPeekState(null)
   }, [])
+
+  // Mutations retain their original target. Reload the navigation visible when they settle.
+  const invalidateKnowledge = useCallback((): void => {
+    clearPeek()
+    peekCacheRef.current.clear()
+    setKnowledgeRevision((value) => value + 1)
+  }, [clearPeek])
 
   const resolveDropState = useCallback((col: KbCollection): TwKbDropState | null => {
     if (!activeDragRef.current) return null
@@ -399,7 +478,7 @@ export function Documents({
       docs: cached ?? []
     })
     if (cached) return
-    void kbListDocuments({ ...ctx, notifyDenied: false }, { collectionId: col.id, limit: 5 })
+    void kbListDocuments(ctx, { collectionId: col.id, limit: 5 })
       .then((res) => {
         if (seq !== peekSeqRef.current) return
         peekCacheRef.current.set(col.id, res.documents)
@@ -440,7 +519,7 @@ export function Documents({
         if (hoveredDropColRef.current === nextColId && activeDragRef.current) {
           openPeekForCollection(nextColId)
         }
-      }, 250)
+      }, MOTION_CLAMP_MS)
     }
   }, [clearPeek, openPeekForCollection])
 
@@ -458,7 +537,8 @@ export function Documents({
     const prevCollectionId = doc.collectionId
     try {
       await kbUpdateDocument(ctx, doc.id, { collectionId: targetCol.id })
-      peekCacheRef.current.clear()
+      invalidateKnowledge()
+      refreshReader(doc.id)
       flashLanded([doc.id])
       setBanner({
         tone: 'neutral',
@@ -468,10 +548,9 @@ export function Documents({
           onClick: () => {
             void kbUpdateDocument(ctx, doc.id, { collectionId: prevCollectionId })
               .then(() => {
-                peekCacheRef.current.clear()
+                invalidateKnowledge()
+                refreshReader(doc.id)
                 setBanner({ tone: 'neutral', text: `已撤销移动，「${doc.title}」已还原` })
-                void refreshMetadata()
-                void refreshDocuments()
               })
               .catch((err) => {
                 setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '撤销移动失败' })
@@ -479,12 +558,10 @@ export function Documents({
           }
         }
       })
-      void refreshMetadata()
-      void refreshDocuments()
     } catch (err) {
       setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '移动文档失败' })
     }
-  }, [ctx, flashLanded, refreshMetadata, refreshDocuments])
+  }, [ctx, flashLanded, invalidateKnowledge, refreshReader])
 
   const finishPointerDrag = useCallback((commit: boolean): void => {
     const pending = pointerPendingRef.current
@@ -591,6 +668,20 @@ export function Documents({
     }
   }
 
+  const undoImport = async (createdIds: string[]): Promise<void> => {
+    const outcomes = await Promise.allSettled(createdIds.map((id) => kbDeleteDocument(ctx, id)))
+    const deleted = new Set(createdIds.filter((_, index) => outcomes[index].status === 'fulfilled'))
+    setDrawer((current) => current?.kind === 'kb' && deleted.has(current.documentId) ? null : current)
+    invalidateKnowledge()
+    const failed = outcomes.find((outcome) => outcome.status === 'rejected')
+    if (failed) {
+      const reason = failed.reason instanceof Error ? failed.reason.message : '撤回失败'
+      setBanner({ tone: 'danger', text: `已撤回 ${deleted.size} / ${createdIds.length} · ${reason}` })
+    } else {
+      setBanner({ tone: 'neutral', text: '已撤回本次导入' })
+    }
+  }
+
   const handleDropUpload = async (fileList: FileList, explicitCollectionId?: string | null): Promise<void> => {
     const files = Array.from(fileList)
     if (!files.length || !kbAvailable || uploadingDrop) return
@@ -623,7 +714,7 @@ export function Documents({
         files: items,
         visibility: 'project'
       })
-      peekCacheRef.current.clear()
+      invalidateKnowledge()
       const createdIds = res.ingested.map((doc) => doc.id)
       const parts = [`已导入 ${res.ingested.length} 份到「${targetCollectionName}」`]
       if (res.skipped.length) parts.push(`跳过 ${res.skipped.length}`)
@@ -632,27 +723,8 @@ export function Documents({
       setBanner({
         tone: res.errors.length ? 'danger' : 'neutral',
         text: parts.join(' · '),
-        action: createdIds.length > 0
-          ? {
-              label: '撤销',
-              onClick: () => {
-                void Promise.all(createdIds.map((id) => kbDeleteDocument(ctx, id)))
-                  .then(() => {
-                    peekCacheRef.current.clear()
-                    if (drawer?.kind === 'kb' && createdIds.includes(drawer.documentId)) setDrawer(null)
-                    setBanner({ tone: 'neutral', text: '已撤回本次导入' })
-                    void refreshMetadata()
-                    void refreshDocuments()
-                  })
-                  .catch((err) => {
-                    setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '撤回失败' })
-                  })
-              }
-            }
-          : undefined
+        action: createdIds.length ? { label: '撤销', onClick: () => void undoImport(createdIds) } : undefined
       })
-      void refreshMetadata()
-      void refreshDocuments()
     } catch (err) {
       setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '拖拽导入失败' })
     } finally {
@@ -710,7 +782,7 @@ export function Documents({
   const handleToggleEnabled = async (doc: KbDocument): Promise<void> => {
     try {
       const res = await kbUpdateDocument(ctx, doc.id, { enabled: !doc.enabled })
-      setDocuments((prev) => prev.map((item) => (item.id === doc.id ? res.document : item)))
+      updateDocument(res.document)
       void refreshMetadata()
     } catch (err) {
       setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '操作失败' })
@@ -720,7 +792,7 @@ export function Documents({
   const handleReindexDoc = async (doc: KbDocument): Promise<void> => {
     try {
       const res = await kbReindexDocument(ctx, doc.id)
-      setDocuments((prev) => prev.map((item) => (item.id === doc.id ? res.document : item)))
+      updateDocument(res.document)
       setBanner({ tone: 'neutral', text: `已重建「${doc.title}」索引` })
     } catch (err) {
       setBanner({ tone: 'danger', text: err instanceof Error ? err.message : '重建索引失败' })
@@ -763,19 +835,19 @@ export function Documents({
           ? '检索测试'
           : activeCollection?.name ?? '知识合集'
 
-  const headerCount =
-    nav.kind === 'all'
-      ? stats?.totalDocuments ?? totalDocuments
-      : nav.kind === 'materials'
-        ? materials.items.length
-        : nav.kind === 'collection'
-          ? activeCollection?.documentCount ?? totalDocuments
-          : null
-
-  const latestMaterialForDrawer =
-    drawer?.kind === 'material'
-      ? materials.items.find((item) => item.materialId === drawer.materialId)
-      : undefined
+  const dropzone = usePresence(dragging && canDropFiles)
+  const materialsLoading = materials.loading && !materials.items.length
+  const headerCount = nav.kind === 'all'
+    ? stats?.totalDocuments ?? (page?.error ? undefined : page?.total)
+    : nav.kind === 'materials'
+      ? (materialsLoading || materials.error ? undefined : materials.items.length)
+      : nav.kind === 'collection' ? activeCollection?.documentCount ?? (page?.error ? undefined : page?.total) : undefined
+  const loadingContent = nav.kind === 'materials' ? materialsLoading
+    : nav.kind !== 'hit-testing' && (searchRequest ? !search : !page)
+  const contentError = searchRequest ? search?.error : page?.error
+  const latestMaterialForDrawer = retainedDrawer?.kind === 'material'
+    ? materials.items.find((item) => item.materialId === retainedDrawer.materialId)
+    : undefined
 
   const defaultCollectionName =
     collections.find((c) => c.id === defaultCollectionId)?.name ?? '默认知识库'
@@ -783,7 +855,7 @@ export function Documents({
   return (
     <section
       ref={shellRef}
-      className="my-root crux-host tw-kb-shell"
+      className="crux-host tw-kb-shell"
       data-dragging-active={activeDrag ? 'true' : undefined}
       aria-label="资料与团队知识库"
       onDragEnter={onShellDragEnter}
@@ -791,8 +863,9 @@ export function Documents({
       onDragLeave={onShellDragLeave}
       onDrop={onShellDrop}
     >
-      {mobileRailOpen && (
+      {railPresence.mounted && (
         <div
+          data-state={railPresence.state}
           className="tw-kb-scrim tw-kb-rail-scrim"
           aria-hidden="true"
           onClick={() => setMobileRailOpen(false)}
@@ -808,7 +881,7 @@ export function Documents({
         }}
         collections={collections}
         stats={stats}
-        materialsCount={materials.items.length}
+        materialsCount={materialsLoading || materials.error ? null : materials.items.length}
         kbAvailable={kbAvailable}
         syncing={syncing}
         mobileOpen={mobileRailOpen}
@@ -840,12 +913,13 @@ export function Documents({
               type="button"
               className="my-icon-control tw-kb-mobile-rail-btn"
               aria-label="打开目录"
+              aria-expanded={mobileRailOpen}
               onClick={() => setMobileRailOpen(true)}
             >
               <PanelLeft size={16} aria-hidden="true" />
             </button>
             <span className="tw-kb-header-title">{headerTitle}</span>
-            {headerCount !== null && <span className="tw-kb-count-pill">{headerCount}</span>}
+            {headerCount !== undefined && <span className="tw-kb-count-pill">{headerCount}</span>}
           </div>
 
           <div className="tw-kb-header-right">
@@ -900,6 +974,7 @@ export function Documents({
             )}
 
             <Dropdown
+              className="tw-kb-import"
               align="right"
               trigger={({ open, toggle }) => (
                 <Button
@@ -979,122 +1054,113 @@ export function Documents({
           </div>
         </header>
 
-        {(banner || uploadingDrop) && (
-          <div
-            className="tw-kb-inline-alert"
-            data-tone={banner?.tone === 'danger' ? 'danger' : 'neutral'}
-            role={banner?.tone === 'danger' ? 'alert' : 'status'}
-          >
-            <span>{uploadingDrop ? '正在导入文件…' : banner?.text}</span>
+        <DisclosureGrid open={Boolean(alert)} mode="flow" className="shrink-0">
+          <div className="tw-kb-inline-alert" data-tone={retainedAlert?.tone}
+            role={retainedAlert?.tone === 'danger' ? 'alert' : 'status'}>
+            <span>{retainedAlert?.text}</span>
             {!uploadingDrop && (
               <div className="tw-kb-inline-alert-actions">
-                {banner?.action && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      const fn = banner.action?.onClick
-                      setBanner(null)
-                      fn?.()
-                    }}
-                  >
-                    {banner.action.label}
-                  </Button>
+                {retainedAlert?.action && (
+                  <Button size="sm" variant="ghost" onClick={() => {
+                    setBanner(null)
+                    retainedAlert.action?.onClick()
+                  }}>{retainedAlert.action.label}</Button>
                 )}
-                <button
-                  type="button"
-                  className="my-icon-control"
-                  aria-label="关闭提示"
-                  onClick={() => setBanner(null)}
-                >
+                <button type="button" className="my-icon-control" aria-label="关闭提示" onClick={() => setBanner(null)}>
                   <X size={13} aria-hidden="true" />
                 </button>
               </div>
             )}
           </div>
-        )}
+        </DisclosureGrid>
 
         <div className="tw-kb-body">
           <div className="tw-kb-content">
-            {nav.kind === 'hit-testing' && kbAvailable ? (
-              <KbHitTesting
-                ctx={ctx}
-                collections={collections}
-                onOpenHit={(hit: KbSearchHit) =>
-                  setDrawer({ kind: 'kb', documentId: hit.documentId, highlightChunkSeq: hit.chunkSeq })
-                }
-              />
-            ) : (
-              <div className="tw-kb-scroll my-scrollbar">
-                {nav.kind === 'materials' ? (
-                  <KbMaterialsList
-                    items={materials.items}
-                    loading={materials.loading}
-                    more={materials.more}
-                    error={materials.error}
-                    viewMode={viewMode}
-                    selectedMaterialId={drawer?.kind === 'material' ? drawer.materialId : null}
-                    searchQuery={searchQuery}
-                    onSelect={(item: TeamMaterialVersion) =>
-                      setDrawer({ kind: 'material', materialId: item.materialId, version: item.version })
-                    }
-                    onLoadMore={materials.next}
-                    onRefresh={materials.refresh}
-                    onPublishNew={() => {
-                      setPublishInitial(null)
-                      setPublishOpen(true)
-                    }}
-                  />
-                ) : (
-                  <KbDocumentList
-                    documents={documents}
-                    collections={collections}
-                    showCollectionStrip={nav.kind === 'all'}
-                    loading={loadingDocs}
-                    viewMode={viewMode}
-                    selectedDocId={drawer?.kind === 'kb' ? drawer.documentId : null}
-                    searchQuery={searchQuery}
-                    searchResponse={searchResponse}
-                    searching={searching}
-                    draggingActive={Boolean(activeDrag)}
-                    draggingDocId={activeDrag?.kind === 'internal' ? activeDrag.doc.id : null}
-                    justLandedIds={justLandedIds}
-                    hoveredDropColId={hoveredDropColId}
-                    resolveDropState={resolveDropState}
-                    onSelectCollection={(colId) => {
-                      setNav({ kind: 'collection', collectionId: colId })
-                      setSearchQuery('')
-                    }}
-                    onStartDocDrag={handleStartDocDrag}
-                    shouldSuppressClick={shouldSuppressClick}
-                    onMoveDoc={(doc, targetColId) => void handleMoveDocument(doc, targetColId)}
-                    onSelectDoc={(doc) => setDrawer({ kind: 'kb', documentId: doc.id })}
-                    onSelectHit={(hit) =>
-                      setDrawer({
-                        kind: 'kb',
-                        documentId: hit.documentId,
-                        highlightChunkSeq: hit.chunkSeq
-                      })
-                    }
-                    onReindexDoc={(doc) => void handleReindexDoc(doc)}
-                    onToggleEnabled={(doc) => void handleToggleEnabled(doc)}
-                    onAdoptTask={(doc) => setAdoptTarget({ doc })}
-                    onDeleteDoc={(doc) => setDeleteConfirm({ kind: 'document', item: doc })}
-                    onOpenUpload={() => {
-                      setUploadInitialFiles([])
-                      setUploadModalOpen(true)
-                    }}
-                    onOpenNote={() => setNoteModalOpen(true)}
-                  />
-                )}
-              </div>
-            )}
+            <LazyStage
+              loading={loadingContent}
+              className="tw-kb-results"
+              label={searchRequest ? '正在检索' : '正在读取资料'}
+              revealKey={nav.kind === 'hit-testing' ? nav.kind : `${nav.kind}:${viewMode}`}
+            >
+              {nav.kind === 'hit-testing' && kbAvailable ? (
+                <KbHitTesting
+                  ctx={ctx}
+                  collections={collections}
+                  knowledgeRevision={knowledgeRevision}
+                  onOpenHit={openHit}
+                />
+              ) : (
+                <div className="tw-kb-scroll my-scrollbar">
+                  {nav.kind === 'materials' ? (
+                    <KbMaterialsList
+                      items={materials.items}
+                      loading={materials.loading}
+                      more={materials.more}
+                      error={materials.error}
+                      viewMode={viewMode}
+                      selectedMaterialId={drawer?.kind === 'material' ? drawer.materialId : null}
+                      searchQuery={searchQuery}
+                      onSelect={(item: TeamMaterialVersion) =>
+                        setDrawer({ kind: 'material', materialId: item.materialId, version: item.version })
+                      }
+                      onLoadMore={materials.next}
+                      onRefresh={materials.refresh}
+                      onPublishNew={() => {
+                        setPublishInitial(null)
+                        setPublishOpen(true)
+                      }}
+                    />
+                  ) : contentError && (searchRequest || !page?.documents.length) ? (
+                    <EmptyState size="page" title={contentError}
+                      action={<Button size="sm" variant="outline" onClick={() => {
+                        if (searchRequest) setSearchAttempt((attempt) => attempt + 1)
+                        else { setList(null); void refreshDocuments() }
+                      }}>重试</Button>} />
+                  ) : (
+                    <>
+                      {contentError && <p role="alert" className="text-my-sm text-my-danger-text">{contentError}</p>}
+                      <KbDocumentList
+                        documents={page?.documents ?? []}
+                        collections={collections}
+                        showCollectionStrip={nav.kind === 'all'}
+                        viewMode={viewMode}
+                        selectedDocId={drawer?.kind === 'kb' ? drawer.documentId : null}
+                        searchQuery={searchQuery}
+                        searchResponse={search?.response ?? null}
+                        draggingActive={Boolean(activeDrag)}
+                        draggingDocId={activeDrag?.kind === 'internal' ? activeDrag.doc.id : null}
+                        justLandedIds={justLandedIds}
+                        hoveredDropColId={hoveredDropColId}
+                        resolveDropState={resolveDropState}
+                        onSelectCollection={(colId) => {
+                          setNav({ kind: 'collection', collectionId: colId })
+                          setSearchQuery('')
+                        }}
+                        onStartDocDrag={handleStartDocDrag}
+                        shouldSuppressClick={shouldSuppressClick}
+                        onMoveDoc={(doc, targetColId) => void handleMoveDocument(doc, targetColId)}
+                        onSelectDoc={(doc) => openDocument(doc.id)}
+                        onSelectHit={openHit}
+                        onReindexDoc={(doc) => void handleReindexDoc(doc)}
+                        onToggleEnabled={(doc) => void handleToggleEnabled(doc)}
+                        onAdoptTask={(doc) => setAdoptTarget({ doc })}
+                        onDeleteDoc={(doc) => setDeleteConfirm({ kind: 'document', item: doc })}
+                        onOpenUpload={() => {
+                          setUploadInitialFiles([])
+                          setUploadModalOpen(true)
+                        }}
+                        onOpenNote={() => setNoteModalOpen(true)}
+                      />
+                    </>
+                  )}
+                </div>
+              )}
+            </LazyStage>
 
-            {dragging && canDropFiles && (
-              <div className="tw-kb-dropzone" aria-hidden="true">
+            {dropzone.mounted && (
+              <div className="tw-kb-dropzone" data-state={dropzone.state} aria-hidden="true">
                 <Upload size={22} className="text-my-icon-primary" />
                 <span className="my-item-title">松开导入到「{defaultCollectionName}」</span>
-                <span className="my-item-description">也可直接拖到左侧任意可写合集上定向投放</span>
                 <div className="tw-kb-dropzone-chips">
                   {DROP_FORMAT_CHIPS.map((ext) => (
                     <span key={ext} className="tw-kb-badge">
@@ -1106,20 +1172,21 @@ export function Documents({
             )}
           </div>
 
-          {drawer && (
+          {drawerPresence.mounted && retainedDrawer && (
             <>
               <div
                 className="tw-kb-scrim tw-kb-drawer-scrim"
+                data-state={drawerPresence.state}
                 aria-hidden="true"
                 onClick={() => setDrawer(null)}
               />
               <KbReaderDrawer
-                target={drawer}
+                target={retainedDrawer}
+                state={drawerPresence.state}
                 project={project}
                 session={session}
                 scopeKey={scopeKey}
                 ctx={ctx}
-                refreshNonce={drawerRefreshNonce}
                 latestMaterialVersion={latestMaterialForDrawer}
                 onSelectMaterialVersion={(materialId, version) =>
                   setDrawer({ kind: 'material', materialId, version })
@@ -1129,7 +1196,7 @@ export function Documents({
                   setPublishOpen(true)
                 }}
                 onDocUpdated={(updated) => {
-                  setDocuments((prev) => prev.map((d) => (d.id === updated.id ? updated : d)))
+                  updateDocument(updated)
                   void refreshMetadata()
                 }}
                 onDeleteDoc={(doc) => setDeleteConfirm({ kind: 'document', item: doc })}
@@ -1168,7 +1235,7 @@ export function Documents({
         onClose={() => setNoteModalOpen(false)}
         onDone={(doc) => {
           setNoteModalOpen(false)
-          setDrawer({ kind: 'kb', documentId: doc.id })
+          openDocument(doc.id)
           void refreshMetadata()
           void refreshDocuments()
         }}
@@ -1187,11 +1254,8 @@ export function Documents({
           if (summary.skipped) parts.push(`跳过 ${summary.skipped}`)
           if (summary.errors) parts.push(`失败 ${summary.errors}`)
           setBanner({ tone: summary.errors ? 'danger' : 'neutral', text: parts.join(' · ') })
-          if (summary.ingested[0]) {
-            setDrawer({ kind: 'kb', documentId: summary.ingested[0].id })
-          }
-          void refreshMetadata()
-          void refreshDocuments()
+          if (summary.ingested[0]) openDocument(summary.ingested[0].id)
+          invalidateKnowledge()
         }}
       />
 
@@ -1217,7 +1281,7 @@ export function Documents({
         onClose={() => setAdoptTarget(null)}
         onDone={() => {
           setAdoptTarget(null)
-          setDrawerRefreshNonce((n) => n + 1)
+          if (adoptTarget) refreshReader(adoptTarget.doc.id)
           setBanner({ tone: 'neutral', text: '已关联到任务' })
           void refreshDocuments()
         }}

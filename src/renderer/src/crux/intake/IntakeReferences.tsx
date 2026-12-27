@@ -42,7 +42,7 @@ export function IntakeReferences({ intake, disabled = false }: { intake: ReturnT
   }
   return <div className="intake-references" data-open={open || undefined}>
     <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="intake-references-trigger">
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
       <Paperclip size={13} />
       <span>结合资料{intake.files.length + intake.references.length ? ` · 已选 ${intake.files.length + intake.references.length} 份` : ''}</span>
     </button>

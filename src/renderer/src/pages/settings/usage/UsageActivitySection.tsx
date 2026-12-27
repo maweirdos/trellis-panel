@@ -298,7 +298,7 @@ export function UsageActivitySection({
               return (
                 <g key={slice.hour}>
                   {barH > 0 && (
-                    <g className="usage-bar-rise" style={{ animationDelay: `${Math.min(idx * 10, 180)}ms` }}>
+                    <g className="usage-bar-rise">
                       <path
                         d={roundedTopPath(x, HOUR_BASE_Y - barH, HOUR_BAR_W, barH, 2.5)}
                         fill={fill}

@@ -631,7 +631,6 @@
   font-weight: var(--my-weight-normal);
   cursor: pointer;
   border-radius: var(--my-radius-base);
-  transition: color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .acp-split-trigger-left:hover:not(:disabled),
@@ -677,7 +676,12 @@
   font-size: inherit;
   cursor: pointer;
   border-radius: var(--my-radius-base);
-  transition: color var(--my-motion-fast) var(--my-ease-out), background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.acp-split-trigger-left, .acp-split-trigger-right {
+  transition-property: color, background-color, box-shadow;
+  transition-duration: var(--my-motion-fast);
+  transition-timing-function: var(--my-ease-out);
 }
 
 .acp-split-trigger-right:hover:not(:disabled),
@@ -689,6 +693,32 @@
 .acp-split-trigger-right:disabled {
   color: var(--my-txt-disabled);
   cursor: default;
+}
+
+.acp-split-trigger-pill :is(.acp-split-trigger-left, .acp-split-trigger-right):enabled:active {
+  background: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
+.acp-eff-value {
+  display: grid;
+  text-align: center;
+  max-width: var(--my-space-64);
+}
+
+.acp-eff-value > span {
+  grid-area: 1 / 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity var(--my-motion-exit) var(--my-ease-exit);
+}
+
+.acp-eff-value > [data-current=true] {
+  opacity: 1;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
 }
 
 .acp-split-trigger-chevron {
@@ -772,7 +802,10 @@
   .acp-split-trigger-pill,
   .acp-split-trigger-left,
   .acp-split-trigger-right,
+  .acp-split-trigger-pill :is(.acp-split-trigger-left, .acp-split-trigger-right):enabled:active,
   .acp-split-trigger-chevron,
+  .acp-eff-value > span,
+  .acp-eff-value > [data-current=true],
   .acp-eff-glyph i {
     transition: none;
   }

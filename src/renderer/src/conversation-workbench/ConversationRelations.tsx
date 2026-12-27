@@ -211,7 +211,7 @@ export function ConversationRelations({ relations, onOpenRelatedThread, onStopSu
     {current.length > 0 && list(current)}
     {previous.length > 0 && <div className="conversation-related-history">
       <button type="button" aria-expanded={historyOpen} aria-controls={historyId} onClick={() => setHistoryOpen((v) => !v)} className="inline-flex w-full cursor-pointer items-center gap-1.5 text-left">
-        <ChevronRight size={14} aria-hidden="true" className={`shrink-0 transition-transform duration-150 ${historyOpen ? 'rotate-90' : ''}`} />
+        <ChevronRight size={14} aria-hidden="true" className="my-disclosure-chevron" data-open={historyOpen} />
         <span className="my-item-title">之前的智能体</span>
         {failures > 0 && <span className="conversation-related-state" data-state="failed">
           <CircleAlert size={13} aria-hidden="true" />{failures} 项失败
@@ -280,8 +280,8 @@ export function ConversationSubagentBar({ relations, onOpenRelatedThread, onStop
           {agents.map((item, index) => (
             <li
               key={item.id}
-              className="my-stagger-item"
-              style={{ '--my-stagger-delay': `${Math.min(index, 6) * 45}ms` } as CSSProperties}
+              className={agents.length <= 40 ? 'my-stagger-item' : undefined}
+              style={agents.length <= 40 ? { '--my-stagger-delay': `calc(${Math.min(index, 5)} * var(--my-motion-press))` } as CSSProperties : undefined}
             >
               <ConversationLifecycleCard
                 compact

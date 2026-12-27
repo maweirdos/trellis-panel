@@ -419,7 +419,7 @@ Both the global `Ctrl+K` palette (`src/renderer/src/my/CommandPalette.tsx`) and 
 
 - Always delegate visibility to `<Modal open={open} bare>` so `usePresence` exit animations (`115ms`) run intact; never short-circuit `if (!open) return null` outside `<Modal>`.
 - Provide category filtering via shared `Tabs` (`.my-tabs-indicator` spring pill), inline entity drill-down chips (`Tab` to enter entity actions, `Backspace` on empty query or first `Esc` to pop back, second `Esc` to close), IME composition guards on all key handlers, trailing active-row action verbs, and a compact `.my-kbd` shortcut footer.
-- Render structured entity previews in a detached right-side `.my-command-preview` card (`268px`, hidden `< 900px`) with `70ms` selection debounce, `130ms` `backwards` focus-fade ending strictly at `transform: none; filter: none`, and `ResizeObserver`-driven `170ms` results-container height morphing (disabled under `prefers-reduced-motion: reduce`).
+- Render structured entity previews in a detached right-side `.my-command-preview` card (`268px`, hidden `< 900px`) with `70ms` selection debounce, `130ms` `backwards` focus-fade ending strictly at `transform: none; filter: none`, and `ResizeObserver`-driven `185ms` results-container height morphing (disabled under `prefers-reduced-motion: reduce`).
 
 ---
 

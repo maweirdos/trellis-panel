@@ -13,7 +13,7 @@ import {
 import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type MutableRefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { PriorityIcon, StateGroupIcon } from '@/my/icons'
-import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
+import { usePresence } from '@/my/motion'
 import type { Issue, Member, Priority, WorkItemState } from '@/my/types'
 import { Avatar, DropdownDivider, DropdownHeader, DropdownItem, useGlideHighlight } from '@/my/ui'
 import { useApp } from '@/store'
@@ -81,7 +81,7 @@ export function WorkItemContextMenu({
   const escId = useId()
 
   const active = Boolean(target)
-  const presence = usePresence(active, MOTION_POP_EXIT_MS)
+  const presence = usePresence(active)
   const lastTargetRef = useRef<WorkItemContextTarget | null>(null)
   if (target) lastTargetRef.current = target
   const rendered = target ?? lastTargetRef.current

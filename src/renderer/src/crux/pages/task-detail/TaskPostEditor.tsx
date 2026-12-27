@@ -25,7 +25,7 @@ function PostConflictDisclosure({ content }: { content: string }): JSX.Element {
   const [open, setOpen] = useState(false)
   return <div>
     <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
       <span>查看当前正文</span>
     </button>
     <DisclosureGrid open={open}><div className="task-post-conflict-content my-chat-prose"><MarkdownView content={content} /></div></DisclosureGrid>

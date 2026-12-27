@@ -5,8 +5,6 @@ import {
   RefreshCw,
   Terminal,
   Activity,
-  Copy,
-  Check,
   Loader2,
   X,
   ShieldCheck,
@@ -15,7 +13,11 @@ import {
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { api, hasIpc } from '@/api'
 import { knowledgeStatusLabel, useProjectKnowledge } from '@/knowledge/bridge'
-import { Button, Checkbox, DisclosureGrid, Modal, ModalPresence } from '@/my/ui'
+import { observeBrandMotion } from '@/my/brand/motion-visibility'
+import {
+  Button, Checkbox, CopyMorphIcon, DisclosureGrid, KnockIndicator, LazyStage, Modal,
+  ModalPresence, NumberTicker, Segmented, useRetainedValue
+} from '@/my/ui'
 import { useApp } from '@/store'
 import { relTime } from '@/utils/format'
 import { useInteractionGuard } from '@/utils/interaction-scope'
@@ -30,15 +32,72 @@ import type {
 } from '@shared/types'
 import { PreferenceRow, PreferenceSection } from '@workspace/controls/PreferenceSection'
 
-function GatewayDisclosure({ label, ariaLabel, className = 'text-my-xs text-my-tertiary', labelClassName = '', children }: { label: string; ariaLabel?: string; className?: string; labelClassName?: string; children: ReactNode }): JSX.Element {
+function GatewayDisclosure({ label, ariaLabel, className = 'text-my-xs text-my-tertiary', labelClassName = '', children, rows }: {
+  label: string
+  ariaLabel?: string
+  className?: string
+  labelClassName?: string
+  children: ReactNode
+  rows?: number
+}): JSX.Element {
   const [open, setOpen] = useState(false)
   return <div className={className}>
-    <button type="button" aria-label={ariaLabel} className={`inline-flex items-center gap-1 text-left transition-colors hover:text-my-primary ${labelClassName}`.trim()} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
-      <span>{label}</span>
+    <button type="button" aria-label={ariaLabel} className={clsx('inline-flex max-w-full items-center gap-1 rounded-my-base text-left transition-colors duration-fast ease-out hover:text-my-primary active:bg-my-layer-transparent-active active:duration-press', labelClassName)} aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+      <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
+      <span className="min-w-0">{label}</span>
     </button>
-    <DisclosureGrid open={open}>{children}</DisclosureGrid>
+    <DisclosureGrid open={open} animated={rows === undefined || rows <= 40}>{children}</DisclosureGrid>
   </div>
+}
+
+function GatewayFeedback({ children }: { children: ReactNode }): JSX.Element {
+  const retained = useRetainedValue(children || null)
+  return <DisclosureGrid open={Boolean(children)} mode="flow">{retained}</DisclosureGrid>
+}
+
+function GatewayLogDetails({ log }: { log: GatewayStatus['recentLogs'][number] }): JSX.Element {
+  const input = useMemo(() => log.input && Object.keys(log.input).length ? JSON.stringify(log.input, null, 2) : '', [log.input])
+  const rows = 1 + (input ? input.split('\n', 41).length : 0) + (log.responsePreview?.split('\n', 41).length ?? 0)
+  return (
+    <GatewayDisclosure label="调用详情" className="mt-2 text-my-tertiary" rows={rows}>
+      <div className="mt-2 space-y-2">
+        <p>上游：{log.upstreamId || 'gateway'}</p>
+        {input && <pre className="whitespace-pre-wrap break-all font-mono">入参：{input}</pre>}
+        {log.responsePreview && <pre className="whitespace-pre-wrap break-all font-mono">响应：{log.responsePreview}</pre>}
+      </div>
+    </GatewayDisclosure>
+  )
+}
+
+function editorConfigs(scriptPath: string, root: string) {
+  return [
+    {
+      label: 'Claude Code (.mcp.json)',
+      format: 'JSON',
+      text: JSON.stringify({ mcpServers: { 'crux-gateway': { command: 'node', args: [scriptPath, '--root', root] } } }, null, 2)
+    },
+    {
+      label: 'Codex (~/.codex/config.toml)',
+      format: 'TOML',
+      text: `[mcp_servers.crux-gateway]\ncommand = "node"\nargs = ["${scriptPath}", "--root", "${root}"]`
+    }
+  ]
+}
+
+function GatewayOnline(): JSX.Element {
+  const ref = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (ref.current) return observeBrandMotion(ref.current)
+  }, [])
+  return (
+    <span ref={ref} aria-hidden="true" className="inline-flex [&[data-motion=paused]_.my-signal-pulse::after]:hidden">
+      <KnockIndicator mode="online" tone="success" />
+    </span>
+  )
+}
+
+function PendingIcon(): JSX.Element {
+  return <span className="my-page-loading-indicator inline-flex" aria-hidden="true"><Loader2 size={12} className="motion-safe:animate-spin" /></span>
 }
 
 export function GatewayPage(): JSX.Element {
@@ -277,18 +336,22 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
   })
 
   const recentLogs = gatewayStatus?.recentLogs || []
+  const online = gatewayStatus?.running && !statusError && !loadingStatus
+  const statusLabel = !hasIpc ? '桌面功能不可用' : statusError ? '状态待确认' : loadingStatus ? '读取中' : gatewayStatus ? gatewayStatus.running ? '运行中' : '已停止' : '状态未知'
 
   return (
-    <div className="preferences-page min-w-0">
+    <LazyStage loading={loadingStatus && !gatewayStatus && !statusError} label="正在读取网关状态"
+      layout="flow" variant="page" contentClassName="preferences-page" animateOnlyAfterLoad>
+      <div className="min-w-0">
       <PreferenceSection id="gateway-connection" title="连接">
         <PreferenceRow label="网关状态" hint={gatewayStatus ? gatewayStatus.transport : undefined}>
-          <span role="status" className={clsx('my-chip', gatewayStatus?.running && !statusError && !loadingStatus ? 'bg-my-success-subtle text-my-success-text' : 'bg-my-layer-3 text-my-tertiary')}>
-            {loadingStatus ? <Loader2 size={12} className="animate-spin" /> : <Activity size={12} />}
-            {!hasIpc ? '桌面功能不可用' : statusError ? '状态待确认' : loadingStatus ? '正在读取状态' : gatewayStatus ? gatewayStatus.running ? '运行中' : '已停止' : '状态未知'}
+          <span role="status" className={clsx('my-chip transition-colors duration-fast ease-out', online ? 'bg-my-success-subtle text-my-success-text' : 'bg-my-layer-3 text-my-tertiary')}>
+            <span className="inline-flex w-3 justify-center">{online ? <GatewayOnline /> : <Activity size={12} />}</span>
+            {statusLabel}
           </span>
           {hasIpc && !root && <span className="my-chip bg-my-layer-3 text-my-tertiary">未打开项目</span>}
-          <Button variant="outline" size="sm" onClick={loadStatus} disabled={!canReadStatus || loadingStatus}>
-            <RefreshCw size={12} className={clsx(loadingStatus && 'animate-spin')} />
+          <Button variant="outline" size="sm" onClick={loadStatus} disabled={!canReadStatus || loadingStatus} aria-busy={loadingStatus}>
+            <RefreshCw size={12} className={loadingStatus ? 'motion-safe:animate-spin' : undefined} style={{ animationDelay: 'var(--my-motion-loading-delay)' }} />
             刷新
           </Button>
         </PreferenceRow>
@@ -303,25 +366,25 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
           </Button>
         </PreferenceRow>
         <PreferenceRow label="AI 编辑器">
-          <Button variant="outline" size="sm" onClick={handleOpenMountModal} disabled={!root || !actionsAvailable || installingMcp || typeof api?.kbMcpInstall !== 'function'}>
-            {installingMcp ? <Loader2 size={12} className="animate-spin" /> : <Terminal size={12} />}
-            {installingMcp ? '正在生成配置' : '接入 AI 编辑器'}
+          <Button variant="outline" size="sm" onClick={handleOpenMountModal} aria-busy={installingMcp} disabled={!root || !actionsAvailable || installingMcp || typeof api?.kbMcpInstall !== 'function'}>
+            {installingMcp ? <PendingIcon /> : <Terminal size={12} />}
+            接入 AI 编辑器
           </Button>
         </PreferenceRow>
       </PreferenceSection>
 
-      {statusError && (
-        <div role="alert" className="flex items-start gap-3 rounded-my-base border border-my-line p-3 text-my-xs">
+      <GatewayFeedback>{statusError && (
+        <div role="alert" className="mt-3 flex items-start gap-3 rounded-my-base border border-my-line p-3 text-my-xs">
           <AlertTriangle size={15} className="mt-0.5 shrink-0 text-my-danger-text" />
           <div className="min-w-0 flex-1">
             <div className="text-my-primary">{gatewayStatus ? '刷新失败，保留上次网关记录' : '无法读取网关状态'}</div>
             <GatewayDisclosure label="错误详情" className="mt-1 text-my-tertiary"><p className="mt-1 whitespace-pre-wrap break-words">{statusError}</p></GatewayDisclosure>
           </div>
-          <Button variant="outline" size="sm" onClick={loadStatus} disabled={loadingStatus}>{loadingStatus ? '读取中' : '重试'}</Button>
+          <Button variant="outline" size="sm" onClick={loadStatus} disabled={loadingStatus} aria-busy={loadingStatus}>重试</Button>
         </div>
-      )}
-      {actionError && (
-        <div role="alert" className="flex items-start gap-3 rounded-my-base border border-my-line p-3 text-my-xs">
+      )}</GatewayFeedback>
+      <GatewayFeedback>{actionError && (
+        <div role="alert" className="mt-3 flex items-start gap-3 rounded-my-base border border-my-line p-3 text-my-xs">
           <AlertTriangle size={15} className="mt-0.5 shrink-0 text-my-danger-text" />
           <div className="min-w-0 flex-1">
             <div className="text-my-primary">{actionError.kind === 'mount' ? '接入配置生成失败' : '上游连通性测试失败'}</div>
@@ -329,11 +392,12 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
           </div>
           <Button variant="outline" size="sm" disabled={!actionsAvailable || installingMcp || !!testingUpstreamId} onClick={() => actionError.kind === 'mount' ? void handleOpenMountModal() : actionError.upstreamId && void handleTestUpstream(actionError.upstreamId)}>重试</Button>
         </div>
-      )}
+      )}</GatewayFeedback>
+      </div>
       {!gatewayStatus && !statusError && (
         <div role="status" className="flex items-center gap-3 rounded-my-base border border-my-line p-4 text-my-sm text-my-tertiary">
-          {loadingStatus ? <Loader2 size={18} className="shrink-0 animate-spin" /> : <Terminal size={18} className="shrink-0" />}
-          <span>{!hasIpc ? '网关需在桌面应用中使用' : !canReadStatus ? '请重启桌面应用以加载网关' : loadingStatus ? '正在读取网关状态…' : '尚未读取网关状态'}</span>
+          <Terminal size={18} className="shrink-0" />
+          <span>{!hasIpc ? '请连接桌面应用' : !canReadStatus ? '请重启桌面应用以加载网关' : '尚未读取网关状态'}</span>
         </div>
       )}
       {gatewayStatus && <>
@@ -363,10 +427,11 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
               <Button
                 variant="outline" size="sm"
                 onClick={() => handleTestUpstream(service.id)}
+                aria-busy={testingUpstreamId === service.id}
                 disabled={!canTestUpstream || (service.id === 'weknora' ? knowledge.context?.scope.status !== 'ok' : !upstream?.enabled)}
               >
-                {testingUpstreamId === service.id ? <Loader2 size={12} className="animate-spin" /> : <Activity size={12} />}
-                {testingUpstreamId === service.id ? '探测中' : '探测'}
+                {testingUpstreamId === service.id ? <PendingIcon /> : <Activity size={12} />}
+                探测
               </Button>
               {service.id === 'weknora' && <Button variant="ghost" size="sm" onClick={() => setPage('integrations')}>配置</Button>}
 
@@ -374,20 +439,20 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
           })}
         </PreferenceSection>
 
-        <PreferenceSection id="gateway-tools" title="工具" action={<span className="text-my-xs tabular-nums text-my-tertiary">{filteredTools.length} 个工具</span>}>
+        <PreferenceSection id="gateway-tools" title="工具" action={<span className="text-my-xs tabular-nums text-my-tertiary"><NumberTicker value={filteredTools.length} /> 个工具</span>}>
           <PreferenceRow label="分类">
-            <div className="my-segmented preference-choices" role="group" aria-label="工具分类">
+            <Segmented value={categoryFilter} className="preference-choices tabular-nums" ariaLabel="工具分类">
               {([
                 ['all', `全部 (${tools.length})`],
                 ['knowledge', `知识库 (${tools.filter((tool) => tool.upstreamId === 'local-kb' || tool.upstreamId === 'weknora').length})`],
                 ['project', `项目 (${tools.filter((tool) => tool.upstreamId === 'project').length})`]
               ] as const).map(([category, label]) => <button key={category} type="button" aria-pressed={categoryFilter === category} onClick={() => setCategoryFilter(category)} className="my-segment">{label}</button>)}
-            </div>
+            </Segmented>
           </PreferenceRow>
           {filteredTools.length === 0 && <div className="py-4 text-my-sm text-my-tertiary">当前分类没有工具</div>}
           {filteredTools.map((tool) => <div key={tool.name} className="preference-row">
             <div className="preference-row-label space-y-2">
-              <GatewayDisclosure label={tool.name} className="text-my-xs font-normal text-my-secondary" labelClassName="my-item-title break-all font-mono">
+              <GatewayDisclosure label={tool.name} rows={Object.keys(tool.parameters).length} className="text-my-xs font-normal text-my-secondary" labelClassName="my-item-title break-all font-mono">
                 <div className="mt-3 space-y-3">
                   <p className="my-item-description">{tool.description}</p>
                   {Object.keys(tool.parameters).length === 0 ? <p className="text-my-tertiary">无参数</p> : <dl className="space-y-2">
@@ -414,8 +479,10 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
         </PreferenceSection>
 
         <PreferenceSection id="gateway-audit" title="调用记录" action={<div className="flex items-center gap-2">
-          <span className="text-my-xs tabular-nums text-my-tertiary">累计 {gatewayStatus.totalQueries} 次调用</span>
-          <button type="button" className="my-icon-control" onClick={loadStatus} disabled={!canReadStatus || loadingStatus} aria-label="刷新调用记录"><RefreshCw size={12} className={clsx(loadingStatus && 'animate-spin')} /></button>
+          <span className="text-my-xs tabular-nums text-my-tertiary">累计 <NumberTicker value={gatewayStatus.totalQueries} /> 次调用</span>
+          <button type="button" className="my-icon-control" onClick={loadStatus} disabled={!canReadStatus || loadingStatus} aria-label="刷新调用记录" aria-busy={loadingStatus}>
+            <RefreshCw size={12} className={loadingStatus ? 'motion-safe:animate-spin' : undefined} style={{ animationDelay: 'var(--my-motion-loading-delay)' }} />
+          </button>
         </div>}>
           {recentLogs.length === 0 ? <p className="py-4 text-my-sm text-my-tertiary">暂无调用记录</p> : <div className="divide-y divide-my-line">
             {recentLogs.map((log) => <div key={log.id} className="py-4 text-my-xs">
@@ -427,13 +494,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                 <div className="flex items-center gap-2 text-my-tertiary"><span className="font-mono tabular-nums">{log.elapsedMs}ms</span><span>{relTime(log.timestamp)}</span></div>
               </div>
               {log.error && <p className="mt-2 break-words text-my-danger-text">{log.error}</p>}
-              <GatewayDisclosure label="调用详情" className="mt-2 text-my-tertiary">
-                <div className="mt-2 space-y-2">
-                  <p>上游：{log.upstreamId || 'gateway'}</p>
-                  {log.input && Object.keys(log.input).length > 0 && <pre className="whitespace-pre-wrap break-all font-mono">入参：{JSON.stringify(log.input, null, 2)}</pre>}
-                  {log.responsePreview && <pre className="whitespace-pre-wrap break-all font-mono">响应：{log.responsePreview}</pre>}
-                </div>
-              </GatewayDisclosure>
+              <GatewayLogDetails log={log} />
             </div>)}
           </div>}
         </PreferenceSection>
@@ -456,17 +517,14 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
               </button>
             </div>
 
-            <div className="my-scrollbar min-h-0 overflow-y-auto p-5 space-y-4" style={{ scrollbarGutter: 'stable' }}>
-              <p className="my-item-description">{tool.description}</p>
+            <div className="my-scrollbar min-h-0 overscroll-contain p-5 space-y-4">
               {tool.securityRule && <p className="text-my-xs text-my-warning-text">{tool.securityRule}</p>}
 
               {/* 参数输入 */}
               <div className="space-y-3">
                 <h4 className="text-my-xs font-medium text-my-primary">调用参数</h4>
                 {Object.keys(tool.parameters).length === 0 ? (
-                  <div className="rounded-my-base border border-my-line bg-my-canvas p-3 text-my-xs text-my-tertiary">
-                    该工具为无参工具，直接点击下方“执行调用”即可。
-                  </div>
+                  <div className="text-my-xs text-my-tertiary">无参数</div>
                 ) : (
                   Object.entries(tool.parameters).map(([pName, pMeta]) => (
                     <div key={pName} className="space-y-1">
@@ -485,7 +543,6 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                           value={toolArgs[pName] || ''}
                           onChange={(e) => setToolArgs({ ...toolArgs, [pName]: e.target.value })}
                           className="w-full rounded-my-base border border-my-line bg-my-surface-1 p-2.5 font-mono text-my-xs text-my-primary outline-none placeholder:text-my-placeholder focus:border-my-line-accent"
-                          placeholder="输入 SQL 语句，例如 SELECT * FROM t_order LIMIT 5"
                         />
                       ) : (
                         <input
@@ -495,7 +552,6 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                           value={toolArgs[pName] || ''}
                           onChange={(e) => setToolArgs({ ...toolArgs, [pName]: e.target.value })}
                           className="my-input font-mono text-my-sm"
-                          placeholder={`输入 ${pName}`}
                         />
                       )}
                     </div>
@@ -506,32 +562,30 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
               {/* 快捷测试按钮提示 */}
               {tool.name === 'kb_search' && (
                 <div className="flex items-center gap-2 text-my-xs text-my-tertiary">
-                  <span>快捷填入:</span>
-                  <button
+                  <Button
+                    variant="ghost" size="sm"
                     disabled={executingTool}
                     onClick={() => setToolArgs({ query: '项目规范', library: 'spec' })}
-                    className="underline hover:text-my-secondary"
                   >
                     检索规范库
-                  </button>
-                  <span>·</span>
-                  <button
+                  </Button>
+                  <Button
+                    variant="ghost" size="sm"
                     disabled={executingTool}
                     onClick={() => setToolArgs({ query: '归档任务', library: 'archive' })}
-                    className="underline hover:text-my-secondary"
                   >
                     检索归档库
-                  </button>
+                  </Button>
                 </div>
               )}
 
               {/* 调试执行结果 */}
-              {executionError && <div role="alert" className="rounded-my-base border border-my-line p-3 text-my-xs text-my-danger-text"><span>执行失败，可重试调用</span><GatewayDisclosure label="错误详情" className="mt-1"><p className="whitespace-pre-wrap break-words">{executionError}</p></GatewayDisclosure></div>}
-              {testResult && (
+              <GatewayFeedback key={tool.name}>
+              {executionError ? <div role="alert" className="rounded-my-base border border-my-line p-3 text-my-xs text-my-danger-text"><span>执行失败，可重试调用</span><GatewayDisclosure label="错误详情" className="mt-1"><p className="whitespace-pre-wrap break-words">{executionError}</p></GatewayDisclosure></div> : testResult && (
                 <div role={testResult.ok ? 'status' : 'alert'} className="space-y-2 border-t border-my-line pt-3">
                   <div className="flex items-center justify-between">
                     <span className="text-my-xs font-medium text-my-primary">执行结果</span>
-                    <span className="font-mono text-my-xs tabular-nums text-my-success-text">
+                    <span className="font-mono text-my-xs tabular-nums text-my-secondary">
                       耗时: {testResult.elapsedMs}ms
                     </span>
                   </div>
@@ -539,12 +593,12 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                     <div className="rounded-my-base border border-my-line-danger bg-my-danger-subtle p-3 text-my-xs text-my-danger-text space-y-1">
                       <div className="flex items-center gap-1.5 font-medium">
                         <AlertTriangle size={14} />
-                        <span>网关安全防线触发：执行被拦截！</span>
+                        <span>安全策略已拦截</span>
                       </div>
                       <p>{testResult.error}</p>
                     </div>
                   ) : testResult.ok ? (
-                    <pre className="max-h-60 overflow-y-auto rounded-my-base border border-my-line bg-my-canvas p-3 font-mono text-my-xs text-my-secondary leading-relaxed">
+                    <pre className="my-scrollbar max-h-60 overscroll-contain whitespace-pre-wrap break-all rounded-my-base border border-my-line bg-my-canvas p-3 font-mono text-my-xs text-my-secondary leading-relaxed">
                       {JSON.stringify(testResult.result, null, 2)}
                     </pre>
                   ) : (
@@ -554,14 +608,15 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                   )}
                 </div>
               )}
+              </GatewayFeedback>
             </div>
 
             <div className="flex shrink-0 justify-end gap-2 border-t border-my-line px-5 py-3">
               <Button variant="ghost" onClick={closeDebugger}>
                 关闭
               </Button>
-              <Button variant="primary" onClick={handleExecuteTool} disabled={executingTool || !actionsAvailable}>
-                {executingTool ? <Loader2 size={12} className="animate-spin" /> : <Play size={12} />}
+              <Button variant="primary" onClick={handleExecuteTool} disabled={executingTool || !actionsAvailable} aria-busy={executingTool}>
+                {executingTool ? <PendingIcon /> : <Play size={12} />}
                 <span>{executingTool ? '正在执行' : executionError || testResult && !testResult.ok ? '重试调用' : '执行调用'}</span>
               </Button>
             </div>
@@ -585,8 +640,8 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
               </button>
             </div>
 
-            <div className="my-scrollbar min-h-0 overflow-y-auto p-5 space-y-4 text-my-xs" style={{ scrollbarGutter: 'stable' }}>
-              {securityError && <div role="alert" className="rounded-my-base border border-my-line p-3 text-my-danger-text">{securityError}</div>}
+            <div className="my-scrollbar min-h-0 overscroll-contain p-5 space-y-4 text-my-xs">
+              <GatewayFeedback>{securityError && <div role="alert" className="rounded-my-base border border-my-line p-3 text-my-danger-text">{securityError}</div>}</GatewayFeedback>
               <div className="flex items-center justify-between rounded-my-base border border-my-line bg-my-canvas p-3">
                 <div>
                   <div className="my-item-title">SQL 只读安全拦截</div>
@@ -610,7 +665,6 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                   onChange={(e) => setSecurityForm({ ...securityForm, timeoutMs: Number(e.target.value) || 2000 })}
                   className="my-input"
                 />
-                <p className="my-item-description">超过设定时间立即熔断返回，防止外部服务慢拖垮 AI 编辑器</p>
               </div>
 
               <div className="space-y-1">
@@ -623,7 +677,6 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
                   onChange={(e) => setSecurityForm({ ...securityForm, maxResponseChars: Number(e.target.value) || 12000 })}
                   className="my-input"
                 />
-                <p className="my-item-description">限制单次工具返回的最大字符数，防止超大表查询撑爆模型上下文</p>
               </div>
             </div>
 
@@ -631,7 +684,7 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
               <Button variant="ghost" onClick={closeSecurity}>
                 取消
               </Button>
-              <Button variant="primary" onClick={handleSaveSecurity} disabled={savingSecurity || !actionsAvailable}>
+              <Button variant="primary" onClick={handleSaveSecurity} disabled={savingSecurity || !actionsAvailable} aria-busy={savingSecurity}>
                 {savingSecurity ? '正在保存' : securityError ? '重试保存' : '保存策略'}
               </Button>
             </div>
@@ -655,82 +708,33 @@ function GatewayWorkspace({ root }: { root: string }): JSX.Element {
               </button>
             </div>
 
-            <div className="my-scrollbar min-h-0 overflow-y-auto p-5 space-y-4 text-my-xs" style={{ scrollbarGutter: 'stable' }}>
-              <div className="rounded-my-base border border-my-line-success bg-my-success-subtle p-3 text-my-success-text leading-relaxed">
-                网关脚本已就绪：<br />
-                <code className="font-mono text-my-xs break-all">{mountResult.scriptPath}</code>
-              </div>
-
-              {/* Claude Code */}
-              <div className="rounded-my-base border border-my-line bg-my-canvas p-3">
-                <div className="flex items-center justify-between">
-                  <span className="my-item-title">Claude Code (.mcp.json)</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={copyFeedback.status === 'copying'}
-                    onClick={() =>
-                      copySnippet(
-                        'claude',
-                        JSON.stringify(
-                          {
-                            mcpServers: {
-                              'crux-gateway': {
-                                command: 'node',
-                                args: [mountResult.scriptPath, '--root', snapshot?.meta.root || '.']
-                              }
-                            }
-                          },
-                          null,
-                          2
-                        )
-                      )
-                    }
-                  >
-                    {copiedKey === 'claude' && copyFeedback.status === 'copied' ? <Check size={12} className="text-my-success-text" /> : <Copy size={12} />}
-                    <span>{copiedKey === 'claude' && copyFeedback.status === 'copied' ? '已复制' : copiedKey === 'claude' && copyFeedback.status === 'copying' ? '复制中' : '复制 JSON'}</span>
-                  </Button>
-                </div>
-                <pre className="mt-2 overflow-x-auto rounded-my-base border border-my-line bg-my-canvas p-2 font-mono text-my-xs text-my-secondary">
-{`{
-  "mcpServers": {
-    "crux-gateway": {
-      "command": "node",
-      "args": ["${mountResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]
-    }
-  }
-}`}
-                </pre>
-              </div>
-
-              {/* Codex */}
-              <div className="rounded-my-base border border-my-line bg-my-canvas p-3">
-                <div className="flex items-center justify-between">
-                  <span className="my-item-title">Codex (~/.codex/config.toml)</span>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={copyFeedback.status === 'copying'}
-                    onClick={() =>
-                      copySnippet(
-                        'codex',
-                        `[mcp_servers.crux-gateway]\ncommand = "node"\nargs = ["${mountResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]`
-                      )
-                    }
-                  >
-                    {copiedKey === 'codex' && copyFeedback.status === 'copied' ? <Check size={12} className="text-my-success-text" /> : <Copy size={12} />}
-                    <span>{copiedKey === 'codex' && copyFeedback.status === 'copied' ? '已复制' : copiedKey === 'codex' && copyFeedback.status === 'copying' ? '复制中' : '复制 TOML'}</span>
-                  </Button>
-                </div>
-                <pre className="mt-2 overflow-x-auto rounded-my-base border border-my-line bg-my-canvas p-2 font-mono text-my-xs text-my-secondary">
-{`[mcp_servers.crux-gateway]
-command = "node"
-args = ["${mountResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]`}
-                </pre>
-              </div>
+            <div className="my-scrollbar min-h-0 overscroll-contain p-5 space-y-4 text-my-xs">
+              <code className="block break-all font-mono text-my-secondary">{mountResult.scriptPath}</code>
+              {editorConfigs(mountResult.scriptPath, root || '.').map(({ label, format, text }) => {
+                const status = copiedKey === format ? copyFeedback.status : 'idle'
+                return (
+                  <div key={format} className="rounded-my-base border border-my-line bg-my-canvas p-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="my-item-title break-all">{label}</span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={copyFeedback.status === 'copying'}
+                        aria-busy={status === 'copying'}
+                        onClick={() => void copySnippet(format, text)}
+                      >
+                        <CopyMorphIcon size={12} copied={status === 'copied'} error={status === 'error'} />
+                        复制 {format}
+                        <span role="status" className="sr-only">{status === 'copied' ? '已复制' : ''}</span>
+                      </Button>
+                    </div>
+                    <pre className="mt-2 overflow-x-auto overscroll-x-contain p-2 font-mono text-my-xs text-my-secondary">{text}</pre>
+                  </div>
+                )
+              })}
             </div>
 
-            {copyFeedback.status === 'error' && <p role="alert" className="px-5 pb-3 text-my-xs text-my-danger-text">复制失败，请重试或选中文本复制。</p>}
+            <GatewayFeedback>{copyFeedback.status === 'error' && <p role="alert" className="px-5 pb-3 text-my-xs text-my-danger-text">复制失败，请重试或选中文本复制。</p>}</GatewayFeedback>
             <div className="flex shrink-0 justify-end border-t border-my-line px-5 py-3">
               <Button variant="primary" onClick={() => setShowMountModal(false)}>
                 完成
@@ -740,6 +744,6 @@ args = ["${mountResult.scriptPath}", "--root", "${snapshot?.meta.root || '.'}"]`
         </Modal>
         )}
       </ModalPresence>
-    </div>
+    </LazyStage>
   )
 }

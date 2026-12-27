@@ -1,51 +1,62 @@
-@keyframes bot-assistant-drawer-in {
-  from {
-    opacity: 0;
-    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.bot-assistant-region {
+  --bot-drawer-width: 344px;
+  flex: none;
+  display: grid;
+  grid-template-columns: var(--bot-drawer-width);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  transition: grid-template-columns var(--my-motion-normal) var(--my-ease-out);
 }
 
-@keyframes bot-assistant-drawer-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
+.bot-assistant-region[data-state='closing'] {
+  grid-template-columns: 0px;
+  pointer-events: none;
+  transition-duration: var(--my-motion-exit);
+  transition-timing-function: var(--my-ease-exit);
+}
+
+@starting-style {
+  .bot-assistant-region {
+    grid-template-columns: 0px;
   }
 }
 
 .bot-assistant-drawer {
-  width: 344px;
-  min-width: 312px;
-  max-width: 380px;
-  flex-shrink: 0;
+  width: var(--bot-drawer-width);
+  min-width: 0;
   display: flex;
   flex-direction: column;
   min-height: 0;
   background: var(--my-bg-sidebar);
   border-left: 1px solid var(--my-border-subtle);
-  animation: bot-assistant-drawer-in var(--my-motion-normal) var(--my-ease-spring) backwards;
-}
-
-.bot-assistant-drawer[data-state='closing'] {
-  pointer-events: none;
-  animation: bot-assistant-drawer-out var(--my-motion-exit) var(--my-ease-exit) both;
 }
 
 @media (max-width: 1100px) {
-  .bot-assistant-drawer {
+  .bot-assistant-region {
+    --bot-drawer-width: 100%;
     position: absolute;
     inset: 0 0 0 auto;
-    z-index: var(--my-z-panel, 30);
+    z-index: var(--my-z-inspector);
     width: min(360px, 100%);
-    max-width: 100%;
     box-shadow: var(--my-shadow-overlay-200);
+    transition:
+      opacity var(--my-motion-normal) var(--my-ease-spring),
+      transform var(--my-motion-normal) var(--my-ease-spring);
+  }
+
+  .bot-assistant-region[data-state='closing'] {
+    grid-template-columns: 100%;
+    opacity: 0;
+    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
+  }
+
+  @starting-style {
+    .bot-assistant-region {
+      grid-template-columns: 100%;
+      opacity: 0;
+      transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
+    }
   }
 }
 
@@ -54,6 +65,8 @@
   min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
 }
 
 .bot-attention-dot {
@@ -89,13 +102,15 @@
     border-color var(--my-motion-fast) var(--my-ease-out);
 }
 
-.bot-status-pill:hover {
+.bot-status-pill:hover,
+.bot-status-pill:focus-visible {
   background: var(--my-bg-layer-transparent-hover);
   border-color: var(--my-border-strong);
   color: var(--my-txt-primary);
 }
 
-.bot-status-pill:active {
+.bot-status-pill:active,
+.bot-status-pill[aria-expanded='true'] {
   background: var(--my-bg-layer-transparent-active);
 }
 
@@ -183,6 +198,13 @@
   color: var(--my-txt-primary);
 }
 
+.bot-status-pill:active,
+.bot-suggestion-row:active,
+.bot-suggestion-row:active > svg,
+.bot-suggestion-refresh:active {
+  transition-duration: var(--my-motion-press);
+}
+
 @media (hover: none) {
   .bot-suggestion-refresh {
     opacity: 1;
@@ -194,10 +216,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bot-assistant-drawer,
-  .bot-assistant-drawer[data-state='closing'] {
-    animation: none;
-  }
+  .bot-assistant-region,
+  .bot-assistant-region[data-state='closing'],
+  .bot-status-pill:active,
+  .bot-suggestion-row:active,
+  .bot-suggestion-row:active > svg,
+  .bot-suggestion-refresh:active,
   .bot-status-pill,
   .bot-suggestion-row,
   .bot-suggestion-row > svg,

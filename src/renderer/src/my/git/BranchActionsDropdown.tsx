@@ -3,7 +3,7 @@ import {
   ArrowDownLeft, ArrowUpRight, ChevronDown, GitBranch,
   GitCommitHorizontal, Loader2, Plus
 } from 'lucide-react'
-import { useMemo, useState, type JSX } from 'react'
+import { Fragment, useMemo, useRef, useState, type JSX } from 'react'
 import { Dropdown, DropdownDivider, DropdownItem, SearchInput, Tooltip } from '@/my/ui'
 import { BranchTree, type BranchTreeSection } from './BranchTree'
 
@@ -69,6 +69,7 @@ export function BranchActionsDropdown({
   quickActions,
   showCommitAction = false
 }: BranchActionsDropdownProps): JSX.Element {
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const [query, setQuery] = useState('')
   const normalized = query.trim().toLowerCase()
 
@@ -151,8 +152,12 @@ export function BranchActionsDropdown({
     [filteredSections]
   )
 
-  const syncActions = filteredActions.filter((a) => a.group === 'sync')
-  const branchActions = filteredActions.filter((a) => a.group === 'branch')
+  const runAction = (close: () => void, action: () => void): void => {
+    // The successor modal must capture the persistent trigger before the menu exits.
+    triggerRef.current?.focus({ preventScroll: true })
+    close()
+    action()
+  }
 
   return (
     <Dropdown
@@ -161,17 +166,21 @@ export function BranchActionsDropdown({
       gap={6}
       width={360}
       disabled={disabled}
-      onOpenChange={(open) => { if (!open) setQuery('') }}
+      className="my-git-branch-anchor"
       trigger={({ open, toggle }) => (
         <button
           type="button"
+          ref={triggerRef}
           className="my-git-branch-selector"
           aria-label={ariaLabel}
           aria-expanded={open}
           aria-haspopup="menu"
           title={triggerTitle}
           disabled={disabled}
-          onClick={toggle}
+          onClick={() => {
+            if (!open) setQuery('')
+            toggle()
+          }}
         >
           <GitBranch size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
           <span className="min-w-0 truncate">{currentLabel}</span>
@@ -193,7 +202,7 @@ export function BranchActionsDropdown({
           )}
           <ChevronDown
             size={12}
-            className={clsx('shrink-0 text-my-icon-tertiary transition-transform', open && 'rotate-180')}
+            className={clsx('shrink-0 text-my-icon-tertiary transition-transform duration-fast ease-out', open && 'rotate-180')}
             aria-hidden="true"
           />
         </button>
@@ -234,54 +243,21 @@ export function BranchActionsDropdown({
             )}
           </div>
 
-          <div className="my-scrollbar max-h-96 overflow-y-auto">
-            {/* Quick Action Group 1: Update / Commit / Push */}
-            {syncActions.length > 0 && (
-              <div className="my-git-quick-actions" role="group" aria-label="快捷同步与提交操作">
-                {syncActions.map((action) => (
-                  <button
-                    key={action.id}
-                    type="button"
-                    className="my-git-quick-action-row"
-                    disabled={action.disabled}
-                    onClick={() => {
-                      close()
-                      action.onRun()
-                    }}
-                  >
-                    <span className="my-git-quick-action-icon" aria-hidden="true">{action.icon}</span>
-                    <span className="min-w-0 flex-1 truncate">{action.label}</span>
-                    {action.badge && <span className="my-git-mr-dirty-pill tabular-nums">{action.badge}</span>}
-                    {action.shortcut && <kbd className="my-git-shortcut-kbd">{action.shortcut}</kbd>}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {/* Quick Action Group 2: New Branch */}
-            {branchActions.length > 0 && (
-              <>
-                {syncActions.length > 0 && <DropdownDivider />}
-                <div className="my-git-quick-actions" role="group" aria-label="分支操作">
-                  {branchActions.map((action) => (
-                    <button
-                      key={action.id}
-                      type="button"
-                      className="my-git-quick-action-row"
-                      disabled={action.disabled}
-                      onClick={() => {
-                        close()
-                        action.onRun()
-                      }}
-                    >
-                      <span className="my-git-quick-action-icon" aria-hidden="true">{action.icon}</span>
-                      <span className="min-w-0 flex-1 truncate">{action.label}</span>
-                      {action.shortcut && <kbd className="my-git-shortcut-kbd">{action.shortcut}</kbd>}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
+          <div className="my-scrollbar flex min-h-0 max-h-96 flex-col gap-0.5 overflow-y-auto">
+            {filteredActions.map((action, index) => (
+              <Fragment key={action.id}>
+                {index > 0 && filteredActions[index - 1].group !== action.group && <DropdownDivider />}
+                <DropdownItem
+                  icon={action.icon}
+                  shortcut={action.shortcut}
+                  disabled={action.disabled}
+                  trailing={action.badge && <span className="my-git-mr-dirty-pill tabular-nums">{action.badge}</span>}
+                  onClick={() => runAction(close, action.onRun)}
+                >
+                  {action.label}
+                </DropdownItem>
+              </Fragment>
+            ))}
 
             {filteredActions.length > 0 && ((allowAllBranches && !normalized && Boolean(onSelectAllBranches)) || totalTreeMatches > 0) && <DropdownDivider />}
 
@@ -306,10 +282,7 @@ export function BranchActionsDropdown({
                 sections={filteredSections}
                 selectedId={selectedId}
                 searchActive={Boolean(normalized)}
-                onSelect={(id) => {
-                  onSelectItem(id)
-                  close()
-                }}
+                onSelect={(id, action) => runAction(close, action?.onClick ?? (() => onSelectItem(id)))}
               />
             ) : filteredActions.length === 0 ? (
               <p className="px-2 py-4 text-center text-my-xs text-my-tertiary">未找到匹配的分支或操作</p>

@@ -2161,10 +2161,6 @@
   color: var(--my-txt-tertiary);
 }
 
-.my-root .conversation-workbench .acp-recent-item[data-selected] .acp-recent-title {
-  font-weight: var(--my-weight-medium);
-}
-
 .conversation-workbench .acp-header-actions > button[aria-pressed='true'] {
   color: var(--my-txt-primary);
   background: var(--my-bg-layer-transparent-active);
@@ -2873,7 +2869,7 @@
 
 .conversation-fork-diagram[data-preview-active='true'] .conversation-fork-svg-surface-isolated,
 .conversation-fork-diagram[data-preview-active='true'] .conversation-fork-svg-surface-shared {
-  animation: fork-preview-pulse 2.2s var(--my-ease-standard) infinite;
+  animation: fork-preview-pulse var(--my-motion-signal) var(--my-ease-standard) infinite;
 }
 
 .conversation-fork-svg-dot-muted {

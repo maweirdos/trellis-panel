@@ -14,14 +14,14 @@ import { CommandPalette } from '@/my/CommandPalette'
 import { useGuideStore } from '@/my/guides/guide-store'
 import { resolveActiveGuideModule } from '@/my/guides/modules'
 import { readGuideContext } from '@/my/guides/router'
-import { MOTION_EXIT_MS, MOTION_PAGE_CROSSFADE_MS, prefersReducedMotion, usePresence } from '@/my/motion'
+import { MOTION_EXIT_MS, MOTION_LOADING_DELAY_MS, MOTION_PAGE_CROSSFADE_MS, prefersReducedMotion, usePresence } from '@/my/motion'
 import { activeModule, getPageNavigation, hasContextNavigation, isSettingsRoute, projectRootKey } from '@/my/navigation'
 import { loadStartupNavigationLocation, saveNavigationLocation } from '@/my/navigation-preferences'
 import { IssuePeek } from '@/my/pages/IssuePeek'
 import { CreateIssueModal } from '@/my/pages/work-items/CreateIssueModal'
 import { rememberVisit } from '@/my/personal-history'
 import { useMy } from '@/my/store'
-import { Button } from '@/my/ui'
+import { Button, useRetainedValue } from '@/my/ui'
 import { useApp, type Page } from '@/store'
 import { useTerminalStore } from '@/terminal/store'
 import { InteractionScope, useInteractionActive } from '@/utils/interaction-scope'
@@ -187,7 +187,7 @@ function useCommittedRouteStage(enabled = true): { stage: RouteStage; showPendin
       setShowPendingBar(false)
       return
     }
-    const timer = window.setTimeout(() => setShowPendingBar(true), 160)
+    const timer = window.setTimeout(() => setShowPendingBar(true), MOTION_LOADING_DELAY_MS)
     return () => window.clearTimeout(timer)
   }, [enabled, isPending])
 
@@ -482,6 +482,7 @@ export function MyApp(): JSX.Element {
   const syncFromSnapshot = useMy((s) => s.syncFromSnapshot)
   const setPaletteOpen = useMy((s) => s.setPaletteOpen)
   const openTaskDir = useApp((s) => s.openTaskDir)
+  const openTaskArchived = useApp((s) => s.openTaskArchived)
   const root = useApp((s) => projectRootKey(s.snapshot?.meta.root))
   const toggleSidebar = useMy((s) => s.toggleSidebar)
   const setCreateIssueOpen = useMy((s) => s.setCreateIssueOpen)
@@ -507,6 +508,25 @@ export function MyApp(): JSX.Element {
     useTerminalStore.getState().setActiveStageScope(nextScope)
   }, [committedStage.page, cruxModule, hasConversationHost])
   const workspace = useApp((s) => s.taskExpandOrigin !== null)
+  const viewerOpen = useApp((s) => s.viewerTabs.length > 0)
+  const shellRef = useRef<HTMLDivElement>(null)
+  const viewerOpener = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => {
+    const shell = shellRef.current
+    if (!shell) return
+    if (viewerOpen) {
+      const focused = document.activeElement
+      viewerOpener.current = focused instanceof HTMLElement && shell.contains(focused) ? focused : null
+      shell.inert = true
+      return
+    }
+    shell.inert = false
+    const opener = viewerOpener.current
+    viewerOpener.current = null
+    if (opener && shell.contains(opener) && !opener.closest('[inert]') && opener.checkVisibility()) {
+      opener.focus({ preventScroll: true })
+    }
+  }, [viewerOpen])
   const sourceRef = useRef<HTMLDivElement>(null)
   const sourceFocus = useRef<HTMLElement | null>(null)
   const sourceScroll = useRef<Array<{ element: HTMLElement; top: number; left: number }>>([])
@@ -558,9 +578,9 @@ export function MyApp(): JSX.Element {
   useEffect(() => scheduleCorePagePreload(), [])
 
   const taskPresence = usePresence(openTaskDir !== null, MOTION_EXIT_MS)
-  const retainedTaskRef = useRef<{ dir: string; workspace: boolean } | null>(null)
-  if (openTaskDir !== null) retainedTaskRef.current = { dir: openTaskDir, workspace }
-  const visibleTask = openTaskDir !== null ? { dir: openTaskDir, workspace } : retainedTaskRef.current
+  const visibleTask = useRetainedValue(openTaskDir === null ? null : {
+    root, dir: openTaskDir, archived: openTaskArchived, workspace
+  })
 
   // Bootstrap owns routing after pending task focus. This shell restores only presentation.
   const navigationRestored = useRef(false)
@@ -692,17 +712,17 @@ export function MyApp(): JSX.Element {
   }, [toggleSidebar])
 
   return (
-    <div className="my-shell-layout flex h-full min-h-0 min-w-0 flex-1">
-      <WorkspaceSidebar />
+    <div ref={shellRef} className="my-shell-layout flex h-full min-h-0 min-w-0 flex-1">
+      <InteractionScope active={!viewerOpen}><WorkspaceSidebar /></InteractionScope>
       <main className="my-workspace-center relative flex min-w-0 flex-1 flex-col overflow-hidden bg-my-surface-1">
         <DevelopmentContextBar />
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         {/* Keep the source instance mounted, with its local tabs/filter/scroll intact. */}
         <div ref={sourceRef} data-page-scroll tabIndex={-1} aria-label="来源工作视图" aria-hidden={workspace || undefined}
           className={`min-h-0 min-w-0 flex-1 overflow-hidden ${workspace ? 'invisible pointer-events-none absolute inset-0' : ''}`}>
-          <InteractionScope active={!workspace}><PageBody stage={committedStage} showPendingBar={showPendingBar} /></InteractionScope>
+          <InteractionScope active={!workspace && !viewerOpen}><PageBody stage={committedStage} showPendingBar={showPendingBar} /></InteractionScope>
         </div>
-        {taskPresence.mounted && visibleTask && (
+        {taskPresence.mounted && visibleTask && visibleTask.root === root && (
           <div
             data-task-presentation={visibleTask.workspace ? 'workspace' : 'preview'}
             data-state={taskPresence.state}
@@ -712,10 +732,16 @@ export function MyApp(): JSX.Element {
           >
             <StartupContentRegion identity={`task:${root}:${visibleTask.dir}:${visibleTask.workspace}`} active={taskPresence.state === 'open'}>
               <LazyStage variant="subview" animateOnlyAfterLoad>
-                <ErrorBoundary key={`${root}:${visibleTask.dir}`}>
-                  <TaskDetail presentation={visibleTask.workspace ? 'workspace' : 'preview'} />
-                  <StartupContentCommit active={taskPresence.state === 'open'} />
-                </ErrorBoundary>
+                <InteractionScope active={openTaskDir !== null && !viewerOpen}>
+                  <ErrorBoundary key={`${root}:${visibleTask.dir}:${visibleTask.archived}`}>
+                    <TaskDetail
+                      presentation={visibleTask.workspace ? 'workspace' : 'preview'}
+                      openTaskDir={visibleTask.dir}
+                      archived={visibleTask.archived}
+                    />
+                    <StartupContentCommit active={taskPresence.state === 'open'} />
+                  </ErrorBoundary>
+                </InteractionScope>
               </LazyStage>
             </StartupContentRegion>
           </div>

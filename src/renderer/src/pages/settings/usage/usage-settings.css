@@ -244,7 +244,6 @@
   border-color: var(--my-border-subtle-1);
   background: var(--my-bg-layer-2);
   color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
 }
 
 .my-root .usage-cycle-chip-num {
@@ -293,7 +292,6 @@
   border-color: color-mix(in oklab, var(--my-usage-series-1) 36%, var(--my-border-subtle-1));
   background: color-mix(in oklab, var(--my-usage-series-1) 10%, var(--my-bg-panel));
   color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
 }
 
 .my-root .usage-cycle-pop-list {
@@ -486,18 +484,6 @@
   color: var(--my-txt-primary);
 }
 
-/* Tab 视图切换入场微动效：终点收口 transform: none + backwards 保留 ClearType 锐度 */
-@keyframes usageStageIn {
-  from {
-    opacity: 0;
-    transform: translateY(var(--my-space-4));
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 /* 统一协调的图表入场编排（同一弹性曲线 + 紧凑时序，干净克制不杂乱） */
 @keyframes usageBarRise {
   from {
@@ -548,42 +534,37 @@
   }
 }
 
-.my-root .usage-view-stage {
-  min-width: 0;
-  animation: usageStageIn var(--my-motion-page) var(--my-ease-out) backwards;
-}
-
 .my-root .usage-bar-rise {
   transform-box: fill-box;
   transform-origin: 50% 100%;
-  animation: usageBarRise 420ms var(--my-ease-spring) backwards;
+  animation: usageBarRise var(--my-motion-slow) var(--my-ease-spring) backwards;
 }
 
 .my-root .usage-bar-grow-x {
   transform-origin: 0% 50%;
-  animation: usageGrowX 440ms var(--my-ease-spring) backwards;
+  animation: usageGrowX var(--my-motion-slow) var(--my-ease-spring) backwards;
 }
 
 .my-root .usage-ring-enter {
-  animation: usageRingSweep 540ms var(--my-ease-spring) backwards;
+  animation: usageRingSweep var(--my-motion-slow) var(--my-ease-spring) backwards;
 }
 
 .my-root .usage-donut-arc-enter {
   stroke-dasharray: 100;
-  animation: usageLineDraw 500ms var(--my-ease-spring) backwards;
+  animation: usageLineDraw var(--my-motion-slow) var(--my-ease-spring) backwards;
 }
 
 .my-root .usage-spark-line {
   stroke-dasharray: 100;
-  animation: usageLineDraw 540ms var(--my-ease-spring) backwards;
+  animation: usageLineDraw var(--my-motion-slow) var(--my-ease-spring) backwards;
 }
 
 .my-root .usage-spark-area {
-  animation: usageSoftFade 360ms var(--my-ease-out) backwards;
+  animation: usageSoftFade var(--my-motion-normal) var(--my-ease-out) backwards;
 }
 
 .my-root .usage-spark-dot {
-  animation: usageSoftFade 220ms var(--my-ease-out) backwards;
+  animation: usageSoftFade var(--my-motion-fast) var(--my-ease-out) backwards;
 }
 
 .my-root .usage-filter-banner,
@@ -722,11 +703,21 @@
 }
 
 .my-root .usage-kpi-active-dot {
-  width: 6px;
-  height: 6px;
+  width: var(--my-space-6);
+  height: var(--my-space-6);
   border-radius: var(--my-radius-round);
   background: var(--my-usage-series-1);
   flex-shrink: 0;
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .usage-kpi-card[aria-pressed='true'] .usage-kpi-active-dot { opacity: 1; }
+
+.my-root :is(.usage-kpi-card[data-selectable='true'], .usage-cycle-chip, .usage-cycle-vendor-pill, .usage-tg-filter-chip):active:enabled {
+  background: var(--my-bg-layer-2-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
 .my-root .usage-metric-top {
@@ -746,7 +737,6 @@
 
 .my-root .usage-kpi-card[aria-pressed='true'] .usage-metric-label {
   color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
 }
 
 .my-root .usage-trend-card {
@@ -786,7 +776,7 @@
   background: var(--my-bg-layer-3);
   overflow: hidden;
   transform-origin: 0% 50%;
-  animation: usageGrowX 440ms var(--my-ease-spring) backwards;
+  animation: usageGrowX var(--my-motion-slow) var(--my-ease-spring) backwards;
 }
 
 .my-root .usage-cache-mix-seg {
@@ -908,6 +898,7 @@
 }
 
 .my-root .usage-chart-svg-wrap {
+  container-type: inline-size;
   position: relative;
   width: 100%;
   min-width: 0;
@@ -921,8 +912,16 @@
   font-variant-numeric: tabular-nums;
 }
 
+.my-root .usage-chart-svg-wrap:focus-visible {
+  outline: var(--my-focus-width) solid var(--my-focus-ring);
+  outline-offset: var(--my-space-2);
+}
+
 .my-root .usage-chart-tooltip {
   position: absolute;
+  left: 0;
+  width: max-content;
+  max-width: 100%;
   top: var(--my-space-2);
   z-index: 4;
   display: flex;
@@ -935,26 +934,17 @@
   font-size: var(--my-text-2xs);
   color: var(--my-txt-inverse);
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   pointer-events: none;
-  transform: translateX(-50%);
-  transition: left var(--my-motion-fast) var(--my-ease-out);
 }
 
 .my-root .usage-chart-tooltip-muted {
   opacity: 0.72;
 }
 
-.my-root .usage-chart-tooltip[data-align='left'] {
-  transform: translateX(-10%);
-}
-
-.my-root .usage-chart-tooltip[data-align='right'] {
-  transform: translateX(-90%);
-}
-
 .my-root .usage-chart-tooltip-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--my-space-8);
 }
@@ -980,7 +970,7 @@
 }
 
 .my-root .usage-chart-hitbox {
-  cursor: pointer;
+  cursor: crosshair;
 }
 
 .my-root .usage-chart-footer {
@@ -1903,7 +1893,6 @@
   border-color: var(--my-border-strong);
   background: var(--my-bg-layer-2);
   color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
 }
 
 .my-root .usage-tg-filter-num {
@@ -2493,7 +2482,7 @@
   border-radius: var(--my-radius-full);
   background: var(--my-usage-series-1);
   transform-origin: 0% 50%;
-  animation: usageGrowX 420ms var(--my-ease-spring) backwards;
+  animation: usageGrowX var(--my-motion-slow) var(--my-ease-spring) backwards;
   transition: width var(--my-motion-normal) var(--my-ease-out);
 }
 
@@ -2532,24 +2521,6 @@
 
 /* ===================== 轻量首屏骨架占位（单屏零滚动、克制微光） ===================== */
 
-@keyframes usageSkelShimmer {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
-@keyframes usageSkelPulse {
-  0%, 100% {
-    opacity: 0.45;
-  }
-  50% {
-    opacity: 0.85;
-  }
-}
-
 .my-root .usage-skel-stack {
   display: flex;
   flex-direction: column;
@@ -2579,18 +2550,8 @@
   align-self: flex-start;
 }
 
-.my-root .usage-skel-block {
-  display: inline-block;
+.my-root .usage-skel-stack .my-skeleton-block {
   max-width: 100%;
-  border-radius: var(--my-radius-full);
-  background: linear-gradient(
-    90deg,
-    var(--my-bg-layer-3) 25%,
-    color-mix(in oklab, var(--my-txt-primary) 8%, var(--my-bg-layer-3)) 50%,
-    var(--my-bg-layer-3) 75%
-  );
-  background-size: 200% 100%;
-  animation: usageSkelShimmer 1.8s var(--my-ease-standard) infinite;
   flex-shrink: 0;
 }
 
@@ -2609,30 +2570,6 @@
   align-items: center;
   gap: var(--my-space-10);
   flex-shrink: 0;
-}
-
-.my-root .usage-skel-w-28 { width: 28px; }
-.my-root .usage-skel-w-32 { width: 32px; }
-.my-root .usage-skel-w-44 { width: 44px; }
-.my-root .usage-skel-w-56 { width: 56px; }
-.my-root .usage-skel-w-64 { width: 64px; }
-.my-root .usage-skel-w-88 { width: 88px; }
-.my-root .usage-skel-w-96 { width: 96px; }
-.my-root .usage-skel-w-110 { width: 110px; }
-.my-root .usage-skel-w-75p { width: 75%; }
-.my-root .usage-skel-full { width: 100%; }
-
-.my-root .usage-skel-h-8 { height: 8px; }
-.my-root .usage-skel-h-10 { height: 10px; }
-.my-root .usage-skel-h-12 { height: 12px; }
-.my-root .usage-skel-h-18 { height: 18px; }
-.my-root .usage-skel-h-20 { height: 20px; }
-.my-root .usage-skel-h-22 { height: 22px; }
-
-.my-root .usage-skel-tile-sm {
-  width: 28px;
-  height: 28px;
-  border-radius: var(--my-radius-base);
 }
 
 .my-root .usage-skel-chart-plot {
@@ -2700,7 +2637,6 @@
   height: 40px;
   border: 4px solid var(--my-bg-layer-3);
   border-radius: var(--my-radius-round);
-  animation: usageSkelPulse 1.8s var(--my-ease-standard) infinite;
   flex-shrink: 0;
 }
 
@@ -2713,7 +2649,6 @@
 /* ---------------- 减弱动态效果全局守卫 ---------------- */
 
 @media (prefers-reduced-motion: reduce) {
-  .my-root .usage-view-stage,
   .my-root .usage-bar-rise,
   .my-root .usage-bar-grow-x,
   .my-root .usage-ring-enter,
@@ -2723,14 +2658,8 @@
   .my-root .usage-spark-dot,
   .my-root .usage-cache-mix-track,
   .my-root .usage-source-bar-fill,
-  .my-root .usage-led-bar,
-  .my-root .usage-skel-block,
-  .my-root .usage-skel-ring {
+  .my-root .usage-led-bar {
     animation: none;
-  }
-
-  .my-root .usage-skel-block {
-    background: var(--my-bg-layer-3);
   }
 
   .my-root .usage-ring-arc,

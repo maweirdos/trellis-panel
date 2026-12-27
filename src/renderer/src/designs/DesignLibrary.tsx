@@ -7,14 +7,12 @@ import {
   LineChart,
   Loader2,
   Palette,
-  PanelsTopLeft,
   Presentation
 } from 'lucide-react'
 import { memo, useEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import { conversationValue } from '@/conversations/client'
-import { Button } from '@/my/ui'
 import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '@/utils/intent-prewarm'
-import type { DesignConversationSummary, DesignSummary, DesignThumbnailResult } from '@shared/design-workspace'
+import type { DesignSummary, DesignThumbnailResult } from '@shared/design-workspace'
 import { CreationCardShell, CreationStageSchematic } from '@workspace/creations/CreationCardShell'
 import { designClient } from './client'
 
@@ -56,7 +54,6 @@ export function DesignNewTypes({
     {
       id: 'design',
       title: '设计稿',
-      description: '界面、页面、流程',
       icon: <Palette size={18} />,
       badgeClass: 'design-new-badge--design',
       onClick: onStartDesign,
@@ -65,7 +62,6 @@ export function DesignNewTypes({
     {
       id: 'document',
       title: '文档',
-      description: '方案、报告、说明',
       icon: <FileText size={18} />,
       badgeClass: 'design-new-badge--document',
       onClick: onDocument,
@@ -74,7 +70,6 @@ export function DesignNewTypes({
     {
       id: 'slides',
       title: '幻灯片',
-      description: '汇报、分享、发布',
       icon: <Presentation size={18} />,
       badgeClass: 'design-new-badge--slides',
       onClick: onSlides ?? onDocument,
@@ -83,7 +78,6 @@ export function DesignNewTypes({
     {
       id: 'chart',
       title: '图表',
-      description: '指标、趋势、看板',
       icon: <LineChart size={18} />,
       badgeClass: 'design-new-badge--chart',
       onClick: onChart ?? onDocument,
@@ -92,7 +86,6 @@ export function DesignNewTypes({
     {
       id: 'whiteboard',
       title: '白板',
-      description: '架构图、流程图',
       icon: <LayoutGrid size={18} />,
       badgeClass: 'design-new-badge--whiteboard',
       onClick: onWhiteboard,
@@ -121,10 +114,7 @@ export function DesignNewTypes({
             <div className={`design-new-badge ${type.badgeClass}`} aria-hidden="true">
               {busy && type.id === 'design' ? <Loader2 size={16} className="design-spinner" /> : type.icon}
             </div>
-            <div className="design-new-info">
-              <span className="design-new-title">{type.title}</span>
-              <span className="design-new-desc">{type.description}</span>
-            </div>
+            <span className="my-item-title">{type.title}</span>
           </button>
         ))}
       </div>
@@ -405,57 +395,3 @@ export const DesignLibraryCard = memo(function DesignLibraryCard({
     />
   )
 })
-
-export function ConversationDesignCards({
-  documents,
-  error,
-  onOpen,
-  onRefresh,
-  busy = false,
-  notice = ''
-}: {
-  documents: DesignConversationSummary[]
-  error: string
-  busy?: boolean
-  notice?: string
-  onOpen(id: string, candidateId?: string): void
-  onRefresh(): void
-}): JSX.Element | null {
-  if (!error && !documents.length && !busy && !notice) return null
-  return (
-    <div className="design-result-cards" aria-label="会话设计产物">
-      {(busy || notice) && <div className="my-activity-note" role="status">{busy ? '正在核对设计…' : notice}</div>}
-      {error && (
-        <div className="my-activity-note" role="alert">
-          {error}
-          <Button size="sm" variant="ghost" disabled={busy} title="只读取原设计，不重发消息、重新生成或删除内容" onClick={onRefresh}>
-            {busy ? '正在核对…' : '核对设计'}
-          </Button>
-        </div>
-      )}
-      {documents.map((document) => {
-        const candidate = document.candidates.at(-1)
-        return (
-          <div key={document.id} className="design-result-card">
-            <PanelsTopLeft size={18} aria-hidden="true" />
-            <div>
-              <span className="my-item-title">{document.title}</span>
-              <span className="my-item-description">
-                {document.pageCount} 页
-                {document.candidates.length ? ` · ${document.candidates.length} 个修改候选` : ''}
-              </span>
-            </div>
-            {candidate && (
-              <Button size="sm" onClick={() => onOpen(document.id, candidate.id)}>
-                查看候选
-              </Button>
-            )}
-            <Button size="sm" onClick={() => onOpen(document.id)}>
-              打开画布
-            </Button>
-          </div>
-        )
-      })}
-    </div>
-  )
-}

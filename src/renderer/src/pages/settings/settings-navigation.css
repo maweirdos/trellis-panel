@@ -56,6 +56,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scroll-padding-block: var(--my-space-16);
   scrollbar-gutter: stable both-edges;
   padding: var(--my-space-2) var(--my-space-2) var(--my-space-16);
 }
@@ -99,12 +100,9 @@
   line-height: var(--my-line-ui);
 }
 
-.my-root .my-settings-navigation-item[aria-current='page'] {
-  font-weight: var(--my-weight-normal);
-}
-
-.my-root .my-settings-navigation-item:active {
+.my-root .my-settings-navigation-item:active:enabled {
   background: var(--my-bg-navigation-selected);
+  transition-duration: var(--my-motion-press);
 }
 
 .my-root .my-settings-navigation-icon {
@@ -117,7 +115,7 @@
   transition: color var(--my-motion-fast) var(--my-ease-out);
 }
 
-.my-root .my-settings-navigation-item:hover .my-settings-navigation-icon {
+.my-root .my-settings-navigation-item:enabled:is(:hover, :focus-visible) .my-settings-navigation-icon {
   color: var(--my-txt-icon-primary);
 }
 

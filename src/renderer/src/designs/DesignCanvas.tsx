@@ -10,6 +10,7 @@ import type { DesignElementPick } from './preview-bridge'
 interface Viewport { x: number; y: number; zoom: number }
 interface Gesture { pointerId: number; target: HTMLElement; startX: number; startY: number; viewport: Viewport; autoFit: boolean; frame?: DesignFrame; kind: 'pan' | 'move' | 'size' }
 export interface DesignCanvasProps {
+  changedPages: ReadonlySet<string>
   documentId: string; revision: string; pages: DesignPage[]; frames: DesignFrame[]; mode: 'select' | 'interact' | 'read'
   pageId: string | null; disabled: boolean; onFrames(frames: DesignFrame[]): void; onPick(pick: DesignElementPick | null): void
   onNavigate(pageId: string): void; onBack(): void; previewPorts: Map<string, DesignPreviewPort>
@@ -120,7 +121,7 @@ export function DesignCanvas(props: DesignCanvasProps): JSX.Element {
     const x = (rect?.width ?? 0) / 2, y = (rect?.height ?? 0) / 2
     updateViewport({ zoom, x: x - (x - prior.x) / prior.zoom * zoom, y: y - (y - prior.y) / prior.zoom * zoom })
   }
-  return <div className="design-canvas-shell">
+  return <div className="design-canvas-shell my-subview-stage">
     <div ref={root} className={`design-canvas${panMode ? ' is-panning' : ''}${moving ? ' is-dragging' : ''}`} aria-label="设计画布，滚轮平移，Ctrl 加滚轮缩放" role="region" tabIndex={0} onPointerDown={event => { if (event.target === event.currentTarget || event.button === 1 || panMode) begin(event, 'pan') }} onPointerMove={move} onPointerUp={event => end(event)} onPointerCancel={event => end(event, true)} onLostPointerCapture={event => end(event, true)} onKeyDown={event => {
       if (event.target !== event.currentTarget || event.nativeEvent.isComposing || !canInteract()) return
       const dx = event.key === 'ArrowLeft' ? 40 : event.key === 'ArrowRight' ? -40 : 0, dy = event.key === 'ArrowUp' ? 40 : event.key === 'ArrowDown' ? -40 : 0
@@ -133,13 +134,18 @@ export function DesignCanvas(props: DesignCanvasProps): JSX.Element {
         {visibleFrames.map(frame => {
           const page = props.pages.find(page => page.id === frame.pageId)
           if (!page) return null
+          const changed = props.changedPages.has(page.id)
           const style = { left: frame.x, top: frame.y, width: frame.width, height: frame.height, '--design-zoom': viewport.zoom } as CSSProperties
-          return <article className={`design-page-frame${props.selectedFrameId === frame.id ? ' is-selected' : ''}${moving && gesture.current?.frame?.id === frame.id ? ' is-moving' : ''}`} style={style} key={frame.id} aria-label={`${page.title} 页面框`}>
+          return <article className={`design-page-frame${props.selectedFrameId === frame.id ? ' is-selected' : ''}${moving && gesture.current?.frame?.id === frame.id ? ' is-moving' : ''}`} style={style} key={frame.id} aria-label={`${page.title} 页面框${changed ? ' · 有变化' : ''}`}>
             <button type="button" className="design-frame-heading" title="拖动移动页面框；方向键微调" aria-label={`移动 ${page.title} 页面框`} disabled={props.disabled} onFocus={() => props.onSelectFrame(frame.id)} onPointerDown={event => begin(event, 'move', frame)} onPointerMove={move} onPointerUp={event => end(event)} onPointerCancel={event => end(event, true)} onLostPointerCapture={event => end(event, true)} onKeyDown={event => {
               if (event.nativeEvent.isComposing || props.disabled || !canInteract()) return
               const step = event.shiftKey ? 1 : 10, dx = event.key === 'ArrowLeft' ? -step : event.key === 'ArrowRight' ? step : 0, dy = event.key === 'ArrowUp' ? -step : event.key === 'ArrowDown' ? step : 0
               if (dx || dy) { event.preventDefault(); props.onFrames(props.frames.map(value => value.id === frame.id ? { ...value, x: Math.max(-100000, Math.min(100000, value.x + dx)), y: Math.max(-100000, Math.min(100000, value.y + dy)) } : value)) }
-            }}><GripHorizontal size={14} /><span>{page.title}</span><span className="design-frame-size">{frame.width} × {frame.height}</span></button>
+            }}>
+              <GripHorizontal size={14} /><span>{page.title}</span>
+              {changed && <span key={props.revision} className="design-frame-change my-subview-stage">有变化</span>}
+              <span className="design-frame-size">{frame.width} × {frame.height}</span>
+            </button>
             <DesignPreview documentId={props.documentId} revision={props.revision} frameId={frame.id} page={page} pages={routes} mode={props.mode} onPick={props.onPick} onNavigate={props.onNavigate} onBack={props.onBack} onCanvasWheel={applyWheel} restoreSelection={props.restoreSelection} ref={port => { if (port) props.previewPorts.set(frame.id, port); else props.previewPorts.delete(frame.id) }} />
             {(panMode || moving) && <div className="design-pan-shield" onPointerDown={event => begin(event, 'pan')} />}
             <button type="button" className="design-frame-resize" disabled={props.disabled} aria-label={`调整 ${page.title} 尺寸`} title="拖动调整尺寸；方向键微调" onFocus={() => props.onSelectFrame(frame.id)} onPointerDown={event => begin(event, 'size', frame)} onPointerMove={move} onPointerUp={event => end(event)} onPointerCancel={event => end(event, true)} onLostPointerCapture={event => end(event, true)} onKeyDown={event => {

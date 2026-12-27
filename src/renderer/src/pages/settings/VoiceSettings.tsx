@@ -3,7 +3,8 @@ import { ChevronRight, Plus, X } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { Select } from '@/components/Select'
 import { useSpeechSettings } from '@/conversation-workbench/speech/useSpeechSettings'
-import { Button, DisclosureGrid, EmptyState, Switch } from '@/my/ui'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { Button, DisclosureGrid, EmptyState, LazyStage, Switch } from '@/my/ui'
 import { useApp } from '@/store'
 import {
   DEFAULT_SPEECH_POST_PROCESSING_PROMPT,
@@ -26,7 +27,7 @@ function VoiceDisclosure({ label, children }: { label: string; children: JSX.Ele
   return (
     <div className="preference-disclosure">
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left text-my-xs font-medium text-my-secondary transition-colors hover:text-my-primary">
-        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+        <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
         <span>{label}</span>
       </button>
       <DisclosureGrid open={open}>{children}</DisclosureGrid>
@@ -99,7 +100,7 @@ function DictionaryEditor({
           className="my-input"
           value={termDraft}
           maxLength={2000}
-          placeholder="输入专有名词、项目名或人名（多个词可用逗号分隔）"
+          placeholder="词条"
           aria-label="添加个人词典词条"
           onChange={(event) => setTermDraft(event.target.value)}
           onKeyDown={(event) => {
@@ -176,20 +177,26 @@ export function VoiceSettings(): JSX.Element {
   const { settings, update } = useSpeechSettings()
 
   const [status, setStatus] = useState<SpeechStatus | null>(null)
-  const [models, setModels] = useState<SpeechModelItem[]>([])
+  const [readError, setReadError] = useState<string | null>(null)
+  const readGeneration = useRef(0)
+  const [models, setModels] = useState<SpeechModelItem[] | null>(null)
   const [busy, setBusy] = useState(false)
   const [requestedDownload, setRequestedDownload] = useState<string | null>(null)
   const mountedRef = useRef(true)
 
   const refresh = useCallback(async () => {
     if (!bridge) return
-    const [statusRes, modelsRes] = await Promise.all([
-      bridge.status().catch(() => null),
-      bridge.models().catch(() => null),
-    ])
-    if (!mountedRef.current) return
-    if (statusRes?.ok) setStatus(statusRes.status)
-    if (modelsRes?.ok) setModels(modelsRes.models)
+    const generation = ++readGeneration.current
+    setReadError(null)
+    const [statusRes, modelsRes] = await Promise.allSettled([bridge.status(), bridge.models()])
+    if (!mountedRef.current || generation !== readGeneration.current) return
+    if (statusRes.status === 'fulfilled' && statusRes.value.ok) setStatus(statusRes.value.status)
+    if (modelsRes.status === 'fulfilled' && modelsRes.value.ok) setModels(modelsRes.value.models)
+    const errors = [statusRes, modelsRes].flatMap(result => {
+      if (result.status === 'rejected') return [String(result.reason)]
+      return result.value.ok ? [] : [result.value.error]
+    })
+    if (errors.length) setReadError(errors.join('\n'))
   }, [bridge])
 
   useEffect(() => {
@@ -200,7 +207,7 @@ export function VoiceSettings(): JSX.Element {
       if (!mountedRef.current) return
       if (event.phase === 'downloading' || event.phase === 'verifying') {
         setModels((prev) =>
-          prev.map((item) =>
+          prev && prev.map((item) =>
             item.id === event.modelId
               ? { ...item, state: event.phase === 'verifying' ? 'verifying' : 'downloading', downloaded: event.downloaded }
               : item,
@@ -248,6 +255,8 @@ export function VoiceSettings(): JSX.Element {
         await refresh()
         return false
       }
+      readGeneration.current++
+      setReadError(null)
       if (res.models) setModels(res.models)
       if (res.status) setStatus(res.status)
       else await refresh()
@@ -272,10 +281,7 @@ export function VoiceSettings(): JSX.Element {
   if (!bridge) {
     return (
       <div className="preferences-page">
-        <EmptyState
-          title="当前环境暂不支持本地语音"
-          description="本地语音转写目前支持 Windows x64 桌面端。"
-        />
+        <EmptyState title="本地语音不可用" />
       </div>
     )
   }
@@ -283,7 +289,7 @@ export function VoiceSettings(): JSX.Element {
   const supported = status?.supported ? status : null
   const isDownloading =
     requestedDownload !== null ||
-    models.some((model) => model.state === 'downloading' || model.state === 'verifying')
+    Boolean(models?.some((model) => model.state === 'downloading' || model.state === 'verifying'))
   const controlsDisabled = busy || isDownloading
 
   const modelLanguages = supported?.languages ?? []
@@ -339,26 +345,16 @@ export function VoiceSettings(): JSX.Element {
       <VoiceMicrophoneSection settings={settings} onUpdate={handleUpdate} />
 
       <PreferenceSection id="voice-transcription" title="转写与模型">
-        {!status ? (
-          <PreferenceRow label="本机语音引擎" hint="正在检测硬件加速设备与本地模型清单…">
-            <span role="status" className="text-my-xs text-my-tertiary">加载中…</span>
-          </PreferenceRow>
-        ) : !status.supported ? (
+        {readError !== null && <FeedbackNotice variant="bar-compact" title="语音引擎或模型读取失败" description={readError}
+          actions={<Button size="sm" variant="outline" onClick={() => void refresh()}>重试</Button>} />}
+        <LazyStage layout="flow" loading={!status && readError === null} label="正在读取语音引擎" animateOnlyAfterLoad>
+        {status && (!status.supported ? (
           <PreferenceRow label="本地转写不可用" hint={status.reason}>
             <span className="text-my-xs text-my-tertiary">未就绪</span>
           </PreferenceRow>
         ) : (
           <>
-            <PreferenceRow
-              label="识别语言"
-              hint={
-                supported?.supportsLanguageDetection
-                  ? `${supported.model} 支持自动检测语种。`
-                  : supported
-                    ? `${supported.model} 使用固定语言识别。`
-                    : '指定说话语言或保持自动检测。'
-              }
-            >
+            <PreferenceRow label="识别语言" hint={status.model}>
               <Select
                 size="sm"
                 ariaLabel="识别语言"
@@ -370,7 +366,7 @@ export function VoiceSettings(): JSX.Element {
             </PreferenceRow>
 
             {supported?.supportsTranslation && (
-              <PreferenceRow label="翻译为英文" hint="说任意支持的语言，直接输出英文转写结果。">
+              <PreferenceRow label="翻译为英文">
                 <Switch
                   label="翻译为英文"
                   checked={settings.translateToEnglish}
@@ -379,7 +375,7 @@ export function VoiceSettings(): JSX.Element {
               </PreferenceRow>
             )}
 
-            <PreferenceRow label="静音过滤" hint="转写前使用本地 Silero VAD 跳过空白静音与环境噪音。">
+            <PreferenceRow label="静音过滤">
               <Switch
                 label="启用静音过滤"
                 checked={settings.silenceFiltering}
@@ -387,7 +383,7 @@ export function VoiceSettings(): JSX.Element {
               />
             </PreferenceRow>
 
-            <PreferenceRow label="去除语气词" hint="自动清理转写结果中的 “um”、“uh” 等停顿语气词。">
+            <PreferenceRow label="去除语气词">
               <Switch
                 label="去除语气词"
                 checked={settings.removeFillerWords}
@@ -395,7 +391,7 @@ export function VoiceSettings(): JSX.Element {
               />
             </PreferenceRow>
 
-            {supported && (
+            {supported && models && (
               <VoiceModelBrowser
                 status={supported}
                 models={models.map((item) =>
@@ -439,10 +435,7 @@ export function VoiceSettings(): JSX.Element {
 
             {supported && (
               <VoiceDisclosure label="高级选项">
-                <PreferenceRow
-                  label="硬件加速"
-                  hint="选择「自动」时若 GPU 推理异常，会自动回退到 CPU 重试一次。"
-                >
+                <PreferenceRow label="硬件加速">
                   <Select<SpeechAcceleration>
                     size="sm"
                     ariaLabel="转写硬件加速"
@@ -452,10 +445,7 @@ export function VoiceSettings(): JSX.Element {
                     onChange={(acceleration) => void handleUpdate({ acceleration })}
                   />
                 </PreferenceRow>
-                <PreferenceRow
-                  label="模型空闲卸载"
-                  hint="闲置达到设定时长后释放本地模型占用的内存或显存。"
-                >
+                <PreferenceRow label="模型空闲卸载">
                   <Select<SpeechModelUnloadTimeout>
                     size="sm"
                     ariaLabel="模型空闲卸载时间"
@@ -465,10 +455,7 @@ export function VoiceSettings(): JSX.Element {
                     onChange={(modelUnloadTimeout) => void handleUpdate({ modelUnloadTimeout })}
                   />
                 </PreferenceRow>
-                <PreferenceRow
-                  label="模型下载源"
-                  hint="自动复用「网络服务」中的出网代理；所有模型下载后均会做完整 SHA-256 校验。"
-                >
+                <PreferenceRow label="模型下载源">
                   <Select<SpeechDownloadSource>
                     size="sm"
                     ariaLabel="模型下载源"
@@ -484,13 +471,13 @@ export function VoiceSettings(): JSX.Element {
               </VoiceDisclosure>
             )}
           </>
-        )}
+        ))}
+        </LazyStage>
       </PreferenceSection>
 
       <PreferenceSection id="voice-dictionary" title="词典">
         <PreferenceRow
           label="个人词典"
-          hint="录入容易被听错的项目名、人名和术语，还可为每条词补充常见误识别别名，仅保存在本机。"
           detail={
             <DictionaryEditor
               words={settings.customWords}
@@ -507,7 +494,8 @@ export function VoiceSettings(): JSX.Element {
       <PreferenceSection id="voice-cleanup" title="转写整理">
         <PreferenceRow
           label="智能整理转写结果"
-          hint="默认关闭。开启后仅将转写文本与光标附近草稿发给当前模型整理标点、数字和口误修正，绝不发送音频。"
+          // craft-ok: risk 用户启用整理前需知晓模型会收到光标附近的草稿。
+          hint="开启后会把转写文本和光标附近的草稿发给当前模型。"
         >
           <Switch
             label="智能整理转写结果"
@@ -516,48 +504,15 @@ export function VoiceSettings(): JSX.Element {
           />
         </PreferenceRow>
 
-        {settings.postProcessingEnabled && (
-          <>
-            <PreferenceRow
-              label="整理使用模型"
-              hint={
-                aiEnabled
-                  ? '复用「模型供应商」中当前启用的默认模型；失败时自动保留原始转写文本。'
-                  : '尚未启用应用内 AI 模型，开启后会自动生效，当前将保留原始转写文本。'
-              }
-            >
+        <DisclosureGrid open={settings.postProcessingEnabled}>
+            <PreferenceRow label="整理使用模型">
               <span className="text-my-xs text-my-secondary">{aiModelSummary}</span>
               <Button size="sm" variant="outline" onClick={() => setPage('models')}>
                 配置模型
               </Button>
             </PreferenceRow>
 
-            <PreferenceRow
-              label="整理指令"
-              hint={
-                settings.postProcessingPrompt.mode === 'custom'
-                  ? '使用你的自定义整理要求。'
-                  : '使用内置规则修正标点、数字、列表和口头纠错。'
-              }
-              detail={
-                settings.postProcessingPrompt.mode === 'custom' ? (
-                  <textarea
-                    className="my-input voice-cleanup-textarea"
-                    aria-label="自定义转写整理指令"
-                    maxLength={10_000}
-                    value={settings.postProcessingPrompt.customInstructions}
-                    onChange={(event) =>
-                      void handleUpdate({
-                        postProcessingPrompt: {
-                          mode: 'custom',
-                          customInstructions: event.target.value,
-                        },
-                      })
-                    }
-                  />
-                ) : undefined
-              }
-            >
+            <PreferenceRow label="整理指令">
               <Select<'default' | 'custom'>
                 size="sm"
                 ariaLabel="转写整理指令模式"
@@ -580,18 +535,31 @@ export function VoiceSettings(): JSX.Element {
               />
             </PreferenceRow>
 
-            <PreferenceRow
-              label="纠错提示词"
-              htmlFor="voice-correction-cue"
-              hint="当你说错重说时用来标记更正的口头词（例如「不对」或「sorry」）。"
-            >
+            <DisclosureGrid open={settings.postProcessingPrompt.mode === 'custom'}>
+              <textarea
+                className="my-input voice-cleanup-textarea"
+                aria-label="自定义转写整理指令"
+                maxLength={10_000}
+                value={settings.postProcessingPrompt.customInstructions}
+                onChange={(event) =>
+                  void handleUpdate({
+                    postProcessingPrompt: {
+                      mode: 'custom',
+                      customInstructions: event.target.value,
+                    },
+                  })
+                }
+              />
+            </DisclosureGrid>
+
+            <PreferenceRow label="纠错提示词" htmlFor="voice-correction-cue">
               <input
                 id="voice-correction-cue"
                 type="text"
                 key={settings.correctionWord}
                 defaultValue={settings.correctionWord}
                 maxLength={50}
-                placeholder="例如：不对 / sorry"
+                placeholder="不对 / sorry"
                 className="my-input"
                 onBlur={(event) => {
                   const next = event.target.value.trim()
@@ -599,8 +567,7 @@ export function VoiceSettings(): JSX.Element {
                 }}
               />
             </PreferenceRow>
-          </>
-        )}
+        </DisclosureGrid>
       </PreferenceSection>
     </div>
   )

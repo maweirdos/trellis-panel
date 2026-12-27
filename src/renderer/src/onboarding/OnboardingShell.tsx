@@ -1,6 +1,6 @@
 import './onboarding-shell.css'
 import { Copy, Minus, Square, X } from 'lucide-react'
-import type { JSX, ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, type JSX, type ReactNode } from 'react'
 import { api, hasIpc } from '@/api'
 import { runWindowLeaveMotion, useWindowMotionState } from '@/my/motion'
 import { Button } from '@/my/ui'
@@ -32,6 +32,14 @@ export function OnboardingShell({
   footer
 }: OnboardingShellProps): JSX.Element {
   const { maximized } = useWindowMotionState()
+  const panelId = useId()
+  const stepTrack = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const track = stepTrack.current
+    if (track?.contains(document.activeElement)) {
+      track.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
+    }
+  }, [stepIndex])
 
   return (
     <div className="onboarding-shell">
@@ -73,7 +81,23 @@ export function OnboardingShell({
         <section className="onboarding-shell__left" aria-label="首次使用引导">
           <header className="onboarding-shell__top">
             <div className="onboarding-shell__track">
-              <div className="onboarding-shell__bars" role="tablist" aria-label="引导步骤">
+              <div
+                ref={stepTrack}
+                className="onboarding-shell__bars"
+                role="tablist"
+                aria-label="引导步骤"
+                onKeyDown={event => {
+                  const next = {
+                    ArrowLeft: (stepIndex + steps.length - 1) % steps.length,
+                    ArrowRight: (stepIndex + 1) % steps.length,
+                    Home: 0,
+                    End: steps.length - 1
+                  }[event.key]
+                  if (next === undefined || skipDisabled) return
+                  event.preventDefault()
+                  onStepSelect?.(next)
+                }}
+              >
                 {steps.map((item, index) => {
                   const active = index === stepIndex
                   const done = index < stepIndex
@@ -82,6 +106,9 @@ export function OnboardingShell({
                       key={item.id}
                       type="button"
                       role="tab"
+                      id={`${panelId}-${item.id}`}
+                      aria-controls={panelId}
+                      tabIndex={active ? 0 : -1}
                       aria-selected={active}
                       aria-label={`第 ${index + 1} 步：${item.label}`}
                       disabled={skipDisabled || !onStepSelect}
@@ -102,7 +129,13 @@ export function OnboardingShell({
             )}
           </header>
 
-          <div className="onboarding-shell__body my-scrollbar">
+          <div
+            key={steps[stepIndex].id}
+            id={panelId}
+            role="tabpanel"
+            aria-labelledby={`${panelId}-${steps[stepIndex].id}`}
+            className="onboarding-shell__body my-scrollbar"
+          >
             <div className="onboarding-shell__inner">{children}</div>
           </div>
 

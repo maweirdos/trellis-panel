@@ -1,7 +1,7 @@
 import './organization-create.css'
 import {
   AlertCircle, ArrowLeft, ArrowRight, Building2, Check, ChevronRight, Eye, EyeOff,
-  FolderKanban, KeyRound, Laptop, Link2, LoaderCircle, LogIn, Plus, RefreshCw,
+  FolderKanban, KeyRound, Laptop, Link2, LogIn, Plus, RefreshCw,
   ShieldCheck, Shuffle, Sparkles, UserPlus, X
 } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
@@ -9,7 +9,7 @@ import { useCrux } from '@/crux/store'
 import { inputClass } from '@/crux/ui'
 import { BrandMark } from '@/my/BrandMark'
 import { BrandWordmark } from '@/my/BrandWordmark'
-import { Button, DisclosureGrid, Segmented, Tooltip } from '@/my/ui'
+import { BrandLoader, Button, DisclosureGrid, KnockIndicator, LazyStage, Segmented, Tooltip, useRetainedValue } from '@/my/ui'
 import {
   defaultUserAvatarId,
   pickRandomUserAvatarId,
@@ -41,6 +41,7 @@ import {
   type DesktopWorkspaceChoice
 } from '@workspace/collaboration/account/model'
 import { identityTone, orgMonogram } from '@workspace/collaboration/identity-tone'
+import { invitationStates, organizationRoleLabels, workspaceRoleLabels } from './AccountFlowInvitation'
 import { MemberInvitationDialog, type InvitationTarget } from './MemberInvitationDialog'
 import {
   renderModuleIcon,
@@ -71,9 +72,6 @@ export interface AccountFlowProps {
 type PostAuthIntent = 'default' | 'create-organization'
 type AuthFieldKey = 'username' | 'displayName' | 'password' | 'confirmPassword' | 'origin' | 'organizationName' | 'organizationSpaceKey' | 'invitationToken'
 
-const organizationRoleLabels: Record<'owner' | 'admin' | 'member', string> = { owner: '所有者', admin: '团队管理员', member: '普通成员' }
-const workspaceRoleLabels: Record<'product' | 'pm' | 'developer' | 'tester' | 'admin', string> = { product: '产品', pm: '项目管理', developer: '开发', tester: '测试', admin: '管理员' }
-
 function errorMessage(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause)
 }
@@ -82,10 +80,11 @@ function isImeComposing(event: KeyboardEvent): boolean {
   return event.nativeEvent.isComposing || event.keyCode === 229
 }
 
-function normalizeInitialStep(step: AccountFlowProps['initialStep']): AccountFlowStep {
-  if (step === 'auth') return 'auth'
-  if (step === 'create-organization') return 'create-organization'
-  return 'organizations'
+function resolveInitialStep(step: AccountFlowProps['initialStep'], accounts: readonly DesktopAccountGroup[]): AccountFlowStep {
+  if (step === 'create-organization') {
+    return accounts.some(account => account.state === 'active') ? 'create-organization' : 'auth'
+  }
+  return accounts.length ? 'organizations' : 'auth'
 }
 
 function formatOriginHost(origin: string): string {
@@ -223,6 +222,21 @@ function AccountField({
   )
 }
 
+function AccountAlert({ message, children }: { message: string | null; children?: ReactNode }): JSX.Element {
+  const alert = useRetainedValue(message ? { message, children } : null)
+  return (
+    <DisclosureGrid open={Boolean(message)}>
+      <div className="account-alert" role="alert">
+        <AlertCircle size={15} className="mt-0.5 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <p className="m-0">{alert?.message}</p>
+          {alert?.children}
+        </div>
+      </div>
+    </DisclosureGrid>
+  )
+}
+
 export function AccountFlow({
   open,
   initialStep = 'organizations',
@@ -240,7 +254,8 @@ export function AccountFlow({
   const workspaceSnapshot = useCrux((state) => state.snapshot)
   const fieldIdPrefix = useId()
 
-  const [step, setStep] = useState<AccountFlowStep>(() => normalizeInitialStep(initialStep))
+  // Only an explicit login can be shown before the first account snapshot.
+  const [step, setStep] = useState<AccountFlowStep | null>(initialStep === 'auth' ? 'auth' : null)
   const [authMode, setAuthMode] = useState<AccountAuthMode>('login')
   const [postAuthIntent, setPostAuthIntent] = useState<PostAuthIntent>('default')
   const [draft, setDraft] = useState<AccountDraft>(createInitialDraft)
@@ -248,8 +263,8 @@ export function AccountFlow({
   const [snapshot, setSnapshot] = useState<DesktopConnectedAccountSnapshot>(emptyConnectedSnapshot)
   const [session, setSession] = useState<DesktopAccountSession | null>(null)
   const [inspectedInvitation, setInspectedInvitation] = useState<DesktopScopeInvitation | null>(null)
+  const visibleInvitation = useRetainedValue(inspectedInvitation)
   const [inviteTarget, setInviteTarget] = useState<InvitationTarget | null>(null)
-  const [loadingAccounts, setLoadingAccounts] = useState(false)
   const [accountsLoaded, setAccountsLoaded] = useState(false)
   const [busyLabel, setBusyLabel] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -286,7 +301,7 @@ export function AccountFlow({
   postAuthIntentRef.current = postAuthIntent
   const originEditedRef = useRef(false)
   const originDebounceRef = useRef(false)
-  const loadTicket = useRef(0)
+  const accountRead = useRef<{ connectionId: string | null; refreshQueued: boolean } | null>(null)
   const authOptionsTicket = useRef(0)
   const operationLock = useRef(false)
 
@@ -300,6 +315,7 @@ export function AccountFlow({
   const inviteInputRef = useRef<HTMLInputElement>(null)
   const reauthUsernameRef = useRef<HTMLInputElement>(null)
   const reauthPasswordRef = useRef<HTMLInputElement>(null)
+  const focusFrame = useRef<number | null>(null)
 
   const trimmedOrigin = draft.origin.trim()
   const authOptions = authCheck?.origin === trimmedOrigin ? authCheck.options : null
@@ -345,14 +361,19 @@ export function AccountFlow({
     setFieldErrors({})
   }, [])
 
-  /** 仅同步远端/本地账号与组织快照，绝不擅自改写用户当前所处步骤或表单草稿。 */
-  const refreshAccounts = useCallback(async (background = false): Promise<DesktopConnectedAccountSnapshot | null> => {
-    const ticket = ++loadTicket.current
-    if (!background) setLoadingAccounts(true)
+  /** Resolve a pending entry with the latest accepted snapshot. Later refreshes keep the active form. */
+  const refreshAccounts = useCallback(async function read(background = false): Promise<DesktopConnectedAccountSnapshot | null> {
+    const request = { connectionId: currentConnectionRef.current, refreshQueued: false }
+    accountRead.current = request
+    const ownsRead = (): boolean => accountRead.current === request && openRef.current
+    let committed = false
     try {
-      const loaded = await adapter.loadConnectedAccounts(currentConnectionRef.current)
-      if (ticket !== loadTicket.current || !openRef.current) return null
+      const loaded = await adapter.loadConnectedAccounts(request.connectionId)
+      if (!ownsRead() || request.connectionId !== currentConnectionRef.current) return null
+      committed = true
+      if (!background && initialStep !== 'auth') setError(null)
       setSnapshot(loaded)
+      setStep(current => current ?? resolveInitialStep(initialStep, loaded.accounts))
       if (loaded.suggestedOrigin && !originEditedRef.current) {
         const defaultOrigin = createInitialDraft().origin
         setDraft((prev) => (prev.origin === defaultOrigin || !prev.origin.trim())
@@ -370,62 +391,48 @@ export function AccountFlow({
       })
       return loaded
     } catch (cause) {
-      if (ticket === loadTicket.current && openRef.current && !background) {
+      if (!background && ownsRead() && request.connectionId === currentConnectionRef.current) {
         setError(errorMessage(cause))
       }
       return null
     } finally {
-      if (ticket === loadTicket.current && openRef.current) {
-        setLoadingAccounts(false)
-        setAccountsLoaded(true)
+      if (ownsRead()) {
+        accountRead.current = null
+        const connectionChanged = request.connectionId !== currentConnectionRef.current
+        if (!connectionChanged) setAccountsLoaded(true)
+        if (connectionChanged || request.refreshQueued) void read(background || committed)
       }
     }
-  }, [adapter])
+  }, [adapter, initialStep])
 
-  /** 打开/关闭生命周期：仅响应 open 与 initialStep，彻底隔离内部 step 切换。 */
-  useEffect(() => {
+  // Preserve the outgoing form while Modal retires. A quick reopen resets before paint.
+  useLayoutEffect(() => {
     if (!open) {
-      loadTicket.current++
-      authOptionsTicket.current++
       operationLock.current = false
-      originEditedRef.current = false
-      originDebounceRef.current = false
-      setBusyLabel(null)
-      setError(null)
-      setOfferLogin(false)
-      setFieldErrors({})
-      setTouchedFields({})
-      setStatus(null)
-      setConfirmLogoutId(null)
-      setReauthAccountId(null)
-      setReauthUsernameEditing(false)
-      setReauthPassword('')
-      setReauthError(null)
-      setViewedAccountId(null)
       setShowPassword(false)
       setShowConfirmPassword(false)
       setShowReauthPassword(false)
-      setInspectedInvitation(null)
       setInviteTarget(null)
-      setSetupSpaceId(null)
-      setSetupOrgName(null)
-      setWizardPreview(null)
-      setOriginOpen(false)
-      setAccountsLoaded(false)
-      setAuthInviteOpen(false)
-      setRegisterAvatarId(null)
-      setPostAuthIntent('default')
       return
     }
 
     openRef.current = true
     originEditedRef.current = false
     originDebounceRef.current = false
-    const targetInitial = normalizeInitialStep(initialStep)
     const intent: PostAuthIntent = initialStep === 'create-organization' ? 'create-organization' : 'default'
-    setStep(targetInitial)
+    setStep(initialStep === 'auth' ? 'auth' : null)
     setPostAuthIntent(intent)
     setAccountsLoaded(false)
+    setBusyLabel(null)
+    setConfirmLogoutId(null)
+    setReauthAccountId(null)
+    setReauthUsernameEditing(false)
+    setReauthPassword('')
+    setReauthError(null)
+    setViewedAccountId(null)
+    setSetupSpaceId(null)
+    setSetupOrgName(null)
+    setRegisterAvatarId(null)
     setOriginOpen(false)
     setError(null)
     setOfferLogin(false)
@@ -434,37 +441,38 @@ export function AccountFlow({
     setStatus(null)
     setShowPassword(false)
     setShowConfirmPassword(false)
+    setShowReauthPassword(false)
     setInspectedInvitation(null)
     setInviteTarget(null)
     setWizardPreview(null)
     setAuthInviteOpen(false)
     setDraft((prev) => ({ ...prev, password: '', confirmPassword: '' }))
 
-    let cancelled = false
-    void refreshAccounts(false).then((loaded) => {
-      if (cancelled || !openRef.current || !loaded) return
-      const hasActive = loaded.accounts.some((item) => item.state === 'active')
-      if (targetInitial === 'create-organization' && !hasActive) {
-        setStep('auth')
-        return
-      }
-      if (targetInitial === 'organizations' && loaded.accounts.length === 0) {
-        setStep('auth')
-      }
-    })
-
     return () => {
-      cancelled = true
       openRef.current = false
-      loadTicket.current++
+      accountRead.current = null
+      authOptionsTicket.current++
+      if (focusFrame.current !== null) window.cancelAnimationFrame(focusFrame.current)
     }
-  }, [open, initialStep, refreshAccounts])
+  }, [open, initialStep])
 
-  /** 监听主进程数据变更，只做后台静默刷新，绝不重置步骤。 */
+  useEffect(() => {
+    if (open) void refreshAccounts()
+  }, [open, refreshAccounts])
+
+  const resolvingEntry = step === null
   useEffect(() => {
     if (!open) return
-    return adapter.subscribe(() => { void refreshAccounts(true) })
-  }, [open, adapter, refreshAccounts])
+    return adapter.subscribe(() => {
+      const pending = accountRead.current
+      if (pending && pending.connectionId === currentConnectionRef.current) {
+        // Notifications during a read need one follow-up, never a replacement of the first result.
+        pending.refreshQueued = true
+        return
+      }
+      void refreshAccounts(!resolvingEntry)
+    })
+  }, [open, adapter, refreshAccounts, resolvingEntry])
 
   /** 探测团队服务能力（支持输入防抖与手动即时重试；等待首轮快照读取完毕后再判断空地址，避免默认误展开）。 */
   useEffect(() => {
@@ -493,7 +501,7 @@ export function AccountFlow({
         if (!options.selfRegistration) {
           setAuthMode((prev) => {
             if (prev === 'register') {
-              setStatus('当前团队服务未开放自主注册，已切换为账号登录。')
+              setStatus('当前服务仅支持登录')
               return 'login'
             }
             return prev
@@ -548,7 +556,22 @@ export function AccountFlow({
   }
 
   const focusField = (ref?: RefObject<HTMLInputElement>): void => {
-    if (ref?.current) window.requestAnimationFrame(() => ref.current?.focus())
+    if (focusFrame.current !== null) window.cancelAnimationFrame(focusFrame.current)
+    if (!ref) return
+    const trigger = document.activeElement
+    focusFrame.current = window.requestAnimationFrame(() => {
+      focusFrame.current = null
+      const field = ref.current
+      if (!openRef.current || !field || field.closest('[inert]')) return
+      // The selector stays under the pointer in short windows. Explicit validation still scrolls to its field.
+      const switching = Boolean(trigger?.closest('.account-mode-segmented'))
+      if (switching) {
+        const viewport = field.closest('.account-stage')?.getBoundingClientRect()
+        const bounds = field.getBoundingClientRect()
+        if (viewport && (bounds.top < viewport.top || bounds.bottom > viewport.bottom)) return
+      }
+      field.focus({ preventScroll: switching })
+    })
   }
 
   const switchAuthMode = (nextMode: AccountAuthMode): void => {
@@ -557,17 +580,9 @@ export function AccountFlow({
     clearFeedback()
     setStatus(null)
     setTouchedFields({})
-    window.requestAnimationFrame(() => {
-      if (nextMode === 'login' && draft.username.trim()) {
-        passwordRef.current?.focus()
-      } else if (nextMode === 'register' && draft.username.trim() && draft.password) {
-        confirmPasswordRef.current?.focus()
-      } else if (nextMode === 'register' && draft.username.trim()) {
-        passwordRef.current?.focus()
-      } else {
-        usernameRef.current?.focus()
-      }
-    })
+    if (!draft.username.trim()) focusField(usernameRef)
+    else if (nextMode === 'register' && draft.password) focusField(confirmPasswordRef)
+    else focusField(passwordRef)
   }
 
   const openInlineReauth = (account: DesktopAccountGroup): void => {
@@ -578,10 +593,7 @@ export function AccountFlow({
     setReauthPassword('')
     setReauthError(null)
     setShowReauthPassword(false)
-    window.requestAnimationFrame(() => {
-      if (remembered) reauthPasswordRef.current?.focus()
-      else reauthUsernameRef.current?.focus()
-    })
+    focusField(remembered ? reauthPasswordRef : reauthUsernameRef)
   }
 
   const runAction = async <T,>(label: string, work: () => Promise<T>, options?: { onError?: (message: string) => void }): Promise<T | null> => {
@@ -812,7 +824,7 @@ export function AccountFlow({
         await enterWorkspaceAtomically(activeSession, orgs[0].organizationId, orgs[0].workspaces[0].workspaceId, orgs[0].name)
         return
       }
-      setStatus(`已恢复「${activeSession.displayName}」的登录状态，点击下方团队即可切换。`)
+      setStatus(`${activeSession.displayName} 已登录`)
     }, {
       onError: (message) => setReauthError(message)
     })
@@ -894,7 +906,7 @@ export function AccountFlow({
   }
 
   const handleAcceptInvitation = async (): Promise<void> => {
-    if (!resolvedSession || !inspectedInvitation) return
+    if (!resolvedSession || !inspectedInvitation || !invitationStates[inspectedInvitation.status].enabled) return
     if (inspectedInvitation.status === 'accepted') {
       await runAction(`正在进入「${inspectedInvitation.organizationName}」…`, async () => {
         const orgId = inspectedInvitation.organizationId
@@ -938,10 +950,10 @@ export function AccountFlow({
       const nextActive = loaded?.accounts.find((item) => item.state === 'active')
       if (!nextActive) {
         setStep('auth')
-        setStatus(`已退出「${account.displayName}」并安全切回本机工作台，本机个人内容完全保留。`)
+        setStatus(`${account.displayName} 已退出登录`)
       } else {
         setViewedAccountId(nextActive.accountId)
-        setStatus(`已退出「${account.displayName}」，当前已切回「${nextActive.displayName}」。`)
+        setStatus(`${account.displayName} 已退出登录，当前账号为 ${nextActive.displayName}`)
       }
     })
   }
@@ -1014,8 +1026,8 @@ export function AccountFlow({
     return resolveUserAvatar(null, 'crux-user')
   }, [resolvedSession])
 
-  const previewOrgName = step === 'accept-invitation' && inspectedInvitation
-    ? inspectedInvitation.organizationName
+  const previewOrgName = step === 'accept-invitation'
+    ? inspectedInvitation?.organizationName ?? '团队邀请'
     : draft.organizationName.trim() || '我的新团队'
   const setupSpace = workspaceSnapshot?.spaces.find((item) => item.id === setupSpaceId) ?? workspaceSnapshot?.spaces[0]
 
@@ -1037,7 +1049,7 @@ export function AccountFlow({
 
   const isOrgSetupStep = step === 'create-organization' || step === 'accept-invitation'
   const isTeamStageStep = step === 'org-choice' || isOrgSetupStep
-  const showJourneyPills = step !== 'organizations'
+  const showJourneyPills = !resolvingEntry && step !== 'organizations'
   const journeySteps = useMemo(() => {
     const step1Done = step !== 'auth' && Boolean(resolvedSession)
     const step2Done = step === 'space-setup'
@@ -1088,6 +1100,7 @@ export function AccountFlow({
     : null
   const resumeAvatar = resumeAccount ? resolveAccountAvatar(resumeAccount) : null
   const shellIsWide = step === 'space-setup' || step === 'organizations'
+  const stageKey = isOrgSetupStep ? 'org-setup' : step
 
   const servicePanel = (
     <div className="account-service-box">
@@ -1097,7 +1110,12 @@ export function AccountFlow({
         onClick={() => setOriginOpen((v) => !v)}
         className="account-service-trigger"
       >
-        <span className={`account-status-dot is-${serviceStatus}`} aria-hidden="true" />
+        {serviceStatus === 'idle' ? <span className="account-status-dot" aria-hidden="true" /> : (
+          <KnockIndicator
+            active={open && serviceStatus === 'checking'}
+            tone={serviceStatus === 'ready' ? 'success' : serviceStatus === 'error' ? 'danger' : 'warning'}
+          />
+        )}
         <span className="min-w-0 flex-1">
           <span className="account-service-title">{serviceStatusLabel}</span>
           <code className="account-service-host">{formatOriginHost(draft.origin)}</code>
@@ -1132,16 +1150,7 @@ export function AccountFlow({
               {authOptionsError}
             </p>
           )}
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-my-2xs text-my-tertiary">
-              {serviceStatus === 'ready'
-                ? '连接正常'
-                : serviceStatus === 'checking'
-                  ? '检测中…'
-                  : serviceStatus === 'error'
-                    ? '无法连接，请核对地址'
-                    : '支持自托管或本机服务'}
-            </span>
+          <div className="flex justify-end">
             <Button
               size="sm"
               variant="ghost"
@@ -1151,7 +1160,7 @@ export function AccountFlow({
                 setAuthCheckAttempt((n) => n + 1)
               }}
             >
-              <RefreshCw size={12} className={serviceStatus === 'checking' ? 'account-spinner' : undefined} />
+              <RefreshCw size={12} aria-hidden="true" />
               重新检测
             </Button>
           </div>
@@ -1179,7 +1188,7 @@ export function AccountFlow({
                     aria-current={item.state === 'current' ? 'step' : undefined}
                   >
                     <span className="account-step-pill-dot" aria-hidden="true">
-                      {item.state === 'complete' ? <Check size={10} strokeWidth={2.5} /> : index + 1}
+                      {item.state === 'complete' ? <Check className="my-check-draw" size={10} strokeWidth={2.5} /> : index + 1}
                     </span>
                     <span>{item.label}</span>
                   </li>
@@ -1188,7 +1197,7 @@ export function AccountFlow({
             )}
           </div>
 
-          <div className="account-live-stage my-subview-stage" key={isTeamStageStep ? 'org-stage' : step}>
+          <div className="account-live-stage my-fade" key={isTeamStageStep ? 'org-stage' : step}>
             {step === 'auth' && (
               <div className="account-preview-stack">
                 <div className="account-preview-window" aria-live="polite">
@@ -1204,7 +1213,7 @@ export function AccountFlow({
                     <span className="account-preview-hero-sub">
                       {draft.username.trim() ? `@${draft.username.trim().toLowerCase()}` : formatOriginHost(draft.origin)}
                     </span>
-                    {authMode === 'register' && (
+                    <DisclosureGrid open={authMode === 'register'}>
                       <button
                         type="button"
                         className="account-shuffle-chip"
@@ -1214,24 +1223,9 @@ export function AccountFlow({
                         <Shuffle size={12} />
                         <span>换个头像 · {previewAuthAvatar.label}</span>
                       </button>
-                    )}
+                    </DisclosureGrid>
                   </div>
                 </div>
-
-                <ul className="account-feature-list" aria-label="安全与隔离说明">
-                  <li className="account-feature-item">
-                    <span className="space-tone-badge is-xs" data-tone="emerald" aria-hidden="true">
-                      <ShieldCheck size={13} />
-                    </span>
-                    <span>登录凭据仅加密存于本机安全库</span>
-                  </li>
-                  <li className="account-feature-item">
-                    <span className="space-tone-badge is-xs" data-tone="indigo" aria-hidden="true">
-                      <Laptop size={13} />
-                    </span>
-                    <span>个人本机内容与团队空间完全隔离</span>
-                  </li>
-                </ul>
               </div>
             )}
 
@@ -1253,36 +1247,29 @@ export function AccountFlow({
                       {orgMonogram(step === 'org-choice' ? (resolvedSession?.displayName ?? 'T') : previewOrgName, 'T')}
                     </span>
                     <strong className="account-mini-org-name">
-                      {step === 'org-choice' ? '选择你的团队入口' : previewOrgName}
+                      {step === 'org-choice' ? '团队账号' : previewOrgName}
                     </strong>
                     <span className="account-avatar-disc is-xs" style={{ background: activeSessionAvatar.bg }} aria-hidden="true">
                       <img src={activeSessionAvatar.src} alt="" width={20} height={20} draggable={false} />
                     </span>
                   </div>
-                  <div className="account-mini-task-card">
+                  <div key={step} className="account-mini-task-card my-fade">
                     <div className="account-mini-task-top">
                       <code className="account-mini-key">
                         {step === 'org-choice'
                           ? (resolvedSession?.displayName ?? '团队账号')
-                          : step === 'accept-invitation' && inspectedInvitation?.space
-                            ? inspectedInvitation.space.name
+                            : step === 'accept-invitation'
+                              ? inspectedInvitation?.space?.name ?? '邀请链接'
                             : `${normalizedSpaceKey}-1`}
                       </code>
                       <span className="account-mini-role">
                         {step === 'org-choice'
                           ? '已登录'
-                          : step === 'accept-invitation' && inspectedInvitation
-                            ? inspectedInvitation.organizationRoles.map((role) => organizationRoleLabels[role]).join(' / ')
+                            : step === 'accept-invitation'
+                              ? inspectedInvitation?.organizationRoles.map((role) => organizationRoleLabels[role]).join(' / ') ?? '待核对'
                             : '所有者'}
                       </span>
                     </div>
-                    <p className="account-mini-task-title">
-                      {step === 'org-choice'
-                        ? '粘贴同事发来的邀请链接即可直接加入团队，或自己建立一个新团队'
-                        : step === 'accept-invitation'
-                          ? (inspectedInvitation ? `加入「${inspectedInvitation.organizationName}」开始协作` : '粘贴邀请链接后自动核对团队与权限')
-                          : '创建团队后，下一步可挑选工作模板与协作模块'}
-                    </p>
                   </div>
                 </div>
               </div>
@@ -1392,11 +1379,7 @@ export function AccountFlow({
                       </strong>
                     </div>
                   </div>
-                  {currentIsLocal ? (
-                    <div className="account-rail-current-user">
-                      <span className="text-my-2xs text-my-tertiary">离线单机模式 · 点击右侧团队卡片即可切入</span>
-                    </div>
-                  ) : currentWorkspaceOwner && (
+                  {!currentIsLocal && currentWorkspaceOwner && (
                     <div className="account-rail-current-user">
                       <span className="account-avatar-disc is-xs" style={{ background: resolveAccountAvatar(currentWorkspaceOwner).bg }} aria-hidden="true">
                         <img src={resolveAccountAvatar(currentWorkspaceOwner).src} alt="" width={20} height={20} draggable={false} />
@@ -1547,16 +1530,26 @@ export function AccountFlow({
             </div>
           </header>
 
-          <div className="account-stage my-scrollbar">
+          <LazyStage
+            loading={resolvingEntry && !error}
+            variant="page"
+            revealKey={stageKey ?? undefined}
+            label="正在读取账号与团队"
+            className="account-entry"
+            contentClassName="account-stage my-scrollbar"
+          >
             <div
-              key={step}
-              className={`account-stage-inner my-subview-stage ${step === 'space-setup' ? 'is-wizard' : step === 'organizations' ? 'is-hub' : step === 'org-choice' ? 'is-choice' : ''}`}
+              key={stageKey}
+              className={`account-stage-inner ${step === 'space-setup' ? 'is-wizard' : step === 'organizations' ? 'is-hub' : step === 'org-choice' ? 'is-choice' : ''}`}
             >
-              {status && (
-                <div role="status" className="account-status-banner">
-                  <Check size={14} className="shrink-0 text-my-success-text" />
-                  <span>{status}</span>
-                </div>
+              <div role="status" className="sr-only">{status}</div>
+              {resolvingEntry && (
+                <AccountAlert message={error}>
+                  <Button variant="outline" size="sm" className="mt-2" onClick={() => { setError(null); void refreshAccounts() }}>
+                    <RefreshCw size={12} />
+                    重试
+                  </Button>
+                </AccountAlert>
               )}
 
               {step === 'auth' && (
@@ -1625,14 +1618,7 @@ export function AccountFlow({
                   )}
 
                   <header className="account-heading">
-                    <h1>{authMode === 'login' ? '登录团队账号' : '创建团队账号'}</h1>
-                    <p>
-                      {postAuthIntent === 'create-organization'
-                        ? '完成登录后，将继续为你创建新团队并配置默认空间。'
-                        : authMode === 'login'
-                          ? '登录即可进入所属团队，可在本机同时管理多个账号。'
-                          : '填写用户名与密码即可开通，左侧可预览并挑选头像。'}
-                    </p>
+                    <h1>团队账号</h1>
                   </header>
 
                   <form
@@ -1701,7 +1687,6 @@ export function AccountFlow({
                             onChange={(event) => updateDraft('username', event.target.value)}
                             onBlur={() => markTouched('username')}
                             onKeyDown={(event) => { if (isImeComposing(event)) event.stopPropagation() }}
-                            placeholder="例如：alex 或 zhang.san（3~64 位）"
                           />
                           {authMode === 'register' && usernameValid && (
                             <span className="account-input-status is-ok" aria-hidden="true">
@@ -1731,7 +1716,6 @@ export function AccountFlow({
                               onChange={(event) => updateDraft('password', event.target.value)}
                               onBlur={() => markTouched('password')}
                               onKeyDown={(event) => { if (isImeComposing(event)) event.stopPropagation() }}
-                              placeholder={authMode === 'register' ? '设置登录密码' : '输入账号密码'}
                             />
                             <button
                               type="button"
@@ -1768,7 +1752,6 @@ export function AccountFlow({
                               onChange={(event) => updateDraft('confirmPassword', event.target.value)}
                               onBlur={() => markTouched('confirmPassword')}
                               onKeyDown={(event) => { if (isImeComposing(event)) event.stopPropagation() }}
-                              placeholder="再次输入以确认密码"
                             />
                             {passwordsMatch ? (
                               <span className="account-input-status is-ok" aria-label="两次密码一致">
@@ -1793,7 +1776,6 @@ export function AccountFlow({
                           label="显示名称（选填）"
                           htmlFor={`${fieldIdPrefix}-displayName`}
                           error={fieldErrors.displayName}
-                          hint="留空则默认使用用户名"
                         >
                           <input
                             id={`${fieldIdPrefix}-displayName`}
@@ -1807,26 +1789,21 @@ export function AccountFlow({
                             onChange={(event) => updateDraft('displayName', event.target.value)}
                             onBlur={() => markTouched('displayName')}
                             onKeyDown={(event) => { if (isImeComposing(event)) event.stopPropagation() }}
-                            placeholder="同事看到的姓名，例如：张三"
+                            placeholder={draft.username.trim()}
                           />
                         </AccountField>
                       </DisclosureGrid>
                     </div>
-
-                    {registrationDisabled && authMode === 'login' && (
-                      <p className="account-quiet-hint">
-                        当前服务未开放自主注册，新成员请联系管理员开通或使用已有账号登录。
-                      </p>
-                    )}
 
                     <Button
                       type="submit"
                       variant="primary"
                       size="lg"
                       className="w-full justify-center"
+                      aria-busy={working}
                       disabled={working}
                     >
-                      {working && <LoaderCircle size={14} className="account-spinner" aria-hidden="true" />}
+                      {working && <BrandLoader size={14} />}
                       {busyLabel ?? (looksLikeInvitationUrl(draft.invitationToken)
                         ? (authMode === 'login' ? '登录并核对邀请' : '注册并核对邀请')
                         : (authMode === 'login' ? '登录并继续' : '注册并继续'))}
@@ -1842,9 +1819,7 @@ export function AccountFlow({
                       >
                         <Link2 size={13} className="shrink-0" />
                         <span className="min-w-0 flex-1 truncate">
-                          {looksLikeInvitationUrl(draft.invitationToken)
-                            ? `已识别团队邀请链接，${authMode === 'register' ? '注册' : '登录'}后自动核对加入`
-                            : '收到团队邀请链接？先粘贴，登录或注册后自动加入'}
+                          {looksLikeInvitationUrl(draft.invitationToken) ? '团队邀请链接 · 待核对' : '团队邀请链接'}
                         </span>
                         <ChevronRight size={13} className="my-disclosure-chevron shrink-0" data-open={authInviteOpen || undefined} />
                       </button>
@@ -1867,7 +1842,6 @@ export function AccountFlow({
                                   setDraft((prev) => ({ ...prev, origin: detectedOrigin, invitationToken: nextVal }))
                                 }
                               }}
-                              placeholder="粘贴同事发来的邀请链接，系统会自动识别服务地址…"
                             />
                             {draft.invitationToken && (
                               <Button
@@ -1887,62 +1861,56 @@ export function AccountFlow({
                       </DisclosureGrid>
                     </div>
 
-                    <DisclosureGrid open={Boolean(authBannerMessage)}>
-                      {authBannerMessage && (
-                        <div className="account-alert" role="alert">
-                          <AlertCircle size={15} className="mt-0.5 shrink-0" />
-                          <div className="min-w-0 flex-1">
-                            <p className="m-0">{authBannerMessage}</p>
-                            {(offerLogin || serviceStatus === 'error') && (
-                              <div className="mt-2 flex flex-wrap items-center gap-2">
-                                {offerLogin && (
-                                  <Button
-                                    size="sm"
-                                    variant="surface"
-                                    disabled={working}
-                                    onClick={() => switchAuthMode('login')}
-                                  >
-                                    改用「{draft.username.trim() || '此账号'}」直接登录
-                                  </Button>
-                                )}
-                                {serviceStatus === 'error' && (
-                                  <>
-                                    <Button
-                                      size="sm"
-                                      variant="surface"
-                                      disabled={working}
-                                      onClick={() => {
-                                        originDebounceRef.current = false
-                                        setAuthCheckAttempt((n) => n + 1)
-                                      }}
-                                    >
-                                      <RefreshCw size={12} />
-                                      重试连接
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      disabled={working}
-                                      onClick={() => {
-                                        setOriginOpen(true)
-                                        focusField(originRef)
-                                      }}
-                                    >
-                                      修改服务地址
-                                    </Button>
-                                  </>
-                                )}
-                              </div>
-                            )}
-                          </div>
+                    <AccountAlert message={authBannerMessage}>
+                      {(offerLogin || serviceStatus === 'error') && (
+                        <div className="mt-2 flex flex-wrap items-center gap-2">
+                          {offerLogin && (
+                            <Button
+                              size="sm"
+                              variant="surface"
+                              disabled={working}
+                              onClick={() => switchAuthMode('login')}
+                            >
+                              改用「{draft.username.trim() || '此账号'}」直接登录
+                            </Button>
+                          )}
+                          {serviceStatus === 'error' && (
+                            <>
+                              {trimmedOrigin && (
+                                <Button
+                                  size="sm"
+                                  variant="surface"
+                                  disabled={working}
+                                  onClick={() => {
+                                    originDebounceRef.current = false
+                                    setAuthCheckAttempt((n) => n + 1)
+                                  }}
+                                >
+                                  <RefreshCw size={12} />
+                                  重试连接
+                                </Button>
+                              )}
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                disabled={working}
+                                onClick={() => {
+                                  setOriginOpen(true)
+                                  focusField(originRef)
+                                }}
+                              >
+                                修改服务地址
+                              </Button>
+                            </>
+                          )}
                         </div>
                       )}
-                    </DisclosureGrid>
+                    </AccountAlert>
 
                     {authOptions?.externalLogin && (
                       <div className="account-sso-note">
                         <ShieldCheck size={14} className="shrink-0 text-my-icon-secondary" />
-                        <span>此服务还支持通过浏览器配对完成「{authOptions.externalLogin.label}」。</span>
+                        <span>浏览器配对 · {authOptions.externalLogin.label}</span>
                       </div>
                     )}
                   </form>
@@ -1952,12 +1920,8 @@ export function AccountFlow({
               {step === 'org-choice' && (
                 <div className="account-auth-column">
                   <header className="account-heading">
-                    <h1>开始团队协作</h1>
-                    <p>
-                      {resolvedSession
-                        ? `已登录「${resolvedSession.displayName}」。选择加入同事的团队，或新建一个属于你的团队。`
-                        : '选择加入已有团队，或新建一个属于你的团队。'}
-                    </p>
+                    <h1>选择团队</h1>
+                    {resolvedSession && <p>{resolvedSession.displayName}</p>}
                   </header>
 
                   <div className="account-choice-grid">
@@ -1974,12 +1938,8 @@ export function AccountFlow({
                         <span className="space-tone-badge" data-tone="emerald" aria-hidden="true">
                           <Link2 size={16} />
                         </span>
-                        <span className="account-choice-recommend">推荐</span>
                       </div>
                       <strong className="account-choice-title">加入已有团队</strong>
-                      <p className="account-choice-desc">
-                        粘贴同事发来的邀请链接，系统会自动核对团队与权限并带你直达对应空间。
-                      </p>
                       <span className="account-choice-cta">
                         <span>粘贴邀请链接</span>
                         <ArrowRight size={14} aria-hidden="true" />
@@ -2001,9 +1961,6 @@ export function AccountFlow({
                         </span>
                       </div>
                       <strong className="account-choice-title">创建我的新团队</strong>
-                      <p className="account-choice-desc">
-                        建立独立团队并挑选初始空间模板，创建完成后即可生成链接邀请同事加入。
-                      </p>
                       <span className="account-choice-cta">
                         <span>创建新团队</span>
                         <ArrowRight size={14} aria-hidden="true" />
@@ -2017,30 +1974,9 @@ export function AccountFlow({
                 <div className="account-orgs-column">
                   <header className="account-heading">
                     <h1>我的团队</h1>
-                    <p>
-                      {viewedAccount?.state === 'active'
-                        ? '点击任意团队卡片即可直接切换，也可以在卡片底部生成邀请链接。'
-                        : viewedAccount
-                          ? '重新输入密码即可恢复该账号下的所有团队访问。'
-                          : '登录后可在这里统一管理所属团队。'}
-                    </p>
                   </header>
 
-                  <DisclosureGrid open={Boolean(error)}>
-                    {error && (
-                      <div className="account-alert" role="alert">
-                        <AlertCircle size={15} className="mt-0.5 shrink-0" />
-                        <span className="min-w-0 flex-1">{error}</span>
-                      </div>
-                    )}
-                  </DisclosureGrid>
-
-                  {loadingAccounts && snapshot.accounts.length === 0 && (
-                    <p role="status" className="account-quiet-status">
-                      <LoaderCircle size={15} className="account-spinner" />
-                      正在读取已保存账号与团队…
-                    </p>
-                  )}
+                  <AccountAlert message={error} />
 
                   {viewedAccount && (() => {
                     const account = viewedAccount
@@ -2053,7 +1989,7 @@ export function AccountFlow({
                     const rememberedUser = resolvedAccountUsername(account)
 
                     return (
-                      <section className="account-hub-section" data-selected={isActive || undefined}>
+                        <section key={account.accountId} className="account-hub-section my-fade" data-selected={isActive || undefined}>
                         <header className="account-hub-account-bar">
                           <span className="account-avatar-disc is-md" style={{ background: accountAvatar.bg }} aria-hidden="true">
                             <img src={accountAvatar.src} alt="" width={36} height={36} draggable={false} />
@@ -2209,13 +2145,11 @@ export function AccountFlow({
                                   {showReauthPassword ? <EyeOff size={14} /> : <Eye size={14} />}
                                 </button>
                               </div>
-                              <DisclosureGrid open={Boolean(reauthError)}>
-                                {reauthError && <div className="account-alert" role="alert">{reauthError}</div>}
-                              </DisclosureGrid>
+                              <AccountAlert message={reauthError} />
                               <div className="flex justify-end gap-2">
                                 <Button size="sm" variant="ghost" disabled={working} onClick={() => { setReauthAccountId(null); setReauthError(null) }}>取消</Button>
-                                <Button type="submit" size="sm" variant="primary" disabled={working}>
-                                  {working && <LoaderCircle size={13} className="account-spinner" aria-hidden="true" />}
+                                <Button type="submit" size="sm" variant="primary" aria-busy={working} disabled={working}>
+                                  {working && <BrandLoader size={14} />}
                                   {isSignedOut ? '登录并恢复' : '验证并恢复'}
                                 </Button>
                               </div>
@@ -2246,10 +2180,8 @@ export function AccountFlow({
                                 <span className="space-tone-badge" data-tone="emerald" aria-hidden="true">
                                   <Link2 size={16} />
                                 </span>
-                                <span className="account-choice-recommend">推荐</span>
                               </div>
                               <strong className="account-choice-title">加入已有团队</strong>
-                              <p className="account-choice-desc">粘贴同事发来的邀请链接，自动核对权限并进入团队。</p>
                               <span className="account-choice-cta">
                                 <span>粘贴邀请链接</span>
                                 <ArrowRight size={14} aria-hidden="true" />
@@ -2272,7 +2204,6 @@ export function AccountFlow({
                                 </span>
                               </div>
                               <strong className="account-choice-title">创建我的新团队</strong>
-                              <p className="account-choice-desc">新建团队并配置默认空间，完成后可邀请同事加入。</p>
                               <span className="account-choice-cta">
                                 <span>创建新团队</span>
                                 <ArrowRight size={14} aria-hidden="true" />
@@ -2315,7 +2246,7 @@ export function AccountFlow({
                                     <strong className="account-workspace-name">{label}</strong>
                                     <small className="account-workspace-sub">
                                       {workspace.current
-                                        ? '当前所在团队 · 点击返回'
+                                    ? '当前团队'
                                         : isActive
                                           ? '点击直接切换进入'
                                           : '重新登录后即可进入'}
@@ -2361,8 +2292,7 @@ export function AccountFlow({
                         <ChevronRight size={12} className="my-disclosure-chevron shrink-0" data-open={pendingOpen || undefined} />
                         <span>{snapshot.pendingCommands.length} 条历史待核对操作</span>
                       </button>
-                      <DisclosureGrid open={pendingOpen} innerClassName="pb-1 pt-1">
-                        <p className="mb-2 text-my-2xs text-my-tertiary">先核对原操作的结果。工作区恢复后，旧操作可归档到本机。</p>
+                      <DisclosureGrid open={pendingOpen} animated={snapshot.pendingCommands.length <= 40} innerClassName="pb-1 pt-1">
                         {snapshot.pendingCommands.map((command) => (
                           <div key={command.commandId} className="flex flex-wrap items-center gap-1.5 border-t border-my-line py-1.5">
                             <span className="min-w-0 flex-1 text-my-xs text-my-secondary">
@@ -2463,12 +2393,8 @@ export function AccountFlow({
               {isOrgSetupStep && (
                 <div className="account-auth-column">
                   <header className="account-heading">
-                    <h1>{step === 'create-organization' ? '建立你的新团队' : '使用邀请链接加入团队'}</h1>
-                    <p>
-                      {resolvedSession
-                        ? `当前身份：${resolvedSession.displayName}。可新建团队，或粘贴同事发来的邀请链接加入。`
-                        : '新建一个团队，或使用邀请链接加入已有团队。'}
-                    </p>
+                    <h1>团队</h1>
+                    {resolvedSession && <p>{resolvedSession.displayName}</p>}
                   </header>
 
                   <div className="account-form-surface">
@@ -2497,7 +2423,7 @@ export function AccountFlow({
 
                     {step === 'create-organization' ? (
                       <form
-                        className="flex flex-col gap-3.5"
+                        className="flex flex-col gap-3.5 my-fade"
                         noValidate
                         onSubmit={(event) => {
                           event.preventDefault()
@@ -2516,7 +2442,6 @@ export function AccountFlow({
                             autoFocus
                             disabled={working}
                             aria-invalid={Boolean(fieldErrors.organizationName) || undefined}
-                            placeholder="例如：Honsky 研发团队"
                             value={draft.organizationName}
                             onChange={(event) => {
                               const nextName = event.target.value
@@ -2564,23 +2489,17 @@ export function AccountFlow({
                           variant="primary"
                           size="lg"
                           className="w-full justify-center"
+                          aria-busy={working}
                           disabled={working}
                         >
-                          {working && <LoaderCircle size={14} className="account-spinner" aria-hidden="true" />}
+                          {working && <BrandLoader size={14} />}
                           {busyLabel ?? '创建团队并配置空间'}
                         </Button>
 
-                        <DisclosureGrid open={Boolean(error)}>
-                          {error && (
-                            <div className="account-alert" role="alert">
-                              <AlertCircle size={15} className="mt-0.5 shrink-0" />
-                              <span className="min-w-0 flex-1">{error}</span>
-                            </div>
-                          )}
-                        </DisclosureGrid>
+                        <AccountAlert message={error} />
                       </form>
                     ) : (
-                      <div className="flex flex-col gap-3.5">
+                      <div className="flex flex-col gap-3.5 my-fade">
                         <form
                           className="flex flex-col gap-2.5"
                           onSubmit={(event) => {
@@ -2592,7 +2511,6 @@ export function AccountFlow({
                             label="邀请链接"
                             htmlFor={`${fieldIdPrefix}-invite`}
                             error={fieldErrors.invitationToken}
-                            hint="粘贴完整链接后会自动核对"
                           >
                             <div className="flex items-center gap-2">
                               <input
@@ -2612,12 +2530,13 @@ export function AccountFlow({
                                 onPaste={(event) => {
                                   const pasted = event.clipboardData.getData('text').trim()
                                   if (looksLikeInvitationUrl(pasted) && !working) {
+                                  const input = event.currentTarget
                                     window.requestAnimationFrame(() => {
+                                    if (!openRef.current || inviteInputRef.current !== input) return
                                       void handleInspectInvitation(pasted)
                                     })
                                   }
                                 }}
-                                placeholder="粘贴同事发来的邀请链接…"
                               />
                               <Button
                                 type="submit"
@@ -2632,81 +2551,63 @@ export function AccountFlow({
                           </AccountField>
                         </form>
 
-                        <DisclosureGrid open={Boolean(error)}>
-                          {error && (
-                            <div className="account-alert" role="alert">
-                              <AlertCircle size={15} className="mt-0.5 shrink-0" />
-                              <span className="min-w-0 flex-1">{error}</span>
-                            </div>
-                          )}
-                        </DisclosureGrid>
+                        <AccountAlert message={error} />
 
                         <DisclosureGrid open={Boolean(inspectedInvitation)}>
-                          {inspectedInvitation && (
+                          {visibleInvitation && (
                             <div className="account-invitation-card">
                               <div className="account-invitation-head">
                                 <span
                                   className="account-org-emblem collab-tone-solid"
-                                  data-tone={identityTone(inspectedInvitation.organizationName)}
+                                  data-tone={identityTone(visibleInvitation.organizationName)}
                                   aria-hidden="true"
                                 >
-                                  {orgMonogram(inspectedInvitation.organizationName, 'T')}
+                                  {orgMonogram(visibleInvitation.organizationName, 'T')}
                                 </span>
                                 <span className="min-w-0 flex-1">
-                                  <strong>{inspectedInvitation.organizationName}</strong>
+                                  <strong>{visibleInvitation.organizationName}</strong>
                                   <small>
-                                    {inspectedInvitation.space ? `直达空间：${inspectedInvitation.space.name}` : '加入后可访问团队内公开空间'}
+                                    {visibleInvitation.space ? `直达空间：${visibleInvitation.space.name}` : '加入后可访问团队内公开空间'}
                                   </small>
                                 </span>
-                                <span className={`account-badge ${inspectedInvitation.status === 'pending' || inspectedInvitation.status === 'accepted' ? 'is-active' : 'is-warn'}`}>
-                                  {inspectedInvitation.status === 'pending'
-                                    ? '可加入'
-                                    : inspectedInvitation.status === 'accepted'
-                                      ? '已加入'
-                                      : inspectedInvitation.status === 'revoked'
-                                        ? '已撤销'
-                                        : '已过期'}
+                                <span className={`account-badge ${invitationStates[visibleInvitation.status].enabled ? 'is-active' : 'is-warn'}`}>
+                                  {invitationStates[visibleInvitation.status].label}
                                 </span>
                               </div>
                               <dl className="account-invitation-meta">
                                 <div>
                                   <dt>邀请方式</dt>
                                   <dd>
-                                    {inspectedInvitation.recipientKind === 'link'
+                                    {visibleInvitation.recipientKind === 'link'
                                       ? '通用邀请链接'
-                                      : inspectedInvitation.recipientKind === 'local' && inspectedInvitation.recipientUsername
-                                        ? `指定账号 @${inspectedInvitation.recipientUsername}`
+                                      : visibleInvitation.recipientKind === 'local' && visibleInvitation.recipientUsername
+                                        ? `指定账号 @${visibleInvitation.recipientUsername}`
                                         : '指定账号邀请'}
                                   </dd>
                                 </div>
                                 <div>
                                   <dt>团队角色</dt>
-                                  <dd>{inspectedInvitation.organizationRoles.map((role) => organizationRoleLabels[role]).join('、')}</dd>
+                                  <dd>{visibleInvitation.organizationRoles.map((role) => organizationRoleLabels[role]).join('、')}</dd>
                                 </div>
                                 <div>
                                   <dt>协作职责</dt>
-                                  <dd>{inspectedInvitation.workspaceRoles.map((role) => workspaceRoleLabels[role]).join('、')}</dd>
+                                  <dd>{visibleInvitation.workspaceRoles.map((role) => workspaceRoleLabels[role]).join('、')}</dd>
                                 </div>
                                 <div>
                                   <dt>有效期至</dt>
-                                  <dd className="tabular-nums">{new Date(inspectedInvitation.expiresAt).toLocaleString('zh-CN')}</dd>
+                                  <dd className="tabular-nums">{new Date(visibleInvitation.expiresAt).toLocaleString('zh-CN')}</dd>
                                 </div>
                               </dl>
                               <Button
                                 variant="primary"
                                 size="lg"
                                 className="w-full justify-center"
-                                disabled={working || (inspectedInvitation.status !== 'pending' && inspectedInvitation.status !== 'accepted')}
+                                aria-busy={working}
+                                disabled={!inspectedInvitation || working || !invitationStates[visibleInvitation.status].enabled}
                                 onClick={() => void handleAcceptInvitation()}
                               >
-                                {working && <LoaderCircle size={14} className="account-spinner" aria-hidden="true" />}
-                                {inspectedInvitation.status === 'pending'
-                                  ? (busyLabel ?? '确认加入并进入团队')
-                                  : inspectedInvitation.status === 'accepted'
-                                    ? (busyLabel ?? `直接进入「${inspectedInvitation.organizationName}」`)
-                                    : inspectedInvitation.status === 'revoked'
-                                      ? '该邀请已被管理员撤销'
-                                      : '该邀请链接已过期'}
+                                {working && <BrandLoader size={14} />}
+                                {busyLabel ?? invitationStates[visibleInvitation.status].action}
                               </Button>
                             </div>
                           )}
@@ -2755,7 +2656,7 @@ export function AccountFlow({
                 )
               )}
             </div>
-          </div>
+          </LazyStage>
         </div>
       </div>
 

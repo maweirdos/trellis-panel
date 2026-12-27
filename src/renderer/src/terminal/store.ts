@@ -541,7 +541,7 @@ interface TerminalStoreState {
 
   setFindOpen: (open: boolean) => void
   updateSearch: (patch: Partial<TerminalSearchState>) => void
-  setSelectionText: (text: string) => void
+  setSelectionText: (paneId: string, text: string) => void
   setComposerBridge: (bridge: TerminalComposerBridge | null) => void
   clearComposerBridge: (id: string) => void
 }
@@ -1163,14 +1163,16 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
   },
 
   focusPane: (tabId, paneId) => {
-    set((state) => ({
-      activeTabId: tabId,
-      tabs: state.tabs.map((item) =>
-        item.id === tabId && item.focusedPaneId !== paneId
-          ? { ...item, focusedPaneId: paneId }
-          : item,
-      ),
-    }))
+    set((state) => {
+      const tab = state.tabs.find(item => item.id === tabId)
+      if (!tab || (tabId === state.activeTabId && tab.focusedPaneId === paneId)) return state
+      if (!listPaneIds(tab.root).includes(paneId)) return state
+      return {
+        activeTabId: tabId,
+        tabs: state.tabs.map(item => item === tab ? { ...tab, focusedPaneId: paneId } : item),
+        selectionText: '',
+      }
+    })
   },
 
   focusAdjacentPane: (delta) => {
@@ -1509,7 +1511,11 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
       const activeTab = state.tabs.find((item) => item.id === state.activeTabId)
       if (activeTab) {
         getTerminalViewportHandle(activeTab.focusedPaneId)?.clearSearch()
-        window.requestAnimationFrame(() => getTerminalViewportHandle(activeTab.focusedPaneId)?.focus())
+        window.requestAnimationFrame(() => {
+          const current = get()
+          const focused = current.tabs.find(tab => tab.id === current.activeTabId)?.focusedPaneId
+          if (!current.findOpen && focused === activeTab.focusedPaneId) getTerminalViewportHandle(focused)?.focus()
+        })
       }
       set((prev) => ({
         search: { ...prev.search, matchIndex: -1, matchCount: 0 },
@@ -1523,9 +1529,12 @@ export const useTerminalStore = create<TerminalStoreState>((set, get) => ({
     }))
   },
 
-  setSelectionText: (selectionText) => set((state) => (
-    state.selectionText === selectionText ? state : { selectionText }
-  )),
+  setSelectionText: (paneId, selectionText) => set((state) => {
+    if (state.selectionText === selectionText) return state
+    // xterm 可能在新窗格获得焦点后才派发旧选区的变化。
+    const active = state.tabs.find(tab => tab.id === state.activeTabId)
+    return active?.focusedPaneId === paneId ? { selectionText } : state
+  }),
 
   setComposerBridge: (activeComposerBridge) => set({ activeComposerBridge }),
 

@@ -17,7 +17,7 @@ import {
 } from 'lucide-react'
 import { memo, useEffect, useRef, useState, type JSX, type RefObject } from 'react'
 import { api, hasIpc } from '@/api'
-import { Dropdown, DropdownDivider, DropdownItem } from '@/my/ui'
+import { Dropdown, DropdownDivider, DropdownItem, SkeletonGroup } from '@/my/ui'
 import {
   OPEN_ARTIFACT_TYPE_CATALOG,
   type OpenArtifactSummary,
@@ -486,11 +486,11 @@ export const OpenArtifactCard = memo(function OpenArtifactCard({
         draggable={false}
       />
     ) : thumb.status === 'loading' ? (
-      <div className="oa-card-skeleton">
+      <SkeletonGroup className="oa-card-skeleton">
         <span className="oa-card-skeleton-icon">
           <Icon size={18} />
         </span>
-      </div>
+      </SkeletonGroup>
     ) : (
       <CreationStageSchematic
         kind={item.type}

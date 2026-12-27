@@ -232,7 +232,7 @@ export function CommandPaletteSurface({
     let readyRaf: number | null = null
     const sync = (): void => {
       const maxPx = Math.min(Math.floor(window.innerHeight * 0.46), MAX_RESULTS_PX)
-      const measured = Math.ceil(inner.getBoundingClientRect().height)
+      const measured = inner.offsetHeight
       const clamped = Math.max(48, Math.min(measured, maxPx))
       setResultsHeight((prev) => (prev === clamped ? prev : clamped))
       if (!heightReady && readyRaf === null) {
@@ -251,7 +251,7 @@ export function CommandPaletteSurface({
       window.removeEventListener('resize', sync)
       if (readyRaf !== null) cancelAnimationFrame(readyRaf)
     }
-  }, [open, filtered.length, drilledId])
+  }, [open, filtered.length, drilledId, heightReady])
 
   const hasAnyPreview = useMemo(
     () => items.some((item) => Boolean(item.preview)) || Boolean(drilledItem?.preview),

@@ -1,40 +1,29 @@
 import { clsx } from 'clsx'
 import {
-  AlertTriangle,
   ArrowUpRight,
-  Check,
-  ChevronDown,
   ChevronRight,
-  Copy,
   FileCode2,
   FileText,
   GitCommitHorizontal,
-  Loader2,
   Lock,
   RefreshCw,
   Sparkles
 } from 'lucide-react'
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type ComponentProps, type JSX } from 'react'
+import { lazy, useEffect, useMemo, useState, type ComponentProps, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
 import { MarkdownView } from '@/components/MarkdownView'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
-import { Button, PageLoading } from '@/my/ui'
+import { Button, DisclosureGrid, LazyStage } from '@/my/ui'
 import { useApp } from '@/store'
 import {
   hasExternalWorkLinkResolver,
   type ExternalCodeActivity,
   type ExternalDocReference,
   type ExternalLinkDiffFile,
-  type ExternalLinkPreview,
-  type ExternalWorkAttachment,
-  type ExternalWorkScope
+  type ExternalLinkPreview
 } from '@shared/external-work'
-import { ZoomableImageCanvas } from './ExternalImageViewer'
-import {
-  getCachedExternalAttachment,
-  invalidateCachedExternalAttachment,
-  loadExternalAttachment
-} from './attachment-cache'
+import { ExternalCopyButton } from './ExternalCopyButton'
 import { formatDateTime } from './format'
 
 const DOC_PROVIDER_LABELS: Record<ExternalDocReference['provider'], string> = {
@@ -45,115 +34,34 @@ const DOC_PROVIDER_LABELS: Record<ExternalDocReference['provider'], string> = {
   generic: '外部文档'
 }
 
-/** 伴随舞台侧栏看图面板（无重复二层顶栏，直接使用可滚轮缩放、可拖拽平移画布）。 */
-export function ExternalAttachmentPreview({
-  scope,
-  remoteId,
-  displayKey,
-  issueUrl,
-  attachment,
-  onReferenceToAgent
-}: {
-  scope: ExternalWorkScope
-  remoteId: string
-  displayKey: string
-  issueUrl: string
-  attachment: ExternalWorkAttachment
-  onReferenceToAgent: (draftText: string) => void
-}): JSX.Element {
-  const [state, setState] = useState<
-    | { status: 'loading' }
-    | { status: 'ready'; dataUrl: string; size: number; mimeType: string }
-    | { status: 'error'; message: string }
-  >(() => {
-    const hit = getCachedExternalAttachment(scope, remoteId, attachment.id)
-    return hit
-      ? { status: 'ready', dataUrl: hit.url, size: hit.size, mimeType: hit.mimeType }
-      : { status: 'loading' }
-  })
-  const mounted = useRef(true)
-
-  const load = useCallback(async (force = false) => {
-    if (force) {
-      invalidateCachedExternalAttachment(scope, remoteId, attachment.id)
-    } else {
-      const hit = getCachedExternalAttachment(scope, remoteId, attachment.id)
-      if (hit) {
-        setState({ status: 'ready', dataUrl: hit.url, size: hit.size, mimeType: hit.mimeType })
-        return
-      }
-    }
-    setState({ status: 'loading' })
-    const result = await loadExternalAttachment(scope, remoteId, attachment.id)
-    if (!mounted.current) return
-    if (!result.ok) {
-      setState({ status: 'error', message: result.error })
-      return
-    }
-    setState({
-      status: 'ready',
-      dataUrl: result.data.url,
-      size: result.data.size,
-      mimeType: result.data.mimeType
-    })
-  }, [scope, remoteId, attachment.id])
+function useLinkPreview(url: string, initial: ExternalLinkPreview | null) {
+  const [preview, setPreview] = useState(initial)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string>()
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
-    mounted.current = true
-    void load()
-    return () => { mounted.current = false }
-  }, [load])
+    if (!hasIpc || !hasExternalWorkLinkResolver(api.externalWork)) {
+      setError('预览服务不可用，请重新打开应用')
+      setLoading(false)
+      return
+    }
+    let current = true
+    setLoading(true)
+    setError(undefined)
+    void api.externalWork.resolveLink({ url, mode: 'full' }).then(result => {
+      if (!current) return
+      if (result.ok) setPreview(result.data)
+      else setError(result.error)
+    }).catch(() => {
+      if (current) setError('读取失败，请重试')
+    }).finally(() => {
+      if (current) setLoading(false)
+    })
+    return () => { current = false }
+  }, [url, attempt])
 
-  return (
-    <div className="ew-companion-panel">
-      <div className="ew-companion-image-host">
-        {state.status === 'loading' && (
-          <div className="ew-centered-state" role="status">
-            <Loader2 size={18} className="animate-spin motion-reduce:animate-none text-my-icon-secondary" />
-            <span className="text-my-xs text-my-tertiary">正在加载原图…</span>
-          </div>
-        )}
-        {state.status === 'error' && (
-          <div className="ew-centered-state" role="alert">
-            <AlertTriangle size={18} className="text-my-warning-text" />
-            <p className="max-w-sm text-my-sm text-my-secondary">{state.message}</p>
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="outline" onClick={() => void load(true)}>
-                <RefreshCw size={12} />重试拉取
-              </Button>
-              {hasIpc && issueUrl && (
-                <Button size="sm" variant="ghost" onClick={() => void api.openExternal(issueUrl)}>
-                  <ArrowUpRight size={12} />打开原工单
-                </Button>
-              )}
-            </div>
-          </div>
-        )}
-        {state.status === 'ready' && (
-          <>
-            <ZoomableImageCanvas
-              src={state.dataUrl}
-              alt={attachment.filename}
-              onLoadError={() => {
-                invalidateCachedExternalAttachment(scope, remoteId, attachment.id)
-                setState({ status: 'error', message: '图片内容无法正常解码显示，请重试拉取或在原工单中查看。' })
-              }}
-            />
-            <div className="ew-companion-floating-action">
-              <Button
-                size="sm"
-                variant="surface"
-                onClick={() => onReferenceToAgent(`请结合工单 ${displayKey} 的截图附件「${attachment.filename}」帮我分析问题原因与对应页面代码：`)}
-              >
-                <Sparkles size={12} />
-                <span>引用问 Agent</span>
-              </Button>
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  )
+  return { preview, loading, error, reload: () => setAttempt(value => value + 1) }
 }
 
 /** 伴随舞台原位文档阅读器：已授权飞书/GitLab Markdown 直接全篇渲染，并支持把全文一键带给 Agent。 */
@@ -168,38 +76,8 @@ export function ExternalDocPreview({
   initialPreview?: ExternalLinkPreview | null
   onReferenceToAgent: (draftText: string) => void
 }): JSX.Element {
-  const [preview, setPreview] = useState<ExternalLinkPreview | null>(initialPreview ?? null)
-  const [loading, setLoading] = useState(true)
-  const [copied, setCopied] = useState(false)
-  const mounted = useRef(true)
+  const { preview, loading, error, reload } = useLinkPreview(doc.url, initialPreview ?? null)
   const providerLabel = DOC_PROVIDER_LABELS[doc.provider]
-
-  const loadFull = useCallback(async () => {
-    if (!hasIpc || !hasExternalWorkLinkResolver(api.externalWork)) {
-      setLoading(false)
-      return
-    }
-    setLoading(true)
-    const res = await api.externalWork.resolveLink({ url: doc.url, mode: 'full' })
-    if (!mounted.current) return
-    if (res.ok) setPreview(res.data)
-    setLoading(false)
-  }, [doc.url])
-
-  useEffect(() => {
-    mounted.current = true
-    void loadFull()
-    return () => { mounted.current = false }
-  }, [loadFull])
-
-  const copyLink = (): void => {
-    void navigator.clipboard.writeText(doc.url).then(() => {
-      setCopied(true)
-      window.setTimeout(() => setCopied(false), 1800)
-      useApp.getState().pushToast({ kind: 'success', title: '已复制文档链接' })
-    }).catch(() => undefined)
-  }
-
   const displayTitle = preview?.title || doc.title
   const fullMarkdown = preview?.contentMarkdown?.trim() || ''
 
@@ -245,56 +123,45 @@ export function ExternalDocPreview({
                   <span>浏览器打开</span>
                 </Button>
               )}
-              <Button size="sm" variant="ghost" onClick={copyLink}>
-                {copied ? <Check size={12} /> : <Copy size={12} />}
-                <span>{copied ? '已复制' : '复制链接'}</span>
-              </Button>
-              <Button size="sm" variant="ghost" disabled={loading} onClick={() => void loadFull()}>
-                <RefreshCw size={12} className={clsx(loading && 'animate-spin motion-reduce:animate-none')} />
+              <ExternalCopyButton label="复制链接" caption="复制链接" text={doc.url} />
+              <Button size="sm" variant="ghost" aria-busy={loading} aria-disabled={loading} onClick={() => { if (!loading) reload() }}>
+                <RefreshCw size={12} className={clsx(loading && 'animate-spin motion-reduce:animate-none [animation-delay:var(--my-motion-loading-delay)]')} />
                 <span>刷新</span>
               </Button>
             </div>
           </header>
 
-          {loading && !fullMarkdown && (
-            <div className="ew-centered-state py-10" role="status">
-              <Loader2 size={18} className="animate-spin motion-reduce:animate-none text-my-icon-secondary" />
-              <span className="text-my-xs text-my-tertiary">正在拉取文档内容…</span>
-            </div>
-          )}
-
-          {!loading && fullMarkdown && (
-            <article className="my-chat-prose ew-markdown-body">
-              <MarkdownView content={fullMarkdown} />
-            </article>
-          )}
-
-          {!loading && !fullMarkdown && (
-            <div className="ew-doc-card">
-              {preview?.imageUrl && (
-                <img src={preview.imageUrl} alt="" className="max-h-52 w-full rounded-my-base object-cover" />
-              )}
-              <div className="space-y-1.5">
-                {preview?.status === 'needs_auth' && (
-                  <p className="flex items-center gap-1.5 text-my-xs font-medium text-my-warning-text">
-                    <Lock size={13} />
-                    <span>尚未获得文档读取授权</span>
-                  </p>
+          <LazyStage layout="flow" loading={loading && !fullMarkdown} label="读取文档" contentClassName="gap-3">
+            {error && <FeedbackNotice variant="bar-compact" title="文档读取失败" description={error} />}
+            {fullMarkdown ? (
+              <article className="my-chat-prose ew-markdown-body">
+                <MarkdownView content={fullMarkdown} />
+              </article>
+            ) : preview && (
+              <div className="ew-doc-card">
+                {preview?.imageUrl && (
+                  <img src={preview.imageUrl} alt="" className="max-h-52 w-full rounded-my-base object-cover" />
                 )}
-                <p className="text-my-sm leading-relaxed text-my-secondary">
-                  {preview?.excerpt || '该链接暂不支持应用内全文提取，你可以点击上方按钮在浏览器中阅读或交给 Agent 协助处理。'}
-                </p>
-                <p className="break-all font-mono text-my-2xs text-my-tertiary">{doc.url}</p>
-              </div>
-              {preview?.needsIntegrationProvider && (
-                <div className="flex items-center gap-2 border-t border-my-line pt-3">
-                  <Button size="sm" variant="soft" onClick={() => useApp.getState().setPage('integrations')}>
-                    前往「应用集成」完成授权
-                  </Button>
+                <div className="space-y-1.5">
+                  {preview?.status === 'needs_auth' && (
+                    <p className="flex items-center gap-1.5 text-my-xs font-medium text-my-warning-text">
+                      <Lock size={13} />
+                      <span>尚未获得文档读取授权</span>
+                    </p>
+                  )}
+                  {preview.excerpt && <p className="text-my-sm leading-relaxed text-my-secondary">{preview.excerpt}</p>}
+                  <p className="break-all font-mono text-my-2xs text-my-tertiary">{doc.url}</p>
                 </div>
-              )}
-            </div>
-          )}
+                {preview?.needsIntegrationProvider && (
+                  <div className="flex items-center gap-2 border-t border-my-line pt-3">
+                    <Button size="sm" variant="soft" onClick={() => useApp.getState().setPage('integrations')}>
+                      应用集成
+                    </Button>
+                  </div>
+                )}
+              </div>
+            )}
+          </LazyStage>
         </div>
       </div>
     </div>
@@ -303,6 +170,7 @@ export function ExternalDocPreview({
 
 function DiffFileSection({ file, defaultOpen }: { file: ExternalLinkDiffFile; defaultOpen: boolean }): JSX.Element {
   const [open, setOpen] = useState(defaultOpen)
+  const lines = useMemo(() => file.diff ? file.diff.split('\n') : [], [file.diff])
   const displayPath = file.renamedFile && file.oldPath !== file.newPath
     ? `${file.oldPath} → ${file.newPath}`
     : (file.newPath || file.oldPath)
@@ -316,7 +184,7 @@ function DiffFileSection({ file, defaultOpen }: { file: ExternalLinkDiffFile; de
         className="ew-diff-file-head"
         onClick={() => setOpen((v) => !v)}
       >
-        {open ? <ChevronDown size={13} className="shrink-0 text-my-icon-tertiary" /> : <ChevronRight size={13} className="shrink-0 text-my-icon-tertiary" />}
+        <ChevronRight size={13} aria-hidden="true" className="my-disclosure-chevron shrink-0 text-my-icon-tertiary" data-open={open || undefined} />
         <FileCode2 size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate text-left font-mono text-my-xs text-my-primary">{displayPath}</span>
         {badge && <span className="my-chip shrink-0">{badge}</span>}
@@ -324,10 +192,10 @@ function DiffFileSection({ file, defaultOpen }: { file: ExternalLinkDiffFile; de
         <span className="shrink-0 font-mono text-my-2xs tabular-nums text-my-danger-text">-{file.deletions}</span>
       </button>
 
-      {open && (
+      <DisclosureGrid open={open} animated={lines.length <= 40}>
         <div className="ew-diff-code my-scrollbar">
-          {file.diff ? (
-            file.diff.split('\n').map((line, idx) => {
+          {lines.length > 0 ? (
+            lines.map((line, idx) => {
               const kind = line.startsWith('@@')
                 ? 'is-hunk'
                 : line.startsWith('+') && !line.startsWith('+++')
@@ -345,7 +213,7 @@ function DiffFileSection({ file, defaultOpen }: { file: ExternalLinkDiffFile; de
             <p className="px-3 py-2 text-my-2xs text-my-tertiary">（二进制文件或空变更，无文本差异）</p>
           )}
         </div>
-      )}
+      </DisclosureGrid>
     </section>
   )
 }
@@ -360,28 +228,7 @@ export function ExternalGitLabDiffPanel({
   activity: ExternalCodeActivity
   onReferenceToAgent: (draftText: string) => void
 }): JSX.Element {
-  const [preview, setPreview] = useState<ExternalLinkPreview | null>(null)
-  const [loading, setLoading] = useState(true)
-  const mounted = useRef(true)
-
-  const load = useCallback(async () => {
-    if (!hasIpc || !hasExternalWorkLinkResolver(api.externalWork)) {
-      setLoading(false)
-      return
-    }
-    setLoading(true)
-    const res = await api.externalWork.resolveLink({ url: activity.url, mode: 'full' })
-    if (!mounted.current) return
-    if (res.ok) setPreview(res.data)
-    setLoading(false)
-  }, [activity.url])
-
-  useEffect(() => {
-    mounted.current = true
-    void load()
-    return () => { mounted.current = false }
-  }, [load])
-
+  const { preview, loading, error, reload } = useLinkPreview(activity.url, null)
   const diffFiles = preview?.diffFiles ?? []
   const meta = preview?.commitMeta
   const title = preview?.title || activity.message || activity.summary
@@ -407,7 +254,7 @@ export function ExternalGitLabDiffPanel({
               <span className="rounded-my-base bg-my-layer-2 px-1.5 py-0.5 font-mono text-my-secondary">{activity.refLabel}</span>
               <span>{activity.repo}</span>
               {activity.branch && <span>· {activity.branch}</span>}
-              <span>· {preview?.author || activity.author}</span>
+              {(preview?.author || activity.author) && <span>· {preview?.author || activity.author}</span>}
               {(preview?.updatedAt ?? activity.at) && <span>· {formatDateTime(preview?.updatedAt ?? activity.at)}</span>}
             </div>
 
@@ -434,50 +281,48 @@ export function ExternalGitLabDiffPanel({
             </div>
           </header>
 
-          {loading && (
-            <div className="ew-centered-state py-10" role="status">
-              <Loader2 size={18} className="animate-spin motion-reduce:animate-none text-my-icon-secondary" />
-              <span className="text-my-xs text-my-tertiary">正在通过已授权的 GitLab 连接拉取代码 Diff…</span>
-            </div>
-          )}
-
-          {!loading && preview?.status === 'needs_auth' && (
-            <div className="ew-doc-card">
-              <p className="flex items-center gap-1.5 text-my-xs font-medium text-my-warning-text">
-                <Lock size={13} />
-                <span>尚未匹配到可用的 GitLab 实例连接</span>
-              </p>
-              <p className="text-my-xs leading-relaxed text-my-secondary">{preview.excerpt}</p>
-              <div className="flex items-center gap-2 pt-1">
-                <Button size="sm" variant="soft" onClick={() => useApp.getState().setPage('integrations')}>
-                  前往「应用集成 → GitLab」连接
-                </Button>
-                {hasIpc && (
-                  <Button size="sm" variant="outline" onClick={() => void api.openExternal(activity.url)}>
-                    <ArrowUpRight size={12} />浏览器查看
+          <LazyStage layout="flow" loading={loading} label="读取提交详情">
+            {error && (
+              <FeedbackNotice
+                variant="bar-compact"
+                title="提交详情读取失败"
+                description={error}
+                actions={<Button size="sm" variant="outline" onClick={reload}>重试加载</Button>}
+              />
+            )}
+            {preview?.status === 'needs_auth' && (
+              <div className="ew-doc-card">
+                <p className="flex items-center gap-1.5 text-my-xs font-medium text-my-warning-text">
+                  <Lock size={13} />
+                  <span>尚未匹配到可用的 GitLab 实例连接</span>
+                </p>
+                <p className="text-my-xs leading-relaxed text-my-secondary">{preview.excerpt}</p>
+                <div className="flex items-center gap-2 pt-1">
+                  <Button size="sm" variant="soft" onClick={() => useApp.getState().setPage('integrations')}>
+                    应用集成
                   </Button>
-                )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
 
-          {!loading && preview?.status !== 'needs_auth' && diffFiles.length > 0 && (
-            <div className="flex flex-col gap-2.5">
-              {diffFiles.map((file, idx) => (
-                <DiffFileSection key={`${file.newPath}:${idx}`} file={file} defaultOpen={idx < 4} />
-              ))}
-            </div>
-          )}
+            {preview?.status !== 'needs_auth' && diffFiles.length > 0 && (
+              <div className="flex flex-col gap-2.5">
+                {diffFiles.map((file, idx) => (
+                  <DiffFileSection key={`${file.newPath}:${idx}`} file={file} defaultOpen={idx < 4} />
+                ))}
+              </div>
+            )}
 
-          {!loading && preview && preview.status !== 'needs_auth' && diffFiles.length === 0 && (
-            <div className="rounded-my-base border border-my-line bg-my-layer-1 p-4 text-my-xs text-my-secondary">
-              <p className="flex items-center gap-1.5 font-medium text-my-primary">
-                <GitCommitHorizontal size={14} />
-                <span>{preview.status === 'ready' ? '该提交未返回文本文件 Diff' : '未能拉取提交详情'}</span>
-              </p>
-              {preview.excerpt && <p className="mt-1 text-my-tertiary">{preview.excerpt}</p>}
-            </div>
-          )}
+            {preview && preview.status !== 'needs_auth' && diffFiles.length === 0 && (
+              <div className="rounded-my-base border border-my-line bg-my-layer-1 p-4 text-my-xs text-my-secondary">
+                <p className="flex items-center gap-1.5 font-medium text-my-primary">
+                  <GitCommitHorizontal size={14} />
+                  <span>{preview.status === 'ready' ? '该提交未返回文本文件 Diff' : '提交详情读取失败'}</span>
+                </p>
+                {preview.excerpt && <p className="mt-1 text-my-tertiary">{preview.excerpt}</p>}
+              </div>
+            )}
+          </LazyStage>
         </div>
       </div>
     </div>
@@ -487,7 +332,7 @@ export function ExternalGitLabDiffPanel({
 const DeliveryPanel = lazy(async () => ({ default: (await import('./ExternalDeliveryPanel')).ExternalDeliveryPanel }))
 
 export function ExternalDeliveryPanel(props: ComponentProps<typeof DeliveryPanel>): JSX.Element {
-  return <Suspense fallback={<PageLoading label="读取工单" />}>
+  return <LazyStage label="读取工单" animateOnlyAfterLoad>
     <DeliveryPanel {...props} />
-  </Suspense>
+  </LazyStage>
 }

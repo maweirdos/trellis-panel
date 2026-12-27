@@ -6,7 +6,7 @@
 
 1. **禁止手写私有参数与绕过退场**：时长与缓动必须来自 `my-tokens.css` / `presence.ts`；弹窗、菜单、气泡、抽屉、浮动胶囊、筛选芯片必须经 `usePresence` / `Modal` / `Dropdown` / `Tooltip` 实现双态进退场，**严禁**外层直接 `if (!open) return null` 绕过退场，**严禁**裸用 `animate-fade-in` 只进不退。
 2. **禁止裸切展开与加载闪现**：常规文档流折叠必须用 `<DisclosureGrid mode="flow">`，`LegendList` 虚拟列表顶层行必须用 `<DisclosureGrid mode="reveal">`，长内容展开必须用 `<ContentClamp>`（严禁硬切 `max-height: none`），懒加载/异步就绪交接必须用 `<LazyStage>` + `<PageLoading>`（快于 `140ms` 不显转圈/流光条）。
-3. **强制复用 AI 工作台与高频微交互原语**：命中 `MOTION.md` §5 场景（思考扫光、工具轨迹、滚动数字、非虚拟列表 FLIP、复制图标切换、同步骨架屏、上下文树图、长按确认、菜单光枕、连接心跳、空状态）时，必须优先复用已有原语（`ShimmerText`、`NumberTicker`、`useSmoothValue`、`useFlipList`、`useGlideHighlight`、`CopyMorphIcon`、`SkeletonGroup`、`ContextMapBar`、`HoldToConfirmButton`、`KnockIndicator`、`EmptyState`）。
+3. **强制复用 AI 工作台与高频微交互原语**：命中 `MOTION.md` §5 场景（思考扫光、工具轨迹、滚动数字、非虚拟列表 FLIP、复制图标切换、同步骨架屏、上下文树图、长按确认、菜单光枕、连接心跳、空状态）时，必须优先复用已有原语（`ShimmerText`、`NumberTicker`、`useSmoothValue`、`useFlipList`、`useGlideHighlight`、`CopyMorphIcon`、`FavoriteStar`、`SkeletonGroup`、`ContextMapBar`、`HoldToConfirmButton`、`KnockIndicator`、`EmptyState`）。
 4. **触感零抖动与 ClearType 安全**：按钮/图标/导航/卡片 `:hover` / `:active` 严禁 `translateY` / `scale`；进场 `@keyframes` 终态必须 `transform: none` 且禁止 `forwards`；全屏遮罩与吸顶头严禁 `backdrop-filter`；交互伪类严禁改 `overflow` / `scrollbar-*`。
 
 ## 1. 架构分层与单源契约
@@ -17,8 +17,8 @@
 - **桌面端扩展动效层**：`src/renderer/src/my/my-motion.css`，由 `src/renderer/src/my/my.css` 引入，仅承载桌面端专属的路由 True Crossfade、窗口最小化/最大化/失焦、任务右侧抽屉与命令面板动效。
 - **品牌几何动效层**：`src/renderer/src/my/BrandMotion.tsx` + `src/renderer/src/my/brand-motion.css` + `resources/brand/geometry.json`（36 颗持久像素块在 `observe / c / loading / waiting` 四态间无缝变形）。
 - **共享 React 原语与时长常量**：
-  - `packages/workspace-ui/src/controls/presence.ts`：`usePresence`、`prefersReducedMotion`、`MOTION_PRESS_MS`（`45`）、`MOTION_MICRO_MS`（`105`）、`MOTION_EXIT_MS`（`130`）、`MOTION_POP_EXIT_MS`（`125`）、`MOTION_TOOLTIP_EXIT_MS`（`105`）、`MOTION_FAST_MS`（`160`）、`MOTION_PAGE_MS`（`185`）、`MOTION_REVEAL_MS`（`210`）、`MOTION_NORMAL_MS`（`220`）、`MOTION_DISCLOSURE_MS`（`230`）、`MOTION_CLAMP_MS`（`280`）、`MOTION_SLOW_MS`（`320`）、`MOTION_LOADING_DELAY_MS`（`140`）、`MOTION_HOLD_CONFIRM_MS`（`420`）。
-  - `packages/workspace-ui/src/controls/motion-primitives.tsx`：`ShimmerText`、`NumberTicker`、`useSmoothValue`、`useFlipList`、`useGlideHighlight`、`CopyMorphIcon`、`SkeletonGroup`、`SkeletonBlock`、`ContextMapBar`（零新增依赖，严格遵守 `MOTION.md` §5 AI 工作台与高频微交互动效契约）。
+  - `packages/workspace-ui/src/controls/presence.ts`：`usePresence`、`prefersReducedMotion`、`MOTION_PRESS_MS`（`45`）、`MOTION_MICRO_MS`（`105`）、`MOTION_EXIT_MS`（`130`）、`MOTION_FAST_MS`（`160`）、`MOTION_PAGE_MS`（`185`）、`MOTION_REVEAL_MS`（`210`）、`MOTION_NORMAL_MS`（`220`）、`MOTION_DISCLOSURE_MS`（`230`）、`MOTION_CLAMP_MS`（`280`）、`MOTION_SLOW_MS`（`320`）、`MOTION_ATTENTION_MS`（`1800`）、`MOTION_LOADING_DELAY_MS`（`140`）、`MOTION_HOLD_CONFIRM_MS`（`420`）。
+  - `packages/workspace-ui/src/controls/motion-primitives.tsx`：`ShimmerText`、`NumberTicker`、`useSmoothValue`、`useFlipList`、`useGlideHighlight`、`CopyMorphIcon`、`FavoriteStar`、`SkeletonGroup`、`SkeletonBlock`、`ContextMapBar`（零新增依赖，严格遵守 `MOTION.md` §5 AI 工作台与高频微交互动效契约）。
   - `packages/workspace-ui/src/controls/ui.tsx`：`LazyStage`、`PageLoading`、`DisclosureGrid`、`ContentClamp`、`Modal`、`Dropdown`、`Tooltip`、`HoldToConfirmButton`（内底蓄能 + 外圈描边）、`KnockIndicator`（连接心跳信号）、`EmptyState`（交互式极简矢量空状态）、`useRetainedValue` 及全部 `motion-primitives` 重导出（桌面端经 `src/renderer/src/my/ui.tsx` 重导出）。
 
 ## 2. 六档场景与缓动矩阵

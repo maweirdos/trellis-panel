@@ -50,6 +50,7 @@
 }
 
 .conversation-return-anchor {
+  --return-size: max(var(--my-space-32), var(--my-control-height));
   position: absolute;
   z-index: 4;
   inset-block-end: var(--my-space-12);
@@ -57,36 +58,77 @@
     var(--my-space-20),
     calc((100% - var(--my-conversation-width)) / 2 + var(--my-space-12))
   );
-  max-width: min(66%, 22rem);
+  container-type: inline-size;
+  min-inline-size: min(66%, 22rem);
   display: flex;
+  justify-content: flex-end;
+  pointer-events: none;
 }
 
-.conversation-return-anchor > .my-tooltip-anchor {
-  min-width: 0;
+.conversation-return-anchor[data-state='open'] > .my-tooltip-anchor {
+  pointer-events: auto;
 }
 
 .conversation-return-latest {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: var(--my-space-8);
-  min-width: var(--my-space-32);
-  min-height: var(--my-space-32);
-  padding-inline: var(--my-space-8);
+  min-width: var(--return-size);
+  height: var(--return-size);
+  padding: 0;
   color: var(--my-txt-secondary);
-  font-size: var(--my-text-xs);
+  font-size: var(--my-text-activity);
+  font-variant-numeric: tabular-nums;
   background: var(--my-bg-elevated);
-  border-radius: var(--my-radius-base);
+  border-radius: var(--my-radius-full);
   box-shadow: 0 0 0 1px var(--my-border-subtle), var(--my-surface-rim), var(--my-shadow-float-subtle);
-  transition: color var(--my-motion-fast) var(--my-ease-out), box-shadow var(--my-motion-fast) var(--my-ease-out);
+  transition: color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
 
 .conversation-return-latest > svg {
   flex: none;
+  margin-inline: calc((var(--return-size) - var(--my-space-16)) / 2);
+}
+
+.conversation-return-slot {
+  display: grid;
+  grid-template-columns: 0px;
+  overflow: hidden;
+  opacity: 0;
+  transition: grid-template-columns var(--my-motion-exit) var(--my-ease-exit),
+    opacity var(--my-dur-micro) var(--my-ease-out);
+}
+
+.conversation-return-slot[data-expanded='true'] {
+  grid-template-columns: var(--return-summary-width, 0px);
+  opacity: 1;
+  transition: grid-template-columns var(--my-motion-normal) var(--my-ease-spring),
+    opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-return-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--my-space-8);
+  padding-inline-start: var(--my-space-10);
+  inline-size: max-content;
+  max-inline-size: calc(100cqi - var(--return-size));
+  white-space: nowrap;
 }
 
 .conversation-return-latest .acp-agent-mark {
   color: var(--my-txt-info-primary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.conversation-return-slot[data-waiting] .acp-agent-mark {
+  color: var(--my-txt-warning-primary);
+}
+
+/* 保持扫光文字在截断行内，避免整个 inline-block 被裁掉而看不到省略号。 */
+.conversation-return-summary .my-phase-swap > .my-shimmer-text {
+  display: inline;
 }
 
 .conversation-return-latest:hover {
@@ -96,6 +138,8 @@
 
 .conversation-return-latest:active {
   background: var(--my-bg-layer-3);
+  box-shadow: 0 0 0 1px var(--my-border-strong), var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
 .conversation-return-latest:focus-visible {
@@ -103,7 +147,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .conversation-return-latest {
+  .conversation-return-latest,
+  .conversation-return-latest .acp-agent-mark,
+  .conversation-return-slot,
+  .conversation-return-slot[data-expanded='true'] {
     transition: none;
   }
 }
@@ -1390,7 +1437,7 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   opacity: 0;
-  transition: opacity 200ms;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
 }
 
 .conversation-message-user .conversation-message-actions {
@@ -1943,18 +1990,6 @@
   line-height: 1.35;
 }
 
-/* Streaming blocks fade in once (upstream @starting-style rule). */
-@media (prefers-reduced-motion: no-preference) {
-  .conversation-message-body .chat-markdown[data-streaming] > * {
-    transition: opacity 600ms ease-out;
-  }
-
-  @starting-style {
-    .conversation-message-body .chat-markdown[data-streaming] > * {
-      opacity: 0;
-    }
-  }
-}
 
 @media (prefers-reduced-motion: reduce) {
   .conversation-message-actions,

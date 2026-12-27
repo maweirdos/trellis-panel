@@ -53,7 +53,7 @@ export function PostFilePicker({ source, selected, onChange }: {
   if (!source.fileChoices?.length) return null
   return <div>
     <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
       <span>共享附件{selected.length ? ` · ${selected.length}` : ''}</span>
     </button>
     <DisclosureGrid open={open}>

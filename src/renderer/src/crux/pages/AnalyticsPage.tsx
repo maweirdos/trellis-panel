@@ -1,5 +1,5 @@
 import { AlertTriangle, BarChart3, CheckCircle2, Clock, Users } from 'lucide-react'
-import { useEffect, useMemo, useState, type JSX } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { ensureRuntimeInventoryLoaded, getRuntimeInventorySnapshot, subscribeRuntimeInventory } from '@/acp/useRuntimeInventoryRefresh'
 import { AgentAvatar } from '@/crux/AgentAvatar'
 import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
@@ -8,7 +8,7 @@ import { PRIORITY_LABEL, spaceTasks, statusDisplayName, statusOf, useCrux } from
 import { CRUX_STATE_GROUPS, cruxStatusColor } from '@/crux/task-workspace-adapter'
 import { MemberChip, PageHeader } from '@/crux/ui'
 import { PriorityIcon, StateGroupIcon } from '@/my/icons'
-import { Button, EmptyState, TriProgressBar } from '@/my/ui'
+import { Button, EmptyState, NumberTicker, TriProgressBar, useFlipList } from '@/my/ui'
 import type { CruxPriority } from '@shared/crux'
 import { AGENT_PRESENCE_META, computeAgentPresenceFromSessions, isActiveTaskExecutionStatus } from '@shared/task-execution-session'
 import type { AcpAgentStatus } from '@shared/types'
@@ -88,6 +88,11 @@ export function AnalyticsPage(): JSX.Element | null {
     }
   }, [snapshot, currentSpaceId, sessions])
 
+  const statusListRef = useRef<HTMLUListElement>(null)
+  const animatedStatuses = Boolean(stats && stats.statusList.length <= 40)
+  const statusOrder = stats && animatedStatuses ? stats.statusList.map(bucket => bucket.id).join('|') : ''
+  useFlipList(statusListRef, statusOrder, { enabled: animatedStatuses })
+
   if (!snapshot || !stats) return null
 
   return (
@@ -122,7 +127,7 @@ export function AnalyticsPage(): JSX.Element | null {
                 <span>总体完成率</span>
               </span>
               <strong className="collab-stat text-my-xl font-medium tabular-nums text-my-primary">
-                {stats.completionRate}%
+                <NumberTicker value={stats.completionRate} />%
               </strong>
               <span className="text-my-xs tabular-nums text-my-tertiary">
                 已完成 {stats.done} / {stats.total} 项
@@ -135,7 +140,7 @@ export function AnalyticsPage(): JSX.Element | null {
                 <span>推进中任务</span>
               </span>
               <strong className="collab-stat text-my-xl font-medium tabular-nums text-my-primary">
-                {stats.inProgress}
+                <NumberTicker value={stats.inProgress} />
               </strong>
               <span className="text-my-xs text-my-tertiary">包含进行中与待评审状态</span>
             </div>
@@ -146,7 +151,7 @@ export function AnalyticsPage(): JSX.Element | null {
                 <span>受阻待解除</span>
               </span>
               <strong className="collab-stat text-my-xl font-medium tabular-nums text-my-primary">
-                {stats.blocked}
+                <NumberTicker value={stats.blocked} />
               </strong>
               <span className="text-my-xs text-my-tertiary">
                 {stats.blocked > 0 ? '建议优先排查依赖阻塞' : '当前无受阻任务'}
@@ -159,7 +164,7 @@ export function AnalyticsPage(): JSX.Element | null {
                 <span>AI 执行记录</span>
               </span>
               <strong className="collab-stat text-my-xl font-medium tabular-nums text-my-primary">
-                {stats.totalRuns}
+                <NumberTicker value={stats.totalRuns} />
               </strong>
               <span className="text-my-xs tabular-nums text-my-tertiary">
                 当前运行中 {stats.activeRuns} 条
@@ -173,12 +178,12 @@ export function AnalyticsPage(): JSX.Element | null {
                 <h2 className="my-item-title text-my-sm font-medium text-my-primary">状态分布</h2>
                 <span className="text-my-xs tabular-nums text-my-tertiary">共 {stats.total} 项</span>
               </header>
-              <ul className="space-y-2.5">
+              <ul ref={statusListRef} className="space-y-2.5">
                 {stats.statusList.map((bucket) => {
                   const pct = Math.round((bucket.count / stats.total) * 100)
                   const color = cruxStatusColor(bucket.category)
                   return (
-                    <li key={bucket.id} className="space-y-1">
+                    <li key={bucket.id} data-flip-id={bucket.id} className="space-y-1">
                       <div className="flex items-center justify-between text-my-xs">
                         <span className="inline-flex items-center gap-1.5 text-my-primary">
                           <StateGroupIcon stateGroup={CRUX_STATE_GROUPS[bucket.category]} size={13} color={color} />
@@ -190,7 +195,7 @@ export function AnalyticsPage(): JSX.Element | null {
                       </div>
                       <div className="h-1.5 overflow-hidden rounded-full bg-my-layer-1">
                         <div
-                          className="h-full rounded-full transition-[width] duration-200 ease-out"
+                          className="h-full rounded-full motion-safe:transition-[width] duration-normal ease-out"
                           style={{ width: `${pct}%`, backgroundColor: color }}
                         />
                       </div>
@@ -222,7 +227,7 @@ export function AnalyticsPage(): JSX.Element | null {
                       </div>
                       <div className="h-1.5 overflow-hidden rounded-full bg-my-layer-1">
                         <div
-                          className="h-full rounded-full bg-my-accent transition-[width] duration-200 ease-out"
+                          className="h-full rounded-full bg-my-accent motion-safe:transition-[width] duration-normal ease-out"
                           style={{ width: `${pct}%` }}
                         />
                       </div>

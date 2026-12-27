@@ -1,6 +1,7 @@
 import { AlertCircle, Clock } from 'lucide-react'
 import { useMemo, useState, type JSX } from 'react'
 import { Select } from '@/crux/ui'
+import { Segmented } from '@/my/ui'
 import {
   ALL_WEEKDAYS,
   CRON_FIELD_NAMES,
@@ -197,28 +198,27 @@ export function ScheduleBuilder({
     <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-my-xs text-my-secondary">重复周期</span>
-        <div className="my-segmented my-segmented-sm" role="tablist" aria-label="定时频率">
+        <Segmented value={segment} size="sm" ariaLabel="定时频率" className="my-scrollbar max-w-full overflow-x-auto whitespace-nowrap">
           {SEGMENTS.map((item) => {
             const active = segment === item.value
             return (
               <button
                 key={item.value}
                 type="button"
-                role="tab"
-                aria-selected={active}
+                aria-pressed={active}
                 disabled={disabled}
                 onClick={() => switchSegment(item.value)}
-                className={`my-segment ${active ? 'is-active' : ''}`}
+                className="my-segment my-segment-label"
               >
                 {item.label}
               </button>
             )
           })}
-        </div>
+        </Segmented>
       </div>
 
       {segment === 'once' && value.kind === 'once' && (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="my-stream-reveal grid grid-cols-2 gap-3">
           <label className="flex flex-col gap-1.5">
             <span className="text-my-xs text-my-secondary">日期</span>
             <input
@@ -258,7 +258,7 @@ export function ScheduleBuilder({
       )}
 
       {segment === 'every' && value.kind === 'every' && (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="my-stream-reveal grid grid-cols-2 gap-3">
           <div className="flex flex-col gap-1.5">
             <span className="text-my-xs text-my-secondary">间隔时长</span>
             <Select
@@ -293,7 +293,7 @@ export function ScheduleBuilder({
       )}
 
       {segment === 'daily' && value.kind === 'weekly' && (
-        <label className="flex flex-col gap-1.5">
+        <label className="my-stream-reveal flex flex-col gap-1.5">
           <span className="text-my-xs text-my-secondary">执行时间（每天）</span>
           <input
             type="time"
@@ -311,7 +311,7 @@ export function ScheduleBuilder({
       )}
 
       {segment === 'weekly' && value.kind === 'weekly' && (
-        <div className="space-y-3">
+        <div className="my-stream-reveal space-y-3">
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-my-xs text-my-secondary">执行星期</span>
@@ -360,7 +360,7 @@ export function ScheduleBuilder({
                       setSavedDays(next)
                       onChange({ kind: 'weekly', days: next, time: value.time })
                     }}
-                    className={`auto-day-chip ${selected ? 'is-selected' : ''}`}
+                    className="auto-day-chip"
                   >
                     {label}
                   </button>
@@ -387,7 +387,7 @@ export function ScheduleBuilder({
       )}
 
       {segment === 'cron' && value.kind === 'cron' && (
-        <div className="space-y-2">
+        <div className="my-stream-reveal space-y-2">
           <label className="flex flex-col gap-1.5">
             <span className="text-my-xs text-my-secondary">5 字段 Cron 表达式（按本机时间）</span>
             <input
@@ -426,9 +426,6 @@ export function ScheduleBuilder({
               ))}
             </div>
           )}
-          <p className="my-item-description">
-            支持 <code>*</code> 任意、<code>a-b</code> 范围、<code>a,b</code> 列表、<code>*/n</code> 步进，或 <code>@hourly</code> / <code>@daily</code> / <code>@weekly</code>。
-          </p>
         </div>
       )}
 
@@ -441,7 +438,7 @@ export function ScheduleBuilder({
         <div className="auto-schedule-preview">
           <div className="flex items-center gap-1.5 text-my-2xs text-my-tertiary">
             <Clock size={12} />
-            <span>{value.kind === 'once' ? '计划运行时间（运行后自动关闭）' : '接下来三次运行'}</span>
+            <span>{value.kind === 'once' ? '单次运行' : '接下来三次运行'}</span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             {previewRuns.length > 0 ? (

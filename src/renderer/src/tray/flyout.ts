@@ -10,7 +10,7 @@ export const panelTitles = {
 
 export type Panel = keyof typeof panelTitles
 type Point = TrayMenuState['anchor']
-type Direction = 'left' | 'right' | 'above' | 'below'
+type Direction = 'left' | 'right' | 'top' | 'bottom'
 const panels = Object.keys(panelTitles) as Panel[]
 const padding = 8
 const gap = 6
@@ -57,21 +57,22 @@ export function placeMenu(slot: HTMLElement, anchor: Point, entry: HTMLElement |
   const row = entry.getBoundingClientRect()
   const bottom = window.innerHeight - padding
   const vertical = direction === 'vertical'
-  const side: Direction = vertical ? (row.top - padding > bottom - row.bottom ? 'above' : 'below') : direction
-  const space = side === 'above' ? row.top - padding - gap : side === 'below' ? bottom - row.bottom - gap : bottom - padding
+  const side: Direction = vertical ? (row.top - padding > bottom - row.bottom ? 'top' : 'bottom') : direction
+  const space = side === 'top' ? row.top - padding - gap : side === 'bottom' ? bottom - row.bottom - gap : bottom - padding
+  detail.dataset.placement = side
   detail.style.maxHeight = `${clamp(space, 48, bottom - padding)}px`
   detail.toggleAttribute('data-short', space < 100)
-  const child = detail.getBoundingClientRect()
+  // The shared pop transition scales the painted box. Anchor the bridge to the settled layout.
+  const child = { width: detail.offsetWidth, height: detail.offsetHeight }
   const childLeft = side === 'left' ? root.left - gap - child.width : side === 'right' ? root.right + gap
     : clamp(row.left + (row.width - child.width) / 2, root.left, root.right - child.width)
-  const preferredTop = side === 'above' ? row.top - gap - child.height : side === 'below' ? row.bottom + gap : row.top - 7
+  const preferredTop = side === 'top' ? row.top - gap - child.height : side === 'bottom' ? row.bottom + gap : row.top - 7
   const childTop = clamp(preferredTop, padding, bottom - child.height)
   detail.style.left = `${childLeft - root.left}px`
   detail.style.top = `${childTop - root.top}px`
-  detail.dataset.side = side
   entry.dataset.direction = side
 
-  const bridgeTop = vertical ? (side === 'above' ? childTop + child.height : childTop - gap) : Math.max(root.top, childTop)
+  const bridgeTop = vertical ? (side === 'top' ? childTop + child.height : childTop - gap) : Math.max(root.top, childTop)
   const bridgeLeft = vertical ? childLeft : side === 'left' ? root.left - gap : root.right
   bridge.style.left = `${bridgeLeft - root.left}px`
   bridge.style.top = `${bridgeTop - root.top}px`
@@ -81,7 +82,7 @@ export function placeMenu(slot: HTMLElement, anchor: Point, entry: HTMLElement |
 
 function project(point: Point, side: Direction): { along: number; across: number } {
   if (side === 'left' || side === 'right') return { along: side === 'left' ? -point.x : point.x, across: point.y }
-  return { along: side === 'above' ? -point.y : point.y, across: point.x }
+  return { along: side === 'top' ? -point.y : point.y, across: point.x }
 }
 
 function inside(point: Point, rect: DOMRect, extra = 0): boolean {
@@ -130,6 +131,7 @@ export function bindInteractions({ primary, detail, pointer, change, dismiss }: 
     requested = key
     pending = window.setTimeout(() => {
       clear()
+      if (detail?.contains(document.activeElement)) entry?.focus({ preventScroll: true })
       change(next)
     }, delay)
   }
@@ -137,7 +139,7 @@ export function bindInteractions({ primary, detail, pointer, change, dismiss }: 
     clear()
     if (!detail) return
     origin = point
-    farthest = project(point, detail.dataset.side as Direction).along
+    farthest = project(point, detail.dataset.placement as Direction).along
     lastProgress = performance.now()
   }
   const move = (event: PointerEvent): void => {
@@ -156,9 +158,9 @@ export function bindInteractions({ primary, detail, pointer, change, dismiss }: 
     if (inside(point, target)) return clear()
     if (inside(point, entry.getBoundingClientRect())) return anchor(point)
 
-    const side = detail.dataset.side as Direction
+    const side = detail.dataset.placement as Direction
     const horizontal = side === 'left' || side === 'right'
-    const edge = side === 'left' ? -target.right : side === 'right' ? target.left : side === 'above' ? -target.bottom : target.top
+    const edge = side === 'left' ? -target.right : side === 'right' ? target.left : side === 'top' ? -target.bottom : target.top
     const start = (horizontal ? target.top : target.left) - 10
     const end = (horizontal ? target.bottom : target.right) + 10
     const cursor = project(point, side)
@@ -215,7 +217,7 @@ export function bindInteractions({ primary, detail, pointer, change, dismiss }: 
     clear()
     const focused = document.activeElement instanceof HTMLButtonElement ? document.activeElement : null
     const child = detail && (!focused || detail.contains(focused)) ? detail : null
-    const reverse = detail?.dataset.side === 'left' ? 'ArrowRight' : 'ArrowLeft'
+    const reverse = detail?.dataset.placement === 'left' ? 'ArrowRight' : 'ArrowLeft'
     if (key === 'Escape' || (child && key === reverse)) {
       event.preventDefault()
       if (detail) back()

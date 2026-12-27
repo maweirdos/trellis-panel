@@ -907,9 +907,9 @@ export function WorkingTimelineRow({ identity, startedAt, label, showStatus, wai
       {identity}
       <span className="conversation-working-status" role="status">
         {waitingForUser ? <Clock size={13} aria-hidden="true" /> : !identity ? <AgentActivityMark /> : null}
-        <ShimmerText active={!waitingForUser} phaseKey={visibleStatus} className="truncate">
-          {visibleStatus}
-        </ShimmerText>
+        <span key={visibleStatus} className="my-phase-swap truncate">
+          <ShimmerText active={!waitingForUser}>{visibleStatus}</ShimmerText>
+        </span>
       </span>
       {startedAt && <span className="conversation-working-time" role="timer">{elapsed}</span>}
     </div>

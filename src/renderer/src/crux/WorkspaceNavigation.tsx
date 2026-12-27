@@ -11,7 +11,7 @@ import { useAssistantAttentionCount } from '@/bot-assistant/usePersonalAssistant
 import { SessionDeleteConfirmModal, type SessionDeleteConfirmTarget } from '@/conversation-workbench/SessionDeleteConfirmModal'
 import { useConversationNavigation } from '@/conversation-workbench/conversation-navigation-store'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
-import { DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip } from '@/my/ui'
+import { DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, Modal, Tooltip, useFlipList } from '@/my/ui'
 import { useApp } from '@/store'
 import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '@/utils/intent-prewarm'
 import {
@@ -343,6 +343,9 @@ export function WorkspaceNavigation({
     () => snapshot && buildFocusConversations(snapshot, sessions, aggregatedThreads, focusedThread?.threadId),
     [aggregatedThreads, focusedThread?.threadId, sessions, snapshot],
   )
+  const conversationsRef = useRef<HTMLElement>(null)
+  const conversationOrder = focusConversations?.inlineItems.map((entry) => entry.threadId).join('|') ?? ''
+  useFlipList(conversationsRef, conversationOrder, { enabled: chatsOpen && !confirmNavDeleteId })
   if (!snapshot || !focusConversations) return null
   const actorId = workspaceContext.actorId ?? (workspaceContext.state === 'local' ? snapshot.members.find((member) => member.role === 'owner')?.id : null)
   const spaces = snapshot.spaces.filter((space) => !space.archived && actorId && space.memberIds.includes(actorId))
@@ -731,7 +734,7 @@ export function WorkspaceNavigation({
         </section>
       )}
 
-      <section aria-label="对话" className="collab-nav-section">
+      <section ref={conversationsRef} aria-label="对话" className="collab-nav-section">
         <div className="collab-nav-section-heading has-action">
           <button
             type="button"
@@ -791,6 +794,7 @@ export function WorkspaceNavigation({
                 return (
                   <div
                     key={entry.threadId}
+                    data-flip-id={entry.threadId}
                     className={`collab-nav-conv-row ${selectedFocus ? 'is-selected' : ''} ${isConfirming ? 'is-confirming' : ''}`}
                     onPointerEnter={(event) => schedulePeek(entry, event.currentTarget)}
                     onPointerLeave={clearPeek}
@@ -838,7 +842,7 @@ export function WorkspaceNavigation({
                             onClick={() => void handleRequestNavDelete(entry)}
                             className="collab-nav-confirm-pill"
                           >
-                            {isDeleting ? <Loader2 size={11} className="animate-spin" aria-hidden="true" /> : '确认删除'}
+                            {isDeleting ? <Loader2 size={11} className="motion-safe:animate-spin" aria-hidden="true" /> : '确认删除'}
                           </button>
                           <button
                             type="button"
@@ -878,7 +882,7 @@ export function WorkspaceNavigation({
                             }}
                             className={`collab-nav-conv-del my-icon-control ${isDeleting ? 'is-busy' : ''}`}
                           >
-                            {isDeleting ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <Trash2 size={12} aria-hidden="true" />}
+                            {isDeleting ? <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" /> : <Trash2 size={12} aria-hidden="true" />}
                           </button>
                         </>
                       )}
@@ -961,7 +965,7 @@ export function WorkspaceNavigation({
                                 </span>
                                 {!isConfirming && (
                                   entry.activityKind !== 'idle' ? (
-                                    <span className="shrink-0 inline-flex items-center group-hover:hidden">
+                                    <span className="collab-nav-conv-cue group-hover:opacity-0 group-focus-within:opacity-0">
                                       {entry.activityKind === 'approval' && entry.peek?.isHighRisk ? (
                                         <ShieldAlert size={13} className="text-my-danger-text" aria-hidden="true" />
                                       ) : (
@@ -969,7 +973,7 @@ export function WorkspaceNavigation({
                                       )}
                                     </span>
                                   ) : timeLabel ? (
-                                    <span className="shrink-0 text-my-2xs tabular-nums text-my-tertiary group-hover:hidden">{timeLabel}</span>
+                                    <span className="collab-nav-conv-cue collab-nav-conv-time shrink-0 tabular-nums group-hover:opacity-0 group-focus-within:opacity-0">{timeLabel}</span>
                                   ) : null
                                 )}
                               </button>
@@ -997,7 +1001,7 @@ export function WorkspaceNavigation({
                                   }}
                                   className={`my-icon-control inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-my-base text-my-tertiary hover:bg-[var(--my-bg-danger-subtle)] hover:text-[var(--my-txt-danger-primary)] ${isDeleting ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}`}
                                 >
-                                  {isDeleting ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <Trash2 size={12} aria-hidden="true" />}
+                                  {isDeleting ? <Loader2 size={12} className="motion-safe:animate-spin" aria-hidden="true" /> : <Trash2 size={12} aria-hidden="true" />}
                                 </button>
                               )}
                             </div>
@@ -1056,7 +1060,7 @@ export function WorkspaceNavigation({
           )}
         </div>
 
-        <DisclosureGrid open={mySpacesOpen} innerClassName="flex flex-col gap-1">
+        <DisclosureGrid open={mySpacesOpen} animated={spaces.length <= 40} innerClassName="flex flex-col gap-1">
         {spaces.map((space) => {
           const open = expandedSpaceId === space.id
           const enabledModules = resolveSpaceModules(space)

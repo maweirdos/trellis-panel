@@ -16,13 +16,14 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { useMemo, useState, type JSX, type KeyboardEvent } from 'react'
+import { useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import { api } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
 import { openFocusedConversationInHome } from '@/crux/execution/navigation'
 import { availableExecutionTargets, statusDisplayName, useCrux } from '@/crux/store'
 import { formatCollaborationTime } from '@/crux/ui'
-import { Button, Dropdown, DropdownItem, Modal, Switch, Tooltip } from '@/my/ui'
+import { usePresence } from '@/my/motion'
+import { Button, Dropdown, DropdownItem, Modal, NumberTicker, Segmented, Switch, Tooltip, useFlipList } from '@/my/ui'
 import type { CruxAutomation, CruxTaskStatus } from '@shared/crux'
 import {
   PERMISSION_MODE_META,
@@ -50,6 +51,31 @@ type PageView =
 
 type TriggerFilter = 'all' | 'schedule' | 'event'
 type StatusFilter = 'all' | 'active' | 'attention' | 'unread'
+
+function AutomationStatusChip({ label, count, selected, onToggle }: {
+  label: string
+  count: number
+  selected: boolean
+  onToggle: () => void
+}): JSX.Element | null {
+  const visible = selected || count > 0
+  const presence = usePresence(visible)
+  if (!presence.mounted) return null
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      aria-hidden={!visible}
+      disabled={!visible}
+      data-state={presence.state}
+      className="auto-filter-chip"
+      onClick={onToggle}
+    >
+      {label}
+      <NumberTicker value={count} />
+    </button>
+  )
+}
 
 function formatTriggerPill(automation: CruxAutomation, statuses: readonly CruxTaskStatus[]): string {
   if (automation.trigger.kind === 'schedule') {
@@ -156,27 +182,76 @@ export function AutomationsPage(): JSX.Element | null {
       ?.memberIds.map((id) => snapshot.members.find((m) => m.id === id))
       .filter((m): m is NonNullable<typeof m> => Boolean(m)) ?? []
 
+  // 列表与详情共用同一弹窗位置，选择模板后表单可立即接管焦点。
+  const templatesModal = (
+    <Modal
+      open={templatesModalOpen}
+      onClose={() => setTemplatesModalOpen(false)}
+      width={680}
+      placement="center"
+      ariaLabel="示例模板"
+    >
+      <div className="flex max-h-[var(--my-modal-max-height)] flex-col">
+        <header className="shrink-0 border-b border-my-line px-6 py-4">
+          <h2 className="text-my-base font-medium text-my-primary">示例模板</h2>
+        </header>
+        <div className="my-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {starterTemplates.map((template) => (
+              <button
+                key={template.id}
+                type="button"
+                className="auto-starter-card"
+                onClick={() => {
+                  setTemplatesModalOpen(false)
+                  setView({ kind: 'new', template, duplicateFrom: null })
+                }}
+              >
+                <div className="my-item-title text-my-primary">{template.name}</div>
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  <span className="auto-meta-badge">
+                    {template.category === 'schedule' ? <Calendar size={11} /> : <Zap size={11} />}
+                    <span>{formatTemplateTrigger(template)}</span>
+                  </span>
+                  <span className="auto-meta-badge">{template.permissionBadge}</span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+        <footer className="flex shrink-0 justify-end border-t border-my-line px-6 py-3.5">
+          <Button size="sm" variant="ghost" onClick={() => setTemplatesModalOpen(false)}>
+            关闭
+          </Button>
+        </footer>
+      </div>
+    </Modal>
+  )
+
   // 如果处于详情页但目标已被删除，平滑回退到列表
   const detailAutomation =
     view.kind === 'detail' ? spaceAutomations.find((item) => item.id === view.automationId) ?? null : null
 
   if (view.kind === 'new' || (view.kind === 'detail' && detailAutomation)) {
     return (
-      <AutomationDetailView
-        spaceId={currentSpaceId}
-        existing={view.kind === 'detail' ? detailAutomation : null}
-        template={view.kind === 'new' ? view.template : null}
-        duplicateFrom={view.kind === 'new' ? view.duplicateFrom : null}
-        statuses={statuses}
-        projects={projects}
-        agents={agents}
-        crews={crews}
-        members={members}
-        runtime={runtime}
-        onBack={() => setView({ kind: 'list' })}
-        onCreated={(id) => setView({ kind: 'detail', automationId: id })}
-        onDuplicate={(source) => setView({ kind: 'new', template: null, duplicateFrom: source })}
-      />
+      <>
+        {templatesModal}
+        <AutomationDetailView
+          spaceId={currentSpaceId}
+          existing={view.kind === 'detail' ? detailAutomation : null}
+          template={view.kind === 'new' ? view.template : null}
+          duplicateFrom={view.kind === 'new' ? view.duplicateFrom : null}
+          statuses={statuses}
+          projects={projects}
+          agents={agents}
+          crews={crews}
+          members={members}
+          runtime={runtime}
+          onBack={() => setView({ kind: 'list' })}
+          onCreated={(id) => setView({ kind: 'detail', automationId: id })}
+          onDuplicate={(source) => setView({ kind: 'new', template: null, duplicateFrom: source })}
+        />
+      </>
     )
   }
 
@@ -290,8 +365,9 @@ export function AutomationsPage(): JSX.Element | null {
   const isEmpty = spaceAutomations.length === 0
   const hasFilters = Boolean(query || triggerFilter !== 'all' || statusFilter !== 'all')
 
-  return (
-    <div className="auto-page-scroller my-scrollbar">
+  return <>
+    {templatesModal}
+    <div className="auto-page-scroller my-scrollbar my-stream-reveal">
       <div className="auto-page-container">
         {/* 页头 */}
         <header className="auto-page-header">
@@ -408,7 +484,7 @@ export function AutomationsPage(): JSX.Element | null {
                 )}
               </div>
 
-              <div className="my-segmented my-segmented-sm" role="tablist" aria-label="按触发类型筛选">
+              <Segmented value={triggerFilter} size="sm" ariaLabel="按触发类型筛选">
                 {(
                   [
                     { value: 'all', label: '全部' },
@@ -419,50 +495,23 @@ export function AutomationsPage(): JSX.Element | null {
                   <button
                     key={tab.value}
                     type="button"
-                    role="tab"
-                    aria-selected={triggerFilter === tab.value}
+                    aria-pressed={triggerFilter === tab.value}
                     onClick={() => setTriggerFilter(tab.value)}
-                    className={`my-segment ${triggerFilter === tab.value ? 'is-active' : ''}`}
+                    className="my-segment my-segment-label"
                   >
                     {tab.label}
                   </button>
                 ))}
-              </div>
+              </Segmented>
 
-              {(activeCount > 0 || attentionCount > 0 || totalUnread > 0 || statusFilter !== 'all') && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {activeCount > 0 && (
-                    <button
-                      type="button"
-                      aria-pressed={statusFilter === 'active'}
-                      onClick={() => setStatusFilter(statusFilter === 'active' ? 'all' : 'active')}
-                      className={`auto-filter-chip ${statusFilter === 'active' ? 'is-selected' : ''}`}
-                    >
-                      运行中 {activeCount}
-                    </button>
-                  )}
-                  {attentionCount > 0 && (
-                    <button
-                      type="button"
-                      aria-pressed={statusFilter === 'attention'}
-                      onClick={() => setStatusFilter(statusFilter === 'attention' ? 'all' : 'attention')}
-                      className={`auto-filter-chip ${statusFilter === 'attention' ? 'is-selected' : ''}`}
-                    >
-                      需关注 {attentionCount}
-                    </button>
-                  )}
-                  {totalUnread > 0 && (
-                    <button
-                      type="button"
-                      aria-pressed={statusFilter === 'unread'}
-                      onClick={() => setStatusFilter(statusFilter === 'unread' ? 'all' : 'unread')}
-                      className={`auto-filter-chip ${statusFilter === 'unread' ? 'is-selected' : ''}`}
-                    >
-                      未读 {totalUnread}
-                    </button>
-                  )}
-                </div>
-              )}
+              <div className="flex flex-wrap items-center gap-1.5 empty:hidden">
+                <AutomationStatusChip label="运行中" count={activeCount} selected={statusFilter === 'active'}
+                  onToggle={() => setStatusFilter(statusFilter === 'active' ? 'all' : 'active')} />
+                <AutomationStatusChip label="需关注" count={attentionCount} selected={statusFilter === 'attention'}
+                  onToggle={() => setStatusFilter(statusFilter === 'attention' ? 'all' : 'attention')} />
+                <AutomationStatusChip label="未读" count={totalUnread} selected={statusFilter === 'unread'}
+                  onToggle={() => setStatusFilter(statusFilter === 'unread' ? 'all' : 'unread')} />
+              </div>
             </div>
 
             {/* 规则分组列表 */}
@@ -541,56 +590,8 @@ export function AutomationsPage(): JSX.Element | null {
           </div>
         )}
       </div>
-
-      {/* 非空列表时也可随时浏览示例模板 */}
-      <Modal
-        open={templatesModalOpen}
-        onClose={() => setTemplatesModalOpen(false)}
-        width={680}
-        placement="center"
-        ariaLabel="常用自动化示例模板"
-      >
-        <div className="flex max-h-[82vh] flex-col">
-          <header className="shrink-0 border-b border-my-line px-6 py-4">
-            <h2 className="text-my-base font-medium text-my-primary">从示例模板开始</h2>
-            <p className="my-item-description mt-0.5">
-              选择一个示例打开预填配置页，可按需修改目录、模型和权限，保存前不会执行。
-            </p>
-          </header>
-          <div className="my-scrollbar min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              {starterTemplates.map((template) => (
-                <button
-                  key={template.id}
-                  type="button"
-                  className="auto-starter-card"
-                  onClick={() => {
-                    setTemplatesModalOpen(false)
-                    setView({ kind: 'new', template, duplicateFrom: null })
-                  }}
-                >
-                  <div className="my-item-title text-my-primary">{template.name}</div>
-                  <p className="my-item-description line-clamp-2 flex-1">{template.summary}</p>
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <span className="auto-meta-badge">
-                      {template.category === 'schedule' ? <Calendar size={11} /> : <Zap size={11} />}
-                      <span>{formatTemplateTrigger(template)}</span>
-                    </span>
-                    <span className="auto-meta-badge">{template.permissionBadge}</span>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-          <footer className="flex shrink-0 justify-end border-t border-my-line px-6 py-3.5">
-            <Button size="sm" variant="ghost" onClick={() => setTemplatesModalOpen(false)}>
-              关闭
-            </Button>
-          </footer>
-        </div>
-      </Modal>
     </div>
-  )
+  </>
 }
 
 interface AutomationGroupProps {
@@ -630,13 +631,17 @@ function AutomationGroup({
   onMarkSeen,
   onDelete,
 }: AutomationGroupProps): JSX.Element {
+  const rowsRef = useRef<HTMLDivElement>(null)
+  const animated = items.length <= 40
+  useFlipList(rowsRef, animated ? items.map(item => item.id).join('|') : '', { enabled: animated })
+
   return (
     <section aria-label={label} className="space-y-2">
       <div className="flex items-center gap-2 px-0.5">
         <h2 className="text-my-xs font-medium text-my-secondary">{label}</h2>
         <span className="auto-count-pill tabular-nums">{items.length}</span>
       </div>
-      <div role="list" className="auto-group-card">
+      <div ref={rowsRef} role="list" className="auto-group-card">
         {items.map((automation) => {
           const live = liveByAutomationId.get(automation.id)
           const lastRun = automation.runs[0]
@@ -669,6 +674,7 @@ function AutomationGroup({
           return (
             <div
               key={automation.id}
+              data-flip-id={automation.id}
               role="listitem"
               className="auto-row"
               data-paused={!automation.enabled || undefined}

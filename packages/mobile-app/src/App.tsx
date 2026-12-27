@@ -5,15 +5,17 @@ import {
   RefreshCw,
   ShieldAlert,
   WifiOff,
-  X,
 } from 'lucide-react'
-import { useEffect, useState, type JSX } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { isDarkTheme, themeColorScheme } from '@shared/theme'
-import { Button } from '@workspace/controls/ui'
+import { InteractionScope } from '@workspace/controls/interaction-scope'
+import { MOTION_PAGE_MS, usePresence } from '@workspace/controls/presence'
+import { Button, DisclosureGrid, LazyStage, useRetainedValue } from '@workspace/controls/ui'
 import { dispatchEscKey } from '@workspace/esc-layer'
 import { BottomSheet } from './components/BottomSheet'
 import { DiffSheet } from './components/DiffSheet'
 import { HostSwitcherSheet } from './components/HostSwitcherSheet'
+import { MobileToasts } from './components/MobileToasts'
 import { SettingsSheet } from './components/SettingsSheet'
 import {
   consumeLocationPairingHash,
@@ -29,9 +31,37 @@ import { SessionsView } from './views/SessionsView'
 import { TasksView } from './views/TasksView'
 import { ThreadView } from './views/ThreadView'
 
+const TABS = [
+  { id: 'sessions', title: '对话', icon: MessageSquare, view: SessionsView },
+  { id: 'approvals', title: '审批', icon: ShieldAlert, view: ApprovalsView },
+  { id: 'tasks', title: '任务', icon: CheckSquare, view: TasksView },
+] as const satisfies readonly { id: MobileTab; title: string; icon: typeof MessageSquare; view: () => JSX.Element }[]
+
+// Keep the lower page opaque while the higher one fades. Reversals reuse the same DOM and opacity.
+function TabPage({ active, children }: { active: boolean; children: ReactNode }): JSX.Element | null {
+  const { mounted } = usePresence(active, MOTION_PAGE_MS)
+  const pageRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    const page = pageRef.current
+    if (!page) return
+    page.inert = !active
+    if (!page.dataset.ready) {
+      if (page.previousElementSibling) void page.getBoundingClientRect()
+      page.dataset.ready = 'true'
+    }
+  }, [active, mounted])
+
+  if (!mounted) return null
+  return (
+    <div ref={pageRef} className="mobile-tab-page" aria-hidden={!active || undefined}>
+      <InteractionScope active={active}>{children}</InteractionScope>
+    </div>
+  )
+}
+
 export function App(): JSX.Element {
   const hydrated = useMobileStore((s) => s.hydrated)
-  const hosts = useMobileStore((s) => s.hosts)
   const activeHost = useMobileStore((s) => s.activeHost())
   const theme = useMobileStore((s) => s.resolvedTheme())
   const density = useMobileStore((s) => s.resolvedDensity())
@@ -44,7 +74,6 @@ export function App(): JSX.Element {
   const totalPendingApprovals = useMobileStore((s) => s.totalPendingApprovals)
   const pairSheetOpen = useMobileStore((s) => s.pairSheetOpen)
   const diffSheetRunId = useMobileStore((s) => s.diffSheetRunId)
-  const toasts = useMobileStore((s) => s.toasts)
 
   const hydrate = useMobileStore((s) => s.hydrate)
   const setTab = useMobileStore((s) => s.setTab)
@@ -55,12 +84,11 @@ export function App(): JSX.Element {
   const handleNetworkChange = useMobileStore((s) => s.handleNetworkChange)
   const reconnectNow = useMobileStore((s) => s.reconnectNow)
   const pushToast = useMobileStore((s) => s.pushToast)
-  const dismissToast = useMobileStore((s) => s.dismissToast)
 
   const [keyboardOpen, setKeyboardOpen] = useState(false)
 
   // Apply Crux theme tokens + dark class + native StatusBar / theme-color
-  useEffect(() => {
+  useLayoutEffect(() => {
     const html = document.documentElement
     html.dataset.myTheme = theme
     html.dataset.myFontSize = density
@@ -147,9 +175,8 @@ export function App(): JSX.Element {
     activeHost && (!networkOnline || wsState === 'reconnecting' || wsState === 'revoked'),
   )
 
-  const handleTabClick = (next: MobileTab): void => {
-    setTab(next)
-  }
+  const banner = useRetainedValue(showBanner ? { wsState, networkOnline, revokedReason } : null)
+  const surface = !activeHost ? 'pair' : inThreadView ? 'thread' : 'tabs'
 
   return (
     <div
@@ -157,104 +184,83 @@ export function App(): JSX.Element {
       data-my-theme={theme}
       data-my-font-size={density}
     >
-      {/* Non-blocking connection / revoked status banner */}
-      {showBanner && (
-        <div
-          className="mobile-conn-banner"
-          data-tone={wsState === 'revoked' ? 'danger' : 'warning'}
-          role="status"
-        >
-          <div className="flex min-w-0 items-center gap-1.5">
-            {!networkOnline ? (
-              <WifiOff size={14} className="shrink-0" aria-hidden="true" />
-            ) : (
-              <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
-            )}
-            <span className="truncate">
-              {wsState === 'revoked'
-                ? revokedReason || '此设备授权已被桌面端撤销，请重新扫码配对'
-                : !networkOnline
-                  ? '当前设备已离线，恢复网络后将自动重连'
-                  : '正在重连桌面工作台…'}
-            </span>
-          </div>
-          {wsState === 'revoked' ? (
-            <Button variant="outline" size="sm" onClick={() => setPairSheetOpen(true)}>
-              重新配对
-            </Button>
-          ) : (
-            <Button variant="ghost" size="sm" onClick={reconnectNow}>
-              <RefreshCw size={13} aria-hidden="true" />
-              <span>重试</span>
-            </Button>
-          )}
-        </div>
-      )}
-
-      {/* Main Viewport */}
-      <main className="mobile-main">
-        {!hydrated ? (
-          <div className="flex flex-1 items-center justify-center text-my-sm text-my-tertiary">
-            正在初始化 Crux Mobile…
-          </div>
-        ) : hosts.length === 0 ? (
-          <PairHostView />
-        ) : inThreadView ? (
-          <ThreadView keyboardOpen={keyboardOpen} />
-        ) : tab === 'sessions' ? (
-          <SessionsView />
-        ) : tab === 'approvals' ? (
-          <ApprovalsView />
-        ) : (
-          <TasksView />
-        )}
-      </main>
-
-      {/* Bottom 3-Tab Navigation Bar (hidden inside focused ThreadView or Pairing) */}
-      {hydrated && hosts.length > 0 && !inThreadView && (
-        <nav className="mobile-tabbar" aria-label="主导航">
-          <button
-            type="button"
-            className="mobile-tab-btn"
-            aria-current={tab === 'sessions' ? 'page' : undefined}
-            onClick={() => handleTabClick('sessions')}
+      <DisclosureGrid open={showBanner} className="flex-none">
+        {banner && (
+          <div
+            className="mobile-conn-banner"
+            data-tone={banner.wsState === 'revoked' ? 'danger' : 'warning'}
+            role="status"
           >
-            <span className="mobile-tab-icon-wrap">
-              <MessageSquare size={20} aria-hidden="true" />
-            </span>
-            <span>对话</span>
-          </button>
-
-          <button
-            type="button"
-            className="mobile-tab-btn"
-            aria-current={tab === 'approvals' ? 'page' : undefined}
-            onClick={() => handleTabClick('approvals')}
-          >
-            <span className="mobile-tab-icon-wrap">
-              <ShieldAlert size={20} aria-hidden="true" />
-              {totalPendingApprovals > 0 && (
-                <span className="mobile-tab-badge">
-                  {totalPendingApprovals > 99 ? '99+' : totalPendingApprovals}
-                </span>
+            <div className="flex min-w-0 items-center gap-1.5">
+              {!banner.networkOnline ? (
+                <WifiOff size={14} className="shrink-0" aria-hidden="true" />
+              ) : (
+                <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
               )}
-            </span>
-            <span>审批</span>
-          </button>
+              <span className="truncate">
+                {banner.wsState === 'revoked'
+                  ? banner.revokedReason || '设备授权已撤销'
+                  : !banner.networkOnline ? '设备已离线' : '正在重连桌面工作台…'}
+              </span>
+            </div>
+            {banner.wsState === 'revoked' ? (
+              <Button variant="outline" size="sm" onClick={() => setPairSheetOpen(true)}>
+                重新配对
+              </Button>
+            ) : (
+              <Button variant="ghost" size="sm" onClick={reconnectNow}>
+                <RefreshCw size={13} aria-hidden="true" />
+                <span>重试</span>
+              </Button>
+            )}
+          </div>
+        )}
+      </DisclosureGrid>
 
-          <button
-            type="button"
-            className="mobile-tab-btn"
-            aria-current={tab === 'tasks' ? 'page' : undefined}
-            onClick={() => handleTabClick('tasks')}
-          >
-            <span className="mobile-tab-icon-wrap">
-              <CheckSquare size={20} aria-hidden="true" />
-            </span>
-            <span>任务</span>
-          </button>
-        </nav>
-      )}
+      <LazyStage loading={!hydrated} variant="page" revealKey={surface}>
+        <main className="mobile-main">
+          {activeHost ? (
+            <>
+              <div key={activeHost.hostId} className="mobile-tab-stack" hidden={inThreadView}>
+                <InteractionScope active={!inThreadView}>
+                  {TABS.map(({ id, view: View }) => (
+                    <TabPage key={id} active={tab === id}>
+                      <View />
+                    </TabPage>
+                  ))}
+                </InteractionScope>
+              </div>
+              {inThreadView && <ThreadView keyboardOpen={keyboardOpen} />}
+            </>
+          ) : (
+            <PairHostView />
+          )}
+        </main>
+
+        {surface === 'tabs' && (
+          <nav className="mobile-tabbar" data-tab={tab} aria-label="主导航">
+            {TABS.map(({ id, title, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                className="mobile-tab-btn"
+                aria-current={tab === id ? 'page' : undefined}
+                onClick={() => setTab(id)}
+              >
+                <span className="mobile-tab-icon-wrap">
+                  <Icon size={20} aria-hidden="true" />
+                  {id === 'approvals' && totalPendingApprovals > 0 && (
+                    <span className="mobile-tab-badge">
+                      {totalPendingApprovals > 99 ? '99+' : totalPendingApprovals}
+                    </span>
+                  )}
+                </span>
+                <span>{title}</span>
+              </button>
+            ))}
+          </nav>
+        )}
+      </LazyStage>
 
       {/* Shared Opaque Bottom Sheets */}
       <HostSwitcherSheet />
@@ -264,9 +270,8 @@ export function App(): JSX.Element {
         open={pairSheetOpen}
         onClose={() => setPairSheetOpen(false)}
         title="添加桌面主机"
-        subtitle="扫码或粘贴桌面配对链接即可接入多台开发机"
       >
-        <PairHostView embedded onPaired={() => setPairSheetOpen(false)} />
+        <PairHostView embedded />
       </BottomSheet>
 
       <DiffSheet
@@ -277,24 +282,7 @@ export function App(): JSX.Element {
         onClose={() => setDiffSheetRunId(null)}
       />
 
-      {/* Toast Notifications */}
-      {toasts.length > 0 && (
-        <div className="mobile-toast-host" aria-live="polite">
-          {toasts.map((toast) => (
-            <div key={toast.id} className="mobile-toast-card">
-              <span className="min-w-0 flex-1">{toast.text}</span>
-              <button
-                type="button"
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-my-base text-my-tertiary"
-                aria-label="关闭提示"
-                onClick={() => dismissToast(toast.id)}
-              >
-                <X size={14} aria-hidden="true" />
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+      <MobileToasts />
     </div>
   )
 }

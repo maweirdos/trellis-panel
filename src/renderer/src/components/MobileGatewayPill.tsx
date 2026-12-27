@@ -4,7 +4,7 @@ import { LoaderCircle, QrCode, RefreshCw, Smartphone, X } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 import { api, hasIpc } from '@/api'
-import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
+import { usePresence } from '@/my/motion'
 import { useMy } from '@/my/store'
 import { Button } from '@/my/ui'
 import { useApp } from '@/store'
@@ -163,7 +163,7 @@ export function MobileGatewayPill(): JSX.Element | null {
 
   const shouldRenderPopover = open && Boolean(status?.enabled)
   popoverOpenRef.current = shouldRenderPopover
-  const presence = usePresence(shouldRenderPopover, MOTION_POP_EXIT_MS)
+  const presence = usePresence(shouldRenderPopover)
 
   useEffect(() => {
     if (!shouldRenderPopover || !bridge) return

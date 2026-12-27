@@ -1,10 +1,11 @@
-import { Copy, Link2, X } from 'lucide-react'
+import { Link2, X } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { z } from 'zod'
 import {
   feishuMemberBase, feishuMemberBindingsSchema, feishuMemberCodeReplySchema
 } from '@shared/feishu-member'
-import { Button, Modal, useCopyFeedback } from '@workspace/controls'
+import { Button, CopyMorphIcon, DisclosureGrid, LazyStage, Modal, ModalPresence } from '@workspace/controls/ui'
+import { useCopyFeedback } from '@workspace/controls/use-copy-feedback'
 import { ApiError, request } from './client'
 import { useQuery } from './hooks'
 import { time } from './ui'
@@ -35,7 +36,7 @@ export function FeishuMemberEntry(props: SpaceBindingProps): JSX.Element {
     <Button variant="ghost" size="sm" aria-haspopup="dialog" onClick={() => { if (props.isCurrent()) setOpen(true) }}>
       <Link2 size={14} aria-hidden="true" />飞书账号
     </Button>
-    {open && <FeishuMemberDialog {...props} onClose={() => setOpen(false)} />}
+    <ModalPresence value={open}>{() => <FeishuMemberDialog {...props} onClose={() => setOpen(false)} />}</ModalPresence>
   </>
 }
 
@@ -130,7 +131,7 @@ function FeishuMemberDialog({ projectId, spaceId, spaceName, isCurrent, onClose 
         <Button variant="ghost" size="sm" aria-label="关闭飞书账号" onClick={onClose}><X size={16} aria-hidden="true" /></Button>
       </header>
       <div className="my-scrollbar min-h-0 space-y-4 overflow-y-auto px-5 py-4">
-        {bindings.loading && !bindings.value && <p role="status" className="my-item-description">正在读取飞书绑定…</p>}
+        <LazyStage layout="flow" label="正在读取飞书绑定" loading={bindings.loading && !bindings.value} animateOnlyAfterLoad>
         {bindings.error && <div className="flex flex-wrap items-center justify-between gap-2">
           <p role="alert" className="min-w-0 flex-1 break-words text-my-sm text-my-danger-text">{bindings.error}</p>
           <Button size="sm" disabled={bindings.loading} onClick={bindings.refresh}>重试</Button>
@@ -143,10 +144,11 @@ function FeishuMemberDialog({ projectId, spaceId, spaceName, isCurrent, onClose 
                   <p className="my-item-title break-words">{entry.appId}</p>
                   <p className="my-item-description mt-1">已绑定 · {time(entry.linkedAt)}</p>
                 </div>
-                {revoke?.bindingId !== entry.bindingId && <Button size="sm" disabled={Boolean(busy) || !usable}
-                  aria-label={`撤销 ${entry.appId} 的绑定`} onClick={() => { setError(''); setRevoke(entry) }}>撤销绑定</Button>}
+                <Button size="sm" disabled={Boolean(busy) || !usable}
+                  aria-label={`撤销 ${entry.appId} 的绑定`} aria-expanded={revoke?.bindingId === entry.bindingId}
+                  onClick={() => { setError(''); setRevoke(revoke?.bindingId === entry.bindingId ? null : entry) }}>撤销绑定</Button>
               </div>
-              {revoke?.bindingId === entry.bindingId && <>
+              <DisclosureGrid open={revoke?.bindingId === entry.bindingId} mode="flow">
                 <p className="my-item-description">撤销后，此飞书账号将无法通过该应用操作这个空间。</p>
                 <div className="flex flex-wrap justify-end gap-2">
                   <Button size="sm" disabled={Boolean(busy)} onClick={() => setRevoke(null)}>取消</Button>
@@ -154,22 +156,23 @@ function FeishuMemberDialog({ projectId, spaceId, spaceName, isCurrent, onClose 
                     {busy === 'revoke' ? '正在撤销…' : '确认撤销'}
                   </Button>
                 </div>
-              </>}
+              </DisclosureGrid>
             </li>)}
           </ul> : <p role="status" className="my-item-description">尚未绑定飞书账号</p>}
           {activeCode ? <div className="space-y-3 rounded-my-md border border-my-line bg-my-panel p-3">
-            <p className="my-item-description">私聊这个空间的飞书机器人，发送以下完整指令。</p>
+            <p className="my-item-title">飞书私聊绑定指令</p>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <code className="min-w-0 flex-1 break-all text-my-sm">{command}</code>
               <Button size="sm" disabled={clipboard.status === 'copying' || Boolean(busy)} onClick={() => {
                 if (isCurrent() && Date.now() < activeCode.expiresAt) void clipboard.copy(command)
-              }}><Copy size={14} aria-hidden="true" />{clipboard.status === 'copied' ? '已复制' : '复制指令'}</Button>
+              }}><CopyMorphIcon size={14} copied={clipboard.status === 'copied'} />复制指令</Button>
             </div>
             {clipboard.status === 'copied' && <span role="status" className="sr-only">绑定指令已复制</span>}
             {clipboard.status === 'error' && <p role="alert" className="my-item-description">无法自动复制，请选中指令手动复制。</p>}
             <p className="my-item-description">仅使用一次，有效期至 {new Date(activeCode.expiresAt).toLocaleTimeString()}。</p>
           </div> : expired ? <p role="status" className="my-item-description">绑定码已过期，可重新生成。</p> : null}
         </>}
+        </LazyStage>
         {error && <p role="alert" className="break-words text-my-sm text-my-danger-text">{error}</p>}
       </div>
       <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-my-line px-5 py-3">

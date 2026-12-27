@@ -1,4 +1,4 @@
-import './prototype-preview.css'
+import { PreviewLoading } from './PreviewLoading'
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { DesignPublishedPreview } from '@/designs/DesignPublishedPreview'
 import { Button } from '@/my/ui'
@@ -148,7 +148,7 @@ function PreviewSession({ document: preview, onReload, ...props }: PrototypePrev
     }
   }, [preview.nonce])
 
-  const statusText = error || (!isReady ? '正在加载预览…' : anchorStatus === 'missing' ? '未找到批注目标，页面内容或状态可能已变化。' : anchorStatus === 'ambiguous' ? '存在多个匹配目标，请重新选择。' : navigationBlocked ? '此预览仅支持页内导航。' : resourceBlocked ? '已阻止外部脚本或资源；请将内容内嵌到 HTML。' : props.mode === 'annotate' ? '点击元素或选择文字添加批注，按 Esc 退出。' : '')
+  const statusText = error || (!isReady ? '' : anchorStatus === 'missing' ? '未找到批注目标，请重新选择。' : anchorStatus === 'ambiguous' ? '存在多个匹配目标，请重新选择。' : navigationBlocked ? '此预览仅支持页内导航。' : resourceBlocked ? '外部资源已拦截，请改用内嵌内容。' : '')
   const style = props.minHeight !== undefined && Number.isFinite(props.minHeight) && props.minHeight >= 0 ? { '--prototype-preview-min-height': `${props.minHeight}px` } as CSSProperties : undefined
   return (
     <div ref={root} className={`prototype-preview${props.className ? ' ' + props.className : ''}`} style={style} data-preview-mode={props.mode} aria-label={title} onKeyDown={(event) => {
@@ -169,6 +169,7 @@ function PreviewSession({ document: preview, onReload, ...props }: PrototypePrev
         allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'; fullscreen 'none'; payment 'none'; usb 'none'; serial 'none'"
         {...{ credentialless: '' }}
         aria-busy={!isReady}
+        tabIndex={isReady ? undefined : -1}
         onLoad={() => {
           const current = session.current
           if (++current.loads > 1 && current.active) {
@@ -179,6 +180,7 @@ function PreviewSession({ document: preview, onReload, ...props }: PrototypePrev
           }
         }}
       />}
+      <PreviewLoading loading={!isReady && !error} label="正在加载预览" />
       {statusText && <div className="prototype-preview-status" role="status" aria-live="polite">
         <span>{statusText}</span>
         {error && !preview.error && <Button variant="ghost" size="sm" onClick={onReload}>重新加载</Button>}

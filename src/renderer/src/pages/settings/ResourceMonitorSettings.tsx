@@ -21,7 +21,8 @@ import {
 } from '@/my/resource-monitor/format'
 import { useResourceMonitor, useResourceMonitorSubscription } from '@/my/resource-monitor/useResourceMonitor'
 import { Button, CopyMorphIcon, EmptyState, LazyStage, Segmented, Switch, useFlipList } from '@/my/ui'
-import { useInteractionSignal } from '@/utils/interaction-scope'
+import { useInteractionActive, useInteractionSignal } from '@/utils/interaction-scope'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import {
   RESOURCE_MONITOR_MAX_CONCURRENT_CAP,
   presetGovernanceValues,
@@ -68,9 +69,9 @@ function SegmentedChoices<T extends string | number>({
           type="button"
           aria-pressed={value === opt.value}
           className="my-segment my-segment-label"
-          onMouseEnter={onHoverOption ? () => onHoverOption(opt.value) : undefined}
+          onMouseEnter={onHoverOption ? () => onHoverOption(opt.value === value ? null : opt.value) : undefined}
           onMouseLeave={onHoverOption ? () => onHoverOption(null) : undefined}
-          onFocus={onHoverOption ? () => onHoverOption(opt.value) : undefined}
+          onFocus={onHoverOption ? () => onHoverOption(opt.value === value ? null : opt.value) : undefined}
           onBlur={onHoverOption ? () => onHoverOption(null) : undefined}
           onClick={() => {
             if (opt.value !== value) onChange(opt.value)
@@ -152,7 +153,8 @@ export function ResourceMonitorSettings(): JSX.Element {
   const [processFilter, setProcessFilter] = useState<ProcessFilter>('all')
   const [sortKey, setSortKey] = useState<SortKey>('memory')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
-  const [copiedPath, setCopiedPath] = useState(false)
+  const active = useInteractionActive()
+  const pathCopy = useCopyFeedback(snapshot?.runtime.settingsPath)
   const [govPreviewPatch, setGovPreviewPatch] = useState<Partial<GovernanceFields> | null>(null)
   const [displayPreviewPatch, setDisplayPreviewPatch] = useState<Partial<ResourceMonitorSettingsModel> | null>(null)
 
@@ -162,10 +164,11 @@ export function ResourceMonitorSettings(): JSX.Element {
   const memThresholdId = useId()
 
   useEffect(() => {
-    if (!copiedPath) return
-    const timer = window.setTimeout(() => setCopiedPath(false), 1800)
-    return () => window.clearTimeout(timer)
-  }, [copiedPath])
+    if (!active) {
+      setGovPreviewPatch(null)
+      setDisplayPreviewPatch(null)
+    }
+  }, [active])
 
   const agentCount = useMemo(
     () => (snapshot?.entries ?? []).filter((entry) => isAgentProcessKind(entry.kind)).length,
@@ -189,7 +192,9 @@ export function ResourceMonitorSettings(): JSX.Element {
     return filtered
   }, [snapshot?.entries, processFilter, sortKey, sortDir])
 
-  useFlipList(tableRef, sortedEntries.map((entry) => entry.pid).join(','))
+  useFlipList(tableRef, sortedEntries.map((entry) => entry.pid).join(','), {
+    enabled: active && activeTab === 'monitor' && sortedEntries.length <= 40
+  })
   const maxMetricForBar = useMemo(() => {
     if (sortKey === 'cpu') {
       return Math.max(15, ...sortedEntries.map((entry) => entry.cpuPercent))
@@ -218,16 +223,6 @@ export function ResourceMonitorSettings(): JSX.Element {
       danger: true
     }, signal)
     if (confirmed) void useResourceMonitor.getState().terminateProcess(entry)
-  }
-
-  const handleCopyPath = async (): Promise<void> => {
-    if (!snapshot?.runtime.settingsPath || !api?.copyToClipboard) return
-    try {
-      await api.copyToClipboard(snapshot.runtime.settingsPath)
-      setCopiedPath(true)
-    } catch {
-      // Ignore clipboard failures.
-    }
   }
 
   if (!bridgeAvailable) {
@@ -675,11 +670,17 @@ export function ResourceMonitorSettings(): JSX.Element {
                   <button
                     type="button"
                     className="my-icon-control"
-                    aria-label="复制配置文件路径"
-                    title="复制配置文件路径"
-                    onClick={() => void handleCopyPath()}
+                    aria-label={pathCopy.status === 'error' ? '重试复制配置文件路径' : '复制配置文件路径'}
+                    title={pathCopy.status === 'error' ? '复制失败，重试' : '复制配置文件路径'}
+                    aria-busy={pathCopy.status === 'copying'}
+                    aria-disabled={pathCopy.status === 'copying'}
+                    disabled={!snapshot.runtime.settingsPath}
+                    onClick={() => void pathCopy.copy(snapshot.runtime.settingsPath)}
                   >
-                    <CopyMorphIcon copied={copiedPath} size={14} />
+                    <CopyMorphIcon copied={pathCopy.status === 'copied'} error={pathCopy.status === 'error'} size={14} />
+                    <span className="sr-only" role="status">
+                      {pathCopy.status === 'copied' ? '已复制' : pathCopy.status === 'error' ? '复制失败' : ''}
+                    </span>
                   </button>
                 </PreferenceRow>
               )}

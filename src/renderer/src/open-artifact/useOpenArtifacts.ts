@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, hasIpc } from '@/api'
 import type { OpenArtifactStatus, OpenArtifactSummary } from '@shared/open-artifact'
 
@@ -17,6 +17,17 @@ const moduleCache: OpenArtifactsCache = {
 }
 
 let inFlightList: Promise<void> | null = null
+let listRevision = 0
+const listeners = new Set<() => void>()
+
+function subscribeItems(listener: () => void): () => void {
+  listeners.add(listener)
+  return () => { listeners.delete(listener) }
+}
+
+function currentItems(): readonly OpenArtifactSummary[] {
+  return moduleCache.items
+}
 
 function sameArtifactList(
   prev: readonly OpenArtifactSummary[],
@@ -41,6 +52,18 @@ function sameArtifactList(
   return true
 }
 
+function publishItems(items: readonly OpenArtifactSummary[]): void {
+  if (sameArtifactList(moduleCache.items, items)) return
+  moduleCache.items = items
+  for (const listener of listeners) listener()
+}
+
+// A confirmed removal invalidates reads started before the receipt, including preloads.
+function forgetRemoved(id: string): void {
+  listRevision++
+  publishItems(moduleCache.items.filter(item => item.id !== id))
+}
+
 /**
  * 在应用首屏空闲窗口或悬停入口时轻量预热本机产物索引（不唤醒重型 daemon，仅毫秒读盘）。
  */
@@ -50,16 +73,15 @@ export function preloadOpenArtifacts(): Promise<void> {
     return Promise.resolve()
   }
   if (inFlightList) return inFlightList
+  const revision = listRevision
   inFlightList = api.openArtifact
     .list({ ensureDaemon: false })
     .then((listed) => {
-      if (listed.ok) {
-        if (!sameArtifactList(moduleCache.items, listed.items)) {
-          moduleCache.items = listed.items
-        }
+      if (listed.ok && revision === listRevision) {
         moduleCache.status = listed.status
         moduleCache.loaded = true
         moduleCache.updatedAt = Date.now()
+        publishItems(listed.items)
       }
     })
     .catch(() => undefined)
@@ -70,58 +92,44 @@ export function preloadOpenArtifacts(): Promise<void> {
 }
 
 export function useOpenArtifacts(enabled: boolean) {
-  const [items, setItems] = useState<readonly OpenArtifactSummary[]>(() => moduleCache.items)
+  const items = useSyncExternalStore(subscribeItems, currentItems)
   const [status, setStatus] = useState<OpenArtifactStatus | null>(() => moduleCache.status)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const mountedRef = useRef(true)
+  const latestRead = useRef(0)
 
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
+  useLayoutEffect(() => () => { latestRead.current = 0 }, [enabled])
 
   const refresh = useCallback(async (ensureDaemon = false): Promise<void> => {
     if (!enabled || !hasIpc || !api.openArtifact) return
-    // 已有缓存时后台静默更新，不让按钮/页面闪烁 loading 态
-    if (!moduleCache.loaded || ensureDaemon) {
-      setBusy(true)
-    }
-    setError(null)
+    const revision = ++listRevision
+    latestRead.current = revision
+    setBusy(!moduleCache.loaded || ensureDaemon)
     try {
       const listed = await api.openArtifact.list({ ensureDaemon })
-      if (!mountedRef.current) return
+      if (latestRead.current !== revision || revision !== listRevision) return
       if (listed.ok) {
-        if (!sameArtifactList(moduleCache.items, listed.items)) {
-          moduleCache.items = listed.items
-        }
         moduleCache.status = listed.status
         moduleCache.loaded = true
         moduleCache.updatedAt = Date.now()
-        setItems((prev) => (sameArtifactList(prev, listed.items) ? prev : listed.items))
+        publishItems(listed.items)
         setStatus(listed.status)
+        setError(null)
       } else {
         setError(listed.error)
       }
     } catch (err) {
-      if (mountedRef.current) {
+      if (latestRead.current === revision && revision === listRevision) {
         setError(err instanceof Error ? err.message : '读取 Open Artifact 产物失败')
       }
     } finally {
-      if (mountedRef.current) {
-        setBusy(false)
-      }
+      if (latestRead.current === revision) setBusy(false)
     }
   }, [enabled])
 
   useEffect(() => {
     if (!enabled || !hasIpc || !api.openArtifact) return
-    if (moduleCache.loaded) {
-      setItems((prev) => (sameArtifactList(prev, moduleCache.items) ? prev : moduleCache.items))
-      setStatus(moduleCache.status)
-    }
+    if (moduleCache.loaded) setStatus(moduleCache.status)
     void refresh(false)
     let debounceTimer: ReturnType<typeof setTimeout> | undefined
     const scheduleRefresh = (): void => {
@@ -145,5 +153,5 @@ export function useOpenArtifacts(enabled: boolean) {
     }
   }, [enabled, refresh])
 
-  return { items, status, busy, error, refresh }
+  return { items, status, busy, error, refresh, forgetRemoved }
 }

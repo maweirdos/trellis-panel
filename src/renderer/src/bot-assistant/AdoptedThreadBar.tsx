@@ -1,6 +1,6 @@
 import { Hand, Play, X } from 'lucide-react'
 import { useEffect, useId, useState, type JSX } from 'react'
-import { Button, Modal } from '@/my/ui'
+import { Button, Modal, Segmented, ShimmerText } from '@/my/ui'
 import type { BotAdoptedThreadView } from '@shared/bot-domain'
 
 interface AdoptThreadModalProps {
@@ -34,7 +34,7 @@ export function AdoptThreadModal({
   return (
     <Modal open={open} placement="center" width={480} ariaLabel="交给 CruxBot 接着跑" onClose={onClose}>
       <form
-        className="space-y-4 p-5"
+        className="space-y-3.5 px-6 py-5"
         onSubmit={(event) => {
           event.preventDefault()
           const trimmed = objective.trim()
@@ -44,7 +44,7 @@ export function AdoptThreadModal({
       >
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <h2 className="my-item-title truncate">交给 CruxBot 接着跑</h2>
+            <h2 className="truncate text-my-md font-semibold text-my-primary">交给 CruxBot 接着跑</h2>
             <p className="my-item-description truncate">{threadTitle}</p>
           </div>
           <button type="button" className="my-icon-control" aria-label="关闭" onClick={onClose}>
@@ -53,40 +53,39 @@ export function AdoptThreadModal({
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor={objectiveId} className="block text-my-xs font-medium text-my-secondary">
-            这一轮想让 CruxBot 完成什么目标
+          <label htmlFor={objectiveId} className="block pl-0.5 text-my-xs text-my-secondary">
+            本轮目标
           </label>
           <textarea
             id={objectiveId}
-            className="my-input w-full resize-none"
+            className="my-input my-scrollbar w-full resize-none"
             rows={3}
             maxLength={2000}
             value={objective}
             disabled={busy}
-            placeholder="例如：修完当前报错并跑通编译检查，遇到拿不准的地方立刻停下来等我拍板"
             onChange={event => setObjective(event.target.value)}
           />
         </div>
 
         <div className="space-y-1.5">
-          <span className="block text-my-xs font-medium text-my-secondary">连续推进轮数上限（硬上限 5 轮）</span>
-          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="自动推进轮数上限">
+          <span className="block pl-0.5 text-my-xs text-my-secondary">连续推进上限</span>
+          <Segmented value={String(maxTurns)} ariaLabel="连续推进上限" size="sm">
             {[1, 2, 3, 5].map(count => (
-              <Button
+              <button
                 key={count}
                 type="button"
-                size="sm"
-                variant={maxTurns === count ? 'soft' : 'ghost'}
+                className="my-segment my-segment-label tabular-nums"
                 aria-pressed={maxTurns === count}
                 disabled={busy}
                 onClick={() => setMaxTurns(count)}
               >
-                <span className="tabular-nums">{count === 1 ? '1 轮收尾' : `最多 ${count} 轮`}</span>
-              </Button>
+                {count} 轮
+              </button>
             ))}
-          </div>
+          </Segmented>
           <p className="my-item-description">
-            完成后自动停下通知你，绝不会擅自推送代码或改动团队单据；你随时可以点「我来接手」秒停并收回控制权。
+            {/* craft-ok: risk 提交前明确托管授权范围 */}
+            本次授权不含推送代码或修改团队单据。
           </p>
         </div>
 
@@ -137,15 +136,19 @@ export function AdoptedThreadBar({
                     : 'h-2 w-2 shrink-0 rounded-full bg-my-success'
                 }
               />
-              <span className="truncate text-my-primary">
-                {route.adoptedState === 'waiting_active_turn'
-                  ? '等当前回复结束后，CruxBot 会自动接力推进'
-                  : route.adoptedState === 'paused_needs_you'
-                    ? 'CruxBot 已暂停推进，等你查看或拍板'
-                    : `CruxBot 正在接着跑（第 ${route.autonomousTurnsUsed}/${route.maxAutonomousTurns} 轮）`}
+              <span className="min-w-0 truncate text-my-primary tabular-nums" role="status">
+                <span key={route.adoptedState} className="my-phase-swap">
+                  <ShimmerText active={route.adoptedState === 'driving'}>
+                    {route.adoptedState === 'waiting_active_turn'
+                      ? 'CruxBot 等待当前回复结束'
+                      : route.adoptedState === 'paused_needs_you'
+                        ? 'CruxBot 已暂停 · 待确认'
+                        : `CruxBot 推进中 · 第 ${route.autonomousTurnsUsed}/${route.maxAutonomousTurns} 轮`}
+                  </ShimmerText>
+                </span>
               </span>
               {route.objective && (
-                <span className="hidden truncate text-my-tertiary sm:inline">· {route.objective}</span>
+                <span className="min-w-0 flex-1 truncate text-my-tertiary" title={route.objective}>· {route.objective}</span>
               )}
             </div>
             <div className="flex shrink-0 items-center gap-1.5">

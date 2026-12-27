@@ -50,7 +50,7 @@
   border-color: var(--my-border-strong);
 }
 
-.my-root .my-activity-pill:active {
+.my-root .my-activity-pill[data-tone]:active {
   background: var(--my-bg-layer-transparent-active);
   box-shadow: var(--my-shadow-pressed);
   transition-duration: var(--my-motion-press);
@@ -113,12 +113,19 @@
 }
 
 .my-root .my-activity-pill-count {
+  display: inline-flex;
+  justify-content: center;
+  min-width: var(--my-space-18);
   font-variant-numeric: tabular-nums;
   font-weight: var(--my-weight-medium);
 }
 
 .my-root .my-activity-pill-label {
   color: inherit;
+}
+
+.my-root .my-activity-pill .my-activity-glyph {
+  flex-basis: var(--my-space-16);
 }
 
 /* 后台存在本机服务时的静默 5px 绿微点 */
@@ -148,7 +155,7 @@
   }
 }
 
-/* ---------------- 2. 动态语义微图形（活态呼吸 / 频谱 / 环） ---------------- */
+/* ---------------- 2. 活动状态图形 ---------------- */
 
 .my-root .my-activity-glyph {
   position: relative;
@@ -166,22 +173,8 @@
   flex: 0 0 12px;
 }
 
-.my-root .my-activity-glyph.is-approval::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: var(--my-radius-full);
-  background: var(--my-bg-warning-primary);
-}
-
-.my-root .my-activity-glyph.is-approval::after {
-  content: '';
-  position: absolute;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--my-radius-full);
-  border: 1.5px solid var(--my-bg-warning-primary);
-  animation: my-activity-radar 2s var(--my-ease-out) infinite;
+.my-root .my-activity-glyph.is-approval {
+  color: var(--my-txt-warning-primary);
 }
 
 .my-root .my-activity-glyph.is-failed::before {
@@ -201,13 +194,8 @@
   box-shadow: 0 0 0 2.5px var(--my-bg-success-subtle);
 }
 
-.my-root .my-activity-glyph.is-queued::before {
-  content: '';
-  width: 9px;
-  height: 9px;
-  border-radius: var(--my-radius-full);
-  border: 1.5px dashed var(--my-txt-tertiary);
-  animation: my-activity-spin 6s linear infinite;
+.my-root .my-activity-glyph.is-queued {
+  color: var(--my-txt-secondary);
 }
 
 .my-root .my-activity-glyph.is-quiet::before,
@@ -219,80 +207,28 @@
   background: var(--my-txt-tertiary);
 }
 
-/* 3-bar 细微频谱跳动（运行态） */
 .my-root .my-activity-glyph.is-running {
   align-items: flex-end;
-  gap: 1.5px;
-  padding-bottom: 2px;
+  gap: var(--my-space-2);
+  padding-bottom: var(--my-space-2);
 }
 
 .my-root .my-activity-glyph.is-running > i {
-  display: block;
-  width: 2px;
-  height: 9px;
+  width: var(--my-space-2);
+  height: var(--my-space-6);
   border-radius: var(--my-radius-full);
   background: var(--my-bg-info-primary);
-  transform-origin: bottom center;
-  animation: my-activity-eq 1.15s var(--my-ease-standard) infinite;
 }
 
 .my-root .my-activity-glyph.is-running > i:nth-child(2) {
-  animation-delay: -0.38s;
+  height: var(--my-space-10);
 }
 
 .my-root .my-activity-glyph.is-running > i:nth-child(3) {
-  animation-delay: -0.76s;
+  height: var(--my-space-8);
 }
 
-@keyframes my-activity-radar {
-  0% {
-    transform: scale(1);
-    opacity: 0.72;
-  }
-  75%, 100% {
-    transform: scale(2.05);
-    opacity: 0;
-  }
-}
-
-@keyframes my-activity-eq {
-  0%, 100% {
-    transform: scaleY(0.32);
-  }
-  50% {
-    transform: scaleY(1);
-  }
-}
-
-@keyframes my-activity-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* ---------------- 3. 404px 非阻塞浮层面板（零框中套框 + 共享光枕跟随） ---------------- */
-
-@keyframes my-activity-pop-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, calc(-1 * var(--my-motion-shift-sm)), 0) scale(var(--my-motion-pop-scale));
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes my-activity-pop-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, calc(-1 * var(--my-motion-shift-xs)), 0) scale(0.975);
-  }
-}
+/* ---------------- 3. 工作活动浮层 ---------------- */
 
 .my-root .my-activity-popover {
   position: fixed;
@@ -308,15 +244,7 @@
   box-shadow: var(--my-shadow-overlay-200), var(--my-surface-rim);
   color: var(--my-txt-primary);
   -webkit-app-region: no-drag;
-}
-
-.my-root .my-activity-popover[data-state='open'] {
-  animation: my-activity-pop-in var(--my-motion-fast) var(--my-ease-spring) backwards;
-}
-
-.my-root .my-activity-popover[data-state='closing'] {
-  pointer-events: none;
-  animation: my-activity-pop-out var(--my-motion-exit) var(--my-ease-exit) both;
+  --my-lazy-stage-bg: var(--my-bg-elevated);
 }
 
 .my-root .my-activity-pop-head {
@@ -354,7 +282,7 @@
   min-height: 0;
   flex: 1 1 auto;
   overflow-y: auto;
-  scrollbar-gutter: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
 
@@ -409,6 +337,18 @@
     color var(--my-motion-fast) var(--my-ease-out);
 }
 
+@media (prefers-reduced-motion: no-preference) {
+  .my-root .my-activity-pop-inner[data-animated] .my-activity-row {
+    transition-property: background-color, color, opacity;
+  }
+
+  @starting-style {
+    .my-root .my-activity-pop-inner[data-animated] .my-activity-row {
+      opacity: 0;
+    }
+  }
+}
+
 .my-root .my-activity-pop-inner:not([data-glide='true']) .my-activity-row:hover,
 .my-root .my-activity-pop-inner:not([data-glide='true']) .my-activity-row[data-highlighted='true'] {
   background: var(--my-activity-row-hover-solid);
@@ -422,7 +362,10 @@
 }
 
 .my-root .my-activity-key {
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--my-font-mono);
   font-size: var(--my-text-2xs);
@@ -445,6 +388,8 @@
 
 .my-root .my-activity-row-meta {
   flex-shrink: 0;
+  min-width: 5ch;
+  text-align: right;
   font-family: var(--my-font-mono);
   font-size: var(--my-text-2xs);
   color: var(--my-txt-tertiary);
@@ -473,7 +418,7 @@
   opacity: 0.65;
 }
 
-/* 内凹无边框单行命令托盘 */
+/* 审批行完整展示请求，侧栏速览保留单行。 */
 .my-root .my-activity-cmd {
   min-width: 0;
   flex: 1;
@@ -489,10 +434,19 @@
 
 .my-root .my-activity-cmd > code {
   display: block;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: inherit;
+}
+
+.my-root .my-activity-row-bottom.my-activity-approval {
+  align-items: flex-end;
+}
+
+.my-root .my-activity-cmd.is-compact > code {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: inherit;
 }
 
 .my-root .my-activity-cmd.is-compact {
@@ -526,11 +480,20 @@
   font-size: var(--my-text-xs);
 }
 
-.my-root .my-activity-row:is(:hover, [data-highlighted='true']) .my-activity-actions .my-button-ghost {
+.my-root .my-activity-row-cta.my-activity-decision {
+  min-width: calc(3em + var(--my-space-16));
+}
+
+.my-root .my-activity-decision[aria-busy='true'] {
+  color: var(--my-txt-secondary);
+  background: var(--my-bg-layer-transparent-active);
+}
+
+.my-root .my-activity-row:is(:hover, [data-highlighted='true']) .my-activity-actions .my-button-ghost:enabled {
   color: var(--my-txt-primary);
 }
 
-.my-root .my-activity-row:is(:hover, [data-highlighted='true']) .my-activity-actions .my-button-ghost > svg {
+.my-root .my-activity-row:is(:hover, [data-highlighted='true']) .my-activity-actions .my-button-ghost:enabled > svg {
   color: var(--my-txt-icon-primary);
 }
 
@@ -557,33 +520,29 @@
   pointer-events: auto;
 }
 
-/* 运行行底部极细进度流光 */
-.my-root .my-activity-shimmer {
-  position: absolute;
-  inset: auto var(--my-space-10) 0 var(--my-space-10);
-  height: 1.5px;
-  border-radius: var(--my-radius-full);
-  overflow: hidden;
-  pointer-events: none;
-}
-
-.my-root .my-activity-shimmer::after {
-  content: '';
+.my-root .my-activity-step {
   display: block;
-  width: 42%;
-  height: 100%;
-  background: linear-gradient(90deg, transparent 0%, var(--my-bg-info-primary) 50%, transparent 100%);
-  opacity: 0.45;
-  animation: my-activity-shimmer-slide 2.2s var(--my-ease-standard) infinite;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-@keyframes my-activity-shimmer-slide {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(260%);
-  }
+.my-root .my-activity-pop-inner:not([data-animated]) .my-activity-step .my-phase-swap {
+  animation: none;
+}
+
+.my-root .my-activity-step:not([data-motion='running']) .my-shimmer-text,
+.my-root .my-activity-popover[data-state='closing'] .my-shimmer-text {
+  animation-play-state: paused;
+  background: none;
+  color: var(--my-txt-tertiary);
+  -webkit-text-fill-color: currentColor;
+}
+
+.my-root .my-activity-pop-inner .my-activity-row:active:not(:has(button:active)),
+.my-root .my-activity-foot-link:active {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
 }
 
 /* ---------------- 4. Diff 比例视觉条 ---------------- */
@@ -655,6 +614,11 @@
   padding: var(--my-space-6);
 }
 
+.my-root .my-activity-pop-foot .my-application-status {
+  flex-shrink: 0;
+  font-size: var(--my-text-2xs);
+}
+
 .my-root .my-activity-foot-link {
   display: flex;
   width: 100%;
@@ -723,28 +687,6 @@
 
 /* ---------------- 6. 侧栏悬停视觉速览浮卡 ---------------- */
 
-@keyframes my-activity-peek-in {
-  from {
-    opacity: 0;
-    transform: translate3d(calc(-1 * var(--my-motion-shift-xs)), 0, 0) scale(var(--my-motion-pop-scale));
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes my-activity-peek-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(calc(-1 * var(--my-motion-shift-xs)), 0, 0) scale(var(--my-motion-tooltip-scale));
-  }
-}
-
 .my-root .my-activity-peek {
   position: fixed;
   z-index: var(--my-z-tooltip);
@@ -755,11 +697,6 @@
   background: var(--my-bg-elevated);
   box-shadow: var(--my-shadow-overlay-100), var(--my-surface-rim);
   pointer-events: none;
-  animation: my-activity-peek-in var(--my-motion-fast) var(--my-ease-spring) backwards;
-}
-
-.my-root .my-activity-peek[data-state='closing'] {
-  animation: my-activity-peek-out var(--my-motion-exit) var(--my-ease-exit) both;
 }
 
 .my-root .my-activity-peek-head {
@@ -810,29 +747,8 @@
   background: var(--my-bg-success-primary);
 }
 
-/* ---------------- 7. 减少动态效果降级 ---------------- */
-
 @media (prefers-reduced-motion: reduce) {
-  .my-root .my-activity-glyph.is-approval::after,
-  .my-root .my-activity-glyph.is-running > i,
-  .my-root .my-activity-glyph.is-queued::before,
-  .my-root .my-activity-shimmer::after,
-  .my-root .my-activity-popover,
-  .my-root .my-activity-peek {
-    animation: none !important;
-  }
-
-  .my-root .my-activity-glyph.is-approval::after {
-    display: none;
-  }
-
-  .my-root .my-activity-glyph.is-running > i:nth-child(1) {
-    transform: scaleY(0.55);
-  }
-  .my-root .my-activity-glyph.is-running > i:nth-child(2) {
-    transform: scaleY(0.95);
-  }
-  .my-root .my-activity-glyph.is-running > i:nth-child(3) {
-    transform: scaleY(0.7);
+  .my-root :is(.my-activity-pill, .my-activity-row, .my-activity-row-title, .my-activity-hover-tools, .my-activity-foot-link) {
+    transition: none;
   }
 }

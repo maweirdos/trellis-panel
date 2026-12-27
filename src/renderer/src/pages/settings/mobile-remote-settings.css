@@ -26,29 +26,6 @@
   background: var(--my-txt-tertiary);
 }
 
-.my-root .mobile-status-dot[data-tone='success'] {
-  background: var(--my-bg-success-primary);
-}
-
-.my-root .mobile-status-dot[data-tone='danger'] {
-  background: var(--my-bg-danger-primary);
-}
-
-.my-root .mobile-status-dot.is-pulsing {
-  animation: mobile-status-dot-pulse 2s ease-in-out infinite;
-}
-
-@keyframes mobile-status-dot-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .my-root .mobile-status-dot.is-pulsing {
-    animation: none;
-  }
-}
-
 .my-root .mobile-host-meta {
   display: flex;
   flex-wrap: wrap;
@@ -168,13 +145,6 @@
   flex-direction: column;
   gap: var(--my-space-12);
   min-width: 0;
-}
-
-.my-root .mobile-pairing-guide {
-  margin: 0;
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-sm);
-  line-height: var(--my-line-document);
 }
 
 .my-root .mobile-pairing-code-card {

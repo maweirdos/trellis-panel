@@ -3,7 +3,7 @@ import {
   FolderGit2, GitBranch, Globe, History, Loader2, Lock, Maximize2, MessageCircle,
   Minimize2, Monitor, MoreHorizontal, PauseCircle, Pencil, PlayCircle, Plug, Plus,
   RefreshCw, RotateCcw, Search, Share2, ShieldCheck, ShoppingBag, Sparkles, Square,
-  Star, Trash2, Users2, Workflow, Wrench, X, Zap
+  Trash2, Users2, Workflow, Wrench, X, Zap
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode, type UIEvent } from 'react'
 import { useShallow } from 'zustand/react/shallow'
@@ -43,7 +43,7 @@ import { statusOf, useCrux } from '@/crux/store'
 import { inputClass, MemberChip, Select, StatusBadge, textareaClass } from '@/crux/ui'
 import { useWorkspaceSessions } from '@/crux/useWorkspaceSessions'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
-import { Button, Checkbox, EmptyState, Switch, Tooltip } from '@/my/ui'
+import { Button, Checkbox, EmptyState, FavoriteStar, Switch, Tooltip } from '@/my/ui'
 import { useApp } from '@/store'
 import {
   displayConversationThreadTitle,
@@ -602,10 +602,11 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
                                 <button
                                   type="button"
                                   aria-label={isStarred ? '取消收藏' : '收藏 Agent'}
+                                  aria-pressed={isStarred}
                                   onClick={() => toggleFavorite('agent', agent.id, agent.spaceId)}
                                   className="grid h-7 w-7 place-items-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1 hover:text-my-primary"
                                 >
-                                  <Star size={14} className={isStarred ? 'fill-current text-my-warning-text' : ''} />
+                                  <FavoriteStar key={agent.id} active={isStarred} size={14} className={isStarred ? 'text-my-warning-text' : undefined} />
                                 </button>
                               </Tooltip>
                               <ActionMenu
@@ -735,7 +736,7 @@ export function AgentHubView({ scope }: { scope: 'all' | 'space' }): JSX.Element
       {drawerOpen && (
         <aside
           aria-label="Agent 与小队设置抽屉"
-          className={`flex h-full shrink-0 flex-col border-l border-my-line bg-my-sidebar transition-[width] duration-150 ${
+          className={`flex h-full shrink-0 flex-col border-l border-my-line bg-my-sidebar transition-[width] duration-normal ${
             drawerExpanded ? 'w-[580px] max-w-full' : 'w-[430px] xl:w-[460px] max-w-full'
           }`}
         >
@@ -1438,10 +1439,11 @@ function AgentInspectorDrawer({
               <button
                 type="button"
                 aria-label={starred ? '取消收藏' : '添加到收藏'}
+                aria-pressed={starred}
                 onClick={onToggleStar}
                 className="grid h-7 w-7 place-items-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1 hover:text-my-primary"
               >
-                <Star size={14} className={starred ? 'fill-current text-my-warning-text' : ''} />
+                <FavoriteStar key={agent.id} active={starred} size={14} className={starred ? 'text-my-warning-text' : undefined} />
               </button>
             </Tooltip>
             <ActionMenu

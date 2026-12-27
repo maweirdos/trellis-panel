@@ -1,9 +1,10 @@
-import { Check, Copy } from 'lucide-react'
-import { memo, useState, type JSX, type ReactNode } from 'react'
-import Markdown from 'react-markdown'
+import { memo, useEffect, type JSX, type ReactNode } from 'react'
+import Markdown, { type Components } from 'react-markdown'
 import rehypeSanitize from 'rehype-sanitize'
 import remarkGfm from 'remark-gfm'
 import { haptics } from '@mobile/native/bridge'
+import { useCopyFeedback } from '@workspace/controls/use-copy-feedback'
+import { CopyMorphIcon } from '@workspace/controls/ui'
 
 function extractText(node: ReactNode): string {
   if (typeof node === 'string' || typeof node === 'number') return String(node)
@@ -16,19 +17,12 @@ function extractText(node: ReactNode): string {
 }
 
 function CodeBlock({ language, children }: { readonly language?: string; readonly children: ReactNode }): JSX.Element {
-  const [copied, setCopied] = useState(false)
   const raw = extractText(children).replace(/\n$/, '')
+  const { status, copy } = useCopyFeedback(raw)
 
-  const copy = async (): Promise<void> => {
-    try {
-      await navigator.clipboard.writeText(raw)
-      setCopied(true)
-      haptics.impactLight()
-      window.setTimeout(() => setCopied(false), 1400)
-    } catch {
-      // ignore clipboard errors on insecure origins
-    }
-  }
+  useEffect(() => {
+    if (status === 'copied') haptics.impactLight()
+  }, [status])
 
   return (
     <div className="mobile-code-block">
@@ -36,12 +30,15 @@ function CodeBlock({ language, children }: { readonly language?: string; readonl
         <span>{language || 'text'}</span>
         <button
           type="button"
-          onClick={() => void copy()}
-          className="inline-flex min-h-7 items-center gap-1 rounded-my-base px-2 text-my-2xs text-my-secondary"
-          aria-label="复制代码"
+          onClick={() => void copy(raw)}
+          disabled={status === 'copying'}
+          className="mobile-inline-action shrink-0 text-my-xs text-my-secondary"
+          aria-label={status === 'error' ? '复制失败，重试复制' : '复制代码'}
         >
-          {copied ? <Check size={12} className="text-my-success-text" aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-          <span>{copied ? '已复制' : '复制'}</span>
+          <CopyMorphIcon copied={status === 'copied'} error={status === 'error'} size={14} />
+          <span className="min-w-[4em]" aria-live="polite">
+            {status === 'copied' ? '已复制' : status === 'error' ? '重试复制' : '复制'}
+          </span>
         </button>
       </div>
       <pre>
@@ -49,6 +46,35 @@ function CodeBlock({ language, children }: { readonly language?: string; readonl
       </pre>
     </div>
   )
+}
+
+const markdownComponents: Components = {
+  pre({ children }) {
+    const first = Array.isArray(children) ? children[0] : children
+    const className =
+      first && typeof first === 'object' && 'props' in first
+        ? String((first as { props?: { className?: string } }).props?.className ?? '')
+        : ''
+    const langMatch = /language-([\w+-]+)/.exec(className)
+    const inner =
+      first && typeof first === 'object' && 'props' in first
+        ? (first as { props?: { children?: ReactNode } }).props?.children
+        : children
+    return <CodeBlock language={langMatch?.[1]}>{inner}</CodeBlock>
+  },
+  a({ href, children }) {
+    const safeHref = href && /^(https?:|mailto:)/i.test(href) ? href : undefined
+    return (
+      <a
+        href={safeHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="underline decoration-my-line-strong underline-offset-2 text-my-primary"
+      >
+        {children}
+      </a>
+    )
+  },
 }
 
 export const MobileMarkdown = memo(function MobileMarkdown({
@@ -59,42 +85,14 @@ export const MobileMarkdown = memo(function MobileMarkdown({
   readonly streaming?: boolean
 }): JSX.Element {
   return (
-    <div className="mobile-markdown">
+    <div className="mobile-markdown chat-markdown" data-streaming={streaming || undefined}>
       <Markdown
         remarkPlugins={[remarkGfm]}
         rehypePlugins={[rehypeSanitize]}
-        components={{
-          pre({ children }) {
-            const first = Array.isArray(children) ? children[0] : children
-            const className =
-              first && typeof first === 'object' && 'props' in first
-                ? String((first as { props?: { className?: string } }).props?.className ?? '')
-                : ''
-            const langMatch = /language-([\w+-]+)/.exec(className)
-            const inner =
-              first && typeof first === 'object' && 'props' in first
-                ? (first as { props?: { children?: ReactNode } }).props?.children
-                : children
-            return <CodeBlock language={langMatch?.[1]}>{inner}</CodeBlock>
-          },
-          a({ href, children }) {
-            const safeHref = href && /^(https?:|mailto:)/i.test(href) ? href : undefined
-            return (
-              <a
-                href={safeHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline decoration-my-line-strong underline-offset-2 text-my-primary"
-              >
-                {children}
-              </a>
-            )
-          },
-        }}
+        components={markdownComponents}
       >
         {text}
       </Markdown>
-      {streaming && <span className="mobile-stream-caret" aria-hidden="true" />}
     </div>
   )
 })

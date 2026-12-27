@@ -746,19 +746,8 @@
 @keyframes my-shimmer-sweep { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
 .my-root .my-fade { animation: my-fade-in var(--my-motion-fast) var(--my-ease-out) backwards; }
 .my-root .my-peek-in { animation: my-peek-in var(--my-motion-normal) var(--my-ease-spring) backwards; }
-.my-root .my-shimmer-text {
-  display: inline-block;
-  color: var(--my-txt-secondary);
-  background-image: linear-gradient(90deg, var(--my-txt-tertiary) 0%, var(--my-txt-tertiary) 35%, var(--my-txt-primary) 50%, var(--my-txt-tertiary) 65%, var(--my-txt-tertiary) 100%);
-  background-size: 220% 100%;
-  background-clip: text;
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: my-shimmer-sweep 1.6s linear infinite;
-}
 @media (prefers-reduced-motion: reduce) {
   .my-root *, .my-root *::before, .my-root *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: 0s !important; scroll-behavior: auto !important; }
-  .my-root .my-shimmer-text { animation: none; background-image: none; -webkit-text-fill-color: currentColor; color: var(--my-txt-secondary); }
 }
 
 @property --my-fade-top-stop { syntax: '<color>'; inherits: false; initial-value: black; }
@@ -822,13 +811,15 @@
   stroke: var(--my-txt-accent-primary);
   stroke-width: 2px;
   stroke-linecap: round;
+  transition: stroke-dashoffset var(--my-motion-fast) var(--my-ease-snappy);
+}
+.my-root .my-hold-confirm-btn.is-pressing .my-hold-confirm-ring rect {
   transition: stroke-dashoffset var(--my-motion-hold-confirm) linear;
 }
 .my-root .my-hold-confirm-btn.my-button-danger .my-hold-confirm-ring rect {
   stroke: var(--my-txt-danger-primary);
 }
 .my-root .my-hold-confirm-btn.is-committed .my-hold-confirm-ring rect {
-  stroke: var(--my-txt-success-primary);
   transition: none;
 }
 
@@ -891,8 +882,9 @@
   0% { transform: scale(0.7); opacity: 0.85; }
   100% { transform: scale(1.6); opacity: 0; }
 }
-.my-root .my-shake {
-  animation: my-shake-anim 260ms var(--my-ease-standard);
+.my-root .my-shake,
+.my-root :is(.my-input, .my-select-trigger)[aria-invalid='true'] {
+  animation: my-shake-anim var(--my-motion-disclosure) var(--my-ease-standard);
 }
 @keyframes my-shake-anim {
   20%, 60% { transform: translateX(-2px); }
@@ -919,11 +911,6 @@ body[data-alt-held='true'] .my-secret-val {
   filter: none !important;
   user-select: text !important;
 }
-
-.my-root :is(.my-input, .my-select-trigger)[aria-invalid='true'] {
-  animation: my-shake-anim 260ms var(--my-ease-standard);
-}
-
 
 .my-root .my-menu-item-hold {
   position: relative;

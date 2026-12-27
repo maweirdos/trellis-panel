@@ -12,6 +12,27 @@
   border-radius: 0;
 }
 
+.my-root .gitlab-project-choice {
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .gitlab-project-choice:enabled:hover {
+  background-color: var(--my-bg-layer-2-hover);
+}
+
+.my-root .gitlab-project-choice:enabled:active {
+  transition-duration: var(--my-motion-press);
+  background-color: var(--my-bg-layer-2-active);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .gitlab-project-choice {
+    transition: none;
+  }
+}
+
 .my-root .gitlab-project-choice:is(:hover, [aria-pressed='true']):not(:disabled) .my-item-description {
   color: var(--my-txt-secondary);
 }

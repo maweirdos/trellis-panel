@@ -21,7 +21,7 @@
 | “正在保存 / 正在连接，请稍候” | 按钮保持等宽 + `aria-busy` + `disabled` + 语义短态（如 `保存中…`）；AI 执行态用 `AgentActivityMark` + `<ShimmerText>` + `my-phase-swap` |
 | 常驻成功段落（“连接测试已通过，配置已生效”） | 短促 `<CopyMorphIcon>` / `my-check-draw` + `420ms` 淡绿确认微闪或紧凑状态图标 + 屏幕阅读器播报 |
 | “长按确认以防误操作” | `<HoldToConfirmButton>` `420ms` 外圈描边与内底蓄能进度条 |
-| “拖拽此处可调整思考强度/面板宽度” | 物理凹槽、刻度落点与凸起滑块（`EffortDetentFader`）+ 直接跟手反馈；分隔线光标与按住实时跟手 |
+| “拖拽此处可调整思考强度/面板宽度” | 物理凹槽、刻度落点与凸起滑块（`EffortSlider`）+ 直接跟手反馈；分隔线光标与按住实时跟手 |
 | “当前为空，请点击下方按钮新建一个项目” | `<EmptyState>` 极简双层纸页矢量图（悬停/聚焦主按钮时纸页轻柔扇形探出）+ 简短真实状态 + 唯一主操作 |
 | “已筛选出 N 条记录，点击标签可取消筛选” | `.my-filter-chip` 芯片（`160ms` 进 / `130ms` 退）自带 `×` + 顶栏 `筛选` 按钮由 `ghost` 升为 `surface` 并显示计数 |
 | “禁用原因：必须先输入标题” 常驻在按钮下方 | 禁用态气泡直指卡点；按下 `Ctrl+Enter`/`⌘Enter` 拦截时标记 `aria-invalid` + `my-shake-anim` 轻抖并把焦点拉回首个缺失字段 |
@@ -92,7 +92,7 @@
   - 边缘渐隐仅用动态感知滚动位置的 `.my-fade-scroll` / `.my-fade-scroll-x`（尽头或未溢出时 100% 实色清晰，严禁静态常驻双向渐隐）。
 - **弹窗表单黄金样板与命令面板**：
   - 居中弹窗用 `bg-my-panel` 承托 `bg-my-input`，横向内边距 `24px`、字段组间距 `14px`、双列间距 `12px`；标题 `14–15px/600`、控件值 `13px/400`、标签 `12px/400` 左缩进 `2px` 距控件 `6px`；多行文本框 `resize-none` + `.my-scrollbar`；扩展字段默认折叠，确保核心字段一屏无滚动呈现。
-  - 全局与工作区命令面板统一复用 `CommandPaletteSurface` + `<Modal open={...} bare>`（分类 `Tabs`、实体 `Tab` 钻取胶囊、宽屏 `≥ 900px` 右侧 `268px` 悬浮预览卡与 `ResizeObserver` `170ms` 高度平滑过渡）。
+  - 全局与工作区命令面板统一复用 `CommandPaletteSurface` + `<Modal open={...} bare>`（分类 `Tabs`、实体 `Tab` 钻取胶囊、宽屏 `≥ 900px` 右侧 `268px` 悬浮预览卡与 `ResizeObserver` `185ms` 高度平滑过渡）。
 - **真实品牌图标**：执行引擎与外部集成用 `ToolBrandIcon` / `AppBrandIcon`；彩色 SVG 内部符号显式填色（忌 `evenodd` 镂空透底），白底彩色图标在暗色列表行置入 `.collab-brand-badge[data-tone='plate']`，严禁 `opacity-65` 压脏。
 
 ## 六、`npm run check:ui` 自动化门禁自检清单

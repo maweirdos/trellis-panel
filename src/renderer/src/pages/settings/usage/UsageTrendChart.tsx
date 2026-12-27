@@ -1,4 +1,6 @@
 import { useMemo, useState, type JSX } from 'react'
+import { usePresence } from '@/my/motion'
+import { useRetainedValue } from '@/my/ui'
 import type { UsageProviderBreakdown, UsageTimeBucket } from '@shared/model-usage'
 import {
   formatAxisTokens,
@@ -281,16 +283,8 @@ export function UsageTrendChart({
   const hovered = hoverIndex !== null ? series.columns[hoverIndex] : undefined
   const peakCol = series.peakIndex >= 0 ? series.columns[series.peakIndex] : undefined
 
-  const tooltipLeftPct = hovered
-    ? Math.max(12, Math.min(88, (hovered.cx / CHART_WIDTH) * 100))
-    : 50
-  const tooltipAlign = hovered
-    ? hovered.cx / CHART_WIDTH > 0.72
-      ? 'right'
-      : hovered.cx / CHART_WIDTH < 0.28
-        ? 'left'
-        : 'center'
-    : 'center'
+  const tooltip = usePresence(Boolean(hovered))
+  const column = useRetainedValue(hovered)
 
   return (
     <div className="usage-trend-stage" aria-label={title}>
@@ -298,7 +292,7 @@ export function UsageTrendChart({
         <span className="usage-trend-heading">{title}</span>
 
         {series.orderedProviders.length > 0 && (
-          <div className="usage-chart-legend" role="list" aria-label="提供方筛选">
+          <div className="usage-chart-legend" role="group" aria-label="提供方筛选">
             {series.orderedProviders.slice(0, 4).map((prov) => {
               const isSelected = activeProviderFilter === prov.providerId
               const isDimmed = hoverLegendProvider !== null && hoverLegendProvider !== prov.providerId
@@ -306,14 +300,16 @@ export function UsageTrendChart({
                 <button
                   key={prov.providerId}
                   type="button"
-                  role="listitem"
+                  aria-pressed={isSelected}
                   className="usage-legend-pill"
                   data-active={isSelected || undefined}
                   data-dimmed={isDimmed || undefined}
                   onMouseEnter={() => setHoverLegendProvider(prov.providerId)}
                   onMouseLeave={() => setHoverLegendProvider(null)}
+                  onFocus={() => setHoverLegendProvider(prov.providerId)}
+                  onBlur={() => setHoverLegendProvider(null)}
                   onClick={() => onSelectProvider(isSelected ? null : prov.providerId)}
-                  title={isSelected ? `取消筛选 ${prov.label}` : `点击仅看 ${prov.label}`}
+                  title={isSelected ? `取消筛选 ${prov.label}` : `仅看 ${prov.label}`}
                 >
                   <span
                     className="usage-dot"
@@ -337,24 +333,46 @@ export function UsageTrendChart({
 
       <div
         className="usage-chart-svg-wrap"
-        onMouseLeave={() => setHoverIndex(null)}
+        role="group"
+        aria-label={title}
+        tabIndex={series.columns.length ? 0 : -1}
+        onFocus={event => {
+          if (event.currentTarget.matches(':focus-visible')) setHoverIndex(peakCol?.idx ?? 0)
+        }}
+        onBlur={() => setHoverIndex(null)}
+        onMouseLeave={event => {
+          if (!event.currentTarget.matches(':focus-visible')) setHoverIndex(null)
+        }}
+        onKeyDown={event => {
+          if (event.altKey || event.ctrlKey || event.metaKey || !series.columns.length) return
+          const last = series.columns.length - 1
+          const current = hovered?.idx ?? 0
+          const next = ({ Home: 0, End: last, ArrowLeft: Math.max(0, current - 1), ArrowRight: Math.min(last, current + 1) } as Record<string, number>)[event.key]
+          if (event.key === 'Escape' && hovered) {
+            event.preventDefault()
+            setHoverIndex(null)
+          } else if (next !== undefined) {
+            event.preventDefault()
+            setHoverIndex(next)
+          }
+        }}
       >
-        {hovered && (
+        {tooltip.mounted && column && (
           <div
-            className="usage-chart-tooltip"
-            data-align={tooltipAlign}
-            style={{ left: `${tooltipLeftPct.toFixed(1)}%` }}
+            className="usage-chart-tooltip my-pop"
+            data-state={tooltip.state}
+            style={{ translate: `clamp(0px, ${column.cx / CHART_WIDTH * 100}cqw - 50%, 100cqw - 100%)` }}
             role="status"
-            aria-live="polite"
+            aria-hidden={!hovered || undefined}
           >
             <div className="usage-chart-tooltip-head">
-              <span className="font-medium">{hovered.bucket.label}</span>
-              <span className="font-semibold">{formatVal(hovered.total)}</span>
-              <span className="usage-chart-tooltip-muted">{hovered.bucket.sessions} 会话</span>
+              <span className="font-medium">{column.bucket.label}</span>
+              <span className="font-semibold">{formatVal(column.total)}</span>
+              <span className="usage-chart-tooltip-muted">{column.bucket.sessions} 会话</span>
             </div>
-            {hovered.segments.length > 1 && (
+            {column.segments.length > 1 && (
               <div className="usage-chart-tooltip-list">
-                {hovered.segments
+                {column.segments
                   .slice()
                   .reverse()
                   .map((seg) => (
@@ -437,15 +455,14 @@ export function UsageTrendChart({
           <g key={`${mode}:${granularity}:${buckets.length}:${buckets[0]?.key ?? ''}`}>
             {series.columns.map((col) => {
               if (col.segments.length === 0) return null
-              const isColDimmed = hoverIndex !== null && hoverIndex !== col.idx
-              const delayMs = Math.min(col.idx * 16, 180)
+              const isColDimmed = hovered && hovered.idx !== col.idx
               return (
                 <g
                   key={col.bucket.key}
                   className="usage-bar-group"
                   style={{ opacity: isColDimmed ? 0.5 : 1 }}
                 >
-                  <g className="usage-bar-rise" style={{ animationDelay: `${delayMs}ms` }}>
+                  <g className="usage-bar-rise">
                     {col.segments.map((seg) => {
                       const isLegendDimmed = hoverLegendProvider !== null && hoverLegendProvider !== seg.providerId
                       const path = seg.isTop
@@ -467,7 +484,7 @@ export function UsageTrendChart({
             })}
           </g>
 
-          {peakCol && series.peakValue > 0 && hoverIndex === null && (
+          {peakCol && series.peakValue > 0 && !hovered && (
             <text
               x={Math.max(PAD_LEFT + 28, Math.min(CHART_WIDTH - PAD_RIGHT - 28, peakCol.cx))}
               y={Math.max(12, peakCol.topY - 7)}
@@ -509,7 +526,7 @@ export function UsageTrendChart({
                 textAnchor={anchor}
                 fill={hoverIndex === idx ? 'var(--my-txt-primary)' : 'var(--my-txt-tertiary)'}
                 fontSize="10"
-                fontWeight={hoverIndex === idx ? '500' : '400'}
+                fontWeight="400"
               >
                 {col.bucket.label}
               </text>
@@ -531,9 +548,8 @@ export function UsageTrendChart({
         </svg>
       </div>
 
-      <footer className="usage-chart-footer">
-        {peakCol && series.peakValue > 0 ? (
-          <>
+      {peakCol && series.peakValue > 0 && (
+        <footer className="usage-chart-footer">
             <span>
               峰值 <strong className="font-medium text-my-primary">{peakCol.bucket.label}</strong>
               {' · '}
@@ -547,11 +563,8 @@ export function UsageTrendChart({
             <span>
               平均 {formatVal(series.avgValue)}/{unitWord}
             </span>
-          </>
-        ) : (
-          <span>暂无记录</span>
-        )}
-      </footer>
+        </footer>
+      )}
     </div>
   )
 }

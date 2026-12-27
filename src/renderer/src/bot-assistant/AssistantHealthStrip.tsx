@@ -1,6 +1,6 @@
 import { AlertCircle } from 'lucide-react'
 import type { JSX } from 'react'
-import { Button, SummaryDisclosure } from '@/my/ui'
+import { Button, DisclosureGrid, SummaryDisclosure, useRetainedValue } from '@/my/ui'
 import type { BotErrorRecovery } from '@shared/bot-error-copy'
 
 interface AssistantHealthStripProps {
@@ -26,43 +26,45 @@ export function AssistantHealthStrip({
   restarting,
   onRestartDaemon,
   onRetry,
-}: AssistantHealthStripProps): JSX.Element | null {
-  if (!message) return null
+}: AssistantHealthStripProps): JSX.Element {
+  const issue = useRetainedValue(message ? { message, recovery, detail } : null)
 
   return (
-    <div className="my-conversation-column mb-2" role="status">
-      <div className="space-y-1.5 rounded-my-base border border-my-line bg-my-panel-header px-3 py-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-2">
-            <AlertCircle size={14} className="shrink-0 text-my-warning-text" aria-hidden="true" />
-            <span className="min-w-0 flex-1 text-my-xs text-my-primary">{message}</span>
+    <DisclosureGrid open={Boolean(message)} className="my-conversation-column">
+      {issue && (
+        <div className="mb-2 space-y-1.5 rounded-my-base border border-my-line bg-my-panel-header px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <AlertCircle size={14} className="shrink-0 text-my-warning-text" aria-hidden="true" />
+              <span role="status" className="min-w-0 flex-1 break-words text-my-xs text-my-primary">{issue.message}</span>
+            </div>
+            {issue.recovery === 'restart_daemon' ? (
+              <Button
+                size="sm"
+                variant="soft"
+                disabled={busy || restarting}
+                onClick={() => void onRestartDaemon()}
+              >
+                {restarting ? '正在更新重启…' : '一键更新重启'}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="soft"
+                disabled={busy || restarting}
+                onClick={onRetry}
+              >
+                重新连接
+              </Button>
+            )}
           </div>
-          {recovery === 'restart_daemon' ? (
-            <Button
-              size="sm"
-              variant="soft"
-              disabled={busy || restarting}
-              onClick={() => void onRestartDaemon()}
-            >
-              {restarting ? '正在更新重启…' : '一键更新重启'}
-            </Button>
-          ) : (
-            <Button
-              size="sm"
-              variant="soft"
-              disabled={busy || restarting}
-              onClick={onRetry}
-            >
-              重新连接
-            </Button>
+          {issue.detail && issue.detail !== issue.message && (
+            <SummaryDisclosure key={issue.message} summary="查看技术详情" className="text-my-2xs text-my-tertiary">
+              <p className="my-scrollbar max-h-40 overflow-auto break-all font-mono text-my-2xs text-my-secondary">{issue.detail}</p>
+            </SummaryDisclosure>
           )}
         </div>
-        {detail && detail !== message && (
-          <SummaryDisclosure summary="查看技术详情" className="text-my-2xs text-my-tertiary">
-            <p className="break-all font-mono text-my-2xs text-my-secondary">{detail}</p>
-          </SummaryDisclosure>
-        )}
-      </div>
-    </div>
+      )}
+    </DisclosureGrid>
   )
 }

@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { useMemo, useRef, useState, type JSX } from 'react'
 import { useComposerSpeech } from '@/conversation-workbench/speech/useComposerSpeech'
-import { Button, Dropdown, DropdownDivider, DropdownItem, SearchInput, Tooltip } from '@/my/ui'
+import { Button, DisclosureGrid, Dropdown, DropdownDivider, DropdownItem, SearchInput, Tooltip, useFlipList, useRetainedValue } from '@/my/ui'
 import type {
   SpeechBenchmarkTier,
   SpeechModelItem,
@@ -130,7 +130,6 @@ function ActiveModelTestRow({
   onDelete,
 }: ModelCardProps): JSX.Element {
   const [transcript, setTranscript] = useState<string | null>(null)
-  const [showPanel, setShowPanel] = useState(false)
   const draftRef = useRef('')
   draftRef.current = transcript ?? ''
 
@@ -146,6 +145,9 @@ function ActiveModelTestRow({
 
   const recording = speech.state.phase === 'recording'
   const working = speech.state.phase === 'preparing' || speech.state.phase === 'transcribing'
+  const result = useRetainedValue(speech.state.error
+    ? { error: true, text: speech.state.error }
+    : transcript !== null ? { error: false, text: transcript } : null)
 
   return (
     <ModelCard
@@ -172,17 +174,21 @@ function ActiveModelTestRow({
               </Button>
             </>
           ) : working ? (
-            <Button size="sm" variant="outline" disabled>
-              <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />
-              {speech.state.phase === 'transcribing' ? '转写中…' : '准备中…'}
-            </Button>
+            <>
+              <Button size="sm" variant="outline" aria-busy disabled>
+                <LoaderCircle size={13} className="motion-safe:animate-spin" aria-hidden="true" />
+                {speech.state.phase === 'transcribing' ? '转写中…' : '准备中…'}
+              </Button>
+              <Button size="sm" variant="ghost" aria-label="取消模型测试" onClick={speech.cancel}>
+                <X size={13} aria-hidden="true" />
+              </Button>
+            </>
           ) : (
             <Button
               size="sm"
               variant="outline"
               disabled={busy || !speech.available}
               onClick={() => {
-                setShowPanel(true)
                 setTranscript(null)
                 void speech.start()
               }}
@@ -194,24 +200,17 @@ function ActiveModelTestRow({
         ) : null
       }
     >
-      {showPanel && (
+      <DisclosureGrid open={Boolean(speech.state.error) || transcript !== null}
+        animated={(result?.text.split('\n').length ?? 0) <= 40}>
         <div className="voice-test-transcript">
           <div className="min-w-0 flex-1">
-            {speech.state.error ? (
+            {result?.error ? (
               <p role="alert" className="text-my-xs text-my-danger-text">
-                {speech.state.error}
-              </p>
-            ) : transcript !== null ? (
-              <p role="status" className="select-text whitespace-pre-wrap break-words text-my-sm text-my-primary">
-                {transcript || '未识别到语音，请再试一次。'}
+                {result.text}
               </p>
             ) : (
-              <p className="text-my-xs text-my-secondary">
-                {recording
-                  ? '正在录音，说完后点击「停止并转写」。模型测试会跳过 AI 整理，方便查看原始识别效果。'
-                  : working
-                    ? '正在识别音频…'
-                    : '说一句话测试当前模型的原始转写效果。'}
+              <p role="status" className="select-text whitespace-pre-wrap break-words text-my-sm text-my-primary">
+                {result?.text}
               </p>
             )}
           </div>
@@ -221,13 +220,13 @@ function ActiveModelTestRow({
             aria-label="关闭模型测试"
             onClick={() => {
               speech.cancel()
-              setShowPanel(false)
+              setTranscript(null)
             }}
           >
             <X size={13} aria-hidden="true" />
           </Button>
         </div>
-      )}
+      </DisclosureGrid>
     </ModelCard>
   )
 }
@@ -262,10 +261,11 @@ function ModelCard({
   children,
 }: ModelCardProps): JSX.Element {
   const downloading = model.state === 'downloading' || model.state === 'verifying'
-  const percent = model.downloaded && model.size > 0 ? Math.min(100, Math.round((model.downloaded / model.size) * 100)) : 0
+  const progress = useRetainedValue(downloading ? model : null)
+  const percent = progress?.downloaded && progress.size > 0 ? Math.min(100, Math.round((progress.downloaded / progress.size) * 100)) : 0
 
   return (
-    <div className="voice-model-card">
+    <div className="voice-model-card" data-flip-id={model.id} data-selected={model.active || undefined}>
       <div className="voice-model-card-top">
         <div className="voice-model-copy">
           <div className="voice-model-title-row">
@@ -295,7 +295,7 @@ function ModelCard({
             </p>
           )}
           <ModelBenchmarkFacts model={model} languages={comparisonLanguages} tier={benchmarkTier} />
-          {downloading && (
+          <DisclosureGrid open={downloading}>
             <div className="voice-progress-wrap">
               <div
                 role="progressbar"
@@ -308,12 +308,12 @@ function ModelCard({
                 <div className="voice-progress-fill" style={{ width: `${percent}%` }} />
               </div>
               <p className="voice-progress-label">
-                {model.state === 'verifying'
-                  ? '正在校验 SHA-256 完整性…'
-                  : `已下载 ${percent}%（${formatSpeechSize(model.downloaded ?? 0)} / ${formatSpeechSize(model.size)}）`}
+                {progress?.state === 'verifying'
+                  ? '正在校验模型…'
+                  : `已下载 ${percent}%（${formatSpeechSize(progress?.downloaded ?? 0)} / ${formatSpeechSize(model.size)}）`}
               </p>
             </div>
-          )}
+          </DisclosureGrid>
         </div>
 
         <div className="voice-model-actions">
@@ -336,7 +336,7 @@ function ModelCard({
             </Button>
           ) : model.active ? (
             <Button size="sm" variant="neutral" disabled>
-              <Check size={13} aria-hidden="true" />
+              <Check className="my-check-draw" size={13} aria-hidden="true" />
               已选用
             </Button>
           ) : (
@@ -444,6 +444,8 @@ export function VoiceModelBrowser({
   const activeModel = models.find((model) => model.active)
   const renderedModels =
     activeModel && !sortedModels.includes(activeModel) ? [activeModel, ...sortedModels] : sortedModels
+  const listRef = useRef<HTMLDivElement>(null)
+  useFlipList(listRef, renderedModels.map(model => model.id).join('|'), { enabled: renderedModels.length <= 40 })
 
   const languagesLabel =
     selectedLanguages.length === 0
@@ -460,7 +462,7 @@ export function VoiceModelBrowser({
   return (
     <PreferenceRow
       label="本地转写模型"
-      hint={`评分与耗时参考 Handy 基准测试（当前按 ${status.benchmarkTier === 'cpu' ? 'CPU' : 'GPU 加速'} 档位推荐）。下载前会自动检查本机 Hugging Face 与 Handy 缓存。`}
+      hint={`Handy · ${status.benchmarkTier === 'cpu' ? 'CPU' : 'GPU 加速'}`}
       detail={
         <>
           <div className="voice-model-toolbar">
@@ -469,13 +471,13 @@ export function VoiceModelBrowser({
               className="voice-model-search"
               value={search}
               onChange={setSearch}
-              placeholder="搜索模型名称或描述（如 Qwen、Fun-ASR、Whisper）"
+              placeholder="搜索语音模型"
               ariaLabel="搜索语音模型"
             />
             <Dropdown
               align="right"
-              trigger={({ toggle }) => (
-                <Button size="sm" variant="outline" onClick={toggle}>
+              trigger={({ open, toggle }) => (
+                <Button size="sm" variant="outline" aria-expanded={open} onClick={toggle}>
                   <Languages size={13} aria-hidden="true" />
                   <span className="max-w-[140px] truncate">{languagesLabel}</span>
                 </Button>
@@ -528,8 +530,8 @@ export function VoiceModelBrowser({
 
             <Dropdown
               align="right"
-              trigger={({ toggle }) => (
-                <Button size="sm" variant="outline" onClick={toggle}>
+              trigger={({ open, toggle }) => (
+                <Button size="sm" variant="outline" aria-expanded={open} onClick={toggle}>
                   <ArrowDownUp size={13} aria-hidden="true" />
                   {SORT_LABELS[sort]}
                   {downloadedOnly ? ' · 已下载' : ''}
@@ -566,12 +568,13 @@ export function VoiceModelBrowser({
           </div>
 
           <div
+            ref={listRef}
             className="voice-model-list my-scrollbar"
             role="region"
             aria-label="语音模型列表"
           >
             {sortedModels.length === 0 && (
-              <p className="px-3 py-4 text-my-sm text-my-tertiary">没有符合当前筛选条件的模型。</p>
+              <p role="status" className="px-3 py-4 text-my-sm text-my-tertiary">{models.length ? '没有匹配的模型' : '暂无可用模型'}</p>
             )}
             {renderedModels.map((model) => {
               const cardProps: ModelCardProps = {
@@ -606,7 +609,7 @@ export function VoiceModelBrowser({
               className="my-input font-mono"
               value={existingPath}
               onChange={(event) => setExistingPath(event.target.value)}
-              placeholder="已有其他工具下载的模型？粘贴 .gguf 文件或目录路径直接关联复用"
+              placeholder=".gguf 文件或目录路径"
               aria-label="已有本地模型文件或目录路径"
             />
             <Button
@@ -647,9 +650,9 @@ export function VoiceModelBrowser({
         </>
       }
     >
-      <span className="text-my-xs text-my-tertiary tabular-nums">
+      {models.length > 0 && <span className="text-my-xs text-my-tertiary tabular-nums">
         已安装 {models.filter((m) => m.state === 'installed').length} / {models.length}
-      </span>
+      </span>}
     </PreferenceRow>
   )
 }

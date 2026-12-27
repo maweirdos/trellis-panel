@@ -118,7 +118,7 @@
 .my-root .my-notification-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 var(--my-space-20); width: var(--my-space-20); height: var(--my-space-20); margin-top: var(--my-space-1); border-radius: var(--my-radius-full); background: var(--my-bg-info-subtle); color: var(--my-txt-info-primary); }
 .my-root .my-notification[data-compact='true'] .my-notification-icon { margin-top: 0; }
 .my-root .my-notification-icon svg { width: var(--my-space-12); height: var(--my-space-12); stroke-width: 2.2; }
-.my-root .my-notification[data-kind='success'] .my-notification-icon { background: var(--my-bg-success-subtle); color: var(--my-txt-success-primary); animation: my-notification-icon-pop 260ms var(--my-ease-spring-subtle) backwards; }
+.my-root .my-notification[data-kind='success'] .my-notification-icon { background: var(--my-bg-success-subtle); color: var(--my-txt-success-primary); animation: my-notification-icon-pop var(--my-motion-normal) var(--my-ease-spring-subtle) backwards; }
 .my-root .my-notification[data-kind='warn'] .my-notification-icon { background: var(--my-bg-warning-subtle); color: var(--my-txt-warning-primary); }
 .my-root .my-notification[data-kind='error'] .my-notification-icon { background: var(--my-bg-danger-subtle); color: var(--my-txt-danger-primary); }
 .my-root .my-notification-content { flex: 1; min-width: 0; }
@@ -138,7 +138,7 @@
 .my-root .my-notification-action:hover, .my-root .my-notification-dismiss:hover { background: var(--my-bg-layer-2-hover); color: var(--my-txt-primary); }
 .my-root .my-notification-action:active, .my-root .my-notification-dismiss:active { background: var(--my-bg-layer-2-active); }
 .my-root .my-notification-action:focus-visible, .my-root .my-notification-dismiss:focus-visible { outline: var(--my-focus-width) solid var(--my-focus-ring); outline-offset: var(--my-space-2); }
-.my-root .my-notification-progress { position: absolute; inset: auto 0 0 0; height: 2px; background: var(--my-border-strong-1); transform-origin: left center; opacity: 0.55; animation: my-notification-countdown var(--my-notification-duration, 5000ms) linear forwards; pointer-events: none; }
+.my-root .my-notification-progress { position: absolute; inset: auto 0 0 0; height: 2px; background: var(--my-border-strong-1); transform-origin: left center; transform: scaleX(0); opacity: 0.55; animation: my-notification-countdown var(--my-notification-duration) linear backwards; pointer-events: none; }
 .my-root .my-notification-progress[data-paused='true'] { opacity: 0.25; animation-play-state: paused; }
 @keyframes my-notification-in { from { opacity: 0; transform: translate3d(0, var(--my-motion-shift-md), 0) scale(var(--my-motion-pop-scale)); } to { opacity: 1; transform: none; } }
 @keyframes my-notification-out { from { opacity: 1; transform: translate3d(0, 0, 0) scale(1); } to { opacity: 0; transform: translate3d(var(--my-space-16), 0, 0) scale(var(--my-motion-pop-scale)); } }
@@ -228,8 +228,7 @@
 }
 
 .my-root .my-loading-state[data-delayed='true'] {
-  opacity: 0;
-  animation: my-loading-state-fade var(--my-motion-normal) var(--my-ease-out) 140ms forwards;
+  animation: my-loading-state-fade var(--my-motion-normal) var(--my-ease-out) var(--my-motion-loading-delay) backwards;
 }
 
 .my-root .my-loading-state-mark {
@@ -325,12 +324,12 @@
 
 .my-root .my-brand-error-zone {
   opacity: 0.78;
-  animation: my-brand-error-settle 460ms var(--my-ease-spring) var(--my-err-delay, 0ms) backwards;
+  animation: my-brand-error-settle var(--my-motion-slow) var(--my-ease-spring) var(--my-err-delay) backwards;
 }
 
 .my-root .my-brand-error-core {
   color: var(--my-txt-danger-primary);
-  animation: my-brand-error-core-pulse 2800ms var(--my-ease-standard) infinite;
+  animation: my-brand-error-core-reveal var(--my-motion-slow) var(--my-ease-out) backwards;
 }
 
 .my-root .my-brand-error[data-tone='warning'] .my-brand-error-core {
@@ -348,12 +347,9 @@
   }
 }
 
-@keyframes my-brand-error-core-pulse {
-  0%, 100% { opacity: 1; }
-  16% { opacity: 0.42; }
-  30% { opacity: 0.96; }
-  46% { opacity: 0.62; }
-  62% { opacity: 1; }
+@keyframes my-brand-error-core-reveal {
+  from { opacity: 0.42; }
+  to { opacity: 1; }
 }
 
 @keyframes my-error-state-in {
@@ -503,7 +499,8 @@
   border: 1px solid var(--my-err-ring);
   border-radius: inherit;
   pointer-events: none;
-  animation: my-error-ripple-once 760ms var(--my-ease-out) 80ms both;
+  opacity: 0;
+  animation: my-error-ripple-once calc(2 * var(--my-motion-slow)) var(--my-ease-out) var(--my-dur-micro) backwards;
 }
 
 .my-root .my-error-state-copy {

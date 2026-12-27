@@ -54,6 +54,7 @@ import {
   DropdownHeader,
   DropdownItem,
   EmptyState,
+  FavoriteStar,
   LabelPill,
   NumberTicker,
   SearchInput,
@@ -796,7 +797,6 @@ function ListRow({
   const source = useWorkItemsSource()
   const { data, openIssue, favorites, toggleFavorite } = useWorkItems()
   const isFav = favorites.includes(issue.id)
-  const [starPopTick, setStarPopTick] = useState(0)
   const state = data.states.find((s) => s.id === issue.stateId)
   const labels = issue.labelIds
     .map((id) => data.labels.find((l) => l.id === id))
@@ -865,7 +865,7 @@ function ListRow({
       )}
       {isFav && (
         <span className="flex h-5 w-5 shrink-0 items-center justify-center text-my-warning" aria-hidden="true">
-          <Star key={starPopTick} size={12} className={clsx('fill-current', starPopTick > 0 && 'my-star-pop')} />
+          <Star size={12} className="fill-current" />
         </span>
       )}
       {displayProps.assignee && (
@@ -887,13 +887,11 @@ function ListRow({
               aria-label={isFav ? '取消收藏' : '收藏'}
               data-star="true"
               data-starred={isFav || undefined}
-              onClick={() => {
-                if (!isFav) setStarPopTick((t) => t + 1)
-                toggleFavorite(issue.id)
-              }}
+              aria-pressed={isFav}
+              onClick={() => toggleFavorite(issue.id)}
               className="my-icon-control"
             >
-              <Star key={starPopTick} size={13} className={clsx(isFav && 'fill-current', starPopTick > 0 && isFav && 'my-star-pop')} />
+              <FavoriteStar key={issue.id} active={isFav} size={13} />
             </button>
           </Tooltip>
         )}
@@ -1670,9 +1668,11 @@ function SpreadsheetLayout({ issues, ident }: { issues: Issue[]; ident: string }
         <div className="pointer-events-none fixed inset-x-0 bottom-8 z-40 flex justify-center px-4">
           <div
             data-state={batchBarPresence.state}
+            ref={element => { element?.toggleAttribute('inert', batchBarPresence.state === 'closing') }}
+            aria-hidden={batchBarPresence.state === 'closing' || undefined}
             className="my-jump-pill pointer-events-auto flex items-center gap-2 rounded-my-base border border-my-line-1 bg-[var(--my-bg-elevated)] px-3 py-2 shadow-[var(--my-surface-rim),var(--my-shadow-overlay-200)]"
           >
-            <span className="text-my-sm tabular-nums text-my-secondary">已选 {retainedSelectedCount} 项</span>
+            <span className="text-my-sm tabular-nums text-my-secondary">已选 <NumberTicker value={retainedSelectedCount} /> 项</span>
             {/* 批量状态不提供：生命周期状态由 项目工作流逐任务管理（F01 同源），批量写入本就是缓议的受控命令 */}
             <Dropdown
               width={170}

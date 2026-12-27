@@ -94,10 +94,60 @@
 }
 
 .voice-waveform-bar {
-  width: 3px;
+  width: var(--my-space-3);
+  height: 100%;
   border-radius: var(--my-radius-full);
   background: var(--my-txt-primary);
-  transition: height var(--my-motion-fast) var(--my-ease-out);
+  transition: transform var(--my-dur-micro) var(--my-ease-out);
+}
+
+.voice-shortcut,
+.voice-shortcut-gestures,
+.voice-shortcut-gestures > span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+}
+
+.voice-shortcut-gestures {
+  flex-direction: column;
+  margin-inline-start: var(--my-space-4);
+}
+
+.voice-shortcut-gestures > span {
+  width: var(--my-space-36);
+  justify-content: space-between;
+  border-radius: var(--my-radius-full);
+  background: var(--my-bg-layer-3);
+}
+
+.voice-shortcut-gestures i {
+  width: var(--my-space-6);
+  height: var(--my-space-4);
+  background: var(--my-txt-secondary);
+  border-radius: var(--my-radius-full);
+}
+
+.voice-shortcut-hold i { width: 100%; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .voice-shortcut-gestures i {
+    transform-origin: left;
+    animation: voice-shortcut-press calc(var(--my-motion-clamp) * 2) var(--my-ease-standard) backwards;
+  }
+  .voice-shortcut-taps i:last-child { animation-delay: var(--my-motion-clamp); }
+  .preference-row:is(:hover, :focus-within) .voice-shortcut-gestures i {
+    animation-duration: calc(var(--my-motion-slow) * 5);
+    animation-iteration-count: infinite;
+  }
+  .preference-row:is(:hover, :focus-within) .voice-shortcut-taps i:last-child {
+    animation-delay: calc(var(--my-motion-slow) * 2);
+  }
+}
+
+@keyframes voice-shortcut-press {
+  from { transform: scaleX(0); opacity: 0.35; }
+  40%, to { transform: none; opacity: 1; }
 }
 
 .voice-range {
@@ -125,6 +175,7 @@
 .voice-model-list {
   max-height: 400px;
   overflow-y: auto;
+  overscroll-behavior: contain;
   border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-canvas);
@@ -133,6 +184,11 @@
 
 .voice-model-card {
   padding: var(--my-space-12) var(--my-space-14);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.voice-model-card[data-selected='true'] {
+  background: var(--my-bg-layer-transparent-selected);
 }
 
 .voice-model-card + .voice-model-card {
@@ -220,7 +276,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--my-space-6);
-  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .voice-progress-wrap {

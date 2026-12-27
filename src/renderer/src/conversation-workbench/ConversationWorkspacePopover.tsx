@@ -805,16 +805,16 @@ export function ConversationWorkspacePopover({
                             <>
                               {!(canManageWorktree && onOpenWorktree) && <DropdownDivider />}
                               <DropdownItem
+                                key={JSON.stringify([threadId, freshness, selectedRepoPath])}
                                 danger
                                 holdToConfirm
                                 icon={<RotateCcw size={14} aria-hidden="true" />}
-                                trailing="长按"
                                 onClick={() => {
                                   close()
                                   deliveryModel.branchMenuExtras!.onRevertTurn!()
                                 }}
                               >
-                                按住撤销本轮改动
+                                撤销本轮改动
                               </DropdownItem>
                             </>
                           )}

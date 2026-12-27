@@ -1,8 +1,9 @@
 import { clsx } from 'clsx'
-import { ClipboardList, X, Trash2, Check, ChevronDown, ChevronUp, Split } from 'lucide-react'
+import { ClipboardList, X, Trash2, Check, ChevronRight, Save, Split } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
-import { Button } from '@/my/ui'
+import { summarizeFeedbackMessage } from '@/my/FeedbackNotice'
+import { BrandLoader, Button, DisclosureGrid, Segmented, useFlipList, useRetainedValue } from '@/my/ui'
 import { useApp } from '@/store'
 import { registerColdParkHandler } from '@/utils/memory-hygiene'
 import { errorMessage } from '@shared/errors'
@@ -11,6 +12,9 @@ import { FloatingFrame, FloatingIconButton, readFloatingPreference, writeFloatin
 const DRAFT_KEY = 'crux:quickTodoDraft'
 const LIST_OPEN_KEY = 'crux:quickTodoListOpen'
 const QUICK_TODO_IDLE_DESTROY_MS = 5 * 60 * 1000
+const REQUIRED_TEXT = '请输入待办内容'
+
+type ListState = { root: string; status: 'loading' | 'refreshing' | 'ready' } | { root: string; status: 'error'; message: string }
 
 /** 标题取首个非空行，剥掉 markdown 前缀（#/列表符/序号），截断 60 字 */
 function deriveTitle(text: string): string {
@@ -51,11 +55,12 @@ export function QuickTodoView(): JSX.Element {
 
   const [text, setText] = useState(() => readFloatingPreference(DRAFT_KEY) ?? '')
   const [priority, setPriority] = useState('P2')
-  const [busy, setBusy] = useState(false)
+  const [saving, setSaving] = useState<'single' | 'split' | null>(null)
+  const busy = saving !== null
   const [flash, setFlash] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [listOpen, setListOpen] = useState(() => readFloatingPreference(LIST_OPEN_KEY) !== 'false')
-  const [listState, setListState] = useState<{ root: string; status: 'loading' | 'ready' | 'error' } | null>(null)
+  const [listState, setListState] = useState<ListState | null>(null)
   const saveLock = useRef(false)
   const composing = useRef(false)
   const mounted = useRef(false)
@@ -69,6 +74,7 @@ export function QuickTodoView(): JSX.Element {
   const flashTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const rowsRef = useRef<HTMLDivElement>(null)
   const projectRoot = snapshot?.meta.root
 
   const clearFlash = useCallback((): void => {
@@ -86,29 +92,28 @@ export function QuickTodoView(): JSX.Element {
     hide()
     const currentActivation = activation.current
     void api.closeQuickTodo().catch((cause: unknown) => {
-      if (mounted.current && activation.current === currentActivation) setError(errorMessage(cause) ?? '隐藏速记待办失败，请重试')
+      if (!mounted.current || activation.current !== currentActivation) return
+      visible.current = !document.hidden
+      setError(errorMessage(cause) ?? '隐藏速记待办失败，请重试')
     })
   }, [hide])
 
-  const refreshTodos = useCallback(async (): Promise<string | null> => {
+  const refreshTodos = useCallback(async (): Promise<void> => {
     const root = useApp.getState().snapshot?.meta.root
-    if (!root) return null
+    if (!root) return
     const currentOwner = owner.current
     const request = ++readRequest.current
     const current = (): boolean => mounted.current && owner.current === currentOwner && readRequest.current === request && useApp.getState().snapshot?.meta.root === root
-    setListState((previous) => previous?.root === root && previous.status === 'ready' ? previous : { root, status: 'loading' })
-    const failed = (message: string): string => {
-      setListState((previous) => previous?.root === root && previous.status === 'ready' ? previous : { root, status: 'error' })
-      return message
-    }
+    setListState((previous) => ({ root, status: previous?.root === root && previous.status !== 'loading' ? 'refreshing' : 'loading' }))
     try {
       const result = await api.todoList()
-      if (!current()) return null
-      if (!result.ok || !result.todos) return failed(result.error || '列表加载失败，请重试')
+      if (!current()) return
+      if (!result.ok || !result.todos) throw new Error(result.error || '待办列表读取失败')
       useApp.setState({ todos: result.todos })
       setListState({ root, status: 'ready' })
-      return null
-    } catch (cause) { return current() ? failed(errorMessage(cause) ?? '列表加载失败，请重试') : null }
+    } catch (cause) {
+      if (current()) setListState({ root, status: 'error', message: errorMessage(cause) ?? '待办列表读取失败' })
+    }
   }, [])
 
   useLayoutEffect(() => {
@@ -118,6 +123,7 @@ export function QuickTodoView(): JSX.Element {
         owner.current += 1
         activation.current += 1
         composing.current = false
+        setListState(null)
         clearFlash()
         setError(null)
       }
@@ -127,10 +133,7 @@ export function QuickTodoView(): JSX.Element {
 
   useEffect(() => {
     if (projectRoot && visible.current) textareaRef.current?.focus()
-    const currentActivation = activation.current
-    void refreshTodos().then((message) => {
-      if (message && mounted.current && visible.current && activation.current === currentActivation) setError(message)
-    })
+    void refreshTodos()
   }, [projectRoot, refreshTodos])
 
   useEffect(() => {
@@ -156,12 +159,6 @@ export function QuickTodoView(): JSX.Element {
   }, [busy, deleting, hide, priority])
 
   useEffect(() => {
-    const refresh = (): void => {
-      const currentActivation = activation.current
-      void refreshTodos().then((message) => {
-        if (message && mounted.current && visible.current && activation.current === currentActivation) setError(message)
-      })
-    }
     if (visible.current) textareaRef.current?.focus()
     const onKey = (e: KeyboardEvent): void => {
       if (e.key === 'Escape' && !composing.current && !e.isComposing && e.keyCode !== 229) {
@@ -180,7 +177,7 @@ export function QuickTodoView(): JSX.Element {
       clearFlash()
       setError(null)
       textareaRef.current?.focus()
-      refresh()
+      void refreshTodos()
     })
     const offSnapshot = api.onSnapshotUpdated((next) => useApp.getState().setSnapshot(next))
     return () => {
@@ -205,7 +202,7 @@ export function QuickTodoView(): JSX.Element {
   }
 
   const points = splitLines(text)
-  const canSave = text.trim().length > 0 && !!snapshot && !busy
+  const canSave = text.trim().length > 0 && !!snapshot
 
   const saveContext = (): { owns: () => boolean; feedback: () => boolean; restoreFocus: () => void; revision: number } => {
     const currentOwner = owner.current
@@ -223,7 +220,7 @@ export function QuickTodoView(): JSX.Element {
     if (!canSave || saveLock.current || composing.current || useApp.getState().snapshot?.meta.root !== projectRoot) return
     const context = saveContext()
     saveLock.current = true
-    setBusy(true)
+    setSaving('single')
     setError(null)
     clearFlash()
     try {
@@ -232,21 +229,17 @@ export function QuickTodoView(): JSX.Element {
       if (!res.ok) throw new Error(res.error || '保存失败，请重试')
       const feedback = context.feedback()
       if (draftRevision.current === context.revision) updateText('', false)
-      if (feedback) showToast('已保存到收件箱')
-      const refreshError = await refreshTodos()
-      if (refreshError && context.feedback()) {
-        clearFlash()
-        setError('待办已保存，列表刷新失败；重新打开可重试刷新。')
-      }
+      if (feedback) showToast('已保存 1 条')
+      void refreshTodos()
     } catch (cause) { if (context.feedback()) setError(errorMessage(cause) ?? '保存失败，请重试') }
-    finally { saveLock.current = false; if (mounted.current) setBusy(false); context.restoreFocus() }
+    finally { saveLock.current = false; if (mounted.current) setSaving(null); context.restoreFocus() }
   }
 
   const saveSplit = async (): Promise<void> => {
     if (!canSave || points.length < 2 || saveLock.current || composing.current || useApp.getState().snapshot?.meta.root !== projectRoot) return
     const context = saveContext()
     saveLock.current = true
-    setBusy(true)
+    setSaving('split')
     setError(null)
     clearFlash()
     let ok = 0
@@ -264,12 +257,13 @@ export function QuickTodoView(): JSX.Element {
       // Failed lines remain editable so a partial save never discards the draft.
       const feedback = context.feedback()
       if (draftRevision.current === context.revision) updateText(remaining.join('\n'), false)
-      if (feedback && ok) showToast(`已保存 ${ok} 条`)
-      if (feedback && remaining.length) setError(`${remaining.length} 条未保存，已保留在编辑区，请重试。`)
-      const refreshError = await refreshTodos()
-      if (refreshError && context.feedback()) setError(`${ok} 条已保存，${remaining.length} 条未保存。列表刷新失败，重新打开可重试刷新。`)
+      if (feedback) {
+        if (remaining.length) setError(`已保存 ${ok} 条，${remaining.length} 条未保存，请重试`)
+        else showToast(`已保存 ${ok} 条`)
+      }
+      void refreshTodos()
     } catch (cause) { if (context.feedback()) setError(errorMessage(cause) ?? '拆分保存失败，请重试') }
-    finally { saveLock.current = false; if (mounted.current) setBusy(false); context.restoreFocus() }
+    finally { saveLock.current = false; if (mounted.current) setSaving(null); context.restoreFocus() }
   }
 
   const remove = async (id: string): Promise<void> => {
@@ -277,14 +271,20 @@ export function QuickTodoView(): JSX.Element {
     const context = saveContext()
     deleteLocks.current.add(id)
     setDeleting([...deleteLocks.current])
+    clearFlash()
+    setError(null)
     try {
       const result = await api.todoDelete(id)
       if (!context.owns()) return
       if (!result.ok) throw new Error(result.error || '删除失败')
-      const message = await refreshTodos()
-      if (message && context.feedback()) setError('待办已删除，列表刷新失败；重新打开可重试刷新。')
+      context.restoreFocus()
+      useApp.setState((state) => ({ todos: state.todos.filter((todo) => todo.id !== id) }))
+      void refreshTodos()
     } catch (cause) { if (context.feedback()) setError(errorMessage(cause) ?? '删除失败，请重试') }
-    finally { deleteLocks.current.delete(id); if (mounted.current) setDeleting([...deleteLocks.current]) }
+    finally {
+      deleteLocks.current.delete(id)
+      if (mounted.current) setDeleting([...deleteLocks.current])
+    }
   }
 
   const toggleList = (): void => {
@@ -293,9 +293,14 @@ export function QuickTodoView(): JSX.Element {
     writeFloatingPreference(LIST_OPEN_KEY, String(next))
   }
 
-  const listReady = listState?.status === 'ready' && listState.root === projectRoot
-  const listFailed = listState?.status === 'error' && listState.root === projectRoot
-  const pending = listReady ? todos.filter((t) => t.status === 'pending') : []
+  const list = listState?.root === projectRoot ? listState : null
+  const listError = list?.status === 'error' ? summarizeFeedbackMessage(list.message) : null
+  const loading = !!snapshot && (!list || list.status === 'loading' || list.status === 'refreshing')
+  const pending = list && list.status !== 'loading' ? todos.filter((t) => t.status === 'pending') : []
+  const recent = pending.slice(0, 8)
+  useFlipList(rowsRef, recent.map((todo) => todo.id).join('|'), { enabled: listOpen })
+  const feedback = summarizeFeedbackMessage(error ?? undefined)
+  const lastFlash = useRetainedValue(flash)
 
   return (
     <FloatingFrame>
@@ -304,10 +309,11 @@ export function QuickTodoView(): JSX.Element {
         <ClipboardList size={16} className="shrink-0 text-my-icon-secondary" />
         <span className="shrink-0 text-my-sm font-medium">速记待办</span>
         <span className="min-w-0 flex-1 truncate text-my-xs text-my-secondary" title={snapshot?.meta.name}>{snapshot?.meta.name ?? '未打开项目'}</span>
-        <FloatingIconButton onClick={toggleList} aria-expanded={listOpen} label={listOpen ? '收起最近待办' : '展开最近待办'}>
-          {listOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-        </FloatingIconButton>
+        {snapshot && <FloatingIconButton className="my-icon-control" onClick={toggleList} aria-expanded={listOpen} aria-controls="quick-todo-recent" label={listOpen ? '收起最近待办' : '展开最近待办'}>
+          <ChevronRight size={13} className="my-disclosure-chevron" data-open={listOpen} aria-hidden="true" />
+        </FloatingIconButton>}
         <FloatingIconButton
+          className="my-icon-control"
           onClick={close}
           label="隐藏速记待办 (Esc)"
         >
@@ -322,7 +328,8 @@ export function QuickTodoView(): JSX.Element {
         disabled={!snapshot}
         readOnly={busy}
         aria-label="待办内容"
-        aria-describedby="quick-todo-feedback"
+        aria-describedby={error ? 'quick-todo-feedback' : undefined}
+        aria-invalid={error === REQUIRED_TEXT || undefined}
         onChange={(e) => { updateText(e.target.value); clearFlash(); setError(null) }}
         onCompositionStart={() => { composing.current = true }}
         onCompositionEnd={() => { composing.current = false }}
@@ -330,32 +337,42 @@ export function QuickTodoView(): JSX.Element {
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
             if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return
             e.preventDefault()
+            if (!busy && !text.trim()) {
+              clearFlash()
+              setError(REQUIRED_TEXT)
+              return
+            }
             void save()
           }
         }}
-        placeholder={
-          snapshot
-            ? '记下想法、问题或下一步行动…\n\n支持 Markdown，多行内容可拆分为独立待办。'
-            : '未打开项目 — 先在主面板打开项目'
-        }
-        className="my-floating-editor no-drag min-h-0 flex-1 resize-none bg-transparent text-my-md leading-relaxed text-my-primary placeholder:text-my-placeholder select-text"
+        placeholder={snapshot ? '待办内容' : undefined}
+        className={clsx('my-floating-editor my-scrollbar no-drag min-h-0 flex-1 resize-none bg-transparent text-my-md leading-relaxed text-my-primary placeholder:text-my-placeholder select-text', error === REQUIRED_TEXT && 'my-shake')}
         spellCheck={false}
       />
 
       {/* 最近待办列表（可折叠） */}
-      {listOpen && (
-        <div className="my-floating-recent my-scrollbar">
-          <div className="mb-1 flex justify-between px-2 text-my-xs text-my-secondary"><span>待处理</span><span className="tabular-nums">{listReady ? pending.length : '—'}</span></div>
-          {pending.length === 0 ? (
-            <div className="my-item-description py-2 text-center">
-              {!snapshot ? '打开项目后即可随手速记' : listReady ? '暂无待处理待办' : listFailed ? '待办列表读取失败' : '正在读取待办…'}
-            </div>
-          ) : (
-            <div className="space-y-0.5">
-              {pending.slice(0, 8).map((t) => (
+      <DisclosureGrid key={projectRoot} open={!!snapshot && listOpen} mode="flow" className="shrink-0">
+        <div id="quick-todo-recent" className="my-floating-recent my-scrollbar no-drag">
+          <div className="mb-1 flex items-center justify-between gap-2 px-2 text-my-xs text-my-secondary">
+            <span className="shrink-0">待处理</span>
+            {loading && <span className="my-page-loading-indicator inline-flex items-center gap-1" role="status"><BrandLoader size={14} />读取中</span>}
+            {list?.status === 'ready' && <span className="tabular-nums">{pending.length}</span>}
+            {listError && <>
+              <span className="ml-auto truncate text-my-danger-text" role="alert" title={listError.diagnostic ?? listError.summary}>待办列表读取失败</span>
+              <button type="button" className="my-composer-control shrink-0 px-1 text-my-primary" onClick={() => {
+                textareaRef.current?.focus({ preventScroll: true })
+                void refreshTodos()
+              }}>重试</button>
+            </>}
+          </div>
+          {list?.status === 'ready' && !pending.length && <div className="my-item-description py-2 text-center">暂无待办</div>}
+          {recent.length > 0 && (
+            <div className="space-y-0.5" ref={rowsRef}>
+              {recent.map((t) => (
                 <div
                   key={t.id}
-                  className="group flex items-center gap-2 rounded-my-base px-2 py-1 hover:bg-my-layer-2-hover"
+                  data-flip-id={t.id}
+                  className="flex items-center gap-2 rounded-my-base px-2 py-1 hover:bg-my-layer-2-hover"
                   title={t.title}
                 >
                   <span
@@ -372,71 +389,78 @@ export function QuickTodoView(): JSX.Element {
                   />
                   <span className="my-item-title min-w-0 flex-1 truncate">{t.title}</span>
                   <FloatingIconButton
-                    disabled={deleting.includes(t.id)}
+                    className="my-icon-control"
+                    aria-busy={deleting.includes(t.id) || undefined}
+                    aria-disabled={deleting.includes(t.id) || undefined}
                     onClick={() => void remove(t.id)}
                     label={`删除待办：${t.title}`}
                   >
-                    <Trash2 size={11} />
+                    {deleting.includes(t.id) ? <BrandLoader size={14} className="my-page-loading-indicator" /> : <Trash2 size={12} />}
                   </FloatingIconButton>
                 </div>
               ))}
             </div>
           )}
         </div>
-      )}
+      </DisclosureGrid>
 
       {/* 底栏：优先级 + 保存动作 */}
-      <div id="quick-todo-feedback" className="my-floating-feedback" role={error ? 'alert' : 'status'} aria-atomic="true">
-        {error ? <span className="text-my-danger-text">{error}</span> : flash ? <span className="flex items-center gap-1 text-my-success-text"><Check size={13} />{flash}</span> : 'Ctrl+Enter 保存 · Esc 隐藏 · 草稿自动保留'}
+      <div id="quick-todo-feedback" className="my-floating-feedback flex h-8 items-center" role={error ? 'alert' : 'status'} aria-atomic="true">
+        {error ? <span className="my-subview-stage truncate text-my-danger-text" title={feedback.diagnostic ?? feedback.summary}>{feedback.summary ?? '操作失败，请重试'}</span> : (
+          <span aria-hidden={!flash || undefined} className={clsx('flex items-center gap-1 text-my-success-text motion-safe:transition-opacity', flash ? 'duration-fast ease-out' : 'opacity-0 duration-exit ease-exit')}>
+            {lastFlash && <Check size={13} className="my-check-draw" aria-hidden="true" />}{lastFlash}
+          </span>
+        )}
       </div>
-      <div className="my-floating-footer flex-wrap gap-y-2" aria-busy={busy}>
-        <div className="my-segmented" role="group" aria-label="待办优先级">
-        {(
-          [
-            ['P0', 'text-my-urgent'],
-            ['P1', 'text-my-high'],
-            ['P2', 'text-my-medium'],
-            ['P3', 'text-my-low']
-          ] as const
-        ).map(([p, tone]) => (
-          <button
-            key={p}
-            onClick={() => setPriority(p)}
-            disabled={!snapshot || busy}
-            aria-pressed={priority === p}
-            title={`优先级 ${p}`}
-            className={clsx(
-              'no-drag my-segment font-mono disabled:opacity-40',
-              tone
-            )}
-          >
-            {p}
-          </button>
-        ))}
+      <div className="my-floating-footer no-drag flex-wrap gap-y-2">
+        <Segmented value={priority} size="sm" ariaLabel="待办优先级">
+          {(
+            [
+              ['P0', 'text-my-urgent'],
+              ['P1', 'text-my-high'],
+              ['P2', 'text-my-medium'],
+              ['P3', 'text-my-low']
+            ] as const
+          ).map(([p, tone]) => (
+            <button
+              key={p}
+              onClick={() => setPriority(p)}
+              disabled={!snapshot || busy}
+              aria-pressed={priority === p}
+              title={`优先级 ${p}`}
+              className={clsx('no-drag my-segment font-mono disabled:opacity-40', tone)}
+            >
+              {p}
+            </button>
+          ))}
 
-        </div>
+        </Segmented>
         <div className="ml-auto flex items-center gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => void saveSplit()}
-          disabled={!canSave || points.length < 2}
-          className="no-drag ml-auto"
-          title="每个非空行各存一条待办（适合逐点转任务）"
-        >
-          <Split size={11} className="mr-1 inline" />
-          {points.length >= 2 ? `拆分保存 ${points.length} 条` : '拆分保存'}
-        </Button>
-        <Button
-          variant="primary"
-          size="sm"
-          onClick={() => void save()}
-          disabled={!canSave}
-          className="no-drag"
-          title="整段存为一条待办（首行作标题）"
-        >
-          {busy ? '保存中…' : '保存'}
-        </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => void saveSplit()}
+            disabled={!canSave || points.length < 2}
+            aria-disabled={busy || undefined}
+            aria-busy={saving === 'split' || undefined}
+            title="按行拆分保存"
+          >
+            {saving === 'split' ? <BrandLoader size={14} className="my-page-loading-indicator" /> : <Split size={14} />}
+            {points.length >= 2 ? `拆分保存 ${points.length} 条` : '拆分保存'}
+          </Button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={() => void save()}
+            disabled={!canSave}
+            aria-disabled={busy || undefined}
+            aria-busy={saving === 'single' || undefined}
+            aria-keyshortcuts="Control+Enter Meta+Enter"
+            title="保存 (Ctrl+Enter)"
+          >
+            {saving === 'single' ? <BrandLoader size={14} className="my-page-loading-indicator" /> : <Save size={14} />}
+            保存
+          </Button>
         </div>
       </div>
     </FloatingFrame>

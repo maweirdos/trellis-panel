@@ -25,7 +25,6 @@ import type {
   ResourceMonitorWindowMinutes
 } from '@shared/resource-monitor'
 import {
-  MOTION_TOOLTIP_EXIT_MS,
   usePresence
 } from '@workspace/controls/presence'
 import {
@@ -534,7 +533,7 @@ export function ResourceTelemetry({
       ? nearestIndex(chartPoints, cursorTime)
       : undefined
   const current = cursor == null ? undefined : chartPoints[cursor]
-  const presence = usePresence(Boolean(current), MOTION_TOOLTIP_EXIT_MS)
+  const presence = usePresence(Boolean(current))
   const marker = useRetainedValue(current)
   const markerX = marker ? clampPercent(((marker.atMs - start) / duration) * 100) : 0
 

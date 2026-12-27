@@ -1,10 +1,11 @@
 import { clsx } from 'clsx'
 import { ArchiveRestore, Loader2, Pin, PinOff, ShieldAlert } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { formatConversationListTime } from '@/conversation-workbench/chatTimestamp'
-import { Button, Modal } from '@/my/ui'
-import { useInteractionGuard } from '@/utils/interaction-scope'
+import { MOTION_FAST_MS, usePresence } from '@/my/motion'
+import { useRetainedValue } from '@/my/ui'
+import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import { ConversationActivityIndicator } from './ConversationActivityIndicator'
 
@@ -132,6 +133,7 @@ export function ConversationListRow({
           onSelect()
         }}
       >
+        <span className="acp-recent-main">
         {leading && <span className="acp-recent-leading">{leading}</span>}
         {unread && !selected && <span className="acp-recent-unread-dot" aria-label="未读" />}
         <span className="acp-recent-title my-item-title" title={onPreview ? undefined : [title, badge, ...tags ?? [], preciseTime].filter(Boolean).join(' · ')}>
@@ -161,6 +163,7 @@ export function ConversationListRow({
           {busy && !awaitingApproval && <ConversationActivityIndicator />}
           {pinned && !busy && !awaitingApproval && <Pin size={11} aria-label="已置顶" />}
           {status}
+        </span>
         </span>
         {timestamp && <time className="acp-recent-time" dateTime={timestamp.toISOString()} aria-label={preciseTime}>{relativeTime}</time>}
       </button>
@@ -211,7 +214,10 @@ export interface ConversationPreviewContent {
   time?: number
   metadata: ReactNode
 }
-export interface ConversationListPreviewState extends ConversationPreviewContent { left: number; top: number; host: Element }
+export interface ConversationListPreviewState extends ConversationPreviewContent {
+  host: Element
+  anchor: DOMRect
+}
 
 export function useConversationListPreview(owner: string, enabled: boolean): {
   id: string
@@ -219,6 +225,7 @@ export function useConversationListPreview(owner: string, enabled: boolean): {
   schedule(value: ConversationPreviewContent, element: HTMLButtonElement): void
   dismiss(): void
 } {
+  const active = useInteractionActive()
   const canInteract = useInteractionGuard()
   const [preview, setPreview] = useState<ConversationListPreviewState | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null), hovered = useRef<string | null>(null)
@@ -233,43 +240,44 @@ export function useConversationListPreview(owner: string, enabled: boolean): {
     window.addEventListener('scroll', dismiss, true); window.addEventListener('resize', dismiss)
     return () => { if (timer.current) clearTimeout(timer.current); window.removeEventListener('scroll', dismiss, true); window.removeEventListener('resize', dismiss) }
   }, [])
-  useEffect(dismiss, [owner, enabled])
+  useEffect(dismiss, [owner, enabled, active])
   const schedule = (value: ConversationPreviewContent, element: HTMLButtonElement): void => {
     if (!canInteract() || !enabled) return
     dismiss(); hovered.current = value.id
     const host = element.closest('.my-root') ?? document.body
     timer.current = setTimeout(() => {
       if (!canInteract() || latest.current.owner !== owner || !latest.current.enabled || hovered.current !== value.id || !element.isConnected) return
-      const rect = (element.closest('.acp-recent-item') ?? element).getBoundingClientRect()
-      const width = 260, height = 110, gap = 10
-      const left = rect.right + gap + width <= window.innerWidth - gap ? rect.right + gap : Math.max(gap, rect.left - width - gap)
-      setPreview({ ...value, left, top: Math.max(gap, Math.min(rect.top - 4, window.innerHeight - height - gap)), host })
-    }, 350)
+      const anchor = (element.closest('.acp-recent-item') ?? element).getBoundingClientRect()
+      setPreview({ ...value, anchor, host })
+    }, MOTION_FAST_MS)
   }
-  return { id, preview: enabled ? preview : null, schedule, dismiss }
+  return { id, preview: enabled && active ? preview : null, schedule, dismiss }
 }
 
 export function ConversationListPreview({ id, preview }: { id: string; preview: ConversationListPreviewState | null }): JSX.Element | null {
-  return preview ? createPortal(<div role="tooltip" id={id} className="acp-recent-tooltip" style={{ left: preview.left, top: preview.top }}>
-    <p className="my-item-title">{preview.title}</p>
-    {preview.summary && <p>{preview.summary}</p>}
-    <small>{preview.metadata}{preview.time && <time> · {new Date(preview.time).toLocaleString()}</time>}</small>
-  </div>, preview.host) : null
-}
-
-export function ConversationRenameDialog({ open, title, error, busy, onTitle, onClose, onSave }: {
-  open: boolean; title: string; error?: string; busy?: boolean
-  onTitle(value: string): void; onClose(): void; onSave(): void
-}): JSX.Element {
-  const composing = useRef(false), inputId = useId(), errorId = useId()
-  useEffect(() => { composing.current = false }, [open])
-  return <Modal open={open} onClose={onClose} width={440} ariaLabel="重命名会话" placement="center">
-    <form className="p-5" onSubmit={(event) => { event.preventDefault(); if (!composing.current) onSave() }}>
-      <h2 className="mb-4 text-my-lg font-medium text-my-primary">重命名会话</h2>
-      <label htmlFor={inputId} className="mb-2 block text-my-sm text-my-secondary">会话标题</label>
-      <input id={inputId} autoFocus className="my-input w-full" aria-label="会话标题" aria-invalid={!!error} aria-describedby={errorId} value={title} onChange={(event) => onTitle(event.target.value)} onCompositionStart={() => { composing.current = true }} onCompositionEnd={() => { composing.current = false }} onKeyDown={(event) => { if (event.key === 'Enter' && (composing.current || event.nativeEvent.isComposing || event.keyCode === 229)) event.preventDefault(); if (event.key === 'Escape' && (composing.current || event.nativeEvent.isComposing)) event.stopPropagation() }} />
-      <p id={errorId} role={error ? 'alert' : undefined} className="mt-2 text-my-sm text-my-danger-text">{error}</p>
-      <div className="mt-5 flex justify-end gap-2"><Button variant="ghost" onClick={onClose}>取消</Button><Button onClick={onSave} variant="primary" disabled={busy}>{busy && <Loader2 size={14} className="animate-spin" />}保存</Button></div>
-    </form>
-  </Modal>
+  const active = useInteractionActive()
+  const presence = usePresence(active && preview !== null)
+  const content = useRetainedValue(preview)
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const panel = ref.current
+    if (!panel || !preview) return
+    const { anchor } = preview
+    const gap = 10
+    const fitsRight = anchor.right + gap + panel.offsetWidth <= window.innerWidth - gap
+    const left = fitsRight ? anchor.right + gap : anchor.left - panel.offsetWidth - gap
+    panel.dataset.placement = fitsRight ? 'right' : 'left'
+    panel.style.left = `${Math.max(gap, left)}px`
+    panel.style.top = `${Math.max(gap, Math.min(anchor.top, window.innerHeight - panel.offsetHeight - gap))}px`
+  }, [preview, presence.mounted])
+  if (!active || !presence.mounted || !content) return null
+  return createPortal(
+    <div ref={ref} role="tooltip" id={id} className="acp-recent-tooltip my-pop"
+      data-state={presence.state} aria-hidden={!preview || undefined}>
+      <p className="my-item-title">{content.title}</p>
+      {content.summary && <p>{content.summary}</p>}
+      <small>{content.metadata}{content.time && <time> · {new Date(content.time).toLocaleString()}</time>}</small>
+    </div>,
+    content.host
+  )
 }

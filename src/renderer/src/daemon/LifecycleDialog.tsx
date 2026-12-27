@@ -13,7 +13,7 @@ function LifecycleFailureDetails({ failure, commandId }: { failure?: string; com
   const [open, setOpen] = useState(false)
   return <div className="daemon-lifecycle-details no-drag">
     <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary focus-visible:outline-[var(--my-focus-width)] focus-visible:outline-offset-1 focus-visible:outline-[var(--my-focus-ring)]">
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
       <span>查看详情</span>
     </button>
     <DisclosureGrid open={open}>

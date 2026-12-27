@@ -45,6 +45,10 @@ export function WhiteboardEntry({ onBack }: { onBack: () => void }): JSX.Element
 
   return <PageLayout variant="full" className="creation-workspace">
     <PageHeader><Button size="sm" variant="ghost" onClick={onBack}><ArrowLeft size={15} />返回产物</Button></PageHeader>
-    <PageBody><WhiteboardWorkspace owner={owner} adapter={adapter} enabled isCurrent={current} /></PageBody>
+    <PageBody>
+      <div className="my-scrollbar h-full overflow-auto">
+        <WhiteboardWorkspace owner={owner} adapter={adapter} enabled isCurrent={current} />
+      </div>
+    </PageBody>
   </PageLayout>
 }

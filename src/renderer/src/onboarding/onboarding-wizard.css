@@ -4,33 +4,26 @@
    - Zero card-in-card nesting, zero colored left stripes
    ============================================================ */
 
-.ob-step-block {
-  animation: obStepIn var(--my-motion-normal) var(--my-ease-spring) backwards;
-}
-
 .ob-stage-scene {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
-  animation: obStepIn var(--my-motion-normal) var(--my-ease-spring) backwards;
 }
 
-@keyframes obStepIn {
-  from {
-    opacity: 0;
-    transform: translateY(var(--my-motion-shift-sm));
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.ob-agent-stage,
+.ob-step-block {
+  --my-lazy-stage-bg: var(--my-bg-canvas);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .ob-step-block,
-  .ob-stage-scene {
-    animation: none;
+@media (prefers-reduced-motion: no-preference) {
+  .ob-footer-row .my-brand-loader {
+    animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) var(--my-motion-loading-delay) backwards;
+  }
+
+  .ob-stage-scene,
+  .onboarding-shell__inner > .ob-step-block {
+    animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) backwards;
   }
 }
 
@@ -51,6 +44,11 @@
 
 .ob-error-banner p {
   margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ob-step-block > :last-child .ob-error-banner {
+  margin-block: var(--my-space-14) 0;
 }
 
 .ob-brand-lockup {
@@ -63,11 +61,11 @@
 
 .ob-brand-wordmark {
   display: inline-flex;
-  transform: translateY(1px);
 }
 
 .ob-title-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--my-space-10);
@@ -82,11 +80,8 @@
   letter-spacing: var(--my-tracking-tight);
 }
 
-.ob-step-desc {
-  margin: var(--my-space-9) 0 var(--my-space-28);
-  color: var(--my-txt-tertiary);
-  font-size: var(--my-text-sm);
-  line-height: var(--my-line-document);
+.ob-step-block > :is(.ob-step-title, .ob-title-row) {
+  margin-bottom: var(--my-space-24);
 }
 
 .ob-icon-refresh {
@@ -150,7 +145,6 @@
 
 .ob-cindy-btn[aria-checked='true'] {
   color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
 }
 
 .my-root .ob-cindy-btn:focus-visible,
@@ -175,18 +169,24 @@
   border-radius: var(--my-radius-base);
   background: var(--my-bg-canvas);
   box-shadow: var(--my-shadow-raised-100);
-  transition: transform var(--my-motion-normal) var(--my-ease-spring),
-    border-color var(--my-motion-fast) var(--my-ease-out),
+  transition: border-color var(--my-motion-fast) var(--my-ease-out),
     box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
 
 .ob-cindy-btn:hover:not(:disabled) .ob-cindy-skel {
-  transform: translateY(calc(var(--my-space-2) * -1));
+  border-color: var(--my-txt-secondary);
+  box-shadow: var(--my-shadow-raised-200);
 }
 
-.ob-cindy-btn[aria-checked='true'] .ob-cindy-skel {
+.ob-cindy-btn[aria-checked='true']:not(:active) .ob-cindy-skel {
   border-color: var(--my-txt-primary);
   box-shadow: 0 0 0 1px var(--my-txt-primary), var(--my-shadow-raised-200);
+}
+
+.ob-cindy-btn:active:enabled .ob-cindy-skel {
+  border-color: var(--my-txt-primary);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
 .ob-cs-side {
@@ -259,15 +259,6 @@
 }
 
 /* ---------- Step 2 & 3: T3 Flat Hairline Lists ---------- */
-.ob-loading-row {
-  display: flex;
-  align-items: center;
-  gap: var(--my-space-10);
-  padding: var(--my-space-14) 0;
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-sm);
-}
-
 .ob-hairline-list {
   display: flex;
   flex-direction: column;
@@ -456,6 +447,10 @@
   padding-top: var(--my-space-4);
 }
 
+.ob-copy-label {
+  min-width: 4em;
+}
+
 .ob-more-pi-wrap {
   padding: var(--my-space-4) 0 var(--my-space-12);
 }
@@ -510,7 +505,6 @@
   border-color: var(--my-border-strong-1);
   background: var(--my-bg-layer-3);
   color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
 }
 
 .ob-prov-pill:focus-visible {
@@ -583,61 +577,15 @@
   background: var(--my-button-primary-bg);
 }
 
-.ob-team-block {
-  display: flex;
-  align-items: center;
-  gap: var(--my-space-12);
-  margin-top: var(--my-space-18);
-}
-
 /* ---------- Step 3: Embedded Team Onboarding & Space Scenario ---------- */
-.ob-mini-seg {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--my-space-2);
-  padding: var(--my-space-2);
-  border: 1px solid var(--my-border-subtle-1);
-  border-radius: var(--my-radius-base);
-  background: var(--my-bg-layer-1);
-}
-
-.ob-mini-seg-btn {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--my-space-4);
-  height: var(--my-space-24);
-  padding: 0 var(--my-space-9);
-  border: 0;
-  border-radius: var(--my-radius-base);
-  background: transparent;
-  color: var(--my-txt-secondary);
-  font-family: inherit;
-  font-size: var(--my-text-xs);
-  cursor: pointer;
-  transition: background var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.ob-mini-seg-btn:hover:not(:disabled) {
-  color: var(--my-txt-primary);
-}
-
-.ob-mini-seg-btn.is-active {
-  background: var(--my-bg-canvas);
-  color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
-  box-shadow: var(--my-shadow-raised-100);
-}
-
-.ob-mini-seg-btn:focus-visible {
-  outline: var(--my-focus-width) solid var(--my-focus-ring);
-  outline-offset: var(--my-space-1);
-}
-
 .ob-form-stack {
   display: flex;
   flex-direction: column;
-  gap: var(--my-space-14);
+}
+
+.ob-form-stack > .ob-field + .ob-field,
+.ob-registration-fields > .ob-field {
+  margin-top: var(--my-space-14);
 }
 
 .ob-field {
@@ -692,8 +640,7 @@
 .ob-auth-disclosures {
   display: flex;
   flex-direction: column;
-  gap: var(--my-space-4);
-  margin-top: var(--my-space-2);
+  margin-top: var(--my-space-16);
 }
 
 .ob-text-toggle {
@@ -702,6 +649,7 @@
   align-items: center;
   gap: var(--my-space-6);
   align-self: flex-start;
+  max-width: 100%;
   padding: var(--my-space-4) var(--my-space-6);
   margin-left: calc(var(--my-space-6) * -1);
   border: 0;
@@ -787,7 +735,6 @@
   border-color: var(--my-txt-primary);
   background: var(--my-bg-layer-3);
   color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
 }
 
 .ob-template-btn:focus-visible {
@@ -819,9 +766,35 @@
   gap: var(--my-space-12);
 }
 
-.ob-footer-note {
-  color: var(--my-txt-tertiary);
-  font-size: var(--my-text-xs);
+.ob-footer-row > .my-button-primary {
+  min-width: 0;
+  margin-left: auto;
+}
+
+.ob-footer-row > .my-button-primary[data-auth] {
+  width: calc(9em + var(--my-space-48));
+}
+
+@media (max-height: 640px) {
+  .ob-form-stack > .ob-field + .ob-field,
+  .ob-registration-fields > .ob-field {
+    margin-top: var(--my-space-8);
+  }
+
+  .ob-auth-disclosures {
+    margin-top: var(--my-space-8);
+  }
+}
+
+.ob-footer-row > .my-button-ghost {
+  flex: none;
+}
+
+.onboarding-shell :is(.ob-prov-pill, .ob-template-btn, .ob-icon-refresh, .ob-more-toggle, .ob-text-toggle, .ob-eye-btn):active:enabled,
+.ob-hl-row.is-click:active:not([aria-disabled='true']) {
+  background: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
 /* ---------- Right Stage: 0° Pure-Abstract Silhouettes ---------- */
@@ -1115,6 +1088,10 @@
 }
 
 .ob-st-url {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: var(--my-space-2) var(--my-space-10);
   border-radius: var(--my-radius-full);
   background: var(--my-bg-layer-1);
@@ -1240,9 +1217,10 @@
 }
 
 .ob-st-field {
+  display: block;
   width: 100%;
   height: var(--my-space-30);
-  margin-top: var(--my-space-4);
+  margin-top: var(--my-space-8);
   border: 1px solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-layer-1);
@@ -1253,24 +1231,6 @@
   height: var(--my-space-32);
   border-radius: var(--my-radius-base);
   background: var(--my-button-primary-bg);
-}
-
-.ob-st-oauth {
-  display: flex;
-  gap: var(--my-space-10);
-  margin-top: var(--my-space-2);
-}
-
-.ob-st-oauth span {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--my-space-30);
-  height: var(--my-space-30);
-  border: 1px solid var(--my-border-subtle);
-  border-radius: var(--my-radius-round);
-  background: var(--my-bg-layer-3);
-  color: var(--my-txt-secondary);
 }
 
 /* Utility Widths & Spacing Helpers for Stage Skeletons */
@@ -1299,7 +1259,6 @@
 .ob-w-98 { width: 98px; }
 .ob-w-124 { width: 124px; }
 .ob-w-132 { width: 132px; }
-.ob-w-156 { width: 156px; }
 
 .ob-sa-chip .ob-w-56 { width: 56px; }
 .ob-sa-pop-row .ob-w-72 { width: 72px; }

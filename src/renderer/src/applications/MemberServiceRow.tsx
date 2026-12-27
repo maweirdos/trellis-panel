@@ -43,7 +43,7 @@ export function MemberServiceRow({ plan, page, reference, index, single, disable
   const existing = plan.snapshot.status === 'known' && plan.snapshot.entry.build === 'existing-artifact'
   const state = `${app.processState}-${app.readiness.state}-${environment.status}`
   return <article className={single ? 'min-w-0' : 'my-stagger-item min-w-0'}
-    style={single ? undefined : { '--my-stagger-delay': `${Math.min(index, 5) * 45}ms` } as CSSProperties}>
+    style={single ? undefined : { '--my-stagger-delay': `calc(${Math.min(index, 5)} * var(--my-motion-press))` } as CSSProperties}>
     <div className="te-run-row">
       <button ref={trigger} type="button" className="te-dev-trigger flex-1" aria-expanded={details} onClick={() => setDetails(!details)}>
         <span className={single ? 'te-service-icon shrink-0' : 'grid h-8 w-8 shrink-0 place-items-center rounded-my-base bg-my-layer-1'}>

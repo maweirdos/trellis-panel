@@ -3,7 +3,7 @@ import { clsx } from 'clsx'
 import {
   RotateCw,
   Plus,
-  ChevronDown,
+  ChevronRight,
   Zap,
   CheckCircle2,
   XCircle,
@@ -16,10 +16,13 @@ import {
   X,
   Search
 } from 'lucide-react'
-import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react'
+import { useState, useMemo, useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { api, hasIpc } from '@/api'
 import { CopyableError } from '@/components/CopyableError'
-import { Button, Dropdown, DropdownItem, Modal, ModalPresence, SignalMeter, Tooltip } from '@/my/ui'
+import {
+  Button, DisclosureGrid, Dropdown, DropdownItem, EmptyState, LazyStage, Modal, ModalPresence,
+  NumberTicker, SignalMeter, Switch, Tabs, Tooltip, useRetainedValue
+} from '@/my/ui'
 import { useApp } from '@/store'
 import { errorMessage } from '@shared/errors'
 import type { ModelItem, ModelProvider, ModelTestResult, AiApiFormat, AiConfig } from '@shared/types'
@@ -27,21 +30,19 @@ import { ModelItemEditor, ModelProviderEditor, type ModelSecretAction } from './
 import { getModelBrand, getProviderVisual } from './settings/model-brands'
 import { modelErrorSummary } from './settings/model-errors'
 
-export interface ProviderTemplate {
+interface ProviderTemplate {
   id: string
   name: string
   group: string
-  description: string
   baseUrl: string
   apiFormat: AiApiFormat
 }
 
-export const OFFICIAL_TEMPLATES: ProviderTemplate[] = [
+const OFFICIAL_TEMPLATES: ProviderTemplate[] = [
   {
     id: 'deepseek',
     name: 'DeepSeek',
     group: '官方供应商',
-    description: '深度求索 DeepSeek-V3 / R1 推理模型，高性价比',
     baseUrl: 'https://api.deepseek.com',
     apiFormat: 'openai'
   },
@@ -49,7 +50,6 @@ export const OFFICIAL_TEMPLATES: ProviderTemplate[] = [
     id: 'zhipu',
     name: '智谱 (BigModel)',
     group: '官方供应商',
-    description: '智谱 GLM 系列大模型，支持标准 OpenAI 兼容协议',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
     apiFormat: 'openai'
   },
@@ -57,7 +57,6 @@ export const OFFICIAL_TEMPLATES: ProviderTemplate[] = [
     id: 'kimi',
     name: 'Kimi (Moonshot)',
     group: '官方供应商',
-    description: '月之暗面 Kimi 长上下文大模型',
     baseUrl: 'https://api.moonshot.cn/v1',
     apiFormat: 'openai'
   },
@@ -65,7 +64,6 @@ export const OFFICIAL_TEMPLATES: ProviderTemplate[] = [
     id: 'openai',
     name: 'OpenAI',
     group: '官方供应商',
-    description: 'GPT-4o, GPT-4o-mini 等官方大语言模型',
     baseUrl: 'https://api.openai.com/v1',
     apiFormat: 'openai'
   },
@@ -73,7 +71,6 @@ export const OFFICIAL_TEMPLATES: ProviderTemplate[] = [
     id: 'ollama',
     name: 'Ollama (本地)',
     group: '官方供应商',
-    description: '本地运行的开源大模型服务，无需公网与 API Key',
     baseUrl: 'http://localhost:11434',
     apiFormat: 'ollama'
   }
@@ -82,7 +79,7 @@ export const OFFICIAL_TEMPLATES: ProviderTemplate[] = [
 function getProviderStatus(p: ModelProvider, isTesting: boolean, result?: ConnectionResult) {
   if (isTesting) {
     return {
-      dotClass: 'bg-my-info animate-pulse',
+      dotClass: 'bg-my-info',
       label: '测试中…',
       tooltip: '正在测试地址是否可达'
     }
@@ -122,19 +119,7 @@ function getProviderStatus(p: ModelProvider, isTesting: boolean, result?: Connec
   }
 }
 
-export const DEFAULT_INITIAL_PROVIDER: ModelProvider = {
-  id: 'deepseek',
-  name: 'DeepSeek',
-  group: '官方供应商',
-  baseUrl: 'https://api.deepseek.com',
-  apiFormat: 'openai',
-  apiKey: '',
-  enabled: true,
-  models: [],
-  status: 'untested'
-}
-
-export function isUnconfiguredDeepseek(provider: ModelProvider): boolean {
+function isUnconfiguredDeepseek(provider: ModelProvider): boolean {
   return (
     provider.id === 'deepseek' &&
     !provider.apiKey?.trim() &&
@@ -190,7 +175,7 @@ type ProviderSource = { id: string; source: string; generation: number }
 type ConnectionResult = Awaited<ReturnType<typeof api.aiTestConnection>>
 type ProviderRequestMode = 'test' | 'fetch'
 type CatalogResult = { models?: ModelItem[] }
-type ProviderError = { mode: ProviderRequestMode; message: string; catalog?: CatalogResult }
+type ProviderError = { message: string; catalog?: CatalogResult }
 type RequestTicket = { id: symbol; viewGeneration: number }
 type ModelInstance = { generation: number; present: boolean; testKeys: Set<string> }
 
@@ -200,6 +185,37 @@ function endpointLabel(value: string): string {
     const url = new URL(/^https?:\/\//i.test(value) ? value : `http://${value}`)
     return `${url.host}${url.pathname === '/' ? '' : url.pathname}`
   } catch { return '自定义接口地址' }
+}
+
+type ModelCategory = 'all' | 'enabled' | 'chat' | 'code'
+const modelCategories: Array<{ id: ModelCategory; label: string }> = [
+  { id: 'all', label: '全部' },
+  { id: 'enabled', label: '已启用' },
+  { id: 'chat', label: '对话' },
+  { id: 'code', label: '代码' }
+]
+
+// 折叠完成后，重绘供应商面板无需再构造整组模型行。
+function ModelRows({ models, children }: { models: ModelItem[]; children: (model: ModelItem) => JSX.Element }): JSX.Element {
+  return <div className="model-card-list">{models.map(children)}</div>
+}
+
+function ModelErrorDetails({ message, summary, action }: {
+  message: string | undefined
+  summary: string
+  action?: ReactNode
+}): JSX.Element {
+  const error = useRetainedValue(message ? { message, summary: modelErrorSummary(message, summary) } : null)
+  return (
+    <DisclosureGrid open={Boolean(message)} mode="flow">
+      {error && (
+        <div className={action ? 'model-provider-error mt-3' : 'px-3 pt-1'}>
+          <CopyableError message={error.message} summary={error.summary} />
+          {action}
+        </div>
+      )}
+    </DisclosureGrid>
+  )
 }
 
 export function ModelsPage(): JSX.Element {
@@ -216,15 +232,15 @@ export function ModelsPage(): JSX.Element {
   }, [settings?.ai?.activeProviderId, providers])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [modelSearch, setModelSearch] = useState('')
-  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+  const groupPrefix = useId()
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, string | undefined>>({})
   const [openErrorModelId, setOpenErrorModelId] = useState<string | null>(null)
-  const toggleGroup = (groupName: string): void => {
-    setCollapsedGroups((prev) => ({ ...prev, [groupName]: !prev[groupName] }))
+  const toggleGroup = (groupKey: string): void => {
+    setCollapsedGroups((prev) => ({ ...prev, [groupKey]: prev[groupKey] === modelSearch ? undefined : modelSearch }))
   }
-  type ModelCategory = 'all' | 'enabled' | 'chat' | 'code'
   const [categoryFilter, setCategoryFilter] = useState<ModelCategory>('all')
   const modelSearchRef = useRef<HTMLInputElement>(null)
-  const modelToolbarRef = useRef<HTMLDivElement>(null)
+  const workspaceRef = useRef<HTMLDivElement>(null)
   const selectedProvider = providers.find((provider) => provider.id === selectedId)
     ?? providers.find((provider) => provider.id === activeProviderId)
     ?? providers[0]
@@ -278,16 +294,22 @@ export function ModelsPage(): JSX.Element {
   const requests = useRef(new Map<string, RequestTicket>())
   const saving = pendingWrites > 0
 
+  // 设置页的异步容器按内容撑高。只测量外层可用区域和会换行的页头，列表收放不参与测量。
   useLayoutEffect(() => {
-    const toolbar = modelToolbarRef.current
-    const container = toolbar?.closest<HTMLElement>('.model-provider-detail')
-    if (!toolbar || !container) return
-    const measure = (): void => container.style.setProperty('--model-toolbar-height', `${toolbar.getBoundingClientRect().height}px`)
+    const workspace = workspaceRef.current
+    const content = workspace?.closest<HTMLElement>('.my-page-content')
+    const heading = content?.querySelector<HTMLElement>('.settings-page-heading')
+    if (!workspace || !content || !heading) return
+    const measure = (): void => {
+      const available = content.clientHeight - heading.offsetHeight
+      workspace.style.flexBasis = `calc(${available}px - var(--my-settings-page-top) - var(--my-settings-heading-gap) - var(--my-page-bottom-inset))`
+    }
     measure()
     const observer = new ResizeObserver(measure)
-    observer.observe(toolbar)
-    return () => { observer.disconnect(); container.style.removeProperty('--model-toolbar-height') }
-  }, [selectedProvider?.id, Boolean(settings)])
+    observer.observe(content)
+    observer.observe(heading)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     mounted.current = true
@@ -410,6 +432,10 @@ export function ModelsPage(): JSX.Element {
     setModelSearch('')
     setOpenErrorModelId(null)
   }
+  const clearModelSearch = (): void => {
+    setModelSearch('')
+    modelSearchRef.current?.focus({ preventScroll: true })
+  }
 
   // Serialize functional updates against the latest encrypted settings returned by IPC.
   // Failed writes leave the saved overview and all open drafts intact.
@@ -473,7 +499,9 @@ export function ModelsPage(): JSX.Element {
         if (!mounted.current || modelViewRef.current.providerId !== owner.id || modelViewRef.current.search !== search) return
         const active = document.activeElement
         if (active !== origin && active !== document.body && active !== document.documentElement) return
-        const node = [...document.querySelectorAll<HTMLButtonElement>('.model-provider-detail .model-row-left')].find((item) => item.dataset.modelId === id)
+        const detail = modelSearchRef.current?.closest('.model-provider-detail')
+        const node = Array.from(detail?.querySelectorAll<HTMLButtonElement>('.model-row-left') ?? [])
+          .find((item) => item.dataset.modelId === id && !item.closest('[inert]'))
         ;(node ?? modelSearchRef.current)?.focus()
       })
     }
@@ -570,7 +598,7 @@ export function ModelsPage(): JSX.Element {
     } catch (err) {
       if (!ownsOperation()) return
       const message = errorMessage(err) || (mode === 'fetch' ? '获取模型失败，请重试' : '地址连接失败，请重试')
-      setProviderErrors((current) => ({ ...current, [errorKey]: { mode, message, catalog: catalogToSave } }))
+      setProviderErrors((current) => ({ ...current, [errorKey]: { message, catalog: catalogToSave } }))
       if (mode === 'test') setProviderResults((current) => ({ ...current, [key]: { ok: false, error: message } }))
       pushToast({
         kind: 'error',
@@ -629,7 +657,7 @@ export function ModelsPage(): JSX.Element {
   })
 
   return (
-    <div className="models-workspace-page">
+    <div ref={workspaceRef} className="models-workspace-page">
       {/* 旧版配置迁移轻提示 */}
       {legacyProviderDraft(settings?.ai) && (
         <div className="model-legacy-row">
@@ -652,34 +680,20 @@ export function ModelsPage(): JSX.Element {
         </div>
       )}
 
+      <LazyStage loading={!settings && hasIpc} label="正在加载供应商" animateOnlyAfterLoad variant="page">
       {!settings ? (
-        <div className="model-provider-empty" role="status">
-          {hasIpc ? (
-            <>
-              <Loader2 size={16} className="animate-spin text-my-primary" />
-              <span>正在加载供应商…</span>
-            </>
-          ) : (
-            <>
-              <Server size={24} aria-hidden="true" />
-              <p>连接桌面应用后可管理模型供应商。</p>
-            </>
-          )}
-        </div>
+        <EmptyState title="桌面功能不可用" icon={<Server size={24} />} />
       ) : !providers.length ? (
-        <div className="model-provider-empty">
-          <Server size={28} className="text-my-tertiary" />
-          <p className="my-item-description">暂无配置的模型供应商，可从官方模板添加或自定义接入</p>
-          <Button variant="neutral" onClick={() => setShowTemplates(true)}>
-            <Plus size={14} />添加供应商
-          </Button>
-        </div>
+        <EmptyState title="暂无模型供应商" action={
+          <Button variant="neutral" onClick={() => setShowTemplates(true)}><Plus size={14} />添加供应商</Button>
+        } />
       ) : (
         <div className="model-workspace">
           {/* 左侧供应商紧凑导航栏 */}
           <aside className="model-provider-sidebar" aria-label="供应商列表">
             <div className="model-provider-sidebar-header">
-              <span>拖动排序</span>
+              <span>供应商</span>
+              <NumberTicker value={providers.length} />
             </div>
 
             <nav className="model-provider-list my-scrollbar">
@@ -707,7 +721,7 @@ export function ModelsPage(): JSX.Element {
                     </span>
                     <span className="model-provider-meta">
                       <span className="model-provider-name-row">
-                        <span className="my-item-title truncate font-medium">{provider.name || '未命名供应商'}</span>
+                        <span className="my-item-title truncate">{provider.name || '未命名供应商'}</span>
                       </span>
                       <span className="model-provider-count-text">
                         {provider.models.length} 个模型
@@ -751,11 +765,11 @@ export function ModelsPage(): JSX.Element {
             return (
               <section
                 key={provider.id}
-                className="model-provider-detail my-scrollbar"
+                className="model-provider-detail my-scrollbar my-subview-stage"
                 tabIndex={0}
                 aria-label={`${provider.name} 的模型`}
               >
-                {/* 顶部 Header 卡片（从容舒展的独立信息卡，上下分层） */}
+                <div className="shrink-0">
                 <header className="model-provider-header-card">
                   <div className="model-provider-header-left">
                     <span className={clsx('model-provider-header-avatar', visual.iconBg)}>
@@ -779,7 +793,7 @@ export function ModelsPage(): JSX.Element {
                   </div>
 
                   <div className="model-provider-header-actions">
-                    <div className="model-header-status" title={status.tooltip}>
+                    <div className="model-header-status tabular-nums" role="status" title={status.tooltip}>
                       <span className={clsx('model-status-dot-sm', status.dotClass)} />
                       <span>{request === 'fetch' ? '获取中…' : status.label}</span>
                     </div>
@@ -799,10 +813,11 @@ export function ModelsPage(): JSX.Element {
                       <Button
                         variant="ghost"
                         size="sm"
+                        aria-busy={request === 'test'}
                         disabled={saving || Boolean(request) || !provider.baseUrl.trim()}
                         onClick={() => void handleProviderRequest(provider, 'test')}
                       >
-                        {request === 'test' ? <Loader2 size={13} className="animate-spin" /> : <Zap size={13} />}
+                        {request === 'test' ? <span className="my-page-loading-indicator"><Loader2 size={13} className="motion-safe:animate-spin" /></span> : <Zap size={13} />}
                         测试连接
                       </Button>
                     </Tooltip>
@@ -821,8 +836,8 @@ export function ModelsPage(): JSX.Element {
                     <Dropdown
                       align="right"
                       width={160}
-                      trigger={({ toggle }) => (
-                        <Button variant="ghost" size="sm" onClick={toggle} disabled={saving} aria-label="更多操作" title="更多操作">
+                      trigger={({ open, toggle }) => (
+                        <Button variant="ghost" size="sm" onClick={toggle} disabled={saving} aria-expanded={open} aria-label="更多操作" title="更多操作">
                           <MoreHorizontal size={15} />
                         </Button>
                       )}
@@ -867,45 +882,48 @@ export function ModelsPage(): JSX.Element {
                 {/* 错误提示横幅 */}
                 {(['test', 'fetch'] as const).map((mode) => {
                   const failure = providerErrors[providerErrorKey(providerKey, mode)]
-                  if (!failure) return null
-                  const summary = failure.catalog ? '保存模型目录失败' : mode === 'fetch' ? '获取模型目录失败' : '地址连接失败'
                   return (
-                    <div className="model-provider-error" key={mode}>
-                      <CopyableError message={failure.message} summary={modelErrorSummary(failure.message, summary)} />
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={Boolean(request) || saving}
-                        onClick={() => void handleProviderRequest(provider, failure.mode, failure.catalog)}
-                      >
-                        重试
-                      </Button>
-                    </div>
+                    <ModelErrorDetails
+                      key={mode}
+                      message={failure?.message}
+                      summary={failure?.catalog ? '保存模型目录失败' : mode === 'fetch' ? '获取模型目录失败' : '地址连接失败'}
+                      action={
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={Boolean(request) || saving}
+                          onClick={() => void handleProviderRequest(provider, mode, failure?.catalog)}
+                        >
+                          重试
+                        </Button>
+                      }
+                    />
                   )
                 })}
+                </div>
 
                 {/* 模型管理核心区 */}
                 <div className="model-management-section">
-                  {/* 吸顶工具条：标题、统计、刷新/添加按钮、全宽搜索框 */}
+                  {/* 模型筛选与操作 */}
                   <div className="model-toolbar-container">
                     <div className="model-toolbar-row">
                       <div className="model-toolbar-heading">
                         <div className="model-toolbar-title-line">
                           <span className="model-toolbar-title">模型</span>
-                          <span className="model-toolbar-counter">已选 {enabledModelsCount} 个</span>
+                          <span className="model-toolbar-counter">已选 <NumberTicker value={enabledModelsCount} /> 个</span>
                         </div>
-                        <span className="model-toolbar-subtitle">用开关选择常用的对话模型。</span>
                       </div>
 
                       <div className="model-toolbar-actions">
                         <Button
                           variant="ghost"
                           size="sm"
+                          aria-busy={request === 'fetch'}
                           disabled={saving || Boolean(request) || !provider.baseUrl.trim()}
                           onClick={() => void handleProviderRequest(provider, 'fetch')}
                         >
-                          {request === 'fetch' ? <Loader2 size={13} className="animate-spin" /> : <RotateCw size={13} />}
-                          {request === 'fetch' ? '获取中…' : '获取模型'}
+                          <RotateCw size={13} className={request === 'fetch' ? 'motion-safe:animate-spin' : undefined} style={{ animationDelay: 'var(--my-motion-loading-delay)' }} />
+                          获取模型
                         </Button>
                         <Button variant="ghost" size="sm" disabled={saving} onClick={() => openModelEditor(provider)}>
                           <Plus size={13} />添加模型
@@ -914,44 +932,7 @@ export function ModelsPage(): JSX.Element {
                     </div>
 
                     <div className="model-filter-bar">
-                      <div className="model-category-tabs" role="tablist" aria-label="模型分类筛选">
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={categoryFilter === 'all'}
-                          className={clsx('model-category-tab', categoryFilter === 'all' && 'is-active')}
-                          onClick={() => setCategoryFilter('all')}
-                        >
-                          全部
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={categoryFilter === 'enabled'}
-                          className={clsx('model-category-tab', categoryFilter === 'enabled' && 'is-active')}
-                          onClick={() => setCategoryFilter('enabled')}
-                        >
-                          已启用
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={categoryFilter === 'chat'}
-                          className={clsx('model-category-tab', categoryFilter === 'chat' && 'is-active')}
-                          onClick={() => setCategoryFilter('chat')}
-                        >
-                          对话
-                        </button>
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={categoryFilter === 'code'}
-                          className={clsx('model-category-tab', categoryFilter === 'code' && 'is-active')}
-                          onClick={() => setCategoryFilter('code')}
-                        >
-                          代码
-                        </button>
-                      </div>
+                      <Tabs<ModelCategory> ariaLabel="模型分类筛选" tabs={modelCategories} active={categoryFilter} onChange={setCategoryFilter} />
 
                       <div className="model-search-box">
                         <Search size={14} aria-hidden="true" />
@@ -959,16 +940,17 @@ export function ModelsPage(): JSX.Element {
                           type="search"
                           className="model-search-input"
                           ref={modelSearchRef}
-                          placeholder="搜索模型名称或 ID..."
+                          aria-label="搜索模型名称或 ID"
+                          placeholder="搜索模型名称或 ID"
                           value={modelSearch}
                           onChange={(e) => setModelSearch(e.target.value)}
                         />
                         {modelSearch && (
                           <button
                             type="button"
-                            className="model-search-clear"
+                            className="model-search-clear my-icon-control"
                             aria-label="清除搜索"
-                            onClick={() => setModelSearch('')}
+                            onClick={clearModelSearch}
                           >
                             <X size={12} />
                           </button>
@@ -977,39 +959,37 @@ export function ModelsPage(): JSX.Element {
                     </div>
                   </div>
 
-                  {/* 模型列表分组手风琴（对标 Cherry Studio 质感） */}
+                  {/* 模型分组 */}
                   {groupedModels.length ? (
                     <div className="model-group-accordion">
                       {groupedModels.map((group) => {
-                        const isCollapsed = Boolean(collapsedGroups[group.name]) && !modelSearch
+                        const groupKey = JSON.stringify([provider.id, group.name, Boolean(modelSearch)])
+                        const groupId = `${groupPrefix}-${encodeURIComponent(group.name)}`
+                        const expanded = collapsedGroups[groupKey] !== modelSearch
                         const groupEnabledCount = group.models.filter((m) => m.enabled).length
 
                         return (
                           <section key={group.name} className="model-group-section" aria-label={group.name}>
-                            <div
+                            <button
+                              type="button"
                               className="model-group-header"
-                              onClick={() => toggleGroup(group.name)}
-                              role="button"
-                              tabIndex={0}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault()
-                                  toggleGroup(group.name)
-                                }
-                              }}
+                              aria-expanded={expanded}
+                              aria-controls={groupId}
+                              onClick={() => toggleGroup(groupKey)}
                             >
-                              <div className="model-group-header-left">
-                                <ChevronDown size={13} className={clsx('model-group-chevron', isCollapsed && 'is-collapsed')} />
-                                <span className="model-group-name">{group.name} {group.models.length}</span>
-                              </div>
-                              <span className="model-group-meta">
+                              <span className="model-group-header-left">
+                                <ChevronRight size={13} className="my-disclosure-chevron" data-open={expanded} aria-hidden="true" />
+                                <span className="model-group-name tabular-nums">{group.name} {group.models.length}</span>
+                              </span>
+                              <span className="model-group-meta tabular-nums">
                                 {groupEnabledCount} 已启用
                               </span>
-                            </div>
+                            </button>
 
-                            {!isCollapsed && (
-                              <div className="model-card-list">
-                                {group.models.map((model) => {
+                            <div id={groupId}>
+                            <DisclosureGrid mode="flow" open={expanded} animated={group.models.length <= 40}>
+                              <ModelRows models={group.models}>
+                                {(model) => {
                                   const brandMeta = getModelBrand(model.id, model.name)
                                   const key = modelResultKey(source, model.id)
                                   const result = testResults[key]
@@ -1017,8 +997,7 @@ export function ModelsPage(): JSX.Element {
                                   const isConfiguredChat =
                                     settings?.ai?.model === model.id &&
                                     (active || Boolean(legacyProviderDraft(settings?.ai)))
-                                  const hasError = result && !result.ok && result.error
-                                  const showErrorDrawer = openErrorModelId === model.id && hasError
+                                  const showErrorDrawer = openErrorModelId === model.id && Boolean(result?.error) && !result.ok
                                   const timing = result?.ok && typeof result.latencyMs === 'number' && Number.isFinite(result.latencyMs) &&
                                     (result.latencyKind === 'first_output' || result.latencyKind === 'response')
                                     ? `${result.latencyKind === 'first_output' ? '首字' : '响应'} ${result.latencyMs}ms`
@@ -1030,14 +1009,14 @@ export function ModelsPage(): JSX.Element {
                                   ].filter(Boolean).join(' · ')
 
                                   return (
-                                    <div key={model.id} className="flex flex-col gap-1" data-model-id={model.id}>
+                                    <div key={model.id} data-model-id={model.id}>
                                       <div
                                         className="model-row-item"
                                         data-active-model={isConfiguredChat ? 'true' : undefined}
                                       >
                                         <button
                                           type="button"
-                                          className="model-row-left"
+                                          className="model-row-left transition-colors duration-fast ease-out active:bg-my-layer-transparent-active active:duration-press"
                                           data-model-id={model.id}
                                           aria-label={`编辑模型 ${model.name || model.id}`}
                                           onClick={() => openModelEditor(provider, model)}
@@ -1067,12 +1046,12 @@ export function ModelsPage(): JSX.Element {
                                         <div className="model-row-right">
                                           <div className="model-row-result">
                                             {testing ? (
-                                              <span role="status" className="model-test-pill bg-my-layer-2 text-my-secondary">
-                                                <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+                                              <span role="status" className="model-test-pill my-page-loading-indicator bg-my-layer-2 text-my-secondary">
+                                                <Loader2 size={11} className="motion-safe:animate-spin" aria-hidden="true" />
                                                 测试中…
                                               </span>
                                             ) : result?.ok ? (
-                                              <span role="status" className="model-test-pill bg-my-success-subtle text-my-success-text" title={timing || '测试通过'}>
+                                              <span role="status" className="model-test-pill my-stream-reveal tabular-nums bg-my-success-subtle text-my-success-text" title={timing || '测试通过'}>
                                                 {typeof result.latencyMs === 'number' && Number.isFinite(result.latencyMs) ? (
                                                   <SignalMeter
                                                     level={result.latencyMs <= 1200 ? 3 : result.latencyMs <= 3500 ? 2 : 1}
@@ -1086,13 +1065,14 @@ export function ModelsPage(): JSX.Element {
                                             ) : result ? (
                                               <button
                                                 type="button"
-                                                className="model-test-pill bg-my-danger-subtle text-my-danger-text"
-                                                aria-expanded={Boolean(showErrorDrawer)}
+                                                className="model-test-pill bg-my-danger-subtle text-my-danger-text transition-colors duration-fast ease-out hover:bg-my-danger-subtle-hover active:bg-my-layer-transparent-active active:duration-press"
+                                                aria-expanded={showErrorDrawer}
                                                 aria-label={`查看模型 ${model.name || model.id} 测试错误`}
                                                 onClick={() => setOpenErrorModelId(showErrorDrawer ? null : model.id)}
                                               >
                                                 <XCircle size={11} aria-hidden="true" />
                                                 测试失败
+                                                <ChevronRight size={11} className="my-disclosure-chevron" data-open={showErrorDrawer} aria-hidden="true" />
                                               </button>
                                             ) : null}
                                           </div>
@@ -1129,38 +1109,32 @@ export function ModelsPage(): JSX.Element {
                                             </button>
                                           </div>
 
-                                          <button
-                                            type="button"
-                                            role="switch"
-                                            aria-checked={model.enabled}
-                                            aria-label={(model.name || model.id) + ' 启用开关'}
+                                          <Switch
+                                            checked={model.enabled}
+                                            label={`${model.name || model.id} 启用开关`}
                                             disabled={saving}
-                                            onClick={() => {
+                                            onChange={(enabled) => {
                                               runAction(
                                                 patchModels(source, (models) =>
                                                   models.map((item) =>
-                                                    item.id === model.id ? { ...item, enabled: !model.enabled } : item
+                                                    item.id === model.id ? { ...item, enabled } : item
                                                   )
                                                 )
                                               )
                                             }}
-                                            className="my-icon-control model-row-switch"
-                                          >
-                                            <span className="model-row-switch-track" aria-hidden="true"><span /></span>
-                                          </button>
+                                          />
                                         </div>
                                       </div>
 
-                                      {showErrorDrawer && result && result.error && (
-                                        <div className="px-3 py-2 bg-my-layer-2 rounded-my-base border border-my-line">
-                                          <CopyableError message={result.error} summary={modelErrorSummary(result.error)} />
-                                        </div>
+                                      {(testing || result) && (
+                                        <ModelErrorDetails message={showErrorDrawer ? result.error : undefined} summary="模型测试失败" />
                                       )}
                                     </div>
                                   )
-                                })}
-                              </div>
-                            )}
+                                }}
+                              </ModelRows>
+                            </DisclosureGrid>
+                            </div>
                           </section>
                         )
                       })}
@@ -1168,8 +1142,8 @@ export function ModelsPage(): JSX.Element {
                   ) : provider.models.length ? (
                     <div className="model-list-empty">
                       <span>没有匹配的模型</span>
-                      <Button variant="ghost" size="sm" onClick={() => setModelSearch('')}>
-                        清除搜索
+                      <Button variant="ghost" size="sm" onClick={() => { setCategoryFilter('all'); clearModelSearch() }}>
+                        清除筛选
                       </Button>
                     </div>
                   ) : (
@@ -1193,6 +1167,7 @@ export function ModelsPage(): JSX.Element {
           })()}
         </div>
       )}
+      </LazyStage>
 
       {/* 添加供应商官方模板弹窗 */}
       <Modal open={showTemplates} onClose={() => setShowTemplates(false)} placement="center" ariaLabel="选择供应商模板">
@@ -1217,8 +1192,8 @@ export function ModelsPage(): JSX.Element {
                     {visual.icon}
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="my-item-title block font-medium">{template.name}</span>
-                    <span className="my-item-description block truncate">{template.description}</span>
+                    <span className="my-item-title block">{template.name}</span>
+                    <span className="my-item-description block truncate">{endpointLabel(template.baseUrl)}</span>
                   </span>
                   <Plus size={14} className="text-my-tertiary" />
                 </button>
@@ -1233,8 +1208,7 @@ export function ModelsPage(): JSX.Element {
                 <Plus size={16} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="my-item-title block font-medium">自定义供应商</span>
-                <span className="my-item-description block truncate">输入任意兼容 OpenAI 或 Ollama 的服务地址与 API Key</span>
+                <span className="my-item-title block">自定义供应商</span>
               </span>
               <Plus size={14} className="text-my-tertiary" />
             </button>

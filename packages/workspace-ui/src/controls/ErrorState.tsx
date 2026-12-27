@@ -76,7 +76,7 @@ export function BrandErrorMark({
                 key={zone.id}
                 className="my-brand-error-zone"
                 style={{
-                  '--my-err-delay': `${zoneIdx * 38}ms`,
+                  '--my-err-delay': `calc(${zoneIdx} * var(--my-motion-press))`,
                   '--my-err-dx': `${zone.driftX}px`,
                   '--my-err-dy': `${zone.driftY}px`,
                 } as CSSProperties}
@@ -98,7 +98,7 @@ export function BrandErrorMark({
               key={quad.id}
               className={quad.id === 'ne' ? 'my-brand-error-core' : 'my-brand-error-zone'}
               style={{
-                '--my-err-delay': `${quadIdx * 35}ms`,
+                '--my-err-delay': `calc(${quadIdx} * var(--my-motion-press))`,
                 '--my-err-dx': `${quad.driftX}px`,
                 '--my-err-dy': `${quad.driftY}px`,
               } as CSSProperties}

@@ -177,19 +177,6 @@
   }
 }
 
-@keyframes te-dialog-pane-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-.te-dialog-pane-enter {
-  animation: te-dialog-pane-fade var(--my-motion-fast) var(--my-ease-out) backwards;
-}
-
 .te-chevron-flip {
   transition: transform var(--my-motion-fast) var(--my-ease-out);
 }
@@ -583,9 +570,5 @@
   .te-apply-disclosure-trigger,
   .te-apply-file-row.is-interactive {
     transition: none;
-  }
-
-  .te-dialog-pane-enter {
-    animation: none;
   }
 }

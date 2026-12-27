@@ -1,23 +1,21 @@
 // 外壳共享基础件。所有页面从本文件取用，勿各自造轮子。
 import { clsx } from 'clsx'
 import { Check, ChevronRight, Copy, Eye, EyeOff, Search, X } from 'lucide-react'
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type JSX, type ReactNode, type RefObject, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { createContext, isValidElement, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type JSX, type ReactNode, type RefObject, type ButtonHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { BrandErrorMark, sanitizeErrorDiagnostic, type ErrorStateAction, type ErrorStateTone } from './ErrorState'
-import { useInteractionActive, useInteractionGuard, useInteractionSignal } from './interaction-scope'
+import { InteractionScope, useInteractionActive, useInteractionGuard, useInteractionSignal } from './interaction-scope'
 import { CopyMorphIcon } from './motion-primitives'
 import {
   MOTION_CLAMP_MS,
   MOTION_DISCLOSURE_MS,
   MOTION_EXIT_MS,
-  MOTION_HOLD_CONFIRM_MS,
-  MOTION_POP_EXIT_MS,
-  MOTION_TOOLTIP_EXIT_MS,
   prefersReducedMotion,
   usePresence
 } from './presence'
 import type { Label, Member } from './types'
 import { useCopyFeedback } from './use-copy-feedback'
+import { useHoldConfirmation } from './use-hold-confirmation'
 import { useEscLayer } from './use-esc-layer'
 
 export { BrandLoader, LazyStage, LoadingState, PageLoading } from './PageLoading'
@@ -27,6 +25,7 @@ export type { BrandErrorMarkProps, ErrorStateAction, ErrorStateLayout, ErrorStat
 export {
   ContextMapBar,
   CopyMorphIcon,
+  FavoriteStar,
   NumberTicker,
   ShimmerText,
   SkeletonBlock,
@@ -219,16 +218,10 @@ export function Dropdown({
   const interactive = useInteractionActive() && !disabled
   const canInteract = useInteractionGuard()
   const activeOpen = open && interactive
-  const presence = usePresence(activeOpen, MOTION_POP_EXIT_MS)
+  const presence = usePresence(activeOpen)
   const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null)
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight: number; minWidth: number; side: DropdownSide } | null>(null)
-  const lastPosRef = useRef<{ top: number; left: number; maxHeight: number; minWidth: number; side: DropdownSide } | null>(null)
-  const lastRootRef = useRef<HTMLElement | null>(null)
   const lockedSideRef = useRef<DropdownSide | null>(null)
-  if (pos) lastPosRef.current = pos
-  if (portalRoot) lastRootRef.current = portalRoot
-  const renderedPos = activeOpen ? pos : lastPosRef.current
-  const renderedRoot = activeOpen ? portalRoot : lastRootRef.current
   const anchorRef = useRef<HTMLDivElement | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const escId = useId()
@@ -290,16 +283,19 @@ export function Dropdown({
   })
 
   useLayoutEffect(() => {
+    menuRef.current?.toggleAttribute('inert', !activeOpen)
     if (!open || !interactive) {
       lockedSideRef.current = null
-      setPos(null)
-      setPortalRoot(null)
+      if (!presence.mounted) {
+        setPos(null)
+        setPortalRoot(null)
+      }
       return
     }
     const anchor = anchorRef.current
     returnFocusRef.current = anchor?.querySelector<HTMLElement>('button, [tabindex]') ?? null
     setPortalRoot(anchor?.closest<HTMLElement>('.my-root') ?? null)
-  }, [open, interactive])
+  }, [open, interactive, presence.mounted])
 
   // Re-measure actual content, fonts and anchors, including custom model views.
   useLayoutEffect(() => {
@@ -488,24 +484,25 @@ export function Dropdown({
       }
     }}>
       {trigger({ open: activeOpen, toggle })}
-      {presence.mounted && renderedRoot && createPortal(
+      {presence.mounted && portalRoot && createPortal(
         <OverlayScope.Provider value={{ ...parentScope, ids: [...parentScope.ids, escId] }}>
         <div
           ref={menuRef}
           data-my-layer={[...parentScope.ids, escId].join(' ')}
-          data-placement={renderedPos?.side}
+          data-placement={pos?.side}
           data-align={align}
           data-state={presence.state}
           aria-hidden={presence.state === 'closing' || undefined}
           style={{
-            top: renderedPos?.top ?? -9999,
-            left: renderedPos?.left ?? -9999,
+            top: pos?.top ?? -9999,
+            left: pos?.left ?? -9999,
             width: width ?? 'max-content',
-            maxHeight: renderedPos?.maxHeight,
-            minWidth: renderedPos?.minWidth,
-            visibility: renderedPos ? 'visible' : 'hidden'
+            maxHeight: pos?.maxHeight,
+            minWidth: pos?.minWidth,
+            visibility: pos ? 'visible' : 'hidden'
           }}
-          className={clsx(renderedPos && 'my-pop', 'my-menu my-scrollbar no-drag fixed')}
+          className="my-pop my-menu my-scrollbar no-drag fixed"
+          data-positioned={Boolean(pos)}
           onFocusCapture={(event) => { if (event.target instanceof HTMLElement) lastMenuFocusRef.current = event.target }}
           onKeyDown={(event) => {
             guardComposingEscape(event)
@@ -542,9 +539,9 @@ export function Dropdown({
             next?.scrollIntoView({ block: 'nearest' })
           }}
         >
-          {children(() => close())}
+          <InteractionScope active={activeOpen}>{children(() => close())}</InteractionScope>
         </div>
-        </OverlayScope.Provider>, renderedRoot
+        </OverlayScope.Provider>, portalRoot
       )}
     </div>
   )
@@ -563,7 +560,6 @@ export function DropdownItem({
   trailing,
   className,
   holdToConfirm = false,
-  holdDurationMs = MOTION_HOLD_CONFIRM_MS,
   onPointerEnter,
   onPointerLeave,
   onFocus
@@ -580,40 +576,13 @@ export function DropdownItem({
   trailing?: ReactNode
   className?: string
   holdToConfirm?: boolean
-  holdDurationMs?: number
   onPointerEnter?: () => void
   onPointerLeave?: () => void
   onFocus?: () => void
 }): JSX.Element {
   const multiline = Boolean(description)
-  const [pressing, setPressing] = useState(false)
-  const timerRef = useRef<number | null>(null)
-  const onClickRef = useRef(onClick)
-  onClickRef.current = onClick
-
-  const cancel = useCallback((): void => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
-    setPressing(false)
-  }, [])
-
-  const start = useCallback((): void => {
-    if (disabled || !onClickRef.current) return
-    cancel()
-    setPressing(true)
-    timerRef.current = window.setTimeout(() => {
-      setPressing(false)
-      onClickRef.current?.()
-    }, holdDurationMs)
-  }, [disabled, holdDurationMs, cancel])
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-    }
-  }, [])
+  const hold = useHoldConfirmation(holdToConfirm && !disabled ? onClick : undefined)
+  const pressing = hold.phase === 'pressing'
 
   const handleClick = (e: React.MouseEvent<HTMLButtonElement>): void => {
     if (disabled) return
@@ -635,10 +604,11 @@ export function DropdownItem({
       onClick={handleClick}
       onPointerEnter={onPointerEnter}
       onFocus={onFocus}
-      onPointerDown={holdToConfirm ? start : undefined}
-      onPointerUp={holdToConfirm ? cancel : undefined}
-      onPointerLeave={holdToConfirm || onPointerLeave ? () => { if (holdToConfirm) cancel(); onPointerLeave?.() } : undefined}
-      onPointerCancel={holdToConfirm ? cancel : undefined}
+      {...(holdToConfirm && hold.bindings)}
+      onPointerLeave={event => {
+        if (holdToConfirm) hold.bindings.onPointerLeave?.(event)
+        onPointerLeave?.()
+      }}
       className={clsx(
         'my-menu-item',
         multiline && 'my-menu-item-multiline',
@@ -648,6 +618,7 @@ export function DropdownItem({
         className
       )}
     >
+      {holdToConfirm && <span className="my-hold-confirm-fill" aria-hidden="true" />}
       {icon && <span className="my-menu-icon" aria-hidden="true">{icon}</span>}
       <span className={clsx('min-w-0 flex-1', !multiline && 'truncate')}>
         {multiline ? (
@@ -657,7 +628,7 @@ export function DropdownItem({
           </>
         ) : children}
       </span>
-      {holdToConfirm && <span className="my-menu-shortcut select-none text-my-tertiary">{pressing ? '蓄能中…' : '长按确认'}</span>}
+      {holdToConfirm && <span className="my-menu-shortcut select-none text-my-tertiary">长按确认</span>}
       {!holdToConfirm && shortcut && <span className="my-menu-shortcut">{shortcut}</span>}
       {trailing}
       {hasSubmenu && <ChevronRight size={13} className="my-menu-chevron shrink-0" aria-hidden="true" />}
@@ -693,16 +664,9 @@ export function Tooltip({ label, children, side = 'top', align = 'center', wrap 
   const delayTimerRef = useRef<number | null>(null)
   const [open, setOpen] = useState(false)
   const activeOpen = open && interactive
-  const presence = usePresence(activeOpen, MOTION_TOOLTIP_EXIT_MS)
+  const presence = usePresence(activeOpen)
   const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null)
   const [place, setPlace] = useState<{ top: number; left: number; side: 'top' | 'bottom' } | null>(null)
-  const lastPlaceRef = useRef<{ top: number; left: number; side: 'top' | 'bottom' } | null>(null)
-  const lastRootRef = useRef<HTMLElement | null>(null)
-  if (place) lastPlaceRef.current = place
-  if (portalRoot) lastRootRef.current = portalRoot
-  const renderedPlace = activeOpen ? place : lastPlaceRef.current
-  const renderedRoot = activeOpen ? portalRoot : lastRootRef.current
-
   const clearDelay = useCallback((): void => {
     if (delayTimerRef.current !== null) {
       window.clearTimeout(delayTimerRef.current)
@@ -725,10 +689,15 @@ export function Tooltip({ label, children, side = 'top', align = 'center', wrap 
   useEffect(() => { if (!interactive) { clearDelay(); setOpen(false); suppressRef.current = false } }, [interactive, clearDelay])
 
   useLayoutEffect(() => {
-    if (!open || !interactive) { setPortalRoot(null); setPlace(null); return }
-    // 挂到 owning theme root：脱离页面 overflow 裁剪与标题栏等层叠上下文，悬浮层才不会被壳层遮挡。
+    if (!open || !interactive) {
+      if (!presence.mounted) {
+        setPortalRoot(null)
+        setPlace(null)
+      }
+      return
+    }
     setPortalRoot(anchorRef.current?.closest<HTMLElement>('.my-root') ?? null)
-  }, [open, interactive])
+  }, [open, interactive, presence.mounted])
 
   useLayoutEffect(() => {
     if (!open || !interactive) return
@@ -745,12 +714,12 @@ export function Tooltip({ label, children, side = 'top', align = 'center', wrap 
   }, [open, interactive, id])
 
   useLayoutEffect(() => {
-    if (!open || !portalRoot) return
+    if (!activeOpen || !portalRoot) return
     const anchor = anchorRef.current
     const tip = tipRef.current
     if (!anchor || !tip) return
     const a = anchor.getBoundingClientRect()
-    const t = tip.getBoundingClientRect()
+    const t = { width: tip.offsetWidth, height: tip.offsetHeight }
     const vh = window.innerHeight
     const vw = window.innerWidth
     const spaceTop = a.top - TOOLTIP_GAP
@@ -763,7 +732,7 @@ export function Tooltip({ label, children, side = 'top', align = 'center', wrap 
     let left = align === 'right' ? a.right - t.width : a.left + a.width / 2 - t.width / 2
     left = Math.min(Math.max(left, 8), Math.max(8, vw - t.width - 8))
     setPlace({ top: Math.round(top), left: Math.round(left), side: useTop ? 'top' : 'bottom' })
-  }, [open, portalRoot, label, side, align, wrap])
+  }, [activeOpen, portalRoot, label, side, align, wrap])
 
   useEffect(() => {
     if (!open || !interactive) return
@@ -801,23 +770,24 @@ export function Tooltip({ label, children, side = 'top', align = 'center', wrap 
       onClick={hide}
     >
       {children}
-      {presence.mounted && renderedRoot && createPortal(
+      {presence.mounted && portalRoot && createPortal(
         <span
           ref={tipRef}
           role="tooltip"
           id={id}
           data-my-layer={parentScope.ids.join(' ')}
-          data-side={renderedPlace?.side ?? side}
-          data-state={renderedPlace ? presence.state : undefined}
+          data-side={place?.side ?? side}
+          data-state={place ? presence.state : undefined}
+          data-positioned={Boolean(place)}
           style={{
-            ...(renderedPlace ? { top: renderedPlace.top, left: renderedPlace.left } : { visibility: 'hidden' as const }),
+            ...(place ? { top: place.top, left: place.left } : { visibility: 'hidden' as const }),
             ...(wrap ? { width: 'max-content', maxWidth: 'min(360px, calc(100vw - 24px))', whiteSpace: 'normal' as const } : {})
           }}
           className="my-tooltip no-drag pointer-events-none fixed left-0 top-0 whitespace-nowrap border border-my-line px-2 py-1 text-my-xs text-my-secondary"
         >
           {label}
         </span>,
-        renderedRoot
+        portalRoot
       )}
     </span>
   )
@@ -928,17 +898,20 @@ export function Modal({
   const returnFocusRef = useRef<HTMLElement | null>(null)
   const canInteract = useInteractionGuard()
   const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null)
-  const lastRootRef = useRef<HTMLElement | null>(null)
-  if (portalRoot) lastRootRef.current = portalRoot
-  const renderedRoot = activeOpen ? portalRoot : lastRootRef.current
   useEscLayer(effectiveOpen, { kind: 'modal', id: `modal-${escId}`, onClose, retainUntilInactive: true })
 
   useLayoutEffect(() => {
     // Stay inside the owning theme root, but outside page animations, clipping
     // and stacking contexts. React context (including InteractionScope) survives.
-    if (effectiveOpen && interactive) returnFocusRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setPortalRoot(effectiveOpen && interactive ? anchorRef.current?.closest<HTMLElement>('.my-root') ?? null : null)
-  }, [effectiveOpen, interactive])
+    if (!activeOpen) return
+    const focused = document.activeElement
+    if (focused instanceof HTMLElement && !panelRef.current?.contains(focused)) returnFocusRef.current = focused
+    setPortalRoot(anchorRef.current?.closest<HTMLElement>('.my-root') ?? null)
+  }, [activeOpen])
+
+  useLayoutEffect(() => {
+    if (!activeOpen && !presence.mounted) setPortalRoot(null)
+  }, [activeOpen, presence.mounted])
 
   useLayoutEffect(() => {
     if (!effectiveOpen || !interactive || !portalRoot) return
@@ -958,7 +931,7 @@ export function Modal({
       document.removeEventListener('focusin', containFocus)
       unregister()
       const previousFocus = returnFocusRef.current
-      if (!previousFocus || !canInteract()) return
+      if (!previousFocus || panel.contains(previousFocus) || !canInteract()) return
       queueMicrotask(() => {
         const remaining = topModal(portalRoot)
         if (canInteract() && previousFocus.isConnected && !previousFocus.closest('[inert]') &&
@@ -971,12 +944,13 @@ export function Modal({
   return (
     <>
       <span ref={anchorRef} hidden />
-      {presence.mounted && renderedRoot && createPortal(
+      {presence.mounted && portalRoot && createPortal(
         <OverlayScope.Provider value={{ ids: [...parentScope.ids, escId], modal: panelRef }}>
         <div
+          ref={element => { element?.toggleAttribute('inert', !activeOpen) }}
           data-my-layer={[...parentScope.ids, escId].join(' ')}
           data-state={presence.state}
-          aria-hidden={presence.state === 'closing' || undefined}
+          aria-hidden={!activeOpen || undefined}
           className={clsx('my-modal-backdrop no-drag fixed inset-0 flex justify-center', fullScreen ? 'my-modal-fullscreen-backdrop items-stretch' : clsx('px-[var(--my-page-inset)]', placement === 'center' ? 'items-center' : 'items-start pt-[var(--my-modal-top-inset)]'))}
           onKeyDown={guardComposingEscape}
           onMouseDown={(e) => { e.stopPropagation(); if (presence.state === 'open' && e.button === 0 && e.target === e.currentTarget) onClose() }}
@@ -998,8 +972,8 @@ export function Modal({
             )}
             onKeyDown={(e) => {
               if (e.key !== 'Tab' || e.defaultPrevented) return
-              if (topModal(renderedRoot)?.panel !== panelRef.current) return
-              const controls = controlsIn(renderedRoot).filter((el) => ownsOverlay(panelRef.current, el, escId))
+              if (topModal(portalRoot)?.panel !== panelRef.current) return
+              const controls = controlsIn(portalRoot).filter((el) => ownsOverlay(panelRef.current, el, escId))
               const first = controls[0]
               const last = controls[controls.length - 1]
               if (!first) { e.preventDefault(); e.currentTarget.focus(); return }
@@ -1010,11 +984,11 @@ export function Modal({
               }
             }}
           >
-            {children}
+            <InteractionScope active={activeOpen}>{children}</InteractionScope>
           </div>
         </div>
         </OverlayScope.Provider>,
-        renderedRoot
+        portalRoot
       )}
     </>
   )
@@ -1256,6 +1230,47 @@ export function SearchInput({
 
 /* ---------------- 页签（顶栏 tabs，带平滑滑动选中底托） ---------------- */
 
+function useSelectionIndicator(value: string, selector: string, layout: unknown) {
+  const trackRef = useRef<HTMLDivElement>(null)
+  const [pill, setPill] = useState({ x: 0, y: 0, w: 0, h: 0, ready: false, instant: true })
+
+  useLayoutEffect(() => {
+    const track = trackRef.current
+    if (!track) return
+    const measure = (resized: boolean): void => {
+      const selected = track.querySelector<HTMLElement>(selector)
+      if (!selected) {
+        setPill(previous => previous.ready ? { ...previous, ready: false } : previous)
+        return
+      }
+      const bounds = track.getBoundingClientRect()
+      const rect = selected.getBoundingClientRect()
+      if (!bounds.width || !bounds.height || !rect.width || !rect.height) return
+      // 弹层进场有缩放，底托使用轨道自身的坐标系。
+      const scaleX = track.offsetWidth / bounds.width
+      const scaleY = track.offsetHeight / bounds.height
+      const x = Math.round(((rect.left - bounds.left) * scaleX + track.scrollLeft - track.clientLeft) * 10) / 10
+      const y = Math.round(((rect.top - bounds.top) * scaleY + track.scrollTop - track.clientTop) * 10) / 10
+      const w = Math.round(rect.width * scaleX * 10) / 10
+      const h = Math.round(rect.height * scaleY * 10) / 10
+      setPill(previous => {
+        // ResizeObserver 首次通知经常与刚发出的选择一致，不能打断刚开始的过渡。
+        if (previous.ready && previous.x === x && previous.y === y && previous.w === w && previous.h === h) {
+          return previous
+        }
+        return { x, y, w, h, ready: true, instant: resized || !previous.ready }
+      })
+    }
+    measure(false)
+    const observer = new ResizeObserver(() => measure(true))
+    observer.observe(track)
+    for (const item of track.querySelectorAll('.my-segment, [role="tab"]')) observer.observe(item)
+    return () => observer.disconnect()
+  }, [value, selector, layout])
+
+  return { trackRef, pill }
+}
+
 export function Tabs<T extends string>({
   tabs,
   active,
@@ -1269,30 +1284,7 @@ export function Tabs<T extends string>({
   className?: string
   ariaLabel?: string
 }): JSX.Element {
-  const trackRef = useRef<HTMLDivElement>(null)
-  const measuredOnce = useRef(false)
-  const [pill, setPill] = useState<{ x: number; w: number; ready: boolean; instant: boolean }>({ x: 0, w: 0, ready: false, instant: true })
-
-  useLayoutEffect(() => {
-    const track = trackRef.current
-    if (!track) return
-    const sync = (instantOverride?: boolean): void => {
-      const selected = track.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-      if (!selected) {
-        setPill((prev) => prev.ready ? { ...prev, ready: false } : prev)
-        return
-      }
-      const x = selected.offsetLeft
-      const w = selected.offsetWidth
-      const instant = instantOverride ?? !measuredOnce.current
-      measuredOnce.current = true
-      setPill((prev) => (prev.x === x && prev.w === w && prev.ready && prev.instant === instant ? prev : { x, w, ready: true, instant }))
-    }
-    sync()
-    const observer = new ResizeObserver(() => sync(true))
-    observer.observe(track)
-    return () => observer.disconnect()
-  }, [active, tabs])
+  const { trackRef, pill } = useSelectionIndicator(active, '[role="tab"][aria-selected="true"]', tabs)
 
   return (
     <div ref={trackRef} className={clsx('my-tabs-track', className)} role="tablist" aria-label={ariaLabel}>
@@ -1311,10 +1303,10 @@ export function Tabs<T extends string>({
           aria-selected={active === t.id}
           onClick={() => onChange(t.id)}
           className={clsx(
-            'my-control my-control-sm rounded-my-base transition-colors select-none',
+            'my-control my-control-sm rounded-my-base transition-colors select-none font-normal',
             active === t.id
-              ? 'font-medium text-[var(--my-txt-primary)]'
-              : 'font-normal text-[var(--my-txt-tertiary)] hover:bg-[var(--my-bg-layer-transparent-hover)] hover:text-[var(--my-txt-primary)]'
+              ? 'text-[var(--my-txt-primary)]'
+              : 'text-[var(--my-txt-tertiary)] hover:bg-[var(--my-bg-layer-transparent-hover)] hover:text-[var(--my-txt-primary)]'
           )}
         >
           <span>{t.label}</span>
@@ -1387,7 +1379,6 @@ export function useNow(): number {
 export function HoldToConfirmButton({
   children,
   onConfirm,
-  holdDurationMs = MOTION_HOLD_CONFIRM_MS,
   variant = 'danger',
   size = 'md',
   className,
@@ -1397,7 +1388,6 @@ export function HoldToConfirmButton({
 }: {
   children: ReactNode
   onConfirm: () => void
-  holdDurationMs?: number
   variant?: ButtonVariant
   size?: 'sm' | 'md' | 'lg'
   className?: string
@@ -1405,43 +1395,9 @@ export function HoldToConfirmButton({
   title?: string
   confirmHint?: string
 }): JSX.Element {
-  const [pressing, setPressing] = useState(false)
-  const [committed, setCommitted] = useState(false)
-  const timerRef = useRef<number | null>(null)
-  const commitTimerRef = useRef<number | null>(null)
-  const onConfirmRef = useRef(onConfirm)
-  onConfirmRef.current = onConfirm
-
-  const cancel = useCallback((): void => {
-    if (timerRef.current !== null) {
-      window.clearTimeout(timerRef.current)
-      timerRef.current = null
-    }
-    setPressing(false)
-  }, [])
-
-  const start = useCallback((): void => {
-    if (disabled || committed) return
-    cancel()
-    setPressing(true)
-    timerRef.current = window.setTimeout(() => {
-      setPressing(false)
-      setCommitted(true)
-      onConfirmRef.current()
-      commitTimerRef.current = window.setTimeout(() => {
-        setCommitted(false)
-      }, 300)
-    }, holdDurationMs)
-  }, [disabled, committed, holdDurationMs, cancel])
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-      if (commitTimerRef.current !== null) window.clearTimeout(commitTimerRef.current)
-    }
-  }, [])
-
-  const strokeDashoffset = committed ? 0 : pressing ? 0 : 260
+  const { phase, bindings } = useHoldConfirmation(disabled ? undefined : onConfirm)
+  const pressing = phase === 'pressing'
+  const committed = phase === 'confirmed'
 
   return (
     <Button
@@ -1455,21 +1411,7 @@ export function HoldToConfirmButton({
         committed && 'is-committed',
         className
       )}
-      style={{ '--my-hold-duration': `${holdDurationMs}ms` } as CSSProperties}
-      onPointerDown={start}
-      onPointerUp={cancel}
-      onPointerLeave={cancel}
-      onPointerCancel={cancel}
-      onKeyDown={(event) => {
-        if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
-          start()
-        }
-      }}
-      onKeyUp={(event) => {
-        if (event.key === ' ' || event.key === 'Enter') {
-          cancel()
-        }
-      }}
+      {...bindings}
     >
       <span className="my-hold-confirm-fill" aria-hidden="true" />
       <svg className="my-hold-confirm-ring" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
@@ -1481,10 +1423,7 @@ export function HoldToConfirmButton({
           rx="10"
           pathLength="260"
           strokeDasharray="260"
-          style={{
-            strokeDashoffset,
-            transition: pressing ? `stroke-dashoffset ${holdDurationMs}ms linear` : 'stroke-dashoffset var(--my-motion-fast) var(--my-ease-snappy)'
-          }}
+          strokeDashoffset={pressing || committed ? 0 : 260}
         />
       </svg>
       {children}
@@ -1655,94 +1594,50 @@ export function DisclosureGrid({
   open,
   mode = 'flow',
   animated = true,
-  durationMs = MOTION_DISCLOSURE_MS,
   className,
   innerClassName,
   children
 }: {
   open: boolean
   /**
-   * - `flow`（默认）：普通文档流内使用 CSS Grid `0fr ↔ 1fr` 平滑展高（200ms standard 减速曲线）。
+   * - `flow`（默认）：普通文档流内使用 CSS Grid `0fr ↔ 1fr` 平滑展高（230ms standard 减速曲线）。
    * - `reveal`：虚拟列表（如 `LegendList`）顶层行专用，单帧定稿布局高度 + 纯合成层轻滑淡入，
    *   避免绝对定位行 1~2 帧重叠与收起抽动，且立即保留内部 `position: sticky`。
    */
   mode?: DisclosureMode
   /** 列表分组超过 40 行或查找自动定位时传 false，降级为无动效直切以保 60/120Hz 满帧。 */
   animated?: boolean
-  /** 自定义 `flow` 模式展开/收起过渡时长（毫秒），与卸载和 `overflow: visible` 同步。 */
-  durationMs?: number
   className?: string
   innerClassName?: string
   children: ReactNode
 }): JSX.Element | null {
   const isReveal = mode === 'reveal'
-  const shouldAnimateFlow = !isReveal && animated && !prefersReducedMotion()
-  const shouldAnimateReveal = isReveal && animated && !prefersReducedMotion()
-  const presence = usePresence(open, shouldAnimateFlow ? durationMs : 0)
-  const [expanded, setExpanded] = useState(open)
+  // 可见的一层列表直接计数。分页、虚拟列表或深层子组件由数据拥有方传 animated。
+  const rows = isValidElement<{ children?: ReactNode }>(children) ? children.props.children : children
+  const allowMotion = animated && !prefersReducedMotion()
+  const shouldAnimateFlow = !isReveal && allowMotion && (!Array.isArray(rows) || rows.length <= 40)
+  const presence = usePresence(open, shouldAnimateFlow ? MOTION_DISCLOSURE_MS : 0)
   const [settled, setSettled] = useState(open)
-  const rootRef = useRef<HTMLDivElement>(null)
   const innerRef = useRef<HTMLDivElement>(null)
-  const wasMountedRef = useRef(open)
 
   useLayoutEffect(() => {
     innerRef.current?.toggleAttribute('inert', !open)
-  }, [open, presence.mounted])
-
-  useLayoutEffect(() => {
-    if (!shouldAnimateFlow) {
-      setExpanded(open)
+    if (!open || !shouldAnimateFlow) {
       setSettled(open)
-      wasMountedRef.current = presence.mounted
       return
     }
-    let raf1: number | null = null
-    let raf2: number | null = null
-    let settleTimer: number | null = null
-    if (open) {
-      if (!presence.mounted) {
-        setExpanded(false)
-        setSettled(false)
-        wasMountedRef.current = false
-        return
-      }
-      if (!wasMountedRef.current) {
-        setExpanded(false)
-        setSettled(false)
-        // Flush real 0fr DOM box and wait for next paint frame before flipping to 1fr so CSS transition always fires.
-        void rootRef.current?.getBoundingClientRect()
-        raf1 = requestAnimationFrame(() => {
-          raf1 = null
-          raf2 = requestAnimationFrame(() => {
-            raf2 = null
-            setExpanded(true)
-          })
-        })
-      } else {
-        setExpanded(true)
-      }
-      settleTimer = window.setTimeout(() => {
-        settleTimer = null
-        setSettled(true)
-      }, durationMs + 40)
-    } else {
-      setSettled(false)
-      setExpanded(false)
-    }
-    wasMountedRef.current = presence.mounted
-    return () => {
-      if (raf1 !== null) cancelAnimationFrame(raf1)
-      if (raf2 !== null) cancelAnimationFrame(raf2)
-      if (settleTimer !== null) window.clearTimeout(settleTimer)
-    }
-  }, [open, presence.mounted, shouldAnimateFlow, durationMs])
+    if (!presence.mounted || settled) return
+    // 新节点由 @starting-style 提供折起帧，定稿后才释放裁切。
+    const timer = window.setTimeout(() => setSettled(true), MOTION_DISCLOSURE_MS)
+    return () => window.clearTimeout(timer)
+  }, [open, presence.mounted, shouldAnimateFlow, settled])
 
   if (!presence.mounted) return null
   if (isReveal) {
     return (
       <div
         className={clsx('my-disclosure-reveal', className)}
-        data-animated={shouldAnimateReveal ? 'true' : undefined}
+        data-animated={allowMotion ? 'true' : undefined}
         data-state={presence.state}
       >
         <div
@@ -1763,16 +1658,10 @@ export function DisclosureGrid({
     )
   }
 
-  const rootStyle = durationMs !== MOTION_DISCLOSURE_MS
-    ? ({ '--my-disclosure-duration': `${durationMs}ms` } as CSSProperties)
-    : undefined
-
   return (
     <div
-      ref={rootRef}
-      style={rootStyle}
       className={clsx('my-disclosure', className)}
-      data-open={expanded ? 'true' : 'false'}
+      data-open={open}
       data-animated="true"
       data-settled={settled ? 'true' : undefined}
     >
@@ -2045,51 +1934,11 @@ export function Segmented({
   className?: string
   children: ReactNode
 }): JSX.Element {
-  const trackRef = useRef<HTMLDivElement>(null)
-  const measuredOnce = useRef(false)
-  const [pill, setPill] = useState<{ x: number; y: number; w: number; h: number; ready: boolean; instant: boolean }>({
-    x: 0,
-    y: 2,
-    w: 0,
-    h: 0,
-    ready: false,
-    instant: true
-  })
-
-  useLayoutEffect(() => {
-    const track = trackRef.current
-    if (!track) return
-    const sync = (instantOverride?: boolean): void => {
-      const selected = track.querySelector<HTMLElement>('.my-segment[aria-pressed="true"], .my-segment[aria-selected="true"]')
-      if (!selected) {
-        setPill((prev) => (prev.ready ? { ...prev, ready: false } : prev))
-        return
-      }
-      const trackRect = track.getBoundingClientRect()
-      const selRect = selected.getBoundingClientRect()
-      if (trackRect.width <= 0 || selRect.width <= 0) return
-      // Divide out any ancestor transform scale (e.g. during modal enter animation) so local CSS coordinates stay exact.
-      const scaleX = track.offsetWidth > 0 ? trackRect.width / track.offsetWidth : 1
-      const scaleY = track.offsetHeight > 0 ? trackRect.height / track.offsetHeight : 1
-      const x = Math.round(((selRect.left - trackRect.left) / scaleX) * 10) / 10
-      const y = Math.round(((selRect.top - trackRect.top) / scaleY) * 10) / 10
-      const w = Math.round((selRect.width / scaleX) * 10) / 10
-      const h = Math.round((selRect.height / scaleY) * 10) / 10
-      const instant = instantOverride ?? !measuredOnce.current
-      measuredOnce.current = true
-      setPill((prev) =>
-        prev.x === x && prev.y === y && prev.w === w && prev.h === h && prev.ready && prev.instant === instant
-          ? prev
-          : { x, y, w, h, ready: true, instant }
-      )
-    }
-    sync()
-    const observer = new ResizeObserver(() => sync(true))
-    observer.observe(track)
-    const selected = track.querySelector<HTMLElement>('.my-segment[aria-pressed="true"], .my-segment[aria-selected="true"]')
-    if (selected) observer.observe(selected)
-    return () => observer.disconnect()
-  }, [value, size])
+  const { trackRef, pill } = useSelectionIndicator(
+    value,
+    '.my-segment[aria-pressed="true"], .my-segment[aria-selected="true"]',
+    size
+  )
 
   return (
     <div

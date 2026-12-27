@@ -1,7 +1,8 @@
-import { AlertCircle, ChevronRight, LoaderCircle, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
+import { AlertCircle, Check, ChevronRight, LoaderCircle, MoreHorizontal, Plus, Trash2 } from 'lucide-react'
 import { useId, useState, type JSX, type ReactNode } from 'react'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
 import { Select } from '@/components/Select'
-import { Button, DisclosureGrid, Dropdown, DropdownItem } from '@/my/ui'
+import { Button, DisclosureGrid, Dropdown, DropdownItem, useRetainedValue } from '@/my/ui'
 import type { IntegrationAccount, IntegrationJob, IntegrationJobState, SyncPlan } from '@shared/integration-work'
 
 function JobRecordDisclosure({ children }: { children: ReactNode }): JSX.Element {
@@ -24,6 +25,32 @@ export interface IntegrationSectionAction { label: string; onClick: () => void; 
 export function SectionAction({ action }: { action: IntegrationSectionAction }): JSX.Element {
   return <Button size="sm" disabled={action.disabled || action.busy} onClick={action.onClick}>{action.busy && <LoaderCircle size={13} className="animate-spin motion-reduce:animate-none" />}{action.label}</Button>
 }
+export function IntegrationError({ message }: { message: string | null }): JSX.Element {
+  const retained = useRetainedValue(message || null)
+  return (
+    <DisclosureGrid open={Boolean(message)}>
+      {retained && <FeedbackNotice variant="bar-compact" title="操作未完成" description={retained} />}
+    </DisclosureGrid>
+  )
+}
+
+export const SYNC_STEPS = ['项目', '状态', '成员', '选项', '确认'] as const
+
+export function IntegrationSyncSteps({ step }: { step: number }): JSX.Element {
+  return (
+    <ol aria-label="同步设置步骤" className="flex flex-wrap gap-x-5 gap-y-2 border-b border-my-line pb-4 text-my-sm tabular-nums">
+      {SYNC_STEPS.map((label, index) => (
+        <li key={label} aria-current={index + 1 === step ? 'step' : undefined} className="integration-sync-step">
+          <span className="inline-grid h-4 w-4 place-items-center text-my-xs">
+            {index + 1 < step ? <Check size={13} className="my-check-draw" aria-hidden="true" /> : index + 1}
+          </span>
+          {label}
+        </li>
+      ))}
+    </ol>
+  )
+}
+
 export function IntegrationSection({ title, description, action, children }: { title: string; description?: string; action?: IntegrationSectionAction; children?: ReactNode }): JSX.Element {
   const id = useId()
   return <section aria-labelledby={id} className="preference-section integration-section">

@@ -5,7 +5,7 @@ import { api } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
 import { applyTaskFilter, isTriagePending, spaceTasks, useCrux } from '@/crux/store'
 import { Field, inputClass, PageHeader, Select } from '@/crux/ui'
-import { Button, Dropdown, DropdownItem, EmptyState, Modal, SearchInput, Tooltip } from '@/my/ui'
+import { Button, Dropdown, DropdownItem, EmptyState, Modal, NumberTicker, SearchInput, Tooltip, useFlipList } from '@/my/ui'
 import type { CruxView, CruxViewFilter } from '@shared/crux'
 import { FlowIcon } from '@workspace/collaboration/icons'
 import { TaskFilters } from './TaskFilterBar'
@@ -34,13 +34,17 @@ export function ViewsPage(): JSX.Element | null {
     }
   }
 
-  if (!snapshot) return null
-
-  const readOnly = Boolean(snapshot.spaces.find((space) => space.id === currentSpaceId)?.archived)
-  const allViews = snapshot.views.filter((view) => !currentSpaceId || view.spaceId === currentSpaceId)
+  const gridRef = useRef<HTMLDivElement>(null)
+  const allViews = snapshot?.views.filter((view) => !currentSpaceId || view.spaceId === currentSpaceId) ?? []
   const views = keyword.trim()
     ? allViews.filter((view) => view.name.toLowerCase().includes(keyword.trim().toLowerCase()))
     : allViews
+  const animateViews = views.length <= 40
+  useFlipList(gridRef, animateViews ? views.map(view => view.id).join('|') : '', { enabled: animateViews })
+
+  if (!snapshot) return null
+
+  const readOnly = Boolean(snapshot.spaces.find((space) => space.id === currentSpaceId)?.archived)
   const tasks = spaceTasks(snapshot, currentSpaceId).filter((task) => !isTriagePending(snapshot, task))
 
   const openEditor = (view?: CruxView): void => {
@@ -114,9 +118,9 @@ export function ViewsPage(): JSX.Element | null {
             onChange={setKeyword}
             placeholder="搜索已保存视图"
             ariaLabel="搜索视图"
-            className="w-64"
+            className="min-w-0 max-w-64 flex-1"
           />
-          <span className="text-my-xs tabular-nums text-my-tertiary">共 {views.length} 个视图</span>
+          <span className="shrink-0 text-my-xs tabular-nums text-my-tertiary">共 <NumberTicker value={views.length} /> 个视图</span>
         </div>
       )}
 
@@ -139,15 +143,16 @@ export function ViewsPage(): JSX.Element | null {
           }
         />
       ) : (
-        <div className="my-scrollbar min-h-0 flex-1 overflow-y-auto pr-1">
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+        <div className="my-scrollbar min-h-0 flex-1 overflow-y-auto pr-1 [scrollbar-gutter:stable]">
+          <div ref={gridRef} className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
             {views.map((view) => {
             const matchedCount = applyTaskFilter(tasks, snapshot, view.filter).length
             const isActive = activeViewId === view.id
             return (
               <article
                 key={view.id}
-                className={`my-card flex flex-col justify-between gap-3 p-4 transition-colors duration-150 ease-out ${
+                data-flip-id={view.id}
+                className={`my-card flex flex-col justify-between gap-3 p-4 transition-colors duration-fast ease-out ${
                   isActive ? 'border-my-accent bg-my-layer-2' : 'hover:border-my-line-strong'
                 }`}
               >
@@ -221,7 +226,7 @@ export function ViewsPage(): JSX.Element | null {
       )}
 
       <Modal open={creating} onClose={() => setCreating(false)} width={600} placement="center" ariaLabel={editorSnapshotRef.current.title}>
-        <div className="flex max-h-[82vh] flex-col">
+        <div className="flex max-h-[var(--my-modal-max-height)] flex-col">
           <header className="shrink-0 border-b border-my-line px-6 py-4">
             <h2 className="text-my-base font-medium text-my-primary">{editorSnapshotRef.current.title}</h2>
           </header>

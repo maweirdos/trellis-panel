@@ -347,12 +347,6 @@ export function GuideCenterModal(): JSX.Element {
   const milestonesExpanded = expandedGroups.has(MILESTONES_GROUP_ID)
   const milestonesComplete =
     milestones.totalCount > 0 && milestones.completedCount >= milestones.totalCount
-  const nextWillLevelUp = Boolean(
-    nextRecommendation &&
-      xp.nextRankLabel &&
-      xp.xpToNextRank > 0 &&
-      nextRecommendation.points >= xp.xpToNextRank
-  )
 
   return (
     <Modal
@@ -414,9 +408,6 @@ export function GuideCenterModal(): JSX.Element {
                       percent={xp.percent}
                       size={144}
                       strokeWidth={8}
-                      interactive
-                      xpToNextRank={xp.xpToNextRank}
-                      nextRankLabel={xp.nextRankLabel}
                       nextStepTitle={nextRecommendation?.title ?? null}
                     />
                     <GuideCelebrationBurst burstKey={burstKey} />
@@ -436,14 +427,12 @@ export function GuideCenterModal(): JSX.Element {
                     </span>
 
                     <p className="my-guide-rank-sub">
-                      {nextWillLevelUp && xp.nextRankLabel ? (
-                        <>完成即可升级「{xp.nextRankLabel}」</>
-                      ) : xp.nextRankLabel ? (
+                      {xp.nextRankLabel ? (
                         <>
-                          再获 <span className="my-guide-rank-xp tabular-nums">{xp.xpToNextRank} ◆</span> 升级「{xp.nextRankLabel}」
+                          距「{xp.nextRankLabel}」<span className="my-guide-rank-xp tabular-nums">{xp.xpToNextRank} ◆</span>
                         </>
                       ) : (
-                        '全部探索里程碑已达成'
+                        '全部完成'
                       )}
                     </p>
                   </div>
@@ -493,7 +482,7 @@ export function GuideCenterModal(): JSX.Element {
                   <span className="my-guide-scene-caption">
                     <span className="my-guide-scene-name">{previewTitle}</span>
                     <span className="my-guide-scene-cta">
-                      <span>点击开始</span>
+                      <span>开始引导</span>
                       <ArrowUpRight size={12} aria-hidden="true" />
                     </span>
                   </span>

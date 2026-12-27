@@ -2,7 +2,7 @@ import { autoUpdate, computePosition, flip, offset, shift, type Placement } from
 import { AlertCircle, ChevronRight, Info, Sparkles, X, type LucideIcon } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
-import { prefersReducedMotion } from '@/my/motion'
+import { MOTION_NORMAL_MS, MOTION_SLOW_MS, prefersReducedMotion } from '@/my/motion'
 import { Button } from '@/my/ui'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import { GuideCelebrationBurst } from './GuideMotionScenes'
@@ -62,8 +62,7 @@ const TALL_TARGET_RATIO = 0.55
 const WIDE_TARGET_RATIO = 0.65
 const DEFAULT_CARD_WIDTH = 304
 const DEFAULT_CARD_HEIGHT = 172
-const SPOTLIGHT_MORPH_MS = 220
-const XP_FLOAT_MS = 950
+const XP_FLOAT_MS = MOTION_SLOW_MS * 3
 
 function mapPlacement(placement?: GuideStepPlacement): Placement {
   if (!placement || placement === 'auto') return 'bottom'
@@ -367,7 +366,7 @@ export function GuideSpotlightOverlay(): JSX.Element | null {
 
     const tick = (now: number): void => {
       const elapsed = now - startTime
-      const t = Math.min(1, elapsed / SPOTLIGHT_MORPH_MS)
+      const t = Math.min(1, elapsed / MOTION_NORMAL_MS)
       const eased = 1 - Math.pow(1 - t, 3)
       const next: SpotlightRect = {
         left: startRect.left + (targetRect.left - startRect.left) * eased,

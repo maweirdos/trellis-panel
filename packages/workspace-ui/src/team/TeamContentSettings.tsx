@@ -13,7 +13,7 @@ function TeamContentDisclosure({ label, className = '', triggerClassName = 'text
   const [open, setOpen] = useState(false)
   return <div className={className}>
     <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={`inline-flex cursor-pointer items-center gap-1.5 text-left transition-colors ${triggerClassName}`.trim()}>
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
       <span>{label}</span>
     </button>
     <DisclosureGrid open={open}>{children}</DisclosureGrid>

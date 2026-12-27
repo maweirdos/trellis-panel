@@ -762,15 +762,11 @@
 
 .conversation-work-summary-text {
   min-width: 0;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: var(--my-weight-normal);
-}
-
-.conversation-work-summary-trigger > .conversation-live-label {
-  flex: 0 0 auto;
 }
 
 .conversation-work-spinner {
@@ -1856,7 +1852,7 @@
 .conversation-related-row-open {
   flex: none;
   opacity: 0;
-  transition: opacity 200ms;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
 }
 
 .conversation-related-row:hover :is(.conversation-related-row-time, .conversation-related-row-open),
@@ -2022,6 +2018,7 @@
 
 .conversation-work-cmd-trigger:active:not(:disabled) {
   background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
 }
 
 .conversation-work-cmd-name {
@@ -2296,6 +2293,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .conversation-work-cmd-trigger,
   .conversation-work-cmd-chevron {
     transition: none;
   }

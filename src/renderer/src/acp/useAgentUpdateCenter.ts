@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { api, hasIpc } from '@/api'
-import type { AcpAgentStatus, AcpRuntimeSetupPhase, AcpRuntimeSetupProgress } from '@shared/types'
+import type { AcpAgentStatus, AcpRuntimeSetupProgress } from '@shared/types'
 import {
   ensureRuntimeInventoryLoaded,
   getRuntimeInventorySnapshot,
@@ -30,8 +30,6 @@ export interface AgentUpdateTaskEntry extends AcpRuntimeSetupProgress {
   readonly brand: string
   readonly outcome?: 'unknown' | 'not-admitted'
   readonly commandId?: string
-  /** 单调不回退的视觉填充进度（0 ~ 1），仅驱动背景柔和推进动效，不作为精确百分比展示。 */
-  readonly fillRatio: number
 }
 
 export interface AgentUpdateCenterSnapshot {
@@ -79,33 +77,6 @@ const TARGET_PRIORITY: Readonly<Record<string, number>> = {
   opencode: 4,
   dsh: 5,
   'pi-acp': 6,
-}
-
-const PHASE_BASE_FILL: Readonly<Record<AcpRuntimeSetupPhase, number>> = {
-  checking_env: 0.14,
-  reading_version: 0.26,
-  checking_registry: 0.38,
-  installing: 0.44,
-  verifying: 0.92,
-  refreshing: 0.97,
-  succeeded: 1,
-  failed: 0.45,
-}
-
-export function computeSetupFillRatio(
-  task: Pick<AcpRuntimeSetupProgress, 'state' | 'phase' | 'logs'>,
-  previousRatio = 0
-): number {
-  if (task.state === 'succeeded' || task.phase === 'succeeded') return 1
-  if (task.state === 'failed' || task.phase === 'failed') {
-    return Math.max(previousRatio, 0.25)
-  }
-  const base = PHASE_BASE_FILL[task.phase] ?? 0.14
-  if (task.phase === 'installing') {
-    const logAdvance = 0.42 * (1 - Math.exp(-task.logs.length / 18))
-    return Math.max(previousRatio, Math.min(0.86, base + logAdvance))
-  }
-  return Math.max(previousRatio, base)
 }
 
 export function candidateDismissKey(candidate: Pick<AgentUpdateCandidate, 'targetId' | 'latestVersion'>): string {
@@ -526,8 +497,6 @@ function mergeBackendTask(task: AcpRuntimeSetupProgress): boolean {
   const meta = metadataForTargetId(targetId, agentsCache, existing
     ? { runtimeId: existing.consoleRuntimeId, name: existing.name, brand: existing.brand }
     : undefined)
-  const sameRun = existing && existing.startedAt === task.startedAt
-  const prevFill = sameRun ? existing.fillRatio : 0
   const nextEntry: AgentUpdateTaskEntry = {
     ...task,
     runtimeId: targetId,
@@ -535,7 +504,6 @@ function mergeBackendTask(task: AcpRuntimeSetupProgress): boolean {
     consoleRuntimeId: meta.runtimeId,
     name: meta.name,
     brand: meta.brand,
-    fillRatio: computeSetupFillRatio(task, prevFill),
   }
   taskMap.set(targetId, nextEntry)
   if (nextEntry.state === 'succeeded') {
@@ -680,7 +648,6 @@ async function runAgentUpdate(candidate: AgentUpdateCandidate): Promise<void> {
     startedAt,
     updatedAt: startedAt,
     logs: [],
-    fillRatio: PHASE_BASE_FILL.checking_env,
   })
   emit()
   ensurePolling()
@@ -717,7 +684,6 @@ async function runAgentUpdate(candidate: AgentUpdateCandidate): Promise<void> {
         updatedAt: latestBackend?.updatedAt ?? finishedAt,
         finishedAt: latestBackend?.finishedAt ?? finishedAt,
         logs: latestBackend?.logs ?? currentTask?.logs ?? [],
-        fillRatio: currentTask?.fillRatio ?? 0.5,
       })
       emit()
       return
@@ -758,7 +724,6 @@ async function runAgentUpdate(candidate: AgentUpdateCandidate): Promise<void> {
         updatedAt: latestBackend?.updatedAt ?? finishedAt,
         finishedAt: latestBackend?.finishedAt ?? finishedAt,
         logs: latestBackend?.logs ?? currentTask?.logs ?? [],
-        fillRatio: currentTask?.fillRatio ?? 0.45,
       })
       emit()
       return
@@ -792,7 +757,6 @@ async function runAgentUpdate(candidate: AgentUpdateCandidate): Promise<void> {
       updatedAt: latestBackend?.updatedAt ?? finishedAt,
       finishedAt: latestBackend?.finishedAt ?? finishedAt,
       logs: latestBackend?.logs ?? currentTask?.logs ?? [],
-      fillRatio: 1,
     }
     taskMap.set(candidate.targetId, succeededEntry)
     scheduleAutoDismissSucceeded(
@@ -824,7 +788,6 @@ async function runAgentUpdate(candidate: AgentUpdateCandidate): Promise<void> {
       pid: undefined,
       updatedAt: finishedAt,
       finishedAt,
-      fillRatio: currentTask?.fillRatio ?? 0.45,
     })
     emit()
   } finally {

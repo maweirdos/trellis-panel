@@ -27,8 +27,14 @@ function nextPastedTextFileName(attachments: readonly StagedConversationAttachme
 }
 
 type DraftTarget = Parameters<typeof api.conversationAttachmentPick>[0]
-type AttachmentOperation = { readonly pending: boolean; readonly error?: string; readonly retry?: () => void }
-const idle: AttachmentOperation = { pending: false }
+type AttachmentAction =
+  | { readonly kind: 'add' }
+  | { readonly kind: 'remove'; readonly attachmentId: string }
+type AttachmentOperation =
+  | { readonly kind: 'idle'; readonly pending: false }
+  | (AttachmentAction & { readonly pending: true })
+  | (AttachmentAction & { readonly pending: false; readonly error: string; readonly retry?: () => void })
+const idle: AttachmentOperation = { kind: 'idle', pending: false }
 let activeAttachmentOperations = 0
 registerChatColdParkBlocker('composer-attachments', () => activeAttachmentOperations > 0)
 
@@ -37,8 +43,6 @@ export function useComposerAttachments(
 ) {
   const canInteract = useInteractionGuard()
   const operations = useRef(new Map<string, AttachmentOperation>())
-  const latestKey = useRef(key)
-  latestKey.current = key
   const selectionOwner = useRef({ key })
   if (selectionOwner.current.key !== key) selectionOwner.current = { key }
   const [, redraw] = useState(0)
@@ -49,7 +53,7 @@ export function useComposerAttachments(
   const canEdit = Boolean(threadId || !['submitting', 'accepted', 'unknown'].includes(phase))
 
   function setOperation(operation: AttachmentOperation): void {
-    if (!operation.pending && !operation.error) operations.current.delete(key)
+    if (operation.kind === 'idle') operations.current.delete(key)
     else operations.current.set(key, operation)
     redraw(revision => revision + 1)
   }
@@ -64,7 +68,7 @@ export function useComposerAttachments(
   }
 
   function target(): DraftTarget | undefined {
-    if (!available || !interactive || !canInteract() || latestKey.current !== key || operations.current.get(key)?.pending) return
+    if (!available || !interactive || !canInteract() || selectionOwner.current.key !== key || operations.current.get(key)?.pending) return
     const state = readComposerDraft(key).state
     if (!threadId && (state.phase === 'submitting' || state.phase === 'accepted' || state.phase === 'unknown')) return
     const draft = updateComposerDraft(key, (current) => current.draftId ? current : { ...current, draftId: crypto.randomUUID() })
@@ -72,18 +76,20 @@ export function useComposerAttachments(
     return { cwd: root, draftId: draft.draftId, ...(threadId ? { threadId } : {}), ...(task ? { task } : {}) }
   }
 
-  async function operate(action: (bound: DraftTarget) => Promise<void>, retry?: () => void): Promise<boolean> {
+  async function operate(
+    action: AttachmentAction, run: (bound: DraftTarget) => Promise<void>, retry?: () => void,
+  ): Promise<boolean> {
     const bound = target()
     if (!bound) return false
     activeAttachmentOperations += 1
-    setOperation({ pending: true })
+    setOperation({ ...action, pending: true })
     try {
-      await action(bound)
+      await run(bound)
       setOperation(idle)
       return true
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      setOperation({ pending: false, error: normalizeFeedbackDiagnostic(message), retry })
+      setOperation({ ...action, pending: false, error: normalizeFeedbackDiagnostic(message), retry })
       return false
     } finally {
       activeAttachmentOperations = Math.max(0, activeAttachmentOperations - 1)
@@ -97,7 +103,7 @@ export function useComposerAttachments(
   }
 
   function addFiles(files: readonly File[]): Promise<boolean> {
-    return operate(async (bound) => {
+    return operate({ kind: 'add' }, async (bound) => {
       const candidates = files.map(file => ({
         type: file.type.startsWith('image/') ? 'image' as const : 'file' as const,
         mimeType: file.type || 'application/octet-stream', sizeBytes: file.size,
@@ -111,7 +117,7 @@ export function useComposerAttachments(
   }
 
   function addPastedText(text: string): Promise<boolean> {
-    return operate(async (bound) => {
+    return operate({ kind: 'add' }, async (bound) => {
       const bytes = encoder.encode(text)
       const existing = readComposerDraft(key).attachments
       const error = conversationAttachmentLimitError([...existing, { type: 'file', mimeType: 'text/plain', sizeBytes: bytes.byteLength }])
@@ -125,7 +131,7 @@ export function useComposerAttachments(
     const current = (): boolean => selectionOwner.current === owner && canInteract() && isCurrent()
     if (!current()) return false
     let added = false
-    const ok = await operate(async bound => {
+    const ok = await operate({ kind: 'add' }, async bound => {
       const result = await api.conversationAttachmentStage({ ...bound, knowledge })
       if (!current()) {
         if (result.ok) await api.conversationAttachmentRelease({ ...bound, attachmentId: result.attachment.id })
@@ -140,7 +146,7 @@ export function useComposerAttachments(
 
   async function pick(): Promise<boolean> {
     let selected = false
-    const ok = await operate(async (bound) => {
+    const ok = await operate({ kind: 'add' }, async (bound) => {
       const result = await api.conversationAttachmentPick(bound)
       if (!result.ok) throw new Error(result.error)
       selected = result.attachments.length > 0
@@ -150,7 +156,7 @@ export function useComposerAttachments(
   }
 
   function remove(attachmentId: string): Promise<boolean> {
-    return operate(async (bound) => {
+    return operate({ kind: 'remove', attachmentId }, async (bound) => {
       const result = await api.conversationAttachmentRelease({ ...bound, attachmentId })
       if (!result.ok) throw new Error(result.error)
       updateComposerDraft(key, current => ({

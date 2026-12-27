@@ -1,5 +1,5 @@
-import { lazy, Suspense, useState, type JSX } from 'react'
-import { Modal } from '@/my/ui'
+import { lazy, useState, type JSX } from 'react'
+import { LazyStage, Modal, useRetainedValue } from '@/my/ui'
 import type { GitWorkbenchTab } from './GitWorkbench'
 import type { GitRepoChoice } from './types'
 
@@ -45,27 +45,26 @@ export function CommitHistoryModal({
   if (open !== prevOpen) {
     setPrevOpen(open)
     if (open) {
+      setSelectedOverride(null)
       setLockedInitialTab(initialTab)
       setOpenVersion((value) => value + 1)
     }
   }
 
-  const effectiveRoot = selectedOverride ?? root
+  const repository = useRetainedValue(open ? { root: selectedOverride ?? root } : null)
+  const effectiveRoot = repository?.root ?? null
 
   return (
     <Modal
       open={open}
       placement="center"
       width="min(1160px, 92vw)"
-      onClose={() => {
-        setSelectedOverride(null)
-        onClose()
-      }}
+      onClose={onClose}
       ariaLabel="Git 提交历史与工作区"
     >
       {(effectiveRoot || onPickRepo) && (
         <div className="my-git-history-modal-shell">
-          <Suspense fallback={<div role="status" className="my-item-description">正在加载 Git 工作区…</div>}>
+          <LazyStage variant="page" animateOnlyAfterLoad label="加载 Git 工作区">
             <GitWorkbench
               key={`${effectiveRoot ?? 'empty'}:${openVersion}`}
               root={effectiveRoot}
@@ -82,12 +81,9 @@ export function CommitHistoryModal({
                 onClose()
                 onOpenTask?.(taskId)
               }}
-              onClose={() => {
-                setSelectedOverride(null)
-                onClose()
-              }}
+              onClose={onClose}
             />
-          </Suspense>
+          </LazyStage>
         </div>
       )}
     </Modal>

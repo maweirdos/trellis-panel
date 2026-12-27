@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'rea
 import { productTaskApi } from '@/crux/development/product-task-api'
 import { useCrux } from '@/crux/store'
 import { Field, inputClass, textareaClass, Select } from '@/crux/ui'
-import { Button, Checkbox, DisclosureGrid, EmptyState, LazyStage, SearchInput, Segmented, SummaryDisclosure } from '@/my/ui'
+import { Button, Checkbox, DisclosureGrid, EmptyState, LazyStage, Modal, ModalPresence, SearchInput, Segmented, SummaryDisclosure } from '@/my/ui'
 import { TeamMarkdown } from '@/team/TeamMarkdown'
 import { useInteractionGuard } from '@/utils/interaction-scope'
 import { BoundedMap } from '@shared/collections/bounded-map'
@@ -15,7 +15,7 @@ import { workflowDraftFields, type WorkflowFields } from '@shared/workflow/draft
 import { CollaborationPolicyEditor, CollaborationPolicySummary, collaborationPolicyError } from './CollaborationPolicyEditor'
 import { CorrectionLessonQueue } from './CorrectionLessonQueue'
 import { ExecutionDefinitionPreview, WorkflowAction, WorkflowDifferences } from './WorkflowComposer'
-import { GovernanceRecovery, useGovernanceCommands } from './governance-state'
+import { GovernanceActivity, GovernanceRecovery, useGovernanceCommands } from './governance-state'
 
 export type GovernanceLessonSource = Pick<GovernanceLessonOrigin, 'task' | 'artifact'> & { title: string }
 export type GovernanceEditorDraft = { base: GovernancePackage | null; epoch: string; title: string; text: string; settings: GovernanceSettings; maintainerIds: string[]; approverIds: string[]; localId?: string; generated?: WorkflowFields; description?: string;
@@ -67,7 +67,8 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
   }
   const [preview, setPreview] = useState<{ version: GovernanceVersion; text: string; pkg: GovernancePackage; epoch: string;
     versions?: { versionId: string; number: number }[] } | null>(null)
-  const [withdraw, setWithdraw] = useState<GovernancePackage | null>(null), [reason, setReason] = useState('')
+  const [withdraw, setWithdraw] = useState<{ packageId: string; revision: number; published: GovernanceVersion; epoch: string } | null>(null)
+  const [reason, setReason] = useState('')
   const [selecting, setSelecting] = useState(false), [sourceReady, setSourceReady] = useState(false)
   const [lessonRefresh, setLessonRefresh] = useState(0)
   const [query, setQuery] = useState(''), [viewMode, setViewMode] = useState<'auto' | 'flat' | 'tree'>('auto')
@@ -91,7 +92,7 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
     } catch { if (generation === alive.current) setError('空间规则暂不可用，请重试。') }
     finally { if (generation === alive.current && requestId === loadId.current) setLoading(false) }
   }
-  const commands = useGovernanceCommands(api, { workspaceKey, spaceId, lane: 'governance' }, () => { void load(); setWithdraw(null); setReason('') })
+  const commands = useGovernanceCommands(api, { workspaceKey, spaceId, lane: 'governance' }, () => { void load(); setWithdraw(null) })
   useEffect(() => { alive.current++; void load(); return () => { alive.current++; selectId.current++ } }, [api, workspaceKey, spaceId, active])
   const editing = !!editor && active && !accessLocked
   const focusEditor = useRef(false)
@@ -138,6 +139,13 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
     setPreview(null)
   }
   const locked = !active || loading || selecting || commands.locked || Boolean(error) || accessLocked
+  const confirmWithdrawal = (): void => {
+    if (!owns() || locked || !withdraw || !reason.trim()) return
+    void commands.submit({
+      action: 'withdrawVersion', commandId: crypto.randomUUID(), expectedEpoch: withdraw.epoch, spaceId,
+      packageId: withdraw.packageId, expectedRevision: withdraw.revision, versionId: withdraw.published.versionId, reason
+    })
+  }
   const saveIssue = ((): string => {
     if (!editor) return ''
     if (stale) return '请先比较当前版本'
@@ -236,7 +244,11 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
     const editable = canManage || pkg.maintainerIds.includes(actorId), publisher = pkg.approverIds.includes(actorId)
     const overlap = overlaps.get(pkg.packageId)
     const scopePaths = pkg.draft.settings.kind === 'rule' ? pkg.draft.settings.applicability.paths.slice(0, 2).join('、') : ''
-    return <li key={pkg.packageId} className="flex min-w-0 flex-wrap items-center gap-3 py-3"><span className="text-my-tertiary">{pkg.kind === 'rule' ? <BookOpen size={17} /> : <GitBranch size={17} />}</span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><span className="my-item-title min-w-0 break-words">{pkg.draft.title}</span><span className="my-chip text-my-secondary">{statusLabel[pkg.status]}</span>{pkg.draft.settings.kind === 'rule' && <span className="text-my-xs tabular-nums text-my-tertiary">{pkg.draft.settings.obligation === 'required' ? '必需' : '建议'} · 优先级 {pkg.draft.settings.priority}</span>}{overlap && <span title={overlap.reason} className="my-chip text-my-warning-text">{overlap.kind === 'conflict-key' ? '同冲突键' : '疑似重叠'}</span>}</div><p className="mt-1 truncate text-my-xs text-my-tertiary">草稿 v{pkg.draft.number}{pkg.published ? ` · 已发布 v${pkg.published.number}` : ' · 尚未发布'}{scopePaths ? ` · ${scopePaths}` : ''}</p></div><div className="flex w-full flex-wrap gap-1 sm:w-auto"><Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => void select(pkg, false)}>查看草稿</Button>{pkg.published && <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => void select(pkg, false, pkg.published?.versionId)}>已发布正文</Button>}{editable && <><Button size="sm" disabled={locked || !!editor} onClick={() => void select(pkg, true)}>{lessonSource ? '选择此规范' : '编辑'}</Button>{pkg.status === 'draft' && <Button size="sm" disabled={locked || !!editor} onClick={() => mutate(pkg, 'submit')}>提交评审</Button>}</>}{publisher && pkg.status === 'review' && <Button size="sm" variant="soft" disabled={locked || !!editor} onClick={() => mutate(pkg, 'publish')}>批准并发布</Button>}{!lessonSource && (canManage || pkg.ownerId === actorId) && pkg.published && pkg.status !== 'disabled' && <Button size="sm" variant="ghost" disabled={locked || !!editor} onClick={() => mutate(pkg, 'disable')}>停用</Button>}{!lessonSource && (canManage || pkg.ownerId === actorId) && pkg.published && !pkg.withdrawnVersionIds.includes(pkg.published.versionId) && <Button size="sm" variant="ghost" disabled={locked || !!editor} onClick={() => { setWithdraw(pkg); setReason('') }}>撤回版本</Button>}</div></li>
+    return <li key={pkg.packageId} className="flex min-w-0 flex-wrap items-center gap-3 py-3"><span className="text-my-tertiary">{pkg.kind === 'rule' ? <BookOpen size={17} /> : <GitBranch size={17} />}</span><div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><span className="my-item-title min-w-0 break-words">{pkg.draft.title}</span><span className="my-chip text-my-secondary">{statusLabel[pkg.status]}</span>{pkg.draft.settings.kind === 'rule' && <span className="text-my-xs tabular-nums text-my-tertiary">{pkg.draft.settings.obligation === 'required' ? '必需' : '建议'} · 优先级 {pkg.draft.settings.priority}</span>}{overlap && <span title={overlap.reason} className="my-chip text-my-warning-text">{overlap.kind === 'conflict-key' ? '同冲突键' : '疑似重叠'}</span>}</div><p className="mt-1 truncate text-my-xs text-my-tertiary">草稿 v{pkg.draft.number}{pkg.published ? ` · 已发布 v${pkg.published.number}` : ' · 尚未发布'}{scopePaths ? ` · ${scopePaths}` : ''}</p></div><div className="flex w-full flex-wrap gap-1 sm:w-auto"><Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => void select(pkg, false)}>查看草稿</Button>{pkg.published && <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => void select(pkg, false, pkg.published?.versionId)}>已发布正文</Button>}{editable && <><Button size="sm" disabled={locked || !!editor} onClick={() => void select(pkg, true)}>{lessonSource ? '选择此规范' : '编辑'}</Button>{pkg.status === 'draft' && <Button size="sm" disabled={locked || !!editor} onClick={() => mutate(pkg, 'submit')}>提交评审</Button>}</>}{publisher && pkg.status === 'review' && <Button size="sm" variant="soft" disabled={locked || !!editor} onClick={() => mutate(pkg, 'publish')}>批准并发布</Button>}{!lessonSource && (canManage || pkg.ownerId === actorId) && pkg.published && pkg.status !== 'disabled' && <Button size="sm" variant="ghost" disabled={locked || !!editor} onClick={() => mutate(pkg, 'disable')}>停用</Button>}{!lessonSource && (canManage || pkg.ownerId === actorId) && pkg.published && !pkg.withdrawnVersionIds.includes(pkg.published.versionId) && <Button size="sm" variant="ghost" disabled={locked || !!editor} aria-haspopup="dialog" onClick={() => {
+      if (!pkg.published || !owns()) return
+      setWithdraw({ packageId: pkg.packageId, revision: pkg.revision, published: pkg.published, epoch })
+      setReason('')
+    }}>撤回版本</Button>}</div></li>
   }
   return <section aria-label={lessonSource ? '从任务成果沉淀规范' : '空间规则与流程模板'} className="my-card min-w-0 shrink-0 space-y-4 p-4">
     <header className="flex flex-wrap items-center gap-2">
@@ -407,8 +419,28 @@ function SpaceGovernance({ api, workspaceKey, spaceId, actorId, people, canManag
       </fieldset>
     </form>}
     </LazyStage>
-    {!workflow && withdraw?.published && <div className="space-y-3 rounded-my-base border border-my-line p-3" aria-label="撤回已发布版本"><p className="text-my-sm text-my-primary">撤回「{withdraw.published.title}」v{withdraw.published.number}，采用该版的任务将要求重新审阅。</p><Field label="撤回原因"><textarea className={textareaClass} aria-label="撤回原因" value={reason} maxLength={2000} onChange={event => setReason(event.target.value)} /></Field><div className="flex gap-2"><Button size="sm" variant="danger" disabled={commands.locked || !reason.trim()} onClick={() => { if (withdraw.published) void commands.submit({ action: 'withdrawVersion', commandId: crypto.randomUUID(), expectedEpoch: epoch, spaceId, packageId: withdraw.packageId, expectedRevision: withdraw.revision, versionId: withdraw.published.versionId, reason }) }}>确认撤回</Button><Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => setWithdraw(null)}>取消</Button></div></div>}
-    <fieldset disabled={!active}><GovernanceRecovery commands={commands.pending.length ? commands : { ...commands, notice: '' }} /></fieldset>
+    {!withdraw && <fieldset disabled={!active}><GovernanceRecovery commands={commands} /></fieldset>}
+    <ModalPresence value={withdraw}>{target => <Modal open={!!withdraw} placement="center" width={460}
+      ariaLabel="撤回已发布版本" onClose={() => { if (!commands.busy) setWithdraw(null) }}>
+      <div className="my-scrollbar max-h-[var(--my-modal-max-height)] min-w-0 space-y-3 overflow-auto p-4">
+        <h3 className="break-words text-my-title font-medium">撤回「{target.published.title}」v{target.published.number}</h3>
+        {/* craft-ok: risk task-inputs.ts 将采用已撤回规则或流程版本的任务标为需要重审 */}
+        <p className="text-my-sm text-my-warning-text">采用该版的任务将要求重新审阅。</p>
+        <Field label="撤回原因">
+          <textarea className={textareaClass} aria-label="撤回原因" value={reason} rows={3} maxLength={2000}
+            disabled={commands.busy} onChange={event => setReason(event.target.value)} />
+        </Field>
+        <GovernanceRecovery commands={commands} />
+        <div className="flex items-center justify-end gap-2">
+          <div className="flex min-w-0 flex-1">
+            {commands.activity?.action === 'withdrawVersion' && <GovernanceActivity label="撤回中" />}
+          </div>
+          <Button size="sm" variant="ghost" disabled={commands.busy} onClick={() => setWithdraw(null)}>取消</Button>
+          <Button size="sm" variant="danger" disabled={locked || !reason.trim()} aria-busy={commands.activity?.action === 'withdrawVersion'}
+            onClick={confirmWithdrawal}>确认撤回</Button>
+        </div>
+      </div>
+    </Modal>}</ModalPresence>
   </section>
 }
 

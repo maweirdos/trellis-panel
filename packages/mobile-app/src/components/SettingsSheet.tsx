@@ -1,7 +1,6 @@
 import { Unlink } from 'lucide-react'
 import { useState, type JSX } from 'react'
 import { endpointKindLabel } from '@mobile/lib/format'
-import { isNativeCapacitor } from '@mobile/native/bridge'
 import {
   useMobileStore,
   type MobileDensityPref,
@@ -48,7 +47,6 @@ export function SettingsSheet(): JSX.Element {
       open={open}
       onClose={() => setOpen(false)}
       title="移动端外观与偏好"
-      subtitle={isNativeCapacitor() ? 'Crux Mobile 原生客户端' : 'Crux Mobile Web / PWA'}
     >
       <div className="flex flex-col gap-4">
         {/* Appearance */}
@@ -98,7 +96,6 @@ export function SettingsSheet(): JSX.Element {
             <div className="flex min-h-[52px] items-center justify-between gap-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="my-item-title">触觉反馈</div>
-                <div className="my-item-description">审批放行、发送指令与切换标签时提供轻震反馈</div>
               </div>
               <Switch
                 checked={hapticsEnabled}
@@ -110,7 +107,6 @@ export function SettingsSheet(): JSX.Element {
             <div className="flex min-h-[52px] items-center justify-between gap-3 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="my-item-title">代码友好输入</div>
-                <div className="my-item-description">关闭系统自动纠错、首字母大写与智能引号</div>
               </div>
               <Switch
                 checked={codeFriendlyInput}
@@ -130,9 +126,7 @@ export function SettingsSheet(): JSX.Element {
                 value={draftName}
                 onChange={(e) => setDraftName(e.target.value)}
                 onBlur={() => setDeviceName(draftName)}
-                placeholder="例如：我的 iPhone"
               />
-              <div className="my-item-description">下次扫码配对时将显示在桌面端已配对设备列表中</div>
             </div>
           </div>
         </section>
@@ -161,8 +155,8 @@ export function SettingsSheet(): JSX.Element {
               )}
               <div className="pt-1">
                 <HoldToConfirmButton
+                  key={activeHost.hostId}
                   variant="danger"
-                  holdDurationMs={420}
                   confirmHint="长按 0.4s 解除此主机配对"
                   onConfirm={() => {
                     void unpairHost(activeHost.hostId)

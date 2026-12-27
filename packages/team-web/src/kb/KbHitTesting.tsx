@@ -1,5 +1,5 @@
 import { ChevronDown, Crosshair, Play, Search } from 'lucide-react'
-import { useState, type JSX } from 'react'
+import { useEffect, useRef, useState, type JSX } from 'react'
 import {
   kbEvidenceLevelLabel,
   type KbCollection,
@@ -8,7 +8,7 @@ import {
   type KbSearchResponse
 } from '@shared/kb-v2'
 import { kbSearch, type KbRequestContext } from '@team-web/api'
-import { Button, Dropdown, DropdownItem, EmptyState, Segmented, SignalMeter } from '@workspace/controls/ui'
+import { Button, Dropdown, DropdownItem, EmptyState, LazyStage, Segmented, SignalMeter } from '@workspace/controls/ui'
 import {
   kbFormatIcon,
   kbModeShortLabel,
@@ -18,6 +18,7 @@ import {
 
 export interface KbHitTestingProps {
   ctx: KbRequestContext
+  knowledgeRevision: number
   collections: KbCollection[]
   onOpenHit: (hit: KbSearchHit) => void
 }
@@ -25,38 +26,50 @@ export interface KbHitTestingProps {
 const TOP_K_OPTIONS = [5, 10, 20] as const
 const MIN_SCORE_OPTIONS = [0, 0.2, 0.4] as const
 
-export function KbHitTesting({ ctx, collections, onOpenHit }: KbHitTestingProps): JSX.Element {
+export function KbHitTesting({ ctx, knowledgeRevision, collections, onOpenHit }: KbHitTestingProps): JSX.Element {
   const [query, setQuery] = useState('')
   const [mode, setMode] = useState<KbRetrievalMode>('hybrid')
   const [collectionId, setCollectionId] = useState<string>('all')
   const [topK, setTopK] = useState<number>(8)
   const [minScore, setMinScore] = useState<number>(0)
-  const [running, setRunning] = useState(false)
-  const [error, setError] = useState('')
-  const [response, setResponse] = useState<KbSearchResponse | null>(null)
   const [history, setHistory] = useState<string[]>([])
+  const [result, setResult] = useState<{
+    key: string
+    response?: KbSearchResponse
+    error?: string
+  } | null>(null)
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [knowledgeRevision])
 
   const activeCollection = collections.find((c) => c.id === collectionId)
+  const testKey = (text: string): string => JSON.stringify([knowledgeRevision, text.trim(), mode, collectionId, topK, minScore])
+  const current = result?.key === testKey(query) ? result : null
+  const response = current?.response
+  const error = current?.error
+  const running = Boolean(current && !response && !error)
 
   const runTest = async (overrideQuery?: string): Promise<void> => {
     const text = (overrideQuery ?? query).trim()
-    if (!text || running) return
-    setRunning(true)
-    setError('')
+    const key = testKey(text)
+    if (!text || (running && current?.key === key)) return
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    setResult({ key })
     try {
-      const result = await kbSearch(ctx, {
+      const reply = await kbSearch({ ...ctx, signal: controller.signal }, {
         query: text,
         mode,
         collectionIds: collectionId === 'all' ? undefined : [collectionId],
         topK,
         minScore
       })
-      setResponse(result.response)
+      if (controller.signal.aborted) return
+      setResult({ key, response: reply.response })
       setHistory((prev) => [text, ...prev.filter((item) => item !== text)].slice(0, 6))
     } catch (err) {
-      setError(err instanceof Error ? err.message : '检索失败')
-    } finally {
-      setRunning(false)
+      if (controller.signal.aborted) return
+      setResult({ key, error: err instanceof Error && err.message ? err.message : '检索失败' })
     }
   }
 
@@ -81,14 +94,13 @@ export function KbHitTesting({ ctx, collections, onOpenHit }: KbHitTestingProps)
             </Segmented>
           </div>
           <textarea
-            className="my-input"
+            className="my-input resize-none my-scrollbar"
             rows={4}
             value={query}
-            placeholder="输入问题或关键词…"
             aria-label="检索测试输入"
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+              if (!e.nativeEvent.isComposing && (e.metaKey || e.ctrlKey) && e.key === 'Enter') {
                 e.preventDefault()
                 void runTest()
               }
@@ -214,14 +226,13 @@ export function KbHitTesting({ ctx, collections, onOpenHit }: KbHitTestingProps)
         <Button
           variant="primary"
           size="sm"
+          aria-busy={running}
           disabled={running || !query.trim()}
           onClick={() => void runTest()}
         >
           <Play size={13} aria-hidden="true" />
           <span>{running ? '检索中…' : '测试命中'}</span>
         </Button>
-
-        {error && <p role="alert" className="text-my-xs text-my-danger-text">{error}</p>}
 
         {history.length > 0 && (
           <div className="space-y-1.5 pt-2">
@@ -245,16 +256,21 @@ export function KbHitTesting({ ctx, collections, onOpenHit }: KbHitTestingProps)
         )}
       </div>
 
-      <div className="tw-kb-hit-results my-scrollbar">
-        {!response ? (
+      <LazyStage contentClassName="tw-kb-hit-results my-scrollbar" loading={running} label="正在检索" animateOnlyAfterLoad>
+        {error ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 text-my-sm text-my-danger-text">
+            <span>{error}</span>
+            <Button variant="outline" size="sm" onClick={() => void runTest()}>重试</Button>
+          </div>
+        ) : !response ? (
           <EmptyState
-            size="page"
+            size="compact"
             icon={<Crosshair size={18} aria-hidden="true" />}
-            title="输入关键词测试召回"
+            title="尚未检索"
           />
         ) : !response.hits.length ? (
           <EmptyState
-            size="page"
+            size="compact"
             icon={<Search size={18} aria-hidden="true" />}
             title="未命中片段"
           />
@@ -333,7 +349,7 @@ export function KbHitTesting({ ctx, collections, onOpenHit }: KbHitTestingProps)
             </div>
           </div>
         )}
-      </div>
+      </LazyStage>
     </div>
   )
 }

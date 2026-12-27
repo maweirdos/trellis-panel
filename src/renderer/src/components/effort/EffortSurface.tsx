@@ -1,13 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, type JSX } from 'react'
+import { useLayoutEffect, useRef, type JSX } from 'react'
 import type { EffortEmblemStyle } from '@/crux/collaboration-platform-store'
-import { MOTION_NORMAL_MS, prefersReducedMotion } from '@/my/motion'
+import { MOTION_FAST_MS, MOTION_NORMAL_MS, MOTION_SLOW_MS, prefersReducedMotion } from '@/my/motion'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import { materialPainters } from './effort-materials'
 import type { EffortMoment, EffortPainter, Rgb } from './effort-painter'
 import { pixelPainters } from './effort-pixels'
 
-const WAKE_MS = 420
-/** Left alone, the picture rests this long between frames, about 60 a second; under the pointer it follows the display. */
-const AMBIENT_MS = 11
+/** Ambient art targets 60 Hz. Direct manipulation always follows the display. */
+const AMBIENT_FRAME_MS = 1000 / 60
+const motionPreference = window.matchMedia('(prefers-reduced-motion: reduce)')
 const painters: Record<EffortEmblemStyle, EffortPainter> = { ...pixelPainters, ...materialPainters }
 
 const swatch = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true })
@@ -27,14 +28,8 @@ function numbers(colour: string): Rgb {
   return resolved
 }
 
-export interface EffortTravel {
-  position: number
-  repaint?: () => void
-}
-
 interface EffortSurfaceProps {
   kind: EffortEmblemStyle
-  travel: { readonly current: EffortTravel }
   count: number
   scale: number
   level: number
@@ -49,13 +44,10 @@ interface EffortSurfaceProps {
   tint: string
 }
 
-function fit(canvas: HTMLCanvasElement, ratio: number): CanvasRenderingContext2D | null {
+function fit(canvas: HTMLCanvasElement, ratio: number): void {
   const width = Math.round(canvas.clientWidth * ratio)
   const height = Math.round(canvas.clientHeight * ratio)
   if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height }
-  const context = canvas.getContext('2d')
-  context?.clearRect(0, 0, width, height)
-  return context
 }
 
 function copyOf(canvas: HTMLCanvasElement): OffscreenCanvas {
@@ -69,133 +61,174 @@ export function EffortSurface(props: EffortSurfaceProps): JSX.Element {
   const field = useRef<HTMLCanvasElement>(null)
   const glyph = useRef<HTMLCanvasElement>(null)
   const latest = useRef(props)
-  latest.current = props
-  const impulse = useRef({ surge: 0, level: props.level })
+  const repaint = useRef<() => void>()
+  const interactive = useInteractionActive()
 
   useLayoutEffect(() => {
-    if (impulse.current.level !== props.level) impulse.current = { surge: 1, level: props.level }
-    props.travel.current.repaint?.()
-  }, [props.level, props.kind, props.count, props.scale, props.target, props.awake, props.running, props.active, props.tint])
+    latest.current = props
+    repaint.current?.()
+  }, [props.level, props.kind, props.count, props.scale, props.target, props.awake, props.running, props.handled, props.active, props.tint])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const groove = field.current
     const knob = glyph.current
-    if (!groove || !knob) return
-    const travel = props.travel.current
-    const moment: EffortMoment = { clock: 0, life: 0, wake: latest.current.awake ? 1 : 0, power: 0, gaze: 0, sway: 0, surge: 0 }
+    const rail = groove?.closest('.ef-rail')
+    if (!interactive || !groove || !knob || !rail) return
+    const grooveContext = groove.getContext('2d')
+    const knobContext = knob.getContext('2d')
+    if (!grooveContext || !knobContext) return
+
+    // These declarations are live. CSS steers fill, thumb and canvas from one interruptible position.
+    const tint = getComputedStyle(groove)
+    const face = getComputedStyle(knob)
+    const moment: EffortMoment = { clock: 0, life: 0, wake: Number(latest.current.awake), power: 0, gaze: 0, sway: 0, surge: 0 }
     let swing = 0
-    let chosen = latest.current.active ? 1 : 0
-    let painted = ''
+    let chosen = Number(latest.current.active)
+    let level = latest.current.level
     let shown = latest.current.kind
     let former: { groove: OffscreenCanvas; knob: OffscreenCanvas; since: number } | null = null
     let reach = 0
     let ahead = 0
-    let before = travel.position
+    let before = level
     let frame = 0
-    let pause = 0
     let last = 0
     let until = 0
-    let visible = true
+    let ambientDue = 0
+    let ratio = 0
+    let visible = false
+    let reduced = false
 
-    const advance = (elapsed: number): void => {
+    const advance = (elapsed: number, position: number): void => {
       const { target, scale, running, awake, active } = latest.current
-      const reduced = prefersReducedMotion()
-      const ease = (rate: number): number => reduced ? 1 : 1 - Math.exp(-elapsed * rate)
-      const { position } = travel
-      const shock = impulse.current
-      shock.surge = reduced ? 0 : shock.surge * Math.exp(-elapsed * 3.4)
-      moment.surge = shock.surge
+      const dt = elapsed / 1000
+      const approach = (value: number, goal: number, duration: number): number => {
+        const rest = (value - goal) * 0.01 ** (elapsed / duration)
+        return reduced || Math.abs(rest) < 0.001 ? goal : goal + rest
+      }
+      if (level !== latest.current.level) {
+        level = latest.current.level
+        moment.surge = 1
+      }
+      moment.surge = approach(moment.surge, 0, MOTION_SLOW_MS)
       moment.power = Math.min(1, position / Math.max(1, scale - 1))
-      moment.life += ((running ? 1 : 0) - moment.life) * ease(running ? 9 : 4.5)
-      chosen += ((active ? 1 : 0) - chosen) * ease(11)
-      moment.wake += ((awake ? 1 : 0) - moment.wake) * ease(awake ? 16 : 7)
-      moment.clock += elapsed * (0.55 + moment.power ** 1.5 * 1.1) * (1 + shock.surge * 1.6) * moment.life
-      if (target !== null) ahead = reach < 0.05 ? target : ahead + (target - ahead) * ease(20)
-      reach += ((target === null ? 0 : 1) - reach) * ease(14)
-      const speed = elapsed > 0 && !reduced ? Math.max(-12, Math.min(12, (position - before) / elapsed)) : 0
-      swing += (-170 * moment.sway - 7.5 * swing + speed * 22) * elapsed
-      moment.sway = reduced ? 0 : Math.max(-1.2, Math.min(1.2, moment.sway + swing * elapsed))
-      const heading = Math.abs(position - before) > 0.002 ? Math.sign(position - before)
+      moment.life = approach(moment.life, Number(running && !reduced), MOTION_NORMAL_MS)
+      chosen = approach(chosen, Number(active), MOTION_NORMAL_MS)
+      moment.wake = approach(moment.wake, Number(awake), MOTION_FAST_MS)
+      moment.clock += dt * (0.55 + moment.power ** 1.5 * 1.1) * (1 + moment.surge * 1.6) * moment.life
+      if (target !== null) ahead = reach === 0 ? target : approach(ahead, target, MOTION_FAST_MS)
+      reach = approach(reach, Number(target !== null), MOTION_FAST_MS)
+      const speed = dt > 0 ? Math.max(-12, Math.min(12, (position - before) / dt)) : 0
+      swing += (-170 * moment.sway - 7.5 * swing + speed * 22) * dt
+      moment.sway = Math.max(-1.2, Math.min(1.2, moment.sway + swing * dt))
+      if (reduced || Math.abs(moment.sway) + Math.abs(swing) * 0.08 < 0.01) {
+        swing = 0
+        moment.sway = 0
+      }
+      const heading = Math.abs(position - before) > 0.002 && !reduced ? Math.sign(position - before)
         : target !== null && target !== Math.round(position) ? Math.sign(target - position)
           : Math.round(Math.sin(moment.clock * 0.9) * 0.9) * moment.life
       before = position
-      moment.gaze += (heading - moment.gaze) * ease(12)
-    }
-
-    const settled = (): boolean => {
-      const { awake, target, active } = latest.current
-      return Math.abs(chosen - (active ? 1 : 0)) < 0.01 && Math.abs(moment.wake - (awake ? 1 : 0)) < 0.01 && moment.life < 0.01 && moment.surge < 0.01
-        && Math.abs(reach - (target === null ? 0 : 1)) < 0.01 && (target === null || Math.abs(ahead - target) < 0.01) && Math.abs(moment.sway) + Math.abs(swing) * 0.08 < 0.01
+      moment.gaze = approach(moment.gaze, heading, MOTION_FAST_MS)
     }
 
     const draw = (now: number): void => {
       frame = 0
-      advance(Math.min(0.05, Math.max(0, now - last) / 1000))
-      last = now
+      if (!visible || document.hidden) return
+      if (now < ambientDue) {
+        frame = requestAnimationFrame(draw)
+        return
+      }
       const { kind, count, running, handled } = latest.current
       if (kind !== shown) {
         shown = kind
-        former = painted && !prefersReducedMotion() ? { groove: copyOf(groove), knob: copyOf(knob), since: now } : null
+        former = last && !reduced ? { groove: copyOf(groove), knob: copyOf(knob), since: now } : null
       }
-      const fading = former ? Math.max(0, 1 - (now - former.since) / MOTION_NORMAL_MS) : 0
+      const fading = former && !reduced ? Math.max(0, 1 - (now - former.since) / MOTION_NORMAL_MS) : 0
       if (fading === 0) former = null
-      const ratio = Math.min(3, devicePixelRatio || 1)
-      const tint = getComputedStyle(groove)
-      const face = getComputedStyle(knob)
+      const pixelRatio = Math.min(3, devicePixelRatio)
+      if (ratio !== pixelRatio) {
+        ratio = pixelRatio
+        fit(groove, ratio)
+        fit(knob, ratio)
+      }
+      if (!groove.width || !knob.width) return
+      const position = Number(tint.getPropertyValue('--ef-position'))
+      // Bound the spring step when resuming after a long pause.
+      advance(Math.min(AMBIENT_FRAME_MS * 3, Math.max(0, now - last)), position)
+      last = now
+      const ink = tint.color
       const glow = tint.getPropertyValue('--ef-glow')
       const paper = numbers(face.getPropertyValue('--ef-paper'))
-      const picture = [kind, fading, count, travel.position, ahead, reach, chosen, ...Object.values(moment),
-        groove.clientWidth, groove.clientHeight, knob.clientWidth, ratio, tint.color, glow, face.color, paper].join()
-      if (picture !== painted) {
-        const grooveContext = fit(groove, ratio)
-        const knobContext = fit(knob, ratio)
-        if (!grooveContext || !knobContext || knob.width === 0) return
-        painted = picture
-        const inset = groove.height / 2
-        const step = (groove.width - groove.height) / Math.max(1, count - 1)
-        painters[kind].groove({
-          context: grooveContext, moment, ratio, reach, width: groove.width, height: groove.height, knobSize: knob.width,
-          head: inset + travel.position * step, goal: inset + ahead * step, ink: tint.color, glow, dark: paper[0] + paper[1] + paper[2] < 1.5
-        })
-        painters[kind].knob({
-          context: knobContext, moment, size: knob.width, ink: face.color, tone: numbers(tint.color), mist: numbers(glow), paper, active: chosen
-        })
-        if (former) {
-          for (const [context, old] of [[grooveContext, former.groove], [knobContext, former.knob]] as const) {
-            context.globalAlpha = fading * fading * (3 - 2 * fading)
-            context.drawImage(old, 0, 0)
-          }
+      const inset = groove.height / 2
+      const step = (groove.width - groove.height) / Math.max(1, count - 1)
+      grooveContext.clearRect(0, 0, groove.width, groove.height)
+      knobContext.clearRect(0, 0, knob.width, knob.height)
+      grooveContext.globalAlpha = knobContext.globalAlpha = 1
+      painters[kind].groove({
+        context: grooveContext, moment, ratio, reach, width: groove.width, height: groove.height, knobSize: knob.width,
+        head: inset + position * step, goal: inset + ahead * step, ink, glow, dark: paper[0] + paper[1] + paper[2] < 1.5
+      })
+      painters[kind].knob({
+        context: knobContext, moment, size: knob.width, ink: face.color, tone: numbers(ink), mist: numbers(glow), paper, active: chosen
+      })
+      if (former) {
+        for (const [context, old] of [[grooveContext, former.groove], [knobContext, former.knob]] as const) {
+          context.globalAlpha = fading * fading * (3 - 2 * fading)
+          context.drawImage(old, 0, 0, context.canvas.width, context.canvas.height)
         }
       }
-      if (!visible || document.hidden || !(running || former || !settled() || now < until)) return
-      if (handled || former || now < until || moment.surge > 0.01) frame = requestAnimationFrame(draw)
-      else pause = window.setTimeout(() => { pause = 0; frame = requestAnimationFrame(draw) }, AMBIENT_MS)
-    }
-
-    const repaint = (): void => {
-      until = performance.now() + WAKE_MS
-      if (frame) return
-      if (pause) { window.clearTimeout(pause); pause = 0 } else last = performance.now()
+      if (reduced) return
+      const settling = former || now < until || moment.life > 0 || moment.surge > 0 || moment.sway !== 0
+      if (!running && !settling) return
+      if (!handled && !former && now >= until && !moment.surge) {
+        const base = now - ambientDue < AMBIENT_FRAME_MS ? ambientDue : now
+        ambientDue = base + AMBIENT_FRAME_MS
+      } else ambientDue = 0
       frame = requestAnimationFrame(draw)
     }
-    travel.repaint = repaint
-    const resize = new ResizeObserver(repaint)
+
+    const refresh = (): void => {
+      ambientDue = 0
+      if (!visible || document.hidden) {
+        cancelAnimationFrame(frame)
+        frame = 0
+        former = null
+        return
+      }
+      if (!frame) frame = requestAnimationFrame(draw)
+    }
+    const recolour = (): void => {
+      until = performance.now() + MOTION_NORMAL_MS
+      refresh()
+    }
+    repaint.current = recolour
+    const resize = new ResizeObserver(() => { ratio = 0; refresh() })
     resize.observe(groove)
-    const seen = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; if (visible) repaint() })
+    resize.observe(knob)
+    const seen = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; refresh() })
     seen.observe(groove)
-    const theme = new MutationObserver(repaint)
-    theme.observe(groove.closest('.my-root') ?? document.documentElement, { attributeFilter: ['data-my-theme'] })
-    document.addEventListener('visibilitychange', repaint)
+    const changes = new MutationObserver(recolour)
+    const refreshMotion = (): void => {
+      reduced = prefersReducedMotion()
+      changes.disconnect()
+      changes.observe(rail.closest('.my-root') ?? document.documentElement, { attributeFilter: ['data-my-theme'] })
+      // The live loop already reads every pointer position. Static mode only needs a paint on input.
+      if (reduced) changes.observe(rail, { attributeFilter: ['style'] })
+      refresh()
+    }
+    refreshMotion()
+    motionPreference.addEventListener('change', refreshMotion)
+    document.addEventListener('visibilitychange', refresh)
     return () => {
       cancelAnimationFrame(frame)
-      window.clearTimeout(pause)
-      travel.repaint = undefined
+      repaint.current = undefined
       resize.disconnect()
       seen.disconnect()
-      theme.disconnect()
-      document.removeEventListener('visibilitychange', repaint)
+      changes.disconnect()
+      motionPreference.removeEventListener('change', refreshMotion)
+      document.removeEventListener('visibilitychange', refresh)
     }
-  }, [])
+  }, [interactive])
 
   return (
     <>

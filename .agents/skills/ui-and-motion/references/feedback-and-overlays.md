@@ -29,7 +29,7 @@
 
 - **统一底座与 Portal**：全部浮层经所属 App 的 `.my-root` Portal 渲染并使用 `position: fixed`（继承当前主题与密度，防被 `overflow: hidden` 或顶栏裁切），空间不足自动翻转并贴视口 `8px` 安全边夹紧；不透明 `bg-elevated` 表面 + `1px` 细边 + `shadow-overlay-200`，严禁 `backdrop-filter`。
 - **双态进退场与状态同步**：
-  - `Dropdown` / `Select` 进场 `160ms spring`（`7px / 0.965 → transform: none`）、退场 `125ms–130ms exit`；`Tooltip` 悬停首显防抖 `160ms`（`450ms` 内同组相邻控件免等待）、退场 `105ms`；触发按钮统一传 `aria-expanded={open}`，使用 `<Tooltip>` 的元素严禁重复声明原生 `title`。
+  - `Dropdown` / `Select` 进场 `160ms spring`（`7px / 0.965 → transform: none`）、退场 `130ms exit`；`Tooltip` 悬停首显防抖 `160ms`（`450ms` 内同组相邻控件免等待）、退场 `130ms`；触发按钮统一传 `aria-expanded={open}`，使用 `<Tooltip>` 的元素严禁重复声明原生 `title`。
   - 所有下拉菜单共用 `.my-menu-*`（`30px` 行高、`0 8px` 内边距、垂直选项 `2px` 间隙、右侧唯一对勾、可感知 Oklab 悬停混色），前置图标走 `DropdownItem.icon`、后缀走 `trailing`、选中仅传 `selected`。
 - **交互与键盘**：`Tooltip` 只承载纯短说明，有按钮或输入时改用交互式 Popover；触发激活、滚动、resize 或按 `Escape` 时立即隐藏 `Tooltip`；菜单支持方向键、Home/End、首字检索、`Escape` 关闭并归还焦点。
 

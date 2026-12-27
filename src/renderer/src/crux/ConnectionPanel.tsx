@@ -1,8 +1,8 @@
 import './collaboration.css'
 import { Globe } from 'lucide-react'
-import { lazy, Suspense, useRef, useState } from 'react'
+import { lazy, useRef, useState } from 'react'
 import { hasIpc } from '@/api'
-import { Modal } from '@/my/ui'
+import { LazyStage, Modal, NumberTicker } from '@/my/ui'
 import { useCrux } from './store'
 
 const AccountFlow = lazy(() => import('./account/AccountFlow').then(module => ({ default: module.AccountFlow })))
@@ -34,25 +34,25 @@ export function ConnectionPanel({ trigger = 'compact', open: controlledOpen, onO
       ? workspaceContext.projectName ?? '团队组织'
       : workspaceContext.state === 'offline'
         ? `${workspaceContext.projectName ?? '团队组织'} · 离线${workspaceContext.lastConfirmedAt ? ` · 上次同步 ${new Date(workspaceContext.lastConfirmedAt).toLocaleString('zh-CN')}` : ''}`
-        : '登录已过期 · 点击恢复'
+        : '重新登录'
 
   return <>
     {!hideTrigger && <button
       type="button"
       disabled={!hasIpc}
       onClick={() => setOpen(true)}
-      className="flex min-h-8 w-full items-center gap-2 rounded-my-base py-1 text-left text-my-xs text-my-secondary transition-colors duration-100 hover:text-my-primary disabled:cursor-not-allowed disabled:opacity-50"
+      className="flex min-h-8 w-full items-center gap-2 rounded-my-base py-1 text-left text-my-xs text-my-secondary transition-colors duration-fast hover:text-my-primary disabled:cursor-not-allowed disabled:opacity-50"
       aria-label={workspaceContext.state === 'local' ? '登录团队账号或创建组织' : trigger === 'connect' ? '管理账号与组织' : '切换组织或本机模式'}
     >
       <Globe size={15} />
       <span className="min-w-0 flex-1 truncate">{trigger === 'connect' && workspaceContext.state !== 'local' ? '切换组织' : label}</span>
-      {workspaceContext.pendingCount > 0 && <span>{workspaceContext.pendingCount} 待核对</span>}
+      {workspaceContext.pendingCount > 0 && <span><NumberTicker value={workspaceContext.pendingCount} /> 待核对</span>}
     </button>}
     <Modal open={open} onClose={() => {
       if (requestCloseRef.current) requestCloseRef.current()
       else setOpen(false)
     }} fullScreen ariaLabel="账号与组织">
-      <Suspense fallback={<div role="status" className="my-item-description">正在加载账号与组织…</div>}>
+      <LazyStage variant="page" animateOnlyAfterLoad>
         <AccountFlow
           open={open}
           initialStep={initialStep ?? 'organizations'}
@@ -65,7 +65,7 @@ export function ConnectionPanel({ trigger = 'compact', open: controlledOpen, onO
           onSelectWorkspace={selectWorkspace}
           onWorkspaceUpdated={bootstrap}
         />
-      </Suspense>
+      </LazyStage>
     </Modal>
   </>
 }

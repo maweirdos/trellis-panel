@@ -15,7 +15,7 @@ function WorkflowReceiptDisclosure({ hasPending, children }: { hasPending: boole
   useEffect(() => { if (hasPending) setOpen(true) }, [hasPending])
   return <div>
     <button type="button" className="my-item-description inline-flex items-center gap-1 transition-colors hover:text-my-primary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
       <span>停止回执</span>
     </button>
     <DisclosureGrid open={open}>{children}</DisclosureGrid>

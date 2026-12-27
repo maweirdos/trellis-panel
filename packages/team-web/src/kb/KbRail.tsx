@@ -28,7 +28,7 @@ export interface KbRailProps {
   onSelect: (next: KbNavSelection) => void
   collections: KbCollection[]
   stats: KbWorkspaceStats | null
-  materialsCount: number
+  materialsCount: number | null
   kbAvailable: boolean
   syncing: boolean
   mobileOpen: boolean
@@ -96,16 +96,14 @@ export function KbRail({
               <RefreshCw size={14} aria-hidden="true" />
             </button>
           </Tooltip>
-          {mobileOpen && (
-            <button
-              type="button"
-              className="my-icon-control tw-kb-mobile-rail-btn"
-              aria-label="收起目录"
-              onClick={onCloseMobile}
-            >
-              <X size={15} aria-hidden="true" />
-            </button>
-          )}
+          <button
+            type="button"
+            className="my-icon-control tw-kb-mobile-rail-btn"
+            aria-label="收起目录"
+            onClick={onCloseMobile}
+          >
+            <X size={15} aria-hidden="true" />
+          </button>
         </div>
       </div>
 
@@ -130,7 +128,7 @@ export function KbRail({
           >
             <Stamp size={15} aria-hidden="true" />
             <span className="tw-kb-rail-item-label">固定版本</span>
-            <span className="tw-kb-rail-count">{materialsCount}</span>
+            {materialsCount !== null && <span className="tw-kb-rail-count">{materialsCount}</span>}
           </button>
 
           {kbAvailable && (

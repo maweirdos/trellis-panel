@@ -14,7 +14,7 @@ import { BrandMark } from '@/my/BrandMark'
 import { BrandWordmark } from '@/my/BrandWordmark'
 import { projectRootKey } from '@/my/navigation'
 import { useMy } from '@/my/store'
-import { Button } from '@/my/ui'
+import { BrandLoader, Button, DisclosureGrid, LazyStage, useRetainedValue } from '@/my/ui'
 import { useApp } from '@/store'
 import type { CruxSpaceTemplate } from '@shared/crux'
 import type { ResolvedThemeMode } from '@shared/theme'
@@ -94,7 +94,7 @@ export function OnboardingWizard({ onFinish, onDefer, storageUnavailable = false
   const [teamStageVisual, setTeamStageVisual] = useState<TeamStageVisual>(() =>
     useCrux.getState().workspaceContext.state === 'connected' ? 'team-connected' : 'personal'
   )
-  const [teamOriginHost, setTeamOriginHost] = useState('crux.work')
+  const [teamOriginHost, setTeamOriginHost] = useState('')
   const [spaceTemplatePreview, setSpaceTemplatePreview] = useState<CruxSpaceTemplate | null>(null)
   const [teamFooter, setTeamFooter] = useState<TeamFooterSpec>({
     backLabel: '返回',
@@ -224,7 +224,7 @@ export function OnboardingWizard({ onFinish, onDefer, storageUnavailable = false
     return [...list.filter(isReadyExternalAgent), ...list.filter(isAdapterPendingExternalAgent)]
   }, [agents])
 
-  const zeroCli = !agentsLoading && discoveredExternal.length === 0
+  const zeroCli = agents !== null && discoveredExternal.length === 0
   const effectiveTheme: ResolvedThemeMode = (settings?.theme === 'light' || settings?.theme === 'dark' || settings?.theme === 'midnight')
     ? settings.theme
     : activeUiTheme
@@ -433,31 +433,25 @@ export function OnboardingWizard({ onFinish, onDefer, storageUnavailable = false
       ? 'personal-dirs'
       : 'personal-managed'
 
-  const stageTransitionKey = stepId === 'workspace'
-    ? `workspace:${teamStageVisual}`
-    : stepId === 'directory'
-      ? `directory:${directoryStageMode}`
-      : `${stepId}:${zeroCli ? 'zero' : 'cli'}`
-
+  const problem = error || (storageUnavailable ? '暂时无法保存引导进度，完成时会重试。' : null)
+  const visibleProblem = useRetainedValue(problem)
   const primaryLabel = useMemo(() => {
-    if (finishing) return '正在进入…'
     if (stepId === 'appearance' || stepId === 'agents') return '继续'
     if (stepId === 'workspace') return teamFooter.primaryLabel
     if (isTeamDirectoryStep) {
       return selectedSpaceRepo ? '绑定仓库并进入空间' : '进入团队空间'
     }
     return selectedPersonalDir ? '接入目录并开始' : '开始使用 crux'
-  }, [finishing, stepId, teamFooter.primaryLabel, isTeamDirectoryStep, selectedSpaceRepo, selectedPersonalDir])
+  }, [stepId, teamFooter.primaryLabel, isTeamDirectoryStep, selectedSpaceRepo, selectedPersonalDir])
 
+  const authenticating = stepId === 'workspace' && teamSubView === 'auth'
   const footer = (
     <div className="ob-footer-row">
-      {stepId === 'appearance' ? (
-        <span className="ob-footer-note">所有数据默认仅保存在本机</span>
-      ) : stepId === 'workspace' && teamFooter.secondaryAction ? (
+      {stepId === 'workspace' && teamFooter.secondaryAction ? (
         <Button variant="ghost" disabled={busy} onClick={teamFooter.secondaryAction.onClick}>
           {teamFooter.secondaryAction.label}
         </Button>
-      ) : (
+      ) : stepId !== 'appearance' && (
         <Button variant="ghost" disabled={busy} onClick={handleFooterBack}>
           <ChevronLeft size={15} />
           {stepId === 'workspace' ? teamFooter.backLabel : '返回'}
@@ -465,11 +459,15 @@ export function OnboardingWizard({ onFinish, onDefer, storageUnavailable = false
       )}
       <Button
         variant="primary"
+        data-auth={authenticating || undefined}
+        aria-busy={busy}
+        aria-label={finishing ? '正在进入' : undefined}
         disabled={busy || (stepId === 'workspace' && Boolean(teamFooter.primaryDisabled))}
+        onKeyDown={event => { if (event.key === 'Enter' && event.repeat) event.preventDefault() }}
         onClick={handleFooterPrimary}
       >
-        {primaryLabel}
-        {!finishing && <ChevronRight size={15} />}
+        <span className="truncate">{primaryLabel}</span>
+        {finishing || (authenticating && childBusy) ? <BrandLoader size={15} /> : <ChevronRight size={15} />}
       </Button>
     </div>
   )
@@ -485,7 +483,6 @@ export function OnboardingWizard({ onFinish, onDefer, storageUnavailable = false
       stage={
         <OnboardingStage
           step={stepId}
-          transitionKey={stageTransitionKey}
           agentItems={stageAgentItems}
           directorySlots={stageDirSlots}
           teamVisual={teamStageVisual}
@@ -495,27 +492,26 @@ export function OnboardingWizard({ onFinish, onDefer, storageUnavailable = false
         />
       }
     >
-      {(error || storageUnavailable) && (
+      <DisclosureGrid open={Boolean(problem)}>
         <div role="alert" className="ob-error-banner">
-          <p>{error || '暂时无法保存引导进度，完成时会重试。'}</p>
+          <p>{visibleProblem}</p>
           {storageUnavailable && (
             <Button variant="ghost" size="sm" disabled={busy} onClick={onDefer}>
               稍后在设置中打开
             </Button>
           )}
         </div>
-      )}
+      </DisclosureGrid>
 
       {stepId === 'appearance' && (
         <div className="ob-step-block" key="step-appearance">
-          <div className="ob-brand-lockup" role="img" aria-label="crux">
+          <div className="ob-brand-lockup" data-startup-brand-target role="img" aria-label="crux">
             <BrandMark size={24} />
             <span className="ob-brand-wordmark">
               <BrandWordmark width={56} />
             </span>
           </div>
-          <h1 className="ob-step-title">选个顺眼的外观</h1>
-          <p className="ob-step-desc">随时可在设置中切换。</p>
+          <h1 className="ob-step-title">界面外观</h1>
 
           <div className="ob-cindy-grid" role="radiogroup" aria-label="界面外观">
             {THEME_CHOICES.map(({ id, label }) => {
@@ -558,7 +554,13 @@ export function OnboardingWizard({ onFinish, onDefer, storageUnavailable = false
       )}
 
       {stepId === 'agents' && (
-        <div key="step-agents">
+        <LazyStage
+          layout="flow"
+          variant="page"
+          className="ob-agent-stage"
+          loading={agents === null}
+          label="正在发现本机智能体"
+        >
           <AgentDiscoveryStep
             agents={agents}
             loading={agentsLoading}
@@ -572,7 +574,7 @@ export function OnboardingWizard({ onFinish, onDefer, storageUnavailable = false
             onSelectPiProvider={setSelectedPiProviderId}
             onBusyChange={setChildBusy}
           />
-        </div>
+        </LazyStage>
       )}
 
       {stepId === 'workspace' && (

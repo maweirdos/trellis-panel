@@ -1,10 +1,12 @@
 import { BookOpen, CheckCircle2, ChevronRight, FileText, Send } from 'lucide-react'
-import { useId, useState, type JSX } from 'react'
+import { useContext, useId, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { Field, inputClass, textareaClass } from '@/crux/ui'
 import { Button, DisclosureGrid, SummaryDisclosure, Tabs } from '@/my/ui'
 import { TeamMarkdown } from '@/team/TeamMarkdown'
 import type { TeamTaskMaterialView } from '@shared/team-task-materials'
+import { useEscLayer } from '@workspace/controls/use-esc-layer'
 import { TASK_MATERIAL_LABELS, taskMaterialTime } from '@workspace/collaboration/task-materials/material-presentation'
+import { TaskDocumentScope } from './task-document-scope'
 
 export type MaterialSaveState = 'clean' | 'dirty' | 'saving' | 'saved' | 'unknown' | 'error' | 'conflict'
 const SAVE_LABEL: Record<MaterialSaveState, string> = {
@@ -36,11 +38,59 @@ export interface TaskMaterialDocumentProps {
   onSelectVersion(versionId: string): void
 }
 
+function ReturnForChanges({ busy, onDecide }: Pick<TaskMaterialDocumentProps, 'busy' | 'onDecide'>): JSX.Element {
+  const [open, setOpen] = useState(false)
+  const [reason, setReason] = useState('')
+  const trigger = useRef<HTMLButtonElement | null>(null)
+  const id = useId()
+  const documents = useContext(TaskDocumentScope)
+  const canDismiss = open && !busy && (!documents || documents.open)
+  const [tabVisible, setTabVisible] = useState(true)
+  useLayoutEffect(() => {
+    if (!canDismiss) return
+    // 工作记录切页只切换外层 hidden，文档编辑器继续挂载以保留草稿。
+    const tab = trigger.current?.closest<HTMLElement>('[role="tabpanel"]')
+    if (!tab) return
+    const sync = (): void => setTabVisible(!tab.hidden)
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(tab, { attributes: true, attributeFilter: ['hidden'] })
+    return () => observer.disconnect()
+  }, [canDismiss])
+  const cancel = (): void => {
+    setOpen(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
+  useEscLayer(canDismiss && tabVisible, { kind: 'modal', id, onClose: cancel })
+  return <>
+    <Button size="sm" variant="outline" disabled={busy} aria-expanded={open} onClick={event => {
+      trigger.current = event.currentTarget
+      setOpen(value => !value)
+    }}>
+      <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} aria-hidden="true" />
+      退回修改
+    </Button>
+    <DisclosureGrid mode="flow" open={open} className="w-full">
+      <div className="space-y-2 pt-2">
+        <Field label="需要修改的内容">
+          <textarea autoFocus className={textareaClass} rows={3} maxLength={2000} value={reason}
+            disabled={busy} onChange={event => setReason(event.target.value)} />
+        </Field>
+        <div className="flex justify-end gap-2">
+          <Button size="sm" variant="ghost" disabled={busy} onClick={cancel}>取消</Button>
+          <Button size="sm" disabled={busy || !reason.trim()} onClick={() => onDecide('reject', reason.trim())}>
+            确认退回
+          </Button>
+        </div>
+      </div>
+    </DisclosureGrid>
+  </>
+}
+
 /** A fixed selected version and a mutable draft remain separate even while approval metadata refreshes. */
 export function TaskMaterialDocument(props: TaskMaterialDocumentProps): JSX.Element {
   const { view, actorId, title, text, saveState, busy, writable, changed, onChange, onSave, onSubmit, onDecide, onSelectVersion } = props
   const [mode, setMode] = useState<'read' | 'edit' | 'source'>(props.initialMode ?? 'read')
-  const [rejecting, setRejecting] = useState(false), [reason, setReason] = useState('')
   const [originOpen, setOriginOpen] = useState(false)
   const statusId = useId()
   const document = view.document, selected = view.selected
@@ -82,13 +132,12 @@ export function TaskMaterialDocument(props: TaskMaterialDocumentProps): JSX.Elem
     </SummaryDisclosure>
     {selected.origin && <div className="rounded-my-base border border-my-line p-3 text-my-xs text-my-tertiary" aria-label="材料版本来源">
       <button type="button" aria-expanded={originOpen} onClick={() => setOriginOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${originOpen ? 'rotate-90' : ''}`} />
+        <ChevronRight size={12} className="my-disclosure-chevron" data-open={originOpen} />
         <span>版本来源 · 设备上报</span>
       </button>
-      <DisclosureGrid open={originOpen}>
+      <DisclosureGrid mode="flow" open={originOpen}>
         <div>
-          <p className="mt-2">由设备上报；服务未核验本机文件或模型执行。</p>
-          {changed && <p className="mt-2">来源仅属于所读版本 v{selected.number}，未保存编辑不继承。</p>}
+          <p className="mt-2">v{selected.number} · 本机文件与模型执行未核验</p>
           <dl className="mt-3 space-y-2">
             <div><dt>上报设备</dt><dd className="break-all text-my-secondary"><code>{selected.origin.deviceId}</code></dd></div>
             <div><dt>文件</dt><dd className="text-my-secondary">{selected.origin.file}</dd></div>
@@ -106,8 +155,8 @@ export function TaskMaterialDocument(props: TaskMaterialDocumentProps): JSX.Elem
         {document.approved && document.approved.versionId !== selected.versionId && <Button size="sm" disabled={busy || changed} onClick={() => onSelectVersion(document.approved?.versionId ?? selected.versionId)}>查看批准版</Button>}
       </div>
     </div>
-    {selected.disposition === 'conflict' && <p role="status" className="rounded-my-base bg-my-warning-subtle p-3 text-my-xs text-my-warning-text">这是保存冲突时保留的版本，当前共享草稿未被覆盖。请比较后再明确合并。</p>}
-    {displayMode === 'edit' && editor ? <div className="space-y-3">
+    {selected.disposition === 'conflict' && <p role="status" className="rounded-my-base bg-my-warning-subtle p-3 text-my-xs text-my-warning-text">并发副本 · 请比较后合并</p>}
+    {displayMode === 'edit' && editor ? <div key="edit" className="my-subview-stage space-y-3">
       {props.addition && <div className="space-y-2 rounded-my-base bg-my-layer-1 p-3">
         <p className="my-item-description">{document.kind === 'prd' ? '任务中已确认的补充和验收项' : '本轮采用的范围和验收项'}</p>
         <p className="my-scrollbar max-h-40 overflow-auto whitespace-pre-wrap break-words text-my-sm text-my-secondary">{props.addition}</p>
@@ -116,20 +165,26 @@ export function TaskMaterialDocument(props: TaskMaterialDocumentProps): JSX.Elem
       <Field label="文档标题"><input className={inputClass} value={title} maxLength={300} onChange={(event) => onChange({ title: event.target.value, text })} /></Field>
       <Field label="草稿正文"><textarea className={textareaClass} rows={18} value={text} onChange={(event) => onChange({ title, text: event.target.value })} aria-describedby={statusId} /></Field>
       <div className="flex flex-wrap items-center gap-2">
-        <p id={statusId} role="status" className="flex-1 text-my-xs text-my-tertiary">{SAVE_LABEL[saveState]}</p>
+        <p id={statusId} role="status" className="flex-1 text-my-xs text-my-tertiary">
+          <span key={saveState} className="my-phase-swap">{SAVE_LABEL[saveState]}</span>
+        </p>
         {props.onDiscard && <Button size="sm" variant="ghost" disabled={busy} onClick={props.onDiscard}>取消本次编辑</Button>}
         <Button size="sm" variant="primary" disabled={busy || !changed || props.sourceChanged || !title.trim() || !text.trim() || saveState === 'unknown' || saveState === 'conflict'} onClick={onSave}>保存共享草稿</Button>
       </div>
-    </div> : displayMode === 'source' ? <pre className="my-scrollbar max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-my-base bg-my-layer-1 p-3 text-my-xs text-my-secondary">{view.text}</pre>
-      : <div className="my-scrollbar max-h-96 overflow-auto rounded-my-base border border-my-line p-4">{changed && <p role="status" className="mb-3 text-my-xs text-my-warning-text">正在预览未保存修改，尚未成为共享版本。</p>}<TeamMarkdown text={displayedText} identity={`${document.projectId}:${document.taskId}:${document.documentId}:${selected.versionId}:${changed ? 'draft' : selected.bodyDigest}`} /></div>}
-    <footer className="flex flex-wrap items-center gap-2 border-t border-my-line pt-3">
+    </div> : displayMode === 'source' ? <pre className="my-subview-stage my-scrollbar max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-my-base bg-my-layer-1 p-3 text-my-xs text-my-secondary">{view.text}</pre>
+      : <div key="read" className="my-subview-stage my-scrollbar max-h-96 overflow-auto rounded-my-base border border-my-line p-4">{changed && <p role="status" className="mb-3 text-my-xs text-my-warning-text">未保存的修改</p>}<TeamMarkdown text={displayedText} identity={`${document.projectId}:${document.taskId}:${document.documentId}:${selected.versionId}:${changed ? 'draft' : selected.bodyDigest}`} /></div>}
+    <footer className="flex flex-wrap items-center gap-x-2 border-t border-my-line pt-3">
       {canSubmit && <Button size="sm" variant="primary" disabled={busy} onClick={onSubmit}><Send size={14} />提交此版本评审</Button>}
       {props.onAdopt && !props.reviewStale && !changed && !adopted && (canDecide || approved) &&
         <Button size="sm" variant="primary" disabled={busy} onClick={props.onAdopt}>{canDecide ? '预览批准并采用' : '预览本轮采用'}</Button>}
-      {canDecide && <><Button size="sm" variant={props.onAdopt ? 'outline' : 'primary'} disabled={busy} onClick={() => onDecide('approve')}><CheckCircle2 size={14} />批准此版本</Button><Button size="sm" variant="outline" disabled={busy} onClick={() => setRejecting((value) => !value)}>退回修改</Button></>}
-      {pending && !canDecide && <span className="inline-flex items-center gap-1 text-my-xs text-my-tertiary"><BookOpen size={13} />有待评审的固定版本{pending.versionId !== selected.versionId && <Button size="sm" variant="ghost" disabled={busy || changed} onClick={() => onSelectVersion(pending.versionId)}>阅读评审版</Button>}</span>}
+      {canDecide && <>
+        <Button size="sm" variant={props.onAdopt ? 'outline' : 'primary'} disabled={busy} onClick={() => onDecide('approve')}>
+          <CheckCircle2 size={14} />批准此版本
+        </Button>
+        <ReturnForChanges key={pending.submissionId} busy={busy} onDecide={onDecide} />
+      </>}
+      {pending && !canDecide && <span className="inline-flex items-center gap-1 text-my-xs text-my-tertiary"><BookOpen size={13} />待评审{pending.versionId !== selected.versionId && <Button size="sm" variant="ghost" disabled={busy || changed} onClick={() => onSelectVersion(pending.versionId)}>阅读评审版</Button>}</span>}
       {submission?.status === 'rejected' && <p className="w-full whitespace-pre-wrap break-words text-my-xs text-my-warning-text">退回原因 · {submission.reason}</p>}
-      {rejecting && canDecide && <div className="w-full space-y-2"><Field label="需要修改的内容"><textarea className={textareaClass} rows={3} maxLength={2000} value={reason} disabled={busy} onChange={(event) => setReason(event.target.value)} /></Field><div className="flex justify-end gap-2"><Button size="sm" variant="ghost" disabled={busy} onClick={() => setRejecting(false)}>取消</Button><Button size="sm" disabled={busy || !reason.trim()} onClick={() => onDecide('reject', reason.trim())}>确认退回</Button></div></div>}
     </footer>
   </article>
 }

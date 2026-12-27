@@ -1,6 +1,6 @@
 // peek-over 工作项详情浮层：backdrop 点击关闭，中央面板（标题/描述/子工作项/评论/活动 + 右侧属性栏），Esc 关闭。
 import { clsx } from 'clsx'
-import { Calendar, Check, ChevronDown, Copy, Plus, Star, X, FileText, Maximize2, ExternalLink } from 'lucide-react'
+import { Calendar, Check, ChevronDown, Copy, Plus, X, FileText, Maximize2, ExternalLink } from 'lucide-react'
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { api } from '@/api'
@@ -9,7 +9,7 @@ import { currentWeekKey, nextWeekKey } from '@/my/isoWeek'
 import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
 import { useMy } from '@/my/store'
 import type { Issue, Label, Member, Priority, WorkItemState } from '@/my/types'
-import { Avatar, Dropdown, DropdownHeader, DropdownItem, Tabs } from '@/my/ui'
+import { Avatar, Dropdown, DropdownHeader, DropdownItem, FavoriteStar, Tabs } from '@/my/ui'
 import { useApp } from '@/store'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import { IssueDetailLayout } from './work-items/IssueDetailLayout'
@@ -216,6 +216,7 @@ function PeekBody({ issue, ident, presenceState }: PeekBodyProps & { presenceSta
   const projectModules = data.modules.filter((m) => m.projectId === issue.projectId)
   const currentCycle = projectCycles.find((c) => c.id === issue.cycleId)
   const currentModule = projectModules.find((m) => m.id === issue.moduleId)
+  const favorite = store.favorites.includes(issue.id)
   const issueLabels = issue.labelIds
     .map((id) => data.labels.find((l) => l.id === id))
     .filter((l): l is Label => Boolean(l))
@@ -272,11 +273,13 @@ function PeekBody({ issue, ident, presenceState }: PeekBodyProps & { presenceSta
           </button>
           <button
             type="button"
-            title={store.favorites.includes(issue.id) ? '取消收藏' : '收藏'}
+            aria-label={favorite ? '取消收藏' : '收藏'}
+            title={favorite ? '取消收藏' : '收藏'}
+            aria-pressed={favorite}
             onClick={() => store.toggleFavorite(issue.id)}
             className="flex h-7 w-7 items-center justify-center rounded-my-base text-my-icon-secondary hover:bg-my-layer-1-hover hover:text-my-primary"
           >
-            <Star size={14} className={store.favorites.includes(issue.id) ? 'fill-current text-my-warning' : ''} />
+            <FavoriteStar key={issue.id} active={favorite} size={14} className={favorite ? 'text-my-warning' : undefined} />
           </button>
           <button
             type="button"

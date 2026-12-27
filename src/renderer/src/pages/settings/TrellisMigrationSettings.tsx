@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type JSX } from 'react'
+import { ChevronRight } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
 import { api, hasIpc } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
 import { Select } from '@/components/Select'
 import { useCrux } from '@/crux/store'
-import { Button, Checkbox, Modal } from '@/my/ui'
+import { Button, Checkbox, DisclosureGrid, Modal, ShimmerText } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionSignal } from '@/utils/interaction-scope'
 import type { ImportAsset, ImportPurpose } from '@shared/team-import'
@@ -92,14 +93,33 @@ export function TrellisMigrationSettings(): JSX.Element | null {
     } finally { running.current = false; setBusy(false) }
   }
   return <>
-    <PreferenceRow label="迁移 Trellis 工程" hint={error && !opened ? error : '预览历史任务、规范和工程入口。'}>
-      <Button size="sm" variant="outline" disabled={busy} onClick={() => view ? setOpened(true) : void run({ action: 'choose' })}>{busy ? '正在核对…' : view ? '继续核对' : '选择工程'}</Button>
+    <PreferenceRow label="迁移 Trellis 工程" hint={error && !opened ? <span role="alert">{error}</span> : undefined}>
+      <Button size="sm" variant="outline" disabled={busy} aria-busy={busy} onClick={() => view ? setOpened(true) : void run({ action: 'choose' })}>
+        <ShimmerText active={busy}>{busy ? '正在核对' : view ? '继续核对' : '选择工程'}</ShimmerText>
+      </Button>
     </PreferenceRow>
     <Modal open={opened && Boolean(view)} width={760} placement="center" ariaLabel="迁移 Trellis 工程" onClose={() => { setOpened(false); if (view) setView({ ...view, document: undefined }) }}>
       {view && <MigrationReview key={`${view.preview.previewId}:${view.spaceId}`} view={view} busy={busy} error={error}
         close={() => setOpened(false)} closeDocument={() => setView({ ...view, document: undefined })} run={run} signal={signal} />}
     </Modal>
   </>
+}
+
+function MigrationGroup({ title, count, defaultOpen = false, children }: {
+  title: ReactNode
+  count: number
+  defaultOpen?: boolean
+  children: ReactNode
+}): JSX.Element {
+  const [open, setOpen] = useState(defaultOpen)
+  return <div>
+    <button type="button" className="inline-flex items-center gap-1 text-left tabular-nums transition-colors hover:text-my-primary"
+      aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      <ChevronRight size={13} className="my-disclosure-chevron" data-open={open} aria-hidden="true" />
+      {title}
+    </button>
+    <DisclosureGrid open={open} animated={count <= 40}>{children}</DisclosureGrid>
+  </div>
 }
 
 function MigrationReview({ view, busy, error, run, close, closeDocument, signal }: {
@@ -119,6 +139,18 @@ function MigrationReview({ view, busy, error, run, close, closeDocument, signal 
   const [limit, setLimit] = useState(visibleLimit)
   const [another, setAnother] = useState(false)
   const [taskError, setTaskError] = useState('')
+  const documentTrigger = useRef<HTMLButtonElement | null>(null)
+  const documentText = useRef<HTMLPreElement>(null)
+  useLayoutEffect(() => {
+    if (view.document && !signal?.aborted) documentText.current?.focus({ preventScroll: true })
+  }, [view.document, signal])
+  const returnToReview = (): void => {
+    closeDocument()
+    const trigger = documentTrigger.current
+    queueMicrotask(() => {
+      if (!signal?.aborted && trigger?.isConnected) trigger.focus({ preventScroll: true })
+    })
+  }
   const sourceAuthors = [...new Set(preview.tasks.flatMap(item => item.authors))]
   const selectedAssets = preview.assets.filter(asset => selected.has(asset.itemKey))
   const selectedKeys = new Set(selectedAssets.map(asset => asset.sourceTaskKey))
@@ -192,18 +224,19 @@ function MigrationReview({ view, busy, error, run, close, closeDocument, signal 
     close()
     useApp.getState().setPage('crux')
   }
-  if (view.document) return <div className="flex max-h-[80vh] flex-col gap-3 p-5">
+  return <>
+  {view.document && <div className="my-subview-stage flex max-h-[80vh] flex-col gap-3 p-5">
     <h2 className="my-item-title break-all">{view.document.relativePath}</h2>
-    <pre tabIndex={0} className="my-scrollbar min-h-0 overflow-auto whitespace-pre-wrap break-all text-my-sm">{view.document.text}</pre>
-    <div className="flex justify-end"><Button size="sm" onClick={closeDocument}>返回迁移</Button></div>
-  </div>
-  return <div className="flex max-h-[80vh] flex-col">
+    <pre ref={documentText} tabIndex={0} className="my-scrollbar min-h-0 overflow-auto overscroll-contain whitespace-pre-wrap break-all text-my-sm">{view.document.text}</pre>
+    <div className="flex justify-end"><Button size="sm" onClick={returnToReview}>返回迁移</Button></div>
+  </div>}
+  <div className={view.document ? 'hidden' : 'flex max-h-[80vh] flex-col'}>
     <header className="space-y-1 border-b border-my-line px-5 py-4">
       <h2 className="break-words text-my-lg font-medium">迁移 {view.name}</h2>
       <p className="my-item-description">{preview.tasks.length} 项任务 · {preview.assets.length} 份文件 · {view.conversions.length} 个工程入口及配置</p>
       {showChoices && <p className="my-item-description">历史审批仅作参考。新任务进入待分拣，脚本只作为来源保存。</p>}
     </header>
-    <div className="my-scrollbar min-h-0 space-y-4 overflow-y-auto p-5 text-my-sm text-my-secondary">
+    <div className="my-scrollbar min-h-0 space-y-4 overflow-y-auto overscroll-contain p-5 text-my-sm text-my-secondary">
       <div className="flex flex-wrap items-center gap-2">
         <span>{view.destination}</span>
         {view.spaces.length ? <Select ariaLabel="迁移到空间" value={view.spaceId} options={view.spaces.map(item => ({ value: item.id, label: item.name }))}
@@ -216,47 +249,52 @@ function MigrationReview({ view, busy, error, run, close, closeDocument, signal 
           <p className="my-item-description">项目 Hook 变更后，请在 Codex 中核对并信任当前命令。仅信任工程目录时，任务上下文可能无法送达。</p>}
         {status.phase === 'active' && status.files?.some(file => file.targetPath === '.crux/workflow/v1/provider-hook.py') &&
           <p className="my-item-description">在外部编辑器中重新打开工程，关联原任务与本次执行。首次关联前仅显示连接指引。</p>}
-        {status.tasks.length > 0 && <details><summary>查看已关联任务</summary>
-          <p className="my-item-description">新建任务进入目标空间的「分拣」。空间关闭分拣时，请在「任务」中查找。打开完整任务可查看历史材料。</p>
+        {status.tasks.length > 0 && <MigrationGroup title={`已关联任务 · ${status.tasks.length} 项`} count={status.tasks.length}>
           {taskError && <p role="alert" className="collab-inline-error">{taskError}</p>}
           {status.tasks.slice(0, limit).map(item => <div key={item.sourceTaskKey} className="flex flex-wrap items-center justify-between gap-2 py-1">
             <span className="min-w-0 break-all">{item.title}</span>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void openTask(item)}>打开任务</Button>
           </div>)}
           {status.tasks.length > limit && <Button size="sm" variant="ghost" onClick={() => setLimit(value => value + visibleLimit)}>更多任务</Button>}
-        </details>}
-        {status.files && <details open={status.phase === 'reviewed'}><summary>工程文件变化 · {status.files.length} 项</summary>
-          {status.files.map(file => <p key={file.targetPath} className="break-all py-1">{!file.beforeDigest ? '新增' : !file.afterDigest ? '备份后停用' : '备份后更新'} · {file.targetPath}</p>)}</details>}
-        {!!status.documents.length && <details><summary>查看导入原文 · {status.documents.length} 项</summary>
+        </MigrationGroup>}
+        {status.files && <MigrationGroup key={status.phase} defaultOpen={status.phase === 'reviewed'}
+          title={`工程文件变化 · ${status.files.length} 项`} count={status.files.length}>
+          {status.files.map(file => <p key={file.targetPath} className="break-all py-1">{!file.beforeDigest ? '新增' : !file.afterDigest ? '备份后停用' : '备份后更新'} · {file.targetPath}</p>)}
+        </MigrationGroup>}
+        {!!status.documents.length && <MigrationGroup title={`导入原文 · ${status.documents.length} 项`} count={status.documents.length}>
           {status.documents.slice(0, limit).map(item => <div className="flex items-center justify-between gap-2 py-1" key={item.itemKey}>
             <span className="min-w-0 break-all">{item.relativePath}</span>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ action: 'read', previewId, importId: status.importId, itemKey: item.itemKey })}>查看</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={event => {
+              documentTrigger.current = event.currentTarget
+              void run({ action: 'read', previewId, importId: status.importId, itemKey: item.itemKey })
+            }}>查看</Button>
           </div>)}
           {status.documents.length > limit && <Button size="sm" variant="ghost" onClick={() => setLimit(value => value + visibleLimit)}>更多原文</Button>}
-        </details>}
+        </MigrationGroup>}
         {status.issues.slice(0, limit).map((issue, index) => <p key={index} className="break-all text-my-warning-text">{issue}</p>)}
         {status.issues.length > limit && <Button size="sm" variant="ghost" onClick={() => setLimit(value => value + visibleLimit)}>更多待核对项</Button>}
         {['imported', 'rolled-back'].includes(status.phase) && <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAnother(true)}>重新选择导入内容</Button>}
       </>}
       {preview.owners.length > 0 && <p className="text-my-warning-text">有 {preview.owners.length} 条旧会话记录待核对，确认已退出后才能切换。</p>}
-      {unsupported.length > 0 && (showChoices || status?.phase === 'imported') && <details>
-        <summary className="text-my-warning-text">暂不能接管的入口与配置 · {unsupported.length} 项</summary>
+      {unsupported.length > 0 && (showChoices || status?.phase === 'imported') && <MigrationGroup count={unsupported.length}
+        title={<span className="text-my-warning-text">暂不能接管的入口与配置 · {unsupported.length} 项</span>}>
         {unsupported.slice(0, limit).map(item => <p key={item.itemKey} className="break-all py-1">
           {preview.assets.find(asset => asset.itemKey === item.itemKey)?.relativePath} · {item.action}
         </p>)}
         {unsupported.length > limit && <Button size="sm" variant="ghost" onClick={() => setLimit(value => value + visibleLimit)}>更多入口</Button>}
-      </details>}
-      {!!issues.length && <details><summary className="text-my-warning-text">需要核对的来源 · {issues.length} 项</summary>
+      </MigrationGroup>}
+      {!!issues.length && <MigrationGroup count={issues.length}
+        title={<span className="text-my-warning-text">需要核对的来源 · {issues.length} 项</span>}>
         {issues.slice(0, limit).map((item, index) => <p key={index} className="break-all py-1">{item.relativePath} · {blockers[item.code] ?? item.detail}</p>)}
         {issues.length > limit && <Button size="sm" variant="ghost" onClick={() => setLimit(value => value + visibleLimit)}>更多来源</Button>}
-      </details>}
-      {!!preview.context.length && <details><summary>节点材料与引用顺序 · {preview.context.length} 项</summary>
+      </MigrationGroup>}
+      {!!preview.context.length && <MigrationGroup title={`节点材料与引用顺序 · ${preview.context.length} 项`} count={preview.context.length}>
         {preview.context.slice(0, limit).map((ref, index) => <div key={index} className="break-all py-1">
           <p>{preview.assets.find(asset => asset.itemKey === ref.assetKey)?.relativePath} · {ref.stage} · 第 {ref.order + 1} 行 · {contextAvailability[ref.availability]}</p>
           <p className="my-item-description">{ref.relativePath} {ref.reason}</p>
         </div>)}
         {preview.context.length > limit && <Button size="sm" variant="ghost" onClick={() => setLimit(value => value + visibleLimit)}>更多引用</Button>}
-      </details>}
+      </MigrationGroup>}
       {showChoices && <>
         {chooseNamespace && <Select ariaLabel="历史来源" value={namespaceId} disabled={busy} onChange={value => {
           setNamespace(value)
@@ -273,12 +311,13 @@ function MigrationReview({ view, busy, error, run, close, closeDocument, signal 
           }} />
           <span className="break-all">确认「{alias.title}」从 {alias.from} 移至 {alias.to}，沿用原任务。</span>
         </div>)}
-        {!personal && !!sourceAuthors.length && <details><summary>核对历史作者 · {sourceAuthors.length} 人</summary>
+        {!personal && !!sourceAuthors.length && <MigrationGroup title={`核对历史作者 · ${sourceAuthors.length} 人`} count={sourceAuthors.length}>
           {sourceAuthors.map(name => <div className="flex flex-wrap items-center justify-between gap-2 py-1" key={name}>
             <span className="break-all">{name}</span><Select ariaLabel={`映射 ${name}`} value={people.get(name) ?? ''} disabled={busy}
               onChange={value => setPeople(previous => new Map(previous).set(name, value))}
               options={[{ value: '', label: '暂不映射' }, ...view.members.map(member => ({ value: member.id, label: member.name }))]} />
-          </div>)}</details>}
+          </div>)}
+        </MigrationGroup>}
         <div className="flex flex-wrap items-center gap-2">
           <input className="my-input min-w-0 flex-1" aria-label="筛选来源文件" placeholder="查找文件或目录" value={filter}
             onChange={event => { setFilter(event.target.value); setLimit(visibleLimit) }} />
@@ -300,7 +339,10 @@ function MigrationReview({ view, busy, error, run, close, closeDocument, signal 
               <p className="my-item-title break-all">{source ? source.title : asset.relativePath}</p>
               <p className="my-item-description break-all">{source ? `${source.location} · ${source.archived ? '已归档' : source.localStatus ?? '历史状态未知'}` : conversion?.action ?? purposes[asset.purpose]}{!asset.byteLength && ' · 缺少正文'}{asset.sharing === 'metadata-only' && ' · 仅限本机'}</p>
             </div>
-            {eligible(asset) && <Button size="sm" variant="ghost" disabled={busy} onClick={() => void run({ action: 'read', previewId, itemKey: asset.itemKey })}>{source ? '查看摘要' : '查看原文'}</Button>}
+            {eligible(asset) && <Button size="sm" variant="ghost" disabled={busy} onClick={event => {
+              documentTrigger.current = event.currentTarget
+              void run({ action: 'read', previewId, itemKey: asset.itemKey })
+            }}>{source ? '查看摘要' : '查看原文'}</Button>}
             {asset.purpose === 'unresolved' && <Select ariaLabel={`用途 ${asset.relativePath}`} disabled={busy} value={purpose[asset.itemKey] ?? 'unresolved'}
               onChange={value => setPurpose(previous => ({ ...previous, [asset.itemKey]: value as ImportPurpose }))}
               options={['unresolved', 'product-requirement', 'developer-prd'].map(value => ({ value, label: purposes[value as ImportPurpose] }))} />}
@@ -328,4 +370,5 @@ function MigrationReview({ view, busy, error, run, close, closeDocument, signal 
       </>}
     </footer>
   </div>
+  </>
 }

@@ -104,6 +104,11 @@
   color: var(--my-txt-on-color);
 }
 
+.onboarding-shell__win-btn:active {
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
 /* Asymmetric 52:48 Split Grid */
 .onboarding-shell__grid {
   display: grid;
@@ -122,7 +127,7 @@
   padding: var(--my-space-6) var(--my-space-48) var(--my-space-20) var(--my-space-48);
 }
 
-/* Slim 3-Segment Step Bar */
+/* Keep the hit targets fixed while the current marker expands inside its slot. */
 .onboarding-shell__top {
   display: flex;
   flex: none;
@@ -140,37 +145,58 @@
 .onboarding-shell__bars {
   display: flex;
   align-items: center;
-  gap: var(--my-space-6);
+  gap: var(--my-space-2);
 }
 
 .onboarding-shell__bar {
   appearance: none;
-  width: var(--my-space-16);
-  height: var(--my-space-3);
+  display: grid;
+  place-items: center;
+  width: var(--my-space-28);
+  height: var(--my-control-height-sm);
   padding: 0;
   border: 0;
+  border-radius: var(--my-radius-base);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.onboarding-shell__bar::after {
+  content: '';
+  width: var(--my-space-24);
+  height: var(--my-space-3);
   border-radius: var(--my-radius-full);
   background: var(--my-border-strong);
-  cursor: pointer;
-  transition: width var(--my-motion-normal) var(--my-ease-spring), background var(--my-motion-fast) var(--my-ease-out);
+  transform: scaleX(.66);
+  transition: transform var(--my-motion-normal) var(--my-ease-spring), background-color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.onboarding-shell__bar:hover:enabled {
+  background: var(--my-bg-layer-transparent-hover);
+}
+
+.onboarding-shell__bar:active:enabled {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
 }
 
 .onboarding-shell__bar:disabled {
   cursor: default;
 }
 
-.onboarding-shell__bar.is-done {
+.onboarding-shell__bar.is-done::after {
   background: var(--my-txt-tertiary);
 }
 
-.onboarding-shell__bar.is-active {
-  width: var(--my-space-28);
+.onboarding-shell__bar.is-active::after {
+  transform: none;
   background: var(--my-txt-primary);
 }
 
 .onboarding-shell__bar:focus-visible {
   outline: var(--my-focus-width) solid var(--my-focus-ring);
-  outline-offset: var(--my-space-3);
+  outline-offset: calc(-1 * var(--my-focus-width));
 }
 
 .onboarding-shell__step-meta {
@@ -197,6 +223,10 @@
   width: 100%;
   max-width: 452px;
   margin: auto 0;
+}
+
+.onboarding-shell__inner:has(.ob-form-stack) {
+  margin-block-start: clamp(0px, calc(50vh - var(--my-space-320)), var(--my-space-96));
 }
 
 .onboarding-shell__footer {

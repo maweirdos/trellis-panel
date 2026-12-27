@@ -1,19 +1,22 @@
-import { Check, Cloud, ExternalLink, Loader2, ShieldAlert, X } from 'lucide-react'
-import { useEffect, useState, type JSX } from 'react'
+import { Check, Cloud, ExternalLink, ShieldAlert, X } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
 import { Select } from '@/components/Select'
 import { useCrux } from '@/crux/store'
 import { KnowledgeScopeControl } from '@/knowledge/KnowledgeScopeControl'
-import { Button, EmptyState, Modal, SearchInput, Segmented, Switch, Tabs } from '@/my/ui'
+import { Button, DisclosureGrid, EmptyState, Modal, SearchInput, Segmented, ShimmerText, Switch, Tabs, useRetainedValue } from '@/my/ui'
 import { useApp } from '@/store'
-import type {
-  KbAvailableTask,
-  KbCollection,
-  KbDocument,
-  KbEmbeddingSettings,
-  KbScope,
-  KbVisibility
+import { LazyStage } from '@workspace/controls/PageLoading'
+import {
+  kbScopeLabel,
+  type KbAvailableTask,
+  type KbCollection,
+  type KbDocument,
+  type KbEmbeddingSettings,
+  type KbScope,
+  type KbVisibility
 } from '@shared/kb-v2'
+import { useKbV2Ui } from './kb-v2-store'
 
 /* ---------------- 1. 新建 / 重命名知识合集 ---------------- */
 
@@ -93,7 +96,6 @@ export function KbCollectionModal({
             className="my-input"
             value={name}
             maxLength={80}
-            placeholder="例如：架构规范、产品需求"
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.nativeEvent.isComposing) void submit()
@@ -146,9 +148,8 @@ export function KbCollectionModal({
 
       <footer className="kb2-modal-foot">
         <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
-        <Button size="sm" variant="primary" disabled={busy || !name.trim()} onClick={() => void submit()}>
-          {busy && <Loader2 size={13} className="animate-spin" />}
-          {editing ? '保存' : '创建'}
+        <Button size="sm" variant="primary" aria-busy={busy} disabled={busy || !name.trim()} onClick={() => void submit()}>
+          <ShimmerText active={busy}>{editing ? '保存' : '创建'}</ShimmerText>
         </Button>
       </footer>
     </Modal>
@@ -297,53 +298,53 @@ export function KbQuickCaptureModal({
           </div>
         </div>
 
-        {mode === 'url' && (
+        <div>
+          <DisclosureGrid open={mode === 'url'}>
+            <div className="kb2-field pb-3.5">
+              <label htmlFor="kb2-cap-url" className="kb2-field-label">网址</label>
+              <input
+                id="kb2-cap-url"
+                autoFocus
+                className="my-input font-mono text-my-sm"
+                value={url}
+                placeholder="https://..."
+                onChange={(e) => setUrl(e.target.value)}
+              />
+            </div>
+          </DisclosureGrid>
+
           <div className="kb2-field">
-            <label htmlFor="kb2-cap-url" className="kb2-field-label">网址</label>
+            <label htmlFor="kb2-cap-title" className="kb2-field-label">标题</label>
             <input
-              id="kb2-cap-url"
-              autoFocus
-              className="my-input font-mono text-my-sm"
-              value={url}
-              placeholder="https://..."
-              onChange={(e) => setUrl(e.target.value)}
+              id="kb2-cap-title"
+              autoFocus={mode === 'note'}
+              className="my-input"
+              value={title}
+              maxLength={160}
+              placeholder={mode === 'url' ? '自动提取' : undefined}
+              onChange={(e) => setTitle(e.target.value)}
             />
           </div>
-        )}
 
-        <div className="kb2-field">
-          <label htmlFor="kb2-cap-title" className="kb2-field-label">标题</label>
-          <input
-            id="kb2-cap-title"
-            autoFocus={mode === 'note'}
-            className="my-input"
-            value={title}
-            maxLength={160}
-            placeholder={mode === 'note' ? '输入标题' : '留空自动提取'}
-            onChange={(e) => setTitle(e.target.value)}
-          />
+          <DisclosureGrid open={mode === 'note'}>
+            <div className="kb2-field pt-3.5">
+              <label htmlFor="kb2-cap-body" className="kb2-field-label">正文</label>
+              <textarea
+                id="kb2-cap-body"
+                className="my-input my-scrollbar resize-none font-mono text-my-sm"
+                rows={9}
+                value={content}
+                onChange={(e) => setContent(e.target.value)}
+              />
+            </div>
+          </DisclosureGrid>
         </div>
-
-        {mode === 'note' && (
-          <div className="kb2-field">
-            <label htmlFor="kb2-cap-body" className="kb2-field-label">正文</label>
-            <textarea
-              id="kb2-cap-body"
-              className="my-input my-scrollbar resize-none font-mono text-my-sm"
-              rows={9}
-              value={content}
-              placeholder="# 标题"
-              onChange={(e) => setContent(e.target.value)}
-            />
-          </div>
-        )}
       </div>
 
       <footer className="kb2-modal-foot">
         <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
-        <Button size="sm" variant="primary" disabled={busy || !canSubmit} onClick={() => void submit()}>
-          {busy && <Loader2 size={13} className="animate-spin" />}
-          {mode === 'note' ? '保存' : '剪藏'}
+        <Button size="sm" variant="primary" aria-busy={busy} disabled={busy || !canSubmit} onClick={() => void submit()}>
+          <ShimmerText active={busy}>{mode === 'note' ? '保存' : '剪藏'}</ShimmerText>
         </Button>
       </footer>
     </Modal>
@@ -364,39 +365,50 @@ export function KbAdoptTaskModal({
   const pushToast = useApp((s) => s.pushToast)
   const currentSpaceId = useCrux((s) => s.currentSpaceId)
   const [query, setQuery] = useState('')
-  const [tasks, setTasks] = useState<KbAvailableTask[]>([])
+  const [tasks, setTasks] = useState<KbAvailableTask[] | 'failed' | null>(null)
   const [selectedTaskId, setSelectedTaskId] = useState('')
   const [note, setNote] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [retry, setRetry] = useState(0)
   const [busy, setBusy] = useState(false)
+  const keyword = query.trim()
+  const title = useRetainedValue(target?.doc.title)
+  const currentTarget = useRef(target)
 
-  useEffect(() => {
-    if (!target || !api?.kbV2) return
+  useLayoutEffect(() => {
+    currentTarget.current = target
+    if (!target) return
     setQuery('')
-    setSelectedTaskId('')
     setNote(target.note ?? '')
-    setLoading(true)
-    void api.kbV2
-      .listAvailableTasks({ spaceId: currentSpaceId ?? undefined, limit: 40 })
-      .then((res) => {
-        if (res.ok) setTasks(res.data)
-      })
-      .finally(() => setLoading(false))
   }, [target, currentSpaceId])
 
-  useEffect(() => {
-    if (!target || !api?.kbV2) return
-    const timer = window.setTimeout(() => {
-      void api.kbV2?.listAvailableTasks({
-        spaceId: currentSpaceId ?? undefined,
-        query: query.trim() || undefined,
-        limit: 40
-      }).then((res) => {
-        if (res.ok) setTasks(res.data)
-      })
-    }, 180)
-    return () => window.clearTimeout(timer)
-  }, [query, target, currentSpaceId])
+  useLayoutEffect(() => {
+    if (!target) return
+    setSelectedTaskId('')
+    setTasks(null)
+    let current = true
+    const load = async (): Promise<void> => {
+      if (!api?.kbV2) {
+        setTasks('failed')
+        return
+      }
+      try {
+        const res = await api.kbV2.listAvailableTasks({
+          spaceId: currentSpaceId ?? undefined,
+          query: keyword || undefined,
+          limit: 40
+        })
+        if (current) setTasks(res.ok ? res.data : 'failed')
+      } catch {
+        if (current) setTasks('failed')
+      }
+    }
+    const timer = keyword ? window.setTimeout(() => void load(), 180) : undefined
+    if (!keyword) void load()
+    return () => {
+      current = false
+      window.clearTimeout(timer)
+    }
+  }, [keyword, target, currentSpaceId, retry])
 
   const submit = async (): Promise<void> => {
     if (!target || !selectedTaskId || !api?.kbV2 || busy) return
@@ -412,7 +424,7 @@ export function KbAdoptTaskModal({
       if (res.ok) {
         pushToast({ kind: 'success', title: '已关联任务' })
         onAdopted(target.doc.id, res.data.linkedTaskIds)
-        onClose()
+        if (currentTarget.current === target) onClose()
       } else {
         pushToast({ kind: 'error', title: '关联失败', body: res.error })
       }
@@ -424,7 +436,8 @@ export function KbAdoptTaskModal({
   return (
     <Modal open={Boolean(target)} onClose={onClose} width={480} placement="center" ariaLabel="关联到任务">
       <header className="kb2-modal-head">
-        <h2 className="kb2-modal-title">关联任务</h2>
+        <h2 className="kb2-modal-title shrink-0">关联任务</h2>
+        <span className="min-w-0 flex-1 truncate text-my-xs text-my-tertiary" title={title}>{title}</span>
         <button type="button" className="my-icon-control" aria-label="关闭" onClick={onClose}>
           <X size={15} />
         </button>
@@ -433,29 +446,40 @@ export function KbAdoptTaskModal({
       <div className="kb2-modal-body">
         <SearchInput size="sm" value={query} onChange={setQuery} placeholder="搜索任务…" autoFocus />
 
-        <div className="my-scrollbar max-h-56 overflow-y-auto flex flex-col gap-0.5">
-          {loading ? (
-            <EmptyState size="compact" icon={<Loader2 size={15} className="animate-spin" />} title="读取任务…" />
-          ) : tasks.length === 0 ? (
-            <EmptyState size="compact" title="暂无任务" />
-          ) : (
-            tasks.map((task) => {
+        <div className="kb2-task-list">
+          <LazyStage
+            loading={tasks === null}
+            variant="subview"
+            contentClassName="my-scrollbar gap-0.5 overflow-y-auto"
+          >
+            {tasks === 'failed' ? (
+              <EmptyState
+                size="compact"
+                title="任务读取失败"
+                action={<Button size="sm" variant="outline" onClick={() => setRetry((count) => count + 1)}>重试</Button>}
+              />
+            ) : tasks?.length === 0 ? (
+              <EmptyState size="compact" title={keyword ? '无匹配任务' : '暂无任务'} />
+            ) : tasks?.map((task) => {
               const selected = selectedTaskId === task.id
               return (
                 <button
                   key={task.id}
                   type="button"
+                  disabled={busy}
                   aria-pressed={selected}
                   className={`kb2-nav-row my-nav-item ${selected ? 'is-selected' : ''}`}
                   onClick={() => setSelectedTaskId(task.id)}
                 >
                   <span className="kb2-nav-label">{task.title}</span>
                   {task.statusName && <span className="kb2-format-chip">{task.statusName}</span>}
-                  {selected && <Check size={14} className="shrink-0 text-my-primary" />}
+                  <span className="kb2-task-check" aria-hidden="true">
+                    {selected && <Check size={14} className="my-check-draw text-my-primary" />}
+                  </span>
                 </button>
               )
-            })
-          )}
+            })}
+          </LazyStage>
         </div>
 
         <div className="kb2-field">
@@ -472,9 +496,8 @@ export function KbAdoptTaskModal({
 
       <footer className="kb2-modal-foot">
         <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
-        <Button size="sm" variant="primary" disabled={busy || !selectedTaskId} onClick={() => void submit()}>
-          {busy && <Loader2 size={13} className="animate-spin" />}
-          关联
+        <Button size="sm" variant="primary" aria-busy={busy} disabled={busy || !selectedTaskId} onClick={() => void submit()}>
+          <ShimmerText active={busy}>关联</ShimmerText>
         </Button>
       </footer>
     </Modal>
@@ -484,7 +507,7 @@ export function KbAdoptTaskModal({
 /* ---------------- 4. 共享到团队空间（兼容单篇共享与跨范围拖拽确认） ---------------- */
 
 export function KbShareTeamModal({
-  doc,
+  owner,
   docs,
   targetCollection,
   isTeamConnected,
@@ -492,13 +515,13 @@ export function KbShareTeamModal({
   onShared,
   onConfirmLocalMove
 }: {
-  doc?: KbDocument | null
-  docs?: readonly KbDocument[] | null
-  targetCollection?: KbCollection | null
-  isTeamConnected?: boolean
+  owner: symbol
+  docs: readonly KbDocument[]
+  targetCollection: KbCollection | null
+  isTeamConnected: boolean
   onClose: () => void
   onShared: (updated: KbDocument) => void
-  onConfirmLocalMove?: (
+  onConfirmLocalMove: (
     movingDocs: readonly KbDocument[],
     targetCol: KbCollection,
     summary: string
@@ -507,22 +530,25 @@ export function KbShareTeamModal({
   const pushToast = useApp((s) => s.pushToast)
   const snapshot = useCrux((s) => s.snapshot)
   const currentSpaceId = useCrux((s) => s.currentSpaceId)
-  const workspaceContext = useCrux((s) => s.workspaceContext)
   const spaces = snapshot?.spaces.filter((s) => !s.archived) ?? []
-  const connected = isTeamConnected ?? workspaceContext.state === 'connected'
-
-  const targetDocs: readonly KbDocument[] = docs && docs.length > 0 ? docs : doc ? [doc] : []
-  const isOpen = targetDocs.length > 0
+  const isOpen = docs.length > 0
   const isCrossScopeDrag = Boolean(targetCollection)
-  const useRemoteShare = connected && spaces.length > 0
+  const useRemoteShare = isTeamConnected && spaces.length > 0
+  const workspaceKey = useCrux((s) => s.workspaceContext.key)
+  const pendingShares = useKbV2Ui((s) => s.pendingShares)
 
   const [spaceId, setSpaceId] = useState('')
   const [visibility, setVisibility] = useState<'project' | 'team'>('team')
   const [publishFixed, setPublishFixed] = useState(false)
   const [summary, setSummary] = useState('')
-  const [busy, setBusy] = useState(false)
+  const submitting = Array.from(pendingShares.values()).includes(owner)
+  const shareKeys = docs.map((doc) => JSON.stringify([
+    workspaceKey, doc.id, useRemoteShare ? spaceId : null, targetCollection?.id
+  ]))
+  const busy = submitting || shareKeys.some((key) => pendingShares.has(key))
+  const canSubmit = useRemoteShare ? Boolean(spaceId) : Boolean(targetCollection)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isOpen) return
     const preferredSpace = targetCollection?.spaceId && spaces.some((s) => s.id === targetCollection.spaceId)
       ? targetCollection.spaceId
@@ -533,22 +559,22 @@ export function KbShareTeamModal({
     setVisibility(targetCollection?.visibility === 'project' ? 'project' : 'team')
     setPublishFixed(false)
     setSummary('')
-  }, [isOpen, targetCollection?.id, targetCollection?.spaceId, targetCollection?.visibility, currentSpaceId])
+  }, [owner, isOpen, targetCollection, currentSpaceId])
 
   const submit = async (): Promise<void> => {
-    if (!isOpen || !api?.kbV2 || busy) return
-    setBusy(true)
+    if (!isOpen || !api?.kbV2 || busy || !canSubmit) return
+    const { beginShare, endShare } = useKbV2Ui.getState()
+    if (!beginShare(owner, shareKeys)) return
     try {
-      if (!useRemoteShare && targetCollection && onConfirmLocalMove) {
-        await onConfirmLocalMove(targetDocs, targetCollection, summary.trim())
+      if (!useRemoteShare && targetCollection) {
+        await onConfirmLocalMove(docs, targetCollection, summary.trim())
         onClose()
         return
       }
-      if (!spaceId) return
       let lastDoc: KbDocument | null = null
       let failedCount = 0
       let firstError = ''
-      for (const item of targetDocs) {
+      for (const item of docs) {
         const res = await api.kbV2.shareToTeam({
           documentId: item.id,
           spaceId,
@@ -565,7 +591,7 @@ export function KbShareTeamModal({
         }
       }
       if (lastDoc) {
-        const okCount = targetDocs.length - failedCount
+        const okCount = docs.length - failedCount
         pushToast({
           kind: failedCount > 0 ? 'warn' : 'success',
           title: failedCount > 0
@@ -582,12 +608,12 @@ export function KbShareTeamModal({
       } else {
         pushToast({ kind: 'error', title: '共享失败', body: firstError || '未能完成团队共享' })
       }
+    } catch (error) {
+      pushToast({ kind: 'error', title: useRemoteShare ? '共享失败' : '移动失败', body: error instanceof Error ? error.message : String(error) })
     } finally {
-      setBusy(false)
+      endShare(owner)
     }
   }
-
-  const canSubmit = useRemoteShare ? Boolean(spaceId) : Boolean(targetCollection && onConfirmLocalMove)
 
   return (
     <Modal
@@ -611,22 +637,21 @@ export function KbShareTeamModal({
           <>
             <div className="kb2-guard-banner" role="note">
               <ShieldAlert size={15} className="shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                {useRemoteShare
-                  ? `个人资料不会在拖拽后静默共享。确认后，所选 ${targetDocs.length} 份文档将共享至「${targetCollection.name}」并对所选空间成员可见。`
-                  : `个人资料不会在拖拽后静默改变范围。当前未连接远端团队空间，确认后将仅移入本机团队合集「${targetCollection.name}」。`}
-              </span>
+              <div className="min-w-0">
+                <div className="break-words">{docs.length} 份文档 → {targetCollection.name}</div>
+                <div>{useRemoteShare ? '所选空间成员可见' : '团队未连接 · 仅移入本机合集'}</div>
+              </div>
             </div>
 
             <div className="kb2-share-summary">
-              {targetDocs.slice(0, 4).map((item) => (
+              {docs.slice(0, 4).map((item) => (
                 <div key={item.id} className="kb2-share-summary-row">
                   <span className="truncate text-my-primary">{item.title}</span>
-                  <span className="shrink-0 text-my-tertiary">个人 → {targetCollection.name}</span>
+                  <span className="shrink-0 text-my-tertiary">{kbScopeLabel(item.scope)}</span>
                 </div>
               ))}
-              {targetDocs.length > 4 && (
-                <div className="text-my-2xs text-my-tertiary">以及其余 {targetDocs.length - 4} 份文档</div>
+              {docs.length > 4 && (
+                <div className="text-my-2xs text-my-tertiary">以及其余 {docs.length - 4} 份文档</div>
               )}
             </div>
           </>
@@ -641,6 +666,7 @@ export function KbShareTeamModal({
                 className="w-full"
                 ariaLabel="目标空间"
                 value={spaceId}
+                disabled={submitting}
                 onChange={setSpaceId}
                 options={spaces.map((s) => ({ value: s.id, label: s.name }))}
               />
@@ -653,6 +679,7 @@ export function KbShareTeamModal({
                   type="button"
                   className="my-segment my-segment-label flex-1"
                   aria-pressed={visibility === 'project'}
+                  disabled={submitting}
                   onClick={() => setVisibility('project')}
                 >
                   工作区
@@ -661,6 +688,7 @@ export function KbShareTeamModal({
                   type="button"
                   className="my-segment my-segment-label flex-1"
                   aria-pressed={visibility === 'team'}
+                  disabled={submitting}
                   onClick={() => setVisibility('team')}
                 >
                   团队
@@ -670,7 +698,7 @@ export function KbShareTeamModal({
 
             <div className="kb2-kv-row">
               <span className="kb2-kv-key">同时发布固定版本</span>
-              <Switch label="同时发布固定版本" checked={publishFixed} onChange={setPublishFixed} />
+              <Switch label="同时发布固定版本" checked={publishFixed} disabled={submitting} onChange={setPublishFixed} />
             </div>
           </>
         )}
@@ -680,10 +708,10 @@ export function KbShareTeamModal({
             <label htmlFor="kb2-share-summary" className="kb2-field-label">变更说明（可选）</label>
             <input
               id="kb2-share-summary"
+              disabled={submitting}
               className="my-input"
               value={summary}
               maxLength={200}
-              placeholder="例如：同步给评审组作为本周需求基线"
               onChange={(e) => setSummary(e.target.value)}
             />
           </div>
@@ -692,9 +720,8 @@ export function KbShareTeamModal({
 
       <footer className="kb2-modal-foot">
         <Button size="sm" variant="ghost" disabled={busy} onClick={onClose}>取消</Button>
-        <Button size="sm" variant="primary" disabled={busy || !canSubmit} onClick={() => void submit()}>
-          {busy && <Loader2 size={13} className="animate-spin" />}
-          {isCrossScopeDrag ? (useRemoteShare ? '确认共享并移入' : '确认移入团队合集') : '共享'}
+        <Button size="sm" variant="primary" aria-busy={busy} disabled={busy || !canSubmit} onClick={() => void submit()}>
+          <ShimmerText active={busy}>{isCrossScopeDrag ? (useRemoteShare ? '确认共享并移入' : '确认移入团队合集') : '共享'}</ShimmerText>
         </Button>
       </footer>
     </Modal>
@@ -775,7 +802,7 @@ export function KbConnectorsModal({
 
       {tab === 'embedding' ? (
         <>
-          <div className="kb2-modal-body">
+          <div className="kb2-modal-body my-subview-stage">
             <div className="kb2-field">
               <span className="kb2-field-label">向量引擎</span>
               <Segmented size="sm" value={settings.mode} ariaLabel="向量模式">
@@ -798,9 +825,8 @@ export function KbConnectorsModal({
               </Segmented>
             </div>
 
-            {settings.mode === 'remote' && (
-              <>
-                <div className="grid grid-cols-2 gap-3">
+            <DisclosureGrid open={settings.mode === 'remote'} className="-mt-3.5" innerClassName="flex flex-col gap-3.5">
+                <div className="grid grid-cols-2 gap-3 pt-3.5">
                   <div className="kb2-field">
                     <label htmlFor="kb2-emb-url" className="kb2-field-label">Base URL</label>
                     <input
@@ -859,20 +885,18 @@ export function KbConnectorsModal({
                     />
                   </div>
                 </div>
-              </>
-            )}
+            </DisclosureGrid>
           </div>
 
           <footer className="kb2-modal-foot">
             <Button size="sm" variant="ghost" disabled={saving} onClick={onClose}>取消</Button>
-            <Button size="sm" variant="primary" disabled={saving} onClick={() => void saveEmbedding()}>
-              {saving && <Loader2 size={13} className="animate-spin" />}
-              保存
+            <Button size="sm" variant="primary" aria-busy={saving} disabled={saving} onClick={() => void saveEmbedding()}>
+              <ShimmerText active={saving}>保存</ShimmerText>
             </Button>
           </footer>
         </>
       ) : (
-        <div className="kb2-modal-body">
+        <div className="kb2-modal-body my-subview-stage">
           {projectRoot ? (
             <KnowledgeScopeControl key={projectRoot} root={projectRoot} />
           ) : (

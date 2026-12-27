@@ -3,8 +3,6 @@ import { useLayoutEffect, useRef, useState } from 'react'
 export const MOTION_PRESS_MS = 45
 export const MOTION_MICRO_MS = 105
 export const MOTION_EXIT_MS = 130
-export const MOTION_POP_EXIT_MS = 125
-export const MOTION_TOOLTIP_EXIT_MS = 105
 export const MOTION_FAST_MS = 160
 export const MOTION_PAGE_MS = 185
 export const MOTION_REVEAL_MS = 210
@@ -12,6 +10,7 @@ export const MOTION_NORMAL_MS = 220
 export const MOTION_DISCLOSURE_MS = 230
 export const MOTION_CLAMP_MS = 280
 export const MOTION_SLOW_MS = 320
+export const MOTION_ATTENTION_MS = 1800
 export const MOTION_LOADING_DELAY_MS = 140
 export const MOTION_HOLD_CONFIRM_MS = 420
 

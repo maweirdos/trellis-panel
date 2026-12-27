@@ -1,8 +1,8 @@
 import { clsx } from 'clsx'
-import { ShieldAlert } from 'lucide-react'
+import { Clock3, ShieldAlert, ShieldQuestion } from 'lucide-react'
 import { useEffect, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
-import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
+import { usePresence } from '@/my/motion'
 import { useRetainedValue } from '@/my/ui'
 import {
   formatCompactElapsed,
@@ -10,7 +10,7 @@ import {
   type ActivityKind,
 } from './activity-model'
 
-/** 动态语义微图形：零文字直觉表达会话生命态（待审雷达、运行频谱、排队虚环、验收空环、失败实点）。 */
+/** 等待与待审保留不同的静态轮廓，运行中的步骤由所在行交代。 */
 export function ActivityGlyph({
   kind,
   size = 'md',
@@ -20,24 +20,16 @@ export function ActivityGlyph({
   readonly size?: 'sm' | 'md'
   readonly className?: string
 }): JSX.Element {
-  if (kind === 'running') {
-    return (
-      <span
-        className={clsx('my-activity-glyph is-running', size === 'sm' && 'is-sm', className)}
-        aria-hidden="true"
-      >
-        <i />
-        <i />
-        <i />
-      </span>
-    )
-  }
-
+  const extent = size === 'sm' ? 12 : 14
   return (
     <span
       className={clsx('my-activity-glyph', `is-${kind}`, size === 'sm' && 'is-sm', className)}
       aria-hidden="true"
-    />
+    >
+      {kind === 'approval' && <ShieldQuestion size={extent} />}
+      {kind === 'queued' && <Clock3 size={extent} />}
+      {kind === 'running' && <><i /><i /><i /></>}
+    </span>
   )
 }
 
@@ -110,7 +102,7 @@ export function ActivityHoverPeek({
 }: {
   readonly payload: ActivityPeekPayload | null
 }): JSX.Element | null {
-  const presence = usePresence(Boolean(payload), MOTION_EXIT_MS)
+  const presence = usePresence(Boolean(payload))
   const active = useRetainedValue(payload)
   if (!presence.mounted || !active || typeof document === 'undefined') return null
   const host = document.querySelector<HTMLElement>('.my-root') ?? document.body
@@ -123,14 +115,16 @@ export function ActivityHoverPeek({
 
   return createPortal(
     <div
-      className="my-activity-peek"
+      className="my-activity-peek my-pop"
+      data-placement="right"
       data-state={presence.state}
+      aria-hidden={!payload || undefined}
       role="tooltip"
       style={{ top: `${Math.round(top)}px`, left: `${Math.round(left)}px` }}
     >
       <div className="my-activity-peek-head">
         <ActivityGlyph kind={active.kind} size="sm" />
-        <span className="my-activity-key">{active.displayKey}</span>
+        {active.displayKey !== active.title && <span className="my-activity-key">{active.displayKey}</span>}
         {active.isHighRisk && (
           <ShieldAlert size={12} className="shrink-0 text-my-danger-text" aria-hidden="true" />
         )}

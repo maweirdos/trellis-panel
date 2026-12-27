@@ -1,15 +1,16 @@
 import './task-execution.css'
 import './task-development.css'
-import { ArrowRight, Check, ChevronRight, FileDiff, GitBranch, GitCommitHorizontal, Loader2, RefreshCw, Sparkles, TriangleAlert, X } from 'lucide-react'
+import { ArrowRight, Check, ChevronRight, FileDiff, GitBranch, GitCommitHorizontal, GitMerge, Loader2, RefreshCw, Sparkles, TriangleAlert, X } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useMemo, useState, type JSX } from 'react'
 import { splitDisplayFilePath } from '@/conversation-workbench/turnChangedFiles'
 import { UnifiedDiff } from '@/my/git/UnifiedDiff'
 import { Button, Checkbox, DisclosureGrid, LazyStage, Modal, SummaryDisclosure, Tooltip } from '@/my/ui'
 import type { TaskAdoptionMember, TaskAdoptionPreview } from '@shared/task-adoption'
 import type { TaskExecutionDiffFile, TaskExecutionResult, TaskExecutionSession } from '@shared/task-execution-session'
-import { GitDeliveryGraph, type GitDeliveryGraphPhase } from './GitDeliveryGraph'
+import { GitDeliveryGraph, useDeliveryPreview, type GitDeliveryGraphPhase } from './GitDeliveryGraph'
 import { TaskEditorActions } from './TaskEditorActions'
 import { taskExecutionApi } from './api'
+import { isAdoptionSelectable } from './delivery-step'
 import { useTaskExecutions } from './useTaskExecutions'
 
 export interface AdoptionConflictMember {
@@ -18,20 +19,6 @@ export interface AdoptionConflictMember {
   readonly branch: string | null
   readonly target: string | null
   readonly conflictFiles: readonly string[]
-}
-
-function selectable(item: TaskAdoptionMember): boolean {
-  if (
-    item.state === 'conflict' ||
-    item.state === 'unverified' ||
-    item.state === 'error' ||
-    item.state === 'branch_mismatch' ||
-    item.state === 'applied' ||
-    item.state === 'no_changes'
-  ) {
-    return false
-  }
-  return !item.applied && !item.problem && !!item.target && item.branch === item.target && item.files.length > 0
 }
 
 function resolveWorktreeBranch(session: TaskExecutionSession, memberKey: string): string | null {
@@ -266,7 +253,7 @@ function SingleRepositoryBody({
   const mismatch = item.state === 'branch_mismatch' || Boolean(item.branch && item.target && item.target !== item.branch)
   const isUnverified = item.state === 'unverified' || Boolean(item.pendingRecordAt)
   const isConflict = item.state === 'conflict' || Boolean(item.conflictFiles?.length)
-  const blocked = !item.applied && !selectable(item)
+  const blocked = !item.applied && !isAdoptionSelectable(item)
   const { conflictFiles, cleanFiles } = splitConflictFiles(item)
   const localFiles = item.localFiles ?? []
   const branchText = item.branch ?? item.target
@@ -388,7 +375,7 @@ function RepositoryRow({ sessionId, item, diffLookup, checked, disabled, onChang
   const mismatch = item.state === 'branch_mismatch' || Boolean(item.branch && item.target && item.target !== item.branch)
   const isUnverified = item.state === 'unverified' || Boolean(item.pendingRecordAt)
   const isConflict = item.state === 'conflict' || Boolean(item.conflictFiles?.length)
-  const blocked = !item.applied && !selectable(item)
+  const blocked = !item.applied && !isAdoptionSelectable(item)
   const { conflictFiles, cleanFiles } = splitConflictFiles(item)
   const totalFiles = conflictFiles.length + cleanFiles.length + (item.localFiles?.length ?? 0)
   useEffect(() => {
@@ -522,7 +509,7 @@ export function TaskAdoptionDialog({
   const [loading, setLoading] = useState(false)
   const [applying, setApplying] = useState(false)
   const [resolvingAi, setResolvingAi] = useState(false)
-  const [hoverApply, setHoverApply] = useState(false)
+  const { preview: graphPreview, bind: bindPreview, clear: clearPreview } = useDeliveryPreview()
   const [error, setError] = useState('')
   const [receipt, setReceipt] = useState<string[]>([])
 
@@ -531,7 +518,7 @@ export function TaskAdoptionDialog({
     setError('')
     setReceipt([])
     setPreview(undefined)
-    setHoverApply(false)
+    clearPreview()
     setLoading(true)
   }, [open, session.id])
 
@@ -555,7 +542,7 @@ export function TaskAdoptionDialog({
       }
       const { members } = result.data
       setPreview(result.data)
-      setSelected(members.filter(selectable).map(item => item.key))
+      setSelected(members.filter(isAdoptionSelectable).map(item => item.key))
     }).catch(() => {
       if (current) {
         setPreview(undefined)
@@ -568,7 +555,7 @@ export function TaskAdoptionDialog({
   function dismiss(): void {
     if (applying || resolvingAi) return
     setRefresh(0)
-    setHoverApply(false)
+    clearPreview()
     close()
   }
 
@@ -576,7 +563,7 @@ export function TaskAdoptionDialog({
     if (!open || !preview || loading || applying || resolvingAi || !selected.length) return
     setError('')
     setReceipt([])
-    setHoverApply(false)
+    clearPreview()
     setApplying(true)
     try {
       const response = await apply({ sessionId: session.id, revision: preview.revision, selected })
@@ -599,10 +586,9 @@ export function TaskAdoptionDialog({
   const selectedFiles = rows.reduce((sum, row) => selected.includes(row.key) ? sum + row.files.length : sum, 0)
   const hasSelectedJiraMismatch = rows.some(row => selected.includes(row.key) && Boolean(row.jiraMismatch))
   const busy = loading || applying || resolvingAi
-  const done = !!preview && !hasConflict && !rows.some(selectable)
+  const done = !!preview && !hasConflict && !rows.some(isAdoptionSelectable)
   const appliedAny = rows.some(row => row.applied)
   const heroRow = rows.find(row => selected.includes(row.key)) ?? rows[0]
-  const hasBlocked = Boolean(error || rows.some(row => !row.applied && !selectable(row)))
   const dialogTitle = hasConflict ? '处理合回冲突' : '合回工作区'
 
   const resolveConflictWithAi = async (): Promise<void> => {
@@ -621,7 +607,7 @@ export function TaskAdoptionDialog({
       )
       if (result.ok) {
         setRefresh(0)
-        setHoverApply(false)
+        clearPreview()
         close()
       } else {
         setError(result.error)
@@ -633,15 +619,13 @@ export function TaskAdoptionDialog({
     }
   }
 
-  const graphPhase: GitDeliveryGraphPhase = applying
-    ? 'running-local'
-    : (receipt.length > 0 || (done && appliedAny))
-      ? 'in-local'
-      : hasBlocked
-        ? 'conflict'
-        : hoverApply || selectedFiles > 0
-          ? 'hover-local'
-          : 'idle'
+  const graphPhase: GitDeliveryGraphPhase = (() => {
+    if (applying) return 'running-local'
+    if (error || heroRow?.state === 'unverified' || heroRow?.pendingRecordAt) return 'unverified'
+    if (heroRow?.applied || (heroRow && receipt.includes(heroRow.key))) return 'in-local'
+    if (heroRow && !isAdoptionSelectable(heroRow)) return 'conflict'
+    return selectedFiles > 0 ? 'preview-adopt' : 'idle'
+  })()
 
   return <Modal open={open} onClose={dismiss} width={560} placement="top" ariaLabel={dialogTitle}>
     <div className="te-launch-modal te-adoption">
@@ -681,10 +665,10 @@ export function TaskAdoptionDialog({
                 sourceBranch={resolveWorktreeBranch(session, heroRow.key)}
                 targetBranch={heroRow.target ?? heroRow.branch}
                 worktreeHint={resolveWorktreeHint(session, heroRow.key)}
-                fileCount={selectedFiles || heroRow.files.length}
+                key={heroRow.key}
+                fileCount={heroRow.files.length}
                 phase={graphPhase}
-                loopPreview={hoverApply}
-                localOnly
+                preview={!busy && graphPhase === 'preview-adopt' ? graphPreview : null}
                 compact
               />
             </div>
@@ -764,14 +748,11 @@ export function TaskAdoptionDialog({
             disabled={!done && (!selectedFiles || busy)}
             aria-busy={applying || undefined}
             title={!done && !busy && !selectedFiles ? '请先选择仓库' : undefined}
-            onMouseEnter={() => { if (!done && selectedFiles > 0) setHoverApply(true) }}
-            onFocus={() => { if (!done && selectedFiles > 0) setHoverApply(true) }}
-            onMouseLeave={() => setHoverApply(false)}
-            onBlur={() => setHoverApply(false)}
+            {...bindPreview(done ? null : 'preview-adopt')}
             onClick={() => done ? dismiss() : void confirm()}
           >
-            {applying && <Loader2 size={13} className="motion-safe:animate-spin" />}
-            {done ? '完成' : applying ? '合回中' : selectedFiles ? `${hasSelectedJiraMismatch ? '仍合回' : '合回'} ${selectedFiles} 个文件` : '合回'}
+            {!done && (applying ? <Loader2 size={13} className="motion-safe:animate-spin" /> : <GitMerge size={13} />)}
+            {done ? '完成' : selectedFiles ? `${hasSelectedJiraMismatch ? '仍合回' : '合回'} ${selectedFiles} 个文件` : '合回'}
           </Button>
         )}
       </footer>

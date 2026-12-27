@@ -18,6 +18,7 @@ import {
   X
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { ExternalCopyButton } from '@/external-work/ExternalCopyButton'
 import {
   addSavedQueryPreset,
   compareVersionNamesDesc,
@@ -40,7 +41,6 @@ import type {
 } from '@/external-work/types'
 import {
   Button,
-  CopyMorphIcon,
   DisclosureGrid,
   Dropdown,
   DropdownDivider,
@@ -100,21 +100,13 @@ function JiraFilterSlot({
 }: ExternalFilterSlotProps): JSX.Element {
   const connectionId = source.connection.id
   const [jqlExpanded, setJqlExpanded] = useState(Boolean(query.rawQuery.trim()))
-  const [jqlCopied, setJqlCopied] = useState(false)
   const [savedPresets, setSavedPresets] = useState<SavedQueryPreset[]>(() => loadSavedQueryPresets(connectionId))
   const [knownVersions, setKnownVersions] = useState<string[]>(() => loadKnownVersions(connectionId))
   const [versionInput, setVersionInput] = useState('')
   const [savingOpen, setSavingOpen] = useState(false)
   const [presetNameDraft, setPresetNameDraft] = useState('')
   const saveInputRef = useRef<HTMLInputElement>(null)
-
-  useEffect(() => {
-    setSavedPresets(loadSavedQueryPresets(connectionId))
-    setKnownVersions(loadKnownVersions(connectionId))
-    setSavingOpen(false)
-    setPresetNameDraft('')
-    setVersionInput('')
-  }, [connectionId])
+  const saveTriggerRef = useRef<HTMLButtonElement>(null)
 
   useEffect(() => {
     if (availableVersions.length === 0) return
@@ -123,10 +115,15 @@ function JiraFilterSlot({
   }, [availableVersions, connectionId])
 
   useEffect(() => {
-    if (savingOpen) {
-      window.setTimeout(() => saveInputRef.current?.focus(), 20)
-    }
-  }, [savingOpen])
+    if (!savingOpen || !jqlExpanded) return
+    const frame = requestAnimationFrame(() => saveInputRef.current?.focus({ preventScroll: true }))
+    return () => cancelAnimationFrame(frame)
+  }, [savingOpen, jqlExpanded])
+
+  const closeSaveForm = (): void => {
+    setSavingOpen(false)
+    saveTriggerRef.current?.focus({ preventScroll: true })
+  }
 
   const selectedProject = projects.find((item) => item.id === query.projectId) ?? null
   const normalizedRawQuery = query.rawQuery.trim()
@@ -175,14 +172,6 @@ function JiraFilterSlot({
     onChange({ fixVersion: clean, rawQuery: '' }, { commit: true })
   }
 
-  const handleCopyJql = (): void => {
-    if (!effectiveJqlForSave) return
-    void navigator.clipboard.writeText(effectiveJqlForSave).then(() => {
-      setJqlCopied(true)
-      window.setTimeout(() => setJqlCopied(false), 1500)
-    }).catch(() => undefined)
-  }
-
   const handleApplySavedPreset = (preset: SavedQueryPreset): void => {
     onChange({ rawQuery: preset.query, fixVersion: null }, { commit: true })
   }
@@ -204,7 +193,7 @@ function JiraFilterSlot({
       ? updateSavedQueryPreset(connectionId, activeSavedPreset.id, { name: cleanName, query: cleanQuery })
       : addSavedQueryPreset(connectionId, { name: cleanName, query: cleanQuery })
     setSavedPresets(next)
-    setSavingOpen(false)
+    closeSaveForm()
     setPresetNameDraft('')
     if (!normalizedRawQuery) {
       onChange({ rawQuery: cleanQuery }, { commit: false })
@@ -624,9 +613,9 @@ function JiraFilterSlot({
               value={query.rawQuery}
               onChange={(event) => onChange({ rawQuery: event.target.value })}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') onSubmitQuery()
+                if (!event.nativeEvent.isComposing && event.key === 'Enter') onSubmitQuery()
               }}
-              placeholder={activeQuery || 'project = HONSKY AND resolution = Unresolved ORDER BY updated DESC'}
+              placeholder={activeQuery || 'JQL'}
               aria-label="输入自定义 Jira JQL 查询"
               className="ew-jql-input"
             />
@@ -644,23 +633,15 @@ function JiraFilterSlot({
             )}
             {effectiveJqlForSave && (
               <>
-                <Tooltip label={jqlCopied ? '已复制 JQL' : '复制当前 JQL'} side="bottom">
-                  <button
-                    type="button"
-                    aria-label="复制当前 JQL"
-                    className="ew-jql-icon-action"
-                    onClick={handleCopyJql}
-                  >
-                    <CopyMorphIcon copied={jqlCopied} size={12} />
-                  </button>
-                </Tooltip>
+                <ExternalCopyButton className="ew-jql-icon-action" label="复制当前 JQL" text={effectiveJqlForSave} />
                 <Tooltip label="将当前 JQL 保存为常用预设" side="bottom">
                   <button
                     type="button"
+                    ref={saveTriggerRef}
                     aria-expanded={savingOpen}
                     className={clsx('ew-jql-save-trigger', savingOpen && 'is-open')}
                     onClick={() => {
-                      if (savingOpen) setSavingOpen(false)
+                      if (savingOpen) closeSaveForm()
                       else handleOpenSaveForm()
                     }}
                   >
@@ -682,8 +663,13 @@ function JiraFilterSlot({
           </div>
 
           {/* 内联预设命名保存条（零弹窗打断，回车即存） */}
-          {savingOpen && (
-            <div className="ew-jql-save-bar">
+          <DisclosureGrid open={savingOpen}>
+            <div className="ew-jql-save-bar" onKeyDown={event => {
+              if (event.nativeEvent.isComposing || event.key !== 'Escape') return
+              event.preventDefault()
+              event.stopPropagation()
+              closeSaveForm()
+            }}>
               <BookmarkPlus size={12} className="shrink-0 text-my-info-text" aria-hidden="true" />
               <input
                 ref={saveInputRef}
@@ -692,15 +678,12 @@ function JiraFilterSlot({
                 maxLength={32}
                 onChange={(event) => setPresetNameDraft(event.target.value)}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
+                  if (!event.nativeEvent.isComposing && event.key === 'Enter') {
                     event.preventDefault()
                     handleSavePreset()
-                  } else if (event.key === 'Escape') {
-                    event.preventDefault()
-                    setSavingOpen(false)
                   }
                 }}
-                placeholder="输入预设名称（例如：V3.0.0B00024 我的缺陷）…"
+                placeholder="预设名称"
                 aria-label="JQL 预设名称"
                 className="ew-jql-save-input"
               />
@@ -713,14 +696,13 @@ function JiraFilterSlot({
                 <Check size={12} />
                 <span>保存</span>
               </Button>
-              <Button size="sm" variant="ghost" onClick={() => setSavingOpen(false)}>
+              <Button size="sm" variant="ghost" onClick={closeSaveForm}>
                 取消
               </Button>
             </div>
-          )}
+          </DisclosureGrid>
 
-          {/* 已保存的 JQL 预设快捷条（点击即切换执行，支持原地删除；空态提供轻引导） */}
-          {savedPresets.length > 0 ? (
+          {savedPresets.length > 0 && (
             <div className="ew-saved-presets-strip" role="group" aria-label="已保存的 JQL 预设">
               <span className="text-my-2xs text-my-tertiary">已存预设</span>
               {savedPresets.map((preset) => {
@@ -748,12 +730,7 @@ function JiraFilterSlot({
                 )
               })}
             </div>
-          ) : !savingOpen ? (
-            <div className="ew-saved-presets-hint">
-              <Bookmark size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-              <span>点右侧「存为预设」可将高频版本、模块或自定义 JQL 存为一键视图。</span>
-            </div>
-          ) : null}
+          )}
         </div>
       </DisclosureGrid>
     </div>

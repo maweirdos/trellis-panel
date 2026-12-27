@@ -25,7 +25,7 @@ function HealthGovernanceDisclosure({ compact, children }: { compact: boolean; c
   const [open, setOpen] = useState(false)
   return <div className={clsx('mt-3 border-t border-my-line pt-2', compact && 'mt-2')}>
     <button type="button" className="flex select-none items-center gap-1.5 text-my-2xs font-medium text-my-secondary transition-colors hover:text-my-primary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-      <ChevronRight size={11} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={11} className="my-disclosure-chevron" data-open={open} />
       <Database size={11} /> 观测健康与治理
     </button>
     <DisclosureGrid open={open}><div className="mt-2">{children}</div></DisclosureGrid>

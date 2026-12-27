@@ -1,8 +1,8 @@
 import { ChevronRight, FileUp, Loader2, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { api as nativeApi } from '@/api'
-import { Select } from '@/components/Select'
-import { Button, Checkbox, DisclosureGrid, Modal, ModalPresence } from '@/my/ui'
+import { Field, Select } from '@/crux/ui'
+import { Button, Checkbox, DisclosureGrid, Modal, ModalPresence, Segmented, SummaryDisclosure } from '@/my/ui'
 import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
 import { TASK_OUTPUT_FILES, TASK_OUTPUT_KINDS, type TaskOutputComparison, type TaskOutputPreview, type TaskOutputScope, type TaskOutputStatus, type TaskOutputsApi } from '@shared/crux-task-outputs'
 
@@ -10,10 +10,10 @@ function PendingIntentDisclosure({ commandId, digest }: { commandId: string; dig
   const [open, setOpen] = useState(false)
   return <div>
     <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
-      <span>原待发意图</span>
+      <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
+      <span>待发记录</span>
     </button>
-    <DisclosureGrid open={open}><p className="mt-1 break-all font-mono text-my-xs">{commandId} · {digest}</p></DisclosureGrid>
+    <DisclosureGrid mode="flow" open={open}><p className="mt-1 break-all font-mono text-my-xs">{commandId} · {digest}</p></DisclosureGrid>
   </div>
 }
 
@@ -106,31 +106,146 @@ function OutputsPanel({ query, expected, api, members = [] }: Props): JSX.Elemen
   const docs = status?.documents.filter(doc => doc.kind === TASK_OUTPUT_KINDS[file]) ?? []
   return <section ref={root} aria-label="本机受管产物" className="min-w-0 space-y-3 text-my-sm">
     <div className="flex items-center justify-between gap-2"><h4 className="flex items-center gap-2 font-medium text-my-primary"><FileUp size={16} />本机产物回传</h4><Button size="sm" disabled={!!busy || !active} onClick={() => void refresh()}><RefreshCw size={14} />刷新</Button></div>
-    <p className="text-my-tertiary">明确纳管后，后续稳定保存同步为原任务的共享草稿。审批、采纳和交接仍在团队材料中完成。</p>
     {error && <p role="alert" className="break-words text-my-danger-text">{error}</p>}
     {status?.bindings.map(row => <div className="space-y-2 rounded-my-base border border-my-line p-3" key={row.bindingId}>
-      <div className="flex flex-wrap items-center justify-between gap-2"><strong>{row.file} · {labels[row.kind]} · 开发尝试 {row.expected.generation}</strong><span>{states[row.state]}</span></div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="my-item-title">{row.file} · {labels[row.kind]} · 第 {row.expected.generation} 次开发</span>
+        <span role="status">
+          <span key={row.state} className="my-phase-swap">{states[row.state]}</span>
+        </span>
+      </div>
       <p className="break-words text-my-secondary">{row.title}{row.documentId ? ` · ${row.documentId}` : ' · 首次创建待确认'}</p>
-      <p className="text-my-tertiary">{row.lastConfirmed ? `最后确认 ${new Date(row.lastConfirmed.at).toLocaleString()} · 草稿 R${row.lastConfirmed.draftRevision}` : '尚无已核对的团队保存回执'}</p>
-      {row.inputOutdated && <p className="text-my-tertiary">团队已采用其他输入；本机固定输入未移动，可直接按已批准产物交接。</p>}
-      {row.error && <p className="break-words text-my-warning-text">{row.error}</p>}
+      <p className="text-my-tertiary">{row.lastConfirmed ? `最后确认 ${new Date(row.lastConfirmed.at).toLocaleString()} · 草稿 R${row.lastConfirmed.draftRevision}` : '暂无团队保存回执'}</p>
+      {row.inputOutdated && <p className="text-my-tertiary">团队已换版 · 本机沿用原版</p>}
+      {row.error && <p role="alert" className="break-words text-my-warning-text">{row.error}</p>}
       {row.pending && <PendingIntentDisclosure commandId={row.pending.commandId} digest={row.pending.digest} />}
-      <div className="flex flex-wrap gap-2">
-        {row.pending && <><Button size="sm" disabled={!!busy} onClick={() => compare(row.bindingId, 'candidate')}>查看原正文</Button><Button size="sm" disabled={!!busy} onClick={() => recover(row.bindingId, 'reconcile')}>核对原结果</Button><Button size="sm" disabled={!!busy} onClick={() => recover(row.bindingId, 'retry')}>以原编号重试</Button></>}
-        {row.documentId && <Button size="sm" disabled={!!busy} onClick={() => compare(row.bindingId, 'remote')}>比较与恢复</Button>}
-        {!row.pending && row.state === 'paused' && <Button size="sm" disabled={!!busy} onClick={() => recover(row.bindingId, 'resume')}>恢复同步</Button>}
-        {(row.state === 'active' || row.state === 'pending') && <Button size="sm" disabled={!!busy} onClick={() => recover(row.bindingId, 'pause')}>暂停</Button>}
-        {row.state !== 'stopped' && <Button size="sm" disabled={!!busy} onClick={() => recover(row.bindingId, 'stop')}>停止纳管</Button>}
+      <div className="flex flex-wrap items-center gap-2">
+        {row.pending && <>
+          <Button size="sm" variant="ghost" aria-disabled={!!busy} onClick={() => compare(row.bindingId, 'candidate')}>查看原正文</Button>
+          <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => recover(row.bindingId, 'reconcile')}>核对原结果</Button>
+          <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => recover(row.bindingId, 'retry')}>以原编号重试</Button>
+        </>}
+        {row.documentId && <Button size="sm" variant="ghost" aria-disabled={!!busy} onClick={() => compare(row.bindingId, 'remote')}>比较与恢复</Button>}
+        {!row.pending && row.state === 'paused' && <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => recover(row.bindingId, 'resume')}>恢复同步</Button>}
+        {(row.state === 'active' || row.state === 'pending') && <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => recover(row.bindingId, 'pause')}>暂停</Button>}
+        {row.state !== 'stopped' && <Button size="sm" variant="ghost" className="ml-auto" disabled={!!busy} onClick={() => recover(row.bindingId, 'stop')}>停止纳管</Button>}
       </div>
     </div>)}
     <div className="space-y-3 rounded-my-base border border-my-line p-3">
-      <label className="block space-y-1"><span>任务目录中的文件</span><Select ariaLabel="受管产物文件" disabled={!!busy} value={file} onChange={value => { setFile(value); setDocumentId(''); setPreview(null) }} options={TASK_OUTPUT_FILES.map(value => ({ value, label: `${value} · ${labels[TASK_OUTPUT_KINDS[value]]}` }))} /></label>
-      <label className="block space-y-1"><span>团队草稿</span><Select ariaLabel="产物目标文档" disabled={!!busy} value={documentId} onChange={setDocumentId} options={[{ value: '', label: `首次创建${labels[TASK_OUTPUT_KINDS[file]]}` }, ...docs.map(doc => ({ value: doc.documentId, label: `${doc.draft.title} · R${doc.draftRevision}` }))]} /></label>
-      {!documentId && <fieldset className="space-y-2"><legend>首次创建的审批人</legend>{members.length ? members.map(member => <label className="flex items-center gap-2" key={member.id}><Checkbox disabled={!!busy} checked={approvers.includes(member.id)} onChange={checked => setApprovers(previous => checked ? [...previous, member.id] : previous.filter(id => id !== member.id))} />{member.name}</label>) : <p className="text-my-tertiary">请先取得原空间的成员列表，或选择已有团队文档。</p>}</fieldset>}
+      <Field label="任务文件">
+        <Select
+          className="w-full"
+          ariaLabel="受管产物文件"
+          disabled={!!busy}
+          value={file}
+          onChange={value => { setFile(value); setDocumentId(''); setPreview(null) }}
+          options={TASK_OUTPUT_FILES.map(value => ({ value, label: `${value} · ${labels[TASK_OUTPUT_KINDS[value]]}` }))}
+        />
+      </Field>
+      <div>
+        <Field label="团队草稿">
+          <Select
+            className="w-full"
+            ariaLabel="产物目标文档"
+            disabled={!!busy}
+            value={documentId}
+            onChange={setDocumentId}
+            options={[
+              { value: '', label: `首次创建${labels[TASK_OUTPUT_KINDS[file]]}` },
+              ...docs.map(doc => ({ value: doc.documentId, label: `${doc.draft.title} · R${doc.draftRevision}` })),
+            ]}
+          />
+        </Field>
+        <DisclosureGrid mode="flow" open={!documentId} animated={members.length <= 40}>
+          <fieldset className="mt-3 space-y-2 text-my-sm">
+            <legend className="flex flex-wrap items-center gap-2 pl-0.5 text-my-xs text-my-secondary">
+              首次创建的审批人
+              {!members.length && <span className="text-my-xs text-my-warning-text" role="status">暂无空间成员</span>}
+            </legend>
+            {members.map(member => (
+              <label className="flex items-center gap-2" key={member.id}>
+                <Checkbox
+                  disabled={!!busy}
+                  checked={approvers.includes(member.id)}
+                  onChange={checked => setApprovers(previous => checked
+                    ? [...previous, member.id]
+                    : previous.filter(id => id !== member.id))}
+                />
+                {member.name}
+              </label>
+            ))}
+          </fieldset>
+        </DisclosureGrid>
+      </div>
       {status?.hasMore && <Button size="sm" disabled={!!busy} onClick={() => void refresh(status.nextCursor ?? undefined)}>更多团队文档</Button>}
-      <Button size="sm" variant="primary" disabled={!!busy || !status || !active || (!documentId && !approvers.length)} onClick={showPreview}>{busy === 'preview' && <Loader2 size={14} className="animate-spin" />}预览并纳管</Button>
+      <Button size="sm" variant="primary" aria-disabled={!!busy} disabled={!status || !active || (!documentId && !approvers.length)}
+        aria-busy={busy === 'preview'} onClick={showPreview}>
+        {busy === 'preview' ? <Loader2 size={14} className="motion-safe:animate-spin" /> : <FileUp size={14} />}
+        预览并纳管
+      </Button>
     </div>
-    <ModalPresence value={preview}>{(currentPreview) => <Modal open placement="center" ariaLabel="确认纳管本机文件" onClose={() => { if (!busy) setPreview(null) }}><div className="space-y-3 p-5"><p className="break-all">{currentPreview.projectRoot} / {currentPreview.taskDir} / {currentPreview.selection.file}</p><p>{currentPreview.title} · {currentPreview.byteLength} 字节 · {currentPreview.documentId ? `原草稿 R${currentPreview.draftRevision}` : '首次创建共享草稿'}</p>{currentPreview.workingPrd && <div className="space-y-2"><p className="text-my-warning-text">这是本机修改后的 PRD 工作草稿，尚未获产品批准。</p><Button size="sm" disabled={!!busy} onClick={comparePreview}>{comparedPreview === currentPreview.previewId ? '重新比较' : '先比较'}：{currentPreview.comparisonTitle}</Button></div>}<pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-my-base border border-my-line p-3 text-my-sm">{currentPreview.text}</pre><p className="break-all font-mono text-my-xs text-my-tertiary">SHA-256 {currentPreview.digest}</p>{error && <p role="alert" className="text-my-danger-text">{error}</p>}<div className="flex justify-end gap-2"><Button disabled={!!busy} onClick={() => setPreview(null)}>取消</Button><Button variant="primary" disabled={!!busy || currentPreview.workingPrd && comparedPreview !== currentPreview.previewId} onClick={confirm}>本机确认纳管</Button></div></div></Modal>}</ModalPresence>
-    <ModalPresence value={comparison}>{(currentComparison) => <Modal open placement="center" ariaLabel="比较受管产物" onClose={() => { if (!busy) setComparison(null) }}><div className="space-y-3 p-5">{currentComparison.bindingId && <div className="flex flex-wrap gap-2">{(['local', 'remote', 'candidate'] as const).map(side => <Button size="sm" key={side} disabled={!!busy} onClick={() => { if (currentComparison.bindingId) compare(currentComparison.bindingId, side) }}>{side === 'local' ? '本机正文' : side === 'remote' ? '当前团队草稿' : '原待发或冲突候选'}</Button>)}</div>}<p>{currentComparison.value.title} · {currentComparison.value.byteLength} 字节{currentComparison.value.draftRevision ? ` · 团队草稿 R${currentComparison.value.draftRevision}` : ''}</p><pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-my-base border border-my-line p-3 text-my-sm">{currentComparison.value.text}</pre>{error && <p role="alert" className="text-my-danger-text">{error}</p>}{currentComparison.bindingId && <p className="text-my-tertiary">在本机合并所需内容后，重新读取当前团队草稿，再明确恢复同步。</p>}<div className="flex justify-end gap-2"><Button disabled={!!busy} onClick={() => setComparison(null)}>关闭</Button>{currentComparison.bindingId && <Button variant="primary" disabled={!!busy || !currentComparison.reviewToken} onClick={() => { if (currentComparison.bindingId) recover(currentComparison.bindingId, 'resume', currentComparison.reviewToken) }}>以所见草稿为基线恢复</Button>}</div></div></Modal>}</ModalPresence>
+    <ModalPresence value={preview}>{current => (
+      <Modal open placement="center" ariaLabel="确认纳管本机文件" onClose={() => { if (!busy) setPreview(null) }}>
+        <div className="my-scrollbar min-h-0 space-y-3 overflow-auto p-5">
+          <p className="break-all">{current.projectRoot} / {current.taskDir} / {current.selection.file}</p>
+          <p className="break-words">{current.title} · {current.byteLength} 字节 · {current.documentId ? `原草稿 R${current.draftRevision}` : '首次创建共享草稿'}</p>
+          {current.workingPrd && <div className="flex flex-wrap items-center gap-2">
+            <span role="status" className="text-my-warning-text">本机 PRD 草稿 · 产品未批准</span>
+            <Button size="sm" aria-disabled={!!busy} onClick={comparePreview}>
+              {comparedPreview === current.previewId ? '重新比较' : '先比较'}：{current.comparisonTitle}
+            </Button>
+          </div>}
+          <pre className="my-scrollbar max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-my-base border border-my-line p-3 text-my-sm">{current.text}</pre>
+          <SummaryDisclosure summary="SHA-256">
+            <code className="break-all">{current.digest}</code>
+          </SummaryDisclosure>
+          {error && <p role="alert" className="text-my-danger-text">{error}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button disabled={!!busy} onClick={() => setPreview(null)}>取消</Button>
+            <Button variant="primary" disabled={!!busy || current.workingPrd && comparedPreview !== current.previewId}
+              onClick={confirm} aria-busy={busy === 'confirm'}>
+              确认纳管并自动同步
+            </Button>
+          </div>
+        </div>
+      </Modal>
+    )}</ModalPresence>
+    <ModalPresence value={comparison}>{current => (
+      <Modal open placement="center" ariaLabel="比较受管产物" onClose={() => { if (!busy) setComparison(null) }}>
+        <div className="my-scrollbar min-h-0 space-y-3 overflow-auto p-5" aria-busy={busy === 'compare'}>
+          {current.bindingId && (
+            <Segmented size="sm" value={current.value.side} ariaLabel="比较版本">
+              {(['local', 'remote', 'candidate'] as const).map(side => (
+                <button
+                  key={side}
+                  type="button"
+                  className="my-segment my-segment-label"
+                  aria-disabled={!!busy}
+                  aria-pressed={current.value.side === side}
+                  onClick={() => { if (!busy && current.bindingId) compare(current.bindingId, side) }}
+                >
+                  {side === 'local' ? '本机正文' : side === 'remote' ? '当前团队草稿' : '原待发或冲突候选'}
+                </button>
+              ))}
+            </Segmented>
+          )}
+          <div key={`${current.value.side}:${current.value.digest}`} className="my-subview-stage space-y-3">
+            <p className="break-words">{current.value.title} · {current.value.byteLength} 字节{current.value.draftRevision ? ` · 团队草稿 R${current.value.draftRevision}` : ''}</p>
+            <pre className="my-scrollbar max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-my-base border border-my-line p-3 text-my-sm">{current.value.text}</pre>
+          </div>
+          {error && <p role="alert" className="text-my-danger-text">{error}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button disabled={!!busy} onClick={() => setComparison(null)}>关闭</Button>
+            {current.bindingId && (
+              <Button variant="primary" disabled={!!busy || !current.reviewToken}
+                title={!current.reviewToken ? '请先读取当前团队草稿' : undefined}
+                onClick={() => { if (current.bindingId) recover(current.bindingId, 'resume', current.reviewToken) }}>
+                按团队草稿恢复同步
+              </Button>
+            )}
+          </div>
+        </div>
+      </Modal>
+    )}</ModalPresence>
   </section>
 }

@@ -5,7 +5,7 @@ import { api } from '@/api'
 import { useCreationList } from '@/creations/hooks'
 import { useCreationNavigation } from '@/creations/navigation'
 import { useCrux } from '@/crux/store'
-import { Button, EmptyState, Segmented } from '@/my/ui'
+import { Button, EmptyState, NumberTicker, Segmented } from '@/my/ui'
 import { useApp } from '@/store'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
 import { LazyStage } from '@workspace/controls/PageLoading'
@@ -100,19 +100,10 @@ export function SpaceKnowledgeHub({
   const showCreationsSwitch =
     host === 'desktop' && (creationsCount > 0 || hubMode === 'creations' || hasMatchingCreationTarget)
 
-  if (!activeSpace) {
-    return (
-      <div className="space-kb-shell">
-        <div className="space-kb-body grid place-items-center p-6">
-          <EmptyState icon={<BookOpen size={18} />} title={snapshot ? '暂无可用空间' : '正在加载…'} />
-        </div>
-      </div>
-    )
-  }
-
+  const spaceId = activeSpace?.id
   return (
     <div className="space-kb-shell">
-      {docsDisabled && (
+      {docsDisabled && activeSpace && (
         <div className="space-kb-disabled-banner" role="status">
           <span className="truncate">{activeSpace.name} · 文档库未开启</span>
           <div className="space-kb-disabled-actions">
@@ -137,7 +128,7 @@ export function SpaceKnowledgeHub({
         </div>
       )}
 
-      {host === 'web' && (
+      {host === 'web' && activeSpace && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-my-line bg-my-canvas px-4 py-2">
           <div className="flex min-w-0 items-center gap-2">
             <BookOpen size={14} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
@@ -157,7 +148,7 @@ export function SpaceKnowledgeHub({
         </div>
       )}
 
-      {showCreationsSwitch && (
+      {showCreationsSwitch && activeSpace && (
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-my-line bg-my-canvas px-4 py-1.5">
           <Segmented size="sm" value={hubMode} ariaLabel="空间文档视图">
             <button
@@ -176,7 +167,7 @@ export function SpaceKnowledgeHub({
             >
               <span>协作稿件</span>
               {creationsCount > 0 && (
-                <span className="ml-1 tabular-nums text-my-tertiary">{creationsCount}</span>
+                <NumberTicker className="ml-1 text-my-tertiary" value={creationsCount} />
               )}
             </button>
           </Segmented>
@@ -184,24 +175,26 @@ export function SpaceKnowledgeHub({
       )}
 
       <div className="space-kb-body">
-        {host === 'web' ? (
-          <LazyStage variant="subview">
+        <LazyStage
+          variant="subview"
+          loading={!snapshot}
+          revealKey={host === 'desktop' ? `${spaceId}:${hubMode}` : undefined}
+        >
+          {!activeSpace ? (
+            <EmptyState icon={<BookOpen size={18} />} title="暂无可用空间" />
+          ) : host === 'web' ? (
             <CreationWorkspace scope="team" showSpacePicker={showSpaceSwitcher} />
-          </LazyStage>
-        ) : (
-          <LazyStage variant="subview" revealKey={`${activeSpace.id}:${hubMode}`}>
-            {hubMode === 'creations' ? (
-              <CreationWorkspace key={`creations:${activeSpace.id}`} scope="team" showSpacePicker={false} />
-            ) : (
-              <KnowledgeWorkspace
-                key={`kb:${activeSpace.id}`}
-                lockedSpaceId={activeSpace.id}
-                lockedSpaceName={activeSpace.name}
-                embeddedInSpace
-              />
-            )}
-          </LazyStage>
-        )}
+          ) : hubMode === 'creations' ? (
+            <CreationWorkspace key={`creations:${spaceId}`} scope="team" showSpacePicker={false} />
+          ) : (
+            <KnowledgeWorkspace
+              key={`kb:${spaceId}`}
+              lockedSpaceId={activeSpace.id}
+              lockedSpaceName={activeSpace.name}
+              embeddedInSpace
+            />
+          )}
+        </LazyStage>
       </div>
     </div>
   )

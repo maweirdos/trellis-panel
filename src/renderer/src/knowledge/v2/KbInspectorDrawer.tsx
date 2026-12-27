@@ -1,6 +1,4 @@
 import {
-  Check,
-  Copy,
   FolderOpen,
   Link2,
   ListTree,
@@ -13,15 +11,23 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { api } from '@/api'
 import { MarkdownView } from '@/components/MarkdownView'
 import { ActionMenu, type ActionMenuEntry } from '@/crux/ActionMenu'
 import { useCrux } from '@/crux/store'
-import { Button, Dropdown, DropdownHeader, DropdownItem, EmptyState, SearchInput, Segmented, Switch, Tabs, Tooltip } from '@/my/ui'
+import { prefersReducedMotion, usePresence, type PresenceState } from '@/my/motion'
+import {
+  Button, CopyMorphIcon, DisclosureGrid, Dropdown, DropdownHeader, DropdownItem, EmptyState,
+  SearchInput, Segmented, Switch, Tabs, Tooltip, useRetainedValue
+} from '@/my/ui'
 import { useApp } from '@/store'
 import { fmtBytes, relTime } from '@/utils/format'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
+import { useEscLayer } from '@/utils/use-esc-layer'
+import { usePointerResize } from '@/utils/use-pointer-resize'
+import { LazyStage } from '@workspace/controls/PageLoading'
 import {
   kbFormatLabel,
   kbScopeLabel,
@@ -43,9 +49,9 @@ import { handOffKbToAgent } from './kb-v2-store'
 
 type InspectorTab = 'body' | 'chunks' | 'info'
 
-export interface KbInspectorDrawerProps {
+interface KbInspectorDrawerProps {
   documentId: string
-  presenceState?: 'open' | 'closing'
+  presenceState: PresenceState
   activeChunkSeq: number | null
   width: number
   onWidthChange: (next: number) => void
@@ -58,18 +64,82 @@ export interface KbInspectorDrawerProps {
 }
 
 export function KbInspectorDrawer({
-  documentId,
-  presenceState = 'open',
-  activeChunkSeq,
   width,
   onWidthChange,
+  ...documentProps
+}: KbInspectorDrawerProps): JSX.Element {
+  const closing = documentProps.presenceState === 'closing'
+  const inspectorRef = useRef<HTMLElement>(null)
+  useLayoutEffect(() => {
+    inspectorRef.current?.toggleAttribute('inert', closing)
+  }, [closing])
+
+  const { resizing, bindings } = usePointerResize({
+    axis: 'x',
+    direction: -1,
+    enabled: !closing,
+    getValue: () => inspectorRef.current?.getBoundingClientRect().width ?? width,
+    onChange: (next) => onWidthChange(Math.max(320, Math.min(760, next))),
+    onCancel: () => onWidthChange(width)
+  })
+
+  const onHandleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
+    const step = event.shiftKey ? 40 : 16
+    if (event.key === 'ArrowLeft') {
+      event.preventDefault()
+      onWidthChange(Math.min(760, width + step))
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault()
+      onWidthChange(Math.max(320, width - step))
+    } else if (event.key === 'Enter') {
+      event.preventDefault()
+      onWidthChange(460)
+    }
+  }
+
+  return (
+    <>
+      <div
+        {...bindings}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整预览区宽度"
+        aria-valuemin={320}
+        aria-valuemax={760}
+        aria-valuenow={width}
+        tabIndex={closing ? -1 : 0}
+        aria-hidden={closing || undefined}
+        ref={(node) => { node?.toggleAttribute('inert', closing) }}
+        className="kb2-split-handle"
+        data-resizing={resizing || undefined}
+        onDoubleClick={() => onWidthChange(460)}
+        onKeyDown={onHandleKeyDown}
+      />
+      <aside
+        ref={inspectorRef}
+        className="kb2-inspector"
+        data-state={documentProps.presenceState}
+        aria-hidden={closing || undefined}
+        style={{ width }}
+        aria-label="文档预览与详情"
+      >
+        <InspectorDocument key={documentProps.documentId} {...documentProps} />
+      </aside>
+    </>
+  )
+}
+
+function InspectorDocument({
+  documentId,
+  presenceState,
+  activeChunkSeq,
   onClose,
   onUpdated,
   onDeleted,
   onAdoptTask,
   onShareTeam,
   onJumpToChunk
-}: KbInspectorDrawerProps): JSX.Element {
+}: Omit<KbInspectorDrawerProps, 'width' | 'onWidthChange'>): JSX.Element {
   const pushToast = useApp((s) => s.pushToast)
   const snapshot = useCrux((s) => s.snapshot)
   const canShareToTeam = (snapshot?.spaces.filter((s) => !s.archived).length ?? 0) > 0
@@ -77,8 +147,8 @@ export function KbInspectorDrawer({
   const [tab, setTab] = useState<InspectorTab>('body')
   const [detail, setDetail] = useState<KbDocumentDetail | null>(null)
   const [chunks, setChunks] = useState<KbChunk[]>([])
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
+  const [loading, setLoading] = useState(Boolean(api?.kbV2))
+  const [error, setError] = useState<string | null>(api?.kbV2 ? null : '文档服务不可用')
 
   const [editing, setEditing] = useState(false)
   const [draftTitle, setDraftTitle] = useState('')
@@ -90,12 +160,15 @@ export function KbInspectorDrawer({
   const [findQuery, setFindQuery] = useState('')
   const [chunkFilter, setChunkFilter] = useState('')
   const [selectionQuote, setSelectionQuote] = useState('')
-  const [resizing, setResizing] = useState(false)
-
-  const readerScrollRef = useRef<HTMLDivElement>(null)
+  const findButtonRef = useRef<HTMLButtonElement>(null)
+  const focusedChunkRef = useRef<HTMLElement>(null)
   const readerBodyRef = useRef<HTMLDivElement>(null)
-  const findInputRef = useRef<HTMLInputElement>(null)
+  const [findInput, setFindInput] = useState<HTMLInputElement | null>(null)
   const loadSeqRef = useRef(0)
+  const interactionActive = useInteractionActive()
+  const findId = useId()
+  const canFind = interactionActive && presenceState === 'open' && Boolean(detail) && tab === 'body' && !editing
+  const selection = usePresence(Boolean(selectionQuote) && canFind)
 
   const copyContentFeedback = useCopyFeedback(`kb-content:${documentId}`)
   const copyHashFeedback = useCopyFeedback(`kb-hash:${documentId}`)
@@ -132,37 +205,41 @@ export function KbInspectorDrawer({
   }, [documentId])
 
   useEffect(() => {
-    setEditing(false)
-    setSelectionQuote('')
-    setFindOpen(false)
-    setFindQuery('')
-    setChunkFilter('')
     void loadDocument()
+    return () => { loadSeqRef.current++ }
   }, [loadDocument])
 
   useEffect(() => {
-    if (activeChunkSeq !== null && chunks.length > 0 && tab === 'chunks') {
-      const el = document.getElementById(`kb2-chunk-${documentId}-${activeChunkSeq}`)
-      el?.scrollIntoView({ block: 'nearest' })
+    if (tab === 'chunks' && interactionActive && presenceState === 'open') {
+      focusedChunkRef.current?.scrollIntoView({ block: 'nearest' })
     }
-  }, [activeChunkSeq, chunks.length, tab, documentId])
+  }, [activeChunkSeq, chunks, tab, interactionActive, presenceState])
 
-  // Mod+F 文档内查找
+  const closeFind = (): void => {
+    setFindOpen(false)
+    setFindQuery('')
+    findButtonRef.current?.focus({ preventScroll: true })
+  }
+
+  useEscLayer(canFind && findOpen, { kind: 'overlay', id: findId, onClose: closeFind })
+
+  // 首次挂载和退场反向都等 DisclosureGrid 在布局阶段解除 inert 后再聚焦。
+  useLayoutEffect(() => {
+    if (canFind && findOpen) findInput?.focus({ preventScroll: true })
+  }, [canFind, findOpen, findInput])
+
   useEffect(() => {
+    if (!canFind) return
     const onKey = (event: KeyboardEvent): void => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f' && tab === 'body' && !editing) {
-        event.preventDefault()
-        setFindOpen(true)
-        requestAnimationFrame(() => findInputRef.current?.focus())
-      } else if (event.key === 'Escape' && findOpen) {
-        event.stopPropagation()
-        setFindOpen(false)
-        setFindQuery('')
-      }
+      if (event.defaultPrevented || event.isComposing || !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'f') return
+      if (!findButtonRef.current || findButtonRef.current.closest('[inert], [hidden]')) return
+      event.preventDefault()
+      if (findOpen) findInput?.focus({ preventScroll: true })
+      else setFindOpen(true)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [tab, editing, findOpen])
+  }, [canFind, findOpen, findInput])
 
   const tocHeadings = useMemo(
     () => (detail && ['md', 'spec', 'creation', 'material'].includes(detail.format) ? extractTocHeadings(detail.content) : []),
@@ -173,6 +250,7 @@ export function KbInspectorDrawer({
     () => (activeChunkSeq !== null ? chunks.find((c) => c.seq === activeChunkSeq) ?? null : null),
     [chunks, activeChunkSeq]
   )
+  const renderedChunk = useRetainedValue(activeChunk)
 
   const filteredChunks = useMemo(() => {
     const q = chunkFilter.trim().toLowerCase()
@@ -197,7 +275,7 @@ export function KbInspectorDrawer({
     if (!container) return
     const nodes = Array.from(container.querySelectorAll<HTMLElement>('h1, h2, h3, h4, h5, h6'))
     const target = nodes.find((el) => el.textContent?.trim() === headingText.trim())
-    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    target?.scrollIntoView({ behavior: prefersReducedMotion() ? 'instant' : 'smooth', block: 'start' })
   }
 
   const captureSelection = (): void => {
@@ -291,47 +369,13 @@ export function KbInspectorDrawer({
     }
   }
 
-  const startResize = (event: React.PointerEvent<HTMLDivElement>): void => {
-    event.preventDefault()
-    const startX = event.clientX
-    const startW = width
-    setResizing(true)
-    const onMove = (e: PointerEvent): void => {
-      const next = Math.max(320, Math.min(760, startW - (e.clientX - startX)))
-      onWidthChange(next)
-    }
-    const onUp = (): void => {
-      setResizing(false)
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      window.removeEventListener('pointercancel', onUp)
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-    window.addEventListener('pointercancel', onUp)
-  }
-
-  const onHandleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    const step = event.shiftKey ? 40 : 16
-    if (event.key === 'ArrowLeft') {
-      event.preventDefault()
-      onWidthChange(Math.min(760, width + step))
-    } else if (event.key === 'ArrowRight') {
-      event.preventDefault()
-      onWidthChange(Math.max(320, width - step))
-    } else if (event.key === 'Enter') {
-      event.preventDefault()
-      onWidthChange(460)
-    }
-  }
-
   const moreItems: ActionMenuEntry[] = detail
     ? [
         {
           kind: 'item',
           id: 'copy',
           label: copyContentFeedback.status === 'copied' ? '已复制全文' : '复制全文',
-          icon: copyContentFeedback.status === 'copied' ? <Check size={13} /> : <Copy size={13} />,
+          icon: <CopyMorphIcon copied={copyContentFeedback.status === 'copied'} error={copyContentFeedback.status === 'error'} size={13} />,
           onSelect: () => { void copyContentFeedback.copy(detail.content) }
         },
         {
@@ -366,216 +410,199 @@ export function KbInspectorDrawer({
 
   return (
     <>
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="调整预览区宽度"
-        tabIndex={0}
-        className="kb2-split-handle"
-        data-resizing={resizing || undefined}
-        onPointerDown={startResize}
-        onDoubleClick={() => onWidthChange(460)}
-        onKeyDown={onHandleKeyDown}
-      />
-
-      <aside
-        ref={(node) => { node?.toggleAttribute('inert', presenceState === 'closing') }}
-        className="kb2-inspector"
-        data-state={presenceState}
-        aria-hidden={presenceState === 'closing' || undefined}
-        style={{ width }}
-        aria-label="文档预览与详情"
-      >
-        <header className="kb2-inspector-header">
-          {detail && <span className="text-my-icon-secondary shrink-0">{formatDocIcon(detail.format, 15)}</span>}
-          <span className="my-item-title min-w-0 flex-1 truncate" title={detail?.title}>
-            {detail?.title ?? (loading ? '读取中…' : '文档详情')}
-          </span>
-          <div className="flex items-center gap-1 shrink-0">
-            {detail && (
-              <>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => handOffKbToAgent({
-                    title: detail.title,
-                    excerpt: activeChunk?.text ?? detail.excerpt ?? detail.content.slice(0, 1200),
-                    relativePath: detail.relativePath,
-                    headingPath: activeChunk?.headingPath,
-                    startLine: activeChunk?.startLine,
-                    endLine: activeChunk?.endLine
-                  })}
-                >
-                  <Sparkles size={13} />
-                  引用
-                </Button>
-                <Tooltip label="关联任务">
-                  <button
-                    type="button"
-                    className="my-icon-control"
-                    aria-label="关联任务"
-                    onClick={() => onAdoptTask(detail, activeChunkSeq ?? undefined)}
-                  >
-                    <Link2 size={14} />
-                  </button>
-                </Tooltip>
-                {detail.scope === 'personal' && canShareToTeam && (
-                  <Tooltip label="共享到空间">
-                    <button
-                      type="button"
-                      className="my-icon-control"
-                      aria-label="共享到空间"
-                      onClick={() => onShareTeam(detail)}
-                    >
-                      <Share2 size={14} />
-                    </button>
-                  </Tooltip>
-                )}
-              </>
-            )}
-            <Tooltip label="关闭预览">
-              <button
-                type="button"
-                className="my-icon-control"
-                aria-label="关闭预览"
-                onClick={onClose}
+      <header className="kb2-inspector-header">
+        {detail && <span className="text-my-icon-secondary shrink-0">{formatDocIcon(detail.format, 15)}</span>}
+        <span className="my-item-title min-w-0 flex-1 truncate" title={detail?.title}>
+          {detail?.title ?? (loading ? '读取中…' : '文档详情')}
+        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          {detail && (
+            <>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => handOffKbToAgent({
+                  title: detail.title,
+                  excerpt: activeChunk?.text ?? detail.excerpt ?? detail.content.slice(0, 1200),
+                  relativePath: detail.relativePath,
+                  headingPath: activeChunk?.headingPath,
+                  startLine: activeChunk?.startLine,
+                  endLine: activeChunk?.endLine
+                })}
               >
-                <X size={15} />
-              </button>
-            </Tooltip>
-          </div>
-        </header>
-
-        <div className="kb2-inspector-subbar">
-          <Tabs<InspectorTab>
-            ariaLabel="文档视图"
-            active={tab}
-            onChange={(next) => {
-              setTab(next)
-              if (next !== 'body') setEditing(false)
-            }}
-            tabs={[
-              { id: 'body', label: '正文' },
-              { id: 'chunks', label: '分段', count: chunks.length || detail?.chunkCount },
-              { id: 'info', label: '信息' }
-            ]}
-          />
-
-          <div className="flex items-center gap-1 shrink-0">
-            {tab === 'body' && detail?.editable && (
-              <Segmented size="sm" value={editing ? 'edit' : 'preview'} ariaLabel="阅读与编辑切换">
-                <button
-                  type="button"
-                  className="my-segment my-segment-label"
-                  aria-pressed={!editing}
-                  onClick={() => setEditing(false)}
-                >
-                  预览
-                </button>
-                <button
-                  type="button"
-                  className="my-segment my-segment-label"
-                  aria-pressed={editing}
-                  onClick={() => {
-                    setDraftTitle(detail.title)
-                    setDraftContent(detail.content)
-                    setEditing(true)
-                  }}
-                >
-                  编辑
-                </button>
-              </Segmented>
-            )}
-
-            {tab === 'body' && !editing && tocHeadings.length > 0 && (
-              <Dropdown
-                align="right"
-                width={240}
-                trigger={({ open, toggle }) => (
-                  <Tooltip label="目录">
-                    <button
-                      type="button"
-                      className="my-icon-control"
-                      aria-label="文档目录"
-                      aria-expanded={open}
-                      onClick={toggle}
-                    >
-                      <ListTree size={14} />
-                    </button>
-                  </Tooltip>
-                )}
-              >
-                {(close) => (
-                  <>
-                    <DropdownHeader>目录</DropdownHeader>
-                    <div className="my-scrollbar max-h-64 overflow-y-auto">
-                      {tocHeadings.map((h, idx) => (
-                        <DropdownItem
-                          key={`${h.line}-${idx}`}
-                          onClick={() => {
-                            close()
-                            scrollToHeading(h.text)
-                          }}
-                        >
-                          <span style={{ paddingLeft: `${Math.min(h.level - 1, 3) * 10}px` }}>{h.text}</span>
-                        </DropdownItem>
-                      ))}
-                    </div>
-                  </>
-                )}
-              </Dropdown>
-            )}
-
-            {tab === 'body' && !editing && detail && (
-              <Tooltip label="文档内查找 (Ctrl+F)">
+                <Sparkles size={13} />
+                引用
+              </Button>
+              <Tooltip label="关联任务">
                 <button
                   type="button"
                   className="my-icon-control"
-                  aria-label="文档内查找"
-                  aria-pressed={findOpen}
-                  onClick={() => {
-                    setFindOpen((prev) => !prev)
-                    if (!findOpen) requestAnimationFrame(() => findInputRef.current?.focus())
-                  }}
+                  aria-label="关联任务"
+                  onClick={() => onAdoptTask(detail, activeChunkSeq ?? undefined)}
                 >
-                  <Search size={14} />
+                  <Link2 size={14} />
                 </button>
               </Tooltip>
-            )}
-
-            {detail && <ActionMenu ariaLabel="文档操作" items={moreItems} />}
-          </div>
-        </div>
-
-        <div className="kb2-inspector-body">
-          {findOpen && tab === 'body' && !editing && (
-            <div className="kb2-find-bar">
-              <Search size={13} className="shrink-0 text-my-icon-tertiary" />
-              <input
-                ref={findInputRef}
-                value={findQuery}
-                onChange={(e) => setFindQuery(e.target.value)}
-                placeholder="查找文档内容…"
-                aria-label="查找文档内容"
-                className="my-input my-focus-none h-7 border-0 bg-transparent px-1 shadow-none text-my-xs"
-              />
-              {findQuery.trim() && (
-                <span className="text-my-2xs text-my-tertiary tabular-nums shrink-0">{findMatchCount} 处</span>
+              {detail.scope === 'personal' && canShareToTeam && (
+                <Tooltip label="共享到空间">
+                  <button
+                    type="button"
+                    className="my-icon-control"
+                    aria-label="共享到空间"
+                    onClick={() => onShareTeam(detail)}
+                  >
+                    <Share2 size={14} />
+                  </button>
+                </Tooltip>
               )}
+            </>
+          )}
+          <Tooltip label="关闭预览">
+            <button
+              type="button"
+              className="my-icon-control"
+              aria-label="关闭预览"
+              onClick={onClose}
+            >
+              <X size={15} />
+            </button>
+          </Tooltip>
+        </div>
+      </header>
+
+      <div className="kb2-inspector-subbar">
+        <Tabs<InspectorTab>
+          ariaLabel="文档视图"
+          active={tab}
+          onChange={(next) => {
+            setTab(next)
+            if (next !== 'body') {
+              setEditing(false)
+              setSelectionQuote('')
+              setFindOpen(false)
+            }
+          }}
+          tabs={[
+            { id: 'body', label: '正文' },
+            { id: 'chunks', label: '分段', count: chunks.length || detail?.chunkCount },
+            { id: 'info', label: '信息' }
+          ]}
+        />
+
+        <div className="flex items-center gap-1 shrink-0">
+          {tab === 'body' && detail?.editable && (
+            <Segmented size="sm" value={editing ? 'edit' : 'preview'} ariaLabel="阅读与编辑切换">
+              <button
+                type="button"
+                className="my-segment my-segment-label"
+                aria-pressed={!editing}
+                onClick={() => setEditing(false)}
+              >
+                预览
+              </button>
+              <button
+                type="button"
+                className="my-segment my-segment-label"
+                aria-pressed={editing}
+                onClick={() => {
+                  setDraftTitle(detail.title)
+                  setDraftContent(detail.content)
+                  setSelectionQuote('')
+                  setFindOpen(false)
+                  setEditing(true)
+                }}
+              >
+                编辑
+              </button>
+            </Segmented>
+          )}
+
+          {tab === 'body' && !editing && tocHeadings.length > 0 && (
+            <Dropdown
+              align="right"
+              width={240}
+              trigger={({ open, toggle }) => (
+                <Tooltip label="目录">
+                  <button
+                    type="button"
+                    className="my-icon-control"
+                    aria-label="文档目录"
+                    aria-expanded={open}
+                    onClick={toggle}
+                  >
+                    <ListTree size={14} />
+                  </button>
+                </Tooltip>
+              )}
+            >
+              {(close) => (
+                <>
+                  <DropdownHeader>目录</DropdownHeader>
+                  <div className="my-scrollbar max-h-64 overflow-y-auto">
+                    {tocHeadings.map((h, idx) => (
+                      <DropdownItem
+                        key={`${h.line}-${idx}`}
+                        onClick={() => {
+                          close()
+                          scrollToHeading(h.text)
+                        }}
+                      >
+                        <span style={{ paddingLeft: `${Math.min(h.level - 1, 3) * 10}px` }}>{h.text}</span>
+                      </DropdownItem>
+                    ))}
+                  </div>
+                </>
+              )}
+            </Dropdown>
+          )}
+
+          {tab === 'body' && !editing && detail && (
+            <Tooltip label="文档内查找 (Ctrl+F)">
               <button
                 type="button"
                 className="my-icon-control"
-                aria-label="关闭查找"
-                onClick={() => { setFindOpen(false); setFindQuery('') }}
+                aria-label="文档内查找"
+                ref={findButtonRef}
+                aria-expanded={findOpen}
+                onClick={() => setFindOpen(!findOpen)}
               >
-                <X size={13} />
+                <Search size={14} />
               </button>
-            </div>
+            </Tooltip>
           )}
 
-          {loading && !detail ? (
-            <EmptyState size="compact" icon={<Loader2 size={16} className="animate-spin" />} title="读取中…" />
-          ) : error && !detail ? (
+          {detail && <ActionMenu ariaLabel="文档操作" items={moreItems} />}
+        </div>
+      </div>
+
+      <div className="kb2-inspector-body">
+        <DisclosureGrid open={findOpen && tab === 'body' && !editing} className="shrink-0">
+          <div className="kb2-find-bar">
+            <Search size={13} className="shrink-0 text-my-icon-tertiary" />
+            <input
+              ref={setFindInput}
+              value={findQuery}
+              onChange={(e) => setFindQuery(e.target.value)}
+              placeholder="查找文档内容…"
+              aria-label="查找文档内容"
+              className="my-input my-focus-none h-7 border-0 bg-transparent px-1 shadow-none text-my-xs"
+            />
+            {findQuery.trim() && (
+              <span className="text-my-2xs text-my-tertiary tabular-nums shrink-0">{findMatchCount} 处</span>
+            )}
+            <button
+              type="button"
+              className="my-icon-control"
+              aria-label="关闭查找"
+              onClick={closeFind}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        </DisclosureGrid>
+
+        <LazyStage variant="subview" loading={loading && !detail} revealKey={editing ? 'edit' : tab}>
+          {error && !detail ? (
             <EmptyState
               size="compact"
               title="读取失败"
@@ -612,40 +639,41 @@ export function KbInspectorDrawer({
                   取消
                 </Button>
                 <Button size="sm" variant="primary" disabled={saving} onClick={() => void handleSave()}>
-                  {saving ? <Loader2 size={13} className="animate-spin" /> : <Save size={13} />}
+                  {saving ? <Loader2 size={13} className="motion-safe:animate-spin" /> : <Save size={13} />}
                   保存
                 </Button>
               </div>
             </div>
           ) : detail && tab === 'body' ? (
             <div
-              ref={readerScrollRef}
               className="kb2-inspector-scroll my-scrollbar my-fade-scroll"
               onMouseUp={captureSelection}
               onKeyUp={captureSelection}
             >
-              {activeChunk && (
-                <div className="mb-4 rounded-my-base border border-my-line-1 bg-my-layer-2 p-3">
-                  <div className="kb2-chunk-head mb-1.5">
-                    <span className="kb2-format-chip">分段 #{activeChunk.seq}</span>
-                    {activeChunk.headingPath.length > 0 && (
-                      <span className="truncate">§ {activeChunk.headingPath.join(' / ')}</span>
-                    )}
-                    <span className="ml-auto tabular-nums">L{activeChunk.startLine}–L{activeChunk.endLine}</span>
-                    <button
-                      type="button"
-                      className="my-icon-control"
-                      aria-label="清除片段定位"
-                      onClick={() => onJumpToChunk(null)}
-                    >
-                      <X size={12} />
-                    </button>
+              <DisclosureGrid open={Boolean(activeChunk)}>
+                {renderedChunk && (
+                  <div className="mb-4 rounded-my-base border border-my-line-1 bg-my-layer-2 p-3">
+                    <div className="kb2-chunk-head mb-1.5">
+                      <span className="kb2-format-chip">分段 #{renderedChunk.seq}</span>
+                      {renderedChunk.headingPath.length > 0 && (
+                        <span className="truncate">§ {renderedChunk.headingPath.join(' / ')}</span>
+                      )}
+                      <span className="ml-auto tabular-nums">L{renderedChunk.startLine}–L{renderedChunk.endLine}</span>
+                      <button
+                        type="button"
+                        className="my-icon-control"
+                        aria-label="清除片段定位"
+                        onClick={() => onJumpToChunk(null)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                    <div className="kb2-chunk-text">
+                      {stripMarkdownFrontmatter(renderedChunk.text) || renderedChunk.text}
+                    </div>
                   </div>
-                  <div className="kb2-chunk-text">
-                    {stripMarkdownFrontmatter(activeChunk.text) || activeChunk.text}
-                  </div>
-                </div>
-              )}
+                )}
+              </DisclosureGrid>
 
               <div ref={readerBodyRef}>
                 {isMarkdown ? (
@@ -656,33 +684,6 @@ export function KbInspectorDrawer({
                   </pre>
                 )}
               </div>
-
-              {selectionQuote && (
-                <div className="my-floating-stage-bar" role="toolbar" aria-label="选区操作">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      handOffKbToAgent({
-                        title: detail.title,
-                        excerpt: selectionQuote,
-                        relativePath: detail.relativePath
-                      })
-                      setSelectionQuote('')
-                    }}
-                  >
-                    引用到 Agent
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onAdoptTask(detail, activeChunkSeq ?? undefined, selectionQuote.slice(0, 400))
-                      setSelectionQuote('')
-                    }}
-                  >
-                    关联任务
-                  </button>
-                </div>
-              )}
             </div>
           ) : detail && tab === 'chunks' ? (
             <div className="kb2-inspector-scroll my-scrollbar my-fade-scroll">
@@ -703,7 +704,7 @@ export function KbInspectorDrawer({
                   {filteredChunks.map((chunk) => (
                     <article
                       key={chunk.id}
-                      id={`kb2-chunk-${documentId}-${chunk.seq}`}
+                      ref={activeChunkSeq === chunk.seq ? focusedChunkRef : undefined}
                       className="kb2-chunk-card"
                       data-active={activeChunkSeq === chunk.seq || undefined}
                     >
@@ -807,7 +808,7 @@ export function KbInspectorDrawer({
                         aria-label="复制路径"
                         onClick={() => void copyPathFeedback.copy(detail.relativePath!)}
                       >
-                        {copyPathFeedback.status === 'copied' ? <Check size={12} /> : <Copy size={12} />}
+                        {<CopyMorphIcon copied={copyPathFeedback.status === 'copied'} error={copyPathFeedback.status === 'error'} size={12} />}
                       </button>
                     </span>
                   </div>
@@ -823,7 +824,7 @@ export function KbInspectorDrawer({
                       aria-label="复制哈希"
                       onClick={() => void copyHashFeedback.copy(detail.contentHash)}
                     >
-                      {copyHashFeedback.status === 'copied' ? <Check size={12} /> : <Copy size={12} />}
+                      {<CopyMorphIcon copied={copyHashFeedback.status === 'copied'} error={copyHashFeedback.status === 'error'} size={12} />}
                     </button>
                   </span>
                 </div>
@@ -909,8 +910,41 @@ export function KbInspectorDrawer({
               </div>
             </div>
           ) : null}
-        </div>
-      </aside>
+        </LazyStage>
+        {selection.mounted && detail && (
+          <div
+            className="my-floating-stage-bar kb2-selection-actions"
+            role="toolbar"
+            aria-label="选区操作"
+            aria-hidden={selection.state === 'closing' || undefined}
+            data-state={selection.state}
+            ref={(node) => { node?.toggleAttribute('inert', selection.state === 'closing') }}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                handOffKbToAgent({
+                  title: detail.title,
+                  excerpt: selectionQuote,
+                  relativePath: detail.relativePath
+                })
+                setSelectionQuote('')
+              }}
+            >
+              引用到 Agent
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onAdoptTask(detail, activeChunkSeq ?? undefined, selectionQuote.slice(0, 400))
+                setSelectionQuote('')
+              }}
+            >
+              关联任务
+            </button>
+          </div>
+        )}
+      </div>
     </>
   )
 }

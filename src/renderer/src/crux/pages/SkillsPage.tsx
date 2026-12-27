@@ -153,7 +153,7 @@ export function SkillsPage(): JSX.Element | null {
                       key={skill.id}
                       type="button"
                       onClick={() => setSelected(skill)}
-                      className={`grid w-full grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_88px] items-center gap-3 px-4 py-3 text-left transition-colors duration-150 ease-out ${
+                      className={`grid w-full grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_88px] items-center gap-3 px-4 py-3 text-left transition-colors duration-fast ease-out ${
                         isSelected ? 'bg-my-layer-2' : 'hover:bg-my-layer-1'
                       }`}
                     >

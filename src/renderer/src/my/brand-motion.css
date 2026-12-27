@@ -33,7 +33,7 @@
   animation-play-state: paused;
 }
 .my-brand-motion[data-state='waiting'] .my-brand-unit {
-  animation: my-brand-wait 1800ms var(--my-ease-standard) var(--crux-wait-delay) infinite;
+  animation: my-brand-wait var(--my-motion-attention) var(--my-ease-standard) var(--crux-wait-delay) infinite;
   animation-play-state: paused;
 }
 .my-brand-motion[data-motion='running'] :is(.my-brand-unit, .my-brand-eye) { animation-play-state: running; }

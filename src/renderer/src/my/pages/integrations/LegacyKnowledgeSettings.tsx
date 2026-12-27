@@ -47,7 +47,7 @@ export function LegacyKnowledgeSettings(): JSX.Element {
   return <PreferenceSection id={id} title="兼容设置">
     <div className="preference-disclosure">
       <button type="button" className="inline-flex w-full items-center gap-1.5 text-left transition-colors hover:text-my-primary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <ChevronRight size={13} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+        <ChevronRight size={13} className="my-disclosure-chevron" data-open={open} />
         <span>规范同步与旧 MCP</span>
         {settings && saved.syncSpec && <span className={`ml-2 text-my-xs ${autoSync ? 'text-my-warning-text' : 'text-my-tertiary'}`}>{syncStatus}</span>}
       </button>

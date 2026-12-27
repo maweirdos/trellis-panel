@@ -35,6 +35,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useLayoutEffect,
   useRef,
   useState,
   type DragEvent,
@@ -47,14 +48,14 @@ import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
 import { WorkspaceCompanionShell } from '@/crux/companion/WorkspaceCompanionShell'
 import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import { useCrux } from '@/crux/store'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
 import { PriorityIcon, StateGroupIcon } from '@/my/icons'
 import { PAGE_LAYOUTS, PageHeader, PageLayout } from '@/my/layout/PageLayout'
-import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
+import { usePresence } from '@/my/motion'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
 import type { StateGroup } from '@/my/types'
 import {
   Button,
-  CopyMorphIcon,
   DisclosureGrid,
   Dropdown,
   DropdownDivider,
@@ -67,9 +68,11 @@ import {
   SkeletonBlock,
   SkeletonGroup,
   Tooltip,
-  useFlipList
+  useFlipList,
+  useRetainedValue
 } from '@/my/ui'
 import { useApp } from '@/store'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import type { CruxTask } from '@shared/crux'
 import {
   hasExternalWorkApi,
@@ -82,6 +85,7 @@ import {
 } from '@shared/external-work'
 import { deliveryExpectation } from '@shared/external-work/delivery'
 import { canReadTaskSpace, taskSourceKey } from '@workspace/collaboration/task-detail/task-access'
+import { ExternalCopyButton } from './ExternalCopyButton'
 import { ExternalWorkDrawer } from './ExternalWorkDrawer'
 import { prefetchExternalWorkItem } from './attachment-cache'
 import { issueProjectChanged, linkedIssue } from './delivery-task'
@@ -531,10 +535,15 @@ export interface ExternalWorkWorkspaceProps {
   readonly headerTabsSlot: ReactNode
 }
 
-export function ExternalWorkWorkspace({
-  source,
-  headerTabsSlot
-}: ExternalWorkWorkspaceProps): JSX.Element {
+export function ExternalWorkWorkspace(props: ExternalWorkWorkspaceProps): JSX.Element {
+  const { scope } = props.source
+  const workspace = useCrux(state => state.snapshot ? taskSourceKey(state.snapshot, state.workspaceContext) : state.workspaceContext.key)
+  const scopeKey = JSON.stringify([scope.providerId, scope.connectionId, scope.connectionRevision, scope.instanceId, workspace])
+  return <SourceWorkspace key={scopeKey} scopeKey={scopeKey} {...props} />
+}
+
+function SourceWorkspace({ source, headerTabsSlot, scopeKey }: ExternalWorkWorkspaceProps & { scopeKey: string }): JSX.Element {
+  const interactive = useInteractionActive()
   const plugin = getExternalWorkPlugin(source.scope.providerId)
   const setCachedCount = useExternalWorkNav((state) => state.setCachedCount)
   const ensureExecutionSubscribed = useTaskExecutions((state) => state.ensureSubscribed)
@@ -605,20 +614,17 @@ export function ExternalWorkWorkspace({
   const [executingStart, setExecutingStart] = useState(false)
   const scheduled = useRef<string | null>(null)
   const starting = useRef<string | null>(null)
-  const undo = usePresence(Boolean(pendingStart), MOTION_POP_EXIT_MS)
+  const undo = usePresence(Boolean(pendingStart))
   const displayedStart = useRef<PendingUndoStart | null>(null)
   if (pendingStart) displayedStart.current = pendingStart
   const notice = displayedStart.current
   const [collapsedColumns, setCollapsedColumns] = useState<Record<string, boolean>>({})
   const [expandedEmptyColumns, setExpandedEmptyColumns] = useState<Record<string, boolean>>({})
   const [collapsedListGroups, setCollapsedListGroups] = useState<Record<string, boolean>>({})
-  const [copiedKeyId, setCopiedKeyId] = useState<string | null>(null)
-  const [copiedSourceJql, setCopiedSourceJql] = useState(false)
 
   const boardCanvasRef = useRef<HTMLDivElement>(null)
   const splitListRef = useRef<HTMLDivElement>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
-  const lastSelectedRef = useRef<ExternalWorkItem | null>(null)
   const hoverPrefetchTimer = useRef<number | null>(null)
   const mounted = useRef(true)
   const requestEpoch = useRef(0)
@@ -643,65 +649,25 @@ export function ExternalWorkWorkspace({
 
   useEffect(() => cancelHoverPrefetch, [cancelHoverPrefetch])
 
-  const scopeKey = JSON.stringify([source.scope.providerId, source.scope.connectionId, source.scope.connectionRevision,
-    source.scope.instanceId, cruxSnapshot ? taskSourceKey(cruxSnapshot, context) : context.key])
-  const currentScope = useRef(scopeKey)
-  currentScope.current = scopeKey
+  useLayoutEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
 
   useEffect(() => ensureExecutionSubscribed(), [ensureExecutionSubscribed])
 
-  // 切换外部连接时重置局部状态（并恢复本会话上次聚焦的修复版本）
+  // 工单、查询和详情随连接身份一起挂载，切换时不会把旧查询发往新连接。
   useEffect(() => {
-    const resetQuery: ExternalWorkQueryState = {
-      projectId: null,
-      presetId: plugin?.defaultPresetId ?? 'mine_open',
-      statusScope: 'open',
-      fixVersion: loadSessionFocusedVersion(source.connection.id),
-      rawQuery: '',
-      searchText: ''
-    }
-    setQuery(resetQuery)
-    setCommittedQuery(resetQuery)
-    setFacets(EMPTY_FACETS)
-    setCapabilities(null)
-    setProjects([])
-    setItems([])
-    setTotal(null)
-    setNextCursor(null)
-    setSelectedItemId(null)
-    setDrawerIntent(null)
-    setPendingStart(null)
-    setExecutingStart(false)
-    starting.current = null
-    scheduled.current = null
-    lastSelectedRef.current = null
-    setOverrideItem(null)
-    setCollapsedColumns({})
-    setExpandedEmptyColumns({})
-    setCollapsedListGroups({})
-    setError(null)
-    setInitialLoading(true)
-  }, [scopeKey, source.connection.id, plugin?.defaultPresetId])
-
-  // 加载连接能力与可见项目（连接级，无需本机代码仓库）
-  useEffect(() => {
-    mounted.current = true
-    if (!hasIpc || !hasExternalWorkApi(api.externalWork)) return () => { mounted.current = false }
+    const client = api.externalWork
+    if (!hasIpc || !hasExternalWorkApi(client)) return
     let cancelled = false
-    void (async () => {
-      const [capRes, projRes] = await Promise.all([
-        api.externalWork!.capabilities(source.scope),
-        api.externalWork!.projects(source.scope)
-      ])
-      if (cancelled || !mounted.current) return
-      if (capRes.ok) setCapabilities(capRes.data)
-      if (projRes.ok) setProjects(projRes.data.projects)
-    })()
-    return () => {
-      cancelled = true
-      mounted.current = false
-    }
-  }, [scopeKey, source.scope])
+    void Promise.allSettled([client.capabilities(source.scope), client.projects(source.scope)]).then(([cap, projects]) => {
+      if (cancelled) return
+      setCapabilities(cap.status === 'fulfilled' && cap.value.ok ? cap.value.data : null)
+      setProjects(projects.status === 'fulfilled' && projects.value.ok ? projects.value.data.projects : [])
+    })
+    return () => { cancelled = true }
+  }, [source.scope])
 
   const fetchItems = useCallback(async (opts: { cursor?: string | null; isRefetch?: boolean; targetQuery?: ExternalWorkQueryState } = {}) => {
     const effective = opts.targetQuery ?? committedQuery
@@ -737,7 +703,7 @@ export function ExternalWorkWorkspace({
       searchText: effective.searchText.trim() || null,
       cursor: opts.cursor ?? null,
       maxItems: 30
-    })
+    }).catch(() => ({ ok: false as const, error: '工单读取失败，请重试' }))
 
     if (!mounted.current || ticket !== requestEpoch.current) return
     if (!result.ok) {
@@ -767,10 +733,10 @@ export function ExternalWorkWorkspace({
 
   // 5 秒可撤销开工缓冲计时器（倒计时结束前不会发送远端写请求；撤销后零副作用）
   const commitUndoStart = useCallback(async (pending: PendingUndoStart) => {
-    if (!hasIpc || !hasExternalWorkApi(api.externalWork) || pending.scopeKey !== currentScope.current || starting.current) return
+    if (!hasIpc || !hasExternalWorkApi(api.externalWork) || !mounted.current || starting.current) return
     if (scheduled.current !== pending.commandId || !isStartAction(pending.action)) return
     starting.current = pending.commandId
-    const current = (): boolean => mounted.current && pending.scopeKey === currentScope.current && starting.current === pending.commandId
+    const current = (): boolean => mounted.current && starting.current === pending.commandId
     setExecutingStart(true)
     try {
       const result = await api.externalWork.executeAction({
@@ -813,7 +779,7 @@ export function ExternalWorkWorkspace({
         title: incomplete ? `${item.ref.displayKey} 已开工，空间任务待关联` : `${item.ref.displayKey} 已开工`,
         body: linked?.id ?? result.data.detail,
         action: { label: '打开工单', onClick: () => {
-          if (mounted.current && pending.scopeKey === currentScope.current) {
+          if (mounted.current) {
             setOverrideItem(detail?.item ?? item)
             setSelectedItemId(item.ref.remoteId)
           }
@@ -845,7 +811,7 @@ export function ExternalWorkWorkspace({
   }, [pendingStart, executingStart, commitUndoStart])
 
   const scheduleUndoStart = useCallback((item: ExternalWorkItem, action: ExternalWorkAction): void => {
-    if (!isStartAction(action) || scopeKey !== currentScope.current) return
+    if (!isStartAction(action) || !mounted.current) return
     if (scheduled.current) {
       useApp.getState().pushToast({ kind: 'info', title: '已有工单待开工，请先完成或撤销' })
       return
@@ -912,15 +878,6 @@ export function ExternalWorkWorkspace({
     setSortBy('default')
   }
 
-  const handleQuickCopyKey = useCallback((event: MouseEvent, item: ExternalWorkItem): void => {
-    event.stopPropagation()
-    void navigator.clipboard.writeText(item.ref.displayKey).then(() => {
-      setCopiedKeyId(item.ref.remoteId)
-      window.setTimeout(() => setCopiedKeyId((prev) => (prev === item.ref.remoteId ? null : prev)), 1500)
-      useApp.getState().pushToast({ kind: 'success', title: `已复制单号 ${item.ref.displayKey}` })
-    }).catch(() => undefined)
-  }, [])
-
   const handleQuickOpenExternal = useCallback((event: MouseEvent, url: string): void => {
     event.stopPropagation()
     if (hasIpc && url) void api.openExternal(url)
@@ -953,7 +910,7 @@ export function ExternalWorkWorkspace({
 
     if (!hasIpc || !hasExternalWorkApi(api.externalWork)) return
     const actionsRes = await api.externalWork.listActions({ ...source.scope, remoteId: item.ref.remoteId })
-    if (!mounted.current || scopeKey !== currentScope.current) return
+    if (!mounted.current) return
     if (!actionsRes.ok) {
       useApp.getState().pushToast({ kind: 'error', title: '无法查询合法流转动作', body: actionsRes.error })
       return
@@ -1223,8 +1180,10 @@ export function ExternalWorkWorkspace({
 
   // 全局高频快捷键：`/` 聚焦搜索；分栏/列表态 `↑/↓` 或 `j/k` 瞬切工单
   useEffect(() => {
+    if (!interactive) return
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.target instanceof Element && event.target.closest('[data-my-layer], [inert], [role="tablist"]')) return
       if (isEditableElement(event.target)) return
 
       if (event.key === '/') {
@@ -1234,32 +1193,23 @@ export function ExternalWorkWorkspace({
         return
       }
 
-      if (orderedFlatItems.length === 0) return
-      if (layout === 'split' || (layout === 'list' && Boolean(selectedItemId))) {
-        if (event.key === 'ArrowDown' || event.key === 'j') {
-          event.preventDefault()
-          const idx = orderedFlatItems.findIndex((item) => item.ref.remoteId === selectedItemId)
-          const next = orderedFlatItems[Math.min(orderedFlatItems.length - 1, idx < 0 ? 0 : idx + 1)]
-          if (next) {
-            setDrawerIntent(null)
-            setSelectedItemId(next.ref.remoteId)
-            splitListRef.current?.querySelector<HTMLElement>(`[data-split-id="${CSS.escape(next.ref.remoteId)}"]`)?.scrollIntoView({ block: 'nearest' })
-          }
-        } else if (event.key === 'ArrowUp' || event.key === 'k') {
-          event.preventDefault()
-          const idx = orderedFlatItems.findIndex((item) => item.ref.remoteId === selectedItemId)
-          const prev = orderedFlatItems[Math.max(0, idx <= 0 ? 0 : idx - 1)]
-          if (prev) {
-            setDrawerIntent(null)
-            setSelectedItemId(prev.ref.remoteId)
-            splitListRef.current?.querySelector<HTMLElement>(`[data-split-id="${CSS.escape(prev.ref.remoteId)}"]`)?.scrollIntoView({ block: 'nearest' })
-          }
-        }
-      }
+      if (!orderedFlatItems.length || (layout !== 'split' && !(layout === 'list' && selectedItemId))) return
+      const forward = event.key === 'ArrowDown' || event.key === 'j'
+      if (!forward && event.key !== 'ArrowUp' && event.key !== 'k') return
+      event.preventDefault()
+      const index = orderedFlatItems.findIndex(item => item.ref.remoteId === selectedItemId)
+      const nextIndex = forward ? Math.min(index + 1, orderedFlatItems.length - 1) : Math.max(index - 1, 0)
+      const nextId = orderedFlatItems[nextIndex].ref.remoteId
+      setDrawerIntent(null)
+      setSelectedItemId(nextId)
+      const list = splitListRef.current
+      const next = list?.querySelector<HTMLElement>(`[data-split-id="${CSS.escape(nextId)}"]`)
+      if (list?.contains(document.activeElement)) next?.focus({ preventScroll: true })
+      next?.scrollIntoView({ block: 'nearest' })
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [layout, orderedFlatItems, selectedItemId])
+  }, [interactive, layout, orderedFlatItems, selectedItemId])
 
   useEffect(() => {
     if (!pendingOpenItem) return
@@ -1293,7 +1243,6 @@ export function ExternalWorkWorkspace({
       if (result.ok && (!pendingOpenItem.remoteId || result.data.item.ref.remoteId === pendingOpenItem.remoteId) &&
         result.data.item.ref.connectionRevision === source.scope.connectionRevision) {
         setOverrideItem(result.data.item)
-        lastSelectedRef.current = result.data.item
         setDrawerIntent(null)
         setSelectedItemId(result.data.item.ref.remoteId)
       }
@@ -1310,8 +1259,8 @@ export function ExternalWorkWorkspace({
     ? items.find((item) => item.ref.remoteId === selectedItemId)
       ?? (overrideItem && overrideItem.ref.remoteId === selectedItemId ? overrideItem : null)
     : null
-  if (selectedItem) lastSelectedRef.current = selectedItem
-  const renderedItem = selectedItem ?? lastSelectedRef.current
+  const retainedItem = useRetainedValue(selectedItem)
+  const renderedItem = layout === 'split' ? selectedItem : retainedItem
 
   if (!plugin) {
     return (
@@ -1504,7 +1453,7 @@ export function ExternalWorkWorkspace({
             onClick={toggle}
             className={clsx('ew-header-source-btn', open && 'is-open')}
           >
-            <span className="ew-live-dot" aria-hidden="true" />
+            {capabilities && !error && <span className="ew-live-dot" aria-hidden="true" />}
             <span className="max-w-28 truncate text-my-xs text-my-secondary">{source.hostLabel}</span>
             <ChevronDown
               size={11}
@@ -1531,26 +1480,14 @@ export function ExternalWorkWorkspace({
                 </p>
               </div>
             </div>
-            <span className="ew-connected-tag">已连接</span>
+            {capabilities && !error && <span className="ew-connected-tag">已连接</span>}
           </div>
 
           {activeQuery && (
             <div className="ew-source-query-box">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-my-2xs text-my-tertiary">当前生效查询</span>
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 text-my-2xs text-my-secondary hover:text-my-primary"
-                  onClick={() => {
-                    void navigator.clipboard.writeText(activeQuery).then(() => {
-                      setCopiedSourceJql(true)
-                      window.setTimeout(() => setCopiedSourceJql(false), 1500)
-                    }).catch(() => undefined)
-                  }}
-                >
-                  <CopyMorphIcon copied={copiedSourceJql} size={11} />
-                  <span>{copiedSourceJql ? '已复制' : '复制'}</span>
-                </button>
+                <ExternalCopyButton label="复制当前生效查询" text={activeQuery} size={11} caption="复制" />
               </div>
               <code className="ew-source-query-code">{activeQuery}</code>
             </div>
@@ -1631,8 +1568,8 @@ export function ExternalWorkWorkspace({
               </Segmented>
 
               <Tooltip label="刷新远端工单" side="bottom">
-                <Button size="sm" variant="ghost" disabled={refetching || initialLoading} onClick={() => void fetchItems({ isRefetch: true })}>
-                  <RefreshCw size={13} className={clsx((refetching || initialLoading) && 'animate-spin motion-reduce:animate-none')} />
+                <Button size="sm" variant="ghost" disabled={refetching || initialLoading} aria-busy={refetching || initialLoading} onClick={() => void fetchItems({ isRefetch: true })}>
+                  <RefreshCw size={13} className={clsx((refetching || initialLoading) && 'animate-spin motion-reduce:animate-none [animation-delay:var(--my-motion-loading-delay)]')} />
                   <span>刷新</span>
                 </Button>
               </Tooltip>
@@ -1715,6 +1652,15 @@ export function ExternalWorkWorkspace({
               </div>
             )}
           </div>
+
+          {error && items.length > 0 && (
+            <FeedbackNotice
+              variant="bar-compact"
+              title="工单更新失败"
+              description={error}
+              actions={<Button size="sm" variant="outline" onClick={() => void fetchItems({ isRefetch: true })}>重新加载</Button>}
+            />
+          )}
 
           {/* 主内容区域 */}
           <div key={layout} className="ew-stage my-subview-stage relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1887,7 +1833,6 @@ export function ExternalWorkWorkspace({
                                 : null
                               const routedSpace = routing?.kind === 'unique' ? routing.recommendedSpace : null
                               const showAssignee = shouldShowAssigneeOnCard(item.assigneeName)
-                              const copied = copiedKeyId === item.ref.remoteId
                               const showModuleInCard = Boolean(moduleTag) && groupBy !== 'module'
                               const activeFocusedVersion = committedQuery.rawQuery.trim() ? null : (committedQuery.fixVersion?.trim() || null)
 
@@ -1967,16 +1912,12 @@ export function ExternalWorkWorkspace({
 
                                   {/* 悬停/聚焦零位移纯读快捷动作（复制单号 / 打开原工单；绝不触发远端写状态） */}
                                   <div className="ew-card-quick-actions" aria-label="快捷操作">
-                                    <Tooltip label={copied ? '已复制单号' : `复制 ${item.ref.displayKey}`} side="top">
-                                      <button
-                                        type="button"
-                                        aria-label={`复制单号 ${item.ref.displayKey}`}
-                                        className="ew-card-action-btn"
-                                        onClick={(event) => handleQuickCopyKey(event, item)}
-                                      >
-                                        <CopyMorphIcon copied={copied} size={11} />
-                                      </button>
-                                    </Tooltip>
+                                    <ExternalCopyButton
+                                      label={`复制单号 ${item.ref.displayKey}`}
+                                      text={item.ref.displayKey}
+                                      size={11}
+                                      className="ew-card-action-btn"
+                                    />
                                     {hasIpc && item.ref.url && (
                                       <Tooltip label={`在 ${plugin.displayName} 中打开`} side="top">
                                         <button
@@ -2204,7 +2145,6 @@ export function ExternalWorkWorkspace({
                                 ? matchSpacesForExternalItem(item, activeSpaces, spaceSettings, lastJiraTargetSpaceId)
                                 : null
                               const routedSpace = routing?.kind === 'unique' ? routing.recommendedSpace : null
-                              const copied = copiedKeyId === item.ref.remoteId
 
                               return (
                                 <div
@@ -2307,16 +2247,12 @@ export function ExternalWorkWorkspace({
                                   </time>
 
                                   <div className="ew-row-quick-actions">
-                                    <Tooltip label={copied ? '已复制单号' : `复制 ${item.ref.displayKey}`} side="top">
-                                      <button
-                                        type="button"
-                                        aria-label={`复制单号 ${item.ref.displayKey}`}
-                                        className="ew-card-action-btn"
-                                        onClick={(event) => handleQuickCopyKey(event, item)}
-                                      >
-                                        <CopyMorphIcon copied={copied} size={11} />
-                                      </button>
-                                    </Tooltip>
+                                    <ExternalCopyButton
+                                      label={`复制单号 ${item.ref.displayKey}`}
+                                      text={item.ref.displayKey}
+                                      size={11}
+                                      className="ew-card-action-btn"
+                                    />
                                     {hasIpc && item.ref.url && (
                                       <Tooltip label={`在 ${plugin.displayName} 中打开`} side="top">
                                         <button
@@ -2392,6 +2328,7 @@ export function ExternalWorkWorkspace({
             {/* 5 秒可撤销开工缓冲条 */}
             {undo.mounted && notice && notice.scopeKey === scopeKey && (
               <div className="ew-undo-toast my-pop" data-placement="top" data-state={undo.state}
+                ref={node => { node?.toggleAttribute('inert', !pendingStart) }}
                 aria-hidden={!pendingStart} role="status" aria-live="polite">
                 <span className="min-w-0 truncate text-my-xs text-my-secondary">
                   <span className="font-mono text-my-primary">{notice.item.ref.displayKey}</span> → {notice.action.targetStatusName}

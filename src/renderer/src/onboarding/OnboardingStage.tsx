@@ -5,14 +5,12 @@ import {
   Check,
   Folder,
   GitBranch,
-  Globe,
-  KeyRound,
-  LayoutGrid,
-  Mail
+  LayoutGrid
 } from 'lucide-react'
 import type { JSX } from 'react'
 import { ToolBrandIcon } from '@/components/ToolBrandIcon'
 import { BrandMark } from '@/my/BrandMark'
+import { DisclosureGrid } from '@/my/ui'
 import {
   DeepSeekWhaleIcon,
   KimiIcon,
@@ -37,11 +35,10 @@ export interface StageDirectorySlot {
 
 export interface OnboardingStageProps {
   step: 'appearance' | 'agents' | 'workspace' | 'directory'
-  transitionKey: string
   agentItems: readonly StageAgentItem[]
   directorySlots: readonly StageDirectorySlot[]
   teamVisual: TeamStageVisual
-  teamOriginHost?: string
+  teamOriginHost: string
   directoryMode: 'personal-managed' | 'personal-dirs' | 'team-repo'
   activeBadgeBrand: string
 }
@@ -71,18 +68,20 @@ function StageItemIcon({ item, size }: { item: StageAgentItem; size: number }): 
 
 export function OnboardingStage({
   step,
-  transitionKey,
   agentItems,
   directorySlots,
   teamVisual,
-  teamOriginHost = 'crux.work',
+  teamOriginHost,
   directoryMode,
   activeBadgeBrand
 }: OnboardingStageProps): JSX.Element {
   const activeAgent = agentItems.find((item) => item.active) ?? agentItems[0]
+  const auth = teamVisual === 'team-auth' || teamVisual === 'team-register'
+  const workspaceScene = auth ? 'team-auth' : teamVisual
+  const scene = step === 'workspace' ? workspaceScene : step === 'directory' ? directoryMode : step
 
   return (
-    <div key={transitionKey} className="ob-stage-scene">
+    <div key={scene} className="ob-stage-scene">
       {step === 'appearance' && (
         <div className="ob-scene-workbench">
           <div className="ob-sw-side">
@@ -124,7 +123,7 @@ export function OnboardingStage({
             <span className="ob-abs-bar ob-w-72" />
             <div className="ob-sa-foot">
               <span className="ob-sa-chip">
-                {activeAgent ? <StageItemIcon item={activeAgent} size={14} /> : <ToolBrandIcon brand="pi" size={14} />}
+                {activeAgent && <StageItemIcon item={activeAgent} size={14} />}
                 <span className="ob-abs-bar is-hi ob-w-56" />
               </span>
               <span className="ob-send-dot">
@@ -132,19 +131,21 @@ export function OnboardingStage({
               </span>
             </div>
           </div>
-          <div className="ob-sa-pop">
-            {agentItems.slice(0, 4).map((item) => (
-              <div key={item.id} className={`ob-sa-pop-row${item.active ? ' is-active' : ''}`}>
-                <StageItemIcon item={item} size={16} />
-                <span className={`ob-abs-bar${item.active ? ' is-hi ob-w-98' : ' ob-w-72'}`} />
-                {item.active && (
-                  <span className="ob-sa-check">
-                    <Check size={13} strokeWidth={2.2} />
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
+          {agentItems.length > 0 && (
+            <div className="ob-sa-pop my-fade">
+              {agentItems.slice(0, 4).map((item) => (
+                <div key={item.id} className={`ob-sa-pop-row${item.active ? ' is-active' : ''}`}>
+                  <StageItemIcon item={item} size={16} />
+                  <span className={`ob-abs-bar${item.active ? ' is-hi ob-w-98' : ' ob-w-72'}`} />
+                  {item.active && (
+                    <span className="ob-sa-check">
+                      <Check className="my-check-draw" size={13} strokeWidth={2.2} />
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -161,7 +162,7 @@ export function OnboardingStage({
         </div>
       )}
 
-      {step === 'workspace' && (teamVisual === 'team-auth' || teamVisual === 'team-connected' || teamVisual === 'team-offline') && (
+      {step === 'workspace' && (auth || teamVisual === 'team-connected' || teamVisual === 'team-offline') && (
         <div className="ob-scene-team">
           <div className="ob-st-chrome">
             <span className="ob-st-dots">
@@ -200,17 +201,17 @@ export function OnboardingStage({
                 </div>
               </>
             )}
-            {teamVisual === 'team-auth' && (
+            {auth && (
               <>
-                <span className="ob-abs-bar is-hi ob-w-124" />
-                <span className="ob-abs-bar ob-w-156" />
-                <span className="ob-st-field" />
-                <span className="ob-st-cta" />
-                <div className="ob-st-oauth">
-                  <span><Globe size={13} /></span>
-                  <span><Mail size={13} /></span>
-                  <span><KeyRound size={13} /></span>
+                <div className="w-full">
+                  <span className="ob-st-field" />
+                  <span className="ob-st-field" />
+                  <DisclosureGrid open={teamVisual === 'team-register'}>
+                    <span className="ob-st-field" />
+                    <span className="ob-st-field" />
+                  </DisclosureGrid>
                 </div>
+                <span className="ob-st-cta" />
               </>
             )}
           </div>

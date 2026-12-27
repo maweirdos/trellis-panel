@@ -1,7 +1,8 @@
-import { CircleAlert, Maximize2, RefreshCw } from 'lucide-react'
+import { ChevronRight, CircleAlert, Maximize2 } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { ArtifactCopyButton } from '@/components/ArtifactCopyButton'
 import { projectRootKey } from '@/my/navigation'
+import { DisclosureGrid, LazyStage } from '@/my/ui'
 import { useApp } from '@/store'
 import type { ReaderOrigin } from '@shared/document-windows'
 import { relativePathUnderRoot } from '@workspace/reader/reader-paths'
@@ -126,7 +127,12 @@ export function DocumentReaderSurface({
         onWidthChange={setWidthPref}
         extra={
           <>
-          {showOutline && <button type="button" className="my-chip text-my-secondary hover:text-my-primary" disabled={headings.length === 0} onClick={() => setOutlineOpen((value) => !value)}>目录</button>}
+          {showOutline && (
+            <button type="button" className="my-chip inline-flex items-center gap-1 text-my-secondary enabled:hover:text-my-primary"
+              aria-expanded={outlineOpen && headings.length > 0} disabled={headings.length === 0} onClick={() => setOutlineOpen(value => !value)}>
+              <ChevronRight size={12} className="my-disclosure-chevron" data-open={outlineOpen && headings.length > 0} />目录
+            </button>
+          )}
           {!reader.loading && reader.diff === null && reader.displayedText !== null && <ArtifactCopyButton text={reader.displayedText} ownerKey={JSON.stringify([reader.key, reader.doc?.source.canonicalPath, displayedRevision])} label="复制文档" />}
           <FixedDocumentActions version={reader.doc?.fixedVersion} unavailable={reader.doc?.fixedVersionError} origin={origin} />
           {headerExtra}
@@ -145,10 +151,21 @@ export function DocumentReaderSurface({
         }
       />
 
-      {outlineOpen && <nav aria-label="阅读器文档目录" className="my-scrollbar max-h-48 overflow-auto border-b border-my-line py-2">{headings.map((heading) => <button key={heading.id} type="button" className="block w-full truncate py-1 text-left text-my-xs text-my-secondary hover:text-my-accent-text" style={{ paddingLeft: `${Math.min(heading.level - 1, 3) * 12}px` }} onClick={() => {
-        const target = [...(rootRef.current?.querySelectorAll<HTMLElement>('[id]') ?? [])].find((element) => element.id === heading.id)
-        if (target) target.scrollIntoView({ block: 'start' }); else setAnchorNotice('请切回渲染视图后定位章节')
-      }}>{heading.text}</button>)}</nav>}
+      <DisclosureGrid open={showOutline && outlineOpen && headings.length > 0} animated={headings.length <= 40} className="shrink-0">
+        <nav aria-label="阅读器文档目录" className="my-scrollbar max-h-48 overflow-auto border-b border-my-line py-2">
+          {headings.map(heading => (
+            <button key={heading.id} type="button" className="block w-full truncate rounded-my-base py-1 text-left text-my-xs text-my-secondary transition-colors hover:bg-my-layer-transparent-hover hover:text-my-primary active:bg-my-layer-transparent-active active:duration-press motion-reduce:transition-none"
+              style={{ paddingLeft: `${Math.min(heading.level - 1, 3) * 12}px` }}
+              onClick={() => {
+                const target = [...(rootRef.current?.querySelectorAll<HTMLElement>('[id]') ?? [])].find(element => element.id === heading.id)
+                if (target) target.scrollIntoView({ block: 'start' })
+                else setAnchorNotice('请切回渲染视图后定位章节')
+              }}>
+              {heading.text}
+            </button>
+          ))}
+        </nav>
+      </DisclosureGrid>
 
       <ReaderNoticeStrip
         requestError={reader.requestError}
@@ -172,12 +189,8 @@ export function DocumentReaderSurface({
           />
         </div>
       ) : null}
-      {reader.loading ? (
-        <div className="flex items-center gap-2 py-10 text-my-sm text-my-secondary">
-          <RefreshCw size={13} className="animate-spin" /> 正在加载文档…
-        </div>
-      ) : (
-        <div className={reader.diff !== null ? 'hidden' : 'min-h-0 flex-1 pt-3'}>
+      <div className={reader.diff !== null ? 'hidden' : 'min-h-0 flex-1 pt-3'}>
+        <LazyStage loading={reader.loading} layout="flow" variant="page" label="正在加载文档" animateOnlyAfterLoad>
           <ArtifactReader
             relativePath={relativePath}
             rawText={reader.displayedText}
@@ -185,8 +198,8 @@ export function DocumentReaderSurface({
             diagnostics={reader.diagnostics}
             maxWidthPx={widthPref}
           />
-        </div>
-      )}
+        </LazyStage>
+      </div>
     </div>
   )
 }

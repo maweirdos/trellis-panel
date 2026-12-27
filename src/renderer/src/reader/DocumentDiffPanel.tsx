@@ -1,7 +1,8 @@
 import { clsx } from 'clsx'
-import { X, GitCommitHorizontal, ArrowRight, Loader2, CircleAlert, Info } from 'lucide-react'
+import { X, GitCommitHorizontal, ArrowRight, CircleAlert, Info } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, type JSX, type RefObject } from 'react'
 import { computeInlineLineDiffs, InlineDiffText } from '@/my/git/inline-diff'
+import { LazyStage } from '@/my/ui'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import type {
   DocumentDiffDiagnostic,
@@ -14,7 +15,7 @@ import type { ReaderDiffState } from './use-document-reader'
  * 语义红线：
  * - 只渲染纯文本行（DocumentDiffLine.text 为 worker 剥离控制字符后的文本，
  *   本组件以文本节点呈现，绝不 innerHTML/HTML 注入）；
- * - 红/绿只用左边线 + 行号着色表达，不整行重底色（正文可选择）；
+ * - 增删行使用 +/-、行号和语义底色，正文可选择；
  * - 基准文案必须说清比较对象（本次打开版本 / 最新候选 / 最近提交）。
  * 打开期间登记 Esc 层（overlay），每次只关一层；关闭后焦点回到触发按钮。
  */
@@ -54,7 +55,7 @@ function DiffBody({ result }: { result: DocumentDiffResult }): JSX.Element {
   )
 
   if (result.identical) {
-    return <p className="py-6 text-center text-my-sm text-my-secondary">两侧内容一致，没有差异行。</p>
+    return <p className="py-6 text-center text-my-sm text-my-secondary">内容一致</p>
   }
   return (
     <div className="space-y-4">
@@ -153,7 +154,7 @@ export function DocumentDiffPanel({
         本次展示版本 <span className="font-mono">{shortRev(displayedRevision)}</span>
         <ArrowRight size={11} className="mx-1 inline align-[-1px]" />
         最新候选 <span className="font-mono">{shortRev(latestRevision)}</span>
-        <span className="ml-1 text-my-tertiary">（会话内比较，含未提交草稿）</span>
+        <span className="ml-1 inline-block text-my-tertiary">含未提交草稿</span>
       </>
     ) : (
       <>
@@ -168,14 +169,17 @@ export function DocumentDiffPanel({
     <div
       role="region"
       aria-label="文档版本对比"
-      className="flex min-h-0 flex-1 flex-col rounded-my-base border border-my-line bg-my-layer-2"
+      className="my-subview-stage flex min-h-0 flex-1 flex-col rounded-my-base border border-my-line bg-my-layer-2"
     >
       <div className="flex items-center gap-2 border-b border-my-line px-3 py-2">
-        <span className="min-w-0 flex-1 truncate text-my-sm text-my-secondary">{baselineLabel}</span>
+        <span key={state.mode} className="min-w-0 flex-1 break-all text-my-sm text-my-secondary">{baselineLabel}</span>
         <button
           ref={closeRef}
           type="button"
-          onClick={onClose}
+          onClick={() => {
+            onClose()
+            returnFocusRef?.current?.focus({ preventScroll: true })
+          }}
           className="my-icon-control shrink-0"
           aria-label="关闭对比"
           title="关闭对比 (Esc)"
@@ -184,21 +188,20 @@ export function DocumentDiffPanel({
         </button>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3" style={{ scrollbarGutter: 'stable' }}>
-        {state.loading ? (
-          <div className="flex items-center gap-2 py-8 text-my-sm text-my-secondary">
-            <Loader2 size={14} className="animate-spin" /> 正在计算差异…
-          </div>
-        ) : state.outcome === null ? (
-          <p className="py-6 text-my-sm text-my-secondary">对比请求失败，请重试或改用原文对比。</p>
-        ) : state.outcome.ok ? (
-          state.outcome.diff !== null ? (
-            <DiffBody result={state.outcome.diff} />
+        <LazyStage layout="flow" variant="page" label="正在计算差异" loading={state.loading}
+          revealKey={state.mode === 'selected-versions' ? JSON.stringify([displayedRevision, latestRevision]) : state.mode}>
+          {state.outcome === null ? (
+            <p role="alert" className="py-6 text-my-sm text-my-secondary">对比请求失败，请重试或改用原文对比。</p>
+          ) : state.outcome.ok ? (
+            state.outcome.diff !== null ? (
+              <DiffBody result={state.outcome.diff} />
+            ) : (
+              <DiffDiagnostics diagnostics={state.outcome.diagnostics} />
+            )
           ) : (
-            <DiffDiagnostics diagnostics={state.outcome.diagnostics} />
-          )
-        ) : (
-          <p className="py-6 text-my-sm text-my-danger-text">{state.outcome.error}</p>
-        )}
+            <p role="alert" className="py-6 text-my-sm text-my-danger-text">{state.outcome.error}</p>
+          )}
+        </LazyStage>
       </div>
     </div>
   )

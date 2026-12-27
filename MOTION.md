@@ -12,6 +12,13 @@ durations:
   motion-disclosure: "230ms"
   motion-clamp: "280ms"
   motion-slow: "320ms"
+  motion-feedback: "420ms"
+  motion-sweep: "1550ms"
+  motion-attention: "1800ms"
+  motion-shimmer: "1900ms"
+  motion-signal: "2200ms"
+  motion-preview-short: "2800ms"
+  motion-preview: "3800ms"
 easings:
   ease-standard: "cubic-bezier(0.2, 0, 0, 1)"
   ease-out: "cubic-bezier(0.22, 1, 0.36, 1)"
@@ -63,7 +70,7 @@ tactile:
 | **CSS 令牌唯一源** | `packages/workspace-ui/src/styles/my-tokens.css` | 声明全部 `--my-motion-*`、`--my-dur-micro`、`--my-ease-*`、`--my-tactile-*`、`--my-shadow-pressed` |
 | **TS 常量与双态钩子** | `packages/workspace-ui/src/controls/presence.ts` | 导出 `MOTION_*_MS`、`usePresence`、`prefersReducedMotion`（桌面端由 `src/renderer/src/my/motion.ts` 重导出并补充窗口编排） |
 | **共享动效样式层** | `packages/workspace-ui/src/styles/my-motion.css` | 桌面端与团队 Web 共用：Modal、Pop、Tooltip、DisclosureGrid、ContentClamp、LazyStage/PageLoading、Switch、Checkbox、Segmented、Tabs、AI 思考扫光、工具微叙事、滚动数字、同步骨架屏、图标形态切换、光枕跟随、连接心跳、交互式空状态、Diff 折叠确认与 Reduced-Motion 守卫 |
-| **共享动效原语层** | `packages/workspace-ui/src/controls/motion-primitives.tsx` | 零新增依赖 React 原语与钩子：`NumberTicker`、`useSmoothValue`、`useFlipList`、`useGlideHighlight`、`CopyMorphIcon`、`ShimmerText`、`SkeletonGroup`/`SkeletonBlock`、`ContextMapBar` |
+| **共享动效原语层** | `packages/workspace-ui/src/controls/motion-primitives.tsx` | 零新增依赖 React 原语与钩子：`NumberTicker`、`useSmoothValue`、`useFlipList`、`useGlideHighlight`、`CopyMorphIcon`、`FavoriteStar`、`ShimmerText`、`SkeletonGroup`/`SkeletonBlock`、`ContextMapBar` |
 | **桌面端扩展动效层** | `src/renderer/src/my/my-motion.css` | 仅承载桌面端专属：True Crossfade 双页叠化、顶部 2px 流光条、窗口最小化/最大化/失焦、任务右侧抽屉、命令面板高度过渡与光枕跟焦、预览定焦 |
 | **品牌几何动效层** | `src/renderer/src/my/BrandMotion.tsx` + `brand-motion.css` + `resources/brand/geometry.json` | 36 颗持久像素块在 `observe / c / loading / waiting` 四态间无缝变形重组 |
 | **Tailwind 工具映射** | `tailwind.config.js` | 将 `duration-{press,micro,exit,fast,page,reveal,normal,disclosure,clamp,slow}` 与 `ease-{standard,out,spring,snappy,exit}` 映射至同一套 CSS 令牌 |
@@ -77,7 +84,7 @@ tactile:
 | CSS Token | 标准值 | TS 常量（`presence.ts`） | 典型场景 |
 | --- | --- | --- | --- |
 | `--my-motion-press` | `45ms` | `MOTION_PRESS_MS` | 按钮/图标/卡片 `:active` 瞬时底色沉降与微阴影收平（瞬发触感，不拖泥带水） |
-| `--my-dur-micro` | `105ms` | `MOTION_MICRO_MS` | Switch 滑块按压伸展、`Tooltip` 退场、微状态响应 |
+| `--my-dur-micro` | `105ms` | `MOTION_MICRO_MS` | Switch 滑块按压伸展、微状态响应 |
 | `--my-motion-exit` | `130ms` | `MOTION_EXIT_MS` | 弹窗、抽屉、下拉菜单、命令面板、窗口隐藏退场（快于进场，干脆收口） |
 | `--my-motion-fast` | `160ms` | `MOTION_FAST_MS` | 悬停底色/边框、Dropdown/Popover/Tooltip 进场、同域子视图淡入、松手回弹 |
 | `--my-motion-page` | `185ms` | `MOTION_PAGE_MS` | 一级模块零位移 True Crossfade 双页光学叠化、顶部命令面板进场、Toast 槽位收拢 |
@@ -86,6 +93,13 @@ tactile:
 | `--my-motion-disclosure` | `230ms` | `MOTION_DISCLOSURE_MS` | 文档流纵向折叠展开（`DisclosureGrid mode="flow"`，`0fr ↔ 1fr`）与箭头 `90deg` 旋转 |
 | `--my-motion-clamp` | `280ms` | `MOTION_CLAMP_MS` | 长内容渐隐截断展开（`ContentClamp` `max-height` 展高与柔光淡出） |
 | `--my-motion-slow` | `320ms` | `MOTION_SLOW_MS` | 品牌 36 像素四态变形基数（`× 1.5 = 480ms`）与大面积布局过渡 |
+| `--my-motion-feedback` | `420ms` | CSS | 已完成的操作或已采纳的改动短暂亮起，结束时还原所在行的底色 |
+| `--my-motion-sweep` | `1550ms` | CSS | 同一区域的骨架和运行轨迹共享扫光周期 |
+| `--my-motion-attention` | `1800ms` | `MOTION_ATTENTION_MS` | 指向特定评论时的短暂定位、状态提醒 |
+| `--my-motion-shimmer` | `1900ms` | CSS | 运行中的文字柔光 |
+| `--my-motion-signal` | `2200ms` | CSS | 在线信号，重新连接与短周期指示取半周期 |
+| `--my-motion-preview-short` | `2800ms` | CSS | 单步预演的完整周期，含停留时间 |
+| `--my-motion-preview` | `3800ms` | CSS | 多步预演的完整周期，含静驻终态。表单和按钮始终可用 |
 
 ### 3.2 缓动曲线（Easings）
 
@@ -110,7 +124,7 @@ tactile:
 | `--my-motion-modal-scale` | `0.968` | 居中 Modal 进场起始微缩比（终态 `transform: none`） |
 | `--my-motion-tooltip-scale` | `0.97` | Tooltip 进场起始微缩比（终态 `transform: none`） |
 | `--my-motion-loading-delay` | `140ms` | 防闪烁加载阈值：快于 `140ms` 的请求/路由不显转圈或流光条 |
-| `--my-motion-hold-confirm` | `420ms` | 高危不可逆操作的物理长按蓄能时长（`HoldConfirmButton` / `my-hold-confirm-btn`） |
+| `--my-motion-hold-confirm` | `420ms` | 高危不可逆操作的物理长按蓄能时长（`HoldToConfirmButton` / `my-hold-confirm-btn`） |
 | `--my-tactile-press-y` | `0px` | 锁定零纵向位移，彻底消除按钮按压跳动与边缘脱靶 |
 | `--my-tactile-press-scale` | `1` | 锁定零按压缩放，彻底消除 Windows ClearType 文字重采样发虚与轻颤 |
 | `--my-control-press-scale` | `1` | 兼容旧变量引用，锁定零按压缩放 |
@@ -138,7 +152,7 @@ tactile:
 
 | 场景原语 | 动效机制与参数 | 共享原语 / 类名 | 约束与融合边界 |
 | --- | --- | --- | --- |
-| **AI 思考与阶段切换** | 保留 Crux 品牌 `AgentActivityMark`；运行态文案施加 `1900ms linear` 柔光扫过，阶段文案切换时执行 `my-phase-in`（`185ms spring`，`6px → none`）无布局跳动衔接 | `<ShimmerText>`、`.my-shimmer-text`、`.my-phase-swap` | 等待人工确认态（`data-waiting`）关闭扫光以免分散决策注意力 |
+| **AI 思考与阶段切换** | 保留 Crux 品牌 `AgentActivityMark`；运行态文案施加 `1900ms linear` 柔光扫过，阶段文案切换时执行 `my-phase-in`（`185ms spring`，`--my-motion-shift-xs`（4px）→ `none`）无布局跳动衔接 | 外层 `.my-phase-swap`、内层 `<ShimmerText>` / `.my-shimmer-text` | 等待人工确认态（`data-waiting`）通过 `ShimmerText active={false}` 关闭扫光以免分散决策注意力 |
 | **工具调用与执行轨迹** | 运行态头部施加克制 `1550ms standard` 横向微扫光；由 `running → completed` 切换时播放一笔对勾绘制（`my-check-draw` `160ms spring`）与 `420ms` 淡绿确认微闪；轨道随新步骤向下绘出（`220ms out`），实时窗口内留存步骤由 `useFlipList` 上移 | `.my-work-running-sweep`、`.my-work-done-flash`、`.my-check-draw` | 虚拟列表顶层行严禁动画高度，只做纯合成层扫光与底色渐变 |
 | **里程表滚动数字 & 平滑插值** | 数字变化按位竖向滚轮翻转（`320ms spring` + `tabular-nums`）；连续指标条使用临界阻尼弹簧插值（`useSmoothValue`），高频更新或中途反向时自然继承当前速度 | `<NumberTicker>`、`useSmoothValue`、`.my-ticker` | 超过 12 位的长哈希/编号禁用滚轮；`reduced-motion` 下直出文本 |
 | **全局同步扫光骨架屏** | 整组局部骨架块共享同一道容器级 `1550ms standard` 光波横扫，避免各块独立闪烁造成视觉噪点 | `<SkeletonGroup>`、`<SkeletonBlock>`、`.my-skeleton-group` | 整页冷加载仍优先使用品牌 `<PageLoading>` + `<LazyStage>` |
@@ -147,7 +161,7 @@ tactile:
 | **流式正文柔显 & 跟底胶囊** | 流式输出新块 `160ms out` 轻柔显现（终态无滤镜、无位移）；离开底部时「回到最新消息」胶囊经 `usePresence` 双态弹出（`220ms spring` 进 / `130ms exit` 退） | `.my-stream-reveal`、`.my-jump-pill` | 胶囊保留 `AgentActivityMark` 与实时步骤摘要，点击滚底在远距离时自动跳过冗长平滑滚动 |
 | **多步执行计划与连线进度** | 顶部细丝进度条按 `320ms spring` 推进；步骤间竖向连线随完成状态自顶向下顺流点亮（`scaleY 0 → 1` `230ms standard`）；完成节点对勾触发 `my-check-draw` | `.my-plan-progress-fill`、`.my-plan-connector` | 复用现有 `ConversationHeaderPlanMenu` 与 `ConversationPlanProgress` 结构 |
 | **上下文构成动态树图** | 分段占比按 `320ms spring` 平滑伸缩（`flex-grow` 过渡），悬停任一分段时其余分段柔和降噪至 `0.38` 透明度凸显当前焦点 | `<ContextMapBar>`、`.my-context-map` | 任一分段最小可见宽度不遮挡点击，颜色全由主题语义令牌派生 |
-| **图标微形态切换** | 按钮外壳遵守零抖动红线；内部剪贴板↔对勾通过 `160ms out / 210ms spring` 交叉淡缩与对勾绘制完成形态交接；星标收藏允许使用 `--my-ease-spring-subtle` 轻弹 | `<CopyMorphIcon>`、`.my-icon-morph`、`.my-star-pop` | 严禁对按钮外框施加 `:active scale()` |
+| **图标微形态切换** | 按钮外壳遵守零抖动红线；内部剪贴板↔对勾通过 `160ms out / 210ms spring` 交叉淡缩与对勾绘制完成形态交接；星标只在同一对象由未收藏转为已收藏时用 `--my-motion-slow` 轻弹 | `<CopyMorphIcon>`、`<FavoriteStar>`、`.my-icon-morph`、`.my-star-pop` | 严禁对按钮外框施加 `:active scale()` |
 | **子 Agent 错峰与耗时条** | 多子代理/关联线程列表支持 `45ms` 步进错峰入场（上限 6 项，防长列表延迟）；运行态耗时条平滑伸展，整组可一键折叠 | `.my-stagger-item` | 错峰延迟总和不超过 `270ms`，不阻塞用户操作 |
 | **长按蓄能 & 筛选芯片** | `HoldToConfirmButton` 保持 `420ms` 线性蓄能（外圈描边 + 内底推进条双重反馈），中途松手以 `160ms snappy` 敏捷回撤；筛选芯片增删以 `160ms spring` 进 / `130ms exit` 退 | `HoldToConfirmButton`、`.my-filter-chip` | 支持键盘 `Space/Enter` 长按；`reduced-motion` 下仍保持计时确认安全阀，仅省去进度过渡 |
 | **菜单 / 命令面板光枕跟随** | 共享微底色滑枕（`.my-glide-pill`）以 `160ms spring` 跟随鼠标悬停与 `↑/↓` 键盘选中项，离开列表时 `130ms out` 柔隐 | `useGlideHighlight`、`.my-glide-pill` | 列表容器须 `position: relative`，选中项自身背景透明让位给滑枕 |
@@ -158,6 +172,16 @@ tactile:
 | **表意与结果预演动效** | 面向去掉文字后仍难一眼看懂意图或选项差异的界面：采用产品同源令牌与几何语法（虚实线、空实心、连断、节点形变与阻断符），以「起点 → 推进 → 形变确认 → 停顿留白」演练因果；遵循混合节奏（切项演 1 遍后静驻终态，悬停/聚焦控制项或图示时温和循环），杜绝死板蚂蚁线与卡通插画 | 业务专用预演原语（如 `GitDeliveryGraph`） | 仅在真有理解门槛时紧凑启用（不挤占主内容区）；围绕真实对象标识且不因预演触发额外重型 I/O；`reduced-motion` 下取消循环仅留清晰静帧终态 |
 
 ---
+
+### 5.1 结果反馈与可逆过渡
+
+- `Modal`、`Dropdown`、`Tooltip` 与抽屉把呈现状态交给 `usePresence`。关闭时释放交互，保留原节点和位置至 `MOTION_EXIT_MS`。同一对象在退场中重开时，依靠 `@starting-style` 和可逆过渡从当前画面继续。切换所属项目或账号时优先隔离原内容。
+- `TaskLinkResult` 只接收已经关联成功的任务。对话和任务图标在固定图形内合拢，弧线用 `--my-motion-slow` 成形。预选、等待及结果未知保留各自的业务状态。
+- `ComposerAttachments` 只在用户明确移除且操作成功时让关闭图标局部消散，颗粒颜色继承原按钮，生命周期限制为 `--my-motion-normal`。邻项让位交给 `useFlipList`。发送清空、失败、取消、切换草稿跳过消散。
+- `FavoriteStar` 按对象标识复用。同一对象首次显示已收藏状态时静止，后续由未收藏变为已收藏时仅图标压缩、舒展、停稳。文字、外框、命中区固定。
+- `.my-jump-pill` 承担胶囊的进退场。`ConversationTimeline` 的回底入口单独测量、裁切活动摘要，让回底箭头留在原位。运行态随真实阶段变化，等待确认和停止时停止扫光。
+
+具体场景取舍与降级见 [Crux 场景动效](.agents/skills/ui-and-motion/references/signature-motion.md)。
 
 ## 6. Crux 品牌 36 像素四态动效契约
 

@@ -12,7 +12,7 @@ import {
   Trash2,
   Upload
 } from 'lucide-react'
-import type { JSX, MouseEvent, PointerEvent as ReactPointerEvent } from 'react'
+import { useLayoutEffect, useRef, type JSX, type MouseEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { ActionMenu, type ActionMenuEntry } from '@/crux/ActionMenu'
 import { Button, Checkbox, EmptyState, SignalMeter, Tooltip } from '@/my/ui'
 import { fmtBytes, relTime } from '@/utils/format'
@@ -45,10 +45,10 @@ export interface KbDocumentViewsProps {
   searchHits: readonly KbSearchHit[] | null
   searchQuery: string
   viewMode: KbViewMode
-  loading: boolean
   apiReady: boolean
   hasFilters: boolean
   selectedDocId: string | null
+  activeChunkSeq: number | null
   checkedDocIds: readonly string[]
   draggingActive?: boolean
   draggingDocIds?: ReadonlySet<string>
@@ -92,10 +92,10 @@ export function KbDocumentViews({
   searchHits,
   searchQuery,
   viewMode,
-  loading,
   apiReady,
   hasFilters,
   selectedDocId,
+  activeChunkSeq,
   checkedDocIds,
   draggingActive = false,
   draggingDocIds,
@@ -118,6 +118,16 @@ export function KbDocumentViews({
   onImport,
   onClearFilters
 }: KbDocumentViewsProps): JSX.Element {
+  const activeButton = useRef<HTMLButtonElement>(null)
+  useLayoutEffect(() => {
+    const trigger = activeButton.current
+    if (!trigger || trigger.closest('[hidden], [inert]')) return
+    trigger.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (document.activeElement?.matches('.kb2-stage button[data-doc-id]')) {
+      trigger.focus({ preventScroll: true })
+    }
+  }, [selectedDocId, activeChunkSeq])
+
   const checkedSet = new Set(checkedDocIds)
   const selecting = checkedDocIds.length > 0
   const collectionMap = new Map((collections ?? []).map((col) => [col.id, col]))
@@ -258,7 +268,7 @@ export function KbDocumentViews({
 
   // 搜索命中模式
   if (searchQuery.trim() && searchHits !== null) {
-    if (!loading && searchHits.length === 0) {
+    if (searchHits.length === 0) {
       return (
         <EmptyState
           icon={<Search size={18} />}
@@ -269,9 +279,13 @@ export function KbDocumentViews({
     }
 
     return (
-      <div className="kb2-chunk-list my-subview-stage">
+      <div className="kb2-chunk-list">
         {searchHits.map((hit, idx) => (
-          <article key={`${hit.chunkId}-${idx}`} className="kb2-hit-card">
+          <article
+            key={`${hit.chunkId}-${idx}`}
+            className="kb2-hit-card"
+            data-selected={selectedDocId === hit.documentId && activeChunkSeq === hit.chunkSeq || undefined}
+          >
             <div className="kb2-hit-head">
               <span className="kb2-card-icon-well">
                 <span className="kb2-fmt-icon" data-tone={formatDocTone(hit.format)}>
@@ -282,7 +296,10 @@ export function KbDocumentViews({
                 <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
-                    className="my-item-title truncate text-left hover:text-my-primary"
+                    className="kb2-hit-title my-item-title truncate text-left"
+                    data-doc-id={hit.documentId}
+                    aria-expanded={selectedDocId === hit.documentId && activeChunkSeq === hit.chunkSeq}
+                    ref={selectedDocId === hit.documentId && activeChunkSeq === hit.chunkSeq ? activeButton : undefined}
                     onClick={() => onOpenDoc(hit.documentId, hit.chunkSeq)}
                   >
                     {hit.documentTitle}
@@ -335,7 +352,7 @@ export function KbDocumentViews({
   }
 
   // 空状态
-  if (!loading && docs.length === 0) {
+  if (docs.length === 0) {
     return (
       <>
         {renderCollectionStrip()}
@@ -360,7 +377,7 @@ export function KbDocumentViews({
   // 网格视图
   if (viewMode === 'grid') {
     return (
-      <div className="kb2-view-stack my-subview-stage">
+      <div className="kb2-view-stack">
         {renderCollectionStrip()}
         <section className="kb2-docs-section">
           {showCollectionStrip && (
@@ -377,16 +394,19 @@ export function KbDocumentViews({
               return (
                 <article
                   key={doc.id}
-                  className="kb2-doc-card"
+                  className={clsx('kb2-doc-card', justLanded && 'my-work-done-flash')}
                   data-selected={selected || undefined}
+                  data-checked={checked || undefined}
                   data-disabled={!doc.enabled || undefined}
                   data-dragging={draggingThis || undefined}
-                  data-just-landed={justLanded || undefined}
                   onPointerDown={(event) => handleRowPointerDown(doc, event)}
                 >
                   <button
                     type="button"
                     className="kb2-card-open-layer"
+                    aria-expanded={selected}
+                    data-doc-id={doc.id}
+                    ref={selected ? activeButton : undefined}
                     aria-label={`打开 ${doc.title}`}
                     onClick={(event: MouseEvent<HTMLButtonElement>) => {
                       if (shouldSuppressClick?.()) return
@@ -476,7 +496,7 @@ export function KbDocumentViews({
 
   // 紧凑列表与分栏列表（零抖动图标/勾选槽位互换）
   return (
-    <div className="kb2-view-stack my-subview-stage">
+    <div className="kb2-view-stack">
       {renderCollectionStrip()}
       <section className="kb2-docs-section">
         {showCollectionStrip && (
@@ -508,17 +528,19 @@ export function KbDocumentViews({
             return (
               <div
                 key={doc.id}
-                className="kb2-list-row"
+                className={clsx('kb2-list-row', justLanded && 'my-work-done-flash')}
                 data-selected={selected || undefined}
                 data-checked={checked || undefined}
                 data-disabled={!doc.enabled || undefined}
                 data-dragging={draggingThis || undefined}
-                data-just-landed={justLanded || undefined}
                 onPointerDown={(event) => handleRowPointerDown(doc, event)}
               >
                 <button
                   type="button"
                   className="kb2-list-open-layer"
+                  aria-expanded={selected}
+                  data-doc-id={doc.id}
+                  ref={selected ? activeButton : undefined}
                   aria-label={`打开 ${doc.title}`}
                   onClick={(event: MouseEvent<HTMLButtonElement>) => {
                     if (shouldSuppressClick?.()) return
@@ -546,7 +568,6 @@ export function KbDocumentViews({
                 <div className="kb2-list-title-col">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="my-item-title truncate" title={doc.title}>{doc.title}</span>
-                    {justLanded && <span className="my-chip bg-my-success-subtle text-my-success-text">刚刚</span>}
                     {docCol && (
                       <span className="kb2-nav-badge" data-tone={docCol.scope === 'team' ? 'team' : undefined}>
                         {docCol.name}
@@ -587,7 +608,7 @@ export function KbDocumentViews({
                   <span>{doc.sizeBytes > 0 ? fmtBytes(doc.sizeBytes) : `${doc.chunkCount} 段`}</span>
                 </div>
 
-                <div className="kb2-list-cell kb2-list-cell-right">
+                <div className="kb2-list-cell kb2-list-cell-right kb2-list-updated">
                   <span>{justLanded ? '刚刚' : relTime(doc.updatedAt)}</span>
                 </div>
 

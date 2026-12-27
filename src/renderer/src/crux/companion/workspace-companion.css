@@ -1,6 +1,6 @@
 /* =========================================================================
    crux Unified Right Drawer & Companion Multi-Tab Stage
-   严格遵循 DESIGN.md 与 MOTION.md：纯声明式 CSS 过渡、静止态 transform: none、定宽内壳零重排
+   抽屉固定在中间轨道，左右留白交换宽度，正文只在切换模式时定宽。
    ========================================================================= */
 
 .workspace-stage-host {
@@ -15,12 +15,27 @@
 
 /* 伴随抽屉统一视口容器：提供 cqi 尺寸基准并统一裁剪外缘阴影，兼容所有调用方容器 */
 .companion-viewport {
+  --companion-drawer-clamped: clamp(
+    min(560px, 100%),
+    var(--companion-drawer-width, min(880px, 76%)),
+    max(0px, calc(100% - var(--my-space-48)))
+  );
   container: companion-viewport / inline-size;
   position: absolute;
   inset: 0;
   z-index: 20;
+  display: grid;
+  grid-template-columns: 1fr var(--companion-drawer-clamped) 0fr;
   overflow: hidden;
   pointer-events: none;
+}
+
+.companion-viewport[data-expanded='true'] {
+  grid-template-columns: 0fr var(--companion-drawer-clamped) 1fr;
+}
+
+.companion-viewport:is([data-motion='expand'], [data-motion='collapse']) {
+  transition: grid-template-columns var(--my-motion-normal) var(--my-ease-standard);
 }
 
 .companion-viewport[data-variant='embedded'] {
@@ -44,63 +59,39 @@
   background: color-mix(in oklab, var(--my-bg-backdrop) 72%, transparent);
   opacity: 1;
   transition: opacity var(--my-motion-normal) var(--my-ease-out);
-  animation: companion-backdrop-enter var(--my-motion-normal) var(--my-ease-out) backwards;
 }
 
-.companion-backdrop[data-hidden='true'] {
+.companion-backdrop[data-hidden='true'],
+.companion-backdrop[data-state='closing'] {
   opacity: 0;
   pointer-events: none;
 }
 
 .companion-backdrop[data-state='closing'] {
-  animation: companion-backdrop-exit var(--my-motion-exit) var(--my-ease-exit) both;
-  pointer-events: none;
+  transition: opacity var(--my-motion-exit) var(--my-ease-exit);
 }
 
 .companion-drawer {
-  --companion-drawer-clamped: clamp(
-    min(560px, 100cqi),
-    var(--companion-drawer-width, min(880px, 76cqi)),
-    max(0px, calc(100cqi - var(--my-space-48)))
-  );
   position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
+  grid-column: 2;
+  inset: 0 auto 0 0;
   z-index: 2;
   pointer-events: auto;
   display: flex;
-  flex-direction: row;
-  width: var(--companion-drawer-clamped);
+  width: 100%;
   min-width: 0;
-  max-width: 100%;
   background: var(--my-bg-canvas);
   border-inline-start: 1px solid var(--my-border-strong);
   box-shadow: var(--my-shadow-overlay-200);
-  /* 交由外层 .companion-viewport 裁剪，抽屉滑动期间左侧阴影与同层退场舞台自然跟边零残影 */
   overflow: visible;
-}
-
-.companion-drawer[data-motion='enter'] {
-  animation: companion-drawer-enter var(--my-motion-normal) var(--my-ease-spring) backwards;
-}
-
-.companion-drawer[data-mode='split'][data-motion='expand'] {
-  animation: companion-expand-to-split var(--my-motion-normal) var(--my-ease-standard) backwards;
-}
-
-.companion-drawer[data-mode='drawer'][data-motion='collapse'] {
-  animation: companion-collapse-to-drawer var(--my-motion-normal) var(--my-ease-standard) backwards;
-}
-
-.companion-drawer[data-state='closing'] {
-  animation: companion-drawer-exit var(--my-motion-exit) var(--my-ease-exit) both;
-  pointer-events: none;
+  transition:
+    opacity var(--my-motion-normal) var(--my-ease-spring),
+    transform var(--my-motion-normal) var(--my-ease-spring);
 }
 
 .companion-drawer[data-mode='split'],
 .companion-drawer[data-mode='immersive'] {
-  width: 100%;
+  width: 100cqi;
   border-inline-start-color: transparent;
 }
 
@@ -113,94 +104,27 @@
   height: 100%;
   border-inline-start: 0;
   box-shadow: none;
-  animation: none;
+  transition: none;
 }
 
-@keyframes companion-backdrop-enter {
-  from {
+.companion-viewport .companion-drawer[data-state='closing'] {
+  opacity: 0;
+  transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
+  pointer-events: none;
+  transition-duration: var(--my-motion-exit);
+  transition-timing-function: var(--my-ease-exit);
+}
+
+@starting-style {
+  .companion-backdrop,
+  .companion-stage-pane,
+  .companion-center-splitter {
     opacity: 0;
   }
-  to {
-    opacity: 1;
-  }
-}
 
-@keyframes companion-backdrop-exit {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes companion-drawer-enter {
-  from {
+  .companion-drawer:not([data-variant='embedded']) {
     opacity: 0;
     transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes companion-drawer-exit {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
-  }
-}
-
-/* 100% GPU 合成层抽屉↔分栏平推：仅变换 transform，终态归零为 none 且不用 forwards，零主线程重排与偏移残留 */
-@keyframes companion-expand-to-split {
-  from {
-    transform: translate3d(calc(100cqi - var(--companion-drawer-clamped)), 0, 0);
-  }
-  to {
-    transform: none;
-  }
-}
-
-@keyframes companion-collapse-to-drawer {
-  from {
-    transform: translate3d(calc(var(--companion-drawer-clamped) - 100cqi), 0, 0);
-  }
-  to {
-    transform: none;
-  }
-}
-
-@keyframes companion-stage-enter {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-@keyframes companion-stage-exit {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes companion-immersive-enter {
-  from {
-    opacity: 0.72;
-    transform: translate3d(var(--my-motion-shift-md), 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: none;
   }
 }
 
@@ -227,7 +151,7 @@
   transition: background-color var(--my-motion-fast) var(--my-ease-out);
 }
 
-.companion-drawer-resizer:hover::after,
+.companion-drawer-resizer:is(:hover, :focus-visible)::after,
 .companion-drawer-resizer[data-resizing='true']::after {
   background: var(--my-border-strong-1);
 }
@@ -270,16 +194,14 @@
 .companion-drawer[data-stack] > .companion-primary-pane {
   position: absolute;
   inset: var(--my-workspace-header-height) 0 0;
-  z-index: 1;
+  z-index: 3;
 }
 
-.companion-drawer[data-stack] > .companion-primary-pane,
-.companion-drawer[data-stack] > .companion-stage-pane .companion-stage-body {
+.companion-drawer[data-stack] > .companion-primary-pane {
   transition: opacity var(--my-motion-fast) var(--my-ease-out), visibility var(--my-motion-fast);
 }
 
-.companion-drawer[data-stack='work'] > .companion-primary-pane,
-.companion-drawer[data-stack='task'] > .companion-stage-pane .companion-stage-body {
+.companion-drawer[data-stack='work'] > .companion-primary-pane {
   visibility: hidden;
   opacity: 0;
   pointer-events: none;
@@ -294,12 +216,9 @@
   background: var(--my-border-subtle);
   cursor: col-resize;
   touch-action: none;
-  animation: companion-stage-enter var(--my-motion-fast) var(--my-ease-out) backwards;
-}
-
-.companion-center-splitter[data-state='closing'] {
-  animation: companion-stage-exit var(--my-motion-exit) var(--my-ease-exit) both;
-  pointer-events: none;
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .companion-center-splitter::after {
@@ -308,7 +227,7 @@
   inset: 0 -4px;
 }
 
-.companion-center-splitter:hover,
+.companion-center-splitter:is(:hover, :focus-visible),
 .companion-center-splitter[data-resizing='true'] {
   background: var(--my-border-strong-1);
 }
@@ -324,7 +243,7 @@
   min-height: 0;
   background: var(--my-bg-canvas);
   overflow: hidden;
-  animation: companion-stage-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
 }
 
 .companion-stage-pane[data-state='closing'] {
@@ -335,14 +254,24 @@
   width: calc(100cqi - min(var(--companion-split-left, min(46cqi, 592px)), 100%));
   z-index: 4;
   border-inline-start: 1px solid var(--my-border-subtle);
-  animation: companion-stage-exit var(--my-motion-page) var(--my-ease-out) both;
+  opacity: 0;
+  transition: opacity var(--my-motion-exit) var(--my-ease-exit);
   pointer-events: none;
 }
 
 .companion-drawer[data-mode='immersive'] .companion-stage-pane {
   flex: 1 1 100%;
   min-width: 0;
-  animation: companion-immersive-enter var(--my-motion-page) var(--my-ease-out) backwards;
+}
+
+.companion-stage-pane[data-cover='true'][data-state='closing'] {
+  left: 0;
+  width: 100cqi;
+  border: 0;
+}
+
+.companion-stage-pane[data-state='closing'] .companion-stage-body[aria-hidden='true'] {
+  visibility: hidden;
 }
 
 .companion-stage-inner {
@@ -381,65 +310,67 @@
   --my-scrollbar: none;
 }
 
-.companion-tab-strip::-webkit-scrollbar {
-  display: none;
-}
-
-/* 贴底式导航页签：无按钮胶囊外框，与操作按钮一眼区分 */
+/* 标题与关闭键各有独立命中区，选中只改墨色与底线。 */
 .companion-tab-item {
   position: relative;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: var(--my-space-6);
-  height: 100%;
-  min-width: 72px;
-  max-width: 196px;
+  min-width: min(96px, 100%);
+  max-width: 224px;
   flex: 0 1 auto;
-  padding: 0 var(--my-space-10);
-  border: 0;
-  border-radius: 0;
-  background: transparent;
   color: var(--my-txt-tertiary);
   font-size: var(--my-text-xs);
-  font-weight: var(--my-weight-normal);
-  cursor: pointer;
   transition: color var(--my-motion-fast) var(--my-ease-out);
-}
-
-.companion-tab-item:hover {
-  color: var(--my-txt-primary);
-}
-
-.companion-tab-item[data-active='true'] {
-  flex: 0 1 auto;
-  min-width: 84px;
-  max-width: 248px;
-  color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
 }
 
 .companion-tab-item:only-child {
   max-width: min(380px, 100%);
 }
 
-.companion-drawer[data-mode='immersive'] .companion-tab-item[data-active='true'] {
-  max-width: min(520px, 60vw);
+.companion-tab {
+  display: flex;
+  flex: 1;
+  gap: var(--my-space-6);
+  padding-inline: var(--my-space-8) var(--my-space-4);
+  min-width: 0;
+  height: 100%;
+  align-items: center;
+  color: inherit;
+  font-size: inherit;
+  font-weight: var(--my-weight-normal);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out);
 }
 
-.companion-tab-item[data-active='true']::after {
+.my-root .companion-tab-item .companion-tab:focus-visible {
+  outline-offset: calc(-1 * var(--my-space-2));
+}
+
+.companion-tab-item:is(:hover, :focus-within, [data-active='true']) {
+  color: var(--my-txt-primary);
+}
+
+.companion-tab-item::after {
   content: '';
   position: absolute;
   inset: auto var(--my-space-8) 0;
   height: 2px;
   border-radius: var(--my-radius-full) var(--my-radius-full) 0 0;
   background: var(--my-txt-primary);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
+}
+
+.companion-tab-item[data-active='true']::after {
+  opacity: 1;
 }
 
 .companion-tab-close {
   display: grid;
   place-items: center;
-  width: 16px;
-  height: 16px;
+  width: var(--my-space-20);
+  height: var(--my-space-20);
+  margin-inline-end: var(--my-space-4);
   border-radius: var(--my-radius-base);
   color: var(--my-txt-icon-tertiary);
   flex-shrink: 0;
@@ -463,6 +394,18 @@
 .companion-tab-close:hover {
   background: var(--my-bg-layer-2);
   color: var(--my-txt-primary);
+}
+
+.companion-tab:active,
+.companion-tab-close:active {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+
+@media (hover: none) {
+  .companion-tab-item .companion-tab-close {
+    opacity: 1;
+  }
 }
 
 .companion-header-divider {
@@ -751,20 +694,19 @@
 
 @media (prefers-reduced-motion: reduce) {
   .companion-drawer[data-stack] > .companion-primary-pane,
-  .companion-drawer[data-stack] > .companion-stage-pane .companion-stage-body,
-  .companion-drawer,
-  .companion-drawer[data-motion='enter'],
-  .companion-drawer[data-mode='split'][data-motion='expand'],
-  .companion-drawer[data-mode='drawer'][data-motion='collapse'],
-  .companion-drawer[data-state='closing'],
-  .companion-drawer[data-mode='immersive'] .companion-stage-pane,
+  .companion-viewport[data-motion],
+  .companion-viewport .companion-drawer,
+  .companion-viewport .companion-drawer[data-state],
+  .companion-drawer-resizer::after,
   .companion-center-splitter,
-  .companion-center-splitter[data-state='closing'],
   .companion-stage-pane,
   .companion-stage-pane[data-state='closing'],
   .companion-backdrop,
   .companion-backdrop[data-state='closing'],
   .companion-tab-item,
+  .companion-tab-item::after,
+  .companion-tab,
+  .companion-tab-close,
   .task-artifact-card,
   .task-artifact-stage-pill {
     animation: none;

@@ -208,7 +208,8 @@ former task-parent tree and `ProjectSidebar` remain retired.
   modules without useful contextual navigation.
 - `useMy.workItemsView: 'items' | 'iterations'` / `setWorkItemsView(view)` express navigation
   identity; `groupBy` only expresses grouping; `itemsGroupBy` preserves ordinary grouping.
-- `TaskDetail({ presentation?: 'preview' | 'workspace' })` defaults to preview.
+- `TaskDetail({ presentation, openTaskDir, archived })` receives its task identity from the retained shell.
+  The shell chooses `preview` or `workspace` and suspends interaction as soon as the drawer closes.
   `expandTaskWorkspace(origin, materialPath?)` preserves source `page`;
   `taskExpandOrigin !== null` means workspace. `returnFromWorkspace()` retains the current
   task in its source preview. `taskMaterialTarget` is a one-shot file target.
@@ -247,6 +248,12 @@ former task-parent tree and `ProjectSidebar` remain retired.
   root/task/file identity, never presentation; compact/full changes cannot restart the
   load/watch effect or discard displayed/base/latest revisions. External changes only
   prompt; explicit reading of the newer version changes displayed content.
+- The artifact viewer starts below the native title bar. Opening it suspends the source shell and
+  focuses the active file. Closing its last tab releases the shell and restores the connected
+  opener. Reopening the same file during the exit creates a fresh reading session. A preview's
+  copy action belongs to the mounted reader and uses its displayed bytes and revision.
+- A focused terminal pane owns its selection. Changing panes clears the previous selection.
+  Ignore late selection events from other panes and release the quote indicator on source change.
 - Material groups establish no approvals or successful checks. Exact implement.jsonl and
   check.jsonl belong to execution and validation; task.json/unknown records remain raw.
 - Knowledge retains original paths, independent company retrieval and honest source labels.

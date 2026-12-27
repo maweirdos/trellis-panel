@@ -3,6 +3,9 @@ import { clsx } from 'clsx'
 import {
   Check,
   ChevronDown,
+  ChevronRight,
+  CircleDashed,
+  Clock3,
   ExternalLink,
   History,
   Send,
@@ -12,7 +15,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react'
-import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
+import { lazy, Suspense, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
 import { hasIpc } from '@/api'
 import { registerActiveActivityFocus } from '@/applications/activity-model'
@@ -22,7 +25,6 @@ import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
 import { useCrux } from '@/crux/store'
 import type { GitRepoChoice } from '@/my/git/types'
 import {
-  BrandLoader,
   Button,
   DisclosureGrid,
   Dropdown,
@@ -34,6 +36,7 @@ import {
   Segmented,
   ShimmerText,
   Tooltip,
+  useRetainedValue,
 } from '@/my/ui'
 import { useInteractionActive } from '@/utils/interaction-scope'
 import type { CruxTask } from '@shared/crux'
@@ -47,8 +50,10 @@ import {
   type TaskExecutionResult,
   type TaskExecutionRuntimeMode,
   type TaskExecutionSession,
+  type TaskExecutionStep,
 } from '@shared/task-execution-session'
 import { executorDisplayName, isSessionActive, statusToneLabel, toAvatarId } from '@workspace/collaboration/execution/helpers'
+import { useEscLayer } from '@workspace/controls/use-esc-layer'
 import { EmbeddedChat, WorkspaceHostContext, type EmbeddedCruxChatConfig, type WorkspaceDeliveryModel } from '@workspace/workspace-host'
 import { ContextReceiptStrip } from './ContextReceiptStrip'
 import { TaskDeliveryWorkspace, type WorkspacePopoverBadge } from './DeliveryVerificationCard'
@@ -102,6 +107,30 @@ function safeBacktickFence(content: string): string {
     }
   }
   return '`'.repeat(maxRun + 1)
+}
+
+function LiveStep({ step, working }: { step: TaskExecutionStep; working: boolean }): JSX.Element {
+  const running = step.status === 'running' && working
+  const wasRunning = useRef(false)
+  useLayoutEffect(() => {
+    if (step.status !== 'done') wasRunning.current = running
+  }, [step.status, running])
+  const completed = step.status === 'done' && wasRunning.current
+  return (
+    <li
+      className={clsx('te-live-step-row', running && 'my-work-running-sweep', completed && 'my-work-done-flash')}
+      data-status={step.status === 'running' && !working ? 'waiting' : step.status}
+    >
+      {step.status === 'done' ? (
+        <Check size={14} className={clsx('shrink-0 text-my-success-text', completed && 'my-check-draw')} aria-hidden="true" />
+      ) : step.status === 'error' ? (
+        <XCircle size={14} className="shrink-0 text-my-danger-text" aria-hidden="true" />
+      ) : (
+        <CircleDashed size={14} className="shrink-0" aria-hidden="true" />
+      )}
+      <span className="min-w-0 flex-1 truncate">{step.title}</span>
+    </li>
+  )
 }
 
 /** 精简执行对话舞台：单行轻顶栏 + 消息流首端上下文感知节点 + 编写器上方非遮挡操作胶囊。 */
@@ -167,6 +196,8 @@ export function TaskExecutionStage({
     readonly label: string
   } | null>(null)
   const highRiskConfirmRef = useRef<HTMLDivElement | null>(null)
+  const highRiskTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const confirmationId = useId()
   const approvalFlightRef = useRef(false)
   const reconcileFlightRef = useRef(false)
   const readinessFlightRef = useRef(new Set<string>())
@@ -264,9 +295,19 @@ export function TaskExecutionStage({
   }, [sessionId])
 
   const armedApprovalStillPending = Boolean(
-    armedHighRiskApproval
-    && session?.approvals.some((item) => !item.resolvedAt && item.requestId === armedHighRiskApproval.requestId),
+    armedHighRiskApproval && interactionActive && !session?.threadId && session?.status === 'awaiting_approval'
+    && session.approvals.some(item => !item.resolvedAt && item.requestId === armedHighRiskApproval.requestId),
   )
+  const retainedApproval = useRetainedValue(armedHighRiskApproval)
+  const cancelConfirmation = (): void => {
+    setArmedHighRiskApproval(null)
+    highRiskTriggerRef.current?.focus({ preventScroll: true })
+  }
+  useEscLayer(armedApprovalStillPending, {
+    kind: 'modal',
+    id: confirmationId,
+    onClose: cancelConfirmation,
+  })
 
   useEffect(() => {
     if (!armedHighRiskApproval) return
@@ -275,15 +316,6 @@ export function TaskExecutionStage({
       return
     }
     highRiskConfirmRef.current?.querySelector<HTMLButtonElement>('button')?.focus({ preventScroll: true })
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault()
-        event.stopPropagation()
-        setArmedHighRiskApproval(null)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
   }, [armedApprovalStillPending, armedHighRiskApproval])
 
   useEffect(() => {
@@ -577,7 +609,10 @@ export function TaskExecutionStage({
   const uncertain = session.status === 'reconciling'
   const awaitingApproval = session.status === 'awaiting_approval'
   const isWaiting = uncertain || awaitingApproval
-  const isWorking = active && !isWaiting
+  const isWorking = session.status === 'preparing' || session.status === 'running'
+  const stageLabel = session.status === 'preparing'
+    ? (session.workspace.isolation === 'worktree' ? '正在准备隔离工作区' : '正在准备工作区')
+    : statusLabel
   const unresolvedApprovals = session.approvals.filter(item => !item.resolvedAt)
   const pending = session.turnDelivery
   const changes = liveTask && session.workspaceKey === 'local' && !isExternalPanelTask(session)
@@ -731,20 +766,19 @@ export function TaskExecutionStage({
   }): JSX.Element => {
     const inner = (
       <>
-        {isWorking ? (
-          <AgentActivityMark size={11} active />
+        {isWorking && session.threadId ? (
+          <AgentActivityMark size={16} active />
         ) : statusInfo.tone === 'success' ? (
           <Check size={11} className="shrink-0" aria-hidden="true" />
         ) : (
           <span
             className="te-status-dot"
             data-tone={statusInfo.tone}
-            data-waiting={isWaiting ? 'true' : undefined}
             aria-hidden="true"
           />
         )}
         <span key={statusLabel} className="my-phase-swap">
-          <ShimmerText active={isWorking}>{statusLabel}</ShimmerText>
+          <ShimmerText active={isWorking && !!session.threadId && interactionActive}>{statusLabel}</ShimmerText>
         </span>
         {options?.expandable && (
           <ChevronDown size={11} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
@@ -871,9 +905,9 @@ export function TaskExecutionStage({
   )
 
   const urgentAlerts = hasUrgentNotice ? (
-    <div className="te-urgent-strip">
+    <div className="te-urgent-strip my-scrollbar">
       {showInlineApprovalGate && (
-        <div className="te-approval-gate my-decision-enter" role="region" aria-label="等待操作确认">
+        <div className="te-approval-gate" role="region" aria-label="等待操作确认">
           {unresolvedApprovals.map((approval) => {
             const busyThis = respondingApprovalId === approval.requestId
             const changePaths = approval.changes?.map((item) => item.path).join('\n')
@@ -896,11 +930,14 @@ export function TaskExecutionStage({
             const primaryOptionId = !isHighRisk
               ? (approval.options.find(isSingleApproveOption) ?? approval.options.find((opt) => !isRejectOption(opt)))?.optionId
               : undefined
-            const confirmingThis = armedHighRiskApproval?.requestId === approval.requestId ? armedHighRiskApproval : null
+            const confirmingThis = armedApprovalStillPending && armedHighRiskApproval?.requestId === approval.requestId
+            const confirmation = retainedApproval?.requestId === approval.requestId ? retainedApproval : undefined
+            const decisionsDisabled = !interactionActive || actionBusy || respondingApprovalId !== null
             return (
               <div
-                key={approval.requestId}
-                className="te-approval-gate-card"
+                key={`${session.id}:${approval.requestId}`}
+                className="te-approval-gate-card my-decision-enter"
+                aria-busy={busyThis}
                 data-risk={isHighRisk ? 'high' : undefined}
               >
                 <div className="te-approval-gate-head">
@@ -909,7 +946,9 @@ export function TaskExecutionStage({
                     className={clsx('shrink-0', isHighRisk ? 'text-my-danger-text' : 'text-my-warning-text')}
                     aria-hidden="true"
                   />
-                  <span className="my-item-title min-w-0 flex-1 truncate">{approval.tool}</span>
+                  <span className="my-item-title min-w-0 flex-1 truncate">
+                    <ShimmerText active={busyThis && interactionActive}>{approval.tool}</ShimmerText>
+                  </span>
                   {isHighRisk && (
                     <span className="te-approval-risk-tag">
                       高危{risk.categoryLabel ? ` · ${risk.categoryLabel}` : ''}
@@ -936,60 +975,61 @@ export function TaskExecutionStage({
                 {approval.command && (
                   <pre className="te-pre-block my-scrollbar" tabIndex={0}>{approval.command}</pre>
                 )}
-                {confirmingThis ? (
-                  <div ref={highRiskConfirmRef} className="te-approval-risk-confirm my-decision-enter" role="alert">
-                    <span className="min-w-0 flex-1 text-my-xs text-my-primary">
-                      确认执行「{confirmingThis.label}」？操作可能不可撤销。
-                    </span>
-                    <div className="flex shrink-0 items-center gap-1.5">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={busyThis || actionBusy}
-                        onClick={() => setArmedHighRiskApproval(null)}
-                      >
-                        取消
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        disabled={busyThis || actionBusy}
-                        onClick={() => void handleRespondApproval(approval.requestId, confirmingThis.optionId)}
-                      >
-                        <ShieldAlert size={13} aria-hidden="true" />
-                        <span>确认放行</span>
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
+                <div>
                   <div className="flex flex-wrap items-center justify-end gap-1.5">
                     {approval.options.map((opt) => {
                       const isReject = isRejectOption(opt)
-                      const isPrimary = !isHighRisk && opt.optionId === primaryOptionId
+                      const needsConfirmation = isHighRisk && !isReject
+                      const expanded = confirmingThis && confirmation?.optionId === opt.optionId
+                      const isPrimary = unresolvedApprovals.length === 1 && opt.optionId === primaryOptionId
                       return (
                         <Button
                           key={opt.optionId}
                           size="sm"
                           variant={isPrimary ? 'primary' : isReject ? 'ghost' : 'outline'}
-                          disabled={busyThis || actionBusy}
-                          onClick={() => {
-                            if (isHighRisk && !isReject) {
-                              setArmedHighRiskApproval({
-                                requestId: approval.requestId,
-                                optionId: opt.optionId,
-                                label: opt.name,
-                              })
-                              return
+                          aria-expanded={needsConfirmation ? expanded : undefined}
+                          disabled={decisionsDisabled || (armedApprovalStillPending && !expanded)}
+                          onClick={event => {
+                            if (expanded) {
+                              cancelConfirmation()
+                            } else if (needsConfirmation) {
+                              highRiskTriggerRef.current = event.currentTarget
+                              setArmedHighRiskApproval({ requestId: approval.requestId, optionId: opt.optionId, label: opt.name })
+                            } else {
+                              void handleRespondApproval(approval.requestId, opt.optionId)
                             }
-                            void handleRespondApproval(approval.requestId, opt.optionId)
                           }}
                         >
+                          {needsConfirmation && <ChevronRight size={12} className="my-disclosure-chevron" data-open={expanded} aria-hidden="true" />}
                           {opt.name}
                         </Button>
                       )
                     })}
                   </div>
-                )}
+                  {isHighRisk && (
+                    <DisclosureGrid mode="flow" open={confirmingThis}>
+                      {confirmation && <div ref={highRiskConfirmRef} className="te-approval-risk-confirm" role="alert">
+                        <span className="min-w-0 flex-1 text-my-xs text-my-primary">
+                          确认执行「{confirmation.label}」？操作可能不可撤销。
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button autoFocus size="sm" variant="ghost" disabled={decisionsDisabled} onClick={cancelConfirmation}>
+                            取消
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            disabled={decisionsDisabled || !confirmingThis}
+                            onClick={() => void handleRespondApproval(approval.requestId, confirmation.optionId)}
+                          >
+                            <ShieldAlert size={13} aria-hidden="true" />
+                            <span>确认放行</span>
+                          </Button>
+                        </div>
+                      </div>}
+                    </DisclosureGrid>
+                  )}
+                </div>
               </div>
             )
           })}
@@ -1023,7 +1063,8 @@ export function TaskExecutionStage({
               {changes.map(change => change.name).join('、')}已更新{fileCount ? ` · 已保留 ${fileCount} 个改动` : ''}
             </span>
             <Button size="sm" variant="ghost" aria-expanded={changesOpen} onClick={() => setChangesOpen(open => !open)}>
-              {changesOpen ? '收起' : '查看差异'}
+              <ChevronRight size={12} className="my-disclosure-chevron" data-open={changesOpen} aria-hidden="true" />
+              查看差异
             </Button>
           </div>
           <DisclosureGrid mode="flow" open={changesOpen}>
@@ -1188,7 +1229,7 @@ export function TaskExecutionStage({
       <div className="te-stage">
         {standaloneHeader}
         {urgentAlerts}
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 p-6">
+        <div className="te-stage-content my-scrollbar">
           {uncertain || stopping ? (
             <EmptyState title={stopping ? '正在等待原执行停止' : '正在核对上次发送'} description={session.brief.userNote ?? session.brief.taskTitle} />
           ) : session.status === 'failed' ? (
@@ -1263,17 +1304,19 @@ export function TaskExecutionStage({
             <div className="te-live-stage-card my-decision-enter">
               <div className="te-live-stage-head">
                 <div className="flex min-w-0 items-center gap-2.5">
-                  <BrandLoader size={22} className="shrink-0 text-my-primary" />
+                  {isWorking ? (
+                    <AgentActivityMark size={22} active={interactionActive} />
+                  ) : awaitingApproval ? (
+                    <ShieldAlert size={22} className="shrink-0 text-my-warning-text" aria-hidden="true" />
+                  ) : statusInfo.tone === 'success' ? (
+                    <Check size={22} className="shrink-0 text-my-success-text" aria-hidden="true" />
+                  ) : (
+                    <Clock3 size={22} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                  )}
                   <div className="min-w-0">
                     <div className="truncate text-my-sm font-medium text-my-primary">
-                      <span key={session.status} className="my-phase-swap">
-                        <ShimmerText active>
-                          {session.status === 'queued'
-                            ? '排队等待并发名额'
-                            : session.workspace.isolation === 'worktree'
-                              ? '正在准备隔离工作区'
-                              : '正在准备工作区'}
-                        </ShimmerText>
+                      <span key={stageLabel} className="my-phase-swap" role="status">
+                        <ShimmerText active={isWorking && interactionActive}>{stageLabel}</ShimmerText>
                       </span>
                     </div>
                     <div className="truncate font-mono text-my-2xs text-my-tertiary">
@@ -1281,45 +1324,20 @@ export function TaskExecutionStage({
                     </div>
                   </div>
                 </div>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={actionBusy}
-                  onClick={() => void handleStop()}
-                >
-                  取消
-                </Button>
+                {active && (
+                  <Button size="sm" variant="ghost" disabled={actionBusy} onClick={() => void handleStop()}>
+                    {awaitingApproval ? '停止' : '取消'}
+                  </Button>
+                )}
               </div>
               {session.steps.length > 0 && (
                 <ul className="te-live-steps">
-                  {session.steps.map((step) => {
-                    const isRunningStep = step.status === 'running'
-                    const isDoneStep = step.status === 'done'
-                    const isErrorStep = step.status === 'error'
-                    return (
-                      <li
-                        key={step.id}
-                        className={clsx(
-                          'te-live-step-row',
-                          isRunningStep && 'my-work-running-sweep',
-                          isDoneStep && 'my-work-done-flash',
-                        )}
-                        data-status={step.status}
-                      >
-                        {isDoneStep ? (
-                          <Check size={12} className="my-check-draw shrink-0 text-my-success-text" aria-hidden="true" />
-                        ) : isErrorStep ? (
-                          <XCircle size={12} className="shrink-0 text-my-danger-text" aria-hidden="true" />
-                        ) : (
-                          <AgentActivityMark size={12} active />
-                        )}
-                        <span className="min-w-0 flex-1 truncate">{step.title}</span>
-                      </li>
-                    )
-                  })}
+                  {session.steps.map(step => (
+                    <LiveStep key={`${session.id}:${step.id}`} step={step} working={isWorking && interactionActive} />
+                  ))}
                 </ul>
               )}
-              <ContextReceiptStrip session={session} working waiting={false} embedded />
+              <ContextReceiptStrip session={session} working={isWorking} waiting={isWaiting} embedded />
               {session.queueReason && (
                 <p className="mt-1 mb-0 text-my-2xs text-my-tertiary">{session.queueReason}</p>
               )}

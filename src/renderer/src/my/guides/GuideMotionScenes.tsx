@@ -1,7 +1,9 @@
 import { clsx } from 'clsx'
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { memo, useCallback, useEffect, useId, useRef, useState, type CSSProperties, type JSX } from 'react'
 import { BrandMotion, type BrandMotionState } from '@/my/BrandMotion'
-import { MOTION_HOLD_CONFIRM_MS, prefersReducedMotion } from '@workspace/controls/presence'
+import { observeBrandMotion } from '@/my/brand/motion-visibility'
+import { MOTION_PRESS_MS, MOTION_SLOW_MS, prefersReducedMotion, usePresence } from '@workspace/controls/presence'
+import { NumberTicker, useRetainedValue } from '@/my/ui'
 
 /* -------------------------------------------------------------------------- */
 /*  Shared helpers                                                            */
@@ -20,45 +22,6 @@ function defaultMascotState(percent: number): BrandMotionState {
   return 'waiting'
 }
 
-/** Smoothly interpolates integer XP counters via requestAnimationFrame; snaps immediately under reduced motion. */
-function useAnimatedNumber(target: number, durationMs = MOTION_HOLD_CONFIRM_MS): number {
-  const safeTarget = Number.isFinite(target) ? Math.round(target) : 0
-  const [displayed, setDisplayed] = useState(safeTarget)
-  const currentRef = useRef(safeTarget)
-
-  useEffect(() => {
-    const startValue = currentRef.current
-    if (startValue === safeTarget || prefersReducedMotion() || typeof window === 'undefined') {
-      currentRef.current = safeTarget
-      setDisplayed(safeTarget)
-      return
-    }
-
-    let rafId = 0
-    const startTime = performance.now()
-    const delta = safeTarget - startValue
-
-    const step = (now: number): void => {
-      const elapsed = now - startTime
-      const progress = Math.min(1, elapsed / durationMs)
-      const eased = 1 - Math.pow(1 - progress, 3)
-      const nextValue = Math.round(startValue + delta * eased)
-      currentRef.current = nextValue
-      setDisplayed(nextValue)
-      if (progress < 1) {
-        rafId = window.requestAnimationFrame(step)
-      }
-    }
-
-    rafId = window.requestAnimationFrame(step)
-    return () => {
-      if (rafId) window.cancelAnimationFrame(rafId)
-    }
-  }, [safeTarget, durationMs])
-
-  return displayed
-}
-
 /* -------------------------------------------------------------------------- */
 /*  1. GuideProgressRing                                                      */
 /* -------------------------------------------------------------------------- */
@@ -69,19 +32,11 @@ export interface GuideProgressRingProps {
   percent: number
   size?: number
   strokeWidth?: number
-  interactive?: boolean
   className?: string
-  xpToNextRank?: number
-  nextRankLabel?: string | null
-  nextStepTitle?: string | null
+  nextStepTitle: string | null
 }
 
 const MASCOT_BUBBLE_LIFETIME_MS = 2400
-const COMPLETE_BUBBLE_LINES: readonly string[] = [
-  '全部通关啦！',
-  '满级 Crux 大师',
-  '每个角落都被你摸透了'
-]
 
 export const GuideProgressRing = memo(function GuideProgressRing({
   earnedXp,
@@ -89,10 +44,7 @@ export const GuideProgressRing = memo(function GuideProgressRing({
   percent,
   size = 144,
   strokeWidth = 8,
-  interactive = true,
   className,
-  xpToNextRank,
-  nextRankLabel,
   nextStepTitle
 }: GuideProgressRingProps): JSX.Element {
   const safeSize = Number.isFinite(size) ? Math.max(72, size) : 144
@@ -100,43 +52,16 @@ export const GuideProgressRing = memo(function GuideProgressRing({
   const clamped = clampPercent(percent)
   const isComplete = clamped >= 100
 
-  const animatedXp = useAnimatedNumber(earnedXp)
+  const safeEarnedXp = Number.isFinite(earnedXp) ? Math.round(earnedXp) : 0
   const safeTotalXp = Number.isFinite(totalXp) ? Math.max(0, Math.round(totalXp)) : 0
 
   const [moodOverride, setMoodOverride] = useState<BrandMotionState | null>(null)
   const [rippleKey, setRippleKey] = useState(0)
-  const [bubbleState, setBubbleState] = useState<{ key: number; text: string } | null>(null)
-  const bubbleIndexRef = useRef(0)
-  const bubbleTimerRef = useRef<number | null>(null)
-
-  const bubbleLines = useMemo<readonly string[]>(() => {
-    if (isComplete) return COMPLETE_BUBBLE_LINES
-    const hasRankGoal = typeof xpToNextRank === 'number' && Number.isFinite(xpToNextRank) && xpToNextRank > 0 && Boolean(nextRankLabel)
-    return [
-      hasRankGoal
-        ? `再赚 ${Math.round(xpToNextRank!)} ◆ 升「${nextRankLabel}」`
-        : '每完成一步都能点亮圆环',
-      nextStepTitle ? `试试「${nextStepTitle}」吧` : '点右侧任意步骤即可体验',
-      '点我干嘛，快去拿积分～'
-    ]
-  }, [isComplete, xpToNextRank, nextRankLabel, nextStepTitle])
-
-  // Clean up speech bubble timer on unmount or when interactivity turns off.
-  useEffect(() => {
-    if (!interactive) {
-      if (bubbleTimerRef.current !== null) {
-        window.clearTimeout(bubbleTimerRef.current)
-        bubbleTimerRef.current = null
-      }
-      setBubbleState(null)
-    }
-    return () => {
-      if (bubbleTimerRef.current !== null) {
-        window.clearTimeout(bubbleTimerRef.current)
-        bubbleTimerRef.current = null
-      }
-    }
-  }, [interactive])
+  const [bubble, setBubble] = useState<string | null>(null)
+  const bubblePresence = usePresence(Boolean(bubble))
+  const retainedBubble = useRetainedValue(bubble)
+  const bubbleTimerRef = useRef<number | undefined>(undefined)
+  useEffect(() => () => window.clearTimeout(bubbleTimerRef.current), [])
 
   // Reset playful mood override whenever progress changes so milestone transitions remain authoritative.
   const prevPercentRef = useRef(clamped)
@@ -150,7 +75,6 @@ export const GuideProgressRing = memo(function GuideProgressRing({
   const mascotState = moodOverride ?? defaultMascotState(clamped)
 
   const handleCycleMood = useCallback((): void => {
-    if (!interactive) return
     setMoodOverride((prev) => {
       const current = prev ?? defaultMascotState(clamped)
       const index = MOOD_CYCLE.indexOf(current)
@@ -160,20 +84,10 @@ export const GuideProgressRing = memo(function GuideProgressRing({
       setRippleKey((k) => k + 1)
     }
 
-    const nextText = bubbleLines[bubbleIndexRef.current % bubbleLines.length]
-    bubbleIndexRef.current += 1
-    setBubbleState((prev) => ({ key: (prev?.key ?? 0) + 1, text: nextText }))
-
-    if (typeof window !== 'undefined') {
-      if (bubbleTimerRef.current !== null) {
-        window.clearTimeout(bubbleTimerRef.current)
-      }
-      bubbleTimerRef.current = window.setTimeout(() => {
-        setBubbleState(null)
-        bubbleTimerRef.current = null
-      }, MASCOT_BUBBLE_LIFETIME_MS)
-    }
-  }, [interactive, clamped, bubbleLines])
+    setBubble(nextStepTitle ?? `${safeEarnedXp} / ${safeTotalXp} XP`)
+    window.clearTimeout(bubbleTimerRef.current)
+    bubbleTimerRef.current = window.setTimeout(() => setBubble(null), MASCOT_BUBBLE_LIFETIME_MS)
+  }, [clamped, nextStepTitle, safeEarnedXp, safeTotalXp])
 
   const center = safeSize / 2
   const radius = Math.max(12, (safeSize - safeStroke) / 2 - 4)
@@ -185,16 +99,11 @@ export const GuideProgressRing = memo(function GuideProgressRing({
 
   const content = (
     <>
-      {interactive && bubbleState ? (
-        <span
-          key={bubbleState.key}
-          className="my-guide-mascot-bubble"
-          role="status"
-          aria-live="polite"
-        >
-          {bubbleState.text}
+      {bubblePresence.mounted && (
+        <span className="my-guide-mascot-bubble" data-state={bubblePresence.state} role="status">
+          {retainedBubble}
         </span>
-      ) : null}
+      )}
 
       <svg
         className="my-guide-ring-svg"
@@ -256,7 +165,7 @@ export const GuideProgressRing = memo(function GuideProgressRing({
           className="my-guide-ring-mascot"
         />
         <span className="my-guide-ring-xp">
-          <span className="my-guide-ring-xp-earned">{animatedXp}</span>
+          <NumberTicker className="my-guide-ring-xp-earned" value={safeEarnedXp} />
           <span className="my-guide-ring-xp-sep">/</span>
           <span className="my-guide-ring-xp-total">{safeTotalXp}</span>
         </span>
@@ -264,36 +173,19 @@ export const GuideProgressRing = memo(function GuideProgressRing({
     </>
   )
 
-  const ariaLabel = `引导进度 ${Math.round(clamped)}%，已获得 ${animatedXp} / ${safeTotalXp} XP`
-
-  if (interactive) {
-    return (
-      <button
-        type="button"
-        className={clsx('my-guide-ring', 'my-guide-ring-interactive', className)}
-        style={{ width: safeSize, height: safeSize }}
-        data-complete={isComplete ? 'true' : 'false'}
-        data-mood={mascotState}
-        onClick={handleCycleMood}
-        title="点击互动"
-        aria-label={`${ariaLabel}，点击互动`}
-      >
-        {content}
-      </button>
-    )
-  }
-
   return (
-    <div
-      className={clsx('my-guide-ring', className)}
+    <button
+      type="button"
+      className={clsx('my-guide-ring', 'my-guide-ring-interactive', className)}
       style={{ width: safeSize, height: safeSize }}
       data-complete={isComplete ? 'true' : 'false'}
       data-mood={mascotState}
-      role="img"
-      aria-label={ariaLabel}
+      onClick={handleCycleMood}
+      title="切换标志状态"
+      aria-label={`引导进度 ${Math.round(clamped)}%，${safeEarnedXp} / ${safeTotalXp} XP，切换标志状态`}
     >
       {content}
-    </div>
+    </button>
   )
 })
 
@@ -412,7 +304,7 @@ export type GuideSceneId =
 export interface GuideModuleSceneProps {
   sceneId: GuideSceneId
   className?: string
-  active?: boolean
+  active: boolean
   milestoneDoneStates?: readonly boolean[]
   focusedStepIndex?: number | null
 }
@@ -549,12 +441,12 @@ function MilestonesScene({ milestoneDoneStates, focusedStepIndex }: MilestonesSc
               />
               {leadsToNext ? (
                 <path
-                  className="my-scene-beam my-scene-beam-active"
+                  className="my-scene-beam"
                   d={segmentD}
                   fill="none"
                   stroke="var(--my-meter-healthy)"
                   strokeWidth={2.25}
-                  strokeDasharray="6 8"
+                  pathLength={100}
                   strokeLinecap="round"
                 />
               ) : null}
@@ -570,7 +462,7 @@ function MilestonesScene({ milestoneDoneStates, focusedStepIndex }: MilestonesSc
             fill="none"
             stroke="var(--my-meter-healthy)"
             strokeWidth={2}
-            strokeDasharray="7 9"
+            pathLength={100}
             strokeLinecap="round"
           />
         </>
@@ -745,7 +637,7 @@ function WorkspaceScene({ focusedStepIndex }: SceneFocusProps): JSX.Element {
       </g>
 
       {/* Part 2: Gliding hero task card (Col 1 -> Col 2 -> Col 3) */}
-      <g className={stepPartClass(focusedStepIndex, 2)} data-step-part="2">
+      <g className={stepPartClass(focusedStepIndex, 2)} data-step-part="2" transform="translate(148 0)">
         <g className="my-scene-kanban-card">
           <rect
             x={20}
@@ -1019,8 +911,8 @@ function IntegrationsScene({ focusedStepIndex }: SceneFocusProps): JSX.Element {
           <path d={pathTL} />
           <path d={pathBL} />
         </g>
-        <path className="my-scene-signal my-scene-signal-1" d={pathTL} fill="none" stroke="var(--my-meter-healthy)" strokeWidth={2} strokeDasharray="8 24" strokeLinecap="round" />
-        <path className="my-scene-signal my-scene-signal-2" d={pathBL} fill="none" stroke="var(--my-meter-healthy)" strokeWidth={2} strokeDasharray="8 24" strokeLinecap="round" />
+        <path className="my-scene-signal my-scene-signal-1" d={pathTL} fill="none" stroke="var(--my-meter-healthy)" strokeWidth={2} pathLength={100} strokeLinecap="round" />
+        <path className="my-scene-signal my-scene-signal-2" d={pathBL} fill="none" stroke="var(--my-meter-healthy)" strokeWidth={2} pathLength={100} strokeLinecap="round" />
 
         <g>
           <rect x={18} y={13} width={26} height={26} rx={6} fill="var(--my-bg-panel)" stroke="var(--my-border-strong)" strokeWidth={1.1} />
@@ -1039,8 +931,8 @@ function IntegrationsScene({ focusedStepIndex }: SceneFocusProps): JSX.Element {
           <path d={pathTR} />
           <path d={pathBR} />
         </g>
-        <path className="my-scene-signal my-scene-signal-3" d={pathTR} fill="none" stroke="var(--my-meter-healthy)" strokeWidth={2} strokeDasharray="8 24" strokeLinecap="round" />
-        <path className="my-scene-signal my-scene-signal-4" d={pathBR} fill="none" stroke="var(--my-meter-healthy)" strokeWidth={2} strokeDasharray="8 24" strokeLinecap="round" />
+        <path className="my-scene-signal my-scene-signal-3" d={pathTR} fill="none" stroke="var(--my-meter-healthy)" strokeWidth={2} pathLength={100} strokeLinecap="round" />
+        <path className="my-scene-signal my-scene-signal-4" d={pathBR} fill="none" stroke="var(--my-meter-healthy)" strokeWidth={2} pathLength={100} strokeLinecap="round" />
 
         <g>
           <rect x={196} y={13} width={26} height={26} rx={6} fill="var(--my-bg-panel)" stroke="var(--my-border-strong)" strokeWidth={1.1} />
@@ -1126,15 +1018,21 @@ function SettingsScene({ focusedStepIndex }: SceneFocusProps): JSX.Element {
 export const GuideModuleScene = memo(function GuideModuleScene({
   sceneId,
   className,
-  active = true,
+  active,
   milestoneDoneStates,
   focusedStepIndex
 }: GuideModuleSceneProps): JSX.Element {
+  const frame = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (active && frame.current) return observeBrandMotion(frame.current)
+  }, [active])
+
   return (
     <div
+      ref={frame}
       className={clsx('my-guide-scene', className)}
       data-scene={sceneId}
-      data-active={active ? 'true' : 'false'}
+      data-motion="paused"
       data-focus-step={focusedStepIndex !== null && focusedStepIndex !== undefined ? String(focusedStepIndex) : undefined}
       aria-hidden="true"
     >
@@ -1179,28 +1077,27 @@ interface BurstParticleSpec {
   angleDeg: number
   distance: number
   rotateDeg: number
-  delayMs: number
   size: number
   shape: 'spark' | 'diamond' | 'dot'
   color: string
 }
 
 const BURST_PARTICLES: readonly BurstParticleSpec[] = [
-  { id: 0, angleDeg: -90, distance: 44, rotateDeg: 135, delayMs: 0, size: 10, shape: 'spark', color: 'var(--my-meter-healthy)' },
-  { id: 1, angleDeg: -60, distance: 40, rotateDeg: 110, delayMs: 25, size: 8, shape: 'diamond', color: 'var(--my-txt-success-primary)' },
-  { id: 2, angleDeg: -30, distance: 48, rotateDeg: 160, delayMs: 40, size: 9, shape: 'spark', color: 'var(--my-txt-secondary)' },
-  { id: 3, angleDeg: 0, distance: 42, rotateDeg: 95, delayMs: 15, size: 7, shape: 'dot', color: 'var(--my-meter-healthy)' },
-  { id: 4, angleDeg: 30, distance: 46, rotateDeg: 145, delayMs: 55, size: 9, shape: 'diamond', color: 'var(--my-border-strong-1)' },
-  { id: 5, angleDeg: 60, distance: 38, rotateDeg: 120, delayMs: 30, size: 8, shape: 'spark', color: 'var(--my-meter-healthy)' },
-  { id: 6, angleDeg: 90, distance: 42, rotateDeg: -130, delayMs: 10, size: 7, shape: 'dot', color: 'var(--my-txt-secondary)' },
-  { id: 7, angleDeg: 120, distance: 46, rotateDeg: -150, delayMs: 45, size: 10, shape: 'spark', color: 'var(--my-txt-success-primary)' },
-  { id: 8, angleDeg: 150, distance: 40, rotateDeg: -115, delayMs: 20, size: 8, shape: 'diamond', color: 'var(--my-meter-healthy)' },
-  { id: 9, angleDeg: 180, distance: 45, rotateDeg: -100, delayMs: 60, size: 9, shape: 'spark', color: 'var(--my-border-strong-1)' },
-  { id: 10, angleDeg: -150, distance: 39, rotateDeg: -140, delayMs: 35, size: 7, shape: 'dot', color: 'var(--my-meter-healthy)' },
-  { id: 11, angleDeg: -120, distance: 47, rotateDeg: -125, delayMs: 50, size: 9, shape: 'diamond', color: 'var(--my-txt-secondary)' }
+  { id: 0, angleDeg: -90, distance: 44, rotateDeg: 135, size: 10, shape: 'spark', color: 'var(--my-meter-healthy)' },
+  { id: 1, angleDeg: -60, distance: 40, rotateDeg: 110, size: 8, shape: 'diamond', color: 'var(--my-txt-success-primary)' },
+  { id: 2, angleDeg: -30, distance: 48, rotateDeg: 160, size: 9, shape: 'spark', color: 'var(--my-txt-secondary)' },
+  { id: 3, angleDeg: 0, distance: 42, rotateDeg: 95, size: 7, shape: 'dot', color: 'var(--my-meter-healthy)' },
+  { id: 4, angleDeg: 30, distance: 46, rotateDeg: 145, size: 9, shape: 'diamond', color: 'var(--my-border-strong-1)' },
+  { id: 5, angleDeg: 60, distance: 38, rotateDeg: 120, size: 8, shape: 'spark', color: 'var(--my-meter-healthy)' },
+  { id: 6, angleDeg: 90, distance: 42, rotateDeg: -130, size: 7, shape: 'dot', color: 'var(--my-txt-secondary)' },
+  { id: 7, angleDeg: 120, distance: 46, rotateDeg: -150, size: 10, shape: 'spark', color: 'var(--my-txt-success-primary)' },
+  { id: 8, angleDeg: 150, distance: 40, rotateDeg: -115, size: 8, shape: 'diamond', color: 'var(--my-meter-healthy)' },
+  { id: 9, angleDeg: 180, distance: 45, rotateDeg: -100, size: 9, shape: 'spark', color: 'var(--my-border-strong-1)' },
+  { id: 10, angleDeg: -150, distance: 39, rotateDeg: -140, size: 7, shape: 'dot', color: 'var(--my-meter-healthy)' },
+  { id: 11, angleDeg: -120, distance: 47, rotateDeg: -125, size: 9, shape: 'diamond', color: 'var(--my-txt-secondary)' }
 ]
 
-const BURST_LIFETIME_MS = 950
+const BURST_LIFETIME_MS = MOTION_SLOW_MS * 2 + MOTION_PRESS_MS * 2
 
 export const GuideCelebrationBurst = memo(function GuideCelebrationBurst({
   burstKey,
@@ -1243,7 +1140,7 @@ export const GuideCelebrationBurst = memo(function GuideCelebrationBurst({
           '--px': `${px}px`,
           '--py': `${py}px`,
           '--pr': `${particle.rotateDeg}deg`,
-          '--pd': `${particle.delayMs}ms`,
+          '--pd': `calc(${particle.id % 3} * var(--my-motion-press))`,
           '--pc': particle.color
         } as CSSProperties
 

@@ -154,12 +154,10 @@ function SessionCurve({
   curve,
   extremePeak,
   gradientId,
-  delayMs,
 }: {
   readonly curve: readonly number[]
   readonly extremePeak: boolean
   readonly gradientId: string
-  readonly delayMs: number
 }): JSX.Element {
   const w = 160
   const h = 28
@@ -208,7 +206,6 @@ function SessionCurve({
           d={area}
           fill={`url(#${gradientId})`}
           className="usage-spark-area"
-          style={{ animationDelay: `${delayMs + 140}ms` }}
         />
       )}
       <path
@@ -220,7 +217,6 @@ function SessionCurve({
         strokeLinejoin="round"
         strokeLinecap="round"
         className="usage-spark-line"
-        style={{ animationDelay: `${delayMs}ms` }}
       />
       {peakPt && (
         <circle
@@ -229,7 +225,6 @@ function SessionCurve({
           r={extremePeak ? '2.7' : '2.1'}
           fill={extremePeak ? 'var(--my-meter-caution)' : stroke}
           className="usage-spark-dot"
-          style={{ animationDelay: `${delayMs + 280}ms` }}
         />
       )}
     </svg>
@@ -307,7 +302,7 @@ function AgentHealthCard({ agent }: { readonly agent: UsageAgentContextHealth })
                 <span
                   className="usage-ctx-dim-fill usage-bar-grow-x"
                   data-tone={dimTone}
-                  style={{ width: `${pct}%`, animationDelay: `${idx * 45}ms` }}
+                  style={{ width: `${pct}%`, animationDelay: `calc(${idx} * var(--my-motion-press))` }}
                 />
               </div>
             </div>
@@ -318,7 +313,7 @@ function AgentHealthCard({ agent }: { readonly agent: UsageAgentContextHealth })
       {/* 层级 4：加厚 8px 同源 Token 构成条（靛紫=缓存读取 / 清蓝=新输入 / 岩灰=写入 / 琥珀=输出） */}
       {tokenSegs.length > 0 && (
         <div className="usage-ctx-comp-wrap">
-          <div className="usage-ctx-comp-track usage-bar-grow-x" role="img" aria-label="Token 构成比例" style={{ animationDelay: '180ms' }}>
+          <div className="usage-ctx-comp-track usage-bar-grow-x" role="img" aria-label="Token 构成比例">
             {tokenSegs.map((seg) => (
               <span
                 key={seg.key}
@@ -466,7 +461,6 @@ export function UsageContextHealthView({ summary }: UsageContextHealthViewProps)
                         curve={sess.curve}
                         extremePeak={extremePeak}
                         gradientId={`${uid}-sp-${idx}`}
-                        delayMs={Math.min(idx * 35, 220)}
                       />
                     </div>
                   </Tooltip>

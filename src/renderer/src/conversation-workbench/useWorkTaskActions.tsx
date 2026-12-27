@@ -11,6 +11,7 @@ import { useInteractionGuard } from '@/utils/interaction-scope'
 import type { WorkTaskAction, WorkTaskActionValue } from '@shared/conversation/work-task-action'
 import type { CruxWorkspaceContext } from '@shared/crux-remote'
 import { updateComposerDraft } from './useComposerDraft'
+import { TaskLinkResult } from './TaskLinkResult'
 import type { ComposerSendState, ComposerWorkTaskSelection } from './useComposerSend'
 
 interface WorkTaskActionsInput {
@@ -211,6 +212,7 @@ function WorkTaskActionDialog({ mode, scopeKey, root, threadId, spaces, selected
   const [error, setError] = useState('')
   const live = useRef(false)
   const pending = useRef(false)
+  const submitted = useRef<string>()
   const invoke = async (original: Intent, action: 'begin' | 'status' | 'publish' | 'retry', finalText?: { title: string; description: string; targetSpaceId: string }): Promise<void> => {
     const bridge = api.conversationWorkTaskAction
     if (!bridge || !threadId || !current() || pending.current) return
@@ -234,6 +236,7 @@ function WorkTaskActionDialog({ mode, scopeKey, root, threadId, spaces, selected
         input = { ...base, action, candidateRevision: value.candidateRevision,
           candidate: { title: edited.title, description: edited.description }, targetSpaceId: edited.targetSpaceId }
       } else input = { ...base, action }
+      if (action !== 'status') submitted.current = original.commandId
       const reply = await bridge(input)
       if (!live.current || !current()) return
       if (!reply.ok) { setError(reply.error); return }
@@ -323,7 +326,6 @@ function WorkTaskActionDialog({ mode, scopeKey, root, threadId, spaces, selected
       {!value || value.state === 'idle' ? <>
         <Select ariaLabel="任务空间" value={spaceId} options={spaces.map(space => ({ value: space.id, label: space.name }))}
           onChange={id => { setSpaceId(id); setTargetId('') }} disabled={Boolean(intent)} />
-        {!threadId && <p className="my-item-description">发送首条消息并确认受理后，才会关联所选任务。</p>}
         {mode === 'bind' && <Select ariaLabel="已有任务" value={targetId}
           options={(tasks ?? []).filter(task => task.spaceId === spaceId && spaces.some(space => space.id === spaceId))
             .map(task => ({ value: task.id, label: `${task.id} · ${task.title}` }))}
@@ -368,7 +370,7 @@ function WorkTaskActionDialog({ mode, scopeKey, root, threadId, spaces, selected
         <Button variant="primary" disabled={busy || !!conflict || !intent || !title.trim() || !description.trim() || !spaces.some(space => space.id === spaceId)}
           onClick={() => { if (intent) void invoke(intent, 'publish', { title, description, targetSpaceId: spaceId }) }}>确认分享并创建任务</Button>
         {error && !conflict && intent && <Button variant="outline" disabled={busy} onClick={() => void invoke(intent, 'status')}>核对原结果</Button>}
-      </> : value.state === 'bound' ? <p role="status">已关联任务 {value.taskId}</p>
+      </> : value.state === 'bound' ? <TaskLinkResult task={value.taskId} animate={Boolean(intent && submitted.current === intent.commandId)} />
         : <>
           <p role="status">{value.detail}</p>
           {value.state === 'failed' && <Button variant="ghost" disabled={busy} onClick={reset}>重新整理</Button>}

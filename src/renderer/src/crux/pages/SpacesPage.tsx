@@ -1,4 +1,4 @@
-import { Archive, Filter, Globe, Layers, Lock, LogIn, Loader2, Pencil, Plus, RotateCcw, Sparkles, Star, Users } from 'lucide-react'
+import { Archive, Filter, Globe, Layers, Lock, LogIn, Loader2, Pencil, Plus, RotateCcw, Sparkles, Users } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { api } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
@@ -10,7 +10,7 @@ import { useCrux, statusOf } from '@/crux/store'
 import { Field, inputClass, MemberChip, PageHeader, textareaClass, Select } from '@/crux/ui'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
 import { SingleSpaceJiraMappingCard } from '@/my/pages/integrations/providers/jira/JiraSpaceMappingSection'
-import { Button, Checkbox, EmptyState, Modal, SearchInput, Switch, Tooltip } from '@/my/ui'
+import { Button, Checkbox, EmptyState, FavoriteStar, Modal, SearchInput, Switch, Tooltip } from '@/my/ui'
 import type { CruxRole, CruxSnapshot, CruxSpace, CruxSpaceModules } from '@shared/crux'
 import { getSpaceTemplatePreset, resolveSpaceModules, SPACE_MODULE_META } from '@shared/crux-space-presets'
 
@@ -109,7 +109,7 @@ export function SpacesPage(): JSX.Element | null {
             const joined = Boolean(actorId && item.memberIds.includes(actorId))
             const readable = item.visibility !== 'private' || joined
             const itemPreset = item.template ? getSpaceTemplatePreset(item.template) : null
-            return <tr key={item.id} className={`border-b border-my-line transition-colors duration-100 last:border-b-0 ${item.id === spaceId ? 'bg-my-navigation-selected' : 'hover:bg-my-layer-1-hover'}`}>
+            return <tr key={item.id} className={`border-b border-my-line transition-colors duration-fast last:border-b-0 ${item.id === spaceId ? 'bg-my-navigation-selected' : 'hover:bg-my-layer-1-hover'}`}>
               <td className="px-3 py-2">
                 <button type="button" aria-pressed={item.id === spaceId} onClick={() => setCurrentSpace(item.id)} className="my-row flex w-full min-w-0 items-center gap-2 rounded-my-base text-left text-my-primary hover:bg-my-layer-transparent-hover">
                   <span className="min-w-0 truncate">{item.name}</span>
@@ -131,7 +131,7 @@ export function SpacesPage(): JSX.Element | null {
           <span className="font-mono text-my-xs text-my-tertiary">{space.key}</span>
           <Tooltip label={spaceStarred ? '取消收藏空间' : '收藏空间到侧边栏'}>
             <button type="button" className="my-icon-control" aria-label={spaceStarred ? '取消收藏空间' : '收藏空间'} aria-pressed={spaceStarred} onClick={() => toggleFavorite('space', space.id, space.id)}>
-              <Star size={14} className={`transition-transform duration-150 ${spaceStarred ? 'my-star-pop fill-current text-my-warning-text' : ''}`} />
+              <FavoriteStar key={space.id} active={spaceStarred} size={14} className={spaceStarred ? 'text-my-warning-text' : undefined} />
             </button>
           </Tooltip>
           {workspace.canManage && <>

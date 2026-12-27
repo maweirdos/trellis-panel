@@ -1,6 +1,6 @@
 import { GitCompare, Save, X } from 'lucide-react'
 import type { CSSProperties, JSX } from 'react'
-import { Button } from '@/my/ui'
+import { Button, Modal } from '@/my/ui'
 import { statusLabel } from '@/utils/labels'
 import type { TaskInfo, TaskPatch } from '@shared/types'
 
@@ -20,11 +20,15 @@ const FIELD_LABEL: Record<string, string> = {
 export function DiffModal({
   task,
   pending,
+  saving,
+  error,
   onCancel,
   onSave
 }: {
   task: TaskInfo
   pending: TaskPatch
+  saving: boolean
+  error: string | null
   onCancel: () => void
   onSave: () => void
 }): JSX.Element {
@@ -33,16 +37,11 @@ export function DiffModal({
   if (!r) return <></>
 
   return (
-    <div className="my-modal-backdrop absolute inset-0 z-30 grid place-items-center bg-my-backdrop p-4" data-state="open" onClick={onCancel}>
-      <div
-        className="my-modal-panel flex max-h-[80%] w-full max-w-sm flex-col overflow-hidden rounded-my-base border border-my-line bg-my-layer-2 shadow-[var(--my-shadow-raised-200)]"
-        data-placement="center"
-        data-state="open"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <Modal open placement="center" ariaLabel="保存预览" onClose={onCancel} width={420}>
+      <div className="flex max-h-[min(80vh,var(--my-modal-max-height))] flex-col">
         <div className="flex items-center gap-2 border-b border-my-line px-4 py-2.5">
           <GitCompare size={13} className="text-my-icon-accent" />
-          <span className="text-my-xs font-medium text-my-primary tabular-nums">保存预览 — {entries.length} 处修改</span>
+          <span className="my-item-title tabular-nums">保存预览 · {entries.length} 处修改</span>
           <button type="button" className="my-icon-control ml-auto" onClick={onCancel} aria-label="关闭保存预览">
             <X size={14} />
           </button>
@@ -59,7 +58,7 @@ export function DiffModal({
               <div
                 key={String(field)}
                 className="my-stagger-item mb-2.5 rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2"
-                style={{ '--my-stagger-delay': `${Math.min(index, 6) * 45}ms` } as CSSProperties}
+                style={{ '--my-stagger-delay': `calc(${Math.min(index, 5)} * var(--my-motion-press))` } as CSSProperties}
               >
                 <div className="mb-1 text-my-2xs font-medium text-my-secondary">
                   {FIELD_LABEL[String(field)] ?? String(field)}
@@ -69,11 +68,11 @@ export function DiffModal({
                     </span>
                   )}
                 </div>
-                <div className="space-y-1 text-my-xs leading-5">
+                <div className="space-y-1 whitespace-pre-wrap break-words text-my-xs leading-5">
                   <div className="rounded-my-base bg-my-danger-subtle px-2 py-0.5 text-my-danger-text line-through">
                     {fmt(oldVal)}
                   </div>
-                  <div className="whitespace-pre-wrap rounded-my-base bg-my-success-subtle px-2 py-0.5 text-my-success-text">
+                  <div className="rounded-my-base bg-my-success-subtle px-2 py-0.5 text-my-success-text">
                     {fmt(newVal)}
                   </div>
                 </div>
@@ -81,19 +80,19 @@ export function DiffModal({
             )
           })}
         </div>
-        <div className="flex justify-end gap-2 border-t border-my-line px-3 py-2.5">
+        {error && <p role="alert" className="my-subview-stage px-3 pb-2 text-my-xs text-my-danger-text">{error}</p>}
+        <div className="flex shrink-0 justify-end gap-2 border-t border-my-line px-3 py-2.5">
           <Button variant="ghost" onClick={onCancel}>继续编辑</Button>
           <Button
             variant="primary"
-            onClick={() => {
-              onSave()
-              onCancel()
-            }}
+            aria-busy={saving}
+            aria-disabled={saving}
+            onClick={onSave}
           >
-            <Save size={12} /> 确认写入
+            <Save size={12} /> {saving ? '正在写入' : error ? '重试写入' : '确认写入'}
           </Button>
         </div>
       </div>
-    </div>
+    </Modal>
   )
 }

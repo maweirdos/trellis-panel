@@ -1,21 +1,21 @@
+import './external-work.css'
 import { clsx } from 'clsx'
 import {
-  AlertTriangle,
   ArrowUpRight,
   ChevronLeft,
   ChevronRight,
-  Loader2,
   Maximize,
   Minus,
   Plus,
-  RefreshCw,
   RotateCcw,
   Sparkles,
   X
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type PointerEvent as ReactPointerEvent } from 'react'
 import { api, hasIpc } from '@/api'
-import { Button, Modal, Tooltip } from '@/my/ui'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { Button, LazyStage, Modal, Tooltip } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import {
   type ExternalWorkAttachment,
   type ExternalWorkScope
@@ -55,11 +55,11 @@ function clampOffset(
   }
 }
 
-export interface ZoomableImageCanvasProps {
+interface ZoomableImageCanvasProps {
   src: string
   alt: string
-  onNaturalSize?: (size: { w: number; h: number }) => void
-  onLoadError?: () => void
+  onNaturalSize: (size: { w: number; h: number }) => void
+  onLoadError: () => void
 }
 
 /**
@@ -67,7 +67,7 @@ export interface ZoomableImageCanvasProps {
  * - 默认自适应完整居中，绝不出现左上角裁切或大面积空白
  * - 支持滚轮缩放（20% ~ 400%）、双击快速切换原图/适应、放大后鼠标按住平滑拖拽平移
  */
-export function ZoomableImageCanvas({
+function ZoomableImageCanvas({
   src,
   alt,
   onNaturalSize,
@@ -89,20 +89,11 @@ export function ZoomableImageCanvas({
     originY: number
   } | null>(null)
 
-  // 切换图片时恢复适应窗口与居中位置
-  useEffect(() => {
-    setNatural(null)
-    setMode('fit')
-    setCustomScale(1)
-    setOffset({ x: 0, y: 0 })
-  }, [src])
-
   useEffect(() => {
     const el = viewportRef.current
     if (!el) return
     const sync = (): void => {
-      const rect = el.getBoundingClientRect()
-      setContainer({ w: rect.width, h: rect.height })
+      setContainer({ w: el.clientWidth, h: el.clientHeight })
     }
     sync()
     const observer = new ResizeObserver(sync)
@@ -211,6 +202,7 @@ export function ZoomableImageCanvas({
         onPointerMove={handlePointerMove}
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
+        onLostPointerCapture={endDrag}
         onDoubleClick={toggleDoubleClickZoom}
       >
         <img
@@ -222,13 +214,12 @@ export function ZoomableImageCanvas({
             const img = event.currentTarget
             const measured = { w: img.naturalWidth, h: img.naturalHeight }
             if (viewportRef.current) {
-              const rect = viewportRef.current.getBoundingClientRect()
-              setContainer({ w: rect.width, h: rect.height })
+              setContainer({ w: viewportRef.current.clientWidth, h: viewportRef.current.clientHeight })
             }
             setNatural(measured)
-            onNaturalSize?.(measured)
+            onNaturalSize(measured)
           }}
-          onError={() => onLoadError?.()}
+          onError={onLoadError}
           className={clsx('ew-viewer-img', !natural && 'opacity-0')}
           style={natural ? {
             width: `${natural.w}px`,
@@ -266,7 +257,8 @@ export function ZoomableImageCanvas({
         <span className="ew-viewer-sep" aria-hidden="true" />
         <button
           type="button"
-          className={clsx('ew-viewer-text-btn', mode === 'fit' && 'is-active')}
+          className="ew-viewer-text-btn"
+          aria-pressed={mode === 'fit'}
           onClick={resetFit}
         >
           <RotateCcw size={11} aria-hidden="true" />
@@ -274,7 +266,8 @@ export function ZoomableImageCanvas({
         </button>
         <button
           type="button"
-          className={clsx('ew-viewer-text-btn', mode === 'custom' && Math.abs(scale - 1) < 0.02 && 'is-active')}
+          className="ew-viewer-text-btn"
+          aria-pressed={mode === 'custom' && Math.abs(scale - 1) < 0.02}
           onClick={() => {
             setMode('custom')
             setCustomScale(1)
@@ -286,6 +279,58 @@ export function ZoomableImageCanvas({
         </button>
       </div>
     </div>
+  )
+}
+
+type ImageResult = { url: string; size: number | null } | { error: string }
+
+function AttachmentImage({ scope, remoteId, attachment, thumbnail, onMeasure }: {
+  scope: ExternalWorkScope
+  remoteId: string
+  attachment: ExternalWorkAttachment
+  thumbnail: string | undefined
+  onMeasure: (size: { w: number; h: number; bytes: number | null }) => void
+}): JSX.Element {
+  const active = useInteractionActive()
+  const [result, setResult] = useState<ImageResult | null>(() => {
+    const cached = getCachedExternalAttachment(scope, remoteId, attachment.id)
+    return cached ?? (thumbnail ? { url: thumbnail, size: attachment.size } : null)
+  })
+
+  useEffect(() => {
+    if (!active || result) return
+    let current = true
+    void loadExternalAttachment(scope, remoteId, attachment.id).then(reply => {
+      if (current) setResult(reply.ok ? reply.data : { error: reply.error })
+    })
+    return () => { current = false }
+  }, [active, result, scope, remoteId, attachment.id])
+
+  return (
+    <LazyStage loading={!result} variant="page" label="加载原图" className="isolate">
+      {result && ('error' in result ? (
+        <div className="ew-centered-state flex-1 px-16">
+          <FeedbackNotice
+            title="图片加载失败"
+            description={result.error}
+            actions={<Button size="sm" variant="outline" onClick={event => {
+              event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true })
+              setResult(null)
+            }}>重试加载</Button>}
+          />
+        </div>
+      ) : (
+        <ZoomableImageCanvas
+          src={result.url}
+          alt={attachment.filename}
+          onNaturalSize={size => onMeasure({ ...size, bytes: result.size })}
+          onLoadError={() => {
+            invalidateCachedExternalAttachment(scope, remoteId, attachment.id)
+            setResult({ error: '图片无法解码' })
+          }}
+        />
+      ))}
+    </LazyStage>
   )
 }
 
@@ -316,95 +361,49 @@ export function ExternalImageLightbox({
   askAgentUnavailableReason
 }: ExternalImageLightboxProps): JSX.Element {
   const [activeId, setActiveId] = useState<string | null>(initialAttachmentId)
-  const [loadedMap, setLoadedMap] = useState<Record<string, { dataUrl: string; size: number }>>({})
-  const [loadingId, setLoadingId] = useState<string | null>(null)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
-  const [naturalSize, setNaturalSize] = useState<{ w: number; h: number } | null>(null)
+  const [measured, setMeasured] = useState<{ key: string; w: number; h: number; bytes: number | null }>()
+  const shell = useRef<HTMLDivElement>(null)
+  const interactive = useInteractionActive()
+  const owner = JSON.stringify([scope.providerId, scope.connectionId, scope.connectionRevision, scope.instanceId, remoteId])
+  const activeIndex = Math.max(0, attachments.findIndex(attachment => attachment.id === activeId))
+  const current = attachments[activeIndex]
+  const imageKey = JSON.stringify([owner, current?.id])
+  const naturalSize = measured?.key === imageKey ? measured : undefined
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (open) {
-      setActiveId(initialAttachmentId ?? attachments[0]?.id ?? null)
-      setErrorMsg(null)
+      setActiveId(initialAttachmentId)
+      setMeasured(undefined)
     }
-  }, [open, initialAttachmentId, attachments])
+  }, [open, initialAttachmentId, owner])
 
-  const activeIndex = useMemo(() => {
-    if (attachments.length === 0) return -1
-    const found = attachments.findIndex((att) => att.id === activeId)
-    return found >= 0 ? found : 0
-  }, [attachments, activeId])
+  const nextId = attachments.length > 1 ? attachments[(activeIndex + 1) % attachments.length].id : null
+  useEffect(() => {
+    if (!interactive || !open || !nextId) return
+    void loadExternalAttachment(scope, remoteId, nextId)
+  }, [interactive, open, nextId, scope, remoteId])
 
-  const current = activeIndex >= 0 ? attachments[activeIndex] : null
-  const sharedHit = current ? getCachedExternalAttachment(scope, remoteId, current.id) : null
-  const currentDataUrl = current ? (loadedMap[current.id]?.dataUrl ?? sharedHit?.url ?? cachedThumbs[current.id] ?? null) : null
-
-  const fetchAttachment = useCallback(async (att: ExternalWorkAttachment, force = false): Promise<void> => {
-    if (force) {
-      invalidateCachedExternalAttachment(scope, remoteId, att.id)
-      setLoadedMap((prev) => {
-        if (!prev[att.id]) return prev
-        const next = { ...prev }
-        delete next[att.id]
-        return next
-      })
-    }
-    setLoadingId(att.id)
-    setErrorMsg(null)
-    const result = await loadExternalAttachment(scope, remoteId, att.id)
-    setLoadingId((prev) => (prev === att.id ? null : prev))
-    if (!result.ok) {
-      setErrorMsg(result.error)
-      return
-    }
-    setLoadedMap((prev) => ({
-      ...prev,
-      [att.id]: { dataUrl: result.data.url, size: result.data.size }
-    }))
-  }, [remoteId, scope])
+  const navigate = useCallback((step: number): void => {
+    setActiveId(id => {
+      const index = Math.max(0, attachments.findIndex(attachment => attachment.id === id))
+      return attachments[(index + step + attachments.length) % attachments.length].id
+    })
+  }, [attachments])
 
   useEffect(() => {
-    if (!open || !current) return
-    setNaturalSize(null)
-    if (currentDataUrl) {
-      setErrorMsg(null)
-    } else {
-      void fetchAttachment(current)
-    }
-    // 静默预拉下一张图片，切换多图灯箱可零等待
-    if (attachments.length > 1 && activeIndex >= 0) {
-      const nextAtt = attachments[(activeIndex + 1) % attachments.length]
-      if (nextAtt && nextAtt.id !== current.id && !getCachedExternalAttachment(scope, remoteId, nextAtt.id)) {
-        void loadExternalAttachment(scope, remoteId, nextAtt.id)
-      }
-    }
-  }, [open, current, currentDataUrl, fetchAttachment, attachments, activeIndex, scope, remoteId])
-
-  const goPrev = useCallback((): void => {
-    if (attachments.length <= 1 || activeIndex < 0) return
-    const prev = attachments[(activeIndex - 1 + attachments.length) % attachments.length]
-    setActiveId(prev.id)
-  }, [activeIndex, attachments])
-
-  const goNext = useCallback((): void => {
-    if (attachments.length <= 1 || activeIndex < 0) return
-    const next = attachments[(activeIndex + 1) % attachments.length]
-    setActiveId(next.id)
-  }, [activeIndex, attachments])
-
-  useEffect(() => {
-    if (!open || attachments.length <= 1) return
+    if (!interactive || !open || attachments.length <= 1) return
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'ArrowLeft') {
-        event.preventDefault()
-        goPrev()
-      } else if (event.key === 'ArrowRight') {
-        event.preventDefault()
-        goNext()
-      }
+      if (event.defaultPrevented || event.isComposing || event.metaKey || event.ctrlKey || event.altKey) return
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
+      const dialog = shell.current?.closest<HTMLElement>('[role="dialog"]')
+      if (!(event.target instanceof Element) || !dialog?.contains(event.target)) return
+      event.preventDefault()
+      if (event.target.closest('.my-lazy-stage')) dialog.focus({ preventScroll: true })
+      navigate(event.key === 'ArrowLeft' ? -1 : 1)
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, attachments.length, goPrev, goNext])
+  }, [interactive, open, attachments.length, navigate])
 
   return (
     <Modal
@@ -415,14 +414,14 @@ export function ExternalImageLightbox({
       ariaLabel={current ? `查看截图 ${current.filename}` : '查看截图'}
     >
       {current && (
-        <div className="ew-lightbox-shell">
+        <div ref={shell} className="ew-lightbox-shell">
           <header className="ew-lightbox-header">
             <div className="flex min-w-0 flex-1 items-center gap-2">
-              <span className="truncate text-my-sm font-medium text-my-primary">{current.filename}</span>
-              <span className="hidden shrink-0 text-my-2xs text-my-tertiary sm:inline">
+              <span className="truncate text-my-sm font-medium text-my-primary" aria-live="polite">{current.filename}</span>
+              <span className="ew-lightbox-metadata min-w-0 truncate text-my-2xs text-my-tertiary">
                 {[
                   current.author,
-                  formatAttachmentSize(loadedMap[current.id]?.size ?? current.size),
+                  formatAttachmentSize(naturalSize?.bytes ?? current.size),
                   naturalSize ? `${naturalSize.w} × ${naturalSize.h}` : null,
                   formatDateTime(current.createdAt)
                 ].filter(Boolean).join(' · ')}
@@ -456,36 +455,14 @@ export function ExternalImageLightbox({
           </header>
 
           <div className="ew-lightbox-stage">
-            {loadingId === current.id && !currentDataUrl ? (
-              <div className="ew-centered-state" role="status">
-                <Loader2 size={20} className="animate-spin motion-reduce:animate-none text-my-icon-secondary" />
-                <span className="text-my-xs text-my-tertiary">正在加载原图…</span>
-              </div>
-            ) : errorMsg ? (
-              <div className="ew-centered-state" role="alert">
-                <AlertTriangle size={20} className="text-my-warning-text" />
-                <p className="max-w-sm text-my-sm text-my-secondary">{errorMsg}</p>
-                <Button size="sm" variant="outline" onClick={() => void fetchAttachment(current, true)}>
-                  <RefreshCw size={12} />重试加载
-                </Button>
-              </div>
-            ) : currentDataUrl ? (
-              <ZoomableImageCanvas
-                src={currentDataUrl}
-                alt={current.filename}
-                onNaturalSize={setNaturalSize}
-                onLoadError={() => {
-                  invalidateCachedExternalAttachment(scope, remoteId, current.id)
-                  setLoadedMap((prev) => {
-                    if (!prev[current.id]) return prev
-                    const next = { ...prev }
-                    delete next[current.id]
-                    return next
-                  })
-                  setErrorMsg('图片内容无法正常解码显示，请重试加载或前往原工单查看。')
-                }}
-              />
-            ) : null}
+            <AttachmentImage
+              key={imageKey}
+              scope={scope}
+              remoteId={remoteId}
+              attachment={current}
+              thumbnail={cachedThumbs[current.id]}
+              onMeasure={size => setMeasured({ key: imageKey, ...size })}
+            />
 
             {attachments.length > 1 && (
               <>
@@ -493,7 +470,7 @@ export function ExternalImageLightbox({
                   type="button"
                   aria-label="上一张截图"
                   className="ew-lightbox-nav is-prev"
-                  onClick={goPrev}
+                  onClick={() => navigate(-1)}
                 >
                   <ChevronLeft size={18} />
                 </button>
@@ -501,7 +478,7 @@ export function ExternalImageLightbox({
                   type="button"
                   aria-label="下一张截图"
                   className="ew-lightbox-nav is-next"
-                  onClick={goNext}
+                  onClick={() => navigate(1)}
                 >
                   <ChevronRight size={18} />
                 </button>

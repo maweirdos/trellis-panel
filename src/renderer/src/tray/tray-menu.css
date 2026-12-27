@@ -14,8 +14,8 @@
 .tray-slot .tray-detail {
   position: absolute;
   width: min(var(--tray-detail-width), 100%);
-  animation: my-pop-in var(--my-dur-micro) var(--my-ease-out) backwards;
 }
+.tray-slot .tray-refresh { animation-delay: var(--my-motion-loading-delay); }
 .tray-bridge {
   position: absolute;
   z-index: var(--my-z-menu);
@@ -58,7 +58,7 @@
   transition: background-color var(--my-motion-fast) var(--my-ease-out);
 }
 .tray-open:is(:hover, :focus-visible) { background: var(--my-bg-layer-transparent-hover); }
-.tray-open:active { background: var(--my-bg-layer-transparent-active); }
+.tray-open:active { background: var(--my-bg-layer-transparent-active); transition-duration: var(--my-motion-press); }
 .tray-slot .my-menu button:focus-visible { outline-offset: calc(-1 * var(--my-focus-width)); }
 .tray-brand { gap: var(--my-space-5); margin-left: calc(-1 * var(--my-space-2)); }
 .tray-brand .my-brand-wordmark { opacity: 1; margin-top: var(--my-space-1); }
@@ -142,9 +142,9 @@
 
 .tray-slot[data-direction='left'] button:not([data-direction]) .tray-next,
 .tray-slot button[data-direction='left'] .tray-next { rotate: 180deg; }
-.tray-slot button[data-direction='above'] .tray-next { rotate: -90deg; }
+.tray-slot button[data-direction='top'] .tray-next { rotate: -90deg; }
 .tray-slot[data-direction='vertical'] button:not([data-direction]) .tray-next,
-.tray-slot button[data-direction='below'] .tray-next { rotate: 90deg; }
+.tray-slot button[data-direction='bottom'] .tray-next { rotate: 90deg; }
 .tray-slot .tray-primary [data-flyout][aria-expanded='true'] {
   background: color-mix(in oklab, var(--my-txt-primary) 9%, transparent);
   color: var(--my-txt-primary);
@@ -169,5 +169,5 @@
   .tray-utility { flex-wrap: wrap; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tray-slot .my-menu { animation: none; }
+  .tray-slot .tray-open { transition: none; }
 }

@@ -1,31 +1,5 @@
 /* Application surfaces compose the shared shell and control tokens. */
-.my-root .my-applications-popup {
-  display: flex;
-  flex-direction: column;
-  width: min(var(--my-application-panel-width), calc(100vw - var(--my-space-32)));
-  max-height: calc(100dvh - var(--my-workspace-header-height) - var(--my-space-32));
-  min-height: 0;
-  color: var(--my-txt-primary);
-  font-size: var(--my-text-ui);
-  line-height: var(--my-line-ui);
-  -webkit-app-region: no-drag;
-}
-.my-root .my-application-popup-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-.my-root .my-applications-popup > header > div > h2 {
-  color: var(--my-txt-item-title);
-  font-size: var(--my-text-item-title);
-  font-weight: var(--my-weight-medium);
-  line-height: var(--my-line-ui);
-}
-.my-root .my-applications-popup > header > div > p {
-  color: var(--my-txt-item-description);
-  font-size: var(--my-text-item-description);
-  font-weight: var(--my-weight-normal);
-  line-height: var(--my-line-ui);
-}
-.my-root .my-application-trigger { display: inline-flex; }
 .my-root .my-application-list { display: grid; min-width: 0; gap: var(--my-space-12); }
-.my-root .my-application-popup-body > .my-application-list { gap: var(--my-space-8); padding: var(--my-space-4) var(--my-space-6) var(--my-space-12); }
 .my-root .my-application-card {
   min-width: 0;
   padding: var(--my-space-12);
@@ -34,15 +8,34 @@
   background: var(--my-bg-layer-1);
 }
 .my-root .my-application-card > * { min-width: 0; }
+.my-root .my-application-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-6);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+.my-root .my-application-status > svg { flex: none; }
+.my-root .my-application-spin { animation-delay: var(--my-motion-loading-delay); }
+.my-root .my-application-refresh[aria-busy='true'] {
+  opacity: 1;
+  transition-delay: var(--my-motion-loading-delay);
+}
+.my-root .my-application-card .my-application-busy {
+  position: absolute;
+  inset: 0;
+  background: var(--my-bg-layer-1);
+  padding: 0;
+  gap: var(--my-space-6);
+  pointer-events: none;
+}
+.my-root .my-application-busy .my-loading-state-label { font-size: var(--my-text-xs); }
+@media (prefers-reduced-motion: reduce) {
+  .my-root .my-application-status { transition: none; }
+  .my-root .my-application-spin { animation: none; }
+}
 .my-root .my-application-card > div:first-child > div:first-child > h3 {
   color: var(--my-txt-item-title);
   font-size: var(--my-text-item-title);
-  font-weight: var(--my-weight-medium);
-  line-height: var(--my-line-ui);
-}
-.my-root .my-application-card > div:first-child > div:first-child > p {
-  color: var(--my-txt-item-description);
-  font-size: var(--my-text-item-description);
   font-weight: var(--my-weight-normal);
   line-height: var(--my-line-ui);
 }
@@ -53,12 +46,13 @@
 .my-root .my-application-console.is-compact { max-height: var(--my-space-192); }
 .my-root .my-application-dialog { display: flex; max-height: var(--my-modal-max-height); min-width: 0; flex-direction: column; }
 .my-root .my-application-form { display: flex; min-width: 0; min-height: 0; flex: 1 1 auto; flex-direction: column; gap: var(--my-space-16); padding: var(--my-space-20); overflow-y: auto; overscroll-behavior: contain; }
+.my-root .my-application-form > * { flex-shrink: 0; }
 .my-root .my-application-form-grid { display: grid; min-width: 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--my-space-12); }
 .my-root .my-application-field { display: flex; min-width: 0; flex-direction: column; gap: var(--my-space-6); overflow-wrap: anywhere; }
 .my-root .my-application-field > span:first-child {
-  color: var(--my-txt-item-title);
-  font-size: var(--my-text-item-title);
-  font-weight: var(--my-weight-medium);
+  color: var(--my-txt-secondary);
+  font-size: var(--my-text-xs);
+  font-weight: var(--my-weight-normal);
   line-height: var(--my-line-ui);
 }
 .my-root .my-application-field .my-input { min-width: 0; }
@@ -67,32 +61,58 @@
 .my-root .my-application-override input[type='password'] { grid-column: 1 / -1; }
 @media (max-width: 640px) {
   .my-root .my-application-form-grid { grid-template-columns: minmax(0, 1fr); }
-  .my-root .my-application-trigger-label { display: none; }
   .my-root .my-window-search { justify-content: center; flex-shrink: 0; padding-inline: var(--my-space-4); }
   .my-root .my-window-search > span, .my-root .my-window-search > kbd { display: none; }
 }
 
-/* The named selector, configuration manager and dock share application data. */
-.my-root .my-window-header .my-project-switcher { max-width: 100%; }
-.my-root .my-run-toolbar { display: flex; min-width: 0; flex-shrink: 0; align-items: center; gap: var(--my-space-2); margin-inline-end: var(--my-space-8); }
-.my-root .my-run-config-trigger { gap: var(--my-space-6); max-width: var(--my-space-224); min-width: 0; }
-.my-root .my-run-config-options { display: flex; flex-direction: column; gap: var(--my-space-2); max-height: var(--my-space-288); overflow-y: auto; padding: var(--my-space-4) 0; scrollbar-gutter: auto; }
-.my-root .my-run-config-manager { display: flex; min-width: 0; min-height: 0; height: min(var(--my-modal-max-height), calc(100dvh - var(--my-space-96))); flex-direction: column; }
+/* Runtime configuration and dock. */
+.my-root .my-run-config-remove {
+  max-height: calc(var(--my-modal-max-height) - 2 * var(--my-space-1));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.my-root .my-run-config-manager {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  height: min(calc(var(--my-modal-max-height) - 2 * var(--my-space-1)), calc(100dvh - var(--my-space-96)));
+  flex-direction: column;
+}
 .my-root .my-run-config-header { display: flex; flex-shrink: 0; align-items: center; gap: var(--my-space-12); padding: var(--my-space-16) var(--my-space-20); border-bottom: var(--my-space-1) solid var(--my-border-subtle); }
 .my-root .my-run-config-layout { display: grid; min-height: 0; min-width: 0; flex: 1; grid-template-columns: var(--my-run-config-list-width) minmax(0, 1fr); }
-.my-root .my-run-config-layout[hidden] { display: none; }
+.my-root .my-run-config-layout[inert] { opacity: .6; }
+.my-root .my-run-config-confirm { position: absolute; inset-inline: 0; bottom: 0; }
 .my-root .my-run-config-sidebar { display: flex; min-height: 0; min-width: 0; flex-direction: column; border-right: var(--my-space-1) solid var(--my-border-subtle); background: var(--my-bg-layer-1); }
 .my-root .my-run-config-tools { display: flex; flex-shrink: 0; align-items: center; gap: var(--my-space-4); padding: var(--my-space-8); border-bottom: var(--my-space-1) solid var(--my-border-subtle); }
 .my-root .my-run-config-entries { min-height: 0; flex: 1; overflow: auto; padding: var(--my-space-4); }
-.my-root .my-run-config-entry { display: flex; width: 100%; min-width: 0; align-items: center; gap: var(--my-space-8); padding: var(--my-space-8); border-radius: var(--my-control-radius); color: var(--my-txt-item-title); text-align: left; font-size: var(--my-text-item-title); font-weight: var(--my-weight-medium); line-height: var(--my-line-ui); }
+.my-root .my-run-config-entry { display: flex; width: 100%; min-width: 0; align-items: center; gap: var(--my-space-8); padding: var(--my-space-8); border-radius: var(--my-control-radius); color: var(--my-txt-item-title); text-align: left; font-size: var(--my-text-item-title); font-weight: var(--my-weight-normal); line-height: var(--my-line-ui); }
 .my-root .my-run-config-entry:hover:not(:disabled) { background: var(--my-bg-navigation-hover); }
 .my-root .my-run-config-entry.is-selected { background: var(--my-bg-navigation-selected); color: var(--my-txt-primary); }
 .my-root .my-run-config-entry:disabled { cursor: wait; }
+.my-root .my-run-config-entry:active:not(:disabled) {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .my-root .my-run-config-layout { transition: opacity var(--my-motion-fast) var(--my-ease-out); }
+  .my-root .my-run-config-entry {
+    transition: background-color var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+  }
+}
 .my-root .my-run-config-dirty { flex-shrink: 0; color: var(--my-txt-secondary); }
 .my-root .my-run-config-detail { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
 .my-root .my-run-configuration-editor { flex: 1; min-height: 0; }
+.my-root .my-run-config-submit { min-width: calc(3em + var(--my-space-24)); }
 .my-root .my-run-config-running { flex-shrink: 0; padding: var(--my-space-8) var(--my-space-20); border-bottom: var(--my-space-1) solid var(--my-border-subtle); }
-.my-root .my-run-config-notice { padding: var(--my-space-24); }
+.my-root .my-run-config-notice {
+  max-height: min(45dvh, var(--my-space-240));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--my-space-16) var(--my-space-20);
+  border-top: 1px solid var(--my-border-subtle);
+  background: var(--my-bg-panel);
+}
 .my-root .my-run-dock { position: relative; display: flex; min-width: 0; flex-shrink: 0; flex-direction: column; border-top: var(--my-space-1) solid var(--my-border-subtle); background: var(--my-bg-layer-2); color: var(--my-txt-primary); -webkit-app-region: no-drag; }
 .my-root .my-run-dock.is-expanded { height: var(--my-run-dock-default-height); min-height: min(var(--my-run-dock-min-height), var(--my-run-dock-max-height)); max-height: var(--my-run-dock-max-height); }
 .my-root .my-run-dock-header { display: flex; min-width: 0; flex-shrink: 0; align-items: center; gap: var(--my-space-4); min-height: var(--my-space-40); padding-inline: var(--my-space-8); border-bottom: var(--my-space-1) solid var(--my-border-subtle); }
@@ -116,10 +136,8 @@
   .my-root .my-window-search > kbd { display: none; }
 }
 @media (max-width: 640px) {
-  .my-root .my-run-config-trigger { max-width: var(--my-space-112); }
   .my-root .my-run-config-layout { display: flex; flex-direction: column; }
   .my-root .my-run-config-sidebar { max-height: var(--my-space-160); flex-shrink: 0; border-right: 0; border-bottom: var(--my-space-1) solid var(--my-border-subtle); }
-  .my-root .my-run-config-layout[hidden] { display: none; }
   .my-root .my-run-config-tools { padding: var(--my-space-4) var(--my-space-8); }
   .my-root .my-run-config-entries { display: flex; max-height: var(--my-space-96); gap: var(--my-space-8); }
   .my-root .my-run-config-entries > section { min-width: var(--my-space-112); }

@@ -1,6 +1,6 @@
 import './machines.css'
 import {
-  Activity, AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronRight, CircleAlert, CircleArrowUp, CircleCheck, CircleDashed, Coffee, Copy,
+  Activity, AlertTriangle, ArrowLeft, Check, ChevronDown, ChevronRight, CircleAlert, CircleArrowUp, CircleCheck, CircleDashed, Coffee,
   Download, ExternalLink, Eye, EyeOff, FolderOpen, Globe, HardDrive, Layers, Loader2, LocateFixed, Lock, Monitor,
   Palette, Play, Plus, Redo2, RefreshCw, RotateCcw, Search, Server, Settings2, Square, Star, Terminal, Trash2, Undo2, UsersRound, X, Zap
 } from 'lucide-react'
@@ -49,8 +49,8 @@ import { useDaemonRecoveryEffect } from '@/daemon/useDaemonHealth'
 import { FeedbackNotice, normalizeFeedbackDiagnostic } from '@/my/FeedbackNotice'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
 import { ContextSidebarPane } from '@/my/layout/ContextRegion'
-import { MOTION_NORMAL_MS, MOTION_SLOW_MS, prefersReducedMotion } from '@/my/motion'
-import { Button, Dropdown, EmptyState, Modal, ModalPresence, Switch, Tooltip, useGlideHighlight } from '@/my/ui'
+import { MOTION_NORMAL_MS, MOTION_PRESS_MS, MOTION_SLOW_MS, prefersReducedMotion } from '@/my/motion'
+import { Button, CopyMorphIcon, DisclosureGrid, Dropdown, EmptyState, LazyStage, Modal, ModalPresence, Switch, Tooltip, useGlideHighlight } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionActive, useInteractionSignal } from '@/utils/interaction-scope'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
@@ -200,6 +200,60 @@ function resolveSetupStepState(
   if (stepOrder < currentOrder) return 'done'
   if (stepOrder === currentOrder) return 'active'
   return 'pending'
+}
+
+function SetupLogConsole({ task, name }: { task: SetupTaskView; name: string }): JSX.Element {
+  const active = useInteractionActive()
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const following = useRef(true)
+  const { status, copy } = useCopyFeedback(`${task.runtimeId}:${task.startedAt}`)
+
+  useLayoutEffect(() => {
+    const body = bodyRef.current
+    if (active && following.current && body) body.scrollTop = body.scrollHeight
+  }, [active, task.logs, task.commandId])
+
+  const copyLogs = (): void => {
+    const lines = [
+      `[${name}] ${task.phaseLabel}`,
+      ...(task.commandSummary ? [`Command: ${task.commandSummary}`] : []),
+      ...(task.error ? [`Error: ${task.error}`] : []),
+      ...(task.commandId ? [`Command ID: ${task.commandId}`] : []),
+      ...task.logs
+    ]
+    void copy(lines.join('\n'))
+  }
+
+  return (
+    <div className="mc-setup-console">
+      <div className="mc-setup-console-bar">
+        <span className="mc-setup-console-cmd" title={task.commandSummary ?? task.commandId}>
+          {task.commandSummary ? `$ ${task.commandSummary}` : '执行输出'}
+        </span>
+        <button type="button" className="mc-setup-copy-btn shrink-0" onClick={copyLogs}
+          aria-busy={status === 'copying'} aria-disabled={status === 'copying'}>
+          <CopyMorphIcon size={12} copied={status === 'copied'} error={status === 'error'} />
+          <span role="status" className="min-w-[4em]">{status === 'error' ? '重试复制' : status === 'copied' ? '已复制' : '复制日志'}</span>
+        </button>
+      </div>
+      <div ref={bodyRef} className="mc-setup-console-body my-scrollbar overscroll-contain empty:hidden"
+        tabIndex={0} role="log" aria-label={`${name} 执行日志`}
+        onScroll={({ currentTarget }) => {
+          following.current = currentTarget.scrollHeight - currentTarget.clientHeight - currentTarget.scrollTop <= 1
+        }}>
+        {task.logs.length === 0 && task.state === 'running' && !task.fallbackLocal && (
+          <span className="mc-setup-console-empty">等待输出…</span>
+        )}
+        {task.logs.map((line, idx) => (
+          <div key={`${idx}-${line.slice(0, 16)}`}
+            className={`mc-setup-log-line${/npm\s+(?:ERR!|error)|^ERR!/i.test(line) ? ' is-err' : /^npm\s+warn/i.test(line) ? ' is-warn' : ''}`}>
+            {line}
+          </div>
+        ))}
+        {task.commandId && <div className="mc-setup-log-line is-meta">命令 ID：{task.commandId}</div>}
+      </div>
+    </div>
+  )
 }
 
 function middleTruncatePath(raw: string, maxLen = 46): string {
@@ -504,7 +558,7 @@ function SeatedAvatar({ agent, order, seats }: { agent: CruxAgent; order: number
       origin?.width ? { transform: [`translate(${origin.left - home.left}px, ${origin.top - home.top}px)`, 'none'] } : { opacity: [0, 1] },
       {
         duration: origin?.width ? MOTION_SLOW_MS : MOTION_NORMAL_MS,
-        delay: order * 30,
+        delay: order * MOTION_PRESS_MS,
         easing: getComputedStyle(element).getPropertyValue('--my-ease-spring').trim(),
         fill: 'backwards'
       })
@@ -512,7 +566,7 @@ function SeatedAvatar({ agent, order, seats }: { agent: CruxAgent; order: number
       seats.set(agent.id, element.getBoundingClientRect())
       travel?.cancel()
     }
-  }, [agent.id, seats])
+  }, [agent.id, order, seats])
   return <span ref={seat} className="mc-model-seat"><AgentAvatar avatarId={agent.avatarId} size={22} /></span>
 }
 
@@ -679,7 +733,6 @@ export function MachineRuntimeConsole({
   const engineTarget = useApp(state => state.page === 'machines' && state.pageTarget?.kind === 'engine' ? state.pageTarget : null)
   const [searchQuery, setSearchQuery] = useState('')
   const [railSearchOpen, setRailSearchOpen] = useState(false)
-  const railSearchInputRef = useRef<HTMLInputElement | null>(null)
   const railSearchButton = useRef<HTMLButtonElement>(null)
   const stageScroll = useRef<HTMLDivElement>(null)
   const panelId = useId()
@@ -705,9 +758,7 @@ export function MachineRuntimeConsole({
   const [setupTasks, setSetupTasks] = useState<Record<string, SetupTaskView>>({})
   const [setupLastPhase, setSetupLastPhase] = useState<Record<string, AcpRuntimeSetupPhase>>({})
   const [setupLogsOpen, setSetupLogsOpen] = useState<Record<string, boolean>>({})
-  const [setupCopiedId, setSetupCopiedId] = useState<string | null>(null)
   const [setupNow, setSetupNow] = useState<number>(() => Date.now())
-  const setupLogEndRef = useRef<HTMLDivElement | null>(null)
   const activeSetupCallRef = useRef<string | null>(null)
   const updateCenter = useAgentUpdateCenter()
   const [latencyHistory, setLatencyHistory] = useState<Record<string, RuntimeProbe[]>>({})
@@ -1393,21 +1444,6 @@ export function MachineRuntimeConsole({
     }
   }
 
-  const handleCopySetupLogs = (task: SetupTaskView, itemName: string): void => {
-    const lines = [
-      `[${itemName}] ${task.phaseLabel}`,
-      ...(task.commandSummary ? [`Command: ${task.commandSummary}`] : []),
-      ...(task.error ? [`Error: ${task.error}`] : []),
-      ...(task.commandId ? [`Command ID: ${task.commandId}`] : []),
-      ...task.logs
-    ]
-    void navigator.clipboard?.writeText(lines.join('\n'))
-    setSetupCopiedId(task.runtimeId)
-    window.setTimeout(() => {
-      if (liveRef.current) setSetupCopiedId((cur) => (cur === task.runtimeId ? null : cur))
-    }, 1800)
-  }
-
   const handleDismissSetupTask = (runtimeId: string): void => {
     dismissAgentUpdateTask(runtimeId)
     setSetupTasks((prev) => {
@@ -1653,6 +1689,7 @@ export function MachineRuntimeConsole({
     setRevealSecret(false)
     setFocusSample(null)
     setLocatingModel(false)
+    if (stageScroll.current) stageScroll.current.scrollTop = 0
   }, [selected?.id])
 
   useLayoutEffect(() => {
@@ -1660,7 +1697,6 @@ export function MachineRuntimeConsole({
     setHoverModelId(null)
     setPreviewAgentId(null)
     setSampleTime(null)
-    if (stageScroll.current) stageScroll.current.scrollTop = 0
   }, [selected?.id, stageTab])
 
   useEffect(() => {
@@ -1685,14 +1721,6 @@ export function MachineRuntimeConsole({
     setRailSearchOpen(false)
     railSearchButton.current?.focus()
   }
-
-  useEffect(() => {
-    if (railSearchOpen) {
-      const id = window.requestAnimationFrame(() => railSearchInputRef.current?.focus())
-      return () => window.cancelAnimationFrame(id)
-    }
-    return undefined
-  }, [railSearchOpen])
 
   const details = selected?.details
   const previewRead = previewDriver?.read
@@ -1931,7 +1959,12 @@ export function MachineRuntimeConsole({
   }, [modelSearchQuery, modelSourceFilter])
 
   useLayoutEffect(() => {
-    if (!locatingModel || stageTab !== 'models' || isModelCatalogLoading || defaultsLocked) return
+    if (!locatingModel) return
+    if (!active || stageTab !== 'models') {
+      setLocatingModel(false)
+      return
+    }
+    if (isModelCatalogLoading || defaultsLocked) return
     const list = modelListRef.current
     const target = list?.querySelector<HTMLElement>('[data-selected=true] .mc-model-name:enabled')
       ?? list?.querySelector<HTMLElement>('.mc-model-name:enabled')
@@ -1939,7 +1972,7 @@ export function MachineRuntimeConsole({
     target?.focus({ preventScroll: true })
     target?.scrollIntoView({ block: 'nearest' })
     setLocatingModel(false)
-  }, [locatingModel, stageTab, isModelCatalogLoading, defaultsLocked])
+  }, [active, locatingModel, stageTab, isModelCatalogLoading, defaultsLocked])
 
   const placedList = useRef<{ panel: Element; source: string } | null>(null)
   useLayoutEffect(() => {
@@ -2176,7 +2209,9 @@ export function MachineRuntimeConsole({
   const canAddModel = Boolean(selected?.custom || details?.canRead && selected?.agent?.launchKind !== 'sdk') && !modelCatalogDaemonOffline
   const hasEffort = selectedModelCards.some(item => (item.effortChoices?.length ?? 0) > 1)
   const soleGroup = groupedModelSections.length === 1 ? groupedModelSections[0] : null
-  const visibleRows = groupedModelSections.flatMap(group => group.items.map(item => item.id)).join('|')
+  const visibleModels = groupedModelSections.flatMap(group => group.items)
+  const visibleRows = visibleModels.map(item => item.id).join('|')
+  const staggerModels = selectedModelCards.length <= 6 && !modelSearchQuery && modelSourceFilter === 'all'
   const hasOwnAxis = (group: typeof groupedModelSections[number]): boolean =>
     group !== soleGroup && !group.items.some(onEffortAxis) && group.items.some(item => item.effortChoices?.length)
   const renderAxis = (items: readonly ModelCatalogCardItem[], title?: string): JSX.Element => {
@@ -2201,8 +2236,6 @@ export function MachineRuntimeConsole({
       : details?.native ? details.modelReady ? '已获目录' : '原生对话' : details?.detection ?? selected?.railStatus
   const StatusIcon = isSelectedSettingUp ? Loader2 : daemonStopped || selected?.awaitingVerification
     ? CircleDashed : failedProbe || selected?.needsAttention ? CircleAlert : CircleCheck
-  const selectedLogsVisible = Boolean(selected && setupLogsOpen[selected.id])
-  const selectedLogCount = selectedSetupTask?.logs.length ?? 0
   const hostVisualState: HostVisualState = daemonBusy
     ? 'busy'
     : daemonNeedsRestart
@@ -2234,12 +2267,6 @@ export function MachineRuntimeConsole({
     return () => ro.disconnect()
   }, [measureTabSlider, selected?.id])
 
-  useEffect(() => {
-    if (selectedLogsVisible && selectedLogCount > 0) {
-      setupLogEndRef.current?.scrollIntoView({ block: 'nearest' })
-    }
-  }, [selectedLogsVisible, selectedLogCount])
-
   return (
     <div className="mc-page" onKeyDown={event => {
       if (event.defaultPrevented || event.nativeEvent.isComposing || stageTab !== 'models') return
@@ -2252,7 +2279,7 @@ export function MachineRuntimeConsole({
       <ContextSidebarPane ariaLabel="运行引擎" resizeLabel="调整引擎侧栏宽度" className="mc-rack">
         <header className="mc-rack-head">
           {railSearchOpen ? (
-            <input ref={railSearchInputRef} type="search" value={searchQuery} placeholder="搜索引擎或默认模型"
+            <input autoFocus={active} type="search" value={searchQuery} placeholder="搜索引擎或默认模型"
               aria-label="搜索引擎或默认模型" onChange={event => setSearchQuery(event.target.value)}
               onKeyDown={event => {
                 if (event.nativeEvent.isComposing) return
@@ -2697,7 +2724,7 @@ export function MachineRuntimeConsole({
             </div>
           )}
 
-          {inventory.error && !daemonStopped && (
+          {inventory.error && selected && !daemonStopped && (
             <div role="alert" className="mc-sub-band is-error">
               <span>{inventory.error}</span>
             </div>
@@ -2711,8 +2738,10 @@ export function MachineRuntimeConsole({
 
           <div ref={stageScroll} className="mc-stage-scroll my-scrollbar">
             <section className="mc-stage" aria-label="引擎详情与配置">
+            <LazyStage loading={!selected && waitingForInventory} label="正在探测引擎" variant="page" animateOnlyAfterLoad>
             {!selected ? (
-              waitingForInventory ? <div className="mc-empty" role="status"><Loader2 size={18} className="motion-safe:animate-spin" aria-label="正在探测引擎" /></div>
+              inventory.error && !daemonStopped ? <FeedbackNotice title="引擎探测失败" description={inventory.error}
+                actions={<Button size="sm" variant="outline" disabled={Boolean(pendingAction)} onClick={() => void handleGlobalRefresh()}>重新探测</Button>} />
                 : <EmptyState title="未探测到本机引擎" />
             ) : (
               <div key={selectedPi ? 'pi' : selected.id} className="mc-stage-body my-subview-stage">
@@ -2833,7 +2862,7 @@ export function MachineRuntimeConsole({
                       {zcodeAdapter === 'community' && selected.agent.health === 'adapter_missing' &&
                         <Button size="sm" variant="outline" disabled={!!pendingAction || daemonStopped}
                           onClick={() => void changeZcodeAdapter('community')}>重新安装适配器</Button>}
-                      {communityZcode && <span className="my-item-description">模型来自社区适配器。获取目录不会验证账号的调用权限。</span>}
+                      {communityZcode && <span className="my-item-description">模型来源 · 社区适配器</span>}
                     </>
                   )}
                   {selectedPi && piSdk && piCli && (
@@ -2841,9 +2870,9 @@ export function MachineRuntimeConsole({
                       options={[{ value: 'pi', label: '内置 SDK' }, { value: 'pi-acp', label: '独立 CLI · ACP' }]}
                       onChange={value => { setPiChoice(value); setSelectedId(value) }} />
                   )}
-                  {selected.id === 'pi' && <span className="my-item-description">使用 Crux 中启用的供应商和模型</span>}
+                  {selected.id === 'pi' && <span className="my-item-description">Crux 供应商与模型</span>}
                   {selected.id === 'pi-acp' && <span className="my-item-description">{needsInstall && selected.agent && canInstallRuntime(selected.agent)
-                    ? '将通过 npm 全局安装缺少的 pi-acp 和 Pi CLI' : '使用 Pi CLI 的账号和模型'}</span>}
+                    ? '将通过 npm 全局安装缺少的 pi-acp 和 Pi CLI' : 'Pi CLI 账号与模型'}</span>}
                   {details && selected.agent?.health !== 'ready' && !verification?.ok && details.detection !== statusLabel
                     && (!selected.agent?.available || details.needsAttention && selected.id !== 'pi') && (
                     <span className="my-item-description">
@@ -2861,9 +2890,9 @@ export function MachineRuntimeConsole({
                   )}
                   {details?.driver && !(details.driver.taskAccess && Object.values(details.driver.taskAccess).every(Boolean)) &&
                     <span className="my-item-description">{details.taskAccess}</span>}
-                  {customRuntime && <span className="my-item-description">仅保存命令和模型名称。用于对话前，请登记本地 ACP 程序。</span>}
+                  {customRuntime && <span className="my-item-description">{selected.statusText}</span>}
                   {(customRuntime || selected.agent?.launchKind === 'local') && hasIpc && (
-                    <Button size="sm" variant="ghost" onClick={openLocalProviders}>管理本地 Provider</Button>
+                    <Button size="sm" variant="ghost" onClick={openLocalProviders}>{customRuntime ? '登记本地 ACP 引擎' : '管理本地 Provider'}</Button>
                   )}
                   {selected.agent && !selected.agent.available && canPickPath && (
                     <Button size="sm" variant="ghost" disabled={!hasIpc || !!pendingAction || daemonStopped} onClick={() => void handlePickPath(selected)}>
@@ -2887,7 +2916,8 @@ export function MachineRuntimeConsole({
                   const failedAnchor = setupLastPhase[task.runtimeId] ?? setupLastPhase[selected.id]
                   const elapsedLabel = formatSetupElapsed(task.startedAt, task.finishedAt, setupNow)
                   const latestLog = task.logs[task.logs.length - 1]
-                  const logsOpen = Boolean(setupLogsOpen[selected.id])
+                  const hasLogDetails = Boolean(task.logs.length || task.commandSummary || task.commandId)
+                  const logsOpen = hasLogDetails && Boolean(setupLogsOpen[selected.id])
                   const versionBadge = task.currentVersion && task.targetVersion && task.currentVersion !== task.targetVersion
                     ? `v${task.currentVersion} → v${task.targetVersion}`
                     : task.targetVersion
@@ -2900,8 +2930,6 @@ export function MachineRuntimeConsole({
                     <section
                       className="mc-setup-card"
                       data-state={task.state}
-                      role={isFailed ? 'alert' : 'status'}
-                      aria-live={isFailed ? 'assertive' : 'polite'}
                       aria-label={`${selected.name} ${task.intent === 'upgrade' ? '升级' : '安装'}进度`}
                     >
                       <div className="mc-setup-head">
@@ -2910,11 +2938,11 @@ export function MachineRuntimeConsole({
                             {isRunning
                               ? <Loader2 size={13} className="motion-safe:animate-spin" />
                               : isSucceeded
-                                ? <Check size={13} />
+                                ? <Check size={13} className="my-check-draw" />
                                 : <AlertTriangle size={13} />}
                           </span>
                           <div className="mc-setup-title-wrap">
-                            <span className="mc-setup-title">
+                            <span className="mc-setup-title" role={isFailed ? 'alert' : 'status'}>
                               {isRunning
                                 ? `正在${task.intent === 'upgrade' ? '升级' : '安装'} ${selected.name}`
                                 : isSucceeded
@@ -2929,7 +2957,7 @@ export function MachineRuntimeConsole({
 
                         <div className="mc-setup-head-right">
                           {isRunning && task.pid && (
-                            <span className="mc-setup-meta-chip" title="后台子进程 ID，证明当前任务正在执行">
+                            <span className="mc-setup-meta-chip">
                               PID {task.pid}
                             </span>
                           )}
@@ -2975,7 +3003,7 @@ export function MachineRuntimeConsole({
                           return (
                             <span key={step.phase} className={`mc-setup-step is-${stepState}`}>
                               <span className="mc-setup-step-dot" aria-hidden="true">
-                                {stepState === 'done' && <Check size={9} />}
+                                {stepState === 'done' && <Check size={9} className="my-check-draw" />}
                               </span>
                               <span>{step.label}</span>
                             </span>
@@ -2995,30 +3023,29 @@ export function MachineRuntimeConsole({
                         <span className="mc-setup-track-bar" />
                       </div>
 
+                      <div className="min-w-0">
                       <div className="mc-setup-live-row">
                         <div className="mc-setup-live-main">
                           {isFailed ? (
-                            <>
-                              <span className="mc-setup-phase is-error">
-                                {isUnknown
-                                  ? '后台结果未确认，请先核对当前状态'
-                                  : `在「${steps.find((s) => s.phase === (failedAnchor && failedAnchor !== 'failed' ? failedAnchor : 'installing'))?.label ?? '执行'}」阶段中止`}
-                              </span>
-                              {task.error && <span className="mc-setup-error-text">{task.error}</span>}
-                            </>
+                            <FeedbackNotice variant="inline" announcement={false}
+                              title={isUnknown ? '后台结果待核对' : `${steps.find(step => step.phase === failedAnchor)?.label ?? '执行'}中止`}
+                              description={task.error} />
                           ) : isSucceeded ? (
                             <span className="mc-setup-phase is-ok">
                               {task.detail ?? task.phaseLabel}
                             </span>
                           ) : (
                             <>
-                              <span className="mc-setup-phase">{task.phaseLabel}</span>
-                              {latestLog ? (
+                              <span key={task.phase} className="mc-setup-phase my-phase-swap">{task.phaseLabel}</span>
+                              {task.fallbackLocal ? (
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="mc-setup-hint">实时进度不可用</span>
+                                  {onOpenDaemonLogs && <Button size="sm" variant="ghost" onClick={onOpenDaemonLogs}>查看服务日志</Button>}
+                                </div>
+                              ) : latestLog ? (
                                 <code className="mc-setup-latest-log" title={latestLog}>{latestLog}</code>
                               ) : task.commandSummary ? (
                                 <code className="mc-setup-latest-log" title={task.commandSummary}>{task.commandSummary}</code>
-                              ) : task.fallbackLocal ? (
-                                <span className="mc-setup-hint">后台正在执行 npm 更新；重启后台服务后可查看分阶段实时日志</span>
                               ) : task.detail ? (
                                 <span className="mc-setup-hint">{task.detail}</span>
                               ) : null}
@@ -3026,7 +3053,7 @@ export function MachineRuntimeConsole({
                           )}
                         </div>
 
-                        {(task.logs.length > 0 || task.commandSummary || task.commandId) && (
+                        {hasLogDetails && (
                           <button
                             type="button"
                             className="mc-setup-log-toggle"
@@ -3034,49 +3061,18 @@ export function MachineRuntimeConsole({
                             onClick={() => setSetupLogsOpen((prev) => ({ ...prev, [selected.id]: !prev[selected.id] }))}
                           >
                             <Terminal size={12} aria-hidden="true" />
-                            <span>{logsOpen ? '收起日志' : `实时日志${task.logs.length > 0 ? ` (${task.logs.length})` : ''}`}</span>
-                            <ChevronDown size={11} className={`mc-scope-chevron${logsOpen ? ' is-open' : ''}`} aria-hidden="true" />
+                            <span className="tabular-nums">执行日志 ({task.logs.length})</span>
+                            <ChevronRight size={11} className="my-disclosure-chevron" data-open={logsOpen} aria-hidden="true" />
                           </button>
                         )}
                       </div>
 
-                      {logsOpen && (
-                        <div className="mc-setup-console">
-                          <div className="mc-setup-console-bar">
-                            <span className="mc-setup-console-cmd" title={task.commandSummary ?? task.commandId ?? ''}>
-                              {task.commandSummary ? `$ ${task.commandSummary}` : task.commandId ? `命令 ID：${task.commandId}` : '后台执行输出'}
-                            </span>
-                            <button
-                              type="button"
-                              className="mc-setup-copy-btn"
-                              onClick={() => handleCopySetupLogs(task, selected.name)}
-                            >
-                              {setupCopiedId === task.runtimeId ? <Check size={11} className="text-my-success-text" /> : <Copy size={11} />}
-                              <span>{setupCopiedId === task.runtimeId ? '已复制' : '复制日志'}</span>
-                            </button>
-                          </div>
-                          <div className="mc-setup-console-body my-scrollbar" role="log" aria-label="后台升级实时输出">
-                            {task.logs.length === 0 ? (
-                              <div className="mc-setup-console-empty">
-                                {isRunning ? '已提交至后台，等待 npm 输出首批进度…' : '本次操作无额外命令行输出。'}
-                              </div>
-                            ) : (
-                              task.logs.map((line, idx) => (
-                                <div
-                                  key={`${idx}-${line.slice(0, 16)}`}
-                                  className={`mc-setup-log-line${/npm\s+(?:ERR!|error)|^ERR!/i.test(line) ? ' is-err' : /^npm\s+warn/i.test(line) ? ' is-warn' : ''}`}
-                                >
-                                  {line}
-                                </div>
-                              ))
-                            )}
-                            {task.commandId && (
-                              <div className="mc-setup-log-line is-meta">命令 ID：{task.commandId}</div>
-                            )}
-                            <div ref={setupLogEndRef} />
-                          </div>
+                      <DisclosureGrid open={logsOpen} animated={task.logs.length <= 40}>
+                        <div className="pt-2.5">
+                          <SetupLogConsole key={`${task.runtimeId}:${task.startedAt}`} task={task} name={selected.name} />
                         </div>
-                      )}
+                      </DisclosureGrid>
+                      </div>
                     </section>
                   )
                 })()}
@@ -3144,7 +3140,7 @@ export function MachineRuntimeConsole({
                   )}
                 </div>
                 <div key={stageTab} id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${stageTab}`}
-                  className={stageTab === 'models' ? 'mc-tab-panel' : 'mc-tab-panel mc-tab-scroll my-scrollbar my-subview-stage'}>
+                  className={stageTab === 'models' ? 'mc-tab-panel my-subview-stage' : 'mc-tab-panel mc-tab-scroll my-scrollbar my-subview-stage'}>
                 {stageTab === 'models' && (
                   <div ref={modelListRef} className="mc-models">
                     {details && !daemonStopped && (
@@ -3204,7 +3200,7 @@ export function MachineRuntimeConsole({
                             onClick={() => { setModelSearchQuery(''); setModelSourceFilter('all') }}>清除筛选</Button>}
                         </div>
                       )}
-                      {groupedModelSections.map((group, groupIndex) => {
+                      {groupedModelSections.map(group => {
                         const [origin, ...channel] = group.label.split(' · ')
                         const channelName = channel.join(' · ')
                         return (
@@ -3218,7 +3214,7 @@ export function MachineRuntimeConsole({
                                 {hasOwnAxis(group) && renderAxis(group.items)}
                               </div>
                             )}
-                            {group.items.map((item, itemIndex) => {
+                            {group.items.map(item => {
                               const checked = item.id === selectedModelId
                               const automatic = !selectedModelId && item === effectiveModel
                               const qualifier = modelQualifiers.get(item.id)
@@ -3234,8 +3230,8 @@ export function MachineRuntimeConsole({
                               return (
                                 <div className="mc-model-grid mc-model-row" key={item.id} data-selected={checked || automatic}
                                   data-role-preview={item.id === roleModelId || undefined}
-                                  style={{ '--my-stagger-delay': `${Math.min(groupIndex + itemIndex, 8) * 12}ms` } as CSSProperties}>
-                                  <div className="mc-model-cell my-stagger-item">
+                                  style={staggerModels ? { '--my-stagger-delay': `calc(${visibleModels.indexOf(item)} * var(--my-motion-press))` } as CSSProperties : undefined}>
+                                  <div className={staggerModels ? 'mc-model-cell my-stagger-item' : 'mc-model-cell'}>
                                     <button type="button" className="mc-model-name" aria-pressed={checked} aria-current={automatic || undefined}
                                       aria-label={automatic ? `${modelLabel}，引擎默认` : modelLabel}
                                       aria-disabled={modelLocked || unavailable}
@@ -3252,7 +3248,7 @@ export function MachineRuntimeConsole({
                                     <div className="mc-adjust"><span className="mc-level" title="DSH 未返回此模型的思考档位">未提供</span></div>
                                   )}
                                   {!!levels?.length && (
-                                    <div className="mc-adjust my-stagger-item"
+                                    <div className={staggerModels ? 'mc-adjust my-stagger-item' : 'mc-adjust'}
                                       onPointerEnter={aligned ? undefined : () => setHoverModelId(item.id)}
                                       onPointerLeave={aligned ? undefined : () => setHoverModelId(null)}>
                                       {readout && <EffortLevel index={levels.indexOf(readout)} label={readout.label} />}
@@ -3282,8 +3278,10 @@ export function MachineRuntimeConsole({
                         <span className="mc-patch-k">{communityZcode ? '托管适配器' : customRuntime ? '命令模板' : 'ACP 启动配置'}</span>
                         <code className="mc-command" title={selected.commandDisplay}>{communityZcode ? selected.commandDisplay : fullCommandString}</code>
                         <div className="flex items-center gap-2">
-                          {!communityZcode && <Button size="sm" variant="ghost" disabled={commandCopy.status === 'copying'} onClick={() => void commandCopy.copy(fullCommandString)}>
-                            <Copy size={13} />{commandCopy.status === 'copied' ? '已复制' : commandCopy.status === 'error' ? '复制失败' : '复制'}
+                          {!communityZcode && <Button size="sm" variant="ghost" aria-busy={commandCopy.status === 'copying'}
+                            aria-disabled={commandCopy.status === 'copying'} onClick={() => void commandCopy.copy(fullCommandString)}>
+                            <CopyMorphIcon size={13} copied={commandCopy.status === 'copied'} error={commandCopy.status === 'error'} />
+                            <span role="status" className="min-w-[4em]">{commandCopy.status === 'copied' ? '已复制' : commandCopy.status === 'error' ? '重试复制' : '复制命令'}</span>
                           </Button>}
                           {canPickPath && (
                             <Button size="sm" variant="outline" disabled={!hasIpc || pendingAction !== null} onClick={() => void handlePickPath(selected)}>
@@ -3433,7 +3431,7 @@ export function MachineRuntimeConsole({
                         {details && <p className="my-item-description">{details.detection} · {details.account} · 模型回复未验证</p>}
                         {details?.taskAccess && <p className="my-item-description">{details.taskAccess}</p>}
                         {verification?.ok && Boolean(verification.capabilitiesSummary?.length) && (
-                          <p className="my-item-description">握手返回的能力包括{verification.capabilitiesSummary?.join('、')}</p>
+                          <p className="my-item-description">{verification.capabilitiesSummary?.join('、')}</p>
                         )}
                         {selected.agent?.setupBlockedReason && (
                           <div className="mc-diag-warn-strip">{selected.agent.setupBlockedReason}</div>
@@ -3471,6 +3469,7 @@ export function MachineRuntimeConsole({
                 </div>
               </div>
             )}
+            </LazyStage>
             </section>
           </div>
         </div>
@@ -3606,7 +3605,7 @@ export function MachineRuntimeConsole({
               <div className="flex flex-col gap-2">
                 <span className="my-item-title">已绑定的组织设备通道</span>
                 {connections.length === 0 ? (
-                  <p className="my-item-description">登录或创建团队组织后，本机将自动注册加密通道并在此显示在线状态。</p>
+                  <p className="my-item-description">暂无已绑定通道</p>
                 ) : (
                   <div className="mc-patch-grid">
                     {connections.map((conn) => {
@@ -3770,7 +3769,6 @@ function CustomRuntimeDialog({
         {choosing ? <>
           {hasIpc && <div className="flex flex-wrap items-center gap-2 px-4 pt-3">
             <Button size="sm" variant="outline" onClick={() => { onClose(); openLocalProviders() }}>登记本地 ACP 引擎</Button>
-            <span className="my-item-description">下方模板只保存命令，无法直接用于对话。</span>
           </div>}
           <RuntimeCatalog choose={choose} />
         </> : <>
@@ -3805,28 +3803,28 @@ function CustomRuntimeDialog({
             <textarea rows={Math.min(4, Math.max(1, argsText.split('\n').length))} className="my-input font-mono text-my-xs" value={argsText} placeholder="每行一个参数" onChange={event => setArgsText(event.target.value)} />
           </label>
 
-          <div className="flex flex-col gap-2">
+          <div>
             <button
               type="button"
               className="mc-adv-toggle"
               aria-expanded={showAdvanced}
               onClick={() => setShowAdvanced((v) => !v)}
             >
-              <ChevronRight size={12} className={`mc-adv-chevron${showAdvanced ? ' is-open' : ''}`} aria-hidden="true" />
+              <ChevronRight size={12} className="my-disclosure-chevron" data-open={showAdvanced} aria-hidden="true" />
               <span>模型与备注</span>
             </button>
-            {showAdvanced && (
-              <div className="flex flex-col gap-3 pt-1">
+            <DisclosureGrid open={showAdvanced}>
+              <div className="flex flex-col gap-3 pt-3">
                 <label className="flex flex-col gap-1 text-my-xs text-my-secondary">
                   <span>模型 ID</span>
                   <textarea className="my-input font-mono text-my-xs min-h-16 py-2" value={modelsText} placeholder="每行一个，首行为默认" onChange={(e) => setModelsText(e.target.value)} />
                 </label>
                 <label className="flex flex-col gap-1 text-my-xs text-my-secondary">
                   <span>备注说明</span>
-                  <input className="my-input" value={description} placeholder="简述用途或权限边界" onChange={(e) => setDescription(e.target.value)} />
+                  <input className="my-input" value={description} onChange={(e) => setDescription(e.target.value)} />
                 </label>
               </div>
-            )}
+            </DisclosureGrid>
           </div>
         </div>
         <footer className="mc-modal-foot">

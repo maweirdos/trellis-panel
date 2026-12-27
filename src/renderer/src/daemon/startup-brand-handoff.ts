@@ -1,6 +1,4 @@
-const TRAVEL_MS = 220
-const DOCK_MS = 90
-const FALLBACK_MS = 120
+import { MOTION_EXIT_MS, MOTION_FAST_MS, MOTION_MICRO_MS, MOTION_NORMAL_MS } from '@workspace/controls/presence'
 
 type Rect = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>
 interface StyleValue { value: string; priority: string }
@@ -25,12 +23,18 @@ function moved(first: Rect, next: Rect): boolean {
   return ['left', 'top', 'width', 'height'].some(key => Math.abs(first[key as keyof Rect] - next[key as keyof Rect]) > .5)
 }
 
+function visibleBrandTarget(root: HTMLElement): HTMLElement | null {
+  // A fullscreen first-run wizard covers the title bar, even while its code loads.
+  const surface = root.querySelector('.my-modal-fullscreen-panel[data-state="open"]') ?? root
+  return surface.querySelector<HTMLElement>('[data-startup-brand-target] .my-brand-mark')
+}
+
 /** Finite presentation only. Completion must still be checked against current readiness. */
 export function startStartupBrandHandoff(root: HTMLElement, complete: () => void): () => void {
   const overlay = root.querySelector<HTMLElement>('.my-startup-overlay')
   const source = overlay?.querySelector<HTMLElement>('[data-startup-brand-source] .my-brand-motion') ?? null
   const sourceSlot = overlay?.querySelector<HTMLElement>('[data-startup-brand-source]') ?? null
-  const target = root.querySelector<HTMLElement>('[data-startup-brand-target] .my-brand-mark')
+  const target = visibleBrandTarget(root)
   const sourceRect = visibleRect(source)
   const sourceSlotRect = visibleRect(sourceSlot)
   const targetRect = visibleRect(target)
@@ -49,8 +53,8 @@ export function startStartupBrandHandoff(root: HTMLElement, complete: () => void
     restorations.push(() => restoreProperty(element, name, previous))
     element.style.setProperty(name, value)
   }
-  const animate = (element: HTMLElement, frames: Keyframe[], duration: number, delay = 0): Animation => {
-    const animation = element.animate(frames, { duration, delay, easing: 'linear', fill: 'both' })
+  const animate = (element: HTMLElement, frames: Keyframe[], duration: number): Animation => {
+    const animation = element.animate(frames, { duration, easing: 'linear', fill: 'both' })
     animations.push(animation)
     return animation
   }
@@ -106,8 +110,8 @@ export function startStartupBrandHandoff(root: HTMLElement, complete: () => void
   try {
     if (!source || !sourceRect || !target || !targetRect || typeof source.animate !== 'function') {
       root.dataset.startupMotion = 'fallback'
-      const cover = animate(overlay, [{ opacity: 1 }, { opacity: 0 }], FALLBACK_MS)
-      fallback = view.setTimeout(finish, FALLBACK_MS + 80)
+      const cover = animate(overlay, [{ opacity: 1 }, { opacity: 0 }], MOTION_EXIT_MS)
+      fallback = view.setTimeout(finish, MOTION_EXIT_MS + MOTION_MICRO_MS)
       void cover.finished.then(finish, finish)
       return cancel
     }
@@ -119,8 +123,8 @@ export function startStartupBrandHandoff(root: HTMLElement, complete: () => void
     setStyle(source, 'transform-origin', '0 0')
     const targetVisibility = { value: target.style.getPropertyValue('visibility'), priority: target.style.getPropertyPriority('visibility') }
     setStyle(target, 'visibility', 'hidden')
-    if (background) fade(background, TRAVEL_MS)
-    furniture.forEach(element => fade(element, 160))
+    if (background) fade(background, MOTION_NORMAL_MS)
+    furniture.forEach(element => fade(element, MOTION_FAST_MS))
 
     const x = targetRect.left - sourceRect.left
     const y = targetRect.top - sourceRect.top
@@ -132,23 +136,27 @@ export function startStartupBrandHandoff(root: HTMLElement, complete: () => void
       const dy = y + targetRect.height * (1 - factor) / 2 + y / length * shift
       return `translate(${dx}px, ${dy}px) scale(${sx * factor}, ${sy * factor})`
     }
-    const travel = animate(source, [{ transform: 'translate(0px, 0px) scale(1, 1)' }, { transform: transform() }], TRAVEL_MS)
-    fallback = view.setTimeout(finish, TRAVEL_MS + DOCK_MS + 100)
+    const travel = animate(source, [{ transform: 'none' }, { transform: transform() }], MOTION_NORMAL_MS)
+    fallback = view.setTimeout(finish, MOTION_NORMAL_MS + MOTION_MICRO_MS + MOTION_EXIT_MS)
     void travel.finished.then(() => {
       if (disposed || delivered) return
+      if (visibleBrandTarget(root) !== target) { finish(); return }
       root.dataset.startupMotion = 'dock'
       const overshoot = Math.min(1, targetRect.width * .05)
+      const tokens = view.getComputedStyle(source)
+      const easeOut = tokens.getPropertyValue('--my-ease-out').trim()
+      const easeStandard = tokens.getPropertyValue('--my-ease-standard').trim()
       const dock = animate(source, [
-        { transform: transform(), offset: 0, easing: 'cubic-bezier(.22, 1, .36, 1)' },
-        { transform: transform(1.04, overshoot), offset: .38, easing: 'ease-in-out' },
-        { transform: transform(.99, -overshoot * .2), offset: .72, easing: 'ease-out' },
+        { transform: transform(), offset: 0, easing: easeOut },
+        { transform: transform(1.04, overshoot), offset: .38, easing: easeStandard },
+        { transform: transform(.99, -overshoot * .2), offset: .72, easing: easeOut },
         { transform: transform(), offset: 1 }
-      ], DOCK_MS)
+      ], MOTION_MICRO_MS)
       restoreProperty(target, 'visibility', targetVisibility)
-      animate(target, [{ opacity: 0 }, { opacity: 1 }], 80, DOCK_MS - 80)
-      animate(source, [{ opacity: 1 }, { opacity: 0 }], 80, DOCK_MS - 80)
+      animate(target, [{ opacity: 0 }, { opacity: 1 }], MOTION_MICRO_MS)
+      animate(source, [{ opacity: 1 }, { opacity: 0 }], MOTION_MICRO_MS)
       void dock.finished.then(finish, finish)
-    }, finish)
+    }).catch(finish)
 
     view.addEventListener('resize', geometryChanged)
     view.visualViewport?.addEventListener('resize', geometryChanged)

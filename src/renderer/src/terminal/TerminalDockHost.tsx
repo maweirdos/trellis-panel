@@ -364,7 +364,7 @@ export function TerminalStageDock({
           <div
             aria-hidden="true"
             data-state={badgePresence.state}
-            className="my-terminal-size-pill"
+            className="my-terminal-size-pill my-jump-pill"
           >
             {lastBadgeRef.current.cols}×{lastBadgeRef.current.rows}
           </div>

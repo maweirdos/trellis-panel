@@ -1,7 +1,7 @@
 import { Check, CircleAlert, CircleHelp, Lightbulb, Link2Off, MessageSquare, MessageSquarePlus, Send, X } from 'lucide-react'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { useCrux } from '@/crux/store'
-import { Button, Checkbox, LabeledDisclosure, Dropdown, DropdownItem } from '@/my/ui'
+import { Button, Checkbox, DisclosureGrid, LabeledDisclosure, Dropdown, DropdownItem, NumberTicker, useRetainedValue } from '@/my/ui'
 import type { CreationComment, CreationView } from '@shared/creations'
 import { targetLabel, type CreationTarget } from '@workspace/creations/creation-state'
 import type { useCreationCommands } from './hooks'
@@ -40,17 +40,19 @@ function ReviewComment({ comment, index, active, missing, selected, selectable, 
     <div className="creation-row creation-meta"><SeverityIcon value={comment.severity} /><span>{severityLabels[comment.severity]}</span><span>· {statusLabels[comment.status]}</span>{comment.private && <span>· 草稿批注</span>}</div>
     {comment.finalRule && <div className="creation-final-rule"><Check size={13} /><div><p>{comment.finalRule}</p>{reviewed && <span className="creation-meta">确认于 {reviewed}</span>}</div></div>}
     {canManage && <div className="creation-row creation-comment-actions">
-      <Button variant="ghost" size="sm" disabled={busy} onClick={() => { setFinalRule(comment.finalRule ?? comment.body); setConfirming(!confirming) }}><Check size={13} />{comment.status === 'confirmed' ? comment.reviewedRevisionId === displayedRevisionId ? '编辑规则' : '在此修订确认' : '确认规则'}</Button>
+      <Button variant="ghost" size="sm" disabled={busy} aria-expanded={confirming} onClick={() => { setFinalRule(comment.finalRule ?? comment.body); setConfirming(!confirming) }}><Check size={13} />{comment.status === 'confirmed' ? comment.reviewedRevisionId === displayedRevisionId ? '编辑规则' : '在此修订确认' : '确认规则'}</Button>
       {comment.status === 'open' ? <Button variant="ghost" size="sm" disabled={busy} onClick={() => void onCommand({ action: 'disposition', commentId: comment.commentId, status: 'dismissed' })}><X size={13} />关闭</Button>
         : <Button variant="ghost" size="sm" disabled={busy} onClick={() => void onCommand({ action: 'disposition', commentId: comment.commentId, status: 'open' })}>重新打开</Button>}
     </div>}
-    {confirming && <div className="creation-form-grid">
-      <label>最终规则<textarea autoFocus className="my-input" value={finalRule} rows={3} maxLength={2000} onChange={(event) => setFinalRule(event.target.value)} /></label>
-      <div className="creation-row"><Button size="sm" variant="primary" disabled={busy || !finalRule.trim()} onClick={() => {
-        const disposition = { action: 'disposition' as const, commentId: comment.commentId, status: 'confirmed' as const, finalRule: finalRule.trim(), ...(comment.private ? {} : { reviewRevisionId: displayedRevisionId }) }
-        void onCommand(disposition).then((result) => { if (result && mounted.current) setConfirming(false) })
-      }}>确认</Button><Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>取消</Button></div>
-    </div>}
+    <DisclosureGrid open={confirming}>
+      <div className="creation-form-grid">
+        <label>最终规则<textarea autoFocus className="my-input" value={finalRule} rows={3} maxLength={2000} onChange={(event) => setFinalRule(event.target.value)} /></label>
+        <div className="creation-row"><Button size="sm" variant="primary" disabled={busy || !finalRule.trim()} onClick={() => {
+          const disposition = { action: 'disposition' as const, commentId: comment.commentId, status: 'confirmed' as const, finalRule: finalRule.trim(), ...(comment.private ? {} : { reviewRevisionId: displayedRevisionId }) }
+          void onCommand(disposition).then((result) => { if (result && mounted.current) setConfirming(false) })
+        }}>确认</Button><Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>取消</Button></div>
+      </div>
+    </DisclosureGrid>
     <LabeledDisclosure className="creation-replies" label={<>回复{comment.replies.length ? ` (${comment.replies.length})` : ''}</>}>
       {comment.replies.map((entry) => <div key={entry.replyId} className="creation-reply mt-2"><span className="creation-meta">{members?.find((member) => member.id === entry.authorId)?.name ?? entry.authorId}</span><p>{entry.body}</p></div>)}
       {canReply && comment.replies.length < 12 && <div className="creation-form-grid mt-2"><textarea className="my-input" aria-label={`回复批注 ${index}`} placeholder="回复意见…" value={reply} maxLength={2000} rows={2} onChange={(event) => setReply(event.target.value)} /><Button size="sm" disabled={busy || !reply.trim()} onClick={() => {
@@ -73,13 +75,14 @@ export function ReviewPanel({ view, target, activeCommentId, missingAnchors, can
   const [body, setBody] = useState('')
   const [severity, setSeverity] = useState<CreationComment['severity']>('suggestion')
   const [selectionError, setSelectionError] = useState('')
-  const editor = useRef<HTMLTextAreaElement>(null)
+  const [editor, setEditor] = useState<HTMLTextAreaElement | null>(null)
   const mounted = useRef(true)
+  const retainedTarget = useRetainedValue(target)
   const targetKey = JSON.stringify(target)
   const targetRef = useRef(targetKey)
   targetRef.current = targetKey
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
-  useEffect(() => { if (target) editor.current?.focus({ preventScroll: true }) }, [targetKey])
+  useEffect(() => { if (target) editor?.focus({ preventScroll: true }) }, [targetKey, editor])
   const toggle = (id: string): void => {
     if (selectedIds.includes(id)) { onSelection(selectedIds.filter((entry) => entry !== id)); setSelectionError('') }
     else if (selectedIds.length >= 8) setSelectionError('每次最多选择 8 条批注')
@@ -90,7 +93,7 @@ export function ReviewPanel({ view, target, activeCommentId, missingAnchors, can
     return revision ? `R${revision.number}` : '草稿'
   }
   return <aside className="creation-review" aria-label="批注与讨论">
-    <div className="creation-section-heading"><h2><MessageSquare size={16} />批注 <span className="creation-meta">{view.comments.length}{view.nextCommentOffset !== null ? '+' : ''}</span></h2>
+    <div className="creation-section-heading"><h2><MessageSquare size={16} />批注 <span className="creation-meta"><NumberTicker value={view.comments.length} />{view.nextCommentOffset !== null ? '+' : ''}</span></h2>
       {canAnnotate && <Button size="sm" variant="ghost" aria-label="添加整体意见" onClick={() => onTarget({ kind: 'general' })}><MessageSquarePlus size={15} /></Button>}
     </div>
     <div className="creation-comment-list my-scrollbar">
@@ -104,18 +107,21 @@ export function ReviewPanel({ view, target, activeCommentId, missingAnchors, can
       {view.nextCommentOffset !== null && <Button size="sm" variant="ghost" disabled={loadingMore} onClick={() => void onLoadMore()}>{loadingMore ? '正在加载…' : '加载更多批注'}</Button>}
     </div>
     {selectionError && <p role="status" className="creation-inline-error">{selectionError}</p>}
-    {target && canAnnotate && <div className="creation-annotation-editor">
-      <div className="creation-row"><span className="creation-meta creation-truncate">{targetLabel(target)}</span><span className="creation-grow" /><Button variant="ghost" size="sm" aria-label="收起批注编辑" onClick={() => onTarget(null)}><X size={14} /></Button></div>
-      <textarea ref={editor} className="my-input" aria-label="批注意见" placeholder="写下这处意见…" value={body} maxLength={2000} rows={3} onChange={(event) => setBody(event.target.value)} />
-      <div className="creation-row"><Dropdown trigger={({ toggle: open }) => <Button variant="ghost" size="sm" onClick={open}><SeverityIcon value={severity} />{severityLabels[severity]}</Button>}>
-        {(close) => <>{(Object.keys(severityLabels) as CreationComment['severity'][]).map((value) => <DropdownItem key={value} selected={severity === value} icon={<SeverityIcon value={value} />} onClick={() => { setSeverity(value); close() }}>{severityLabels[value]}</DropdownItem>)}</>}
-      </Dropdown><span className="creation-grow" /><Button size="sm" variant="primary" disabled={busy || !body.trim()} onClick={() => {
-        const submitted = body
-        const originalTarget = targetKey
-        void onCommand({ action: 'annotate', revisionId: view.selected.revisionId, target, body: body.trim(), severity }).then((result) => {
-          if (result && mounted.current && targetRef.current === originalTarget) { setBody((current) => current === submitted ? '' : current); onTarget(null) }
-        })
-      }}><Send size={13} />发送</Button></div>
-    </div>}
+    <DisclosureGrid open={Boolean(target && canAnnotate)} className="shrink-0">
+      {retainedTarget && canAnnotate && <div className="creation-annotation-editor">
+        <div className="creation-row"><span className="creation-meta creation-truncate">{targetLabel(retainedTarget)}</span><span className="creation-grow" /><Button variant="ghost" size="sm" aria-label="收起批注编辑" onClick={() => onTarget(null)}><X size={14} /></Button></div>
+        <textarea ref={setEditor} className="my-input" aria-label="批注意见" value={body} maxLength={2000} rows={3} onChange={(event) => setBody(event.target.value)} />
+        <div className="creation-row"><Dropdown trigger={({ toggle, open }) => <Button variant="ghost" size="sm" aria-expanded={open} onClick={toggle}><SeverityIcon value={severity} />{severityLabels[severity]}</Button>}>
+          {(close) => <>{(Object.keys(severityLabels) as CreationComment['severity'][]).map((value) => <DropdownItem key={value} selected={severity === value} icon={<SeverityIcon value={value} />} onClick={() => { setSeverity(value); close() }}>{severityLabels[value]}</DropdownItem>)}</>}
+        </Dropdown><span className="creation-grow" /><Button size="sm" variant="primary" disabled={busy || !body.trim()} onClick={() => {
+          if (!target) return
+          const submitted = body
+          const originalTarget = targetKey
+          void onCommand({ action: 'annotate', revisionId: view.selected.revisionId, target, body: body.trim(), severity }).then((result) => {
+            if (result && mounted.current && targetRef.current === originalTarget) { setBody((current) => current === submitted ? '' : current); onTarget(null) }
+          })
+        }}><Send size={13} />发送</Button></div>
+      </div>}
+    </DisclosureGrid>
   </aside>
 }

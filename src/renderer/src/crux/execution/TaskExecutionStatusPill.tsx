@@ -1,5 +1,6 @@
 import './task-execution.css'
 import { useEffect, useMemo, type JSX } from 'react'
+import { AgentActivityMark } from '@/acp/AgentActivityMark'
 import { useCrux } from '@/crux/store'
 import type { TaskExecutionSession } from '@shared/task-execution-session'
 import { executorDisplayName, pickPreferredTaskSession, statusToneLabel } from '@workspace/collaboration/execution/helpers'
@@ -9,6 +10,16 @@ export interface TaskExecutionStatusPillProps {
   taskId: string
   compact?: boolean
   onClick?: (session: TaskExecutionSession) => void
+}
+
+export function ExecutionStatusLabel({ session, label }: { session: TaskExecutionSession; label: string }): JSX.Element {
+  const working = session.status === 'preparing' || session.status === 'running'
+  return <>
+    <span className="inline-flex size-4 shrink-0 items-center justify-center" aria-hidden="true">
+      {working ? <AgentActivityMark size={16} active /> : <span className="te-status-dot" />}
+    </span>
+    <span key={label} className="my-phase-swap">{label}</span>
+  </>
 }
 
 export function TaskExecutionStatusPill({
@@ -47,22 +58,14 @@ export function TaskExecutionStatusPill({
           onClick(session)
         }}
       >
-        <span
-          className="te-status-dot"
-          data-active={statusInfo.active ? 'true' : undefined}
-        />
-        <span>{label}</span>
+        <ExecutionStatusLabel session={session} label={label} />
       </button>
     )
   }
 
   return (
     <span className="te-tone-pill" data-tone={statusInfo.tone}>
-      <span
-        className="te-status-dot"
-        data-active={statusInfo.active ? 'true' : undefined}
-      />
-      <span>{label}</span>
+      <ExecutionStatusLabel session={session} label={label} />
     </span>
   )
 }

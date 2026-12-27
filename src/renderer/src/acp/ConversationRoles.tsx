@@ -7,7 +7,7 @@ import { useKnowledgeOwner } from '@/knowledge/bridge'
 import { FeedbackNotice } from '@/my/FeedbackNotice'
 import { ModuleLinks } from '@/my/layout/ModuleLinks'
 import { PageContent } from '@/my/layout/PageLayout'
-import { Button, DisclosureGrid, Dropdown, ModalPresence, SearchInput } from '@/my/ui'
+import { Button, DisclosureGrid, Dropdown, LazyStage, ModalPresence, SearchInput } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
 import { conversationRoleRevisionText, type ConversationProjectRole } from '@shared/conversation/project-role'
@@ -29,7 +29,7 @@ export function ConversationRoles({ root, onStart }: {
   const [editor, setEditor] = useState<AcpAgentProfile>()
   const [query, setQuery] = useState('')
   const [showEngines, setShowEngines] = useState(false)
-  const [loading, setLoading] = useState(false)
+  const [loading, setLoading] = useState(hasIpc)
   const [error, setError] = useState('')
   const refresh = useCallback(async (signal: AbortSignal): Promise<void> => {
     setLoading(true)
@@ -105,24 +105,28 @@ export function ConversationRoles({ root, onStart }: {
           <Plus size={15} aria-hidden="true" />创建角色
         </Button>
       </div>
-      {showEngines && <section className="acp-library-engines">
-        <RuntimePanel agents={agents} onChange={setAgents} isCurrent={isCurrent} />
-        <Button size="sm" variant="ghost" className="mt-3" onClick={() => {
-          useApp.getState().setPage('machines')
-        }}>管理自定义执行命令</Button>
-      </section>}
+      <DisclosureGrid open={showEngines} animated={agents.length <= 40}>
+        <section className="acp-library-engines">
+          <RuntimePanel agents={agents} onChange={setAgents} isCurrent={isCurrent} />
+          <Button size="sm" variant="ghost" className="mt-3" onClick={() => {
+            useApp.getState().setPage('machines')
+          }}>管理自定义执行命令</Button>
+        </section>
+      </DisclosureGrid>
       <div className="acp-catalogue-tools">
         <SearchInput value={query} onChange={setQuery} size="sm" placeholder="搜索角色" />
       </div>
       {(error || catalog.error) && <FeedbackNotice variant="bar" title="无法读取角色或引擎" description={error || catalog.error}
         actions={<Button size="sm" variant="outline" onClick={() => setRevision(value => value + 1)}>重试</Button>} />}
-      <div className="acp-agent-grid">{custom.map(renderRole)}</div>
-      {!visible.length && !error && <p className="my-item-description" role="status">
-        {loading ? '正在读取角色…' : filter ? '没有符合条件的角色' : '暂无角色'}
-      </p>}
-      {starter.length > 0 && <StarterRolesDisclosure defaultOpen={!custom.length}>
-        <div className="acp-agent-grid">{starter.map(renderRole)}</div>
-      </StarterRolesDisclosure>}
+      <LazyStage layout="flow" loading={loading && !profiles.length} label="正在读取角色" animateOnlyAfterLoad>
+        <div className="acp-agent-grid">{custom.map(renderRole)}</div>
+        {!visible.length && !error && !catalog.error && <p className="my-item-description" role="status">
+          {filter ? '没有符合条件的角色' : '暂无角色'}
+        </p>}
+        {starter.length > 0 && <StarterRolesDisclosure defaultOpen={!custom.length} count={starter.length}>
+          <div className="acp-agent-grid">{starter.map(renderRole)}</div>
+        </StarterRolesDisclosure>}
+      </LazyStage>
       <ModalPresence value={editor}>{(activeEditor) => <ProfileEditor key={activeEditor.id} initial={activeEditor} isNew={!profiles.some(role => role.id === activeEditor.id)}
         agents={agents} catalog={catalog} root={root} isCurrent={isCurrent}
         onAgentsChange={next => { setAgents(next); void catalog.refresh(true) }} onClose={() => setEditor(undefined)}
@@ -139,15 +143,15 @@ export function ConversationRoles({ root, onStart }: {
   </section>
 }
 
-function StarterRolesDisclosure({ defaultOpen, children }: { defaultOpen: boolean; children: ReactNode }): JSX.Element {
+function StarterRolesDisclosure({ defaultOpen, count, children }: { defaultOpen: boolean; count: number; children: ReactNode }): JSX.Element {
   const [open, setOpen] = useState(defaultOpen)
   return (
     <div className="acp-starter-roles">
       <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+        <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
         <span>预置角色</span>
       </button>
-      <DisclosureGrid open={open}>{children}</DisclosureGrid>
+      <DisclosureGrid open={open} animated={count <= 40}>{children}</DisclosureGrid>
     </div>
   )
 }

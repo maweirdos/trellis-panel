@@ -4,13 +4,14 @@ import {
   GitCommitHorizontal, Loader2, Maximize2, Minimize2, RefreshCw, Search, X
 } from 'lucide-react'
 import {
-  useCallback, useEffect, useMemo, useRef, useState,
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
   type CSSProperties, type JSX, type PointerEvent as ReactPointerEvent, type ReactNode
 } from 'react'
 import { createPortal } from 'react-dom'
 import { api } from '@/api'
 import { projectRootKey } from '@/my/navigation'
-import { Button, CopyMorphIcon, DisclosureGrid, Tooltip } from '@/my/ui'
+import { Button, CopyMorphIcon, DisclosureGrid, LazyStage, Tooltip, useRetainedValue } from '@/my/ui'
+import { InteractionScope } from '@/utils/interaction-scope'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import {
   GIT_HISTORY_LIMIT,
@@ -73,6 +74,7 @@ function extractMatchingTaskIds(text: string, knownTaskIds?: ReadonlySet<string>
 }
 
 function CommitFileDiff({ root, hash, path }: { root: string; hash: string; path: string }): JSX.Element {
+  const [retry, setRetry] = useState(0)
   const [diff, setDiff] = useState<CommitDiff | null>(() => getCachedCommitDiff(root, hash, path))
   const [error, setError] = useState<string | null>(null)
 
@@ -101,7 +103,7 @@ function CommitFileDiff({ root, hash, path }: { root: string; hash: string; path
       }
     })()
     return () => { isCurrent = false }
-  }, [root, hash, path])
+  }, [root, hash, path, retry])
 
   return (
     <div className="my-git-detail-diff-area" aria-label={`提交文件差异 ${path}`}>
@@ -119,14 +121,15 @@ function CommitFileDiff({ root, hash, path }: { root: string; hash: string; path
           </span>
         )}
       </div>
-      {!diff && !error && (
-        <div className="flex items-center gap-2 py-4 text-my-xs text-my-tertiary" role="status">
-          <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-          <span>差异生成中…</span>
-        </div>
-      )}
-      {error && <p className="my-git-notice text-my-warning-text" role="alert">{error}</p>}
-      {diff && <UnifiedDiff value={diff} hideStatsBar hideGitHeader fillHeight />}
+      <LazyStage variant="page" loading={!diff && !error} label="读取文件差异" animateOnlyAfterLoad>
+        {error && (
+          <div className="my-git-notice my-scrollbar flex items-center gap-2 overflow-y-auto text-my-warning-text" role="alert">
+            <span className="min-w-0 flex-1">{error}</span>
+            <Button size="sm" variant="ghost" onClick={() => setRetry((count) => count + 1)}>重试</Button>
+          </div>
+        )}
+        {diff && <UnifiedDiff value={diff} hideStatsBar hideGitHeader fillHeight />}
+      </LazyStage>
     </div>
   )
 }
@@ -158,6 +161,7 @@ function CommitDetails({
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const [bodyExpanded, setBodyExpanded] = useState(false)
+  const [retry, setRetry] = useState(0)
 
   useEffect(() => {
     if (!copied) return
@@ -196,7 +200,7 @@ function CommitDetails({
       }
     })()
     return () => { isCurrent = false }
-  }, [root, hash, onStatsResolved])
+  }, [root, hash, onStatsResolved, retry])
 
   const copyHash = (): void => {
     void navigator.clipboard?.writeText(hash).then(() => setCopied(true)).catch(() => undefined)
@@ -208,13 +212,14 @@ function CommitDetails({
     [detail, knownTaskIds]
   )
   const bodyText = detail?.commit.body?.trim() ?? ''
-  const bodyIsLong = bodyText.length > 140 || bodyText.split('\n').length > 2
+  const bodyLines = bodyText.split('\n').length
+  const bodyIsLong = bodyText.length > 140 || bodyLines > 2
 
   return (
     <div className={clsx('my-git-details-pane', expanded && 'is-expanded')} aria-label="提交详情">
       {onBack && (
         <div className="my-git-detail-backbar">
-          <Button size="sm" variant="ghost" onClick={onBack}>
+          <Button autoFocus size="sm" variant="ghost" onClick={onBack}>
             <ArrowLeft size={13} aria-hidden="true" />
             返回提交历史
           </Button>
@@ -222,15 +227,20 @@ function CommitDetails({
         </div>
       )}
 
-      {!detail && !error && (
-        <div className="flex items-center gap-2 py-6 text-my-xs text-my-tertiary" role="status">
-          <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-          <span>读取提交改动…</span>
-        </div>
-      )}
-      {error && <p className="my-git-notice text-my-warning-text" role="alert">{error}</p>}
-      {detail && (
-        <>
+      <LazyStage
+        variant="page"
+        loading={!detail && !error}
+        label="读取提交改动"
+        animateOnlyAfterLoad
+        contentClassName="my-scrollbar overflow-y-auto"
+      >
+        {error && (
+          <div className="my-git-notice flex items-center gap-2 text-my-warning-text" role="alert">
+            <span className="min-w-0 flex-1">{error}</span>
+            <Button size="sm" variant="ghost" onClick={() => setRetry((count) => count + 1)}>重试</Button>
+          </div>
+        )}
+        {detail && <>
           <header className="my-git-detail-header">
             <div className="flex items-start gap-2">
               <h3 className="min-w-0 flex-1 break-words text-my-sm font-medium text-my-primary">
@@ -276,12 +286,12 @@ function CommitDetails({
                   >
                     <ChevronRight
                       size={12}
-                      className={clsx('transition-transform', bodyExpanded && 'rotate-90')}
+                      className={clsx('transition-transform duration-disclosure ease-standard', bodyExpanded && 'rotate-90')}
                       aria-hidden="true"
                     />
                     <span>{bodyExpanded ? '收起正文' : '提交正文'}</span>
                   </button>
-                  <DisclosureGrid mode="flow" open={bodyExpanded}>
+                  <DisclosureGrid mode="flow" open={bodyExpanded} animated={bodyLines <= 40}>
                     <pre className="my-git-commit-body my-scrollbar mt-1.5 max-h-36 overflow-y-auto">{bodyText}</pre>
                   </DisclosureGrid>
                 </div>
@@ -313,7 +323,7 @@ function CommitDetails({
                 className="my-git-hash-chip"
                 onClick={copyHash}
                 aria-label={copied ? '已复制提交哈希' : `复制完整哈希 ${detail.commit.hash}`}
-                title="点击复制完整提交哈希"
+                title="复制完整提交哈希"
               >
                 <GitCommitHorizontal size={12} aria-hidden="true" />
                 <span className="font-mono">{detail.commit.hash.slice(0, 8)}</span>
@@ -351,7 +361,7 @@ function CommitDetails({
 
           {detail.filesTruncated && (
             <p className="my-git-notice shrink-0 text-my-warning-text" role="status">
-              文件列表达到读取上限，仅显示部分改动文件。
+              文件列表已截断
             </p>
           )}
 
@@ -416,8 +426,8 @@ function CommitDetails({
               {path && <CommitFileDiff key={`${hash}:${path}`} root={root} hash={hash} path={path} />}
             </div>
           )}
-        </>
-      )}
+        </>}
+      </LazyStage>
     </div>
   )
 }
@@ -509,12 +519,12 @@ function RefFilterDropdown({
     <BranchActionsDropdown
       currentLabel={currentLabel}
       ariaLabel={`分支与快捷操作：${currentLabel}`}
-      triggerTitle={`当前查看：${currentLabel}（点击执行快捷操作或按目录树筛选/签出分支）`}
+      triggerTitle={currentLabel}
       ahead={activeRefMeta?.ahead}
       behind={activeRefMeta?.behind}
       disabled={disabled}
       sections={sections}
-      selectedId={selectedRef}
+      selectedId={activeRefMeta?.fullName ?? selectedRef}
       allowAllBranches
       allBranchesSelected={selectedRef === null}
       onSelectAllBranches={() => onSelect(null)}
@@ -574,7 +584,8 @@ export function HistoryView({
   onOpenWorkspace
 }: HistoryViewProps): JSX.Element {
   const [history, setHistory] = useState<HistoryPage | null>(() => getCachedHistory(root, 'HEAD'))
-  const [selectedRef, setSelectedRef] = useState<string | null | typeof ALL_REFS_VALUE>('HEAD')
+  const headerHistory = useRetainedValue(history)
+  const [selectedRef, setSelectedRef] = useState<string | null>('HEAD')
   const [selected, setSelected] = useState<string | null>(null)
   const [detailExpanded, setDetailExpanded] = useState(false)
   const [detailWidthPx, setDetailWidthPx] = useState(savedDetailWidthPx)
@@ -595,6 +606,16 @@ export function HistoryView({
   const initialSettledRef = useRef(onInitialSettled)
   initialSettledRef.current = onInitialSettled
   const bodyRef = useRef<HTMLDivElement | null>(null)
+  const selectedRowRef = useRef<HTMLElement | null>(null)
+
+  useLayoutEffect(() => {
+    if (selected) return
+    const row = selectedRowRef.current
+    selectedRowRef.current = null
+    if (document.activeElement === document.body && row?.isConnected && !row.closest('[inert], [hidden]')) {
+      row.focus({ preventScroll: true })
+    }
+  }, [selected])
   const dragStateRef = useRef<{ startX: number; startWidth: number } | null>(null)
 
   const handleStatsResolved = useCallback((hash: string, stats: GitCommitStats): void => {
@@ -641,18 +662,17 @@ export function HistoryView({
       options?: { force?: boolean; notifyInitial?: boolean }
     ): Promise<void> => {
       const request = ++requestGeneration.current
-      const targetRef =
-        refOverride !== undefined
-          ? refOverride
-          : previous
-            ? previous.selectedRef
-            : selectedRef === ALL_REFS_VALUE
-              ? null
-              : selectedRef
+      const targetRef = previous ? previous.selectedRef : refOverride === undefined ? selectedRef : refOverride
       const activeQuery = (queryOverride !== undefined ? queryOverride : remoteSearch).trim()
       const cacheKey = cacheKeyForRef(targetRef)
       const cachedSnapshot = !previous && !activeQuery ? getCachedHistory(root, cacheKey) : null
 
+      // A new filter can reuse the header, never the previous filter's graph or count.
+      if (!previous && (targetRef !== selectedRef || activeQuery !== remoteSearch)) {
+        if (!cachedSnapshot) setHistory(null)
+        setSelected(null)
+        setDetailExpanded(false)
+      }
       if (cachedSnapshot) {
         setHistory(cachedSnapshot)
         summaryCallbackRef.current?.({
@@ -662,8 +682,8 @@ export function HistoryView({
         })
       }
 
-      if (previous) setIsLoadingMore(true)
-      else setIsLoading(true)
+      setIsLoadingMore(Boolean(previous))
+      setIsLoading(!previous)
       setError(null)
       try {
         const invokeHistory = () =>
@@ -791,13 +811,12 @@ export function HistoryView({
   // Silently reload when workspace commits/switches branches.
   useEffect(() => {
     if (refreshSignal <= 0) return
-    const currentRef = selectedRef === ALL_REFS_VALUE ? null : selectedRef
-    void readPage(null, currentRef, remoteSearch, { force: true })
+    void readPage(null, selectedRef, remoteSearch, { force: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshSignal])
 
   const handleSelectRef = (refFullName: string | null): void => {
-    setSelectedRef(refFullName ?? ALL_REFS_VALUE)
+    setSelectedRef(refFullName)
     setSelected(null)
     setDetailExpanded(false)
     void readPage(null, refFullName, remoteSearch)
@@ -807,8 +826,7 @@ export function HistoryView({
     (term: string): void => {
       const normalized = term.trim()
       setRemoteSearch(normalized)
-      const currentRef = selectedRef === ALL_REFS_VALUE ? null : selectedRef
-      void readPage(null, currentRef, normalized)
+      void readPage(null, selectedRef, normalized)
     },
     [readPage, selectedRef]
   )
@@ -817,8 +835,7 @@ export function HistoryView({
     setSearchInput('')
     if (remoteSearch) {
       setRemoteSearch('')
-      const currentRef = selectedRef === ALL_REFS_VALUE ? null : selectedRef
-      void readPage(null, currentRef, '')
+      void readPage(null, selectedRef, '')
     }
   }, [readPage, remoteSearch, selectedRef])
 
@@ -826,8 +843,7 @@ export function HistoryView({
     setSearchInput(value)
     if (!value.trim() && remoteSearch) {
       setRemoteSearch('')
-      const currentRef = selectedRef === ALL_REFS_VALUE ? null : selectedRef
-      void readPage(null, currentRef, '')
+      void readPage(null, selectedRef, '')
     }
   }
 
@@ -931,6 +947,7 @@ export function HistoryView({
   useEscLayer(selected !== null, {
     kind: 'modal',
     id: `git-history-detail-${root}`,
+    retainUntilInactive: true,
     onClose: () => {
       if (detailExpanded) setDetailExpanded(false)
       else setSelected(null)
@@ -940,7 +957,7 @@ export function HistoryView({
   const hasEmbeddedHeader = embeddedHeaderHost !== undefined
   const headerActions = (
     <>
-      {history && !modalShowingDetail && (
+      {headerHistory && !modalShowingDetail && (
         <div className="my-git-search-box" role="search">
           <Search size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
           <input
@@ -951,6 +968,7 @@ export function HistoryView({
             aria-label="搜索提交、作者或哈希，按 Enter 搜全库"
             onChange={(e) => handleSearchChange(e.target.value)}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return
               if (e.key === 'Enter' && searchInput.trim()) {
                 e.preventDefault()
                 runRemoteSearch(searchInput)
@@ -973,18 +991,18 @@ export function HistoryView({
         </div>
       )}
 
-      {history && (
+      {headerHistory && (
         <RefFilterDropdown
-          refs={history.refs}
-          activeBranch={history.branch}
-          selectedRef={history.selectedRef}
+          refs={headerHistory.refs}
+          activeBranch={headerHistory.branch}
+          selectedRef={history ? history.selectedRef : selectedRef}
           disabled={false}
           quickActions={quickActions}
           onSelect={handleSelectRef}
         />
       )}
 
-      {history && <span className="my-toolbar-divider" aria-hidden="true" />}
+      {headerHistory && <span className="my-toolbar-divider" aria-hidden="true" />}
 
       <div className="my-git-header-tools">
         {canCompact && showListPane && !normalizedSearch && !remoteSearch && (
@@ -1011,10 +1029,10 @@ export function HistoryView({
             disabled={isLoading}
             onClick={() => {
               onAfterRefresh?.()
-              void readPage(null, history?.selectedRef ?? null, remoteSearch, { force: true })
+              void readPage(null, selectedRef, remoteSearch, { force: true })
             }}
           >
-            {isLoading ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+            {isLoading && history ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
           </button>
         </Tooltip>
 
@@ -1032,76 +1050,8 @@ export function HistoryView({
     </>
   )
 
-  const content = (
+  const results = (
     <>
-      {hasEmbeddedHeader ? (
-        embeddedHeaderHost ? createPortal(headerActions, embeddedHeaderHost) : null
-      ) : (
-        <header className="my-git-history-header">
-          {headerLeading ? (
-            <div className="my-git-header-leading">{headerLeading}</div>
-          ) : (
-            <div className="my-git-header-leading">
-              <h2 className="truncate text-my-md font-medium text-my-primary">提交历史</h2>
-              {countDisplay !== null && (
-                <span className="my-git-tab-count tabular-nums" aria-label={`共 ${countDisplay} 条提交`}>
-                  {countDisplay.toLocaleString()}
-                </span>
-              )}
-            </div>
-          )}
-          <div className="my-git-header-trailing">{headerActions}</div>
-        </header>
-      )}
-
-      {subHeader}
-
-      {history && (isLocalFiltering || remoteSearch) && !modalShowingDetail && (
-        <div className="my-git-search-banner" role="status">
-          {remoteSearch ? (
-            <>
-              <span className="truncate text-my-xs text-my-secondary">
-                全库搜索「<strong className="font-medium text-my-primary">{remoteSearch}</strong>」 · {history.commits.length}{history.hasMore ? '+' : ''} 条
-              </span>
-              <button type="button" className="my-git-search-banner-btn ml-auto" onClick={clearSearch}>
-                清除搜索
-              </button>
-            </>
-          ) : (
-            <>
-              <span className="truncate text-my-xs text-my-secondary">
-                当前 {history.commits.length} 条中匹配 <strong className="font-medium text-my-primary tabular-nums">{visibleCommits.length}</strong> 条
-              </span>
-              {history.hasMore && (
-                <button
-                  type="button"
-                  className="my-git-search-banner-btn is-primary"
-                  onClick={() => runRemoteSearch(searchInput)}
-                >
-                  Enter 搜全库{history.totalCount ? `（${history.totalCount.toLocaleString()}）` : ''}
-                </button>
-              )}
-              <button type="button" className="my-git-search-banner-btn ml-auto" onClick={clearSearch}>
-                清除
-              </button>
-            </>
-          )}
-        </div>
-      )}
-
-      {error && (
-        <div className="px-6 pt-3">
-          <p className="my-git-notice text-my-warning-text" role="alert">{error}</p>
-        </div>
-      )}
-
-      {!history && isLoading && (
-        <div className="flex flex-1 items-center justify-center gap-2 py-12 text-my-xs text-my-tertiary" role="status">
-          <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-          <span>读取提交历史…</span>
-        </div>
-      )}
-
       {history && visibleCommits.length === 0 && (
         <div className="flex flex-1 flex-col items-center justify-center gap-2.5 py-12 text-center">
           <GitCommitHorizontal size={22} className="text-my-icon-tertiary" aria-hidden="true" />
@@ -1139,8 +1089,8 @@ export function HistoryView({
               : undefined
           }
         >
-          {showListPane && (
-            <div className="my-git-history-list-pane">
+          <div className="my-git-history-list-pane" hidden={!showListPane}>
+            <InteractionScope active={showListPane}>
               <HistoryGraph
                 key={`${refreshGeneration}:${history.selectedRef ?? 'all'}:${remoteSearch}`}
                 commits={visibleCommits}
@@ -1157,15 +1107,18 @@ export function HistoryView({
                 isLoadingMore={isLoadingMore}
                 collapsedIds={isLocalFiltering || remoteSearch ? new Set() : collapsedIds}
                 resolvedStatsByHash={resolvedStats}
-                onSelect={(hash) => setSelected((prev) => (mode === 'page' && prev === hash ? null : hash))}
+                onSelect={(hash) => {
+                  selectedRowRef.current = bodyRef.current?.querySelector<HTMLElement>(`[data-commit-hash="${hash}"]`) ?? null
+                  setSelected((prev) => (mode === 'page' && prev === hash ? null : hash))
+                }}
                 onSelectUncommitted={onOpenWorkspace}
                 onToggleCollapse={handleToggleCollapse}
                 onLoadMore={() => void readPage(history)}
                 onEnsureCommitStats={ensureCommitStats}
                 onGraphReady={handleGraphReady}
               />
-            </div>
-          )}
+            </InteractionScope>
+          </div>
 
           {mode === 'page' && selected && !detailExpanded && (
             <div
@@ -1207,6 +1160,74 @@ export function HistoryView({
           )}
         </div>
       )}
+    </>
+  )
+
+  const content = (
+    <>
+      {hasEmbeddedHeader ? (
+        embeddedHeaderHost ? createPortal(headerActions, embeddedHeaderHost) : null
+      ) : (
+        <header className="my-git-history-header">
+          {headerLeading ? (
+            <div className="my-git-header-leading">{headerLeading}</div>
+          ) : (
+            <div className="my-git-header-leading">
+              <h2 className="truncate text-my-md font-medium text-my-primary">提交历史</h2>
+              {countDisplay !== null && (
+                <span className="my-git-tab-count tabular-nums" aria-label={`共 ${countDisplay} 条提交`}>
+                  {countDisplay.toLocaleString()}
+                </span>
+              )}
+            </div>
+          )}
+          <div className="my-git-header-trailing">{headerActions}</div>
+        </header>
+      )}
+
+      {subHeader}
+
+      {history && visibleCommits.length > 0 && (isLocalFiltering || remoteSearch) && !modalShowingDetail && (
+        <div className="my-git-search-banner" role="status">
+          {remoteSearch ? (
+            <>
+              <span className="truncate text-my-xs text-my-secondary">
+                全库搜索「<strong className="font-medium text-my-primary">{remoteSearch}</strong>」 · {history.commits.length}{history.hasMore ? '+' : ''} 条
+              </span>
+              <button type="button" className="my-git-search-banner-btn ml-auto" onClick={clearSearch}>
+                清除搜索
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="truncate text-my-xs text-my-secondary">
+                当前 {history.commits.length} 条中匹配 <strong className="font-medium text-my-primary tabular-nums">{visibleCommits.length}</strong> 条
+              </span>
+              {history.hasMore && (
+                <button
+                  type="button"
+                  className="my-git-search-banner-btn is-primary"
+                  onClick={() => runRemoteSearch(searchInput)}
+                >
+                  Enter 搜全库{history.totalCount ? `（${history.totalCount.toLocaleString()}）` : ''}
+                </button>
+              )}
+              <button type="button" className="my-git-search-banner-btn ml-auto" onClick={clearSearch}>
+                清除
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      <LazyStage variant="page" loading={!history && isLoading} label="读取提交历史" animateOnlyAfterLoad>
+        {error && (
+          <div className="px-6 pt-3">
+            <p className="my-git-notice text-my-warning-text" role="alert">{error}</p>
+          </div>
+        )}
+        {results}
+      </LazyStage>
     </>
   )
 

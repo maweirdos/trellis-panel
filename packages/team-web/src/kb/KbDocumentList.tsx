@@ -33,12 +33,10 @@ export interface KbDocumentListProps {
   documents: KbDocument[]
   collections?: readonly KbCollection[]
   showCollectionStrip?: boolean
-  loading: boolean
   viewMode: KbViewMode
   selectedDocId: string | null
   searchQuery: string
   searchResponse: KbSearchResponse | null
-  searching: boolean
   draggingActive?: boolean
   draggingDocId?: string | null
   justLandedIds?: ReadonlySet<string>
@@ -62,12 +60,10 @@ export function KbDocumentList({
   documents,
   collections = [],
   showCollectionStrip = false,
-  loading,
   viewMode,
   selectedDocId,
   searchQuery,
   searchResponse,
-  searching,
   draggingActive = false,
   draggingDocId = null,
   justLandedIds,
@@ -130,7 +126,7 @@ export function KbDocumentList({
                   <span className="tw-kb-col-card-sub">
                     <span>{col.documentCount} 份</span>
                     <span>·</span>
-                    <span>{col.readonly ? '只读同步' : '可拖放归类'}</span>
+                    <span>{col.readonly ? '只读同步' : '可编辑'}</span>
                   </span>
                 </span>
               </button>
@@ -143,15 +139,6 @@ export function KbDocumentList({
 
   // 实时检索结果态
   if (trimmedQuery) {
-    if (searching && !searchResponse) {
-      return (
-        <EmptyState
-          size="compact"
-          icon={<Search size={18} aria-hidden="true" />}
-          title="检索中…"
-        />
-      )
-    }
     const hits = searchResponse?.hits ?? []
     if (!hits.length) {
       return (
@@ -179,6 +166,7 @@ export function KbDocumentList({
                 className="tw-kb-hit-card"
                 onClick={() => onSelectHit(hit)}
                 onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
                     onSelectHit(hit)
@@ -214,10 +202,6 @@ export function KbDocumentList({
         </div>
       </div>
     )
-  }
-
-  if (loading && !documents.length) {
-    return <EmptyState size="compact" title="加载中…" />
   }
 
   if (!documents.length) {
@@ -418,6 +402,7 @@ export function KbDocumentList({
                 onSelectDoc(doc)
               }}
               onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault()
                   onSelectDoc(doc)

@@ -1,8 +1,10 @@
 import './open-artifact.css'
 import { embedArtifact, type EmbeddedArtifact } from '@open-artifact/harness-kit/embed'
-import { ArrowLeft, ExternalLink, Layers, LoaderCircle, Pencil, RefreshCw, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react'
+import { ArrowLeft, ExternalLink, Layers, Pencil, RefreshCw, Trash2 } from 'lucide-react'
+import { useCallback, useContext, useEffect, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
+import { PreviewLoading } from '@/creations/PreviewLoading'
+import { LibraryTitleRef } from '@/creations/library-handoff'
 import { Button, ModalPresence } from '@/my/ui'
 import { OPEN_ARTIFACT_TYPE_CATALOG } from '@shared/open-artifact'
 import { OpenArtifactRenameModal } from './OpenArtifactManageModals'
@@ -59,6 +61,7 @@ export function OpenArtifactFrame({
   onOpenExternal,
   onActionsChange
 }: OpenArtifactFrameProps): JSX.Element {
+  const titleRef = useContext(LibraryTitleRef)
   const iframeRef = useRef<HTMLIFrameElement>(null)
   const embeddedRef = useRef<EmbeddedArtifact | null>(null)
   const editorOriginRef = useRef<string>('')
@@ -360,6 +363,7 @@ export function OpenArtifactFrame({
   const canRename = allowRename && hasIpc && Boolean(api.openArtifact?.rename) && Boolean(artifactId)
   const canOpenExternal = Boolean(safeRawUrl)
   const typeLabel = typeShortLabel(liveType)
+  const loading = !error && (resolving || (!ready && Boolean(safeIframeSrc)))
 
   useEffect(() => {
     onActionsChangeRef.current?.({
@@ -409,7 +413,7 @@ export function OpenArtifactFrame({
               <Layers size={12} aria-hidden="true" />
               <span>{typeLabel}</span>
             </span>
-            <span className="my-item-title oa-frame-title" title={liveTitle}>{liveTitle}</span>
+            <span ref={titleRef} className="my-item-title oa-frame-title creation-detail-title" title={liveTitle}>{liveTitle}</span>
           </div>
           <div className="oa-frame-actions">
             {canRename && (
@@ -466,23 +470,17 @@ export function OpenArtifactFrame({
             title={liveTitle}
             src={safeIframeSrc}
             className="oa-frame-iframe"
+            aria-busy={loading}
+            tabIndex={loading || error ? -1 : undefined}
             allow="clipboard-read; clipboard-write"
             onLoad={() => setReady(true)}
             onError={() => setError('无法连接到本机 Open Artifact 画布服务，请点击重试。')}
           />
         )}
-        {(resolving || (!ready && safeIframeSrc)) && !error && (
-          <div className="oa-frame-overlay" role="status">
-            <LoaderCircle size={20} className="animate-spin motion-reduce:animate-none text-my-secondary" aria-hidden="true" />
-            <span className="my-item-description">
-              {resolving ? '正在连接本机 Open Artifact 服务…' : '正在加载 Open Artifact 交互画布…'}
-            </span>
-          </div>
-        )}
+        <PreviewLoading loading={loading} label={resolving ? '正在连接画布' : '正在加载画布'} />
         {!resolving && !safeIframeSrc && !error && (
           <div className="oa-frame-overlay" role="status">
             <span className="my-item-title">未获取到本机画布地址</span>
-            <span className="my-item-description">Open Artifact 服务可能已重启或端口已变更，请重新连接。</span>
             <Button size="sm" variant="outline" onClick={() => setReloadNonce((n) => n + 1)}>
               重新连接
             </Button>

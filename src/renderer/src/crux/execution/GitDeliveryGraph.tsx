@@ -1,25 +1,56 @@
 import './GitDeliveryGraph.css'
 import { clsx } from 'clsx'
-import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX } from 'react'
+import { memo, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ButtonHTMLAttributes } from 'react'
+import { observeBrandMotion } from '@/my/brand/motion-visibility'
+import { prefersReducedMotion } from '@/my/motion'
+import { ShimmerText, Tooltip } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
 
+export type GitDeliveryPreview = 'preview-adopt' | 'preview-commit' | 'preview-source' | 'preview-push' | 'preview-pr' | 'preview-push-local'
 export type GitDeliveryGraphPhase =
+  | GitDeliveryPreview
   | 'idle'
-  | 'hover-local'
-  | 'hover-commit-local'
-  | 'hover-push'
-  | 'hover-pr'
-  | 'hover-push-local'
   | 'running-local'
+  | 'running-commit'
+  | 'running-source'
+  | 'running-integrate'
+  | 'running-update'
   | 'running-push'
-  | 'running-push-local'
   | 'running-pr'
   | 'in-local'
   | 'committed-local'
   | 'pushed'
-  | 'pr-opened'
+  | 'source-pushed'
   | 'conflict'
+  | 'unverified'
 
-export interface GitDeliveryGraphProps {
+export type BindDeliveryPreview<T> = (phase: T) => ButtonHTMLAttributes<HTMLButtonElement>
+
+export function useDeliveryPreview() {
+  const [pointer, setPointer] = useState<GitDeliveryPreview | null>(null)
+  const [keyboard, setKeyboard] = useState<GitDeliveryPreview | null>(null)
+
+  const bind: BindDeliveryPreview<GitDeliveryPreview | null> = phase => ({
+    onMouseEnter: event => {
+      if (!event.currentTarget.disabled) setPointer(phase)
+    },
+    onMouseLeave: () => setPointer(null),
+    onFocus: event => {
+      if (event.currentTarget.matches(':focus-visible')) {
+        setPointer(null)
+        setKeyboard(phase)
+      }
+    },
+    onBlur: () => setKeyboard(null),
+  })
+  const clear = (): void => {
+    setPointer(null)
+    setKeyboard(null)
+  }
+  return { preview: pointer ?? keyboard, bind, clear }
+}
+
+interface GitDeliveryGraphProps {
   readonly isolation: 'worktree' | 'direct'
   readonly sourceBranch?: string | null
   readonly targetBranch?: string | null
@@ -27,12 +58,8 @@ export interface GitDeliveryGraphProps {
   readonly worktreeHint?: string | null
   readonly fileCount: number
   readonly phase: GitDeliveryGraphPhase
-  readonly statusText?: string
-  readonly originLabel?: string
-  readonly localOnly?: boolean
+  readonly preview: GitDeliveryPreview | null
   readonly compact?: boolean
-  readonly loopPreview?: boolean
-  readonly className?: string
 }
 
 function splitBranchName(rawName: string, maxCore: number): { readonly prefix: string; readonly core: string } {
@@ -49,65 +76,47 @@ function splitBranchName(rawName: string, maxCore: number): { readonly prefix: s
   }
 }
 
-function defaultStatusMeta(
-  isolation: 'worktree' | 'direct',
-  phase: GitDeliveryGraphPhase,
-  fileCount: number,
-): { readonly label: string; readonly tone: '' | 'is-local' | 'is-push' | 'is-pr' | 'is-warn' } {
-  if (isolation === 'direct') {
-    switch (phase) {
-      case 'hover-local':
-      case 'hover-commit-local':
-        return { label: fileCount > 0 ? `本地提交 · ${fileCount}` : '本地提交', tone: 'is-local' }
-      case 'hover-push':
-      case 'hover-push-local':
-        return { label: '提交并推送', tone: 'is-push' }
-      case 'running-local':
-        return { label: '提交中…', tone: 'is-local' }
-      case 'running-push':
-      case 'running-push-local':
-        return { label: '推送中…', tone: 'is-push' }
-      case 'committed-local':
-        return { label: '已本地提交', tone: 'is-local' }
-      case 'pushed':
-        return { label: '已推送', tone: 'is-push' }
-      case 'conflict':
-        return { label: '待处理冲突', tone: 'is-warn' }
-      default:
-        return { label: fileCount > 0 ? `${fileCount} 个未提交` : '工作区干净', tone: '' }
-    }
-  }
+function statusLabel(phase: GitDeliveryGraphPhase, fileCount: number, direct: boolean): string {
   switch (phase) {
-    case 'hover-local':
-      return { label: fileCount > 0 ? `+${fileCount} 未提交` : '合回当前分支', tone: 'is-local' }
-    case 'hover-commit-local':
-      return { label: fileCount > 0 ? `本地提交 · ${fileCount}` : '本地提交', tone: 'is-local' }
-    case 'hover-pr':
-      return { label: '推送分支提 PR', tone: 'is-pr' }
-    case 'hover-push':
-      return { label: '合入并推送', tone: 'is-push' }
-    case 'hover-push-local':
-      return { label: '提交并推送', tone: 'is-push' }
-    case 'running-local':
-      return { label: '合回中…', tone: 'is-local' }
-    case 'running-pr':
-      return { label: '推送分支中…', tone: 'is-pr' }
-    case 'running-push':
-    case 'running-push-local':
-      return { label: '推送中…', tone: 'is-push' }
-    case 'in-local':
-      return { label: fileCount > 0 ? `已落盘 · ${fileCount}` : '已落盘', tone: 'is-local' }
-    case 'committed-local':
-      return { label: '已本地提交', tone: 'is-local' }
-    case 'pushed':
-      return { label: '已合入并推送', tone: 'is-push' }
-    case 'pr-opened':
-      return { label: '已推送待审核', tone: 'is-pr' }
-    case 'conflict':
-      return { label: '合入受阻 · 未推送', tone: 'is-warn' }
-    default:
-      return { label: fileCount > 0 ? '待合入' : '已同步', tone: '' }
+    case 'preview-adopt': return '合回工作区'
+    case 'preview-source': return '提交到任务分支'
+    case 'preview-commit': return '本地提交'
+    case 'preview-push': return direct ? '提交并推送' : '合入并推送'
+    case 'preview-push-local': return '推送到目标'
+    case 'preview-pr': return '推送分支提 PR'
+    case 'running-local': return '合回中…'
+    case 'running-source':
+    case 'running-commit': return '提交中…'
+    case 'running-integrate': return '合入中…'
+    case 'running-update': return '更新中…'
+    case 'running-pr': return '推送源分支中…'
+    case 'running-push': return '推送中…'
+    case 'in-local': return '已合回工作区'
+    case 'committed-local': return '已本地提交'
+    case 'pushed': return '已推送'
+    case 'source-pushed': return '源分支已推送'
+    case 'conflict': return '合入受阻'
+    case 'unverified': return '待核对'
+    case 'idle': return fileCount ? `${fileCount} 个文件` : '无改动'
   }
+}
+
+// 动画只控制装饰点。切换选中路径时重置首演，临时预览退出时直接露出静态终点。
+function PreviewPoint({ phase, path, tone }: { phase: GitDeliveryGraphPhase; path: string; tone: string }): JSX.Element {
+  const [intro, setIntro] = useState(() => !document.hidden && !prefersReducedMotion())
+  return (
+    <circle
+      key={phase}
+      className={clsx('crux-gdg-mover', tone)}
+      style={{ offsetPath: `path('${path}')` }}
+      r={4}
+      data-intro={intro || undefined}
+      onAnimationStart={event => {
+        if (event.animationName === 'crux-gdg-replay') setIntro(false)
+      }}
+      onAnimationEnd={() => setIntro(false)}
+    />
+  )
 }
 
 export const GitDeliveryGraph = memo(function GitDeliveryGraph({
@@ -117,24 +126,25 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
   remoteName,
   worktreeHint,
   fileCount,
-  phase,
-  statusText,
-  originLabel,
-  localOnly = false,
+  phase: currentPhase,
+  preview,
   compact = false,
-  loopPreview = true,
-  className,
 }: GitDeliveryGraphProps): JSX.Element {
+  const phase = preview ?? currentPhase
+  const active = useInteractionActive()
+  const graphRef = useRef<HTMLDivElement>(null)
   const uid = useId().replace(/:/g, '')
   const railRef = useRef<HTMLDivElement | null>(null)
   const [railWidth, setRailWidth] = useState(440)
-  const [graphHovered, setGraphHovered] = useState(false)
+  useLayoutEffect(() => {
+    if (active && graphRef.current) return observeBrandMotion(graphRef.current)
+  }, [active])
 
   useLayoutEffect(() => {
     const node = railRef.current
     if (!node) return
     const measure = (): void => {
-      const next = Math.max(260, Math.round(node.getBoundingClientRect().width || 440))
+      const next = Math.max(260, node.clientWidth)
       setRailWidth(prev => (prev === next ? prev : next))
     }
     measure()
@@ -145,9 +155,9 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
   }, [])
 
   const isDirect = isolation === 'direct'
-  const effectiveSource = sourceBranch?.trim() || 'worktree'
-  const effectiveTarget = targetBranch?.trim() || effectiveSource
-  const effectiveRemote = remoteName?.trim() || 'origin'
+  const effectiveSource = sourceBranch?.trim() || '任务副本'
+  const effectiveTarget = targetBranch?.trim() || '目标分支待核对'
+  const effectiveRemote = remoteName?.trim() || '远端'
 
   const maxCoreChars = railWidth >= 420 ? 28 : railWidth >= 340 ? 20 : 14
   const sourceParts = useMemo(() => splitBranchName(effectiveSource, maxCoreChars), [effectiveSource, maxCoreChars])
@@ -162,10 +172,10 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
       const yTop = 9
       const yBot = 31
       const xBase = 16
-      const xWtNode1 = localOnly ? Math.max(48, Math.round(W * 0.14)) : 48
-      const xHead = Math.round(W * (localOnly ? 0.44 : 0.35))
-      const xWtTip = Math.round(W * (localOnly ? 0.57 : 0.47))
-      const xMerge = localOnly ? W - 22 : Math.round(W * 0.65)
+      const xWtNode1 = compact ? Math.max(48, Math.round(W * 0.14)) : 48
+      const xHead = Math.round(W * (compact ? 0.44 : 0.35))
+      const xWtTip = Math.round(W * (compact ? 0.57 : 0.47))
+      const xMerge = compact ? W - 22 : Math.round(W * 0.65)
       const xPrRemote = Math.min(Math.round(W * 0.80), xCloud - 46)
       const xPushStart = xMerge + 10
       const xPushEnd = xCloud - 16
@@ -185,7 +195,7 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
       const prArrowD = `M ${prArcEndX - 4.5} ${prArcEndY - 3} L ${prArcEndX} ${prArcEndY} L ${prArcEndX - 4.5} ${prArcEndY + 2.8}`
 
       const fullLocalD = `M ${xWtTip} ${yTop} C ${c1x} ${yTop}, ${c2x} ${yBot}, ${xMerge} ${yBot}`
-      const fullHeadD = `M ${xHead} ${yBot} L ${xMerge} ${yBot}`
+      const fullSourceD = `M ${xWtNode1} ${yTop} L ${xWtTip} ${yTop}`
       const fullPushD = `M ${xWtTip} ${yTop} C ${c1x} ${yTop}, ${c2x} ${yBot}, ${xMerge} ${yBot} L ${xCloud - 12} ${yBot}`
       const fullPrD = `M ${xWtTip} ${yTop} L ${xPrRemote} ${yTop}`
       const fullPushLocalD = `M ${xMerge} ${yBot} L ${xCloud - 12} ${yBot}`
@@ -199,7 +209,7 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
         workSpanD: `M ${xWtNode1 + 7} ${yTop} L ${xWtTip - 9} ${yTop}`,
         mergeD, pushD, prPushD, prArcD, prArrowD,
         guardD: `M ${xGuard - 3.5} ${yBot - 3.5} L ${xGuard + 3.5} ${yBot + 3.5} M ${xGuard + 3.5} ${yBot - 3.5} L ${xGuard - 3.5} ${yBot + 3.5}`,
-        fullLocalD, fullHeadD, fullPushD, fullPrD, fullPushLocalD,
+        fullLocalD, fullSourceD, fullPushD, fullPrD, fullPushLocalD,
         checkD: `M ${xMerge - 2.8} ${yBot + 0.2} L ${xMerge - 0.8} ${yBot + 2.2} L ${xMerge + 3.1} ${yBot - 2.1}`,
         bangStemD: `M ${xMerge} ${yBot - 2.8} L ${xMerge} ${yBot + 0.6}`,
         prCheckD: `M ${xPrRemote - 2.4} ${yTop + 0.1} L ${xPrRemote - 0.7} ${yTop + 1.8} L ${xPrRemote + 2.6} ${yTop - 1.8}`,
@@ -225,7 +235,8 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
       W, H, yTop: 9, yBot: yMid, xBase, xWtNode1: 0, xHead, xWtTip: xHead, xMerge: xWork, xPrRemote: 0, xCloud, yCloud, xGuard, prMidX: 0, prMidY: 0,
       mainInD: '', mainMidD: '', mainAdvD: '', workForkD: '', workSpanD: '', mergeD: '', pushD: '', prPushD: '', prArcD: '', prArrowD: '',
       guardD: `M ${xGuard - 3.5} ${yMid - 3.5} L ${xGuard + 3.5} ${yMid + 3.5} M ${xGuard + 3.5} ${yMid - 3.5} L ${xGuard - 3.5} ${yMid + 3.5}`,
-      fullLocalD: '', fullHeadD: '', fullPushD: '', fullPrD: '', fullPushLocalD: '', checkD: '',
+      fullLocalD: '', fullSourceD: '', fullPushD: '', fullPrD: '', checkD: '',
+      fullPushLocalD: `M ${xWork} ${yMid} L ${xCloud - 12} ${yMid}`,
       bangStemD: `M ${xWork} ${yMid - 2.8} L ${xWork} ${yMid + 0.6}`,
       prCheckD: '',
       directMainD: `M ${xBase + 8} ${yMid} L ${xHead - 9} ${yMid}`,
@@ -237,134 +248,87 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
       xWork,
       yMid,
     }
-  }, [isDirect, localOnly, railWidth])
+  }, [isDirect, compact, railWidth])
 
-  // Derive visual states from phase
-  const isWorktreeSettled = !isDirect && (phase === 'in-local' || phase === 'hover-push-local' || phase === 'running-push-local' || phase === 'pushed')
-  const isPrMode = !isDirect && (phase === 'hover-pr' || phase === 'running-pr' || phase === 'pr-opened')
-  const isPushMode = phase === 'hover-push' || phase === 'hover-push-local' || phase === 'running-push' || phase === 'running-push-local' || phase === 'pushed'
-  const isLocalCommit = phase === 'hover-commit-local' || phase === 'committed-local'
-  const isLocalUncommitted = phase === 'hover-local' || phase === 'running-local' || phase === 'in-local'
+  const isRunning = phase.startsWith('running-')
+  const isPreview = phase.startsWith('preview-')
+  const isPrMode = phase === 'preview-pr' || phase === 'running-pr' || phase === 'source-pushed'
+  const isPushMode = phase === 'preview-push' || phase === 'preview-push-local' || phase === 'running-push' || phase === 'pushed'
+  const isSourceCommit = phase === 'preview-source' || phase === 'running-source'
+  const isLocalCommit = phase === 'preview-commit' || phase === 'running-commit' || phase === 'committed-local'
+  const isLocalUncommitted = phase === 'preview-adopt' || phase === 'running-local' || phase === 'running-integrate' || phase === 'in-local'
   const isLocalOnly = isLocalUncommitted || isLocalCommit
   const isConflict = phase === 'conflict'
-  const isHeadAdvanced = isDirect
-    ? (phase === 'hover-local' || phase === 'hover-commit-local' || phase === 'hover-push' || phase === 'running-local' || phase === 'running-push' || phase === 'committed-local' || phase === 'pushed')
-    : (isPushMode || isLocalCommit)
-
-  const isRunning = phase === 'running-local'
-    || phase === 'running-push'
-    || phase === 'running-push-local'
-    || phase === 'running-pr'
-  const isLooping = isRunning || loopPreview || graphHovered
-  const railMotionClass = clsx(
-    'crux-gdg-rail',
-    !isLooping && 'is-once',
-    !isDirect && (phase === 'hover-local' || phase === 'hover-commit-local') && 'is-preview-local',
-    !isDirect && phase === 'hover-push' && 'is-preview-push',
-    !isDirect && phase === 'hover-pr' && 'is-preview-pr',
-    !isDirect && phase === 'hover-push-local' && 'is-preview-push-local',
-    !isDirect && phase === 'running-local' && 'is-run-local',
-    !isDirect && phase === 'running-push' && 'is-run-push',
-    !isDirect && phase === 'running-pr' && 'is-run-pr',
-    !isDirect && phase === 'running-push-local' && 'is-run-push-local',
-    isDirect && (phase === 'hover-local' || phase === 'hover-commit-local') && 'is-preview-direct-local',
-    isDirect && (phase === 'hover-push' || phase === 'hover-push-local') && 'is-preview-direct-push',
-    isDirect && phase === 'running-local' && 'is-run-direct-local',
-    isDirect && (phase === 'running-push' || phase === 'running-push-local') && 'is-run-direct-push',
+  const isHeadAdvanced = phase === 'committed-local' || phase === 'pushed'
+  const isWorktreeSettled = currentPhase === 'in-local' || phase === 'pushed'
+  const tone = clsx({
+    'is-warn': isConflict || phase === 'unverified',
+    'is-pr': isPrMode,
+    'is-push': isPushMode,
+    'is-local': isLocalOnly || isSourceCommit || phase === 'running-update',
+  })
+  const label = statusLabel(phase, fileCount, isDirect)
+  const remoteState = clsx(
+    (isLocalOnly || isSourceCommit || isConflict) && 'is-dim',
+    isPushMode && (phase === 'pushed' ? 'is-done' : 'is-push'),
+    isPrMode && 'is-pr',
   )
 
-  const railStyle = useMemo<CSSProperties>(() => {
-    const vars: Record<string, string> = isDirect
-      ? {
-          '--crux-gdg-path-direct-local': `path('${geom.directLocalD}')`,
-          '--crux-gdg-path-direct-push': `path('${geom.directFullPushD}')`,
-        }
-      : {
-          '--crux-gdg-path-local': `path('${geom.fullLocalD}')`,
-          '--crux-gdg-path-head': `path('${geom.fullHeadD}')`,
-          '--crux-gdg-path-push': `path('${geom.fullPushD}')`,
-          '--crux-gdg-path-pr': `path('${geom.fullPrD}')`,
-          '--crux-gdg-path-push-local': `path('${geom.fullPushLocalD}')`,
-        }
-    return vars as CSSProperties
-  }, [geom, isDirect])
-
-  const fallbackStatus = defaultStatusMeta(isolation, phase, fileCount)
-  const resolvedStatus = statusText ?? fallbackStatus.label
-  const resolvedOriginText = originLabel
-    ?? (phase === 'pushed'
-      ? `${effectiveRemote} · 已同步`
-      : phase === 'pr-opened'
-        ? `${effectiveRemote} · 待审核`
-        : phase === 'hover-pr'
-          ? `${effectiveRemote} · 待审核`
-          : effectiveRemote)
+  // 仅预演让提交点沿真实路径移动。执行中的未知进度由状态文字表达。
+  const previewPath = (() => {
+    if (!isPreview) return
+    if (isDirect) {
+      if (phase === 'preview-push-local') return geom.fullPushLocalD
+      return isPushMode ? geom.directFullPushD : geom.directLocalD
+    }
+    if (isSourceCommit) return geom.fullSourceD
+    if (isPrMode) return geom.fullPrD
+    if (phase === 'preview-push-local') return geom.fullPushLocalD
+    return isPushMode ? geom.fullPushD : geom.fullLocalD
+  })()
 
   const gradMergeLocalId = `gdg-ml-${uid}`
   const gradMergePushId = `gdg-mp-${uid}`
   const gradTrunkPushId = `gdg-tp-${uid}`
   const gradPrPushId = `gdg-pp-${uid}`
-  const gradCometLocalId = `gdg-cl-${uid}`
-  const gradCometPushId = `gdg-cp-${uid}`
-  const gradCometPrId = `gdg-cpr-${uid}`
-  const gradCometDirectPushId = `gdg-cdp-${uid}`
-
-  const cloudClass = clsx(
-    'crux-gdg-cloud',
-    (isLocalOnly || isConflict) && 'is-dim',
-    (phase === 'hover-push' || phase === 'hover-push-local' || phase === 'running-push' || phase === 'running-push-local') && 'is-push',
-    phase === 'pushed' && 'is-done',
-    isPrMode && 'is-pr',
-  )
-
-  const originClass = clsx(
-    'crux-gdg-origin',
-    (isLocalOnly || isConflict) && 'is-dim',
-    (phase === 'hover-push' || phase === 'hover-push-local' || phase === 'running-push' || phase === 'running-push-local') && 'is-push',
-    phase === 'pushed' && 'is-done',
-    isPrMode && 'is-pr',
-  )
+  const branchLabels = [!isDirect && effectiveSource, effectiveTarget, !compact && effectiveRemote, label, worktreeHint].filter(Boolean)
 
   return (
     <div
-      className={clsx('crux-gdg', isDirect && 'is-direct', compact && 'is-compact', className)}
-      aria-label="分支合并与推送流向"
-      onMouseEnter={() => setGraphHovered(true)}
-      onMouseLeave={() => setGraphHovered(false)}
+      ref={graphRef}
+      className={clsx('crux-gdg', isDirect && 'is-direct', compact && 'is-compact')}
+      role="img"
+      aria-label={branchLabels.join(' · ')}
+      tabIndex={currentPhase.startsWith('preview-') ? 0 : undefined}
+      data-motion="paused"
+      data-preview={isPreview || isRunning || undefined}
+      data-loop={Boolean(preview) || undefined}
     >
       {/* Band 1: Worktree source branch + live state pill */}
       <div className="crux-gdg-top">
         {!isDirect && (
-          <div className={clsx('crux-gdg-ident', isWorktreeSettled && 'is-settled')}>
-            <span className="crux-gdg-swatch is-lane-1" aria-hidden="true" />
-            <span className="crux-gdg-branch">
-              {sourceParts.prefix && <span className="crux-gdg-branch-prefix">{sourceParts.prefix}</span>}
-              <span className="crux-gdg-branch-core">{sourceParts.core}</span>
+          <Tooltip label={[effectiveSource, worktreeHint].filter(Boolean).join(' · ')} wrap>
+            <span className={clsx('crux-gdg-ident', isWorktreeSettled && 'is-settled')}>
+              <span className="crux-gdg-swatch is-lane-1" aria-hidden="true" />
+              <span className="crux-gdg-branch">
+                {sourceParts.prefix && <span className="crux-gdg-branch-prefix">{sourceParts.prefix}</span>}
+                <span className="crux-gdg-branch-core">{sourceParts.core}</span>
+              </span>
+              <span className={clsx('crux-gdg-pill', isWorktreeSettled ? 'is-done' : isPrMode ? 'is-pr' : 'is-work')}>
+                {isWorktreeSettled || phase === 'source-pushed' ? '✓' : fileCount}
+              </span>
             </span>
-            <span className={clsx('crux-gdg-pill', isWorktreeSettled ? 'is-done' : isPrMode ? 'is-pr' : 'is-work')}>
-              {isWorktreeSettled || phase === 'pr-opened' ? '✓' : fileCount}
-            </span>
-            <div className="crux-gdg-tip" role="tooltip">
-              <div className="crux-gdg-tip-row">
-                <span className="crux-gdg-tip-key">分支</span>
-                <span>{effectiveSource}</span>
-              </div>
-              {worktreeHint && (
-                <div className="crux-gdg-tip-row">
-                  <span className="crux-gdg-tip-key">Worktree</span>
-                  <span>{worktreeHint}</span>
-                </div>
-              )}
-            </div>
-          </div>
+          </Tooltip>
         )}
-        <span key={`${phase}:${resolvedStatus}`} className={clsx('crux-gdg-status', fallbackStatus.tone)}>
-          {resolvedStatus}
+        <span className={clsx('crux-gdg-status', tone)}>
+          <span key={label} className="my-phase-swap">
+            <ShimmerText active={active && isRunning}>{label}</ShimmerText>
+          </span>
         </span>
       </div>
 
       {/* Band 2: Native Crux Metro Git Graph */}
-      <div ref={railRef} className={railMotionClass} style={railStyle}>
+      <div ref={railRef} className="crux-gdg-rail">
         <svg className="crux-gdg-svg" viewBox={`0 0 ${geom.W} ${geom.H}`} aria-hidden="true">
           <defs>
             <linearGradient id={gradMergeLocalId} gradientUnits="userSpaceOnUse" x1={geom.xWtTip} y1={geom.yTop} x2={geom.xMerge} y2={geom.yBot}>
@@ -386,26 +350,6 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
               <stop offset="0%" stopColor="var(--my-git-lane-1)" />
               <stop offset="55%" stopColor="var(--my-git-lane-4)" />
               <stop offset="100%" stopColor="var(--my-git-lane-4)" />
-            </linearGradient>
-            <linearGradient id={gradCometLocalId} gradientUnits="userSpaceOnUse" x1={geom.xWtTip} y1={geom.yTop} x2={geom.xMerge} y2={geom.yBot}>
-              <stop offset="0%" stopColor="var(--my-git-lane-1)" stopOpacity="0.18" />
-              <stop offset="55%" stopColor="var(--my-git-lane-0)" stopOpacity="0.58" />
-              <stop offset="100%" stopColor="var(--my-git-lane-0)" stopOpacity="0.92" />
-            </linearGradient>
-            <linearGradient id={gradCometPushId} gradientUnits="userSpaceOnUse" x1={geom.xWtTip} y1={geom.yTop} x2={geom.xCloud} y2={geom.yBot}>
-              <stop offset="0%" stopColor="var(--my-git-lane-1)" stopOpacity="0.18" />
-              <stop offset="50%" stopColor="var(--my-git-lane-3)" stopOpacity="0.58" />
-              <stop offset="100%" stopColor="var(--my-git-lane-3)" stopOpacity="0.92" />
-            </linearGradient>
-            <linearGradient id={gradCometPrId} gradientUnits="userSpaceOnUse" x1={geom.xWtTip} y1={geom.yTop} x2={geom.xPrRemote} y2={geom.yTop}>
-              <stop offset="0%" stopColor="var(--my-git-lane-1)" stopOpacity="0.18" />
-              <stop offset="55%" stopColor="var(--my-git-lane-4)" stopOpacity="0.6" />
-              <stop offset="100%" stopColor="var(--my-git-lane-4)" stopOpacity="0.95" />
-            </linearGradient>
-            <linearGradient id={gradCometDirectPushId} gradientUnits="userSpaceOnUse" x1={geom.xHead} y1={geom.yMid} x2={geom.xCloud} y2={geom.yMid}>
-              <stop offset="0%" stopColor="var(--my-git-lane-0)" stopOpacity="0.2" />
-              <stop offset="50%" stopColor="var(--my-git-lane-3)" stopOpacity="0.6" />
-              <stop offset="100%" stopColor="var(--my-git-lane-3)" stopOpacity="0.95" />
             </linearGradient>
           </defs>
 
@@ -459,7 +403,7 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
               />
 
               {/* Push rail & PR remote (omitted in local-only adoption view) */}
-              {!localOnly && (
+              {!compact && (
                 <>
                   <path
                     className={clsx(
@@ -473,7 +417,6 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
                     className={clsx(
                       'crux-gdg-draw-push',
                       isPushMode && 'is-active',
-                      (phase === 'hover-push-local' || phase === 'running-push-local' || phase === 'pushed') && 'is-instant',
                     )}
                     pathLength={100}
                     d={geom.pushD}
@@ -495,14 +438,6 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
                 </>
               )}
 
-              {/* Synced comet tails */}
-              <g key={`comets-${phase}`}>
-                <path className="crux-gdg-comet crux-gdg-comet-local" stroke={`url(#${gradCometLocalId})`} pathLength={100} d={geom.fullLocalD} />
-                <path className="crux-gdg-comet crux-gdg-comet-push" stroke={`url(#${gradCometPushId})`} pathLength={100} d={geom.fullPushD} />
-                <path className="crux-gdg-comet crux-gdg-comet-pr" stroke={`url(#${gradCometPrId})`} pathLength={100} d={geom.fullPrD} />
-                <path className="crux-gdg-comet crux-gdg-comet-push-local" stroke={`url(#${gradCometPushId})`} pathLength={100} d={geom.fullPushLocalD} />
-              </g>
-
               {/* Base commit & HEAD */}
               <circle className="crux-gdg-halo-0" cx={geom.xBase} cy={geom.yBot} r={6.5} />
               <circle className="crux-gdg-core-0" cx={geom.xBase} cy={geom.yBot} r={3.1} />
@@ -516,7 +451,6 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
 
               {/* Target Merge Junction Node */}
               <g>
-                <circle className="crux-gdg-ripple" cx={geom.xMerge} cy={geom.yBot} r={6.5} />
                 <circle
                   className={clsx(
                     'crux-gdg-target-halo',
@@ -535,13 +469,13 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
                   r={5.2}
                 />
                 <circle
-                  className={clsx('crux-gdg-target-uncommitted', (phase === 'hover-local' || phase === 'running-local' || phase === 'in-local') && 'is-visible')}
+                  className={clsx('crux-gdg-target-uncommitted', isLocalUncommitted && 'is-visible')}
                   cx={geom.xMerge}
                   cy={geom.yBot}
                   r={5.6}
                 />
                 <circle
-                  className={clsx('crux-gdg-target-dot', (phase === 'hover-local' || phase === 'in-local') && 'is-visible')}
+                  className={clsx('crux-gdg-target-dot', phase === 'in-local' && 'is-visible')}
                   cx={geom.xMerge}
                   cy={geom.yBot}
                   r={2}
@@ -560,7 +494,7 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
                 <path
                   className={clsx(
                     'crux-gdg-check',
-                    (phase === 'committed-local' || phase === 'running-push' || phase === 'running-push-local' || phase === 'pushed') && 'is-drawn',
+                    isHeadAdvanced && 'is-drawn',
                   )}
                   d={geom.checkD}
                 />
@@ -571,12 +505,11 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
               </g>
 
               {/* Remote PR branch node */}
-              {!localOnly && (
+              {!compact && (
                 <g className={clsx('crux-gdg-pr-node', isPrMode && 'is-visible')}>
-                  <circle className="crux-gdg-pr-ripple" cx={geom.xPrRemote} cy={geom.yTop} r={6} />
                   <circle className="crux-gdg-pr-halo" cx={geom.xPrRemote} cy={geom.yTop} r={8.5} />
                   <circle className="crux-gdg-pr-disc" cx={geom.xPrRemote} cy={geom.yTop} r={5.2} />
-                  <path className={clsx('crux-gdg-check', phase === 'pr-opened' && 'is-drawn')} d={geom.prCheckD} />
+                  <path className={clsx('crux-gdg-check', phase === 'source-pushed' && 'is-drawn')} d={geom.prCheckD} />
                 </g>
               )}
             </g>
@@ -585,14 +518,14 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
               {/* Direct Single-Lane Topology */}
               <path className="crux-gdg-lane-main" d={geom.directMainD} />
               <path
-                className={clsx('crux-gdg-lane-uncommitted', !isHeadAdvanced && 'is-visible')}
+                className={clsx('crux-gdg-lane-uncommitted', !isHeadAdvanced && !isLocalCommit && !isPushMode && 'is-visible')}
                 d={geom.directHeadToWorkD}
               />
               <path
                 className={clsx(
                   'crux-gdg-draw',
-                  isHeadAdvanced && 'is-active',
-                  (phase === 'hover-local' || phase === 'hover-commit-local' || phase === 'running-local' || phase === 'committed-local') && 'is-trunk-local',
+                  (isLocalCommit || isPushMode) && 'is-active',
+                  isLocalCommit && 'is-trunk-local',
                 )}
                 stroke={isPushMode ? `url(#${gradTrunkPushId})` : undefined}
                 pathLength={100}
@@ -603,41 +536,35 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
                 className={clsx(
                   'crux-gdg-lane-guide',
                   isPushMode && 'is-hidden',
-                  (phase === 'hover-local' || phase === 'hover-commit-local' || phase === 'running-local' || phase === 'committed-local') && 'is-dim',
+                  isLocalCommit && 'is-dim',
                 )}
                 d={geom.directPushD}
               />
               <path
-                className={clsx('crux-gdg-draw-push', isPushMode && 'is-active', phase === 'pushed' && 'is-instant')}
+                className={clsx('crux-gdg-draw-push', isPushMode && 'is-active')}
                 pathLength={100}
                 d={geom.directPushD}
               />
               <path className={clsx('crux-gdg-guard', isConflict && 'is-visible')} d={geom.guardD} />
-
-              <g key={`direct-comets-${phase}`}>
-                <path className="crux-gdg-comet crux-gdg-comet-direct-local" stroke="var(--my-git-lane-0)" pathLength={100} d={geom.directLocalD} />
-                <path className="crux-gdg-comet crux-gdg-comet-direct-push" stroke={`url(#${gradCometDirectPushId})`} pathLength={100} d={geom.directFullPushD} />
-              </g>
 
               <circle className="crux-gdg-halo-0" cx={geom.xBase} cy={geom.yMid} r={6.5} />
               <circle className="crux-gdg-core-0" cx={geom.xBase} cy={geom.yMid} r={3.1} />
               <circle className="crux-gdg-halo-0" cx={geom.xHead} cy={geom.yMid} r={6.5} style={{ opacity: isHeadAdvanced ? 1 : 0 }} />
               <circle className={clsx('crux-gdg-head-ring', isHeadAdvanced && 'is-past')} cx={geom.xHead} cy={geom.yMid} r={5.2} />
 
-              <circle className="crux-gdg-ripple" cx={geom.xWork} cy={geom.yMid} r={6.5} />
               <circle
                 className={clsx('crux-gdg-target-halo', isPushMode ? 'is-push' : isConflict ? 'is-warn' : 'is-local')}
                 cx={geom.xWork}
                 cy={geom.yMid}
                 r={9.5}
               />
-              <circle className={clsx('crux-gdg-target-uncommitted', !isHeadAdvanced && !isConflict && 'is-visible')} cx={geom.xWork} cy={geom.yMid} r={5.6} />
-              <circle className={clsx('crux-gdg-target-dot', !isHeadAdvanced && !isConflict && 'is-visible')} cx={geom.xWork} cy={geom.yMid} r={2} />
+              <circle className={clsx('crux-gdg-target-uncommitted', !isConflict && !isLocalCommit && !isPushMode && 'is-visible')} cx={geom.xWork} cy={geom.yMid} r={5.6} />
+              <circle className={clsx('crux-gdg-target-dot', !isConflict && !isLocalCommit && !isPushMode && 'is-visible')} cx={geom.xWork} cy={geom.yMid} r={2} />
               <circle
                 className={clsx(
                   'crux-gdg-target-commit',
-                  (isHeadAdvanced || isConflict) && 'is-visible',
-                  (phase === 'hover-local' || phase === 'hover-commit-local' || phase === 'running-local' || phase === 'committed-local') && 'is-local',
+                  (isPushMode || isLocalCommit || isConflict) && 'is-visible',
+                  isLocalCommit && 'is-local',
                   isConflict && 'is-warn',
                 )}
                 cx={geom.xWork}
@@ -645,7 +572,7 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
                 r={6.2}
               />
               <path
-                className={clsx('crux-gdg-check', (phase === 'committed-local' || phase === 'running-push' || phase === 'pushed') && 'is-drawn')}
+                className={clsx('crux-gdg-check', isHeadAdvanced && 'is-drawn')}
                 d={geom.directCheckD}
               />
               <g className={clsx('crux-gdg-bang', isConflict && 'is-visible')}>
@@ -655,24 +582,13 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
             </g>
           )}
 
-          {/* Kinetic traveling orbs (keyed by phase so every mode switch plays 1 crisp sweep cleanly) */}
-          <g key={`movers-${phase}`}>
-            {!isDirect && (
-              <g className="crux-gdg-mover-base">
-                <circle className="crux-gdg-mover-cutout" cx={0} cy={0} r={4.1} />
-                <circle className="crux-gdg-mover-core" cx={0} cy={0} r={2.3} />
-              </g>
-            )}
-            <g className="crux-gdg-mover">
-              <circle className="crux-gdg-mover-cutout" cx={0} cy={0} r={5.2} />
-              <circle className="crux-gdg-mover-core" cx={0} cy={0} r={3.2} />
-            </g>
-          </g>
+          {previewPath && (
+            <PreviewPoint key={currentPhase} phase={phase} path={previewPath} tone={tone} />
+          )}
 
           {/* Remote Cloud Endpoint (hidden in local-only adoption view) */}
-          {!localOnly && (
-            <g className={cloudClass} transform={`translate(${geom.xCloud}, ${geom.yCloud})`}>
-              <circle className="crux-gdg-cloud-ripple" cx={0} cy={0} r={11.5} />
+          {!compact && (
+            <g className={clsx('crux-gdg-cloud', remoteState)} transform={`translate(${geom.xCloud}, ${geom.yCloud})`}>
               <circle className="crux-gdg-cloud-ring" cx={0} cy={0} r={11.5} />
               <g transform="translate(-8, -8)">
                 <svg width={16} height={16} viewBox="0 0 24 24">
@@ -697,9 +613,9 @@ export const GitDeliveryGraph = memo(function GitDeliveryGraph({
             {targetParts.prefix && <span className="crux-gdg-branch-prefix">{targetParts.prefix}</span>}
             <span className="crux-gdg-branch-core">{targetParts.core}</span>
           </span>
-          <span className="crux-gdg-pill is-head">当前分支</span>
+          {targetBranch && <span className="crux-gdg-pill is-head">目标分支</span>}
         </div>
-        {!localOnly && <span className={originClass}>{resolvedOriginText}</span>}
+        {!compact && <span className={clsx('crux-gdg-origin', remoteState)} title={effectiveRemote}>{effectiveRemote}</span>}
       </div>
     </div>
   )

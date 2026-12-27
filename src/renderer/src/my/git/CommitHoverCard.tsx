@@ -1,7 +1,7 @@
 import { GitBranch } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
-import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
+import { usePresence } from '@/my/motion'
 import { CopyMorphIcon } from '@/my/ui'
 import type { GitCommitStats, GitHistoryCommit, GitHistoryRef, GitHistoryUncommitted } from '@shared/git-readonly'
 import { CommitAvatar, primaryAiCoAuthor } from './CommitAvatar'
@@ -41,7 +41,7 @@ export function CommitHoverCard({
   onPointerLeave: () => void
 }): JSX.Element | null {
   const active = Boolean(target && portalRoot)
-  const presence = usePresence(active, MOTION_POP_EXIT_MS)
+  const presence = usePresence(active)
   const retainedRef = useRef<HoverCardTarget | null>(null)
   const rootRef = useRef<HTMLElement | null>(null)
   if (target) retainedRef.current = target

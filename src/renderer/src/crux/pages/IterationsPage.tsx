@@ -1,12 +1,12 @@
 import { ArrowDownToLine, CheckCheck, ChevronRight, Download, GitBranch, Loader2, Pencil, Play, Plus } from 'lucide-react'
-import { useRef, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { api } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
 import { useCrux, statusOf, isTriagePending } from '@/crux/store'
 import { Field, inputClass, textareaClass, StatusBadge, formatCollaborationTime, Select } from '@/crux/ui'
 import { JiraVersionPullModal } from '@/external-work/JiraVersionPullModal'
 import { useExternalWorkSources } from '@/external-work/useExternalWorkSources'
-import { Button, Checkbox, EmptyState, Modal, SearchInput, Tabs, Tooltip, TriProgressBar } from '@/my/ui'
+import { Button, Checkbox, EmptyState, Modal, NumberTicker, SearchInput, Tabs, Tooltip, TriProgressBar, useFlipList } from '@/my/ui'
 import type { CruxIteration, CruxRecordVersionDeliveryInput, CruxSnapshot, CruxTask } from '@shared/crux'
 import { FlowIcon } from '@workspace/collaboration/icons'
 import { NewTaskModal } from './TaskDetailDrawer'
@@ -55,16 +55,33 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
   const [closeError, setCloseError] = useState<string | null>(null)
   const { sources: externalSources } = useExternalWorkSources()
   const hasJiraSource = externalSources.some((src) => src.scope.providerId === 'jira')
-  if (!snapshot) return null
+  const endingSnapshotRef = useRef<{ name: string; unfinishedCount: number; carryOverTargets: CruxIteration[] }>({
+    name: '', unfinishedCount: 0, carryOverTargets: []
+  })
 
-  const space = snapshot.spaces.find((item) => item.id === spaceId)
-  const writable = Boolean(space && !space.archived)
-  const iterations = snapshot.iterations.filter((item) => item.spaceId === spaceId).sort((a, b) => a.startDate.localeCompare(b.startDate))
+  const iterations = useMemo(() => {
+    if (!snapshot) return []
+    return snapshot.iterations
+      .filter((item) => item.spaceId === spaceId)
+      .sort((a, b) => a.startDate.localeCompare(b.startDate))
+  }, [snapshot, spaceId])
+  const selectedIteration = iterations.find((item) => item.id === selectedId)
+    ?? iterations.find((item) => item.status === 'active')
+    ?? iterations[0]
   const visibleIterations = iterations.filter((item) =>
     (statusFilter === 'all' || item.status === statusFilter)
     && `${item.name} ${item.goal ?? ''}`.toLowerCase().includes(keyword.toLowerCase())
   )
-  const selected = iterations.find((item) => item.id === selectedId) ?? iterations.find((item) => item.status === 'active') ?? iterations[0]
+  const listRef = useRef<HTMLDivElement>(null)
+  const animated = visibleIterations.length <= 40
+  const order = animated ? visibleIterations.map(item => item.id).join('|') : ''
+  useFlipList(listRef, order, { enabled: animated })
+
+  if (!snapshot) return null
+
+  const space = snapshot.spaces.find((item) => item.id === spaceId)
+  const writable = Boolean(space && !space.archived)
+  const selected = selectedIteration
   const tasks = selected ? scopeTasks(snapshot, selected) : []
   const pending = tasks.filter((task) => !isFinished(snapshot, task))
   const shownTasks = unfinishedOnly ? pending : tasks
@@ -72,12 +89,15 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
   const predecessor = iterations.find((item) => item.id === selected?.predecessorId)
   const predecessorReady = !selected?.predecessorId || predecessor?.status === 'completed'
   const ending = iterations.find((item) => item.id === confirmEndId)
-  const endingSnapshotRef = useRef<{ name: string; unfinishedCount: number }>({ name: '', unfinishedCount: 0 })
   const unfinished = ending ? scopeTasks(snapshot, ending).filter((task) => !isFinished(snapshot, task)) : []
   if (ending) {
-    endingSnapshotRef.current = { name: ending.name, unfinishedCount: unfinished.length }
+    endingSnapshotRef.current = {
+      name: ending.name,
+      unfinishedCount: unfinished.length,
+      carryOverTargets: iterations.filter((item) => item.id !== ending.id && item.status !== 'completed')
+    }
   }
-  const carryOverTargets = ending ? iterations.filter((item) => item.id !== ending.id && item.status !== 'completed') : []
+  const { unfinishedCount, carryOverTargets } = endingSnapshotRef.current
   const complete = async (): Promise<void> => {
     if (!ending || busy || !writable) return
     setCloseError(null)
@@ -145,7 +165,7 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
         ) : undefined}
       />
     ) : <>
-      <div className="my-scrollbar max-h-56 shrink-0 overflow-y-auto rounded-my-base border border-my-line" style={{ scrollbarGutter: 'stable' }}>
+      <div ref={listRef} className="my-scrollbar max-h-56 shrink-0 overflow-y-auto rounded-my-base border border-my-line" style={{ scrollbarGutter: 'stable' }}>
         {visibleIterations.length === 0 && <EmptyState size="compact" title="没有匹配版本" />}
         {visibleIterations.map((iteration) => {
           const ownTasks = scopeTasks(snapshot, iteration)
@@ -153,8 +173,25 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
           const started = ownTasks.filter((task) => !isFinished(snapshot, task) && ['in_progress', 'in_review', 'blocked'].includes(statusOf(snapshot, task.statusId)?.category ?? '')).length
           const total = iteration.taskIds.length
           const prior = iterations.find((item) => item.id === iteration.predecessorId)
-          return <button key={iteration.id} type="button" aria-pressed={selected?.id === iteration.id} onClick={() => { setSelectedId(iteration.id); setUnfinishedOnly(false) }} className={`my-row flex w-full flex-wrap items-center gap-3 border-b border-my-line px-3 py-2 text-left ${selected?.id === iteration.id ? 'bg-my-navigation-selected' : 'hover:bg-my-layer-1-hover'}`}>
-            <GitBranch size={16} className="shrink-0 text-my-icon-secondary" /><span className="min-w-0 flex-1 truncate text-my-sm font-medium text-my-primary">{iteration.name}</span><span className="text-my-xs text-my-secondary">{STATUS_LABEL[iteration.status]}</span><span className="text-my-xs text-my-tertiary">{iteration.startDate} — {iteration.endDate}</span><div className="flex w-32 items-center gap-2" role="progressbar" aria-label={`${iteration.name} 完成进度`} aria-valuenow={total ? Math.round(done / total * 100) : 0} aria-valuemin={0} aria-valuemax={100}><TriProgressBar done={done} started={started} total={total} /><span className="shrink-0 text-my-xs text-my-tertiary">{done}/{total}</span></div>{prior && <span className="text-my-xs text-my-tertiary">接续 {prior.name}</span>}
+          return <button
+            key={iteration.id}
+            data-flip-id={iteration.id}
+            type="button"
+            aria-pressed={selected?.id === iteration.id}
+            onClick={() => { setSelectedId(iteration.id); setUnfinishedOnly(false) }}
+            className={`my-row flex w-full flex-wrap items-center gap-3 border-b border-my-line px-3 py-2 text-left ${selected?.id === iteration.id ? 'bg-my-navigation-selected' : 'hover:bg-my-layer-1-hover'}`}
+          >
+            <GitBranch size={16} className="shrink-0 text-my-icon-secondary" />
+            <span className="min-w-0 flex-1 truncate text-my-sm font-medium text-my-primary">{iteration.name}</span>
+            <span className="text-my-xs text-my-secondary">{STATUS_LABEL[iteration.status]}</span>
+            <span className="text-my-xs tabular-nums text-my-tertiary">{iteration.startDate} — {iteration.endDate}</span>
+            <div className="flex w-32 items-center gap-2" role="progressbar" aria-label={`${iteration.name} 完成进度`} aria-valuenow={total ? Math.round(done / total * 100) : 0} aria-valuemin={0} aria-valuemax={100}>
+              <TriProgressBar done={done} started={started} total={total} />
+              <span className="shrink-0 text-my-xs tabular-nums text-my-tertiary">
+                {animated ? <NumberTicker value={done} /> : done}/{total}
+              </span>
+            </div>
+            {prior && <span className="text-my-xs text-my-tertiary">接续 {prior.name}</span>}
           </button>
         })}
       </div>
@@ -196,10 +233,10 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
     <Modal open={Boolean(ending)} onClose={() => { if (!busy) setConfirmEndId(null) }} width={480} placement="center" ariaLabel="截版">
       <div className="flex flex-col gap-4 px-6 py-5">
         <h2 className="text-my-md font-medium text-my-primary">截版「{endingSnapshotRef.current.name}」</h2>
-        {endingSnapshotRef.current.unfinishedCount > 0 ? (
+        {unfinishedCount > 0 ? (
           <div className="flex flex-col gap-3">
             <p role="status" className="text-my-sm text-my-warning-text">
-              当前还有 {endingSnapshotRef.current.unfinishedCount} 条未完成任务，可直接移入下一版本或退回待规划池后再截版：
+              尚有 {unfinishedCount} 条未完成任务，需选择结转去向。
             </p>
             <Field label="未完成任务结转目标">
               <Select
@@ -213,7 +250,7 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
               />
             </Field>
             <Button size="sm" variant="ghost" className="self-start" onClick={() => { if (ending) setSelectedId(ending.id); setPane('tasks'); setUnfinishedOnly(true); setConfirmEndId(null) }}>
-              先查看这 {unfinished.length} 条未完成任务
+              先查看这 {unfinishedCount} 条未完成任务
             </Button>
           </div>
         ) : (
@@ -223,7 +260,7 @@ export function IterationsPage({ renderTasks }: IterationsPageProps = {}): JSX.E
         <div className="flex justify-end gap-2">
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => setConfirmEndId(null)}>取消</Button>
           <Button size="sm" variant="primary" disabled={busy || !ending || !writable} onClick={() => void complete()}>
-            {unfinished.length > 0 ? `结转 ${unfinished.length} 项并截版` : '确认截版'}
+            {unfinishedCount > 0 ? `结转 ${unfinishedCount} 项并截版` : '确认截版'}
           </Button>
         </div>
       </div>

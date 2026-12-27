@@ -1,12 +1,12 @@
-import { Check, ChevronDown, Copy, Download, Loader2, Plus, RefreshCw } from 'lucide-react'
+import { Check, ChevronDown, Download, Loader2, Plus, RefreshCw } from 'lucide-react'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
 import { ToolBrandIcon } from '@/components/ToolBrandIcon'
 import { toCruxRuntimeKind, useLocalExecutionSlot } from '@/crux/local-execution-slot'
-import { Button, DisclosureGrid } from '@/my/ui'
+import { Button, CopyMorphIcon, DisclosureGrid, useRetainedValue } from '@/my/ui'
 import { useApp } from '@/store'
 import { ACP_PRESETS, BUILTINS, NATIVES } from '@shared/acp-runtime-catalog'
-import type { AcpAgentStatus, AiApiFormat, ModelProvider } from '@shared/types'
+import type { AcpAgentStatus, AiApiFormat, ModelFetchResult, ModelProvider } from '@shared/types'
 import { OnboardingProviderGlyph } from './OnboardingStage'
 
 export interface PiProviderPreset {
@@ -100,6 +100,7 @@ export function AgentDiscoveryStep({
   const [piKey, setPiKey] = useState('')
   const [piSaving, setPiSaving] = useState(false)
   const [piNotice, setPiNotice] = useState<{ ok: boolean; text: string } | null>(null)
+  const visiblePiNotice = useRetainedValue(piNotice)
   const [pendingAction, setPendingAction] = useState<string | null>(null)
   const [rowNotice, setRowNotice] = useState<{ id: string; ok: boolean; text: string } | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -111,9 +112,10 @@ export function AgentDiscoveryStep({
     return () => {
       mounted.current = false
       if (copyTimer.current !== null) window.clearTimeout(copyTimer.current)
+      onHoverAgent(null)
       onBusyChange?.(false)
     }
-  }, [onBusyChange])
+  }, [onBusyChange, onHoverAgent])
 
   useEffect(() => {
     onBusyChange?.(piSaving || pendingAction !== null)
@@ -131,7 +133,13 @@ export function AgentDiscoveryStep({
     (p) => p.id === activePreset.id || p.baseUrl.replace(/\/+$/, '') === activePreset.baseUrl.replace(/\/+$/, '')
   )
   const piConfigured = Boolean(settings?.ai.enabled && settings?.ai.model)
-  const zeroCli = !loading && discoveredAgents.length === 0
+  const piStatus = piConfigured && (
+    piNotice?.ok
+      ? <span className="ob-ok-tag"><Check className="my-check-draw" size={13} /><span>已获取模型列表</span></span>
+      : <span className="ob-r-sub">已配置</span>
+  )
+  const retryPi = piNotice?.ok === false
+  const zeroCli = discoveredAgents.length === 0
 
   async function installRuntime(agent: AcpAgentStatus): Promise<void> {
     if (!hasIpc || pendingAction !== null || piSaving) return
@@ -210,49 +218,27 @@ export function AgentDiscoveryStep({
             status: 'untested'
           }
 
-      let chosenModelId = activePreset.defaultModel
-      let fetchedModels = baseProvider.models
-      let statusNote = ''
-
+      let fetched: ModelFetchResult
       try {
-        const fetched = await api.aiFetchModels(baseProvider)
-        if (!mounted.current) return
-        if (fetched.ok && fetched.models && fetched.models.length > 0) {
-          fetchedModels = fetched.models.map((m) => ({ ...m, enabled: true }))
-          const preferred = fetchedModels.find((m) => m.id === activePreset.defaultModel) ?? fetchedModels[0]
-          chosenModelId = preferred.id
-          statusNote = activePreset.local
-            ? `已连接本机 Ollama · ${chosenModelId}`
-            : `已接入 ${activePreset.label} · ${chosenModelId}`
-        } else if (!fetched.ok) {
-          const httpStatus = fetched.error?.match(/\bHTTP\s+(\d{3})\b/i)?.[1]
-          if (httpStatus === '401' || httpStatus === '403') {
-            setPiNotice({ ok: false, text: '密钥认证未通过，请检查 API Key 后重试。' })
-            return
-          }
-          if (activePreset.local) {
-            setPiNotice({ ok: false, text: '未检测到运行中的本机 Ollama，请启动后重试或先跳过。' })
-            return
-          }
-          statusNote = `已保存 ${activePreset.label} 配置，进入后即可开始使用`
-        } else if (activePreset.local) {
-          setPiNotice({ ok: false, text: 'Ollama 已响应，但尚未拉取本地模型（可先跳过稍后配置）。' })
-          return
-        }
-      } catch {
-        if (!mounted.current) return
-        if (activePreset.local) {
-          setPiNotice({ ok: false, text: '未检测到运行中的本机 Ollama，请启动后重试或先跳过。' })
-          return
-        }
-        statusNote = `已保存 ${activePreset.label} 配置，进入后即可开始使用`
+        fetched = await api.aiFetchModels(baseProvider)
+      } catch (cause) {
+        fetched = { ok: false, error: cause instanceof Error ? cause.message : String(cause) }
       }
-
-      if (!chosenModelId) {
-        setPiNotice({ ok: false, text: '未获取到可用模型，可先跳过并在设置中配置。' })
+      if (!mounted.current) return
+      if (!fetched.ok && /\bHTTP\s+(401|403)\b/i.test(fetched.error ?? '')) {
+        setPiNotice({ ok: false, text: '密钥认证未通过，请检查 API Key 后重试。' })
+        return
+      }
+      const catalog = fetched.ok ? fetched.models?.filter(model => model.id.trim()) : undefined
+      const selectedModel = catalog?.find(model => model.id === activePreset.defaultModel) ?? catalog?.[0]
+      if (!selectedModel && activePreset.local) {
+        setPiNotice({ ok: false, text: fetched.ok ? '未找到本机模型，请拉取模型后重试。' : '无法读取本机模型，请检查 Ollama 后重试。' })
         return
       }
 
+      // Remote presets can be saved offline. Only an actual catalog result confirms a model.
+      const chosenModelId = selectedModel?.id ?? activePreset.defaultModel
+      const fetchedModels = selectedModel && catalog ? catalog.map(model => ({ ...model, enabled: true })) : baseProvider.models
       const nextModels = fetchedModels.some((m) => m.id === chosenModelId)
         ? fetchedModels
         : [...fetchedModels, { id: chosenModelId, name: chosenModelId, enabled: true }]
@@ -275,10 +261,14 @@ export function AgentDiscoveryStep({
         }
       })
       if (!mounted.current) return
+      setPiKey('')
+      if (!selectedModel) {
+        setPiNotice({ ok: false, text: '模型列表读取失败，请重试。' })
+        return
+      }
       useLocalExecutionSlot.getState().setDefaultSlot({ runtimeKind: 'custom', runtimeId: 'pi' })
       onSelectAgent('pi')
-      setPiKey('')
-      setPiNotice({ ok: true, text: statusNote || `已接入 ${activePreset.label}` })
+      setPiNotice({ ok: true, text: `${activePreset.label} · ${chosenModelId}` })
     } catch {
       if (mounted.current) setPiNotice({ ok: false, text: '保存配置失败，请重试。' })
     } finally {
@@ -310,7 +300,7 @@ export function AgentDiscoveryStep({
       {activePreset.local ? (
         <div className="ob-inline-input-row">
           <div className="ob-r-sub ob-flex-1">
-            自动连接本机 Ollama · <span className="ob-r-mono">localhost:11434</span>
+            Ollama · <span className="ob-r-mono">localhost:11434</span>
           </div>
           <Button
             variant="outline"
@@ -319,7 +309,7 @@ export function AgentDiscoveryStep({
             onClick={() => void savePiQuickSetup()}
           >
             {piSaving && <Loader2 size={13} className="motion-safe:animate-spin" />}
-            {piConfigured && settings?.ai.activeProviderId === 'ollama' ? '重新连接' : '一键连接'}
+            {retryPi ? '重试' : piConfigured && settings?.ai.activeProviderId === 'ollama' ? '重新连接' : '一键连接'}
           </Button>
         </div>
       ) : (
@@ -330,8 +320,8 @@ export function AgentDiscoveryStep({
             aria-label={`${activePreset.label} API Key`}
             placeholder={
               existingProvider?.apiKeyEncrypted
-                ? `已保存 ${activePreset.label} 密钥，留空沿用或输入新密钥…`
-                : `粘贴 ${activePreset.label} API Key（${activePreset.defaultModel}）…`
+                ? `${activePreset.label} API Key · 已保存`
+                : `${activePreset.label} API Key`
             }
             value={piKey}
             disabled={!hasIpc || piSaving}
@@ -354,34 +344,23 @@ export function AgentDiscoveryStep({
             onClick={() => void savePiQuickSetup()}
           >
             {piSaving && <Loader2 size={13} className="motion-safe:animate-spin" />}
-            接入
+            {retryPi ? '重试' : '接入'}
           </Button>
         </div>
       )}
 
-      {piNotice && (
-        <p
-          role={piNotice.ok ? 'status' : 'alert'}
-          className={`ob-inline-note${piNotice.ok ? ' is-ok' : ' is-err'}`}
-        >
-          {piNotice.text}
-        </p>
-      )}
+      <DisclosureGrid open={Boolean(piNotice)}>
+        {visiblePiNotice && (
+          <p
+            role={visiblePiNotice.ok ? 'status' : 'alert'}
+            className={`ob-inline-note break-words${visiblePiNotice.ok ? ' is-ok' : ' is-err'}`}
+          >
+            {visiblePiNotice.text}
+          </p>
+        )}
+      </DisclosureGrid>
     </div>
   )
-
-  if (loading && !agents) {
-    return (
-      <div className="ob-step-block">
-        <h1 className="ob-step-title">正在发现本机智能体</h1>
-        <p className="ob-step-desc">扫描已安装的命令行工具，无需手动配置。</p>
-        <div className="ob-loading-row" role="status">
-          <Loader2 size={16} className="motion-safe:animate-spin" aria-hidden="true" />
-          <span>正在读取本机环境…</span>
-        </div>
-      </div>
-    )
-  }
 
   if (zeroCli) {
     return (
@@ -401,9 +380,6 @@ export function AgentDiscoveryStep({
             </button>
           )}
         </div>
-        <p className="ob-step-desc">
-          可在这里接入模型，也可先点「继续」，发送第一条消息时再按提示配置。
-        </p>
 
         {loadError && (
           <p role="alert" className="ob-inline-note is-err">{loadError}</p>
@@ -413,34 +389,29 @@ export function AgentDiscoveryStep({
           <span className="ob-r-icon"><ToolBrandIcon brand="pi" size={20} /></span>
           <div className="ob-r-copy">
             <div className="ob-r-title">Pi 内置助手</div>
-            <div className="ob-r-sub">随应用内置 · 无需额外安装终端工具</div>
           </div>
-          {piConfigured && (
-            <span className="ob-r-trail ob-ok-tag">
-              <Check size={13} strokeWidth={2.2} />
-              <span>已就绪</span>
-            </span>
-          )}
+          {piStatus}
         </div>
 
         {piInlineControls}
 
-        <button
-          type="button"
-          className="ob-more-toggle ob-mt-16"
-          aria-expanded={moreOpen}
-          onClick={() => setMoreOpen((v) => !v)}
-        >
-          <Plus size={14} aria-hidden="true" />
-          <span>稍后也可以安装 Claude Code / Codex 等本机 CLI</span>
-          <span className={`ob-r-trail ob-chev${moreOpen ? ' is-open' : ''}`}>
-            <ChevronDown size={14} />
-          </span>
-        </button>
+        {moreAgents.length > 0 && (
+          <button
+            type="button"
+            className="ob-more-toggle ob-mt-16"
+            aria-expanded={moreOpen}
+            onClick={() => setMoreOpen((v) => !v)}
+          >
+            <Plus size={14} aria-hidden="true" />
+            <span>更多本机智能体</span>
+            <span className={`ob-r-trail ob-chev${moreOpen ? ' is-open' : ''}`}>
+              <ChevronDown size={14} />
+            </span>
+          </button>
+        )}
 
-        <DisclosureGrid open={moreOpen}>
+        <DisclosureGrid open={moreOpen && moreAgents.length > 0}>
           <div className="ob-more-hint">
-            <p className="ob-r-sub">装完本机 CLI 后无需重启，Crux 会自动识别并接入。</p>
             {moreAgents.length > 0 && (
               <div className="ob-hairline-list ob-mt-8">
                 {moreAgents.slice(0, 4).map((agent) => {
@@ -472,8 +443,8 @@ export function AgentDiscoveryStep({
                             size="sm"
                             onClick={() => copyInstallCommand(id, hint)}
                           >
-                            {copiedId === id ? <Check size={13} /> : <Copy size={13} />}
-                            {copiedId === id ? '已复制' : '复制命令'}
+                            <CopyMorphIcon copied={copiedId === id} />
+                            <span className="ob-copy-label" aria-live="polite">{copiedId === id ? '已复制' : '复制命令'}</span>
                           </Button>
                         ) : null}
                       </span>
@@ -491,7 +462,7 @@ export function AgentDiscoveryStep({
   return (
     <div className="ob-step-block">
       <div className="ob-title-row">
-        <h1 className="ob-step-title">你的智能体准备好了</h1>
+        <h1 className="ob-step-title">本机智能体（{discoveredAgents.length}）</h1>
         {hasIpc && (
           <button
             type="button"
@@ -505,9 +476,6 @@ export function AgentDiscoveryStep({
           </button>
         )}
       </div>
-      <p className="ob-step-desc">
-        已自动发现 {discoveredAgents.length} 个本机工具，沿用你在终端里已有的登录。
-      </p>
 
       {loadError && <p role="alert" className="ob-inline-note is-err">{loadError}</p>}
 
@@ -527,6 +495,8 @@ export function AgentDiscoveryStep({
               aria-pressed={ready ? isDef : undefined}
               onMouseEnter={() => onHoverAgent(id)}
               onMouseLeave={() => onHoverAgent(null)}
+              onFocus={() => onHoverAgent(id)}
+              onBlur={() => onHoverAgent(null)}
               onClick={() => {
                 if (!ready) return
                 onSelectAgent(id)
@@ -614,19 +584,17 @@ export function AgentDiscoveryStep({
             <span className="ob-r-icon"><ToolBrandIcon brand="pi" size={18} /></span>
             <div className="ob-r-copy">
               <div className="ob-r-title">Pi 内置助手</div>
-              <div className="ob-r-sub">填 API Key 或接本机 Ollama</div>
             </div>
             <span className="ob-r-trail">
-              {piConfigured ? (
-                <span className="ob-ok-tag"><Check size={13} strokeWidth={2.2} /><span>已就绪</span></span>
-              ) : (
-                <Button variant="outline" size="sm" onClick={() => setInlinePiOpen((v) => !v)}>
-                  {inlinePiOpen ? '收起' : '配置'}
-                </Button>
-              )}
+              {piStatus}
+              <Button variant="outline" size="sm" aria-expanded={inlinePiOpen} onClick={() => setInlinePiOpen((v) => !v)}>
+                {inlinePiOpen ? '收起' : '配置'}
+              </Button>
             </span>
           </div>
-          {inlinePiOpen && <div className="ob-more-pi-wrap">{piInlineControls}</div>}
+          <DisclosureGrid open={inlinePiOpen} innerClassName="ob-more-pi-wrap">
+            {piInlineControls}
+          </DisclosureGrid>
           {moreAgents.slice(0, 4).map((agent) => {
             const id = agent.runtimeId ?? agent.id
             const hint = installHintFor(agent)
@@ -652,8 +620,8 @@ export function AgentDiscoveryStep({
                     </Button>
                   ) : hint.startsWith('npm ') ? (
                     <Button variant="ghost" size="sm" onClick={() => copyInstallCommand(id, hint)}>
-                      {copiedId === id ? <Check size={13} /> : <Copy size={13} />}
-                      {copiedId === id ? '已复制' : '复制命令'}
+                      <CopyMorphIcon copied={copiedId === id} />
+                      <span className="ob-copy-label" aria-live="polite">{copiedId === id ? '已复制' : '复制命令'}</span>
                     </Button>
                   ) : null}
                 </span>

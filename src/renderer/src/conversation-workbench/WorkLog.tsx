@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import { createContext, Fragment, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type JSX, type ReactNode, type RefObject } from 'react'
 import { ChatCodeText } from '@/components/ChatCodeBlock'
-import { Button, ContentClamp, DisclosureGrid, Tooltip, useFlipList, useRetainedValue } from '@/my/ui'
+import { Button, ContentClamp, DisclosureGrid, ShimmerText, Tooltip, useFlipList, useRetainedValue } from '@/my/ui'
 import { useInteractionActive } from '@/utils/interaction-scope'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import { readCommandFile, stripShellWrapper, tokenizeSimpleShell } from '@shared/conversation/command-summary'
@@ -278,16 +278,20 @@ function actionGlyphIcon(glyph: ActionGlyphKind): JSX.Element {
 
 function WorkIconCluster({
   glyphs,
-  running = false,
+  running,
+  completed,
 }: {
   readonly glyphs: readonly ActionGlyphKind[]
-  readonly running?: boolean
+  readonly running: boolean
+  readonly completed: boolean
 }): JSX.Element {
   return (
     <span className="conversation-work-icon-cluster" aria-hidden="true">
-      {running ? (
-        <span key="running" className="conversation-work-summary-icon">
-          <LoaderCircle size={13} className="conversation-work-spinner animate-spin motion-reduce:animate-none" />
+      {running || completed ? (
+        <span className="conversation-work-summary-icon">
+          {completed
+            ? <Check size={13} className="my-check-draw text-my-success-text" />
+            : <LoaderCircle size={13} className="conversation-work-spinner animate-spin motion-reduce:animate-none" />}
         </span>
       ) : (
         glyphs.map(glyph => (
@@ -308,6 +312,7 @@ function workEntryIcon(
   if (effectiveState === 'running') {
     return <LoaderCircle size={13} aria-hidden="true" className="animate-spin motion-reduce:animate-none" />
   }
+  if (effectiveState === 'failed') return <CircleAlert size={13} aria-hidden="true" />
   if (effectiveState === 'unknown') return <CircleHelp size={13} aria-hidden="true" />
   if (effectiveState === 'waiting' || effectiveState === 'stopping') return <PauseCircle size={13} aria-hidden="true" />
   if (effectiveState === 'cancelled') return <CircleMinus size={13} aria-hidden="true" />
@@ -448,6 +453,27 @@ const STATE_LABELS: Record<ConversationTimelineWorkEntry['state'], string> = {
   unknown: '结果未知',
   waiting: '等待中',
   stopping: '正在停止',
+}
+
+type WorkActivity =
+  | { readonly state: 'running'; readonly id: string; readonly label: string }
+  | { readonly state: 'thinking' | 'waiting' | 'stopping'; readonly label: string }
+
+/** 组标题与回底胶囊共用同一份动作摘要，流式正文不参与阶段切换。 */
+export function currentWorkActivity(entries: readonly ConversationTimelineProcessEntry[]): WorkActivity | undefined {
+  let thinking = false
+  let paused: WorkActivity | undefined
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]
+    if (entry.kind === 'reasoning') {
+      thinking ||= entry.streaming
+    } else if (entry.state === 'running') {
+      return { state: entry.state, id: entry.id, label: `正在${presentWorkEntry(entry).label}` }
+    } else if (entry.state === 'waiting' || entry.state === 'stopping') {
+      paused ??= { state: entry.state, label: STATE_LABELS[entry.state] }
+    }
+  }
+  return thinking ? { state: 'thinking', label: '正在思考' } : paused
 }
 
 type StepEntry = Extract<ConversationTimelineRow, { kind: 'work-fold' }>['entries'][number]
@@ -1012,7 +1038,7 @@ function TraceSteps({
             data-empty={entry.kind === 'work' && entry.noMatch ? 'true' : undefined}
             data-stagger={staggered ? 'true' : undefined}
             data-find-entry={entry.kind === 'message' && search?.entryId === id || undefined}
-            style={staggered ? ({ '--my-stagger-delay': `${index * 32}ms` } as CSSProperties) : undefined}
+            style={staggered ? ({ '--my-stagger-delay': `calc(${index} * var(--my-motion-press))` } as CSSProperties) : undefined}
           >
             <span className="conversation-work-node my-signal-pulse" data-pulse={state === 'running' ? 'online' : undefined} aria-hidden="true" />
             <div className="conversation-work-step-body">
@@ -1318,28 +1344,21 @@ export function WorkLogGroup({
     return { workEntries: work, reasoningEntries: reasoning }
   }, [entries])
 
-  const runningWorkEntry = [...workEntries].reverse().find(entry => entry.state === 'running')
-  const runningPresented = runningWorkEntry ? presentWorkEntry(runningWorkEntry) : undefined
-  const activeReasoning = [...reasoningEntries].reverse().find(entry => entry.streaming)
-  const isRunning = Boolean(runningWorkEntry || activeReasoning)
+  const activity = currentWorkActivity(entries)
+  const thinking = activity?.state === 'thinking'
+  const runningTool = activity?.state === 'running'
+  const isRunning = runningTool || thinking
   const isActivePhase = Boolean(active || isRunning)
 
-  const wasRunningRef = useRef(isRunning)
-  const [doneFlash, setDoneFlash] = useState(false)
   const workSummary = useMemo(
     () => (workEntries.length > 0 ? summarizeWorkEntries(workEntries) : undefined),
     [workEntries],
   )
   const hasFailure = workSummary?.hasFailure ?? false
 
-  useEffect(() => {
-    const finishedCleanly = wasRunningRef.current && !isRunning && !hasFailure
-    wasRunningRef.current = isRunning
-    if (!finishedCleanly) return
-    setDoneFlash(true)
-    const timer = window.setTimeout(() => setDoneFlash(false), 450)
-    return () => window.clearTimeout(timer)
-  }, [isRunning, hasFailure])
+  const lastActivity = useRetainedValue(activity)
+  const completed = !activity && lastActivity?.state === 'running' &&
+    workEntries.some(entry => entry.id === lastActivity.id) && workEntries.every(entry => entry.state === 'done')
 
   // 仅包含单条工具调用（且无微思考混排）时，直接单层呈现并一步展开命令与输出
   if (workEntries.length === 1 && reasoningEntries.length === 0) {
@@ -1403,19 +1422,12 @@ export function WorkLogGroup({
   const canToggleAll = !isActivePhase || hasHiddenSteps || open
 
   // 进行中固定一枚图标，步骤间隙不改变头部宽度；收口后叠放本段出现过的动作。
-  const glyphs: readonly ActionGlyphKind[] = activeReasoning || !workSummary
+  const glyphs: readonly ActionGlyphKind[] = thinking || !workSummary
     ? ['thinking']
     : isActivePhase
       ? [workSummary.category]
       : [...(reasoningEntries.length > 0 ? ['thinking' as const] : []), ...workSummary.categories.slice(0, 2)]
-  const heading = runningWorkEntry
-    ? `正在${runningPresented?.label ?? '执行工具'}`
-    : activeReasoning
-      ? '正在思考'
-      : workSummary
-        ? workSummary.summary
-        : `思考了 ${reasoningEntries.length} 次`
-  const isThinkingHeading = !runningWorkEntry && Boolean(activeReasoning)
+  const heading = activity?.label ?? workSummary?.summary ?? `思考了 ${reasoningEntries.length} 次`
   const headline = isActivePhase ? '' : extractReasoningHeadline(reasoningEntries.at(-1)?.text ?? '')
   const durationText = !isActivePhase && durationMs ? formatCompactDuration(durationMs) : ''
   const showStepCount = workEntries.length > 0 && (isActivePhase || reasoningEntries.length > 0 || Boolean(workSummary?.isCompound))
@@ -1447,8 +1459,8 @@ export function WorkLogGroup({
           type="button"
           className={clsx(
             'conversation-work-summary-trigger',
-            isRunning && 'my-work-running-sweep',
-            doneFlash && 'my-work-done-flash',
+            runningTool && 'my-work-running-sweep',
+            completed && 'my-work-done-flash',
           )}
           data-transcript-disclosure={canToggleAll || undefined}
           aria-expanded={canToggleAll ? open : undefined}
@@ -1456,18 +1468,10 @@ export function WorkLogGroup({
           disabled={!canToggleAll}
           onClick={() => { if (canToggleAll) onOpenChange(!open) }}
         >
-          <WorkIconCluster glyphs={glyphs} running={Boolean(runningWorkEntry)} />
-          {isRunning ? (
-            <span key={heading} className="conversation-live-label my-phase-swap">
-              <span className={isThinkingHeading ? 'my-shimmer-text' : undefined}>
-                {heading}
-              </span>
-            </span>
-          ) : (
-            <span className="conversation-work-summary-text">
-              {heading}
-            </span>
-          )}
+          <WorkIconCluster glyphs={glyphs} running={runningTool} completed={completed} />
+          <span key={activity?.state ?? 'summary'} className={clsx('conversation-work-summary-text', isActivePhase && 'my-phase-swap')}>
+            <ShimmerText active={thinking}>{heading}</ShimmerText>
+          </span>
           {headline && (
             <span className="conversation-work-summary-hint">
               <span className="conversation-work-dot" aria-hidden="true">· </span>
@@ -1620,7 +1624,7 @@ function SettledFoldFlow({
             className="conversation-settled-flow-item"
             data-flow-kind={block.kind}
             data-stagger={staggerItem ? 'true' : undefined}
-            style={staggerItem ? ({ '--my-stagger-delay': `${index * 42}ms` } as CSSProperties) : undefined}
+            style={staggerItem ? ({ '--my-stagger-delay': `calc(${index} * var(--my-motion-press))` } as CSSProperties) : undefined}
           >
             {block.kind === 'message' ? (
               <div

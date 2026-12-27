@@ -1,6 +1,6 @@
 import { clsx } from 'clsx'
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react'
-import { useEffect, useId, useRef, useState, type JSX, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useId, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
 import { Tooltip } from '@/my/ui'
 import { useEscLayer } from '@/utils/use-esc-layer'
@@ -45,8 +45,7 @@ export function TerminalFindBar({
   const escId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   const composingRef = useRef(false)
-  const [shaking, setShaking] = useState(false)
-  const shakeTimerRef = useRef<number | null>(null)
+  const [noMatchAttempt, setNoMatchAttempt] = useState(0)
 
   useEscLayer(open, {
     kind: 'overlay',
@@ -54,31 +53,16 @@ export function TerminalFindBar({
     onClose,
   })
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     composingRef.current = false
-    if (!open) return
-    const frame = window.requestAnimationFrame(() => {
-      inputRef.current?.focus({ preventScroll: true })
-      inputRef.current?.select()
-    })
-    return () => window.cancelAnimationFrame(frame)
-  }, [open])
+    if (!open || !presence.mounted) return
+    inputRef.current?.focus({ preventScroll: true })
+    inputRef.current?.select()
+  }, [open, presence.mounted])
 
-  useEffect(() => () => {
-    if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current)
-  }, [])
-
-  const triggerNoMatchShake = (): void => {
-    setShaking(false)
-    if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current)
-    window.requestAnimationFrame(() => {
-      setShaking(true)
-      shakeTimerRef.current = window.setTimeout(() => {
-        shakeTimerRef.current = null
-        setShaking(false)
-      }, 360)
-    })
-  }
+  useLayoutEffect(() => {
+    setNoMatchAttempt(0)
+  }, [open, query, matchCount, options.caseSensitive, options.regex, options.wholeWord])
 
   if (!presence.mounted) return null
 
@@ -98,7 +82,7 @@ export function TerminalFindBar({
       event.preventDefault()
       event.stopPropagation()
       if (noMatches) {
-        triggerNoMatchShake()
+        if (!event.repeat) setNoMatchAttempt(value => value + 1)
         return
       }
       if (event.shiftKey) onPrev()
@@ -115,8 +99,10 @@ export function TerminalFindBar({
       role="search"
       aria-label="在终端中查找"
       data-state={presence.state}
+      ref={element => { element?.toggleAttribute('inert', !open) }}
+      aria-hidden={!open || undefined}
       data-terminal-find-bar="true"
-      className={clsx('my-terminal-find-bar', shaking && 'my-shake')}
+      className="my-terminal-find-bar"
     >
       <Search size={13} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
       <input
@@ -134,7 +120,8 @@ export function TerminalFindBar({
       />
       {counterText && (
         <span
-          className="my-terminal-find-counter"
+          key={noMatchAttempt}
+          className={clsx('my-terminal-find-counter', noMatches && noMatchAttempt > 0 && 'my-shake')}
           data-empty={noMatches ? 'true' : undefined}
           aria-live="polite"
         >

@@ -1,4 +1,4 @@
-import { ArrowUp, Check, ChevronDown, Columns2, Compass, File as FileIcon, Image, LoaderCircle, Mic, MicOff, Play, Quote, Shield, ShieldCheck, ShieldOff, Square, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronDown, Columns2, Compass, LoaderCircle, Mic, MicOff, Play, Shield, ShieldCheck, ShieldOff, Square, X } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { collaborationApiCatalog } from '@/model-collaboration/api-models'
 import { normalizeFeedbackDiagnostic } from '@/my/FeedbackNotice'
@@ -7,11 +7,10 @@ import { useMy } from '@/my/store'
 import { Button, Dropdown, DropdownHeader, DropdownItem, Tooltip } from '@/my/ui'
 import { useApp } from '@/store'
 import { scheduleIntentPrewarm } from '@/utils/intent-prewarm'
-import { formatArtifactCommentsTextForDisplay } from '@shared/conversation/artifactCommentMessage'
 import type { ConversationDriverSkill } from '@shared/conversation/driverCatalog'
 import type { ProviderInteractionMode, RuntimeMode } from '@shared/conversation/providerPolicy'
-import { formatCompactQuoteText } from './AssistantCitationChip'
 import { ComposerAddMenu, type ComposerTaskSection } from './ComposerAddMenu'
+import { ComposerAttachments } from './ComposerAttachments'
 import { ComposerDockSlot, type ComposerDockedNotice } from './ComposerDockedTray'
 import { ComposerPromptEditorTiptap, type ComposerPromptEditorHandle, type ComposerPromptSnapshot } from './ComposerPromptEditorTiptap'
 import { ComposerStashMenu } from './ComposerStashMenu'
@@ -33,7 +32,7 @@ import { VoiceInputSetupModal } from './speech/VoiceInputSetupModal'
 import { useComposerSpeech } from './speech/useComposerSpeech'
 import { useDictationShortcut } from './speech/useDictationShortcut'
 import { shouldAttachPastedText } from './useComposerAttachments'
-import { CONVERSATION_TEXT_LIMIT, isQuoteReference, updateComposerDraft } from './useComposerDraft'
+import { CONVERSATION_TEXT_LIMIT, updateComposerDraft } from './useComposerDraft'
 import { detectComposerTrigger, useComposerMenuItems, type ComposerMentionableThread, type ComposerMenuItem } from './useComposerMenuItems'
 import { useComposerProjectPaths, type ComposerProjectPathTarget } from './useComposerProjectPaths'
 import type { ComposerModel, useComposerSend } from './useComposerSend'
@@ -278,8 +277,17 @@ export function ConversationComposer({
   }
   const intake = send.attachmentIntake
   const attachmentPending = intake.state.pending
+  const attachmentFailure = 'error' in intake.state ? intake.state : undefined
   const staleAttachment = send.attachments.some(item => item.expiresAt <= Date.now())
   const attachmentAvailable = interactive && intake.available && intake.canEdit
+  let attachmentDisabledReason: string | undefined
+  if (attachmentPending) {
+    attachmentDisabledReason = intake.state.kind === 'remove' ? '正在移除附件…' : '正在准备附件…'
+  } else if (attachmentFailure?.kind === 'add') {
+    attachmentDisabledReason = attachmentFailure.error
+  } else if (!attachmentAvailable) {
+    attachmentDisabledReason = '当前会话无法添加附件。'
+  }
   const trigger = interactive && caret?.key === send.draftKey
     ? detectComposerTrigger(send.draft, caret.position) : null
   const triggerKey = trigger ? JSON.stringify([send.draftKey, trigger.kind, trigger.rangeStart, trigger.query]) : ''
@@ -470,14 +478,14 @@ export function ConversationComposer({
         action: { label: '语音设置', onClick: openVoiceSettings },
       }
     }
-    if (intake.state.error) {
+    if (attachmentFailure) {
       return {
-        id: `intake:${intake.state.error}`,
+        id: `intake:${attachmentFailure.kind}:${attachmentFailure.error}`,
         tone: 'error',
-        title: '未能准备附件',
-        diagnostic: intake.state.error,
-        ...(intake.state.retry ? {
-          action: { label: '重试', disabled: !attachmentAvailable, onClick: intake.state.retry },
+        title: attachmentFailure.kind === 'remove' ? '未能移除附件' : '未能准备附件',
+        diagnostic: attachmentFailure.error,
+        ...(attachmentFailure.retry ? {
+          action: { label: '重试', disabled: !attachmentAvailable, onClick: attachmentFailure.retry },
         } : {}),
       }
     }
@@ -599,10 +607,6 @@ export function ConversationComposer({
     })
     if (item.type === 'model') modelTrigger.current?.click()
   }
-  const quoteReferences = send.references.filter(isQuoteReference)
-  const contextReferences = send.references.filter(reference => !isQuoteReference(reference))
-  const hasChipTray = send.attachments.length > 0 || contextReferences.length > 0
-  const hasQuoteTray = quoteReferences.length > 0
   return <ComposerSurface.Shell collapsed={collapsed}>
     {artifactBanner}
     <VoiceInputSetupModal setup={speech.setup} />
@@ -635,71 +639,13 @@ export function ConversationComposer({
         if (attachmentAvailable && !attachmentPending) void intake.addFiles(Array.from(event.dataTransfer.files))
       }}>
       {draftReferences}
-      <div className="my-attach-tray" data-open={hasChipTray ? 'true' : undefined}>
-        <div className="my-attach-tray-inner">
-          {hasChipTray && <div className="acp-source-references">
-            {send.attachments.map(attachment => <div className="acp-source-chip conversation-context-chip my-attach-chip" data-kind="file" key={attachment.id}>
-              {attachment.type === 'image' ? <Image size={14} aria-hidden="true" /> : <FileIcon size={14} aria-hidden="true" />}
-              <span title={attachment.name}>{attachment.name}</span>
-              <button type="button" className="my-icon-control" aria-label={`移除附件 ${attachment.name}`}
-                disabled={!attachmentAvailable || attachmentPending}
-                onClick={() => void intake.remove(attachment.id)}><X size={13} aria-hidden="true" /></button>
-            </div>)}
-            {contextReferences.map(reference => {
-              const isArtifactComments = reference.id.startsWith('artifact-annotations:')
-              const previewTitle = reference.text ? formatArtifactCommentsTextForDisplay(reference.text) : reference.label
-              const removeLabel = isArtifactComments
-                ? `从本次发送中移除${reference.label}（不删除画布批注）`
-                : `移除${reference.label}`
-              return (
-                <div className="acp-source-chip conversation-context-chip my-attach-chip" data-kind="citation" key={reference.id}>
-                  <Quote size={13} aria-hidden="true" />
-                  <span title={previewTitle}>{reference.label}</span>
-                  <button
-                    type="button"
-                    className="my-icon-control"
-                    title={removeLabel}
-                    aria-label={removeLabel}
-                    disabled={!interactive}
-                    onClick={() => send.removeReference(reference.id)}
-                  >
-                    <X size={13} aria-hidden="true" />
-                  </button>
-                </div>
-              )
-            })}
-          </div>}
-        </div>
-      </div>
-      <div className="my-attach-tray" data-open={hasQuoteTray ? 'true' : undefined}>
-        <div className="my-attach-tray-inner">
-          {hasQuoteTray && <div className="conversation-composer-quotes" role="list" aria-label="引用内容">
-            {quoteReferences.map(reference => (
-              <div className="conversation-quote-block is-composer" role="listitem" key={reference.id}>
-                <Quote size={12} className="conversation-quote-icon" aria-hidden="true" />
-                <span className="conversation-quote-content">
-                  <span className="conversation-quote-text" dir="auto">
-                    {formatCompactQuoteText(reference.text ?? '') || reference.text?.trim() || reference.label}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  className="conversation-quote-action-btn"
-                  title="移除引用"
-                  aria-label={`移除引用：${reference.label}`}
-                  disabled={!interactive}
-                  onClick={() => send.removeReference(reference.id)}
-                >
-                  <X size={13} aria-hidden="true" />
-                </button>
-              </div>
-            ))}
-          </div>}
-        </div>
-      </div>
-      {attachmentPending && <p className="my-activity-note px-4 pt-2" role="status">
-        <LoaderCircle size={14} className="animate-spin motion-reduce:animate-none" aria-hidden="true" />正在准备附件…
-      </p>}
+      <ComposerAttachments
+        key={send.draftKey}
+        send={send}
+        interactive={interactive}
+        canRemoveAttachment={attachmentAvailable && !attachmentPending}
+        promptRef={promptRef}
+      />
       <ComposerPromptEditorTiptap editorRef={promptRef} anchorRef={menuAnchorRef} draftKey={send.draftKey}
         value={send.draft} skills={skills} allowSideChat={interactive && send.sideChatAvailable} disabled={!interactive}
         placeholder={placeholder ?? (visibleSuggestion ? visibleSuggestion.text : running ? '补充要求…' : '说说你的想法…')}
@@ -861,7 +807,7 @@ export function ConversationComposer({
         <ComposerAddMenu interactive={interactive}
           attachment={{
             available: attachmentAvailable && !attachmentPending,
-            disabledReason: attachmentPending ? '正在准备附件…' : intake.state.error ?? (attachmentAvailable ? undefined : '当前会话无法添加附件。'),
+            disabledReason: attachmentDisabledReason,
             pick: () => void intake.pick(),
           }}
           taskSection={taskSection}

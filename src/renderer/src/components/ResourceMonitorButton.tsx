@@ -4,7 +4,7 @@ import { Bot, ChevronRight, Cpu, Gauge, MemoryStick, Pause, Play, Settings2, X }
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { createPortal } from 'react-dom'
 import { api, hasIpc } from '@/api'
-import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
+import { usePresence } from '@/my/motion'
 import { ReclaimActionContent } from '@/my/resource-monitor/ResourceGovernanceMotion'
 import {
   GovernancePolicyLine,
@@ -55,7 +55,7 @@ export function ResourceMonitorButton(): JSX.Element | null {
     setOpen(false)
   }, [])
 
-  const presence = usePresence(open, MOTION_POP_EXIT_MS)
+  const presence = usePresence(open)
 
   const updatePosition = useCallback(() => {
     const anchor = triggerRef.current

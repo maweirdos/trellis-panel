@@ -1,0 +1,43 @@
+.conversation-task-link {
+  flex: none;
+  pointer-events: none;
+  fill: var(--my-bg-accent-primary);
+  color: var(--my-txt-on-accent);
+}
+
+/* 两个圆相切后，连接处先变宽再收束。图标只平移，始终保持原比例。 */
+@keyframes conversation-link-join {
+  from { transform: translateX(var(--link-offset)); }
+  44% { transform: translateX(calc(-0.3 * var(--link-offset))); }
+  to { transform: none; }
+}
+
+@keyframes conversation-link-bridge {
+  0%, 25% { opacity: 0; }
+  0%, 30% {
+    d: path("M26 9 C36 9 37 17 40 17 C43 17 44 9 54 9 L54 27 C44 27 43 19 40 19 C37 19 36 27 26 27 Z");
+  }
+  37% { opacity: 1; }
+  60% {
+    d: path("M24 4 C32 4 34 8 40 8 C46 8 48 4 56 4 L56 32 C48 32 46 28 40 28 C34 28 32 32 24 32 Z");
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .conversation-task-link-source {
+    --link-offset: calc(-1 * var(--my-motion-shift-sm));
+  }
+
+  .conversation-task-link-target {
+    --link-offset: var(--my-motion-shift-sm);
+  }
+
+  .conversation-task-link[data-animate] .conversation-task-link-source,
+  .conversation-task-link[data-animate] .conversation-task-link-target {
+    animation: conversation-link-join var(--my-motion-slow) var(--my-ease-standard) backwards;
+  }
+
+  .conversation-task-link[data-animate] .conversation-task-link-bridge {
+    animation: conversation-link-bridge var(--my-motion-slow) var(--my-ease-standard) backwards;
+  }
+}

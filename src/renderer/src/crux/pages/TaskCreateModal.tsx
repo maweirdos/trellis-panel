@@ -1,6 +1,6 @@
 import { clsx } from 'clsx'
 import { ChevronRight, Loader2, PenLine, Sparkles, X } from 'lucide-react'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type JSX, type ReactNode, type Ref } from 'react'
 import { api, hasIpc } from '@/api'
 import { ConnectionPanel } from '@/crux/ConnectionPanel'
 import { useCollaborationPlatform, workflowKey } from '@/crux/collaboration-platform-store'
@@ -10,8 +10,8 @@ import { RequirementIntake } from '@/crux/intake/RequirementIntake'
 import type { IntakeFile } from '@/crux/intake/use-requirement-intake'
 import { observeCollaborationWorkspace, PRIORITY_LABEL, useCrux, visibleLabels } from '@/crux/store'
 import { Field, inputClass, textareaClass, Select } from '@/crux/ui'
-import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
-import { Button, Checkbox, DisclosureGrid, Modal, Segmented, Tooltip } from '@/my/ui'
+import { MOTION_DISCLOSURE_MS, MOTION_EXIT_MS, usePresence } from '@/my/motion'
+import { Button, Checkbox, DisclosureGrid, Modal, Segmented, Tooltip, useRetainedValue } from '@/my/ui'
 import { useApp } from '@/store'
 import { InteractionScope } from '@/utils/interaction-scope'
 import type { CruxID, CruxPriority, CruxSnapshot, CruxTaskInput, CruxTaskWorkKind } from '@shared/crux'
@@ -53,7 +53,7 @@ type TaskCreationIntent = 'triage' | 'schedule'
 type UnsentHandoffFields = TaskHandoffFields
 
 export function NewTaskModal(props: NewTaskModalProps): JSX.Element | null {
-  const presence = usePresence(props.open, MOTION_EXIT_MS + 16)
+  const requestClose = useRef<() => void>(null)
   const prevOpenRef = useRef(props.open)
   const openNonceRef = useRef(0)
   if (props.open && !prevOpenRef.current) openNonceRef.current += 1
@@ -61,6 +61,8 @@ export function NewTaskModal(props: NewTaskModalProps): JSX.Element | null {
   const lastOpenPropsRef = useRef(props)
   if (props.open) lastOpenPropsRef.current = props
   const activeProps = props.open ? props : { ...lastOpenPropsRef.current, open: false }
+  const inline = Boolean(activeProps.handoff?.draftId && activeProps.triagePending)
+  const presence = usePresence(props.open, inline ? MOTION_DISCLOSURE_MS : MOTION_EXIT_MS)
   const snapshot = useCrux((state) => state.snapshot)
   const currentSpaceId = useCrux((state) => state.currentSpaceId)
   const context = useCrux((state) => state.workspaceContext)
@@ -150,29 +152,73 @@ export function NewTaskModal(props: NewTaskModalProps): JSX.Element | null {
           </div>
         </div>
     return <>
-      {activeProps.handoff.draftId && activeProps.triagePending ? (props.open && !connectionOpen && content) : <Modal open={props.open && !connectionOpen} placement="center" onClose={activeProps.onClose} ariaLabel="创建团队任务">{content}</Modal>}
+      {inline
+        ? <DisclosureGrid open={props.open && !connectionOpen}>{content}</DisclosureGrid>
+        : <Modal open={props.open && !connectionOpen} placement="center" onClose={activeProps.onClose} ariaLabel="创建团队任务">{content}</Modal>}
       <ConnectionPanel open={connectionOpen} hideTrigger onOpenChange={open => { setConnectionOpen(open); if (!open) void refresh() }} />
     </>
   }
   if (!snapshot || !spaceId || !canReadTaskSpace(snapshot, context, spaceId)) return <Modal open={props.open} placement="center" onClose={activeProps.onClose} ariaLabel="无法创建任务"><div className="flex flex-col gap-3 p-5"><h2 className="text-my-md font-medium text-my-primary">当前空间不可用</h2><p role="alert" className="text-my-sm text-my-secondary">请重新选择有访问权限的空间。</p><div className="flex justify-end"><Button onClick={activeProps.onClose}>关闭</Button></div></div></Modal>
-  const key = JSON.stringify([authority, spaceId, activeProps.projectId, activeProps.iterationId, activeProps.parentTaskId, activeProps.triagePending, generation, handoff?.id, openNonceRef.current])
-  return <InteractionScope key={key} active={props.open}><TaskCreateForm {...activeProps} open={props.open} handoff={handoff} retained={retained} unsent={recovery?.fields[spaceId]} onUnsentChange={fields => {
-    if (!handoff) return
-    const latest = useCrux.getState()
-    if (!latest.snapshot || !['local', 'connected'].includes(latest.workspaceContext.state) || taskSourceKey(latest.snapshot, latest.workspaceContext) !== authority || !canReadTaskSpace(latest.snapshot, latest.workspaceContext, spaceId)) throw Error('原交接当前不可保存，请恢复原账号和空间权限。')
-    if (fields) saveTaskHandoffRecovery(handoff, authority, actorId, spaceId, fields)
-    else clearTaskHandoffFields(latest.workspaceContext, handoff, authority, actorId)
-  }} snapshot={snapshot} spaceId={spaceId} handoffSpaces={spaces} onSelectSpace={id => {
-    if (!handoff || !spaces.some(space => space.id === id)) return
-    try { saveTaskHandoffRecovery(handoff, authority, actorId, id); reloadRecovery(value => value + 1) }
-    catch (cause) { setRecoveryError(cause instanceof Error ? cause.message : String(cause)) }
-  }} /></InteractionScope>
+  const heading = handoff ? '创建团队任务' : activeProps.parentTaskId ? '新建子任务' : '新建任务'
+  const surface = JSON.stringify([authority, spaceId, activeProps.projectId, activeProps.iterationId, activeProps.parentTaskId, activeProps.triagePending, handoff?.id])
+  // 重开复用同一弹窗的退场位置，表单仍按本次打开的归属重新挂载。
+  const form = (
+    <InteractionScope key={`${surface}:${generation}:${openNonceRef.current}`} active={props.open}>
+      <TaskCreateForm
+        {...activeProps}
+        heading={heading}
+        requestClose={requestClose}
+        handoff={handoff}
+        retained={retained}
+        unsent={recovery?.fields[spaceId]}
+        onUnsentChange={fields => {
+          if (!handoff) return
+          const latest = useCrux.getState()
+          if (!latest.snapshot || !['local', 'connected'].includes(latest.workspaceContext.state) || taskSourceKey(latest.snapshot, latest.workspaceContext) !== authority || !canReadTaskSpace(latest.snapshot, latest.workspaceContext, spaceId)) throw Error('原交接当前不可保存，请恢复原账号和空间权限。')
+          if (fields) saveTaskHandoffRecovery(handoff, authority, actorId, spaceId, fields)
+          else clearTaskHandoffFields(latest.workspaceContext, handoff, authority, actorId)
+        }}
+        snapshot={snapshot}
+        spaceId={spaceId}
+        handoffSpaces={spaces}
+        onSelectSpace={id => {
+          if (!handoff || !spaces.some(space => space.id === id)) return
+          try { saveTaskHandoffRecovery(handoff, authority, actorId, id); reloadRecovery(value => value + 1) }
+          catch (cause) { setRecoveryError(cause instanceof Error ? cause.message : String(cause)) }
+        }}
+      />
+    </InteractionScope>
+  )
+  if (inline) return <DisclosureGrid open={props.open}>{form}</DisclosureGrid>
+  return (
+    <Modal key={surface} open={props.open} placement="center" width="max-content" onClose={() => requestClose.current?.()} ariaLabel={heading}>
+      {form}
+    </Modal>
+  )
 }
 
-function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, snapshot, spaceId, onClose, parentTaskId: initialParent, projectId: initialProject, iterationId: initialIteration, triagePending: explicitTriage, handoff, handoffSpaces, onSelectSpace, onCreated }: NewTaskModalProps & { retained: TaskHandoffIntent | null; unsent?: UnsentHandoffFields; onUnsentChange: (fields: UnsentHandoffFields | null) => void; snapshot: CruxSnapshot; spaceId: string; handoffSpaces: CruxSnapshot['spaces']; onSelectSpace: (id: string) => void }): JSX.Element | null {
+interface TaskCreateFormProps extends NewTaskModalProps {
+  heading: string
+  requestClose: Ref<() => void>
+  retained: TaskHandoffIntent | null
+  unsent?: UnsentHandoffFields
+  onUnsentChange: (fields: UnsentHandoffFields | null) => void
+  snapshot: CruxSnapshot
+  spaceId: string
+  handoffSpaces: CruxSnapshot['spaces']
+  onSelectSpace: (id: string) => void
+}
+
+function TaskCreateForm({
+  open, heading, requestClose, unsent: cachedUnsent, retained, onUnsentChange, snapshot, spaceId, onClose,
+  parentTaskId: initialParent, projectId: initialProject, iterationId: initialIteration,
+  triagePending: explicitTriage, handoff, handoffSpaces, onSelectSpace, onCreated
+}: TaskCreateFormProps): JSX.Element | null {
   const context = useCrux((state) => state.workspaceContext)
   const busy = useCrux((state) => state.busy)
   const source = useTaskSource({ spaceId, taskId: initialParent, creating: true })
+  const close = (): void => { if (open && source.owns()) onClose() }
+  useImperativeHandle(requestClose, () => close)
   const { mutate, error, pending } = useTaskMutation(source)
   const types = snapshot.taskTypes.filter((type) => type.spaceId === spaceId)
   const initialSpace = snapshot.spaces.find((candidate) => candidate.id === spaceId)
@@ -216,14 +262,8 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [aiArtifactOpen, setAiArtifactOpen] = useState(false)
   const [titleInvalid, setTitleInvalid] = useState(false)
-  const [titleShaking, setTitleShaking] = useState(false)
   const titleInputRef = useRef<HTMLInputElement>(null)
   const titleErrorId = useId()
-  useEffect(() => {
-    if (!titleShaking) return
-    const timer = window.setTimeout(() => setTitleShaking(false), 280)
-    return () => window.clearTimeout(timer)
-  }, [titleShaking])
   useLayoutEffect(() => {
     if (!open || !handoff || !source.available || !source.owns() || submitted || retained || reconciliationRequired || flight.current) return
     try {
@@ -231,16 +271,23 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
       setDraftError('')
     } catch (cause) { setDraftError(cause instanceof Error ? cause.message : String(cause)) }
   }, [open, handoff?.id, source.available, submitted, retained, reconciliationRequired, title, description, selectedFileIds, shareMaterial, criteria, workKind, staged, typeId, priority, allocation, labelIds, projectId, iterationId, parentTaskId, creationIntent, onUnsentChange])
+  const actorId = initialActorId
+  const canUseAiMode = Boolean(!handoff && !initialParent && context.state !== 'local' && actorId)
+  const effectiveMode: 'manual' | 'ai' = canUseAiMode && creationMode === 'ai' ? 'ai' : 'manual'
+  useEffect(() => {
+    if (open && effectiveMode !== 'ai') setAiArtifactOpen(false)
+  }, [open, effectiveMode])
+  const triagePending = explicitTriage ?? creationIntent === 'triage'
+  const autoLaunchExecutor = !handoff && !triagePending && canAutoLaunch && allocation.executor && taskExecutionApi() ? allocation.executor : null
+  const shownExecutor = useRetainedValue(autoLaunchExecutor)
+  const shownIteration = useRetainedValue(triagePending ? null : iterationId)
   const space = snapshot.spaces.find((candidate) => candidate.id === spaceId)
   if (!space || (open && !source.available)) return null
-  const actorId = taskActorId(snapshot, context)
   const canAct = Boolean(actorId && space.memberIds.includes(actorId))
   const disabled = !open || busy || pending || !hasIpc || Boolean(space.archived) || !canAct
-  const triagePending = explicitTriage ?? creationIntent === 'triage'
   const labels = visibleLabels(snapshot, spaceId)
   const iterations = snapshot.iterations.filter((iteration) => iteration.spaceId === spaceId && iteration.status !== 'completed')
   const needsFallback = Boolean(allocation.executor && !allocation.assigneeIds.some((id) => space.memberIds.includes(id)))
-  const heading = handoff ? '创建团队任务' : initialParent ? '新建子任务' : '新建任务'
   const originalTask = handoff && snapshot.tasks.find(task => task.creatorId === actorId && task.handoff?.id === handoff.id && task.spaceId === spaceId)
   const locked = Boolean(submitted || retained || originalTask || reconciliationRequired)
   const requiresAssignee = Boolean(!triagePending && !allocation.assigneeIds.some((id) => space.memberIds.includes(id)))
@@ -256,8 +303,6 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
     : null
   const nudgeTitle = (): void => {
     setTitleInvalid(true)
-    setTitleShaking(false)
-    requestAnimationFrame(() => setTitleShaking(true))
     titleInputRef.current?.focus({ preventScroll: true })
   }
   const chooseIntent = (intent: TaskCreationIntent): void => {
@@ -269,7 +314,6 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
       setAllocation({ ...allocation, assigneeIds: [actorId] })
     }
   }
-  const close = (): void => { if (open && source.owns()) onClose() }
   const discard = async (): Promise<void> => {
     if (!open || flight.current || busy || pending || locked || !source.owns()) return
     const ticket = source.ticket()
@@ -474,7 +518,6 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
     }
   }
   if (handoff?.draftId && explicitTriage) {
-    if (!open) return null
     return <section className="flex flex-wrap items-center gap-2 border-b border-my-line bg-my-panel px-4 py-2" aria-label="交接需求">
       <span className="my-item-title">{handoff.material?.versionLabel ?? handoff.title}</span>
       <Select ariaLabel="目标空间" disabled={disabled || locked || savingMaterial} value={spaceId} onChange={onSelectSpace} options={handoffSpaces.map(item => ({ value: item.id, label: item.name }))} />
@@ -484,11 +527,6 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
       {(handoffError || draftError || error) && <span role="alert" className="collab-inline-error">{handoffError || draftError || error}</span>}
     </section>
   }
-  const canUseAiMode = Boolean(!handoff && !initialParent && context.state !== 'local' && actorId)
-  const effectiveMode: 'manual' | 'ai' = canUseAiMode && creationMode === 'ai' ? 'ai' : 'manual'
-  useEffect(() => {
-    if (!open || effectiveMode !== 'ai') setAiArtifactOpen(false)
-  }, [open, effectiveMode])
   const switchToManualFromAi = (): void => {
     if (source.canWrite()) {
       if (!title.trim() && intakeOriginal.trim()) setTitle(intakeOriginal.trim().split('\n')[0].slice(0, 160))
@@ -496,16 +534,21 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
     }
     setCreationMode('manual')
   }
-  const modalWidth = effectiveMode === 'ai' && aiArtifactOpen
-    ? 'min(980px, calc(100vw - 48px))'
-    : undefined
+  const expandedArtifact = effectiveMode === 'ai' && aiArtifactOpen
   const submitting = pending || savingMaterial
+  const submitLabel = reconciliationRequired ? '需核对创建结果' : originalTask ? '核对任务和材料' : locked ? '核对并重试' : handoff ? '创建团队任务' : '创建任务'
   const submitDisabled = disabled || savingMaterial || discarding || reconciliationRequired || (!locked && (!title.trim() || needsFallback || requiresAssignee || !triagePending && !canAct))
   const submitTooltip = submitBlockedReason && !submitting
     ? submitBlockedReason
     : explicitTriage === true ? '先进入分拣，接纳后可安排版本' : 'Ctrl+Enter 或 Command+Enter 创建'
-  return <Modal open={open} placement="center" width={modalWidth} onClose={close} ariaLabel={heading}>
-    <div className={clsx('flex max-h-[var(--my-modal-max-height)] flex-col bg-my-panel', effectiveMode === 'ai' && aiArtifactOpen && 'h-[var(--my-modal-max-height)]')}>
+  return (
+    <div
+      style={{
+        width: expandedArtifact ? 'min(980px, calc(100vw - 48px))' : 'var(--my-modal-width)',
+        height: expandedArtifact || handoff ? 'var(--my-modal-max-height)' : 'calc(15 * var(--my-field-height))'
+      }}
+      className="flex max-h-[var(--my-modal-max-height)] max-w-full flex-col bg-my-panel"
+    >
       <header className="flex h-my-header shrink-0 items-center gap-3 border-b border-my-line px-6">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <h2 className="truncate text-my-md font-medium text-my-primary">{heading}</h2>
@@ -539,6 +582,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
           </button>
         </Tooltip>
       </header>
+      <div key={effectiveMode} className="my-stream-reveal flex min-h-0 flex-auto flex-col">
       {effectiveMode === 'ai' && actorId ? (
         <RequirementIntake
           embedded
@@ -551,7 +595,7 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
           onArtifactVisibleChange={setAiArtifactOpen}
         />
       ) : (<>
-      <div className="my-scrollbar min-h-0 overflow-y-auto px-6 py-5">
+      <div className="my-scrollbar my-fade-scroll min-h-0 flex-1 overflow-y-auto px-6 py-5 [scrollbar-gutter:stable]">
         {space.archived && <p role="alert" className="mb-3 text-my-sm text-my-secondary">空间已停用，恢复后才能创建任务。</p>}
         {!canAct && <p role="alert" className="mb-3 text-my-sm text-my-secondary">当前身份不是该空间成员，无法创建任务。</p>}
         {(error || handoffError || draftError) && <p role="alert" className="collab-inline-error mb-3">{handoffError || draftError || error}</p>}
@@ -564,46 +608,48 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
               options={handoffSpaces.map((item) => ({ value: item.id, label: item.name }))}
             />
           </Field>}
-          <Field label="任务标题">
+          <div className="relative">
+            <Field label="任务标题">
             <input
               ref={titleInputRef}
               autoFocus
               required
               aria-invalid={titleInvalid || undefined}
               aria-describedby={titleInvalid ? titleErrorId : undefined}
-              className={clsx(inputClass, titleShaking && 'my-shake')}
+              className={inputClass}
               value={title}
               onChange={(event) => {
                 setTitle(event.target.value)
                 if (titleInvalid && event.target.value.trim()) setTitleInvalid(false)
               }}
             />
-            {titleInvalid && <span id={titleErrorId} role="alert" className="pl-0.5 text-my-xs text-my-danger-text">请输入任务标题</span>}
-          </Field>
+            </Field>
+            {titleInvalid && <span id={titleErrorId} role="alert" className="my-stream-reveal absolute right-0 top-0 text-my-xs text-my-danger-text">请输入任务标题</span>}
+          </div>
           <Field label={handoff ? '共享的任务描述' : '描述'}><textarea className={textareaClass} rows={handoff ? 6 : 3} value={description} onChange={event => setDescription(event.target.value)} /></Field>
           {handoff && <PostFilePicker source={handoff} selected={selectedFileIds} onChange={setSelectedFileIds} />}
           {selectedMaterial && <div className="rounded-my-base border border-my-line bg-my-layer-1 p-3"><p className="text-my-sm text-my-primary">首次正文 · {selectedMaterial.versionLabel}</p><TaskCreateDisclosure label="查看共享正文" className="mt-2 text-my-sm text-my-secondary"><p className="mt-2 whitespace-pre-wrap break-words">{selectedMaterial.body}</p></TaskCreateDisclosure></div>}
           {handoff && !triagePending && <Field label="负责人"><TaskAllocationPicker snapshot={snapshot} spaceId={spaceId} value={allocation} onChange={setAllocation} fallbackActorId={actorId} allowClearAssignee={false} disabled={disabled || locked} /></Field>}
           {!handoff && (
             <Field label="处理人">
-              <div className="flex min-w-0 flex-col gap-2">
+              <div className="min-w-0">
                 <TaskAllocationPicker snapshot={snapshot} spaceId={spaceId} value={allocation} onChange={setAllocation} fallbackActorId={actorId} allowClearAssignee={triagePending} disabled={disabled} />
-                {allocation.executor && !triagePending && canAutoLaunch && taskExecutionApi() && (
-                  <div className="flex items-center gap-2 pl-0.5 text-my-xs text-my-secondary">
+                <DisclosureGrid open={Boolean(autoLaunchExecutor)}>
+                  {shownExecutor && <div className="flex items-center gap-2 pl-0.5 pt-2 text-my-xs text-my-secondary">
                     <Checkbox
                       checked={autoEnqueueRun}
                       onChange={setAutoEnqueueRun}
                       disabled={disabled || locked}
-                      ariaLabel={`创建后立即由「${allocation.executor.name}」开始执行`}
+                      ariaLabel={`创建后立即由「${shownExecutor.name}」开始执行`}
                     />
                     <span
                       className="cursor-pointer select-none hover:text-my-primary"
                       onClick={() => { if (!disabled && !locked) setAutoEnqueueRun((checked) => !checked) }}
                     >
-                      创建后立即由「{allocation.executor.name}」开始执行
+                      创建后立即由「{shownExecutor.name}」开始执行
                     </span>
-                  </div>
-                )}
+                  </div>}
+                </DisclosureGrid>
               </div>
             </Field>
           )}
@@ -617,20 +663,30 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
               <ChevronRight size={13} className="my-disclosure-chevron" data-open={detailsOpen || undefined} />
               <span>完善任务属性</span>
             </button>
-            <DisclosureGrid open={detailsOpen} innerClassName="pt-3">
-              <div className="flex flex-col gap-3.5">
-          {!initialParent && canChooseIntent && <Field label="安排"><Select value={creationIntent} onChange={value => chooseIntent(value as TaskCreationIntent)} options={[{ value: 'schedule', label: '加入看板' }, { value: 'triage', label: '交给分拣台' }]} /></Field>}
-          {!triagePending && <Field label="版本">
-            <Select
-              className="w-full"
-              value={iterationId}
-              onChange={setIterationId}
-              options={[
-                { value: '', label: '稍后排期' },
-                ...iterations.map((iteration) => ({ value: iteration.id, label: iteration.name }))
-              ]}
-            />
-          </Field>}
+            <DisclosureGrid open={detailsOpen} animated={labels.length <= 40}>
+              <div className="flex flex-col gap-3.5 pt-3">
+                {(canChooseIntent || !triagePending) && (
+                  <div>
+                    {canChooseIntent && <Field label="安排"><Select value={creationIntent} onChange={value => chooseIntent(value as TaskCreationIntent)} options={[{ value: 'schedule', label: '加入看板' }, { value: 'triage', label: '交给分拣台' }]} /></Field>}
+                    <DisclosureGrid open={!triagePending}>
+                      {shownIteration !== undefined && (
+                        <div className={canChooseIntent ? 'pt-3.5' : undefined}>
+                          <Field label="版本">
+                            <Select
+                              className="w-full"
+                              value={shownIteration}
+                              onChange={setIterationId}
+                              options={[
+                                { value: '', label: '稍后排期' },
+                                ...iterations.map((iteration) => ({ value: iteration.id, label: iteration.name }))
+                              ]}
+                            />
+                          </Field>
+                        </div>
+                      )}
+                    </DisclosureGrid>
+                  </div>
+                )}
             {staged && <>
               <Field label="验收标准"><textarea className={textareaClass} rows={3} value={criteria} onChange={(event) => setCriteria(event.target.value)} placeholder="每行一条验收标准" /></Field>
               <Field label="工作内容">
@@ -700,18 +756,23 @@ function TaskCreateForm({ open, unsent: cachedUnsent, retained, onUnsentChange, 
             <Button size="sm" variant="ghost" className="text-my-tertiary hover:text-my-primary" disabled={busy || pending || discarding} onClick={() => void discard()}>
               {discarding ? '核对中…' : '放弃草稿'}
             </Button>
-            {draft.hasDraft && !handoff && <span className="text-my-2xs text-my-tertiary">已自动暂存</span>}
           </div>
         )}
         <Button size="sm" variant="ghost" onClick={close}>取消</Button>
         <Tooltip label={submitTooltip} wrap>
           <Button size="sm" variant="primary" aria-busy={submitting || undefined} disabled={submitDisabled} onClick={() => void submit()}>
-            {submitting && <Loader2 size={13} className="motion-safe:animate-spin" aria-hidden="true" />}
-            {pending ? '创建中…' : savingMaterial ? '保存材料中…' : reconciliationRequired ? '需核对创建结果' : originalTask ? '核对任务和材料' : locked ? '核对并重试' : handoff ? '创建团队任务' : '创建任务'}
+            <span className="inline-grid place-items-center">
+              <span className={clsx('col-start-1 row-start-1', submitting && 'invisible')}>{submitLabel}</span>
+              <span className={clsx('col-start-1 row-start-1 inline-flex items-center gap-1', !submitting && 'invisible')}>
+                <Loader2 size={13} className={submitting ? 'motion-safe:animate-spin' : undefined} aria-hidden="true" />
+                {pending || !handoff ? '创建中…' : '保存材料中…'}
+              </span>
+            </span>
           </Button>
         </Tooltip>
       </footer>
       </>)}
+      </div>
     </div>
-  </Modal>
+  )
 }

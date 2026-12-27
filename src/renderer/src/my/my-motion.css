@@ -21,17 +21,6 @@
   }
 }
 
-@keyframes my-subview-fade {
-  from {
-    opacity: 0;
-    transform: translate3d(0, var(--my-motion-shift-xs), 0);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
 .my-root .my-route-stage {
   position: relative;
   width: 100%;
@@ -61,10 +50,6 @@
 .my-root .my-route-stage[data-route-state='entering-solo'] {
   z-index: 2;
   animation: my-page-crossfade-solo var(--my-motion-page) var(--my-ease-out) both;
-}
-
-.my-root .my-subview-stage {
-  animation: my-subview-fade var(--my-motion-page) var(--my-ease-out) backwards;
 }
 
 /* 路由懒加载未完成时的顶部极细无干扰流光条（保留旧页面，杜绝白屏） */
@@ -101,7 +86,7 @@
 
 @media (prefers-reduced-motion: no-preference) {
   .my-root .my-route-pending-bar[data-visible='true']::after {
-    animation: my-route-progress-slide 1.1s var(--my-ease-standard) infinite;
+    animation: my-route-progress-slide calc(var(--my-motion-signal) / 2) var(--my-ease-standard) infinite;
   }
 }
 
@@ -187,44 +172,39 @@
 
 /* ---------------- 4. 任务右侧详情抽屉、侧栏显隐与命令面板 ---------------- */
 
-@keyframes my-drawer-right-in {
-  from {
-    opacity: 0;
-    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+/* 退场保留视觉内容，拖拽、交互与焦点只属于当前打开的面板。 */
+.my-root :is(.my-task-surface[data-task-presentation], .my-task-context, .my-artifact-viewer, .my-pending-actions) {
+  transition: opacity var(--my-motion-fast) var(--my-ease-out),
+    transform var(--my-motion-normal) var(--my-ease-spring);
 }
 
-@keyframes my-drawer-right-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(var(--my-motion-shift-drawer), 0, 0);
-  }
-}
-
-.my-root .my-task-surface[data-task-presentation='preview'][data-state='open'] {
-  animation: my-drawer-right-in var(--my-motion-normal) var(--my-ease-spring) backwards;
-}
-
-.my-root .my-task-surface[data-task-presentation='preview'][data-state='closing'] {
+.my-root :is(.my-task-surface[data-task-presentation], .my-task-context, .my-artifact-viewer, .my-pending-actions)[data-state='closing'] {
+  opacity: 0;
   pointer-events: none;
-  animation: my-drawer-right-out var(--my-motion-exit) var(--my-ease-exit) both;
+  transition-duration: var(--my-motion-exit);
+  transition-timing-function: var(--my-ease-exit);
 }
 
-.my-root .my-task-surface[data-task-presentation='workspace'][data-state='open'] {
-  animation: my-page-crossfade-over var(--my-motion-page) var(--my-ease-standard) backwards;
+.my-root :is(.my-task-surface[data-task-presentation='preview'], .my-task-context)[data-state='closing'] {
+  transform: translateX(var(--my-motion-shift-drawer));
 }
 
-.my-root .my-task-surface[data-task-presentation='workspace'][data-state='closing'] {
-  pointer-events: none;
-  animation: my-backdrop-out var(--my-motion-exit) var(--my-ease-exit) both;
+.my-root .my-pending-actions[data-state='closing'] {
+  transform: translateY(var(--my-motion-shift-sm));
+}
+
+@starting-style {
+  .my-root :is(.my-task-surface[data-task-presentation], .my-task-context, .my-artifact-viewer, .my-pending-actions) {
+    opacity: 0;
+  }
+
+  .my-root :is(.my-task-surface[data-task-presentation='preview'], .my-task-context) {
+    transform: translateX(var(--my-motion-shift-drawer));
+  }
+
+  .my-root .my-pending-actions {
+    transform: translateY(var(--my-motion-shift-sm));
+  }
 }
 
 .my-root .my-context-region > * {
@@ -235,13 +215,13 @@
 }
 
 .my-root .my-navigation-group[open] > .my-navigation-children {
-  animation: my-subview-fade var(--my-motion-fast) var(--my-ease-standard) backwards;
+  animation: my-fade-enter var(--my-motion-fast) var(--my-ease-standard) backwards;
 }
 
 @keyframes my-command-chip-in {
   from {
     opacity: 0;
-    transform: translate3d(-4px, 0, 0) scale(0.95);
+    transform: translateX(calc(-1 * var(--my-motion-shift-xs))) scale(var(--my-motion-pop-scale));
   }
   to {
     opacity: 1;
@@ -276,7 +256,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .my-root .my-route-stage,
-  .my-root .my-subview-stage,
   .my-root .my-page-loading-indicator,
   .my-root .my-task-surface,
   .my-root .my-navigation-group[open] > .my-navigation-children,
@@ -290,6 +269,10 @@
     opacity: 1;
   }
 
+  .my-root .my-task-surface,
+  .my-root .my-task-context,
+  .my-root .my-artifact-viewer,
+  .my-root .my-pending-actions,
   .my-root .my-command-results-wrap,
   .my-root .my-header-collapse,
   .my-root .my-workspace-center,

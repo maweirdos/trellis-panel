@@ -134,14 +134,13 @@
 
 .oa-create-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--my-space-192)), 1fr));
   gap: var(--my-space-10);
 }
 
 .oa-type-card {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--my-space-6);
   padding: var(--my-space-12);
   border: 1px solid var(--my-border-subtle);
@@ -149,15 +148,22 @@
   background: var(--my-bg-panel);
   text-align: left;
   cursor: pointer;
-  transition: background var(--my-dur-micro) var(--my-ease-out), border-color var(--my-dur-micro) var(--my-ease-out);
+  transition: background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
 
-.oa-type-card:hover {
+.oa-type-card .my-item-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.oa-type-card:not(:disabled):hover {
   background: var(--my-bg-layer-3-hover);
   border-color: var(--my-border-strong);
 }
 
-.oa-type-card[data-selected='true'] {
+.oa-type-card[aria-checked='true'] {
   background: var(--my-bg-navigation-selected);
   border-color: var(--my-border-strong-1);
 }
@@ -166,8 +172,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: var(--my-space-28);
+  height: var(--my-space-28);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-layer-3);
   color: var(--my-txt-icon-primary);
@@ -180,15 +186,7 @@
   object-fit: cover;
   object-position: top center;
   user-select: none;
-  transform-origin: center top;
-  transition: transform var(--my-motion-normal) var(--my-ease-out),
-    opacity var(--my-motion-normal) var(--my-ease-out);
-}
-
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .design-library-card:hover .oa-card-thumb {
-    transform: scale(1.015);
-  }
+  animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) backwards;
 }
 
 .oa-card-skeleton {
@@ -196,14 +194,7 @@
   height: 100%;
   display: grid;
   place-items: center;
-  background: linear-gradient(
-    90deg,
-    var(--my-bg-layer-3) 25%,
-    var(--my-bg-panel) 50%,
-    var(--my-bg-layer-3) 75%
-  );
-  background-size: 200% 100%;
-  animation: my-shimmer-sweep 1.5s var(--my-ease-standard) infinite;
+  background: var(--my-bg-layer-3);
 }
 
 .oa-card-skeleton-icon {
@@ -223,19 +214,26 @@
   align-items: center;
   gap: var(--my-space-8);
   width: 100%;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 60px;
   padding: 0 var(--my-space-12) 0 0;
   border: var(--my-space-1) solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-panel);
   color: var(--my-txt-secondary);
-  transition: border-color var(--my-motion-fast), background-color var(--my-motion-fast), color var(--my-motion-fast);
+  transition: border-color var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
 }
 
 .oa-list-row:hover {
   background: var(--my-bg-layer-1);
   border-color: var(--my-border-strong);
+}
+
+.oa-list-row:has(.oa-list-row-main:active),
+.oa-type-card:not(:disabled):active {
+  background: var(--my-bg-layer-2-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
 }
 
 .oa-list-row-main {
@@ -275,12 +273,12 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .oa-card-thumb,
+  .oa-type-card,
   .oa-list-row {
     transition: none;
   }
 
-  .oa-card-skeleton {
+  .oa-card-thumb {
     animation: none;
   }
 }

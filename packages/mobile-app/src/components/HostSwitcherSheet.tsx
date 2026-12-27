@@ -23,7 +23,6 @@ export function HostSwitcherSheet(): JSX.Element {
       open={open}
       onClose={() => setOpen(false)}
       title="已配对桌面主机"
-      subtitle="单手快速切换开发机，自动在 LAN / Tailnet 线路间容灾"
       footer={
         <div className="flex items-center justify-between gap-2 pb-1">
           <Button
@@ -70,7 +69,8 @@ export function HostSwitcherSheet(): JSX.Element {
               <div className="flex items-start gap-2.5">
                 <button
                   type="button"
-                  className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+                  className="mobile-inline-action min-w-0 flex-1 text-left"
+                  aria-pressed={isActive}
                   onClick={() => selectHost(host.hostId)}
                 >
                   <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-my-base bg-my-layer-3 text-my-secondary">
@@ -111,12 +111,11 @@ export function HostSwitcherSheet(): JSX.Element {
                 <HoldToConfirmButton
                   variant="ghost"
                   size="sm"
-                  holdDurationMs={420}
                   confirmHint="长按 0.4s 解除此主机配对"
                   onConfirm={() => void unpairHost(host.hostId)}
                 >
                   <Unlink size={14} aria-hidden="true" />
-                  <span>解绑</span>
+                  <span>长按解绑</span>
                 </HoldToConfirmButton>
               </div>
             </div>

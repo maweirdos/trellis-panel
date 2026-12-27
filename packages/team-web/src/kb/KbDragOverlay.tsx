@@ -1,5 +1,7 @@
 import { Ban, Folder, Loader2, Upload } from 'lucide-react'
 import type { CSSProperties, JSX } from 'react'
+import { usePresence } from '@workspace/controls/presence'
+import { useRetainedValue } from '@workspace/controls/ui'
 import { createPortal } from 'react-dom'
 import type { KbCollection, KbDocument } from '@shared/kb-v2'
 import { formatBytes, formatCompactTime, kbFormatIcon, kbFormatTone } from './kb-helpers'
@@ -35,17 +37,19 @@ const HEADER_SAFE_TOP = 52
 export function KbDragOverlay({
   portalRoot,
   activeDrag,
-  peek
+  peek: currentPeek
 }: {
   portalRoot: HTMLElement | null
   activeDrag: TwKbActiveDrag | null
   peek: TwKbPeekState | null
 }): JSX.Element | null {
+  const presence = usePresence(Boolean(currentPeek))
+  const retained = useRetainedValue(currentPeek && { peek: currentPeek, activeDrag })
+  const peek = presence.mounted ? retained?.peek : null
   if (!portalRoot || (!activeDrag && !peek)) return null
 
-  const dragLabel = activeDrag?.kind === 'internal'
-    ? activeDrag.doc.title
-    : activeDrag?.label ?? '拖入的文件'
+  const previewDrag = retained?.activeDrag
+  const dragLabel = previewDrag?.kind === 'internal' ? previewDrag.doc.title : previewDrag?.label
 
   const pillStyle: CSSProperties | undefined = activeDrag?.kind === 'internal'
     ? { transform: `translate3d(${Math.round(activeDrag.x + 14)}px, ${Math.round(activeDrag.y + 12)}px, 0)` }
@@ -77,8 +81,11 @@ export function KbDragOverlay({
       {peek && (
         <div
           id="tw-kb-peek-popover"
-          data-tw-peek-col={peek.collection.id}
-          className="tw-kb-peek-popover"
+          data-tw-peek-col={currentPeek?.collection.id}
+          data-state={presence.state}
+          aria-hidden={!currentPeek || undefined}
+          className="my-pop tw-kb-peek-popover"
+          data-placement="right"
           style={peekStyle}
           role="region"
           aria-label={`目标合集 ${peek.collection.name} 预览`}

@@ -1,6 +1,7 @@
 import { clsx } from 'clsx'
-import { ArrowDownLeft, ArrowUpRight, Check, ChevronDown, ChevronRight, Folder, FolderOpen, GitBranch, Tag } from 'lucide-react'
+import { ArrowDownLeft, ArrowUpRight, Check, ChevronRight, Folder, FolderOpen, GitBranch, Tag } from 'lucide-react'
 import { useMemo, useState, type JSX } from 'react'
+import { DisclosureGrid } from '@/my/ui'
 
 export interface BranchTreeLeaf {
   id: string
@@ -36,6 +37,7 @@ type TreeFolderNode = {
   name: string
   children: TreeNode[]
   leafCount: number
+  rowCount: number
 }
 
 type TreeLeafNode = {
@@ -62,7 +64,7 @@ function compareLeaves(a: TreeLeafNode, b: TreeLeafNode): number {
   return a.name.localeCompare(b.name)
 }
 
-function buildSlashTree(sectionId: string, items: readonly BranchTreeLeaf[]): TreeNode[] {
+function buildSlashTree(sectionId: string, items: readonly BranchTreeLeaf[]) {
   interface MutableFolder {
     name: string
     key: string
@@ -93,27 +95,30 @@ function buildSlashTree(sectionId: string, items: readonly BranchTreeLeaf[]): Tr
     cursor.leaves.push({ kind: 'leaf', key: `${sectionId}:leaf:${item.id}`, name: leafName, item })
   }
 
-  function finalize(folder: MutableFolder): { nodes: TreeNode[]; count: number } {
+  function finalize(folder: MutableFolder): { nodes: TreeNode[]; count: number; rows: number } {
     const sortedLeaves = [...folder.leaves].sort(compareLeaves)
     const sortedFolderNames = [...folder.folders.keys()].sort((a, b) => a.localeCompare(b))
     const folderNodes: TreeFolderNode[] = []
     let count = sortedLeaves.length
+    let rows = sortedLeaves.length
     for (const name of sortedFolderNames) {
       const child = folder.folders.get(name)!
       const sub = finalize(child)
       count += sub.count
+      rows += sub.rows + 1
       folderNodes.push({
         kind: 'folder',
         key: child.key,
         name: child.name,
         children: sub.nodes,
-        leafCount: sub.count
+        leafCount: sub.count,
+        rowCount: sub.rows
       })
     }
-    return { nodes: [...sortedLeaves, ...folderNodes], count }
+    return { nodes: [...sortedLeaves, ...folderNodes], count, rows }
   }
 
-  return finalize(root).nodes
+  return finalize(root)
 }
 
 function collectAncestorFolderKeys(sectionId: string, path: string): string[] {
@@ -131,7 +136,7 @@ export interface BranchTreeProps {
   sections: readonly BranchTreeSection[]
   selectedId: string | null
   searchActive: boolean
-  onSelect: (id: string) => void
+  onSelect: (id: string, action: BranchTreeLeaf['secondaryAction']) => void
 }
 
 /**
@@ -151,7 +156,7 @@ export function BranchTree({
         .filter((s) => s.items.length > 0)
         .map((section) => ({
           section,
-          nodes: buildSlashTree(section.id, section.items)
+          ...buildSlashTree(section.id, section.items)
         })),
     [sections]
   )
@@ -195,130 +200,142 @@ export function BranchTree({
     }))
   }
 
-  const renderNodes = (nodes: readonly TreeNode[], depth: number): JSX.Element[] =>
-    nodes.map((node) => {
-      if (node.kind === 'folder') {
-        const open = isExpanded(node.key)
-        return (
-          <div key={node.key} className="my-git-tree-branch">
-            <button
-              type="button"
-              className="my-git-tree-row is-folder"
-              style={{ paddingLeft: `${8 + depth * 14}px` }}
-              aria-expanded={open}
-              onClick={() => toggleNode(node.key)}
-            >
-              <span className="my-git-tree-chevron" aria-hidden="true">
-                {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-              </span>
-              {open ? (
-                <FolderOpen size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-              ) : (
-                <Folder size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-              )}
-              <span className="min-w-0 flex-1 truncate">{node.name}</span>
-              <span className="shrink-0 text-my-2xs text-my-tertiary tabular-nums">{node.leafCount}</span>
-            </button>
-            {open && (
-              <div className="my-git-tree-children">
-                {renderNodes(node.children, depth + 1)}
-              </div>
-            )}
-          </div>
-        )
-      }
-
-      const { item } = node
-      const selected = selectedId === item.id
-      const hasTrack = Boolean(item.ahead || item.behind)
-      return (
-        <div
-          key={node.key}
-          className={clsx('my-git-tree-leaf-shell', selected && 'is-selected', item.secondaryAction && 'has-action')}
-        >
-          <button
-            type="button"
-            className="my-git-tree-leaf-hit"
-            style={{ paddingLeft: `${8 + depth * 14}px` }}
-            disabled={item.disabled}
-            aria-pressed={selected}
-            title={item.title ?? (item.upstream ? `${item.path} → ${item.upstream}` : item.path)}
-            onClick={() => onSelect(item.id)}
-          >
-            <span className="my-git-tree-chevron" aria-hidden="true" />
-            {item.kind === 'tag' ? (
-              <Tag size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-            ) : (
-              <GitBranch
-                size={13}
-                className={clsx('shrink-0', item.current ? 'text-my-primary' : 'text-my-icon-secondary')}
-                aria-hidden="true"
-              />
-            )}
-            <span className={clsx('min-w-0 truncate', (selected || item.current) && 'font-medium text-my-primary')}>
-              {node.name}
-            </span>
-            {hasTrack && (
-              <span className="my-git-track-badges tabular-nums">
-                {Boolean(item.ahead) && (
-                  <span className="my-git-track-ahead" title={`领先远端 ${item.ahead} 个提交`}>
-                    <ArrowUpRight size={10} aria-hidden="true" />
-                    {formatTrackCount(item.ahead!)}
-                  </span>
-                )}
-                {Boolean(item.behind) && (
-                  <span className="my-git-track-behind" title={`落后远端 ${item.behind} 个提交`}>
-                    <ArrowDownLeft size={10} aria-hidden="true" />
-                    {formatTrackCount(item.behind!)}
-                  </span>
-                )}
-              </span>
-            )}
-            <span className="my-git-tree-leaf-tail">
-              {item.upstream && !item.trailing && (
-                <span className="my-git-tree-upstream truncate font-mono">{item.upstream}</span>
-              )}
-              {item.trailing && <span className="shrink-0 text-my-2xs text-my-tertiary">{item.trailing}</span>}
-              {selected && <Check size={12} className="shrink-0 text-my-primary" aria-hidden="true" />}
-            </span>
-          </button>
-          {item.secondaryAction && (
-            <button
-              type="button"
-              className="my-git-tree-inline-action"
-              title={item.secondaryAction.title ?? item.secondaryAction.label}
-              onClick={(event) => {
-                event.stopPropagation()
-                item.secondaryAction?.onClick()
-              }}
-            >
-              {item.secondaryAction.label}
-            </button>
-          )}
-        </div>
-      )
-    })
+  const tree = { isExpanded, toggleNode, selectedId, onSelect, searchActive }
 
   return (
     <div className="my-git-tree-root">
-      {built.map(({ section, nodes }, index) => {
+      {built.map(({ section, nodes, rows }, index) => {
         const secKey = `sec:${section.id}`
         const open = isExpanded(secKey)
         return (
           <div key={section.id} className={clsx('my-git-tree-section', index > 0 && 'has-divider')}>
             <button
               type="button"
-              className="my-git-tree-section-head"
+              className="my-menu-item my-git-tree-section-head"
               aria-expanded={open}
+              disabled={searchActive}
               onClick={() => toggleNode(secKey)}
             >
-              <span className="my-git-tree-chevron" aria-hidden="true">
-                {open ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
-              </span>
+              <ChevronRight className="my-git-tree-chevron" size={11} aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate text-left">{section.label}</span>
               <span className="shrink-0 text-my-2xs text-my-tertiary tabular-nums">{section.items.length}</span>
             </button>
-            {open && <div className="my-git-tree-section-body">{renderNodes(nodes, 1)}</div>}
+            <DisclosureGrid mode="flow" open={open} animated={!searchActive && rows <= 40}>
+              <BranchRows nodes={nodes} depth={1} tree={tree} />
+            </DisclosureGrid>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+// Defer descendants until DisclosureGrid mounts the group, including during exit.
+function BranchRows({ nodes, depth, tree }: {
+  nodes: readonly TreeNode[]
+  depth: number
+  tree: Pick<BranchTreeProps, 'selectedId' | 'onSelect' | 'searchActive'> & {
+    isExpanded: (key: string) => boolean
+    toggleNode: (key: string) => void
+  }
+}): JSX.Element {
+  const { isExpanded, toggleNode, selectedId, onSelect, searchActive } = tree
+  return (
+    <div className="my-git-tree-children">
+      {nodes.map((node) => {
+        if (node.kind === 'folder') {
+          const open = isExpanded(node.key)
+          return (
+            <div key={node.key} className="my-git-tree-branch">
+              <button
+                type="button"
+                className="my-menu-item my-git-tree-row"
+                disabled={searchActive}
+                style={{ paddingLeft: `${8 + depth * 14}px` }}
+                aria-expanded={open}
+                onClick={() => toggleNode(node.key)}
+              >
+                <ChevronRight className="my-git-tree-chevron" size={12} aria-hidden="true" />
+                {open ? (
+                  <FolderOpen size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                ) : (
+                  <Folder size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
+                )}
+                <span className="min-w-0 flex-1 truncate">{node.name}</span>
+                <span className="shrink-0 text-my-2xs text-my-tertiary tabular-nums">{node.leafCount}</span>
+              </button>
+              <DisclosureGrid mode="flow" open={open} animated={!searchActive && node.rowCount <= 40}>
+                <BranchRows nodes={node.children} depth={depth + 1} tree={tree} />
+              </DisclosureGrid>
+            </div>
+          )
+        }
+
+        const { item } = node
+        const selected = selectedId === item.id
+        const hasTrack = Boolean(item.ahead || item.behind)
+        return (
+          <div
+            key={node.key}
+            className="my-git-tree-leaf-shell"
+          >
+            <button
+              type="button"
+              className="my-menu-item my-git-tree-leaf-hit"
+              style={{ paddingLeft: `${8 + depth * 14}px` }}
+              disabled={item.disabled}
+              aria-pressed={selected}
+              title={item.title ?? (item.upstream ? `${item.path} → ${item.upstream}` : item.path)}
+              onClick={() => onSelect(item.id, undefined)}
+            >
+              <span className="my-git-tree-chevron" aria-hidden="true" />
+              {item.kind === 'tag' ? (
+                <Tag size={12} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+              ) : (
+                <GitBranch
+                  size={13}
+                  className={clsx('shrink-0', item.current ? 'text-my-primary' : 'text-my-icon-secondary')}
+                  aria-hidden="true"
+                />
+              )}
+              <span className={clsx('min-w-0 truncate', (selected || item.current) && 'text-my-primary')}>
+                {node.name}
+              </span>
+              {hasTrack && (
+                <span className="my-git-track-badges tabular-nums">
+                  {Boolean(item.ahead) && (
+                    <span className="my-git-track-ahead" title={`领先远端 ${item.ahead} 个提交`}>
+                      <ArrowUpRight size={10} aria-hidden="true" />
+                      {formatTrackCount(item.ahead!)}
+                    </span>
+                  )}
+                  {Boolean(item.behind) && (
+                    <span className="my-git-track-behind" title={`落后远端 ${item.behind} 个提交`}>
+                      <ArrowDownLeft size={10} aria-hidden="true" />
+                      {formatTrackCount(item.behind!)}
+                    </span>
+                  )}
+                </span>
+              )}
+              <span className="my-git-tree-leaf-tail">
+                {item.upstream && !item.trailing && (
+                  <span className="my-git-tree-upstream truncate font-mono">{item.upstream}</span>
+                )}
+                {item.trailing && <span className="shrink-0 text-my-2xs text-my-tertiary">{item.trailing}</span>}
+                {selected && <Check size={12} className="shrink-0 text-my-primary" aria-hidden="true" />}
+              </span>
+            </button>
+            {item.secondaryAction && (
+              <button
+                type="button"
+                className="my-git-tree-inline-action"
+                title={item.secondaryAction.title ?? item.secondaryAction.label}
+                aria-label={item.secondaryAction.title ?? item.secondaryAction.label}
+                onClick={() => onSelect(item.id, item.secondaryAction)}
+              >
+                {item.secondaryAction.label}
+              </button>
+            )}
           </div>
         )
       })}

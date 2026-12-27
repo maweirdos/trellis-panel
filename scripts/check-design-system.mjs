@@ -108,6 +108,8 @@ const requiredMotionTokens = [
   '--my-motion-press', '--my-dur-micro', '--my-motion-fast', '--my-motion-exit', '--my-motion-page',
   '--my-motion-disclosure', '--my-motion-reveal', '--my-motion-clamp',
   '--my-motion-normal', '--my-motion-slow',
+  '--my-motion-feedback', '--my-motion-sweep', '--my-motion-attention', '--my-motion-shimmer',
+  '--my-motion-signal', '--my-motion-preview-short', '--my-motion-preview',
   '--my-motion-loading-delay', '--my-motion-hold-confirm',
   '--my-motion-shift-xs', '--my-motion-shift-sm', '--my-motion-shift-md', '--my-motion-shift-drawer',
   '--my-motion-pop-scale', '--my-motion-modal-scale', '--my-motion-tooltip-scale',
@@ -158,6 +160,7 @@ const presenceToCssToken = {
   MOTION_DISCLOSURE_MS: '--my-motion-disclosure',
   MOTION_CLAMP_MS: '--my-motion-clamp',
   MOTION_SLOW_MS: '--my-motion-slow',
+  MOTION_ATTENTION_MS: '--my-motion-attention',
   MOTION_LOADING_DELAY_MS: '--my-motion-loading-delay',
   MOTION_HOLD_CONFIRM_MS: '--my-motion-hold-confirm'
 }

@@ -1,6 +1,6 @@
 import { clsx } from 'clsx'
 import {
-  Check, ChevronRight, FileCode2, GitCommitHorizontal,
+  Check, ChevronRight, FileCode2, GitCommitHorizontal, GitMerge,
   Loader2, Minus, Plus, RefreshCw, Upload, X
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react'
@@ -8,7 +8,7 @@ import { createPortal } from 'react-dom'
 import { api, hasIpc } from '@/api'
 import { Select } from '@/components/Select'
 import { projectRootKey } from '@/my/navigation'
-import { Button, Checkbox, DisclosureGrid, EmptyState, Modal, SearchInput, Tooltip } from '@/my/ui'
+import { Button, Checkbox, DisclosureGrid, EmptyState, LazyStage, Modal, SearchInput, Tooltip } from '@/my/ui'
 import { useApp } from '@/store'
 import type { GitWorkspaceBranch, GitWorkspaceChange, GitWorkspaceMutationResult, GitWorkspaceSnapshot } from '@shared/git-workspace'
 import type { GitReadonlyFileDiff } from '@shared/types'
@@ -81,6 +81,85 @@ function resolveSelectionFromSnapshot(
   return null
 }
 
+function WorkspaceFilePreview({
+  root,
+  revision,
+  selected,
+  canMutate,
+  onToggleStage
+}: {
+  root: string
+  revision: string
+  selected: SelectedWorkspaceFile
+  canMutate: boolean
+  onToggleStage: () => void
+}): JSX.Element {
+  const { path, section } = selected
+  const [diff, setDiff] = useState<GitReadonlyFileDiff | null>(() => getCachedWorkspaceDiff(root, revision, section, path))
+  const [error, setError] = useState<string | null>(null)
+  const loading = !diff && error === null
+  const symlink = error?.includes('符号链接')
+
+  useEffect(() => {
+    if (!loading) return
+    let current = true
+    void fetchWorkspaceDiffDedup(root, revision, section, path)
+      .then((result) => {
+        if (!current) return
+        if (!result.ok) setError(result.error)
+        else if (projectRootKey(result.root) !== projectRootKey(root) || result.path !== path || result.staged !== (section === 'staged')) {
+          setError('差异与所选文件不匹配')
+        } else setDiff(result)
+      })
+      .catch((cause) => {
+        if (current) setError(cause instanceof Error ? cause.message : '差异读取失败')
+      })
+    return () => { current = false }
+  }, [loading, root, revision, section, path])
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
+      <header className="my-git-ws-preview-head shrink-0">
+        <FileCode2 size={14} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate font-mono text-my-xs text-my-primary" title={selected.path}>
+          {selected.origPath ? `${selected.origPath} → ${selected.path}` : selected.path}
+        </span>
+        <span className="my-git-count-pill shrink-0">
+          {selected.section === 'staged' ? '已暂存' : selected.section === 'untracked' ? '未跟踪新文件' : '未暂存'}
+        </span>
+        {diff && !diff.binary && (
+          <span className="flex shrink-0 items-center gap-1 font-mono text-my-2xs tabular-nums">
+            <span className="rounded-my-full bg-my-success-subtle px-1.5 py-0.5 text-my-success-text">+{diff.added}</span>
+            {diff.removed > 0 && (
+              <span className="rounded-my-full bg-my-danger-subtle px-1.5 py-0.5 text-my-danger-text">−{diff.removed}</span>
+            )}
+          </span>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!canMutate}
+          onClick={onToggleStage}
+        >
+          {selected.section === 'staged' ? '取消暂存' : '暂存'}
+        </Button>
+      </header>
+      <LazyStage variant="page" loading={loading} label="读取文件差异" animateOnlyAfterLoad>
+        {error && (
+          <div
+            className={clsx('my-git-notice my-scrollbar flex items-center gap-2 overflow-y-auto', symlink ? 'text-my-secondary' : 'text-my-warning-text')}
+            role={symlink ? 'status' : 'alert'}
+          >
+            <span className="min-w-0 flex-1">{error}</span>
+            {!symlink && <Button size="sm" variant="ghost" onClick={() => setError(null)}>重试</Button>}
+          </div>
+        )}
+        {diff && <UnifiedDiff value={diff} hideStatsBar hideGitHeader fillHeight />}
+      </LazyStage>
+    </div>
+  )
+}
+
 export function WorkspaceView({
   root: rootProp,
   mode = 'page',
@@ -100,11 +179,6 @@ export function WorkspaceView({
   const root = rootProp !== undefined ? rootProp : fallbackRoot
 
   const initialSnapshot = root ? getCachedWorkspaceStatus(root) : null
-  const initialSelected = initialSnapshot ? resolveSelectionFromSnapshot(initialSnapshot, null) : null
-  const initialDiff =
-    root && initialSnapshot && initialSelected
-      ? getCachedWorkspaceDiff(root, initialSnapshot.revision, initialSelected.section, initialSelected.path)
-      : null
 
   const [snapshot, setSnapshot] = useState<GitWorkspaceSnapshot | null>(initialSnapshot)
   const [loading, setLoading] = useState(() => !initialSnapshot)
@@ -112,10 +186,9 @@ export function WorkspaceView({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [query, setQuery] = useState('')
-  const [selected, setSelected] = useState<SelectedWorkspaceFile | null>(initialSelected)
-  const [diff, setDiff] = useState<GitReadonlyFileDiff | null>(initialDiff)
-  const [diffLoading, setDiffLoading] = useState(false)
-  const [diffError, setDiffError] = useState<string | null>(null)
+  const [selected, setSelected] = useState<SelectedWorkspaceFile | null>(() =>
+    initialSnapshot ? resolveSelectionFromSnapshot(initialSnapshot, null) : null
+  )
   const [commitMessage, setCommitMessage] = useState('')
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [dialog, setDialog] = useState<WorkspaceDialog | null>(null)
@@ -126,7 +199,6 @@ export function WorkspaceView({
   const [setUpstream, setSetUpstream] = useState(false)
 
   const statusReqRef = useRef(0)
-  const diffReqRef = useRef(0)
 
   const pickDefaultSelection = useCallback(
     (snap: GitWorkspaceSnapshot, current: SelectedWorkspaceFile | null): SelectedWorkspaceFile | null =>
@@ -142,8 +214,10 @@ export function WorkspaceView({
     }
     const ticket = ++statusReqRef.current
     setLoading(true)
-    if (!preserveNotice) setNotice(null)
-    setError(null)
+    if (!preserveNotice) {
+      setNotice(null)
+      setError(null)
+    }
     try {
       const res = await fetchWorkspaceStatusDedup(root, { force })
       if (statusReqRef.current !== ticket) return
@@ -170,23 +244,15 @@ export function WorkspaceView({
   useEffect(() => {
     const cached = root ? getCachedWorkspaceStatus(root) : null
     const nextSelected = cached ? pickDefaultSelection(cached, null) : null
-    const cachedDiff =
-      root && cached && nextSelected
-        ? getCachedWorkspaceDiff(root, cached.revision, nextSelected.section, nextSelected.path)
-        : null
     setSnapshot(cached)
     setSelected(nextSelected)
     if (cached) onSnapshot?.(cached)
-    setDiff(cachedDiff)
-    setDiffLoading(false)
-    setDiffError(null)
     setError(null)
     setNotice(null)
     setQuery('')
     void loadStatus(false, false)
     return () => {
       ++statusReqRef.current
-      ++diffReqRef.current
     }
   }, [root, loadStatus, onSnapshot, pickDefaultSelection])
 
@@ -196,54 +262,6 @@ export function WorkspaceView({
     void loadStatus(true, true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshSignal])
-
-  useEffect(() => {
-    const ticket = ++diffReqRef.current
-    if (!root || !selected || !hasIpc) {
-      setDiff(null)
-      setDiffError(null)
-      setDiffLoading(false)
-      return
-    }
-    const revision = snapshot?.revision
-    const cachedDiff = getCachedWorkspaceDiff(root, revision, selected.section, selected.path)
-    if (cachedDiff) {
-      setDiff(cachedDiff)
-      setDiffError(null)
-      setDiffLoading(false)
-      return
-    }
-    setDiff(null)
-    setDiffLoading(true)
-    setDiffError(null)
-    const requestPromise = revision
-      ? fetchWorkspaceDiffDedup(root, revision, selected.section, selected.path)
-      : api.gitWorkspace.diff({
-          expectedRoot: root,
-          path: selected.path,
-          staged: selected.section === 'staged',
-          ...(selected.section === 'untracked' ? { untracked: true } : {})
-        })
-    void requestPromise
-      .then((res) => {
-        if (diffReqRef.current !== ticket) return
-        if (res.ok === false) {
-          setDiff(null)
-          setDiffError(res.error ?? '差异读取失败')
-        } else {
-          setDiff(res)
-        }
-      })
-      .catch((cause) => {
-        if (diffReqRef.current === ticket) {
-          setDiff(null)
-          setDiffError(cause instanceof Error ? cause.message : '差异读取失败')
-        }
-      })
-      .finally(() => {
-        if (diffReqRef.current === ticket) setDiffLoading(false)
-      })
-  }, [root, selected, snapshot?.revision])
 
   const runMutation = useCallback(
     async (
@@ -476,7 +494,7 @@ export function WorkspaceView({
           >
             <ChevronRight
               size={12}
-              className={clsx('transition-transform', !isCollapsed && 'rotate-90')}
+              className={clsx('transition-transform duration-disclosure ease-standard', !isCollapsed && 'rotate-90')}
               aria-hidden="true"
             />
             <span>{title}</span>
@@ -510,7 +528,7 @@ export function WorkspaceView({
       {snapshot && (
         <BranchActionsDropdown
           currentLabel={branchLabel}
-          ariaLabel={`当前工作分支 ${branchLabel}，点击执行快捷操作或切换分支`}
+          ariaLabel={`当前工作分支 ${branchLabel}`}
           triggerTitle={`当前工作分支：${branchLabel}`}
           ahead={currentBranchMeta?.ahead}
           behind={currentBranchMeta?.behind}
@@ -555,7 +573,7 @@ export function WorkspaceView({
               void loadStatus(false, true)
             }}
           >
-            {loading || busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
+            {(loading && snapshot) || busy ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <RefreshCw size={14} aria-hidden="true" />}
           </button>
         </Tooltip>
 
@@ -568,55 +586,8 @@ export function WorkspaceView({
     </>
   )
 
-  const content = (
+  const workspace = (
     <>
-      {hasEmbeddedHeader ? (
-        embeddedHeaderHost ? createPortal(headerActions, embeddedHeaderHost) : null
-      ) : (
-        <header className="my-git-history-header">
-          {headerLeading ? (
-            <div className="my-git-header-leading">{headerLeading}</div>
-          ) : (
-            <div className="my-git-header-leading">
-              <h2 className="truncate text-my-md font-medium text-my-primary">工作区更改</h2>
-              {snapshot && (
-                <span className="my-git-tab-count tabular-nums">{totalRawCount}</span>
-              )}
-            </div>
-          )}
-          <div className="my-git-header-trailing">{headerActions}</div>
-        </header>
-      )}
-
-      {subHeader}
-
-      {(error || notice || busy || snapshot?.conflicts || snapshot?.operation) && (
-        <div className="my-git-ws-banner-strip">
-          {busy && (
-            <span role="status" className="flex items-center gap-1.5 text-my-xs text-my-secondary">
-              <Loader2 size={12} className="animate-spin" aria-hidden="true" />
-              {busy}
-            </span>
-          )}
-          {notice && !busy && (
-            <span role="status" className="flex items-center gap-1.5 text-my-xs text-my-success-text">
-              <Check size={12} aria-hidden="true" />
-              {notice}
-            </span>
-          )}
-          {error && <span role="alert" className="text-my-xs text-my-danger-text">{error}</span>}
-          {snapshot?.conflicts && <span role="alert" className="text-my-xs text-my-warning-text">当前存在合并冲突，请先在编辑器处理冲突后再提交。</span>}
-          {snapshot?.operation && <span role="status" className="text-my-xs text-my-warning-text">仓库正处于 {snapshot.operation} 流程中，写操作已暂停。</span>}
-        </div>
-      )}
-
-      {!snapshot && loading && (
-        <div className="flex flex-1 items-center justify-center gap-2 py-12 text-my-xs text-my-tertiary" role="status">
-          <Loader2 size={14} className="animate-spin" aria-hidden="true" />
-          <span>读取工作区状态…</span>
-        </div>
-      )}
-
       {!snapshot && !loading && error && (
         <div className="flex flex-1 items-center justify-center p-6">
           <EmptyState
@@ -749,65 +720,76 @@ export function WorkspaceView({
           </aside>
 
           <section className="my-git-ws-preview" aria-label="文件差异预览">
-            {!selected ? (
+            {selected && root ? (
+              <WorkspaceFilePreview
+                key={JSON.stringify([root, snapshot.revision, selected.section, selected.path])}
+                root={root}
+                revision={snapshot.revision}
+                selected={selected}
+                canMutate={canMutate}
+                onToggleStage={() => selected.section === 'staged' ? handleUnstage([selected.path]) : handleStage([selected.path])}
+              />
+            ) : (
               <div className="flex h-full items-center justify-center text-my-xs text-my-tertiary">
                 未选择文件
-              </div>
-            ) : (
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
-                <header className="my-git-ws-preview-head shrink-0">
-                  <FileCode2 size={14} className="shrink-0 text-my-icon-tertiary" aria-hidden="true" />
-                  <span className="min-w-0 flex-1 truncate font-mono text-my-xs text-my-primary" title={selected.path}>
-                    {selected.origPath ? `${selected.origPath} → ${selected.path}` : selected.path}
-                  </span>
-                  <span className="my-git-count-pill shrink-0">
-                    {selected.section === 'staged' ? '已暂存' : selected.section === 'untracked' ? '未跟踪新文件' : '未暂存'}
-                  </span>
-                  {diff && !diff.binary && (
-                    <span className="flex shrink-0 items-center gap-1 font-mono text-my-2xs tabular-nums">
-                      <span className="rounded-my-full bg-my-success-subtle px-1.5 py-0.5 text-my-success-text">+{diff.added}</span>
-                      {diff.removed > 0 && (
-                        <span className="rounded-my-full bg-my-danger-subtle px-1.5 py-0.5 text-my-danger-text">−{diff.removed}</span>
-                      )}
-                    </span>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={!canMutate}
-                    onClick={() => (selected.section === 'staged' ? handleUnstage([selected.path]) : handleStage([selected.path]))}
-                  >
-                    {selected.section === 'staged' ? '取消暂存' : '暂存'}
-                  </Button>
-                </header>
-
-                {diffLoading && (
-                  <div className="flex items-center gap-2 py-8 text-my-xs text-my-tertiary" role="status">
-                    <Loader2 size={13} className="animate-spin" aria-hidden="true" />
-                    <span>读取文件差异…</span>
-                  </div>
-                )}
-                {diffError && (
-                  <p
-                    className={clsx(
-                      'my-git-notice',
-                      diffError.includes('符号链接') ? 'text-my-secondary' : 'text-my-warning-text'
-                    )}
-                    role={diffError.includes('符号链接') ? 'status' : 'alert'}
-                  >
-                    {diffError.includes('符号链接')
-                      ? `${diffError}。如需查看或提交软链目标，请在外部 Git 客户端处理。`
-                      : diffError}
-                  </p>
-                )}
-                {!diffLoading && !diffError && diff && (
-                  <UnifiedDiff value={diff} hideStatsBar hideGitHeader fillHeight />
-                )}
               </div>
             )}
           </section>
         </div>
       )}
+    </>
+  )
+
+  const content = (
+    <>
+      {hasEmbeddedHeader ? (
+        embeddedHeaderHost ? createPortal(headerActions, embeddedHeaderHost) : null
+      ) : (
+        <header className="my-git-history-header">
+          {headerLeading ? (
+            <div className="my-git-header-leading">{headerLeading}</div>
+          ) : (
+            <div className="my-git-header-leading">
+              <h2 className="truncate text-my-md font-medium text-my-primary">工作区更改</h2>
+              {snapshot && (
+                <span className="my-git-tab-count tabular-nums">{totalRawCount}</span>
+              )}
+            </div>
+          )}
+          <div className="my-git-header-trailing">{headerActions}</div>
+        </header>
+      )}
+
+      {subHeader}
+
+      {((snapshot && error) || notice || busy || snapshot?.conflicts || snapshot?.operation) && (
+        <div className="my-git-ws-banner-strip">
+          {busy && (
+            <span role="status" className="flex items-center gap-1.5 text-my-xs text-my-secondary">
+              <Loader2 size={12} className="animate-spin" aria-hidden="true" />
+              {busy}
+            </span>
+          )}
+          {notice && !busy && (
+            <span role="status" className="flex items-center gap-1.5 text-my-xs text-my-success-text">
+              <Check size={12} aria-hidden="true" />
+              {notice}
+            </span>
+          )}
+          {snapshot && error && <span role="alert" className="text-my-xs text-my-danger-text">{error}</span>}
+          {snapshot?.conflicts && (
+            <span role="alert" className="inline-flex items-center gap-1.5 text-my-xs text-my-warning-text">
+              <GitMerge size={13} aria-hidden="true" />
+              合并冲突待解决
+            </span>
+          )}
+          {snapshot?.operation && <span role="status" className="text-my-xs text-my-warning-text">{snapshot.operation} · 写操作已暂停</span>}
+        </div>
+      )}
+
+      <LazyStage variant="page" loading={!snapshot && loading} animateOnlyAfterLoad label="读取工作区状态">
+        {workspace}
+      </LazyStage>
 
       <Modal open={Boolean(dialog)} placement="center" onClose={() => setDialog(null)} ariaLabel="分支与推送操作">
         {dialog && snapshot && (

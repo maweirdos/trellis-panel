@@ -222,42 +222,6 @@
   flex-shrink: 0;
 }
 
-.te-rail-session-dot {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 7px;
-  height: 7px;
-  border-radius: var(--my-radius-round);
-  border: 1.5px solid var(--my-bg-panel);
-  background: var(--my-txt-tertiary);
-}
-
-.te-rail-session-dot[data-tone='info'] {
-  background: var(--my-txt-info-primary);
-}
-
-.te-rail-session-dot[data-tone='warning'] {
-  background: var(--my-txt-warning-primary);
-}
-
-.te-rail-session-dot[data-tone='success'] {
-  background: var(--my-txt-success-primary);
-}
-
-.te-rail-session-dot[data-tone='danger'] {
-  background: var(--my-txt-danger-primary);
-}
-
-.te-rail-session-dot[data-active='true'] {
-  animation: te-pulse 1.5s var(--my-ease-standard) infinite;
-}
-
-.te-rail-session-dot[data-waiting='true'] {
-  animation: none;
-  opacity: 1;
-}
-
 .te-rail-session-name {
   min-width: 0;
   flex: 1;
@@ -1272,6 +1236,9 @@
 
 .te-urgent-strip {
   flex-shrink: 0;
+  max-height: 60%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   gap: var(--my-space-6);
@@ -1619,6 +1586,23 @@
   color: var(--my-txt-danger-primary);
 }
 
+button.te-tone-pill {
+  transition:
+    background-color var(--my-motion-fast) var(--my-ease-out),
+    border-color var(--my-motion-fast) var(--my-ease-out),
+    box-shadow var(--my-motion-fast) var(--my-ease-out);
+}
+
+button.te-tone-pill:hover {
+  border-color: var(--my-border-strong);
+}
+
+button.te-tone-pill:active {
+  background-color: var(--my-bg-layer-transparent-active);
+  box-shadow: var(--my-shadow-pressed);
+  transition-duration: var(--my-motion-press);
+}
+
 .te-status-dot {
   width: var(--my-space-6);
   height: var(--my-space-6);
@@ -1643,42 +1627,7 @@
   background: var(--my-txt-danger-primary);
 }
 
-.te-status-dot[data-active='true'] {
-  animation: te-pulse 1.5s var(--my-ease-standard) infinite;
-}
-
-.te-status-dot[data-waiting='true'] {
-  animation: none;
-  opacity: 1;
-}
-
-@keyframes te-pulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-}
-
-@keyframes te-ctx-breathe {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.48;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .te-status-dot[data-active='true'],
-  .te-rail-session-dot[data-active='true'],
-  .te-ctx-sparkle.is-active {
-    animation: none;
-  }
-
   .te-launch-trigger .te-trigger-chevron,
   .te-session-switcher-btn,
   .te-split-launch,
@@ -2222,6 +2171,30 @@
 
 /* ---------------- 实时启动舞台卡与行内授权闸门 ---------------- */
 
+.te-stage-content {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: auto;
+  padding: var(--my-space-24);
+}
+
+.te-stage-content > * {
+  flex-shrink: 0;
+  margin-block: auto;
+}
+
+.my-root .te-live-stage-card:has(.my-brand-motion[data-motion='paused']) .my-shimmer-text,
+.my-root .te-stage-status-pill:has(.my-brand-motion[data-motion='paused']) .my-shimmer-text {
+  animation: none;
+}
+
+.my-root .te-live-stage-card:has(.my-brand-motion[data-motion='paused']) .my-work-running-sweep::after {
+  display: none;
+}
+
 .te-live-stage-card {
   width: 100%;
   max-width: 440px;
@@ -2355,6 +2328,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--my-space-8);
+  margin-top: var(--my-space-8);
   padding-top: var(--my-space-8);
   border-top: 1px solid var(--my-border-danger-subtle);
 }
@@ -2427,7 +2401,6 @@
 
 .te-ctx-sparkle.is-active {
   color: var(--my-txt-info-primary);
-  animation: te-ctx-breathe 1.8s var(--my-ease-standard) infinite;
 }
 
 .te-ctx-trigger:hover .te-ctx-sparkle:not(.is-active) {

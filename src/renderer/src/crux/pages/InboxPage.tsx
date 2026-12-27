@@ -26,7 +26,7 @@ import {
   Star,
   X
 } from 'lucide-react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { api } from '@/api'
 import { InboxPreflightQueue } from '@/bot-assistant/PreflightReviewList'
 import { summarizePersonalTasks, type PersonalTaskSummary } from '@/crux/cockpit/model'
@@ -35,17 +35,22 @@ import { statusDisplayName, statusOf, useCrux } from '@/crux/store'
 import { CRUX_STATE_GROUPS, cruxStatusColor } from '@/crux/task-workspace-adapter'
 import { Drawer, formatCollaborationTime, MemberChip, PriorityBadge } from '@/crux/ui'
 import { StateGroupIcon } from '@/my/icons'
+import { usePresence } from '@/my/motion'
 import {
   Button,
   Checkbox,
+  DisclosureGrid,
   Dropdown,
   DropdownDivider,
   DropdownHeader,
   DropdownItem,
   Modal,
+  NumberTicker,
   SearchInput,
   Tooltip,
-  useNow
+  useFlipList,
+  useNow,
+  useRetainedValue
 } from '@/my/ui'
 import { useApp } from '@/store'
 import {
@@ -536,7 +541,7 @@ function InboxStageStrip({
   clearedCount: number
   onSelect: (next: InboxTab) => void
 }): JSX.Element {
-  const items: Array<{ id: InboxTab; label: string; sub: string; count: number; hasUnread: boolean; icon: JSX.Element }> = [
+  const items: Array<{ id: InboxTab; label: string; sub?: string; count: number; hasUnread: boolean; icon: JSX.Element }> = [
     {
       id: 'important',
       label: '重要',
@@ -548,7 +553,7 @@ function InboxStageStrip({
     {
       id: 'other',
       label: '其他',
-      sub: otherUnread > 0 ? `${otherUnread} 条未读` : otherCount > 0 ? '全部已读' : '常规动态',
+      sub: otherUnread > 0 ? `${otherUnread} 条未读` : otherCount > 0 ? '全部已读' : '暂无动态',
       count: otherCount,
       hasUnread: otherUnread > 0,
       icon: <Bell size={14} className="shrink-0" />
@@ -556,7 +561,6 @@ function InboxStageStrip({
     {
       id: 'snoozed',
       label: '稍后',
-      sub: snoozedCount > 0 ? '到点自动回浮' : '定时提醒',
       count: snoozedCount,
       hasUnread: false,
       icon: <AlarmClock size={14} className="shrink-0" />
@@ -564,7 +568,6 @@ function InboxStageStrip({
     {
       id: 'cleared',
       label: '已清理',
-      sub: clearedCount > 0 ? '可随时恢复' : '已处理记录',
       count: clearedCount,
       hasUnread: false,
       icon: <CheckCheck size={14} className="shrink-0" />
@@ -573,7 +576,7 @@ function InboxStageStrip({
 
   return (
     <div role="tablist" aria-label="收件箱阶段" className="collab-inbox-stage-strip">
-      {items.map((item) => {
+      {items.map((item, index) => {
         const selected = tab === item.id
         return (
           <button
@@ -581,14 +584,26 @@ function InboxStageStrip({
             type="button"
             role="tab"
             aria-selected={selected}
+            tabIndex={selected ? 0 : -1}
             data-has-unread={item.hasUnread || undefined}
             onClick={() => onSelect(item.id)}
+            onKeyDown={(event) => {
+              let next: number
+              if (event.key === 'ArrowRight') next = (index + 1) % items.length
+              else if (event.key === 'ArrowLeft') next = (index + items.length - 1) % items.length
+              else if (event.key === 'Home') next = 0
+              else if (event.key === 'End') next = items.length - 1
+              else return
+              event.preventDefault()
+              event.currentTarget.parentElement?.querySelectorAll('button')[next]?.focus()
+              if (next !== index) onSelect(items[next].id)
+            }}
             className="collab-inbox-stage-tab"
           >
             <span className="min-w-0">
               <span className="flex items-center gap-1.5 text-my-sm">
                 <span className={selected ? 'text-my-primary' : 'text-my-icon-tertiary'}>{item.icon}</span>
-                <span className={selected ? 'font-medium text-my-primary' : 'font-normal text-my-secondary'}>
+                <span className={selected ? 'text-my-primary' : 'text-my-secondary'}>
                   {item.label}
                 </span>
                 {item.hasUnread && (
@@ -598,9 +613,9 @@ function InboxStageStrip({
                   />
                 )}
               </span>
-              <span className="mt-1 block truncate text-my-2xs text-my-tertiary">{item.sub}</span>
+              {item.sub && <span className="mt-1 block truncate text-my-2xs tabular-nums text-my-tertiary">{item.sub}</span>}
             </span>
-            <span className="collab-inbox-stage-count">{item.count}</span>
+            <span className="collab-inbox-stage-count"><NumberTicker value={item.count} /></span>
           </button>
         )
       })}
@@ -701,6 +716,13 @@ function InboxRowDetail({
   return <span className="min-w-0 flex-1 truncate text-my-xs text-my-secondary">{text}</span>
 }
 
+function InboxThreadList({ threads, children }: { threads: readonly InboxThread[]; children: ReactNode }): JSX.Element {
+  const listRef = useRef<HTMLUListElement>(null)
+  const animated = threads.length <= 40
+  useFlipList(listRef, animated ? threads.map(thread => thread.key).join('|') : '', { enabled: animated })
+  return <ul ref={listRef} className="collab-inbox-group my-stream-reveal m-0 p-0">{children}</ul>
+}
+
 function InboxThreadRow({
   thread,
   focused,
@@ -746,7 +768,7 @@ function InboxThreadRow({
   const timeValue = tab === 'snoozed' && thread.snoozedUntil ? thread.snoozedUntil : thread.latestAt
 
   return (
-    <li className="list-none">
+    <li className="list-none" data-flip-id={thread.key}>
       <div
         role="button"
         tabIndex={0}
@@ -1086,21 +1108,14 @@ function InboxSingleSpotlight({
   )
 }
 
-function InboxEmptyGuide(): JSX.Element {
-  const guides = [
-    { title: '关键决策自动置顶', desc: '需要你评审材料、拍板求决、@提及或 Agent 受阻时，会自动归入「重要」。' },
-    { title: '同任务自动聚合', desc: '同一任务的多次阶段推进与评论会合并成一条清晰脉络，告别刷屏重复。' },
-    { title: '处理完顺手清零', desc: '完成、交接或回复后按 E 移入「已清理」，未完结的工作继续在「我的任务」跟进。' }
-  ]
+function InboxFilterChip({ label }: { label: string | null }): JSX.Element | null {
+  const presence = usePresence(Boolean(label))
+  const content = useRetainedValue(label)
+  if (!presence.mounted) return null
   return (
-    <section className="collab-inbox-guide-grid" aria-label="收件箱协作说明">
-      {guides.map((guide) => (
-        <div key={guide.title} className="collab-inbox-guide-card">
-          <h3 className="m-0 text-my-xs font-medium text-my-primary">{guide.title}</h3>
-          <p className="m-0 text-my-xs leading-relaxed text-my-tertiary">{guide.desc}</p>
-        </div>
-      ))}
-    </section>
+    <span className={`my-filter-chip min-w-0 ${presence.state === 'closing' ? 'opacity-0' : ''}`} aria-hidden={!label}>
+      <span className="truncate">{content}</span>
+    </span>
   )
 }
 
@@ -2424,7 +2439,7 @@ export function InboxPage(): JSX.Element | null {
       : undefined
 
     return (
-      <div className="collab-inbox-overlay">
+      <div className="collab-inbox-overlay my-stream-reveal">
         <EmbeddedTaskPost
           key={activeOverlayTask.id}
           taskId={activeOverlayTask.id}
@@ -2441,7 +2456,7 @@ export function InboxPage(): JSX.Element | null {
 
   // ---------- 居中聚焦阅读列列表视图 ----------
   const renderRows = (threads: readonly InboxThread[]): JSX.Element => (
-    <ul className="collab-inbox-group m-0 p-0">
+    <InboxThreadList key={tab} threads={threads}>
       {threads.map((thread) => {
         const task = thread.taskId ? taskMap.get(thread.taskId) : undefined
         const taskStatus = task ? statusOf(snapshot, task.statusId) : undefined
@@ -2467,20 +2482,13 @@ export function InboxPage(): JSX.Element | null {
           />
         )
       })}
-    </ul>
+    </InboxThreadList>
   )
 
   const singleSpotlightThread =
     activeSection !== null && !hasActiveFilter && orderedThreads.length === 1 ? orderedThreads[0] : null
   const singleSpotlightTask = singleSpotlightThread?.taskId ? taskMap.get(singleSpotlightThread.taskId) ?? null : null
   const hasNextPersonalWork = personalSummary.openAssignedCount > 0 || personalSummary.openRelatedCount > 0
-  const showEmptyGuide =
-    !hasActiveFilter &&
-    orderedThreads.length === 0 &&
-    !hasNextPersonalWork &&
-    triageCount === 0 &&
-    (tab === 'cleared' || buckets.cleared.length === 0) &&
-    (spaceScope === 'all' || crossSpaceSummary.otherSpaces.length === 0)
   const lessonApi = workspaceContext.state === 'connected' && (tab === 'important' && (intent === 'all' || intent === 'action'))
     && Object.hasOwn(api, 'cruxGovernance') && supportsCorrectionLessons(api.cruxGovernance) ? api.cruxGovernance : undefined
   const lessonSpaces = lessonApi && actorId ? spaceScope === 'all' ? visibleSpaces : activeSpace ? [activeSpace] : [] : []
@@ -2496,18 +2504,6 @@ export function InboxPage(): JSX.Element | null {
         : tab === 'snoozed'
           ? '没有等待回浮的提醒'
           : '暂无已清理记录'
-
-  const zeroSubtitle = hasActiveFilter
-    ? '可以清空关键词、切换类型筛选或切到全部空间查看。'
-    : tab === 'important' && spaceScope === 'current' && crossSpaceSummary.totalOtherUnread > 0
-      ? `当前空间已清空，其他空间还有 ${crossSpaceSummary.totalOtherUnread} 条未读提醒。`
-      : tab === 'important'
-        ? '任务指派、@提及、材料评审和业务求决会按任务自动聚合到这里。'
-        : tab === 'snoozed'
-          ? '对任意提醒按 H 设置稍后提醒后，到点前会静静停放在这里。'
-          : tab === 'cleared'
-            ? '清理后的通知会保留在这里，随时可以一键恢复。'
-            : '非阻塞的常规进度更新与系统动态会归类在这里。'
 
   return (
     <div className="collab-inbox-shell">
@@ -2541,7 +2537,7 @@ export function InboxPage(): JSX.Element | null {
           <div className="flex shrink-0 items-center gap-1">
             {searchOpen || keyword ? (
               <div
-                className="w-48"
+                className="my-stream-reveal w-48"
                 onKeyDown={(event) => {
                   if (event.key !== 'Escape') return
                   event.stopPropagation()
@@ -2648,38 +2644,26 @@ export function InboxPage(): JSX.Element | null {
 
       <div ref={listScrollRef} className="collab-inbox-scroll my-scrollbar">
         <div className="collab-inbox-column">
-          <InboxStageStrip
-            tab={tab}
-            importantCount={buckets.important.length}
-            importantUnread={buckets.unread.important}
-            otherCount={buckets.other.length}
-            otherUnread={buckets.unread.other}
-            snoozedCount={buckets.snoozed.length}
-            clearedCount={buckets.cleared.length}
-            onSelect={selectTab}
-          />
-
-          {hasActiveFilter && (
-            <div className="flex flex-wrap items-center gap-2 px-1 text-my-xs text-my-tertiary">
-              <span>当前筛选：</span>
-              {keyword.trim() && (
-                <span className="rounded-my-base bg-my-layer-2 px-2 py-0.5 text-my-secondary">
-                  关键词「{keyword.trim()}」
-                </span>
-              )}
-              {intent !== 'all' && (
-                <span className="rounded-my-base bg-my-layer-2 px-2 py-0.5 text-my-secondary">
-                  {INTENT_FILTER_LABEL[intent]}
-                </span>
-              )}
-              {onlyUnread && (
-                <span className="rounded-my-base bg-my-layer-2 px-2 py-0.5 text-my-secondary">仅看未读</span>
-              )}
-              <Button size="sm" variant="ghost" onClick={resetFilters}>
-                重置
-              </Button>
-            </div>
-          )}
+          <div>
+            <InboxStageStrip
+              tab={tab}
+              importantCount={buckets.important.length}
+              importantUnread={buckets.unread.important}
+              otherCount={buckets.other.length}
+              otherUnread={buckets.unread.other}
+              snoozedCount={buckets.snoozed.length}
+              clearedCount={buckets.cleared.length}
+              onSelect={selectTab}
+            />
+            <DisclosureGrid open={hasActiveFilter}>
+              <div className="flex flex-wrap items-center gap-2 px-1 pt-3" role="group" aria-label="当前筛选">
+                <InboxFilterChip label={keyword.trim() || null} />
+                <InboxFilterChip label={intent !== 'all' ? INTENT_FILTER_LABEL[intent] : null} />
+                <InboxFilterChip label={onlyUnread ? '仅看未读' : null} />
+                <Button size="sm" variant="ghost" onClick={resetFilters}>重置</Button>
+              </div>
+            </DisclosureGrid>
+          </div>
 
           {lessonApi && actorId && lessonSpaces.map(space => <CorrectionLessonQueue key={`${owner}:${space.id}`} api={lessonApi}
             workspaceKey={workspaceContext.key} spaceId={space.id} spaceName={space.name} actorId={actorId} keyword={keyword}
@@ -2692,7 +2676,7 @@ export function InboxPage(): JSX.Element | null {
 
           {orderedThreads.length === 0 ? (hasLessons || (showPreflightQueue && hasPreflights)) ? null : (
             <>
-              <section className="collab-inbox-zero-card" aria-label={zeroTitle}>
+              <section className="collab-inbox-zero-card my-stream-reveal" aria-label={zeroTitle}>
                 <div className="flex min-w-0 flex-1 items-center gap-3.5">
                   <span className="collab-inbox-zero-icon" aria-hidden="true">
                     {hasActiveFilter ? (
@@ -2705,10 +2689,7 @@ export function InboxPage(): JSX.Element | null {
                       <CheckCircle2 size={18} />
                     )}
                   </span>
-                  <div className="min-w-0">
-                    <h2 className="text-my-sm font-medium text-my-primary">{zeroTitle}</h2>
-                    <p className="mt-0.5 text-my-xs text-my-tertiary">{zeroSubtitle}</p>
-                  </div>
+                  <h2 className="min-w-0 text-my-sm font-medium text-my-primary">{zeroTitle}</h2>
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
@@ -2755,7 +2736,6 @@ export function InboxPage(): JSX.Element | null {
                 />
               )}
 
-              {showEmptyGuide && <InboxEmptyGuide />}
             </>
           ) : tab === 'important' && decisionThreads.length > 0 ? (
             <>

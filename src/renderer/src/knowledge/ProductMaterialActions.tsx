@@ -33,7 +33,7 @@ export function ProductMaterialActions({ root, sessionId, sources, draftSeed, al
   const canInteract = useInteractionGuard()
   const snapshot = useApp((state) => state.snapshot)
   const tasks = snapshot?.tasks ?? []
-  const [items, setItems] = useState<KnowledgeArtifact[]>([])
+  const [items, setItems] = useState<KnowledgeArtifact[] | null>(null)
   const [selected, setSelected] = useState<KnowledgeArtifact | null>(null)
   const [editing, setEditing] = useState(false)
   const [reviewed, setReviewed] = useState(false)
@@ -63,7 +63,7 @@ export function ProductMaterialActions({ root, sessionId, sources, draftSeed, al
   const bridge = knowledgeBridge(['saveArtifact'])
   const publicationBridge = knowledgeBridge(['publicationPage', 'previewPublication', 'confirmPublication'])
   const publicationUnavailable = !publicationBridge ? knowledgeUnavailableFor('知识发布') : ''
-  useEffect(() => { setItems([]); setReceipts([]); setInspectedReceiptId(null); setReceiptCursor(null); setLoadingEarlier(false); receiptSequence.current++; setSelected(null); setEditing(false); setPublication(null); setHandoffPreview(null); setResolution(null); setCollections([]); setCollectionId(''); setSourceIds([]); setOriginTurnId(''); appliedSeed.current = null; sourceSelectionEdited.current = false; setStatus(''); setError(''); setPublicationError(''); setTargetError(''); setBusy(false); running.current = null }, [owner.current])
+  useEffect(() => { setItems(null); setReceipts([]); setInspectedReceiptId(null); setReceiptCursor(null); setLoadingEarlier(false); receiptSequence.current++; setSelected(null); setEditing(false); setPublication(null); setHandoffPreview(null); setResolution(null); setCollections([]); setCollectionId(''); setSourceIds([]); setOriginTurnId(''); appliedSeed.current = null; sourceSelectionEdited.current = false; setStatus(''); setError(''); setPublicationError(''); setTargetError(''); setBusy(false); running.current = null }, [owner.current])
   const load = useCallback(async (): Promise<void> => {
     if (!owner.current() || !canInteract()) return
     const token = ++receiptSequence.current
@@ -178,7 +178,6 @@ export function ProductMaterialActions({ root, sessionId, sources, draftSeed, al
   }
   return <section className="space-y-3" aria-label={draftSeed?.kind === 'confirmed-note' ? '知识笔记与人工发布' : '产品需求说明与人工发布'}>
     <div className="flex flex-wrap items-center gap-2"><FileText size={14} /><h3 className="text-my-sm font-medium">{draftSeed?.kind === 'confirmed-note' ? '审阅知识笔记' : '产品需求说明'}</h3>{allowCreate && !draftSeed && <Button size="sm" variant="outline" className="ml-auto" disabled={busy || !bridge} onClick={() => edit()}>新建说明</Button>}</div>
-    <p className="my-item-description leading-relaxed">{draftSeed ? '审阅并编辑这条回答，保存后可预览并确认发布。关联来源仅表示曾提供给 Agent，并不证明回答引用了它们。' : allowCreate ? '整理讨论结论，保存为项目需求说明。已保存的说明可交给开发任务，或预览后发布到知识库。' : '在会话中告诉 Agent 整理需求、发布知识或交给开发即可。这里可查看和维护已保存的材料。'}</p>
     {editing ? <div className="space-y-3">
       <label className="block"><span className="my-item-title">说明标题</span><input aria-label="产品说明标题" className="my-input mt-1 w-full" disabled={busy} value={title} onChange={(event) => { setTitle(event.target.value); setReviewed(false); setPublication(null); setHandoffPreview(null) }} maxLength={200} /></label>
       <label className="block"><span className="my-item-title">说明正文</span><textarea aria-label="产品说明正文" rows={10} style={{ minHeight: '12rem' }} className="my-input mt-1 w-full font-mono text-my-xs leading-5" disabled={busy} value={body} onChange={(event) => { setBody(event.target.value); setReviewed(false); setPublication(null); setHandoffPreview(null) }} /></label>
@@ -191,7 +190,21 @@ export function ProductMaterialActions({ root, sessionId, sources, draftSeed, al
         <div className="flex flex-wrap items-end gap-2"><label className="min-w-0 flex-1"><span className="my-item-title">人工发布目标</span><Select ariaLabel="选择发布知识库" className="mt-1 w-full" value={collectionId} disabled={busy} onChange={(value) => { setCollectionId(value); setPublication(null) }} options={[{ value: '', label: '选择目标知识库' }, ...collections.map((item) => ({ value: item.id, label: `${item.name} · ${item.knowledgeCount} 篇` }))]} /></label><Button size="sm" variant="outline" disabled={busy || !collectionId || !publicationBridge || Boolean(publicationError)} onClick={() => void preview()}>预览发布内容</Button></div>
         {publication && <PublicationPreview item={publication} disabled={busy} onConfirm={() => void confirm()} />}
       </div>}
-    </div> : <div className="space-y-1">{items.length === 0 && <p className="text-my-xs text-my-tertiary">{allowCreate ? '尚无已保存说明。' : '还没有需求说明；在会话中让 Agent 整理讨论即可。'}</p>}{items.slice(0, 12).map((item) => <button type="button" key={`${item.id}:${item.revision}`} className="flex w-full items-center gap-2 rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2 text-left transition-colors duration-100 hover:bg-my-layer-2" onClick={() => edit(item)}><FileText size={13} /><span className="my-item-title min-w-0 flex-1 truncate">{item.title}</span><span className="text-my-2xs text-my-tertiary">打开</span></button>)}</div>}
+    </div> : <div className="space-y-1" aria-busy={items === null && !error}>
+      {items?.length === 0 && !error && <p className="my-item-description">暂无已保存说明</p>}
+      {items?.slice(0, 12).map((item) => (
+        <button
+          type="button"
+          key={`${item.id}:${item.revision}`}
+          className="flex w-full items-center gap-2 rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2 text-left transition-colors duration-fast ease-out hover:bg-my-layer-2 active:bg-my-layer-2-active active:duration-press"
+          onClick={() => edit(item)}
+        >
+          <FileText size={13} />
+          <span className="my-item-title min-w-0 flex-1 truncate">{item.title}</span>
+          <span className="text-my-2xs text-my-tertiary">打开</span>
+        </button>
+      ))}
+    </div>}
     {!bridge && <p role="status" className="text-my-xs text-my-warning-text">{knowledgeUnavailableFor('项目材料保存')}</p>}
     {(publicationError || targetError || publicationUnavailable) && <LabeledDisclosure label="发布功能暂不可用" className="text-my-xs text-my-warning-text"><p role="status" className="mt-2">{publicationError || targetError || publicationUnavailable}</p></LabeledDisclosure>}
     <LabeledDisclosure label="保存位置与版本说明" className="text-my-xs text-my-tertiary"><p className="mt-2 leading-relaxed">保存到项目 .trellis/notes，可能随仓库共享。{draftSeed ? '发布仍需单独确认。' : '产品说明与开发 PRD 分开；交接、发布仍需分别确认。'}外部修改会提示冲突，已有来源保留对应快照。</p></LabeledDisclosure>

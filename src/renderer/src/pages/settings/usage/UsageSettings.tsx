@@ -684,9 +684,8 @@ export function UsageSettings(): JSX.Element {
         <div className="usage-skel-status usage-indexing-status" role="status" aria-live="polite">
           <RefreshCw size={12} className="animate-spin motion-reduce:animate-none shrink-0" aria-hidden="true" />
           <span>
-            正在后台建立历史日志索引
+            历史用量同步中
             {overview.indexing.remainingFiles > 0 ? `（剩余约 ${overview.indexing.remainingFiles} 个文件）` : ''}
-            ，今日数据已就绪，历史图表将自动补齐…
           </span>
         </div>
       )}
@@ -758,7 +757,7 @@ export function UsageSettings(): JSX.Element {
         )
       })()}
 
-      <div key={activeTab} className={animateStage ? 'usage-view-stage' : undefined}>
+      <div key={activeTab} className={animateStage ? 'my-subview-stage min-w-0' : 'min-w-0'}>
         {activeTab === 'overview' && (
           overview ? (
             <UsageOverviewView

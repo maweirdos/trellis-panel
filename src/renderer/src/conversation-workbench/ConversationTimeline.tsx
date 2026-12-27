@@ -6,7 +6,7 @@ import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, use
 import { flushSync } from 'react-dom'
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
 import { MOTION_EXIT_MS, prefersReducedMotion, usePresence } from '@/my/motion'
-import { Button, Tooltip } from '@/my/ui'
+import { Button, ShimmerText, Tooltip, useRetainedValue } from '@/my/ui'
 import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
 import { LOCAL_ASSISTANT_CITATION_ENVIRONMENT } from '@shared/conversation/assistantCitationText'
 import type { AssistantCitation } from '@shared/conversation/assistantCitations'
@@ -19,7 +19,7 @@ import { ConversationTimelineRelationRow, type ConversationThreadTab } from './C
 import { ProposedPlanCard } from './ProposedPlanCard'
 import { AssistantTimelineRow, ForkOriginDividerRow, InheritedMessageRow, UserMessageRow, WorkingTimelineRow, type TimelineMessageActions } from './TimelineMessageRows'
 import { TimelineMinimap } from './TimelineMinimap'
-import { ReasoningDisclosureRow, WorkLogDisclosure, WorkLogGroup, WorkLogRow, WorkTaskList, WorkSearchQuery, type WorkLogView } from './WorkLog'
+import { currentWorkActivity, ReasoningDisclosureRow, WorkLogDisclosure, WorkLogGroup, WorkLogRow, WorkTaskList, WorkSearchQuery, type WorkLogView } from './WorkLog'
 import { resolveListMarkerSansEm } from './listMarker'
 import { applyThreadFindHighlights, clearThreadFindHighlights, unfoldRowDetails, type ThreadFindMatch } from './threadFindHighlights'
 import { useTimelineDisclosureFlip } from './timelineDisclosureFlip'
@@ -202,14 +202,69 @@ function startsReply(rows: readonly ConversationTimelineRow[], index: number, wo
   return prompt?.kind === 'message' && prompt.message.role === 'user' && !prompt.withdrawn && prompt.id !== workingAnchor
 }
 
-function currentStepLabel(rows: readonly ConversationTimelineRow[], anchor: number): string | undefined {
+interface ReturnSummary {
+  readonly state: 'step' | 'running' | 'thinking' | 'waiting' | 'stopping'
+  readonly label: string
+}
+
+function currentActivity(
+  rows: readonly ConversationTimelineRow[],
+  anchor: number,
+  runs: ConversationTimelineProps['runs'],
+): ReturnSummary | undefined {
+  const promptId = rows[anchor].id
+  const run = runs?.find(item => item.userMessageId === promptId && item.status !== 'queued' && isActiveRun(item))
+  let activity: ReturnSummary | undefined
   for (let index = rows.length - 1; index > anchor; index -= 1) {
     const row = rows[index]
-    if (row.kind === 'plan' && row.item.type === 'todo_list' && row.run.userMessageId === rows[anchor].id) {
-      return currentPlanStep(row.item, row.run)?.text
+    if (row.kind === 'plan' && row.item.type === 'todo_list' && row.run.userMessageId === promptId && (!run || run.id === row.run.id)) {
+      const label = currentPlanStep(row.item, row.run)?.text.trim()
+      return label ? { state: 'step', label } : activity
+    }
+    if (!activity && run && (row.kind === 'work-group' || row.kind === 'reasoning') && row.runId === run.id) {
+      activity = currentWorkActivity(row.kind === 'work-group' ? row.entries : [row])
     }
   }
-  return undefined
+  return activity
+}
+
+function ReturnActivity({ summary, active }: {
+  readonly summary: ReturnSummary | undefined
+  readonly active: boolean
+}): JSX.Element {
+  const presence = usePresence(Boolean(summary))
+  const retained = useRetainedValue(summary)
+  const waiting = retained?.state === 'waiting'
+  const running = active && Boolean(summary) && !waiting && retained?.state !== 'stopping'
+  const content = useRef<HTMLSpanElement>(null)
+
+  useLayoutEffect(() => {
+    const node = content.current
+    const slot = node?.parentElement
+    if (!node || !slot) return
+    // 只观察定稿宽度。外层裁切槽负责形变，避免逐帧挤压省略号或测量消息列表。
+    const observer = new ResizeObserver(([entry]) => {
+      slot.style.setProperty('--return-summary-width', `${entry.borderBoxSize[0].inlineSize}px`)
+    })
+    observer.observe(node)
+    return () => {
+      observer.disconnect()
+      slot.style.removeProperty('--return-summary-width')
+    }
+  }, [presence.mounted])
+
+  return (
+    <span className="conversation-return-slot" data-expanded={Boolean(summary)} data-waiting={waiting || undefined} aria-hidden="true">
+      {presence.mounted && retained && (
+        <span className="conversation-return-summary" ref={content}>
+          <AgentActivityMark phase={waiting ? 'waiting' : retained.state === 'thinking' ? 'thinking' : undefined} active={running} />
+          <span key={retained.label} className="my-phase-swap truncate">
+            <ShimmerText active={running}>{retained.label}</ShimmerText>
+          </span>
+        </span>
+      )}
+    </span>
+  )
 }
 
 function citationRowIndex(rows: readonly ConversationTimelineRow[], messageId: string): number {
@@ -746,9 +801,26 @@ export const ConversationTimeline = memo(function ConversationTimeline({
   const timelineFooter = <>{!workingAnchor && workingRow}{footer}</>
   const showReturn = !follow && endPosition === 'away' && !inlineEdit && Boolean(assistantIdentity)
   const returnPresence = usePresence(showReturn, MOTION_EXIT_MS)
-  const liveStep = returnPresence.mounted && workingIndex >= 0 && !workingWaitingForUser && !stopping &&
+  const returnAnchor = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const anchor = returnAnchor.current
+    if (!anchor) return
+    anchor.inert = !showReturn
+    if (!showReturn || !scrollElement) return
+    const onWheel = (event: WheelEvent): void => forwardWheelToTimeline(event, scrollElement)
+    anchor.addEventListener('wheel', onWheel, { passive: false })
+    return () => anchor.removeEventListener('wheel', onWheel)
+  }, [returnPresence.mounted, showReturn, scrollElement])
+
+  const showActivity = returnPresence.mounted && working &&
     ![...minimapInView].some(index => minimapItems[index]?.rowIndex === workingIndex)
-    ? currentStepLabel(rows, workingIndex) : undefined
+  const liveActivity = showActivity && !workingWaitingForUser && !stopping && workingIndex >= 0
+    ? currentActivity(rows, workingIndex, runs) : undefined
+  const returnSummary: ReturnSummary | undefined = showActivity ? liveActivity ?? {
+    state: stopping ? 'stopping' : workingWaitingForUser ? 'waiting' : 'running',
+    label: workingWaitingForUser || showWorkingStatus ? workingLabel : '处理中',
+  } : undefined
+  const returnLabel = returnSummary?.state === 'step' ? `当前步骤：${returnSummary.label}` : returnSummary?.label
   const contentClass = 'my-conversation-column acp-transcript-content conversation-timeline-content'
   return (
     <div className="conversation-timeline-viewport">
@@ -875,23 +947,27 @@ export const ConversationTimeline = memo(function ConversationTimeline({
         }}
       />}
       {sourceThreadId && onCite && <AssistantSelectionToolbar viewport={scrollElement} threadId={sourceThreadId} onCite={onCite} onSideChatQuote={onSideChatQuote} />}
-      {returnPresence.mounted && <div className="conversation-return-anchor my-jump-pill" data-state={returnPresence.state}><Tooltip label="回到最新消息">
-        <button type="button" className="conversation-return-latest"
-          aria-label={liveStep ? `回到最新消息，当前步骤：${liveStep}` : '回到最新消息'}
-          onMouseDown={event => event.preventDefault()}
-          onClick={event => {
-            const list = listRef.current
-            if (!list || !scrollElement) return
-            inspectedDisclosure.current = null
-            if (event.detail === 0) scrollElement.focus({ preventScroll: true })
-            const distance = scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight
-            const animated = distance < scrollElement.clientHeight && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-            void list.scrollToEnd({ animated }).then(scheduleMinimapRefresh).catch(() => undefined)
-          }}>
-          {liveStep && <><AgentActivityMark /><span className="truncate">{liveStep}</span></>}
-          <ArrowDown size={15} aria-hidden="true" />
-        </button>
-      </Tooltip></div>}
+      {returnPresence.mounted && (
+        <div ref={returnAnchor} className="conversation-return-anchor my-jump-pill" data-state={returnPresence.state}>
+          <Tooltip label="回到最新消息" align="right">
+            <button type="button" className="conversation-return-latest"
+              aria-label={returnLabel ? `回到最新消息，${returnLabel}` : '回到最新消息'}
+              onMouseDown={event => event.preventDefault()}
+              onClick={event => {
+                const list = listRef.current
+                if (!list || !scrollElement) return
+                inspectedDisclosure.current = null
+                if (event.detail === 0) scrollElement.focus({ preventScroll: true })
+                const distance = scrollElement.scrollHeight - scrollElement.scrollTop - scrollElement.clientHeight
+                const animated = distance < scrollElement.clientHeight && !prefersReducedMotion()
+                void list.scrollToEnd({ animated }).then(scheduleMinimapRefresh).catch(() => undefined)
+              }}>
+              <ReturnActivity summary={returnSummary} active={interactionActive && showReturn} />
+              <ArrowDown size={16} aria-hidden="true" />
+            </button>
+          </Tooltip>
+        </div>
+      )}
       <TimelineMinimap
         items={minimapItems}
         hasPersistentGutter={minimapGutter}

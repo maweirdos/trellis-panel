@@ -1,7 +1,7 @@
 import {
   AlertCircle,
   ChevronDown,
-  Loader2,
+  Play,
   MessageSquarePlus,
   Pin,
   RefreshCw,
@@ -14,7 +14,7 @@ import { formatRelativeTime, middleTruncate } from '@mobile/lib/format'
 import { haptics } from '@mobile/native/bridge'
 import { useMobileStore } from '@mobile/store/mobileStore'
 import type { MobileThreadFilter, MobileThreadSummary } from '@shared/mobile-gateway'
-import { Button, EmptyState, SearchInput } from '@workspace/controls/ui'
+import { Button, EmptyState, KnockIndicator, LazyStage, SearchInput } from '@workspace/controls/ui'
 
 const FILTERS: ReadonlyArray<{ readonly id: MobileThreadFilter; readonly label: string }> = [
   { id: 'all', label: '全部' },
@@ -64,7 +64,7 @@ function SessionRow({
           )}
           {running && !awaiting && (
             <span className="mobile-status-pill" data-tone="info">
-              <Loader2 size={11} className="animate-spin" aria-hidden="true" />
+              <Play size={11} aria-hidden="true" />
               <span>执行中</span>
             </span>
           )}
@@ -135,6 +135,10 @@ export function SessionsView(): JSX.Element {
     return () => window.clearTimeout(timer)
   }, [threadSearch, refreshThreads])
 
+  const connecting = wsState === 'connecting' || wsState === 'reconnecting'
+  const connected = wsState === 'connected'
+  const connection = connected ? '已连接' : connecting ? '连接中' : wsState === 'revoked' ? '已撤销' : '未连接'
+
   const { pinnedThreads, regularThreads } = useMemo(() => {
     const pinned: MobileThreadSummary[] = []
     const regular: MobileThreadSummary[] = []
@@ -153,33 +157,20 @@ export function SessionsView(): JSX.Element {
         <button
           type="button"
           className="mobile-host-pill min-w-0 flex-1"
-          aria-label="切换桌面主机"
+          aria-label={`切换桌面主机，${activeHost?.hostName ?? ''}，${connection}`}
+          aria-haspopup="dialog"
           onClick={() => {
             haptics.impactLight()
             setHostSheetOpen(true)
           }}
         >
-          <span
-            className="mobile-conn-dot"
-            data-tone={
-              wsState === 'connected'
-                ? 'success'
-                : wsState === 'revoked'
-                  ? 'danger'
-                  : wsState === 'connecting' || wsState === 'reconnecting'
-                    ? 'warning'
-                    : 'muted'
-            }
-            aria-label={
-              wsState === 'connected'
-                ? '已连接'
-                : wsState === 'revoked'
-                  ? '授权已撤销'
-                  : wsState === 'connecting' || wsState === 'reconnecting'
-                    ? '连接中'
-                    : '未连接'
-            }
-          />
+          <span className="mobile-connection" aria-hidden="true">
+            <KnockIndicator
+              active={connected || connecting}
+              mode={connected ? 'online' : connecting ? 'reconnecting' : 'offline'}
+              tone={connected ? 'success' : connecting ? 'warning' : 'danger'}
+            />
+          </span>
           <span className="min-w-0 flex-1 truncate text-left">
             {activeHost?.hostName ?? '未连接'}
           </span>
@@ -205,12 +196,12 @@ export function SessionsView(): JSX.Element {
       </header>
 
       {/* Search + filters */}
-      <div className="flex flex-none flex-col gap-2 border-b border-my-line bg-my-shell px-3 py-2.5">
+      <div className="mobile-session-filters flex flex-none flex-col gap-2 border-b border-my-line bg-my-shell px-3 py-2.5">
         <div className="flex items-center gap-1.5">
           <SearchInput
             value={threadSearch}
             onChange={setThreadSearch}
-            placeholder="搜索会话标题或内容…"
+            placeholder="搜索会话"
             className="min-w-0 flex-1"
           />
           <button
@@ -277,69 +268,62 @@ export function SessionsView(): JSX.Element {
 
       {/* Scrollable session rows */}
       <div className="mobile-scroll-pane px-3 pb-5 pt-2.5">
-        {loadingThreads && threads.length === 0 ? (
-          <div className="flex items-center justify-center py-14 text-my-sm text-my-tertiary">
-            正在同步桌面会话…
-          </div>
-        ) : threads.length === 0 ? (
-          <EmptyState
-            title={
-              threadSearch || threadFilter !== 'all' || selectedProjectId
-                ? '没有符合条件的会话'
-                : '暂无桌面会话'
-            }
-            description={
-              threadSearch || threadFilter !== 'all' || selectedProjectId
-                ? '试试切换筛选条件或清空搜索关键词。'
-                : '在手机上直接向桌面 Agent 发起一条新任务吧。'
-            }
-            action={
-              threadSearch || threadFilter !== 'all' || selectedProjectId ? (
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setThreadSearch('')
-                    setThreadFilter('all')
-                    setSelectedProjectId(null)
-                  }}
-                >
-                  重置筛选
-                </Button>
-              ) : (
-                <Button variant="primary" onClick={startNewThread}>
-                  <MessageSquarePlus size={15} aria-hidden="true" />
-                  <span>开始新对话</span>
-                </Button>
-              )
-            }
-          />
-        ) : (
-          <div className="flex flex-col gap-3">
-            {pinnedThreads.length > 0 && (
+        <LazyStage loading={loadingThreads && threads.length === 0} layout="flow" animateOnlyAfterLoad>
+          {threads.length === 0 ? (
+            <EmptyState
+              title={
+                threadSearch || threadFilter !== 'all' || selectedProjectId
+                  ? '没有符合条件的会话'
+                  : '暂无桌面会话'
+              }
+              action={
+                threadSearch || threadFilter !== 'all' || selectedProjectId ? (
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setThreadSearch('')
+                      setThreadFilter('all')
+                      setSelectedProjectId(null)
+                    }}
+                  >
+                    重置筛选
+                  </Button>
+                ) : (
+                  <Button variant="primary" onClick={startNewThread}>
+                    <MessageSquarePlus size={15} aria-hidden="true" />
+                    <span>开始新对话</span>
+                  </Button>
+                )
+              }
+            />
+          ) : (
+            <div className="flex flex-col gap-3">
+              {pinnedThreads.length > 0 && (
+                <section className="flex flex-col gap-2">
+                  <div className="mobile-section-label">
+                    <span>置顶会话</span>
+                    <span className="tabular-nums">{pinnedThreads.length}</span>
+                  </div>
+                  {pinnedThreads.map((item) => (
+                    <SessionRow key={item.threadId} item={item} onOpen={openThread} />
+                  ))}
+                </section>
+              )}
+
               <section className="flex flex-col gap-2">
-                <div className="mobile-section-label">
-                  <span>置顶会话</span>
-                  <span className="tabular-nums">{pinnedThreads.length}</span>
-                </div>
-                {pinnedThreads.map((item) => (
+                {pinnedThreads.length > 0 && (
+                  <div className="mobile-section-label">
+                    <span>最近对话</span>
+                    <span className="tabular-nums">{regularThreads.length}</span>
+                  </div>
+                )}
+                {regularThreads.map((item) => (
                   <SessionRow key={item.threadId} item={item} onOpen={openThread} />
                 ))}
               </section>
-            )}
-
-            <section className="flex flex-col gap-2">
-              {pinnedThreads.length > 0 && (
-                <div className="mobile-section-label">
-                  <span>最近对话</span>
-                  <span className="tabular-nums">{regularThreads.length}</span>
-                </div>
-              )}
-              {regularThreads.map((item) => (
-                <SessionRow key={item.threadId} item={item} onOpen={openThread} />
-              ))}
-            </section>
-          </div>
-        )}
+            </div>
+          )}
+        </LazyStage>
       </div>
     </div>
   )

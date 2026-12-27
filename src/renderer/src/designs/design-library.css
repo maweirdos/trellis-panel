@@ -94,29 +94,6 @@
   color: var(--my-label-emerald-text);
 }
 
-.design-new-info {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.design-new-title {
-  font-size: var(--my-text-sm);
-  font-weight: var(--my-weight-medium);
-  color: var(--my-txt-primary);
-  line-height: var(--my-line-heading);
-}
-
-.design-new-desc {
-  font-size: var(--my-text-xs);
-  color: var(--my-txt-tertiary);
-  line-height: var(--my-line-ui);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
 /* Unified Single-Frame Gallery Cards */
 .design-library-card {
@@ -124,15 +101,13 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 248px;
   border: var(--my-space-1) solid var(--my-border-subtle);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-panel);
   box-shadow: var(--my-surface-rim), var(--my-shadow-raised-100);
   transition: border-color var(--my-motion-fast) var(--my-ease-out),
-    box-shadow var(--my-motion-normal) var(--my-ease-out),
-    transform var(--my-motion-fast) var(--my-ease-out);
+    box-shadow var(--my-motion-fast) var(--my-ease-out),
+    background-color var(--my-motion-fast) var(--my-ease-out);
 }
 
 .design-library-card:hover {
@@ -168,6 +143,8 @@
 }
 
 .creation-card-stage {
+  /* Only defer the cover. Its aspect ratio and the real caption fix the row height on return. */
+  content-visibility: auto;
   position: relative;
   width: 100%;
   aspect-ratio: 16 / 10;
@@ -183,32 +160,7 @@
   object-fit: cover;
   object-position: top center;
   user-select: none;
-  transform-origin: center top;
-  transition: transform var(--my-motion-normal) var(--my-ease-out),
-    opacity var(--my-motion-normal) var(--my-ease-out);
-}
-
-.design-library-cover {
-  width: 100%;
-  height: 100%;
-  position: relative;
-  overflow: hidden;
-  transform-origin: center top;
-  transition: transform var(--my-motion-normal) var(--my-ease-out);
-}
-
-.design-library-cover > .design-preview {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform-origin: top left;
-}
-
-@media (hover: hover) and (prefers-reduced-motion: no-preference) {
-  .design-library-card:hover .design-library-cover,
-  .design-library-card:hover .design-library-thumb {
-    transform: scale(1.015);
-  }
+  animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) backwards;
 }
 
 /* Tonal Schematic Fallback for Empty / Uncaptured Items */
@@ -536,9 +488,10 @@
 @media (prefers-reduced-motion: reduce) {
   .design-new-card,
   .design-library-card,
-  .design-library-cover,
-  .design-library-thumb,
   .creation-card-menu-btn {
     transition: none;
+  }
+  .design-library-thumb {
+    animation: none;
   }
 }

@@ -8,7 +8,6 @@ import type { GovernanceFields } from '@shared/resource-monitor'
 import {
   MOTION_NORMAL_MS,
   MOTION_SLOW_MS,
-  MOTION_TOOLTIP_EXIT_MS,
   prefersReducedMotion,
   usePresence
 } from '@workspace/controls/presence'
@@ -214,7 +213,7 @@ export function DispatchPreview({ governance, previewing }: {
   const [batch, setBatch] = useState(0)
   const [pose, setPose] = useState<BrandMotionState>('observe')
   const [hint, setHint] = useState<number | null>(null)
-  const hintPresence = usePresence(hint !== null && active, MOTION_TOOLTIP_EXIT_MS)
+  const hintPresence = usePresence(hint !== null && active)
   const hintLabel = useRetainedValue(hint === null ? null : `第 ${hint + 1} 批 · ${counts(hint, parallel).running} 条命令`)
 
   useLayoutEffect(() => {

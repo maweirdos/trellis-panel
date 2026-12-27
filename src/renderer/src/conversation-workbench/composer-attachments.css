@@ -1,0 +1,115 @@
+.composer-attachment-slot {
+  position: relative;
+  isolation: isolate;
+  min-width: 0;
+  overflow-x: clip;
+}
+
+.composer-attachment-slot[data-instant] .my-attach-tray {
+  transition: none;
+}
+
+.composer-attachment-slot[data-instant] :is(.my-attach-chip, .conversation-quote-block) {
+  animation: none;
+}
+
+.composer-attachment-entry {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.composer-removal-pixels {
+  position: absolute;
+  z-index: -1;
+  overflow: visible;
+  pointer-events: none;
+  margin-left: calc(-1 * var(--my-space-6));
+  margin-bottom: calc(-1 * var(--my-space-6));
+  animation: composer-pixels-rise var(--my-motion-normal) var(--my-ease-out) both;
+}
+
+.composer-removal-pixels rect {
+  width: var(--my-space-2);
+  height: var(--my-space-2);
+  animation:
+    composer-pixels-scatter var(--my-motion-normal) var(--my-ease-standard) both,
+    composer-pixels-fade var(--my-motion-normal) var(--my-ease-exit) both;
+}
+
+/* The outer corners break free first, then the inner strokes follow. */
+.composer-removal-pixels rect:is(:nth-child(2), :nth-child(3), :nth-child(5), :nth-child(7), :nth-child(8)) {
+  animation-delay: var(--my-motion-press);
+  animation-duration: var(--my-motion-fast);
+}
+
+.composer-removal-pixels rect:nth-child(1) {
+  --drift: calc(-1 * var(--my-motion-shift-sm));
+  --lift: var(--my-motion-shift-md);
+}
+
+.composer-removal-pixels rect:nth-child(2) {
+  --drift: calc(-1 * var(--my-motion-shift-xs));
+  --lift: var(--my-motion-shift-xs);
+}
+
+.composer-removal-pixels rect:nth-child(3) {
+  --drift: var(--my-motion-shift-xs);
+  --lift: var(--my-motion-shift-sm);
+}
+
+.composer-removal-pixels rect:nth-child(4) {
+  --drift: var(--my-motion-shift-md);
+  --lift: var(--my-motion-shift-sm);
+}
+
+.composer-removal-pixels rect:nth-child(5) {
+  --drift: 0px;
+  --lift: var(--my-motion-shift-md);
+}
+
+.composer-removal-pixels rect:nth-child(6) {
+  --drift: calc(-1 * var(--my-motion-shift-md));
+  --lift: var(--my-motion-shift-xs);
+}
+
+.composer-removal-pixels rect:nth-child(7) {
+  --drift: calc(-1 * var(--my-motion-shift-xs));
+  --lift: 0px;
+}
+
+.composer-removal-pixels rect:nth-child(8) {
+  --drift: var(--my-motion-shift-xs);
+  --lift: var(--my-motion-shift-xs);
+}
+
+.composer-removal-pixels rect:nth-child(9) {
+  --drift: var(--my-motion-shift-sm);
+  --lift: 0px;
+}
+
+@keyframes composer-pixels-rise {
+  from { transform: none; }
+  to { transform: translateY(calc(-1 * var(--my-motion-shift-md))); }
+}
+
+@keyframes composer-pixels-scatter {
+  from { transform: none; }
+  to { transform: translate(var(--drift), calc(-1 * var(--lift))); }
+}
+
+@keyframes composer-pixels-fade {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-removal-pixels {
+    display: none;
+    animation: none;
+  }
+
+  .composer-removal-pixels rect {
+    animation: none;
+  }
+}

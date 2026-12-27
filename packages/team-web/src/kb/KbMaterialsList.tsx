@@ -44,10 +44,6 @@ export function KbMaterialsList({
       )
     : items
 
-  if (loading && !items.length) {
-    return <EmptyState size="compact" title="加载中…" />
-  }
-
   if (error && !items.length) {
     return (
       <EmptyState
@@ -164,8 +160,8 @@ export function KbMaterialsList({
         <div className="flex items-center justify-center gap-2 pt-2">
           {error && <span className="text-my-xs text-my-danger-text">{error}</span>}
           {more && (
-            <Button variant="outline" size="sm" disabled={loading} onClick={onLoadMore}>
-              {loading ? '加载中…' : '加载更多'}
+            <Button variant="outline" size="sm" disabled={loading} aria-busy={loading} onClick={onLoadMore}>
+              加载更多
             </Button>
           )}
         </div>

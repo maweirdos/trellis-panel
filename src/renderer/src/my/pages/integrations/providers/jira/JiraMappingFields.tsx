@@ -9,7 +9,7 @@ function JiraFieldDisclosure({ label, className = 'text-my-sm', children }: { la
   const [open, setOpen] = useState(false)
   return <div className={className}>
     <button type="button" className="inline-flex items-center gap-1 transition-colors hover:text-my-primary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
       <span>{label}</span>
     </button>
     <DisclosureGrid open={open}><div className="mt-2 space-y-3">{children}</div></DisclosureGrid>

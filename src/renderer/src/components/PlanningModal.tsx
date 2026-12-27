@@ -8,22 +8,24 @@ import {
   FileText,
   Archive,
   CheckCircle2,
-  Copy,
   RefreshCw,
   Radio,
   FolderOpen,
   AlertTriangle,
   Library
 } from 'lucide-react'
-import { useCallback, useLayoutEffect, useRef, useState, type JSX } from 'react'
+import { useLayoutEffect, useRef, useState, type JSX } from 'react'
 import { api } from '@/api'
 import { MarkdownView } from '@/components/MarkdownView'
+import { FeedbackNotice, summarizeFeedbackMessage } from '@/my/FeedbackNotice'
 import { projectRootKey } from '@/my/navigation'
-import { Button, Modal } from '@/my/ui'
+import { Button, CopyMorphIcon, DisclosureGrid, LazyStage, Modal, useRetainedValue } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionActive, useInteractionGuard } from '@/utils/interaction-scope'
+import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import { projectCli } from '@shared/contracts/project-tools'
-import type { JiraIssue, PlanResult, TaskPlan } from '@shared/types'
+import type { PlanResult, TaskPlan } from '@shared/types'
+import { usePresence } from '@workspace/controls/presence'
 import { Select } from './Select'
 
 const LIB_ICON: Record<string, JSX.Element> = {
@@ -45,7 +47,8 @@ const LIB_LABEL: Record<string, string> = {
   archive: '归档'
 }
 
-type Phase = 'input' | 'generating' | 'review' | 'done'
+const TITLE_REQUIRED = '请填写需求标题'
+type CopyTarget = 'handoff' | 'channel'
 
 export interface PlanningSeed {
   title: string
@@ -61,11 +64,30 @@ export interface PlanningSeed {
  */
 export function PlanningModal({ seed, onClose }: { seed: PlanningSeed; onClose: () => void }): JSX.Element {
   const root = useApp((s) => projectRootKey(s.snapshot?.meta.root))
-  return <PlanningSession key={JSON.stringify([root, seed.title, seed.description, seed.jiraKey, seed.jiraUrl])} seed={seed} onClose={onClose} />
+  // The caller owns the seed. A fresh click can reopen the same issue during exit.
+  const [closingSeed, setClosingSeed] = useState<PlanningSeed | null>(null)
+  const open = closingSeed !== seed
+  const { mounted } = usePresence(open)
+  const close = (): void => setClosingSeed(seed)
+  useLayoutEffect(() => {
+    if (!open && !mounted) onClose()
+  }, [open, mounted, onClose])
+  useLayoutEffect(() => useApp.subscribe((state, previous) => {
+    // Observe every transition, including a batched A -> B -> A project switch.
+    if (projectRootKey(state.snapshot?.meta.root) !== projectRootKey(previous.snapshot?.meta.root)) onClose()
+  }), [onClose])
+  return (
+    <Modal open={open} onClose={close} width={896} placement="center" ariaLabel="AI 规划工作台">
+      <PlanningSession key={JSON.stringify([root, seed.title, seed.description, seed.jiraKey, seed.jiraUrl])} seed={seed} close={close} />
+    </Modal>
+  )
 }
 
-function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () => void }): JSX.Element {
-  const pushToast = useApp((s) => s.pushToast)
+function BusyIcon(): JSX.Element {
+  return <span className="my-page-loading-indicator inline-flex" aria-hidden="true"><Loader2 size={14} className="motion-safe:animate-spin" /></span>
+}
+
+function PlanningSession({ seed, close }: { seed: PlanningSeed; close: () => void }): JSX.Element {
   const settings = useApp((s) => s.settings)
   const showTask = useApp((s) => s.showTask)
   const aiEnabled = settings?.ai.enabled ?? false
@@ -74,55 +96,60 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
   const request = useRef(0)
   const pending = useRef(false)
   const alive = useRef(true)
-  const closed = useRef(false)
-  const copyPending = useRef(false)
+  const content = useRef<HTMLDivElement>(null)
+  const advanceFrom = useRef<Element | null>(null)
+  const titleInput = useRef<HTMLInputElement>(null)
   const handoffPending = useRef(false)
   const root = projectRootKey(useApp.getState().snapshot?.meta.root)
 
-  const [phase, setPhase] = useState<Phase>('input')
   const [title, setTitle] = useState(seed.title)
   const [description, setDescription] = useState(seed.description)
   const [result, setResult] = useState<PlanResult | null>(null)
   const [plan, setPlan] = useState<TaskPlan | null>(null)
   const [subtasksText, setSubtasksText] = useState('')
   const [error, setError] = useState<string | null>(null)
-  const [creating, setCreating] = useState(false)
+  const [operation, setOperation] = useState<'generate' | 'create' | null>(null)
   const [createdDir, setCreatedDir] = useState<string | null>(null)
   const [createdFiles, setCreatedFiles] = useState<string[]>([])
   const [createdWarnings, setCreatedWarnings] = useState<string[]>([])
   const [handoff, setHandoff] = useState<{ text: string; issues: string[] } | null>(null)
   const [handoffLoading, setHandoffLoading] = useState(false)
   const [handoffError, setHandoffError] = useState<string | null>(null)
-  const [copying, setCopying] = useState(false)
-  const [isClosed, setClosed] = useState(false)
-
-  const close = useCallback((): void => {
-    closed.current = true
-    request.current++
-    setClosed(true)
-    onClose()
-  }, [onClose])
+  const [copyTarget, setCopyTarget] = useState<CopyTarget | null>(null)
+  const clipboard = useCopyFeedback(createdDir)
+  const copying = clipboard.status === 'copying'
+  const generating = operation === 'generate'
+  const creating = operation === 'create'
+  const phase = createdDir ? 'done' : plan ? 'review' : 'input'
+  const notice = summarizeFeedbackMessage(useRetainedValue(error))
+  const handoffNotice = summarizeFeedbackMessage(handoffError ?? undefined)
 
   useLayoutEffect(() => {
     alive.current = interactive
-    if (!interactive) {
+    if (interactive) {
       pending.current = false
-      copyPending.current = false
       handoffPending.current = false
-      setCreating(false)
-      setCopying(false)
+      setOperation(null)
       setHandoffLoading(false)
-      setPhase((current) => current === 'generating' ? (plan ? 'review' : 'input') : current)
     }
     return () => { alive.current = false; request.current++ }
   }, [interactive])
 
-  useLayoutEffect(() => useApp.subscribe((state, previous) => {
-    // Observe every transition, including a batched A -> B -> A project switch.
-    if (projectRootKey(state.snapshot?.meta.root) !== projectRootKey(previous.snapshot?.meta.root)) close()
-  }), [close])
+  useLayoutEffect(() => {
+    const trigger = advanceFrom.current
+    advanceFrom.current = null
+    if (!trigger || !canInteract() || (document.activeElement !== trigger && document.activeElement !== document.body)) return
+    content.current?.scrollTo({ top: 0 })
+    content.current?.querySelector<HTMLElement>('[data-step-focus]')?.focus({ preventScroll: true })
+  }, [result, createdDir, canInteract])
 
-  const owns = (ticket: number): boolean => alive.current && !closed.current && canInteract() && request.current === ticket && root === projectRootKey(useApp.getState().snapshot?.meta.root)
+  useLayoutEffect(() => {
+    // Retry is replaced by the handoff contents. Leave a newer focus choice alone.
+    if ((!handoff && !handoffError) || !canInteract() || document.activeElement !== document.body) return
+    content.current?.querySelector<HTMLElement>('[data-handoff-action]')?.focus()
+  }, [handoff, handoffError, canInteract])
+
+  const owns = (ticket: number): boolean => alive.current && canInteract() && request.current === ticket && root === projectRootKey(useApp.getState().snapshot?.meta.root)
 
   const buildHandoff = async (dir: string, ticket = request.current): Promise<void> => {
     if (handoffPending.current || !owns(ticket)) return
@@ -141,33 +168,38 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
     }
   }
 
-  const copy = async (text: string, success: string): Promise<void> => {
-    const ticket = request.current
-    if (copyPending.current || !owns(ticket)) return
-    copyPending.current = true
-    setCopying(true)
-    setError(null)
-    try {
-      await api.copyToClipboard(text)
-      if (owns(ticket)) pushToast({ kind: 'success', title: success })
-    } catch (cause) {
-      if (owns(ticket)) setError(cause instanceof Error ? cause.message : '复制失败，请重试')
-    } finally {
-      if (owns(ticket)) { copyPending.current = false; setCopying(false) }
-    }
+  const copyButton = (target: CopyTarget, text: string): JSX.Element => {
+    const status = copyTarget === target ? clipboard.status : 'idle'
+    const label = target === 'handoff' ? '复制完整交接材料' : '复制频道命令'
+    const action = status === 'error' ? `重试${label}` : label
+    return <Button variant="ghost" size="sm" className="shrink-0" aria-label={action} title={action} data-handoff-action={target === 'handoff' || undefined}
+      aria-disabled={copying || undefined} aria-busy={status === 'copying' || undefined}
+      onClick={() => {
+        if (copying || !owns(request.current)) return
+        setCopyTarget(target)
+        void clipboard.copy(text)
+      }}>
+      <span className="relative inline-flex">
+        <CopyMorphIcon size={14} copied={status === 'copied'} error={status === 'error'}
+          className={clsx('motion-safe:transition-opacity duration-fast', status === 'copying' && 'opacity-0 delay-[var(--my-motion-loading-delay)]')} />
+        {status === 'copying' && <span className="absolute inset-0 inline-flex"><BusyIcon /></span>}
+      </span>
+      {target === 'channel' && (status === 'error' ? '重试' : '复制')}
+    </Button>
   }
 
   const generate = async (): Promise<void> => {
     if (pending.current || !aiEnabled || !owns(request.current)) return
     if (!title.trim()) {
-      setError('请填写需求标题')
+      setError(TITLE_REQUIRED)
+      titleInput.current?.focus()
       return
     }
     setError(null)
     pending.current = true
     const ticket = ++request.current
-    const recover = plan ? 'review' : 'input'
-    setPhase('generating')
+    const trigger = document.activeElement
+    setOperation('generate')
     try {
       const res = await api.aiPlan({
         title: title.trim(),
@@ -177,18 +209,17 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
       })
       if (!owns(ticket)) return
       if (res.ok && res.plan) {
+        advanceFrom.current = trigger
         setResult(res)
         setPlan(res.plan)
         setSubtasksText(res.plan.subtasks.map((s) => s.replace(/^\s*-\s*\[[ xX]\]\s*/, '')).join('\n'))
-        setPhase('review')
       } else {
         setError(res.error ?? '生成失败')
-        setPhase(recover)
       }
     } catch (cause) {
-      if (owns(ticket)) { setError(cause instanceof Error ? cause.message : '生成失败'); setPhase(recover) }
+      if (owns(ticket)) setError(cause instanceof Error ? cause.message : '生成失败，请重试')
     } finally {
-      if (owns(ticket)) pending.current = false
+      if (owns(ticket)) { pending.current = false; setOperation(null) }
     }
   }
 
@@ -197,7 +228,8 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
     pending.current = true
     const ticket = ++request.current
     setError(null)
-    setCreating(true)
+    const trigger = document.activeElement
+    setOperation('create')
     const subtasks = subtasksText
       .split('\n')
       .map((l) => l.trim())
@@ -212,10 +244,10 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
       })
       if (!owns(ticket)) return
       if (res.ok && res.dirName) {
+        advanceFrom.current = trigger
         setCreatedDir(res.dirName)
         setCreatedFiles(res.files ?? [])
         setCreatedWarnings(res.warnings ?? [])
-        setPhase('done')
         await buildHandoff(res.dirName, ticket)
       } else {
         setError(res.error ?? '创建失败')
@@ -223,63 +255,61 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
     } catch (cause) {
       if (owns(ticket)) setError(cause instanceof Error ? cause.message : '创建失败')
     } finally {
-      if (owns(ticket)) { pending.current = false; setCreating(false) }
+      if (owns(ticket)) { pending.current = false; setOperation(null) }
     }
   }
 
   return (
-    <Modal open={!isClosed} onClose={close} width={896} placement="center" ariaLabel="AI 规划工作台">
-      <div className="flex max-h-[inherit] flex-col overflow-hidden">
-        {/* 头部 */}
-        <div className="flex shrink-0 items-center gap-2 border-b border-my-line px-5 py-3">
-          <Wand2 size={15} className="shrink-0 text-my-icon-accent" />
-          <span className="text-my-sm font-medium text-my-primary">AI 规划工作台</span>
-          {seed.jiraKey && <span className="my-chip bg-my-label-indigo font-mono text-my-label-indigo-text">⚡ {seed.jiraKey}</span>}
-          <Button variant="ghost" className="ml-auto justify-center px-1.5" onClick={close} aria-label="关闭规划工作台" title="关闭">
-            <X size={14} />
-          </Button>
+    <div className="flex max-h-[inherit] flex-col overflow-hidden">
+      {/* 头部 */}
+      <div className="flex shrink-0 items-center gap-2 border-b border-my-line px-5 py-3">
+        <Wand2 size={15} className="shrink-0 text-my-icon-accent" />
+        <span className="text-my-sm font-medium text-my-primary">AI 规划工作台</span>
+        {seed.jiraKey && <span className="my-chip bg-my-label-indigo font-mono text-my-label-indigo-text">{seed.jiraKey}</span>}
+        <span role="status" className={clipboard.status === 'error' ? 'truncate text-my-xs text-my-danger-text' : 'sr-only'}>
+          {clipboard.status === 'error' ? '复制失败，请重试' : clipboard.status === 'copied' ? '已复制' : ''}
+        </span>
+        <Button variant="ghost" className="ml-auto justify-center px-1.5" onClick={close} aria-label="关闭规划工作台" title="关闭">
+          <X size={14} />
+        </Button>
+      </div>
+
+      {!aiEnabled && (
+        <div className="flex items-center gap-2 border-b border-my-line-warning bg-my-warning-subtle px-5 py-2.5 text-my-xs text-my-warning-text">
+          <AlertTriangle size={13} /> 应用内 AI 未启用
+          <Button variant="ghost" size="sm" className="ml-auto" onClick={() => { useApp.getState().setPage('settings'); close() }}>去设置</Button>
         </div>
+      )}
 
-        {!aiEnabled && (
-          <div className="flex items-center gap-2 border-b border-my-line-warning bg-my-warning-subtle px-5 py-2.5 text-my-xs text-my-warning-text">
-            <AlertTriangle size={13} /> 应用内 AI 未启用——请先到「设置 → 应用内 AI」接入 baseUrl 自定义模型
-            <Button variant="ghost" size="sm" className="ml-auto" onClick={() => { useApp.getState().setPage('settings'); close() }}>去设置</Button>
-          </div>
-        )}
-
-        <div className="my-scrollbar min-h-0 flex-1 overflow-y-auto p-5">
-          {error && <div role="alert" className="mb-3 break-words rounded-my-base border border-my-line bg-my-layer-1 p-2.5 text-my-xs text-my-danger-text">{error}</div>}
+      <DisclosureGrid open={!!error} mode="flow" className="shrink-0">
+        <div id="planning-error" className="my-scrollbar max-h-32 overflow-y-auto px-5 pt-2">
+          <FeedbackNotice variant="bar-compact" title={notice.summary ?? '操作失败，请重试'} diagnostic={notice.diagnostic} />
+        </div>
+      </DisclosureGrid>
+      <div ref={content} className="my-scrollbar min-h-0 flex-1 overflow-y-auto p-5">
+        <LazyStage layout="flow" revealKey={phase}>
           {/* Step 1: 输入 */}
           {phase === 'input' && (
             <div className="space-y-3">
               <label className="block">
                 <span className="my-item-title mb-1 block">需求标题</span>
-                <input value={title} onChange={(e) => setTitle(e.target.value)} className="my-input h-8 px-2 py-0 text-my-sm" placeholder="如：退药审核行内绑定与比对回退" />
+                <input ref={titleInput} autoFocus readOnly={generating} value={title}
+                  aria-invalid={error === TITLE_REQUIRED || undefined} aria-describedby={error === TITLE_REQUIRED ? 'planning-error' : undefined}
+                  onChange={(e) => {
+                    setTitle(e.target.value)
+                    if (error === TITLE_REQUIRED && e.target.value.trim()) setError(null)
+                  }} className="my-input h-8 px-2 py-0 text-my-sm" />
               </label>
               <label className="block">
-                <span className="my-item-title mb-1 block">需求描述（可编辑）</span>
-                <textarea value={description} onChange={(e) => setDescription(e.target.value)} rows={7} className="my-input resize-y px-2 py-1.5 font-mono text-my-sm" placeholder="Jira 描述或原始需求…" />
+                <span className="my-item-title mb-1 block">需求描述</span>
+                <textarea readOnly={generating} value={description} onChange={(e) => setDescription(e.target.value)} rows={7} className="my-input my-scrollbar resize-none px-2 py-1.5 font-mono text-my-sm" />
               </label>
-              <div className="flex items-center gap-2 pt-1">
-                <Button variant="primary" disabled={!aiEnabled} onClick={() => void generate()}>
-                  <Wand2 size={12} /> 生成计划
-                </Button>
-                <span className="my-item-description">四库检索 → AI 组织</span>
-              </div>
             </div>
           )}
 
-          {/* Step 2: 生成中 */}
-          {phase === 'generating' && (
-            <div role="status" className="flex items-center gap-2 py-3">
-              <Loader2 size={14} className="animate-spin text-my-icon-secondary" />
-              <div className="text-my-xs text-my-secondary">正在检索知识库并规划…</div>
-            </div>
-          )}
-
-          {/* Step 3: 评审 */}
-          {(phase === 'review' || phase === 'generating') && plan && (
-            <fieldset disabled={creating || phase === 'generating'} className="min-w-0 space-y-4">
+          {/* Step 2: 评审 */}
+          {phase === 'review' && plan && (
+            <fieldset disabled={creating || generating} className="min-w-0 space-y-4">
               {/* KB 来源 */}
               <div>
                 <div className="mb-1.5 flex items-center gap-2 text-my-xs font-medium uppercase tracking-wide text-my-tertiary">
@@ -296,14 +326,13 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
                       {LIB_ICON[s.library]} {LIB_LABEL[s.library] ?? s.library} · {s.title.slice(0, 24)}
                     </button>
                   ))}
-                  {(result?.sources.length ?? 0) === 0 && <span className="my-item-description">未检索到相关内容——AI 将主要依赖需求原文</span>}
                 </div>
               </div>
 
               <div className="grid gap-3 md:grid-cols-3">
                 <label className="block">
                   <span className="my-item-title mb-1 block">任务标题</span>
-                  <input value={plan.title} onChange={(e) => setPlan({ ...plan, title: e.target.value })} className="my-input h-8 px-2 py-0 text-my-sm" />
+                  <input data-step-focus value={plan.title} onChange={(e) => setPlan({ ...plan, title: e.target.value })} className="my-input h-8 px-2 py-0 text-my-sm" />
                 </label>
                 <label className="block">
                   <span className="my-item-title mb-1 block">优先级</span>
@@ -315,7 +344,7 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
                   />
                 </label>
                 <label className="block">
-                  <span className="my-item-title mb-1 block">workflow pin（可选）</span>
+                  <span className="my-item-title mb-1 block">工作流（可选）</span>
                   <Select
                     value={plan.workflow ?? ''}
                     onChange={(val) => setPlan({ ...plan, workflow: val || null })}
@@ -330,7 +359,7 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
               <div className="grid gap-3 md:grid-cols-2">
                 <label className="block">
                   <span className="my-item-title mb-1 block">分支建议</span>
-                  <input value={plan.branch ?? ''} onChange={(e) => setPlan({ ...plan, branch: e.target.value })} className="my-input h-8 px-2 py-0 font-mono text-my-sm" placeholder="feat/xxx" />
+                  <input value={plan.branch ?? ''} onChange={(e) => setPlan({ ...plan, branch: e.target.value })} className="my-input h-8 px-2 py-0 font-mono text-my-sm" />
                 </label>
                 <label className="block">
                   <span className="my-item-title mb-1 block">范围 / 模块（可选）</span>
@@ -339,50 +368,38 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
               </div>
               <label className="block">
                 <span className="my-item-title mb-1 block">PRD 草稿</span>
-                <div className="max-h-56 overflow-y-auto rounded-my-base border border-my-line bg-my-canvas p-3">
+                <div className="my-scrollbar max-h-56 overflow-y-auto rounded-my-base border border-my-line bg-my-canvas p-3">
                   <MarkdownView content={plan.description} />
                 </div>
-                <textarea value={plan.description} onChange={(e) => setPlan({ ...plan, description: e.target.value })} rows={3} className="my-input mt-1.5 resize-y px-2 py-1.5 font-mono text-my-xs" title="编辑 PRD 原文" />
+                <textarea value={plan.description} onChange={(e) => setPlan({ ...plan, description: e.target.value })} rows={3} className="my-input my-scrollbar mt-1.5 resize-none px-2 py-1.5 font-mono text-my-xs" title="编辑 PRD 原文" />
               </label>
               <label className="block">
                 <span className="my-item-title mb-1 block">子任务（每行一条）</span>
-                <textarea value={subtasksText} onChange={(e) => setSubtasksText(e.target.value)} rows={5} className="my-input resize-y px-2 py-1.5 font-mono text-my-sm" />
+                <textarea value={subtasksText} onChange={(e) => setSubtasksText(e.target.value)} rows={5} className="my-input my-scrollbar resize-none px-2 py-1.5 font-mono text-my-sm" />
               </label>
-              {(plan.questions.length > 0 || result?.sources.length === 0) && (
+              {plan.questions.length > 0 && (
                 <div className="rounded-my-base border border-my-line-warning bg-my-warning-subtle p-3">
                   <div className="mb-1 flex items-center gap-1.5 text-my-xs font-medium text-my-warning-text">
-                    <AlertTriangle size={11} /> 开放问题（AI 标注的信息缺口）
+                    <AlertTriangle size={11} /> 待确认问题
                   </div>
                   <ul className="space-y-0.5 text-my-xs leading-5 text-my-warning-text">
                     {plan.questions.map((q, i) => <li key={i}>· {q}</li>)}
-                    {(result?.sources.length ?? 0) === 0 && <li>· 知识库无相关命中——考虑先补充 spec / Wiki</li>}
                   </ul>
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-2">
-                <Button variant="primary" aria-label="创建 项目任务" aria-busy={creating} disabled={creating} onClick={() => void create()}>
-                  {creating ? <Loader2 size={12} className="animate-spin" /> : <CheckCircle2 size={12} />} {creating ? '创建中…' : '创建 项目任务'}
-                </Button>
-                <Button variant="ghost" size="sm" disabled={!aiEnabled || creating || phase === 'generating'} onClick={() => void generate()}>
-                  <RefreshCw size={11} /> 重新生成
-                </Button>
-              </div>
             </fieldset>
           )}
 
-          {/* Step 4: 完成 + 衔接 */}
+          {/* Step 3: 完成 + 衔接 */}
           {phase === 'done' && createdDir && (
             <div className="space-y-4">
               <div className="flex items-center gap-2 rounded-my-base border border-my-line-accent-subtle bg-my-accent-subtle p-4">
                 <CheckCircle2 size={18} className="shrink-0 text-my-icon-accent" />
                 <div className="min-w-0">
-                  <div className="my-item-title">任务已创建：{createdDir}</div>
-                  <div className="my-item-description">
-                    已写入：{createdFiles.length > 0 ? createdFiles.join('、') : 'task.json'}
-                    {createdFiles.includes('prd.md') ? '（可在任务内直接阅读）' : ''}
-                  </div>
+                  <div className="my-item-title break-all" role="status">{createdDir}</div>
+                  {createdFiles.length > 0 && <div className="my-item-description break-all">{createdFiles.join('、')}</div>}
                 </div>
-                <Button variant="outline" className="ml-auto shrink-0" onClick={() => { showTask(createdDir); close() }}>
+                <Button data-step-focus variant="outline" className="ml-auto shrink-0" onClick={() => { showTask(createdDir); close() }}>
                   <FolderOpen size={12} /> 打开任务
                 </Button>
               </div>
@@ -393,53 +410,58 @@ function PlanningSession({ seed, onClose }: { seed: PlanningSeed; onClose: () =>
                 </div>
               )}
               <div>
-                <div className="mb-2 text-my-xs font-medium uppercase tracking-wide text-my-tertiary">交接材料（默认只核对与阅读）</div>
-                {handoffLoading ? <div role="status" className="flex items-center gap-2 text-my-xs text-my-secondary"><Loader2 size={12} className="animate-spin" />正在生成交接材料…</div> : handoff ? (
-                  <div className="space-y-1.5">
-                    {handoff.issues.length > 0 && (
-                      <div className="rounded-my-base border border-my-line-warning bg-my-warning-subtle p-2.5 text-my-2xs leading-4 text-my-warning-text">
-                        已知读取问题：{handoff.issues.join('；')}
+                <div className="mb-2 text-my-xs font-medium text-my-tertiary">交接材料 · 只读核对</div>
+                <div className={handoffLoading ? 'h-24 overflow-hidden rounded-my-base' : undefined}>
+                  <LazyStage loading={handoffLoading} label="正在生成交接材料" animateOnlyAfterLoad>
+                    {handoff ? (
+                      <div className="space-y-1.5">
+                        {handoff.issues.length > 0 && (
+                          <div className="rounded-my-base border border-my-line-warning bg-my-warning-subtle p-2.5 text-my-2xs leading-4 text-my-warning-text">
+                            已知读取问题：{handoff.issues.join('；')}
+                          </div>
+                        )}
+                        <div className="flex items-start gap-2 rounded-my-base border border-my-line bg-my-layer-1 p-2.5">
+                          <pre className="my-scrollbar min-h-16 max-h-44 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-all font-mono text-my-2xs leading-4 text-my-secondary">{handoff.text}</pre>
+                          {copyButton('handoff', handoff.text)}
+                        </div>
                       </div>
+                    ) : (
+                      <FeedbackNotice variant="bar-compact" title={handoffNotice.summary ?? '交接材料暂不可用'} diagnostic={handoffNotice.diagnostic}
+                        actions={<Button data-handoff-action variant="ghost" size="sm" onClick={() => void buildHandoff(createdDir)}>重试</Button>} />
                     )}
-                    <div className="flex items-start gap-2 rounded-my-base border border-my-line bg-my-layer-1 p-2.5">
-                      <pre className="min-h-16 max-h-44 min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-all font-mono text-my-2xs leading-4 text-my-secondary">{handoff.text}</pre>
-                      <Button variant="ghost" disabled={copying} className="shrink-0 justify-center px-2" onClick={() => void copy(handoff.text, '交接材料已复制')} aria-label="复制完整交接材料" title="复制完整交接材料">
-                        <Copy size={12} />
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2 rounded-my-base border border-my-line bg-my-layer-1 p-2.5 text-my-xs text-my-secondary">
-                    <span role="alert" className="min-w-0 flex-1">{handoffError ?? '交接材料暂不可用'}</span>
-                    <Button variant="ghost" size="sm" onClick={() => void buildHandoff(createdDir)}>重试</Button>
-                  </div>
-                )}
+                  </LazyStage>
+                </div>
               </div>
               <div className="flex items-center gap-2 rounded-my-base border border-my-line bg-my-layer-1 p-3">
                 <Radio size={13} className="shrink-0 text-my-icon-accent" />
                 <div className="min-w-0 flex-1 truncate text-my-xs text-my-secondary">
                   <code className="font-mono text-my-2xs">channel create {createdDir}-exec --task {createdDir}</code>
                 </div>
-                <Button variant="ghost" size="sm" disabled={copying} className="shrink-0" onClick={() => void copy(`${projectCli} channel create ${createdDir}-exec --task ${createdDir} --by panel-ui`, '频道命令已复制')}>
-                  <Copy size={11} /> 复制
-                </Button>
+                {copyButton('channel', `${projectCli} channel create ${createdDir}-exec --task ${createdDir} --by panel-ui`)}
                 <Button variant="outline" size="sm" className="shrink-0" onClick={() => { useApp.getState().setPage('channels'); close() }}>
                   去 AI 频道
                 </Button>
               </div>
             </div>
           )}
-        </div>
+        </LazyStage>
       </div>
-    </Modal>
+      {phase !== 'done' && (
+        <footer className={clsx('flex shrink-0 flex-wrap items-center gap-2 border-t border-my-line px-5 py-3', phase === 'review' && 'justify-end')}>
+          {phase === 'input' ? (
+            <Button variant="primary" disabled={!aiEnabled} aria-disabled={generating || undefined} aria-busy={generating || undefined} onClick={() => void generate()}>
+              {generating ? <BusyIcon /> : <Wand2 size={14} />} 生成计划
+            </Button>
+          ) : <>
+            <Button variant="ghost" size="sm" disabled={!aiEnabled} aria-disabled={!!operation || undefined} aria-busy={generating || undefined} onClick={() => void generate()}>
+              {generating ? <BusyIcon /> : <RefreshCw size={14} />} 重新生成
+            </Button>
+            <Button variant="primary" aria-busy={creating || undefined} aria-disabled={!!operation || undefined} onClick={() => void create()}>
+              {creating ? <BusyIcon /> : <CheckCircle2 size={14} />} 创建项目任务
+            </Button>
+          </>}
+        </footer>
+      )}
+    </div>
   )
-}
-
-export function planningSeedFromIssue(issue: JiraIssue, description: string): PlanningSeed {
-  return {
-    title: issue.summary,
-    description,
-    jiraKey: issue.key,
-    jiraUrl: issue.url
-  }
 }

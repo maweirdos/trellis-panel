@@ -1,7 +1,8 @@
-import { CheckCircle2, FileText, Loader2, RotateCcw } from 'lucide-react'
+import { CheckCircle2, FileText, RotateCcw } from 'lucide-react'
 import type { JSX } from 'react'
 import type { TaskMaterialReviewState } from '@/crux/task-materials/TaskMaterials'
-import { Button } from '@/my/ui'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { BrandLoader, Button, ContentClamp, LoadingState } from '@/my/ui'
 import type { CruxSnapshot, CruxTask } from '@shared/crux'
 
 export function WorkflowReviewBanner({ state, snapshot, task, actorId, writable, showEmpty = true, onOpen, onInputs }: {
@@ -25,14 +26,48 @@ export function WorkflowReviewBanner({ state, snapshot, task, actorId, writable,
   }) ?? []
   const decider = snapshot.members.find((person) => person.id === review?.decidedBy)?.name ?? '原评审人'
   const canReview = Boolean(writable && actorId && space?.memberIds.includes(actorId) && document?.approverIds.includes(actorId) && review?.status === 'pending')
-  if (state.state === 'unavailable') return <section className="workflow-review-banner space-y-2 rounded-my-base border border-my-line p-3" aria-label="需求评审状态"><p role="status" className="text-my-sm font-medium">需求评审状态尚未核对</p><p className="break-words text-my-xs text-my-secondary">{state.error}</p><Button size="sm" variant="outline" onClick={onOpen}>重新核对评审材料</Button></section>
-  if (state.state === 'loading') return <section className="workflow-review-banner flex items-center gap-2 rounded-my-base border border-my-line p-3" aria-label="需求评审状态"><Loader2 size={15} className="animate-spin text-my-icon-secondary" /><p role="status" className="text-my-sm text-my-secondary">正在读取 PRD 与同事评审状态…</p></section>
-  if (!document) return <section className="workflow-review-banner space-y-2 rounded-my-base border border-my-line p-3" aria-label="需求评审状态"><p role="status" className="text-my-xs text-my-secondary">{state.incomplete ? '材料目录尚未完整载入，PRD 状态待核对。' : '尚无共享 PRD 材料。'}</p><Button size="sm" variant="outline" onClick={onOpen}>查看需求材料</Button></section>
+  if (state.state === 'unavailable') return <section className="workflow-review-banner min-w-0" aria-label="需求评审状态">
+    <FeedbackNotice variant="bar-compact" title="需求评审状态尚未核对" description={state.error}
+      actions={<Button size="sm" variant="outline" onClick={onOpen}>重新核对评审材料</Button>} />
+  </section>
+  if (state.state === 'loading') return <LoadingState className="workflow-review-banner" layout="inline" size="sm" delayed label="核对需求评审状态" />
+  if (!document) return <section className="workflow-review-banner space-y-2 rounded-my-base border border-my-line p-3" aria-label="需求评审状态">
+    <div role="status" className="flex flex-wrap items-center gap-2 text-my-xs text-my-secondary">
+      <span>{state.incomplete ? 'PRD 待核对' : '暂无共享 PRD'}</span>
+      {state.incomplete && <span className="my-chip text-my-warning-text">材料目录未完整载入</span>}
+    </div>
+    <Button size="sm" variant="outline" onClick={onOpen}>查看需求材料</Button>
+  </section>
   const pending = review?.status === 'pending'
   const approved = review?.status === 'approved'
   const rejected = review?.status === 'rejected'
-  return <section className="workflow-review-banner space-y-3 rounded-my-base border border-my-line bg-my-layer-2 p-3" aria-label="需求评审状态">
-    <div className="flex items-start gap-2">{approved ? <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-my-success-text" /> : rejected ? <RotateCcw size={17} className="mt-0.5 shrink-0 text-my-warning-text" /> : <FileText size={17} className="mt-0.5 shrink-0 text-my-icon-secondary" />}<div className="min-w-0 flex-1"><p role="status" className="break-words text-my-sm font-medium text-my-primary">{pending ? `${version} · ${approvers.length ? `待 ${approvers.join('、')} 评审` : '评审人需重新指定'}` : approved ? `${version} · 已由 ${decider} 批准` : rejected ? `${version} · 已由 ${decider} 退回` : `${version} · 草稿，尚未提交同事评审`}</p>{state.refreshing && <p className="mt-1 text-my-xs text-my-tertiary">正在核对最新评审状态…</p>}{rejected && review?.reason && <p className="mt-2 whitespace-pre-wrap break-words text-my-sm text-my-secondary">{review.reason}</p>}</div></div>
-    <div className="flex flex-wrap gap-2"><Button size="sm" variant={pending ? 'primary' : 'outline'} onClick={onOpen}>{canReview ? '去评审' : pending || approved || rejected ? '查看评审稿' : '查看需求草稿'}</Button>{approved && onInputs && <Button size="sm" variant="outline" onClick={onInputs}>查看固定输入</Button>}</div>
+  const status = pending ? (approvers.length ? `待 ${approvers.join('、')} 评审` : '评审人需重新指定')
+    : approved ? `已由 ${decider} 批准` : rejected ? `已由 ${decider} 退回` : '草稿'
+  return <section className="workflow-review-banner min-w-0 space-y-3 rounded-my-base border border-my-line bg-my-layer-2 p-3" aria-label="需求评审状态">
+    <div className="flex items-start gap-2">
+      {approved ? <CheckCircle2 size={17} className="mt-0.5 shrink-0 text-my-success-text" />
+        : rejected ? <RotateCcw size={17} className="mt-0.5 shrink-0 text-my-warning-text" />
+        : <FileText size={17} className="mt-0.5 shrink-0 text-my-icon-secondary" />}
+      <div className="min-w-0 flex-1">
+        <p role="status" className="break-words text-my-sm font-medium text-my-primary">
+          <span className="my-phase-swap max-w-full" key={`${version}:${status}`}>{version} · {status}</span>
+        </p>
+        {rejected && review?.reason && <ContentClamp key={review.submissionId} collapsedHeight={132} collapsible>
+          <p className="mt-2 whitespace-pre-wrap break-words text-my-sm text-my-secondary">{review.reason}</p>
+        </ContentClamp>}
+      </div>
+      <span className="mt-0.5 inline-flex w-4 shrink-0" role="status">
+        {state.refreshing && <span className="my-page-loading-indicator">
+          <BrandLoader size={16} variant="grid" />
+          <span className="sr-only">核对最新评审状态</span>
+        </span>}
+      </span>
+    </div>
+    <div className="flex flex-wrap gap-2">
+      <Button size="sm" variant={canReview ? 'primary' : 'outline'} onClick={onOpen}>
+        {canReview ? '去评审' : pending || approved || rejected ? '查看评审稿' : '查看需求草稿'}
+      </Button>
+      {approved && onInputs && <Button size="sm" variant="outline" onClick={onInputs}>查看固定输入</Button>}
+    </div>
   </section>
 }

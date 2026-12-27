@@ -4,6 +4,7 @@ import { hasIpc } from '@/api'
 import { taskExecutionApi } from '@/crux/execution/api'
 import { useSpaceGitRepos } from '@/crux/git/space-git-repos'
 import { projectRootKey } from '@/my/navigation'
+import { DisclosureGrid, useRetainedValue } from '@/my/ui'
 import { folderBaseName } from './space-utils'
 
 export interface DirectoryBindingStepProps {
@@ -104,22 +105,21 @@ export function DirectoryBindingStep({
   }, [busy, localBusy, onSelectSpaceRepo, spaceGit])
 
   const activeError = repoError || spaceGit.pickError
+  const visibleError = useRetainedValue(activeError)
 
   if (mode === 'team-repo') {
     return (
       <div className="ob-step-block" key="step-dir-team">
         <div className="ob-sec-kicker">
           <span>{organizationName} · {spaceName}</span>
-          <span>仅绑定到当前空间</span>
         </div>
-        <h1 className="ob-step-title">为「{spaceName}」关联 Git 仓库</h1>
-        <p className="ob-step-desc">用于本空间的提交图谱与任务独立工作树，不会影响其他空间。</p>
+        <h1 className="ob-step-title">关联 Git 仓库</h1>
 
-        {activeError && (
+        <DisclosureGrid open={Boolean(activeError)}>
           <div role="alert" className="ob-error-banner">
-            <p>{activeError}</p>
+            <p>{visibleError}</p>
           </div>
-        )}
+        </DisclosureGrid>
 
         <div className="ob-hairline-list has-top-rule" role="radiogroup" aria-label="空间 Git 仓库">
           {repoCandidates.map((choice) => {
@@ -143,8 +143,8 @@ export function DirectoryBindingStep({
               >
                 <span className={`ob-chk-box${checked ? ' is-on' : ''}`} aria-hidden="true">
                   {inspecting
-                    ? <LoaderCircle size={11} className="animate-spin" />
-                    : checked && <Check size={11} strokeWidth={2.5} />}
+                    ? <LoaderCircle size={11} className="motion-safe:animate-spin" />
+                    : checked && <Check className="my-check-draw" size={11} strokeWidth={2.5} />}
                 </span>
                 <div className="ob-r-copy">
                   <div className="ob-r-title-row">
@@ -172,11 +172,10 @@ export function DirectoryBindingStep({
             }}
           >
             <span className={`ob-chk-box${selectedSpaceRepo === null ? ' is-on' : ''}`} aria-hidden="true">
-              {selectedSpaceRepo === null && <Check size={11} strokeWidth={2.5} />}
+              {selectedSpaceRepo === null && <Check className="my-check-draw" size={11} strokeWidth={2.5} />}
             </span>
             <div className="ob-r-copy">
-              <div className="ob-r-title">暂不绑定，进入空间后再关联</div>
-              <div className="ob-r-sub">随时可在空间「Git」页或派发任务时添加仓库</div>
+              <div className="ob-r-title">暂不绑定</div>
             </div>
           </div>
         </div>
@@ -188,7 +187,7 @@ export function DirectoryBindingStep({
             disabled={busy || localBusy}
             onClick={() => void pickSpaceGitRepo()}
           >
-            {spaceGit.picking ? <LoaderCircle size={14} className="animate-spin" /> : <FolderGit2 size={14} aria-hidden="true" />}
+            {spaceGit.picking ? <LoaderCircle size={14} className="motion-safe:animate-spin" /> : <FolderGit2 size={14} aria-hidden="true" />}
             <span>选择本机 Git 仓库</span>
           </button>
         )}
@@ -200,12 +199,8 @@ export function DirectoryBindingStep({
     <div className="ob-step-block" key="step-dir-personal">
       <div className="ob-sec-kicker">
         <span>个人工作台</span>
-        <span>新建对话时可切换目录</span>
       </div>
-      <h1 className="ob-step-title">
-        {candidatePersonalDirs.length > 0 ? '选个常用目录，或直接开聊' : '一切就绪，随时开聊'}
-      </h1>
-      <p className="ob-step-desc">直接提问可用默认托管目录。需要工程上下文时，选择已初始化的本机工程。草稿按目录保存。</p>
+      <h1 className="ob-step-title">工作目录</h1>
 
       <div className="ob-hairline-list has-top-rule" role="radiogroup" aria-label="个人对话目录">
         <div
@@ -222,11 +217,10 @@ export function DirectoryBindingStep({
           }}
         >
           <span className={`ob-chk-box${selectedPersonalDir === null ? ' is-on' : ''}`} aria-hidden="true">
-            {selectedPersonalDir === null && <Check size={11} strokeWidth={2.5} />}
+            {selectedPersonalDir === null && <Check className="my-check-draw" size={11} strokeWidth={2.5} />}
           </span>
           <div className="ob-r-copy">
-            <div className="ob-r-title">先用默认托管目录</div>
-            <div className="ob-r-sub">无需挑选文件夹，立即进入个人对话</div>
+            <div className="ob-r-title">默认托管目录</div>
           </div>
         </div>
 
@@ -248,7 +242,7 @@ export function DirectoryBindingStep({
               }}
             >
               <span className={`ob-chk-box${checked ? ' is-on' : ''}`} aria-hidden="true">
-                {checked && <Check size={11} strokeWidth={2.5} />}
+                  {checked && <Check className="my-check-draw" size={11} strokeWidth={2.5} />}
               </span>
               <div className="ob-r-copy">
                 <div className="ob-r-title">{folderBaseName(dir)}</div>

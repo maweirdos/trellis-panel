@@ -93,7 +93,7 @@ export function MembersPage({ webInvitation }: { webInvitation?: WebInvitationCa
               const assignedTasks = snapshot.tasks.filter((task) => task.assigneeIds.includes(member.id))
               const openTasks = assignedTasks.filter((task) => !['done', 'cancelled'].includes(statusOf(snapshot, task.statusId)?.category ?? '')).length
               const spaceDisabled = busy || !space || (shared && !workspace.canManage)
-              return <tr key={member.id} className="border-b border-my-line transition-colors duration-100 last:border-b-0 hover:bg-my-layer-1-hover">
+              return <tr key={member.id} className="border-b border-my-line transition-colors duration-fast last:border-b-0 hover:bg-my-layer-1-hover">
                 <td className="px-3 py-2"><MemberChip member={member} /><p className="mt-1 text-my-xs text-my-tertiary">{member.email || '未填写邮箱'}</p></td>
                 <td className="px-2 py-2"><span className="flex items-center gap-1.5 text-my-xs text-my-secondary"><FlowIcon name="members" size={14} />{ROLE_LABEL[member.role]}</span></td>
                 <td className="px-2 py-2 text-my-secondary">{member.title || '—'}</td>

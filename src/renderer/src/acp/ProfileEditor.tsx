@@ -17,7 +17,7 @@ function ProfileDisclosure({ title, subtitle, defaultOpen = false, children }: {
   const [open, setOpen] = useState(defaultOpen)
   return <div className="acp-setting">
     <button type="button" className="flex w-full items-center gap-2.5 min-h-[var(--my-space-64)] px-[var(--my-space-10)] py-[var(--my-space-11)] text-left transition-colors hover:text-my-primary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-      <ChevronRight size={14} className={`shrink-0 text-my-tertiary transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={14} className="text-my-tertiary my-disclosure-chevron" data-open={open} />
       <span className="min-w-0 flex-1"><strong>{title}</strong><small>{subtitle}</small></span>
     </button>
     <DisclosureGrid open={open}><div className="acp-setting-content">{children}</div></DisclosureGrid>

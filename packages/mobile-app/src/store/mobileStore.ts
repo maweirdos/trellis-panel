@@ -110,6 +110,7 @@ export interface MobileStoreState {
   totalPendingApprovals: number
   approvals: readonly MobileApprovalItem[]
   tasksData: MobileTasksResponse | null
+  tasksError: string | null
   activeThreadDetail: MobileThreadDetailResponse | null
 
   // Loading flags
@@ -171,7 +172,7 @@ export interface MobileStoreState {
   refreshAll: () => Promise<void>
   refreshThreads: () => Promise<void>
   refreshApprovals: () => Promise<void>
-  refreshTasks: (projectId?: string | null) => Promise<void>
+  refreshTasks: () => Promise<void>
   loadDrivers: () => Promise<void>
   ensureDriverDescriptor: (instanceId: string) => Promise<ConversationDriverDescriptor | null>
   loadThreadDetail: (threadId: string, silent?: boolean) => Promise<void>
@@ -188,7 +189,7 @@ export interface MobileStoreState {
     readonly interactionMode?: 'default' | 'plan'
     readonly options?: Array<{ readonly id: string; readonly value: string | boolean }>
   }) => Promise<string | null>
-  sendThreadCommand: (threadId: string, command: MobileThreadCommand) => Promise<boolean>
+  sendThreadCommand: (command: MobileThreadCommand, onFailure: (message: string) => void) => Promise<boolean>
   createTodo: (input: { readonly title: string; readonly priority?: 'P0' | 'P1' | 'P2' | 'P3'; readonly projectId?: string }) => Promise<boolean>
   updateTodoStatus: (todoId: string, status: 'pending' | 'converted' | 'dismissed', projectId?: string) => Promise<boolean>
 }
@@ -217,6 +218,14 @@ function getSystemTheme(): ResolvedThemeMode {
 }
 
 export const useMobileStore = create<MobileStoreState>((set, get) => {
+  let latestDetailRequest = 0
+  let latestTasksRequest: { reconnected: boolean } | null = null
+
+  const tasksVisible = (): boolean => {
+    const { tab, activeThreadId, composingNewThread } = get()
+    return tab === 'tasks' && !activeThreadId && !composingNewThread
+  }
+
   const handleEndpointSwitch = (nextUrl: string, latencyMs: number): void => {
     const active = get().activeHost()
     if (!active) return
@@ -365,6 +374,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     totalPendingApprovals: 0,
     approvals: [],
     tasksData: null,
+    tasksError: null,
     activeThreadDetail: null,
 
     loadingThreads: false,
@@ -435,7 +445,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       set({ tab, activeThreadId: null, composingNewThread: false })
       ensureWsManager().syncThreadSubscription(null)
       if (tab === 'approvals') void get().refreshApprovals()
-      if (tab === 'tasks') void get().refreshTasks()
+      if (tab === 'tasks' && !get().loadingTasks) void get().refreshTasks()
     },
 
     openThread(threadId) {
@@ -480,8 +490,12 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
 
     setTasksProjectId(projectId) {
       haptics.impactLight()
-      set({ tasksProjectId: projectId })
-      void get().refreshTasks(projectId)
+      if (projectId !== get().tasksProjectId) {
+        set({ tasksProjectId: projectId, tasksData: null, tasksError: null })
+      } else if (get().loadingTasks) {
+        return
+      }
+      void get().refreshTasks()
     },
 
     setThemePref(pref) {
@@ -514,9 +528,9 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     },
 
     pushToast(kind, text) {
-      const id = randomUuid()
-      set((s) => ({ toasts: [...s.toasts.slice(-2), { id, kind, text }] }))
-      window.setTimeout(() => get().dismissToast(id), kind === 'error' ? 5000 : 3200)
+      if (get().toasts.some((item) => item.kind === kind && item.text === text)) return
+      const toast = { id: randomUuid(), kind, text }
+      set((s) => ({ toasts: [...s.toasts.slice(-2), toast] }))
     },
 
     dismissToast(id) {
@@ -594,6 +608,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       const pending = get().pendingPairing
       if (!pending) return 'expired'
       const res = await pollPairStatus(pending.baseUrl, pending.requestId)
+      if (get().pendingPairing !== pending) return res.status
       if (res.status !== 'approved') {
         if (res.status === 'rejected' || res.status === 'expired') {
           set({ pendingPairing: null })
@@ -661,6 +676,8 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         threads: [],
         approvals: [],
         tasksData: null,
+        tasksError: null,
+        loadingTasks: false,
         totalPendingApprovals: 0,
         selectedProjectId: null,
         tasksProjectId: null,
@@ -690,6 +707,9 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
         threads: [],
         approvals: [],
         tasksData: null,
+        tasksProjectId: null,
+        tasksError: null,
+        loadingTasks: false,
         totalPendingApprovals: 0,
         revokedReason: null,
         lastError: null,
@@ -707,11 +727,16 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       ensureWsManager().forceReconnect()
       void get().refreshThreads()
       void get().refreshApprovals()
-      const openThreadId = get().activeThreadId
-      if (openThreadId) void get().loadThreadDetail(openThreadId, true)
+      const { activeThreadId, loadingTasks } = get()
+      if (activeThreadId) void get().loadThreadDetail(activeThreadId, true)
+      if (tasksVisible() && !loadingTasks) void get().refreshTasks()
     },
 
     handleNetworkChange(online) {
+      if (online && !get().networkOnline && get().loadingTasks && tasksVisible() && latestTasksRequest) {
+        // Wait for the in-flight read before deciding whether recovery needs another request.
+        latestTasksRequest.reconnected = true
+      }
       set({ networkOnline: online })
       if (online) {
         get().handleForegroundResume()
@@ -819,18 +844,30 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       }
     },
 
-    async refreshTasks(projectId) {
+    async refreshTasks() {
       const active = get().activeHost()
       if (!active) return
-      const targetProjectId = projectId !== undefined ? projectId : get().tasksProjectId
-      set({ loadingTasks: true })
+      const projectId = get().tasksProjectId
+      const request = { reconnected: false }
+      latestTasksRequest = request
+      const isCurrent = (): boolean =>
+        request === latestTasksRequest &&
+        get().activeHost()?.hostId === active.hostId &&
+        get().tasksProjectId === projectId
+
+      set({ loadingTasks: true, tasksError: null })
       try {
-        const res = await mobileApi.listTasks(active, targetProjectId ?? undefined, handleEndpointSwitch)
-        set({ tasksData: res, lastError: null })
+        const res = await mobileApi.listTasks(active, projectId ?? undefined, handleEndpointSwitch)
+        if (isCurrent()) set({ tasksData: res, loadingTasks: false, lastError: null })
       } catch (error) {
-        handleApiError(error, '读取任务与待办失败')
-      } finally {
-        set({ loadingTasks: false })
+        if (!isCurrent()) return
+        const transportFailure = !(error instanceof MobileApiRequestError) || error.isNetworkError
+        if (request.reconnected && transportFailure && get().networkOnline && get().wsState !== 'revoked' && tasksVisible()) {
+          return get().refreshTasks()
+        }
+        const message = error instanceof Error && error.message ? error.message : '读取任务与待办失败'
+        handleApiError(error, message)
+        set({ tasksError: message, loadingTasks: false })
       }
     },
 
@@ -869,10 +906,16 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
     async loadThreadDetail(threadId, silent = false) {
       const active = get().activeHost()
       if (!active) return
+      const request = ++latestDetailRequest
+      const isCurrent = (): boolean =>
+        request === latestDetailRequest &&
+        get().activeThreadId === threadId &&
+        get().activeHost()?.hostId === active.hostId
+
       if (!silent) set({ loadingThreadDetail: true })
       try {
         const detail = await mobileApi.getThreadDetail(active, threadId, handleEndpointSwitch)
-        if (get().activeThreadId !== threadId) return
+        if (!isCurrent()) return
         set({ activeThreadDetail: detail, lastError: null })
         ensureWsManager().syncThreadSubscription({
           threadId,
@@ -894,9 +937,11 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
           )
           .catch(() => undefined)
       } catch (error) {
-        handleApiError(error, '读取会话详情失败')
+        if (isCurrent()) handleApiError(error, '读取会话详情失败')
       } finally {
-        if (!silent) set({ loadingThreadDetail: false })
+        if (request === latestDetailRequest && get().loadingThreadDetail) {
+          set({ loadingThreadDetail: false })
+        }
       }
     },
 
@@ -968,9 +1013,13 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
       }
     },
 
-    async sendThreadCommand(threadId, command) {
+    async sendThreadCommand(command, onFailure) {
       const active = get().activeHost()
-      if (!active) return false
+      if (!active) {
+        onFailure('桌面主机未连接')
+        return false
+      }
+      const { threadId } = command
       try {
         await mobileApi.sendCommand(active, threadId, command, handleEndpointSwitch)
         if (get().activeThreadId === threadId) {
@@ -987,7 +1036,7 @@ export const useMobileStore = create<MobileStoreState>((set, get) => {
           void get().loadThreadDetail(threadId, true)
         }
         handleApiError(error, '操作提交失败')
-        get().pushToast('error', error instanceof Error ? error.message : '操作提交失败')
+        onFailure(error instanceof Error ? error.message : '操作提交失败')
         return false
       }
     },

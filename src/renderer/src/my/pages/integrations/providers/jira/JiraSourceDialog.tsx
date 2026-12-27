@@ -1,7 +1,8 @@
 import { useEffect, useState, type JSX } from 'react'
 import { Select } from '@/components/Select'
 import { useIntegrationAction } from '@/my/pages/integrations/hooks'
-import { Button, Checkbox, Modal } from '@/my/ui'
+import { IntegrationError } from '@/my/pages/integrations/IntegrationSections'
+import { Button, Checkbox, DisclosureGrid, LoadingState, Modal } from '@/my/ui'
 import type { IntegrationSource } from '@shared/integration-work'
 import type { IntegrationBinding, IntegrationConnection } from '@shared/integrations'
 import type { JiraData, JiraIntegrationApi } from '@shared/jira-integration'
@@ -27,8 +28,14 @@ export function JiraSourceDialog({ api, scope, connection, bindings, initial, ti
   const [bindingId, setBindingId] = useState(initial?.bindingId ?? enabled[0]?.id ?? '')
   const binding = enabled.find((item) => item.id === bindingId) ?? enabled[0]
   const content = <>
-    <div className="border-b border-my-line px-5 py-4"><h2 className="text-my-lg font-medium">{title}</h2><p className="my-item-description mt-1">{connection.name} · 选择 Jira 项目</p></div>
-    {!binding ? <div className="space-y-4 p-5"><p className="text-my-sm text-my-secondary">先关联当前项目，再选择可访问的 Jira 项目。</p><Button variant="primary" onClick={() => onAssociate(bindings.find((item) => !item.enabled))}>关联当前项目</Button><Button variant="ghost" onClick={onClose}>取消</Button></div> : <>
+    <div className="border-b border-my-line px-5 py-4">
+      <h2 className="text-my-lg font-medium">{title}</h2>
+      <p className="my-item-description mt-1 break-words">{connection.name}</p>
+    </div>
+    {!binding ? <div className="flex flex-wrap gap-2 p-5">
+      <Button variant="primary" onClick={() => onAssociate(bindings.find((item) => !item.enabled))}>关联当前项目</Button>
+      <Button variant="ghost" onClick={onClose}>取消</Button>
+    </div> : <>
       {enabled.length > 1 && <div className="px-5 pt-4"><label className="block space-y-2"><span className="my-item-title">项目关联</span><Select ariaLabel="项目关联" value={binding.id} options={enabled.map((item) => ({ value: item.id, label: item.label }))} onChange={setBindingId} /></label></div>}
       <JiraProjectSelection key={`${binding.id}:${binding.revision}`} api={api} scope={scope} connection={connection} binding={binding} initial={initial?.bindingId === binding.id ? initial : undefined} onClose={onClose} onPrepared={onPrepared} />
     </>}
@@ -69,9 +76,30 @@ function JiraProjectSelection({ api, scope, connection, binding, initial, onClos
   }
   return <>
     <div className="space-y-4 p-5" aria-busy={action.busy}>
-      {projects === null && !error ? <p role="status" className="text-my-sm text-my-secondary">正在读取可访问的项目…</p> : projects && projects.length > 0 ? <label className="block space-y-2"><span className="my-item-title">Jira 项目</span><Select ariaLabel="Jira 项目" value={projectId} disabled={action.busy} options={[{ value: '', label: '请选择项目' }, ...projects.map((project) => ({ value: project.id, label: `${project.key} · ${project.name}` }))]} onChange={(id) => { setProjectId(id); setRebindAccepted(false) }} /></label> : projects && <p className="text-my-sm text-my-secondary">此账号没有可访问的 Jira 项目，请检查账号的项目权限。</p>}
-      {changingProject && projectId && <label className="flex items-start gap-2 text-my-sm text-my-warning-text"><Checkbox checked={rebindAccepted} onChange={setRebindAccepted} />确认更换此关联的 Jira 项目；已有同步将被阻止，需重新核对映射后启用。</label>}
-      {(error || action.error) && <p role="alert" className="break-words text-my-sm text-my-danger-text">{error || action.error}</p>}
+      {projects === null && !error ? (
+        <LoadingState layout="inline" size="sm" delayed label="正在读取可访问的项目…" />
+      ) : projects && projects.length > 0 ? (
+        <label className="my-subview-stage block space-y-2">
+          <span className="my-item-title">Jira 项目</span>
+          <Select
+            ariaLabel="Jira 项目"
+            value={projectId}
+            disabled={action.busy}
+            options={[{ value: '', label: '请选择项目' }, ...projects.map((project) => ({ value: project.id, label: `${project.key} · ${project.name}` }))]}
+            onChange={(id) => { setProjectId(id); setRebindAccepted(false) }}
+          />
+        </label>
+      ) : projects && (
+        <p role="status" className="text-my-sm text-my-warning-text">
+          {/* craft-ok: error 项目列表为空时给出账号权限排查路径 */}
+          此账号没有可访问的 Jira 项目，请检查账号的项目权限。
+        </p>
+      )}
+      <DisclosureGrid open={Boolean(changingProject && projectId)}>
+        {/* craft-ok: risk 更换 Jira 来源会阻止既有同步，需要显式同意 */}
+        <label className="flex items-start gap-2 text-my-sm text-my-warning-text"><Checkbox checked={rebindAccepted} onChange={setRebindAccepted} />确认更换此关联的 Jira 项目；已有同步将被阻止，需重新核对映射后启用。</label>
+      </DisclosureGrid>
+      <IntegrationError message={error || action.error} />
       {(error || projects?.length === 0) && <Button size="sm" disabled={action.busy} onClick={() => setAttempt((value) => value + 1)}>重新读取项目</Button>}
     </div>
     <div className="flex justify-end gap-2 border-t border-my-line px-5 py-3"><Button disabled={action.busy} onClick={onClose}>取消</Button><Button variant="primary" disabled={action.busy || !projects?.some((project) => project.id === projectId) || changingProject && !rebindAccepted} onClick={prepare}>{action.busy ? '正在验证…' : '下一步'}</Button></div>

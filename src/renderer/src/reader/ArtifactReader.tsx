@@ -4,6 +4,7 @@ import { useMemo, useState, type JSX } from 'react'
 import { CodeView } from '@/components/CodeView'
 import { JsonTree } from '@/components/JsonTree'
 import { MarkdownView } from '@/components/MarkdownView'
+import { EmptyState, Segmented } from '@/my/ui'
 import type {
   DocumentDiagnostic,
   DocumentParsed,
@@ -98,25 +99,12 @@ function TaskJsonCard({ parsed, rawText }: { parsed: TaskJsonParsed; rawText: st
           <FieldRow label="创建时间" value={f.createdAt} />
           <FieldRow label="完成时间" value={f.completedAt} />
         </div>
-        <p className="mt-2 text-my-xs text-my-secondary">
-          状态为任务记录原文，不代表实施/检查已依次完成；未知字段见下方结构树。
-        </p>
       </div>
       {full.ok && <JsonTree data={full.value} />}
     </div>
   )
 }
 
-function EmptyState({ message }: { message: string }): JSX.Element {
-  return (
-    <div className="flex flex-1 items-center justify-center">
-      <div className="-mt-24 text-center">
-        <FileCode2 size={36} className="mx-auto text-my-icon-secondary" />
-        <p className="mt-3 text-my-md text-my-secondary">{message}</p>
-      </div>
-    </div>
-  )
-}
 
 export interface ArtifactReaderProps {
   /** 相对项目根路径（展示与扩展名推断）。 */
@@ -160,7 +148,7 @@ export function ArtifactReader({
       return <MarkdownView content={rawText} headingAnchorsByLine={headingAnchors} />
     }
     if (rawText !== null) return <CodeView content={rawText} ext={ext} />
-    return <EmptyState message="文档内容尚未装载（见上方诊断）" />
+    return <EmptyState title="暂无可读内容" />
   }
 
   return (
@@ -170,42 +158,22 @@ export function ArtifactReader({
           {relativePath}
         </span>
         {!hideViewToggle && (
-          <div className="flex shrink-0 items-center gap-1" role="group" aria-label="视图切换">
-            <button
-              type="button"
-              disabled={!canToggle && view === 'rendered'}
-              onClick={() => setView('rendered')}
-              className={clsx(
-                'my-chip border transition-colors',
-                view === 'rendered'
-                  ? 'border-my-line-info bg-my-info-subtle text-my-info-text'
-                  : 'border-my-line text-my-tertiary hover:border-my-line-info'
-              )}
-            >
-              <Eye size={11} className="mr-1 inline align-[-1px]" />
-              渲染
+          <Segmented size="sm" value={view} className="shrink-0" ariaLabel="视图切换">
+            <button type="button" className="my-segment my-segment-label" aria-pressed={view === 'rendered'}
+              disabled={!canToggle && view === 'rendered'} onClick={() => setView('rendered')}>
+              <Eye size={12} />渲染
             </button>
-            <button
-              type="button"
-              disabled={!canToggle}
-              onClick={() => setView('raw')}
-              className={clsx(
-                'my-chip border transition-colors',
-                view === 'raw'
-                  ? 'border-my-line-info bg-my-info-subtle text-my-info-text'
-                  : 'border-my-line text-my-tertiary hover:border-my-line-info'
-              )}
-            >
-              <FileCode2 size={11} className="mr-1 inline align-[-1px]" />
-              原文
+            <button type="button" className="my-segment my-segment-label" aria-pressed={view === 'raw'}
+              disabled={!canToggle} onClick={() => setView('raw')}>
+              <FileCode2 size={12} />原文
             </button>
-          </div>
+          </Segmented>
         )}
       </div>
 
       <DiagnosticsStrip diagnostics={diagnostics} />
 
-      <div className="min-h-0 flex-1 pt-3">
+      <div key={view} className="my-subview-stage min-h-0 flex-1 pt-3">
         {view === 'raw' && canToggle ? <CodeView content={rawText} ext={ext} /> : renderedBody()}
       </div>
     </div>

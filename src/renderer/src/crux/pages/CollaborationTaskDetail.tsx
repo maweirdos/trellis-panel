@@ -1,4 +1,4 @@
-import { Bell, Bug, Check, ChevronRight, Code2, FileText, GitBranch, MessageSquare, MoreHorizontal, PanelRight, Star, Trash2, X } from 'lucide-react'
+import { Bell, Bug, Check, ChevronRight, Code2, FileText, GitBranch, MessageSquare, MoreHorizontal, PanelRight, Trash2, X } from 'lucide-react'
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type JSX, type ReactNode, type RefObject } from 'react'
 import { api, hasIpc } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
@@ -14,8 +14,8 @@ import { openOrdinaryTaskConversation } from '@/crux/task-conversation'
 import { TaskDocumentScope, useTaskDocuments } from '@/crux/task-materials/task-document-scope'
 import { formatCollaborationTime } from '@/crux/ui'
 import { PageContent, PageLayout } from '@/my/layout/PageLayout'
-import { MOTION_EXIT_MS, prefersReducedMotion, usePresence } from '@/my/motion'
-import { Button, Checkbox, CopyMorphIcon, DisclosureGrid, Dropdown, DropdownItem, LazyStage, Tooltip } from '@/my/ui'
+import { MOTION_ATTENTION_MS, MOTION_EXIT_MS, prefersReducedMotion, usePresence } from '@/my/motion'
+import { Button, Checkbox, CopyMorphIcon, DisclosureGrid, Dropdown, DropdownItem, FavoriteStar, LazyStage, Tooltip } from '@/my/ui'
 import { InteractionScope } from '@/utils/interaction-scope'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import { isOrdinaryConversationTask } from '@shared/conversation/task-scope'
@@ -466,7 +466,6 @@ function TaskDetails({
   const [conversationPending, setConversationPending] = useState(false)
   const openingConversation = useRef(false)
   const [conversationError, setConversationError] = useState('')
-  const [starPopKey, setStarPopKey] = useState(0)
   const documents = useTaskDocuments(workflowInputs, source.owns, task)
   const workflowRef = useRef<HTMLDivElement>(null)
   const space = snapshot.spaces.find((candidate) => candidate.id === task.spaceId)
@@ -540,7 +539,7 @@ function TaskDetails({
             highlightedNode = commentEl
             highlightTimer = window.setTimeout(() => {
               commentEl.classList.remove('collab-comment-highlight')
-            }, 1800)
+            }, MOTION_ATTENTION_MS)
           }
         }
         if (focusTarget.focusComposer) {
@@ -901,9 +900,9 @@ function TaskDetails({
                 variant="ghost"
                 aria-label={starred ? '取消收藏任务' : '收藏任务'}
                 aria-pressed={starred}
-                onClick={() => { setStarPopKey((v) => v + 1); toggleFavorite('task', task.id, task.spaceId) }}
+                onClick={() => toggleFavorite('task', task.id, task.spaceId)}
               >
-                <Star key={starPopKey} size={15} className={starred ? 'my-star-pop fill-current text-my-warning-text' : ''} />
+                <FavoriteStar key={task.id} active={starred} size={15} className={starred ? 'text-my-warning-text' : undefined} />
               </Button>
             </Tooltip>
             <Tooltip label={following ? '取消关注动态' : '关注任务动态'}>

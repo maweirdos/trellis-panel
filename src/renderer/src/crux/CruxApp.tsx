@@ -7,7 +7,7 @@ import { ContextRegion } from '@/my/layout/ContextRegion'
 import { RuntimeUpdateDock } from '@/my/layout/RuntimeUpdateCard'
 import { SidebarResizeHandle, useSidebarWidthStyle } from '@/my/layout/SidebarResizeHandle'
 import { useMy } from '@/my/store'
-import { BrandLoader, Button, LazyStage, Modal, SkeletonBlock, SkeletonGroup } from '@/my/ui'
+import { BrandLoader, Button, LazyStage, Modal, ModalPresence, SkeletonBlock, SkeletonGroup } from '@/my/ui'
 import { useApp } from '@/store'
 import { resolveSpaceModules } from '@shared/crux-space-presets'
 import { computeCrossSpaceInboxSummary } from '@workspace/collaboration/inbox-model'
@@ -38,7 +38,7 @@ const CruxChatPage = lazy(() => import('./pages/CruxChatPage').then((m) => ({ de
 const ViewsPage = lazy(() => import('./pages/ViewsPage').then((m) => ({ default: m.ViewsPage })))
 const ConfigurationPage = lazy(() => import('./pages/ConfigurationPage').then((m) => ({ default: m.ConfigurationPage })))
 const EmbeddedTaskPost = lazy(() => import('./pages/TaskDetailDrawer').then((m) => ({ default: m.EmbeddedTaskPost })))
-const NewTaskModal = lazy(() => import('./pages/TaskDetailDrawer').then((m) => ({ default: m.NewTaskModal })))
+const NewTaskModal = lazy(() => import('./pages/TaskCreateModal').then((m) => ({ default: m.NewTaskModal })))
 const WorkspaceCompanionShell = lazy(() => import('./companion/WorkspaceCompanionShell').then((m) => ({ default: m.WorkspaceCompanionShell })))
 const SpaceSetupWizard = lazy(() => import('./account/SpaceSetupWizard').then((m) => ({ default: m.SpaceSetupWizard })))
 const SpaceKnowledgeHub = lazy(() => import('@/knowledge/SpaceKnowledgeHub').then((m) => ({ default: m.SpaceKnowledgeHub })))
@@ -303,7 +303,7 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
         disabled={workspaceContext.state !== 'local' && !workspaceContext.canManage && ['agents', 'crews', 'skills', 'automations'].includes(module)}
       >
         <div className="collab-main-content relative" ref={(element) => { element?.toggleAttribute('inert', createTaskOpen) }} aria-hidden={createTaskOpen || undefined}>
-          <LazyStage variant="subview" label="正在加载视图">
+          <LazyStage variant="page" label="正在加载视图">
             {module === 'overview' && <OverviewPage />}
             {module === 'chat' && <CruxChatPage />}
             {module === 'my-tasks' && <TaskWorkspace scope="mine" />}
@@ -355,9 +355,11 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
           )}
         </div>
         {createTaskMountedRef.current && (
-          <Suspense fallback={null}>
-            <NewTaskModal {...createTaskContext} open={createTaskOpen} onClose={() => setCreateTaskOpen(false)} />
-          </Suspense>
+          <div className="pointer-events-none absolute inset-0 [--my-lazy-stage-bg:transparent]">
+            <LazyStage variant="page" label="正在加载新建任务" showFallback={createTaskOpen} animateOnlyAfterLoad>
+              <NewTaskModal {...createTaskContext} open={createTaskOpen} onClose={() => setCreateTaskOpen(false)} />
+            </LazyStage>
+          </div>
         )}
         {paletteOpen && (
           <Suspense fallback={null}>
@@ -373,21 +375,23 @@ export function CruxApp({ host = 'desktop', webInvitation, webSpaceAction, autom
         {host === 'desktop' && TerminalStageDock && <TerminalStageDock scope="crux" />}
       </fieldset>
 
-      <Modal open={needsSpaceInit} placement="center" onClose={() => {}} width={760} ariaLabel="初始化默认空间">
-        {needsSpaceInit && space && (
-          <Suspense fallback={null}>
-            <SpaceSetupWizard
-              mode="initialize"
-              space={space}
-              organizationName={workspaceContext.projectName}
-              onComplete={(targetSpaceId) => {
-                setCurrentSpace(targetSpaceId)
-                setModule('tasks')
-              }}
-            />
-          </Suspense>
+      <ModalPresence key={`${workspaceContext.key}:${spaceAccess}:${currentSpaceId}`} value={needsSpaceInit && space}>
+        {(initialSpace) => (
+          <Modal open={needsSpaceInit} placement="center" onClose={() => {}} width={760} ariaLabel="初始化默认空间">
+            <LazyStage layout="flow" variant="page" label="正在加载空间设置" animateOnlyAfterLoad>
+              <SpaceSetupWizard
+                mode="initialize"
+                space={initialSpace}
+                organizationName={workspaceContext.projectName}
+                onComplete={(targetSpaceId) => {
+                  setCurrentSpace(targetSpaceId)
+                  setModule('tasks')
+                }}
+              />
+            </LazyStage>
+          </Modal>
         )}
-      </Modal>
+      </ModalPresence>
     </div>
   )
 }

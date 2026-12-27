@@ -442,7 +442,7 @@
 }
 
 .collab-market-inspector-stage {
-  animation: my-command-preview-focus 130ms var(--my-ease-out) backwards;
+  animation: my-command-preview-focus var(--my-motion-exit) var(--my-ease-out) backwards;
 }
 
 .collab-market-inspector-footer {

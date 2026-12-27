@@ -1,6 +1,6 @@
-import { clsx } from 'clsx'
-import { ArrowUpDown, CircleAlert, GitCompareArrows, RefreshCw, RotateCcw } from 'lucide-react'
+import { CircleAlert, GitCompareArrows, RefreshCw, RotateCcw } from 'lucide-react'
 import type { JSX, ReactNode } from 'react'
+import { Segmented } from '@/my/ui'
 import { useApp } from '@/store'
 import { cancelIntentPrewarm, recordIntentPrewarmHit, scheduleIntentPrewarm } from '@/utils/intent-prewarm'
 import { READER_WIDTH_PREFS, type ReaderWidthPref } from '@workspace/reader/reader-prefs'
@@ -59,7 +59,7 @@ export function ReaderVersionBar({
           className="shrink-0 font-mono text-my-xs text-my-secondary"
           title={`展示版 ${displayedRevision ?? '—'} · 本次打开基线 ${baseRevision ?? '—'}`}
         >
-          版本 {shortRev(displayedRevision)}
+          版本 <span key={displayedRevision} className="my-subview-stage inline-block">{shortRev(displayedRevision)}</span>
           {baseRevision !== null && displayedRevision !== null && baseRevision !== displayedRevision && (
             <span className="ml-1 text-my-tertiary">（本次打开 {shortRev(baseRevision)}）</span>
           )}
@@ -71,40 +71,35 @@ export function ReaderVersionBar({
           onFocus={() => scheduleIntentPrewarm('diff.open', 'focus')}
           onClick={(e) => { recordIntentPrewarmHit('diff.open'); onCompareGit(e.currentTarget) }}
           disabled={displayedRevision === null}
-          className="my-chip shrink-0 border border-my-line text-my-tertiary transition-colors hover:border-my-line-info hover:text-my-info-text disabled:opacity-40"
+          className="my-control my-control-sm my-button-ghost shrink-0"
           title="比较基准：最近提交（HEAD） → 当前展示版本；无 Git 基线会如实说明"
         >
           <GitCompareArrows size={11} className="mr-1 inline align-[-1px]" />
           与最近提交比较
         </button>
         {showWidthPref && (
-          <div className="flex shrink-0 items-center gap-1" role="group" aria-label="阅读宽度偏好">
-            <ArrowUpDown size={11} className="text-my-icon-secondary" />
-            {READER_WIDTH_PREFS.map((w) => (
+          <Segmented size="sm" className="shrink-0 tabular-nums" value={String(width ?? widthPref)} ariaLabel="阅读宽度偏好">
+            {READER_WIDTH_PREFS.map(w => (
               <button
                 key={w}
                 type="button"
+                className="my-segment my-segment-label"
+                aria-pressed={(width ?? widthPref) === w}
                 onClick={() => { setWidthPref(w); onWidthChange?.(w) }}
-                className={clsx(
-                  'rounded-my-base px-1.5 text-my-2xs transition-colors',
-                  (width ?? widthPref) === w
-                    ? 'bg-my-info-subtle font-medium text-my-info-text'
-                    : 'text-my-secondary hover:text-my-primary'
-                )}
-                title={`阅读最大宽度 ${w}px（实际不超过容器）`}
+                title={`阅读最大宽度 ${w}px`}
               >
                 {w}
               </button>
             ))}
-          </div>
+          </Segmented>
         )}
         {extra !== undefined && <div className="ml-auto flex min-w-0 flex-wrap items-center gap-1">{extra}</div>}
       </div>
 
       {pending && (
-        <div className="mt-2 flex flex-wrap items-center gap-2 rounded-my-base border border-my-line-warning bg-my-warning-subtle px-3 py-1.5">
+        <div className="my-subview-stage mt-2 flex flex-wrap items-center gap-2 rounded-my-base border border-my-line-warning bg-my-warning-subtle px-3 py-1.5">
           <span className="text-my-sm text-my-warning-text">发现新版本</span>
-          <span className="font-mono text-my-2xs text-my-warning-text opacity-80">
+          <span key={latestRevision} className="my-subview-stage font-mono text-my-2xs text-my-warning-text">
             {shortRev(displayedRevision)} → {shortRev(latestRevision)}
           </span>
           <button
@@ -113,7 +108,7 @@ export function ReaderVersionBar({
             onPointerLeave={() => cancelIntentPrewarm('diff.open')}
             onFocus={() => scheduleIntentPrewarm('diff.open', 'focus')}
             onClick={(e) => { recordIntentPrewarmHit('diff.open'); onComparePending(e.currentTarget) }}
-            className="rounded-my-base px-2 py-0.5 text-my-xs font-medium text-my-secondary transition-colors hover:bg-my-layer-transparent-hover"
+            className="my-control my-control-sm my-button-ghost"
             title="比较基准：当前展示版本 → 最新候选（会话内比较，含未提交草稿）"
           >
             查看变化
@@ -121,14 +116,14 @@ export function ReaderVersionBar({
           <button
             type="button"
             onClick={(e) => onReadNew(e.currentTarget)}
-            className="rounded-my-base bg-my-accent px-2 py-0.5 text-my-xs font-medium text-my-on-accent transition-colors hover:bg-my-accent-hover"
+            className="my-control my-control-sm my-button-primary"
           >
             阅读新版
           </button>
           <button
             type="button"
             onClick={onRebase}
-            className="rounded-my-base px-1.5 py-0.5 text-my-2xs font-medium text-my-secondary transition-colors hover:bg-my-layer-transparent-hover"
+            className="my-control my-control-sm my-button-ghost"
             title="以当前展示版作为新的「本次打开」基线（此后的会话比较以它为基准）"
           >
             <RotateCcw size={10} className="mr-0.5 inline align-[-1px]" />
@@ -160,11 +155,11 @@ export function ReaderNoticeStrip({
       {requestError !== null && (
         <div className="mt-2 flex items-center gap-2 rounded-my-base border border-my-line-danger bg-my-danger-subtle px-3 py-1.5 text-my-sm text-my-danger-text">
           <CircleAlert size={13} className="shrink-0" />
-          <span className="min-w-0 flex-1">读取失败：{requestError}（已保留当前展示内容）</span>
+          <span className="min-w-0 flex-1">读取失败：{requestError}</span>
           <button
             type="button"
             onClick={onRetry}
-            className="rounded-my-base px-1.5 py-0.5 text-my-xs font-medium text-my-secondary transition-colors hover:bg-my-layer-transparent-hover"
+            className="my-control my-control-sm my-button-ghost"
           >
             <RefreshCw size={10} className="mr-1 inline align-[-1px]" />
             重试
@@ -182,7 +177,7 @@ export function ReaderNoticeStrip({
           <button
             type="button"
             onClick={onDismissAnchor}
-            className="rounded-my-base px-1.5 py-0.5 text-my-2xs font-medium text-my-secondary transition-colors hover:bg-my-layer-transparent-hover"
+            className="my-control my-control-sm my-button-ghost"
           >
             知道了
           </button>

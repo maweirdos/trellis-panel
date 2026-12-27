@@ -11,9 +11,9 @@ import {
   Trash2,
   XCircle,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
-import { Button, SummaryDisclosure } from '@/my/ui'
+import { Button, DisclosureGrid, SummaryDisclosure } from '@/my/ui'
 import type {
   BotPreflightAdoptResult,
   BotPreflightView,
@@ -252,6 +252,7 @@ function PreflightReviewCard({
   readonly onCancel: PreflightReviewListProps['onCancel']
 }): JSX.Element {
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const riskId = useId()
   const [feedback, setFeedback] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null)
 
   const heading = statusHeading(item)
@@ -270,7 +271,7 @@ function PreflightReviewCard({
     if (updated) {
       setFeedback({
         tone: updated.status === 'conflict_stale' ? 'warn' : 'ok',
-        text: updated.driftReason ?? '已完成仓库与补丁一致性核对。',
+        text: updated.driftReason ?? (updated.status === 'conflict_stale' ? '分支或补丁已变化' : '已核对'),
       })
     }
   }
@@ -295,13 +296,13 @@ function PreflightReviewCard({
   return (
     <article
       aria-label={`隔离预做核对 ${item.preflightId.slice(0, 8)}`}
-      className="space-y-2.5 rounded-my-base border border-my-line bg-my-panel p-3"
+      className="space-y-2.5 break-words rounded-my-base border border-my-line bg-my-panel p-3"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 space-y-0.5">
-          <p className={`my-item-title flex items-center gap-1.5 ${heading.toneClass}`}>
+          <p role="status" className={`my-item-title flex items-center gap-1.5 ${heading.toneClass}`}>
             {heading.icon}
-            <span className="truncate">{heading.label}</span>
+            <span key={item.status} className="my-subview-stage truncate">{heading.label}</span>
           </p>
           <p className="text-my-xs text-my-tertiary tabular-nums">
             {sourceLabel(item.sourceChannel)} · {item.targetBranch ?? '分离分支'} @ {item.baseCommit.slice(0, 8)}
@@ -393,7 +394,7 @@ function PreflightReviewCard({
               {item.changedFiles.slice(0, 20).map(filePath => (
                 <span
                   key={filePath}
-                  className="rounded-my-base border border-my-line bg-my-panel-header px-2 py-0.5 font-mono text-my-2xs text-my-secondary"
+                  className="min-w-0 break-all rounded-my-base border border-my-line bg-my-panel-header px-2 py-0.5 font-mono text-my-2xs text-my-secondary"
                 >
                   {filePath}
                 </span>
@@ -443,24 +444,19 @@ function PreflightReviewCard({
         </div>
       )}
 
-      {confirmDiscard ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-panel-header px-2.5 py-2">
-          <span className="text-my-xs text-my-secondary">
-            确认彻底清理此隔离副本？原工作区不会受到任何影响。
-          </span>
-          <div className="flex items-center gap-1.5">
-            <Button size="sm" variant="danger" disabled={busy} onClick={() => void handleDiscard()}>
+      <div>
+        <DisclosureGrid open={confirmDiscard}>
+          <p id={riskId} role="alert" className="pb-2 text-my-xs text-my-warning-text">
+            将永久删除此隔离副本，原工作区不受影响。
+          </p>
+        </DisclosureGrid>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {confirmDiscard ? (
+            <Button size="sm" variant="danger" aria-describedby={riskId} disabled={busy} onClick={() => void handleDiscard()}>
               <Trash2 size={12} aria-hidden="true" />
               <span>确认丢弃</span>
             </Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setConfirmDiscard(false)}>
-              取消
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-1.5">
-          {isInFlight ? (
+          ) : isInFlight ? (
             <Button
               size="sm"
               variant="outline"
@@ -489,19 +485,23 @@ function PreflightReviewCard({
                 <RefreshCw size={12} aria-hidden="true" />
                 <span>刷新核对</span>
               </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={busy}
-                onClick={() => setConfirmDiscard(true)}
-              >
-                <Trash2 size={12} aria-hidden="true" />
-                <span>丢弃副本</span>
-              </Button>
             </>
           )}
+          {(confirmDiscard || !isInFlight) && (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-auto"
+              aria-expanded={confirmDiscard}
+              disabled={busy}
+              onClick={() => setConfirmDiscard(value => !value)}
+            >
+              {!confirmDiscard && <Trash2 size={12} aria-hidden="true" />}
+              <span>{confirmDiscard ? '取消' : '丢弃副本'}</span>
+            </Button>
+          )}
         </div>
-      )}
+      </div>
     </article>
   )
 }

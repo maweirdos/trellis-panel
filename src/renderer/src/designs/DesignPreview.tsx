@@ -1,4 +1,5 @@
 import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { PreviewLoading } from '@/creations/PreviewLoading'
 import { Button } from '@/my/ui'
 import type { DesignPage, DesignSelection } from '@shared/design-workspace'
 import { readDesignPreviewMessage, type DesignElementPick } from './preview-bridge'
@@ -25,7 +26,7 @@ export const DesignPreview = forwardRef<DesignPreviewPort, DesignPreviewProps>(f
   const alive = useRef(false), ready = useRef(false), loads = useRef(0)
   const restoreRequest = useRef<{ id: string; selection: DesignSelection } | null>(null)
   const waiting = useRef(new Map<string, { resolve(valid: boolean): void; timer: ReturnType<typeof setTimeout> }>())
-  const [status, setStatus] = useState('正在加载页面…'), [failed, setFailed] = useState(false)
+  const [status, setStatus] = useState<string | null>(null), [failed, setFailed] = useState(false)
   const post = (type: string, values: Record<string, unknown> = {}): void => { if (alive.current && ready.current) frame.current?.contentWindow?.postMessage({ channel: DESIGN_PREVIEW_CHANNEL, ...identity, type, ...values }, '*') }
   const restore = (): void => {
     const value = latest.current, selection = value.restoreSelection
@@ -44,7 +45,7 @@ export const DesignPreview = forwardRef<DesignPreviewPort, DesignPreviewProps>(f
     post('validate', { requestId, selector: pick.selector, outerHTML: pick.outerHTML })
   }) }), [identity])
   useLayoutEffect(() => {
-    alive.current = true; ready.current = false; loads.current = 0; setFailed(false); setStatus('正在加载页面…')
+    alive.current = true; ready.current = false; loads.current = 0; setFailed(false); setStatus(null)
     let count = 0, wheelCount = 0, since = performance.now()
     const timeout = setTimeout(() => { if (alive.current && !ready.current) { setStatus('页面未能加载，请重新载入。'); setFailed(true) } }, 10_000)
     const receive = (event: MessageEvent<unknown>): void => {
@@ -77,9 +78,10 @@ export const DesignPreview = forwardRef<DesignPreviewPort, DesignPreviewProps>(f
   useLayoutEffect(() => { post('configure', { mode: props.mode, canvasWheel: Boolean(props.onCanvasWheel) }); if (props.mode !== 'select') props.onPick?.(null) }, [identity, props.mode, Boolean(props.onCanvasWheel)])
   useLayoutEffect(() => { restore() }, [identity, props.restoreSelection, props.restoreSilently, props.mode])
   return <div className="design-preview" data-design-mode={props.mode}>
-    {!failed && <iframe key={identity.nonce} ref={frame} className="design-preview-frame" title={props.page.title} srcDoc={srcDoc} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'; fullscreen 'none'; payment 'none'; usb 'none'; serial 'none'" {...{ credentialless: '' }} onLoad={() => {
+    {!failed && <iframe key={identity.nonce} ref={frame} className="design-preview-frame" aria-busy={status === null} tabIndex={status === null ? -1 : undefined} title={props.page.title} srcDoc={srcDoc} sandbox="allow-scripts" referrerPolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'; fullscreen 'none'; payment 'none'; usb 'none'; serial 'none'" {...{ credentialless: '' }} onLoad={() => {
       if (++loads.current > 1 && alive.current) { ready.current = false; setFailed(true); setStatus('页面离开了原预览，请重新载入。'); latest.current.onPick?.(null); if (restoreRequest.current) latest.current.onRestoreStatus?.('missing') }
     }} />}
+    <PreviewLoading loading={status === null} label="正在加载页面" />
     {status && <div className="design-preview-status" role="status"><span>{status}</span>{failed && <Button size="sm" onClick={() => setReload(value => value + 1)}>重新载入</Button>}</div>}
   </div>
 })

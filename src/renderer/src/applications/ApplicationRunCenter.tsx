@@ -1,12 +1,13 @@
-import { Activity, ArrowLeft, ChevronRight, FolderOpen, Loader2, RefreshCw, Square, Terminal, X } from 'lucide-react'
+import { Activity, ArrowLeft, ChevronRight, CircleCheck, FolderOpen, Loader2, RefreshCw, Square, Terminal, TriangleAlert, X } from 'lucide-react'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
+import { AgentActivityMark } from '@/acp/AgentActivityMark'
 import { useAgentChatBridge } from '@/crux/agent-chat-bridge'
 import { useTaskExecutions } from '@/crux/execution/useTaskExecutions'
 import { useCrux } from '@/crux/store'
 import { projectRootKey } from '@/my/navigation'
 import { useMy } from '@/my/store'
-import { Button, DisclosureGrid, Modal, Tooltip, useRetainedValue } from '@/my/ui'
+import { Button, DisclosureGrid, LazyStage, Modal, NumberTicker, Tooltip, useFlipList, useRetainedValue } from '@/my/ui'
 import { useApp } from '@/store'
 import type { ApplicationInstanceSummary, ApplicationTaskServiceUse } from '@shared/app-runtime'
 import { ActivityPopover } from './ActivityPopover'
@@ -25,7 +26,7 @@ import {
   useDismissedFailedSessions,
   useDismissedReviewSessions,
 } from './activity-model'
-import { instanceKey, operateInstance, refreshApplicationInstances, runReceiptMessage, useApplicationInstances } from './useApplicationInstances'
+import { instanceKey, operateInstance, refreshApplicationInstances, runReceiptMessage, useApplicationInstances, type RunReceipt } from './useApplicationInstances'
 
 const TaskAdoptionDialog = lazy(() =>
   import('@/crux/execution/TaskAdoptionDialog').then((m) => ({ default: m.TaskAdoptionDialog })),
@@ -53,7 +54,7 @@ function RunOriginDisclosure({ children }: { children: JSX.Element }): JSX.Eleme
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
       >
-        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+        <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
         <span>原目标</span>
       </button>
       <DisclosureGrid open={open}>{children}</DisclosureGrid>
@@ -61,8 +62,61 @@ function RunOriginDisclosure({ children }: { children: JSX.Element }): JSX.Eleme
   )
 }
 
+function OperationReceipt({ receipt }: { receipt: RunReceipt }): JSX.Element {
+  const success = !receipt.unknown && receipt.result?.ok
+  const warning = !receipt.pending && !success
+  return (
+    <div className="min-w-0 text-my-xs">
+      <div className="flex items-center gap-2 text-my-primary">
+        {receipt.pending ? <Loader2 size={12} className="my-application-spin motion-safe:animate-spin shrink-0" aria-hidden="true" />
+          : success ? <CircleCheck size={12} className="shrink-0 text-my-success-text" aria-hidden="true" />
+            : <TriangleAlert size={12} className="shrink-0 text-my-warning-text" aria-hidden="true" />}
+        <span className="min-w-0 break-words">{receipt.name} · {{ start: '启动', stop: '停止', restart: '重启' }[receipt.action]}</span>
+      </div>
+      <p role={warning ? 'alert' : 'status'} className={`mt-1 break-words ${warning ? 'text-my-warning-text' : 'text-my-secondary'}`}>
+        {runReceiptMessage(receipt)}
+      </p>
+      <RunOriginDisclosure>
+        <p className="mt-1 break-all">
+          {receipt.root}
+          <br />
+          {receipt.appId} · {receipt.runId ?? '新启动'}
+          {receipt.result?.restart && <><br />重启阶段：{receipt.result.restart.phase}</>}
+        </p>
+      </RunOriginDisclosure>
+    </div>
+  )
+}
+
+function RunHistory({ receipts }: { receipts: readonly RunReceipt[] }): JSX.Element {
+  const list = useRef<HTMLOListElement>(null)
+  const animated = receipts.length <= 40
+  useFlipList(list, animated ? receipts.map((item) => item.id).join(',') : '', { enabled: animated })
+  return (
+    <section className="mt-4 border-t border-my-line pt-3" aria-label="运行操作结果">
+      <h3 className="text-my-sm font-medium text-my-primary">操作结果</h3>
+      <ol ref={list} className="mt-2 space-y-2">
+        {receipts.map((item) => (
+          <li key={item.id} data-flip-id={item.id} className="rounded-my-base border border-my-line p-3">
+            <OperationReceipt receipt={item} />
+          </li>
+        ))}
+      </ol>
+    </section>
+  )
+}
+
 function nameOf(instance: ApplicationInstanceSummary): string {
   return instance.run.snapshot.status === 'known' ? instance.run.snapshot.name : instance.target.appId
+}
+
+function latestInstanceProblem(instance: ApplicationInstanceSummary, history: readonly RunReceipt[]): RunReceipt | null {
+  const { target } = instance
+  const latest = history.find((receipt) =>
+    receipt.appId === target.appId && receipt.runId === target.expectedRunId &&
+    projectRootKey(receipt.root) === projectRootKey(target.root),
+  )
+  return latest && (latest.unknown || latest.result?.ok === false) ? latest : null
 }
 
 function copyName(root: string): string {
@@ -74,6 +128,9 @@ type ReferenceOperation = { targetKey: string; pending: boolean; message?: strin
 export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'default' | 'activity' } = {}): JSX.Element {
   const state = useApplicationInstances()
   const executionSessions = useTaskExecutions((s) => s.sessions)
+  const sessionsInitialized = useTaskExecutions((s) => s.initialized)
+  const sessionsLoading = useTaskExecutions((s) => s.loading)
+  const sessionsError = useTaskExecutions((s) => s.error)
   const ensureExecutionsSubscribed = useTaskExecutions((s) => s.ensureSubscribed)
   const page = useApp((s) => s.page)
   const cruxModule = useCrux((s) => s.module)
@@ -114,8 +171,12 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
     return () => document.removeEventListener('visibilitychange', acknowledgeVisibleFocusedFailures)
   }, [sections.needsAction])
 
-  const uncertain = state.receipts.some((item) => item.unknown || item.result?.ok === false)
-  const serviceHasWarning = Boolean(state.error || state.partial || uncertain)
+  const history = useMemo(() => [...state.receipts].reverse(), [state.receipts])
+  const inventoryUnavailable = Boolean(state.error || state.partial)
+  const serviceHasWarning = useMemo(
+    () => inventoryUnavailable || state.instances.some((instance) => latestInstanceProblem(instance, history)),
+    [inventoryUnavailable, state.instances, history],
+  )
   const topbarSummary = useMemo(
     () =>
       computeTopbarActivitySummary(sections, {
@@ -142,12 +203,9 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
   }, [])
 
   const togglePopover = useCallback(() => {
-    setPopoverOpen((prev) => {
-      const next = !prev
-      if (next) refreshAll()
-      return next
-    })
-  }, [refreshAll])
+    if (!popoverOpen) refreshAll()
+    setPopoverOpen(!popoverOpen)
+  }, [popoverOpen, refreshAll])
 
   useEffect(() => {
     if (variant !== 'activity') return
@@ -176,14 +234,17 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
   const detail = current ?? selected
   const groups = new Map<string, ApplicationInstanceSummary[]>()
   for (const item of state.instances) groups.set(item.target.root, [...(groups.get(item.target.root) ?? []), item])
-  const pending = detail && state.receipts.some((item) => item.pending && item.root === detail.target.root && item.appId === detail.target.appId)
+  const pending = detail && state.receipts.find((item) => item.pending && item.root === detail.target.root && item.appId === detail.target.appId)
+  const problem = detail && latestInstanceProblem(detail, history)
+  const reportedError = problem?.result?.ok === false ? problem.result.error : null
+  const otherReceipts = problem ? history.filter((item) => item !== problem) : history
   const referenceFeedback = Object.values(referenceOps)
     .filter((item) => item.targetKey === selectedKey)
     .sort((a, b) => a.sequence - b.sequence)
     .at(-1)
   const referenceBusy = Object.values(referenceOps).some((item) => item.targetKey === selectedKey && item.pending)
 
-  const serviceCountText = state.total === null ? '—' : `${state.total}${state.partial ? '+' : ''}`
+  const serviceCountText = state.total === null || state.error ? null : `${state.total}${state.partial ? '+' : ''}`
   const pillTooltip = !hasIpc
     ? '工作活动 (Alt+A)'
     : topbarSummary.tone === 'idle'
@@ -191,9 +252,11 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
         ? `工作活动 · ${topbarSummary.activeCount} 项进行中 (Alt+A)`
         : topbarSummary.reviewCount > 0
           ? `工作活动 · ${topbarSummary.reviewCount} 项待处理改动 (Alt+A)`
-          : topbarSummary.hasServices
-            ? `工作活动 · ${topbarSummary.serviceCount} 个本机服务 (Alt+A)`
-            : '工作活动 (Alt+A)'
+          : serviceHasWarning
+            ? '工作活动 · 本机运行待核对 (Alt+A)'
+            : topbarSummary.hasServices
+              ? `工作活动 · ${topbarSummary.serviceCount} 个本机服务 (Alt+A)`
+              : '工作活动 (Alt+A)'
       : `工作活动 · ${topbarSummary.count} ${topbarSummary.label} (Alt+A)`
   const deliverySession = deliveryDialog
     ? executionSessions.find((item) => item.id === deliveryDialog.sessionId) ?? null
@@ -247,7 +310,7 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
             ? { ...before, serviceUses: before.serviceUses?.filter((use) => use.id !== reference.id) }
             : before,
         )
-        recordReferenceOperation(operationKey, { targetKey, pending: false, message: '原引用已解除；其他任务引用保留' })
+        recordReferenceOperation(operationKey, { targetKey, pending: false, message: `${reference.taskLabel} · 已解绑` })
       }
       await refreshApplicationInstances()
     } catch {
@@ -294,8 +357,12 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
                 </>
               ) : (
                 <>
-                  <ActivityGlyph kind={topbarSummary.tone} size="sm" />
-                  <span className="my-activity-pill-count">{topbarSummary.count}</span>
+                  {topbarSummary.tone === 'running' ? (
+                    <AgentActivityMark size={16} active={!popoverOpen} />
+                  ) : (
+                    <ActivityGlyph kind={topbarSummary.tone} size="sm" />
+                  )}
+                  <span className="my-activity-pill-count"><NumberTicker key={topbarSummary.tone} value={topbarSummary.count} /></span>
                   <span className="my-activity-pill-label">{topbarSummary.label}</span>
                 </>
               )}
@@ -306,9 +373,12 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
             anchorRef={anchorRef}
             sections={sections}
             instances={state.instances}
-            loading={state.loading}
+            loading={state.loading || sessionsLoading}
+            initializing={!sessionsInitialized}
+            sessionsError={sessionsError}
+            inventoryUnavailable={inventoryUnavailable}
+            receipts={state.receipts}
             hasWarning={serviceHasWarning}
-            receiptsCount={state.receipts.length}
             onClose={() => setPopoverOpen(false)}
             onRefresh={refreshAll}
             onOpenOpsModal={openOpsModal}
@@ -322,13 +392,13 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
         <button
           type="button"
           className="no-drag my-control my-button-ghost mr-1 shrink-0"
-          aria-label={`本机运行 ${serviceCountText} 项${uncertain ? '，有待核对结果' : ''}`}
+          aria-label={`本机运行${serviceCountText ? ` ${serviceCountText} 项` : ''}${serviceHasWarning ? '，有待核对结果' : ''}`}
           aria-haspopup="dialog"
           aria-expanded={opsModalOpen}
           onClick={() => openOpsModal(null)}
         >
           <Terminal size={14} aria-hidden="true" />
-          <span className="whitespace-nowrap text-my-xs">本机运行 {serviceCountText}</span>
+          <span className="whitespace-nowrap text-my-xs">本机运行 {serviceCountText && <NumberTicker value={serviceCountText} />}</span>
           {serviceHasWarning && <span className="text-my-warning-text" aria-hidden="true">!</span>}
         </button>
       )}
@@ -337,10 +407,14 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
         <div className="flex min-h-0 flex-col">
           <header className="flex shrink-0 items-center gap-2 border-b border-my-line p-4">
             <h2 className="min-w-0 flex-1 text-my-lg font-medium text-my-primary">
-              本机运行中心 <span className="text-my-sm tabular-nums text-my-tertiary">{serviceCountText} 项</span>
+              本机运行中心 {serviceCountText && (
+                <span className="inline-flex items-center gap-1 text-my-sm text-my-tertiary">
+                  <NumberTicker value={serviceCountText} />项
+                </span>
+              )}
             </h2>
-            <Button variant="ghost" size="sm" disabled={state.loading || !hasIpc} onClick={() => void refreshApplicationInstances()}>
-              <RefreshCw size={14} className={state.loading ? 'animate-spin' : undefined} />
+            <Button variant="ghost" size="sm" className="my-application-refresh" aria-busy={state.loading} disabled={state.loading || !hasIpc} onClick={() => void refreshApplicationInstances()}>
+              <RefreshCw size={14} className={state.loading ? 'my-application-spin motion-safe:animate-spin' : undefined} />
               刷新
             </Button>
             <button className="my-icon-control" type="button" aria-label="关闭本机运行中心" onClick={() => setOpsModalOpen(false)}>
@@ -349,9 +423,14 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
           </header>
           <div className="my-scrollbar min-h-0 overflow-y-auto p-4" style={{ maxHeight: '70dvh', scrollbarGutter: 'stable' }}>
             {!hasIpc ? (
-              <p className="my-application-empty">桌面端可查看本机服务实例</p>
+              <p className="my-application-empty">本机服务不可用</p>
             ) : (
-              <>
+              <LazyStage
+                layout="flow"
+                loading={state.total === null && state.loading && !state.error && history.length === 0}
+                animateOnlyAfterLoad
+                label="读取本机实例"
+              >
                 {state.error && (
                   <div role="alert" className="my-application-message text-my-danger-text">
                     {state.error}
@@ -361,12 +440,6 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
                 {state.partial && (
                   <p role="status" className="mb-3 text-my-xs text-my-warning-text">
                     清单不完整 · {state.unavailableProjects} 个工程记录不可读取
-                  </p>
-                )}
-                {state.total === null && state.loading && (
-                  <p role="status" className="flex items-center gap-2 text-my-sm text-my-secondary">
-                    <Loader2 size={14} className="animate-spin" />
-                    正在读取本机实例…
                   </p>
                 )}
                 {state.total === 0 && !state.error && !state.partial && (
@@ -432,7 +505,7 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
                     ))}
                   </div>
                   {detail && (
-                    <section className="min-w-0 rounded-my-base border border-my-line p-3" aria-label="原实例详情">
+                    <section className="my-stream-reveal min-w-0 rounded-my-base border border-my-line p-3" aria-label="原实例详情">
                       <div className="flex items-center gap-2">
                         <h3 className="my-item-title min-w-0 flex-1 break-words">{nameOf(detail)}</h3>
                         <button type="button" className="my-icon-control" aria-label="收起实例详情" onClick={() => setSelected(null)}>
@@ -477,18 +550,25 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
                           {referenceFeedback.message}
                         </p>
                       )}
-                      {detail.lastError && <p role="alert" className="my-application-message text-my-danger-text">{detail.lastError}</p>}
+                      {detail.lastError && detail.lastError !== reportedError && <p role="alert" className="my-application-message text-my-danger-text">{detail.lastError}</p>}
                       <div className="mt-3 flex flex-wrap gap-2">
-                        <Button size="sm" variant="outline" disabled={!current?.canStop || Boolean(pending) || referenceBusy} onClick={() => void operateInstance(detail, 'stop')}>
-                          <Square size={12} />停止此实例
+                        <Button size="sm" variant="outline" aria-busy={pending?.action === 'stop'} disabled={!current?.canStop || Boolean(pending) || referenceBusy} onClick={() => void operateInstance(detail, 'stop')}>
+                          {pending?.action === 'stop'
+                            ? <Loader2 size={12} className="my-application-spin motion-safe:animate-spin" aria-hidden="true" />
+                            : <Square size={12} aria-hidden="true" />}停止此实例
                         </Button>
-                        <Button size="sm" variant="outline" disabled={!current?.canRestart || Boolean(pending) || referenceBusy} onClick={() => void operateInstance(detail, 'restart')}>
-                          <RefreshCw size={12} />核对并重启
+                        <Button size="sm" variant="outline" aria-busy={pending?.action === 'restart'} disabled={!current?.canRestart || Boolean(pending) || referenceBusy} onClick={() => void operateInstance(detail, 'restart')}>
+                          <RefreshCw size={12} className={pending?.action === 'restart' ? 'my-application-spin motion-safe:animate-spin' : undefined} />核对并重启
                         </Button>
                       </div>
+                      {problem && (
+                        <section className="my-stream-reveal mt-2" aria-label="当前实例操作结果">
+                          <OperationReceipt receipt={problem} />
+                        </section>
+                      )}
                       <div className="mt-2">
                         <Button size="sm" variant="ghost" disabled={locating} onClick={() => void locate(detail)}>
-                          {locating ? <Loader2 size={12} className="animate-spin" /> : <FolderOpen size={12} />}
+                          {locating ? <Loader2 size={12} className="my-application-spin motion-safe:animate-spin" /> : <FolderOpen size={12} />}
                           查看原工程
                         </Button>
                       </div>
@@ -497,38 +577,8 @@ export function ApplicationRunCenter({ variant = 'default' }: { variant?: 'defau
                     </section>
                   )}
                 </div>
-                {state.receipts.length > 0 && (
-                  <section className="mt-4 border-t border-my-line pt-3" aria-label="运行操作结果">
-                    <h3 className="text-my-sm font-medium text-my-primary">操作结果</h3>
-                    <ol className="mt-2 space-y-2">
-                      {[...state.receipts].reverse().map((item) => (
-                        <li key={item.id} className="rounded-my-base border border-my-line p-3 text-my-xs">
-                          <div className="flex items-center gap-2 text-my-primary">
-                            {item.pending && <Loader2 size={12} className="animate-spin" />}
-                            <span className="break-words">{item.name} · {{ start: '启动', stop: '停止', restart: '重启' }[item.action]}</span>
-                          </div>
-                          <p role="status" className={`mt-1 break-words ${item.unknown || item.result?.ok === false ? 'text-my-warning-text' : 'text-my-secondary'}`}>
-                            {runReceiptMessage(item)}
-                          </p>
-                          <RunOriginDisclosure>
-                            <p className="mt-1 break-all">
-                              {item.root}
-                              <br />
-                              {item.appId} · {item.runId ?? '新启动'}
-                              {item.result?.restart && (
-                                <>
-                                  <br />
-                                  重启阶段：{item.result.restart.phase}
-                                </>
-                              )}
-                            </p>
-                          </RunOriginDisclosure>
-                        </li>
-                      ))}
-                    </ol>
-                  </section>
-                )}
-              </>
+                {otherReceipts.length > 0 && <RunHistory receipts={otherReceipts} />}
+              </LazyStage>
             )}
           </div>
         </div>

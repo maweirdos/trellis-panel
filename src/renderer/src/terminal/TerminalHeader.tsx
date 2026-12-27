@@ -23,9 +23,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type JSX, type KeyboardEvent } from 'react'
 import { api, hasIpc } from '@/api'
-import { MOTION_EXIT_MS, MOTION_HOLD_CONFIRM_MS, usePresence } from '@/my/motion'
+import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
+import { useHoldConfirmation } from '@workspace/controls/use-hold-confirmation'
 import {
   CopyMorphIcon,
   Dropdown,
@@ -587,6 +588,7 @@ function TerminalOverflowMenu({
             <>
               <DropdownDivider />
               <DropdownItem
+                key={activePane.paneId}
                 danger
                 holdToConfirm={activePaneBusy}
                 icon={<Trash2 size={14} aria-hidden="true" />}
@@ -646,66 +648,11 @@ function TerminalCloseButton({
   readonly tabCount: number
 }): JSX.Element {
   const closePane = useTerminalStore((s) => s.closePane)
-  const [pressing, setPressing] = useState(false)
-  const [shaking, setShaking] = useState(false)
-  const holdTimerRef = useRef<number | null>(null)
-  const shakeTimerRef = useRef<number | null>(null)
-  const confirmedRef = useRef(false)
-
   const busy = Boolean(pane && pane.status === 'running' && pane.busy)
   const baseLabel = paneCount > 1 ? '关闭当前窗格' : tabCount > 1 ? '关闭当前终端' : '关闭终端'
   const tooltipLabel = busy ? `运行中 · 按住${baseLabel}` : baseLabel
 
-  const clearHold = useCallback((): void => {
-    if (holdTimerRef.current !== null) {
-      window.clearTimeout(holdTimerRef.current)
-      holdTimerRef.current = null
-    }
-    setPressing(false)
-  }, [])
-
-  const triggerShake = useCallback((): void => {
-    if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current)
-    setShaking(false)
-    window.requestAnimationFrame(() => {
-      setShaking(true)
-      shakeTimerRef.current = window.setTimeout(() => {
-        shakeTimerRef.current = null
-        setShaking(false)
-      }, 280)
-    })
-  }, [])
-
-  useEffect(() => () => {
-    if (holdTimerRef.current !== null) window.clearTimeout(holdTimerRef.current)
-    if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current)
-  }, [])
-
-  useEffect(() => {
-    if (!busy) clearHold()
-  }, [busy, clearHold])
-
-  const startHold = (): void => {
-    if (!pane || !busy) return
-    clearHold()
-    confirmedRef.current = false
-    setPressing(true)
-    const targetPaneId = pane.paneId
-    holdTimerRef.current = window.setTimeout(() => {
-      holdTimerRef.current = null
-      confirmedRef.current = true
-      setPressing(false)
-      void closePane(targetPaneId)
-    }, MOTION_HOLD_CONFIRM_MS)
-  }
-
-  const endHold = (wasRelease: boolean): void => {
-    if (!pressing) return
-    clearHold()
-    if (wasRelease && !confirmedRef.current) {
-      triggerShake()
-    }
-  }
+  const hold = useHoldConfirmation(pane && busy ? () => { void closePane(pane.paneId) } : undefined)
 
   return (
     <Tooltip label={tooltipLabel} side="bottom">
@@ -714,36 +661,15 @@ function TerminalCloseButton({
         disabled={!pane}
         aria-label={tooltipLabel}
         data-busy={busy ? 'true' : undefined}
-        data-pressing={pressing ? 'true' : undefined}
-        style={{ '--my-terminal-hold-ms': `${MOTION_HOLD_CONFIRM_MS}ms` } as CSSProperties}
+        data-pressing={hold.phase === 'pressing' || undefined}
         className={clsx(
           'my-icon-control my-terminal-micro-btn my-terminal-close-btn',
-          shaking && 'my-shake',
+          hold.phase === 'released' && 'my-shake',
         )}
+        {...(busy && hold.bindings)}
         onClick={() => {
           if (!pane || busy) return
           void closePane(pane.paneId)
-        }}
-        onPointerDown={(event) => {
-          if (event.button !== 0 || !busy) return
-          startHold()
-        }}
-        onPointerUp={() => endHold(true)}
-        onPointerLeave={() => endHold(false)}
-        onPointerCancel={() => endHold(false)}
-        onKeyDown={(event) => {
-          if (!busy) return
-          if ((event.key === ' ' || event.key === 'Enter') && !event.repeat) {
-            event.preventDefault()
-            startHold()
-          }
-        }}
-        onKeyUp={(event) => {
-          if (!busy) return
-          if (event.key === ' ' || event.key === 'Enter') {
-            event.preventDefault()
-            endHold(true)
-          }
         }}
       >
         {busy && (
@@ -821,7 +747,7 @@ export function TerminalRightUnifiedHeader({
           </button>
         </Tooltip>
         <TerminalOverflowMenu mode="right-panel" />
-        <TerminalCloseButton pane={activePane} paneCount={activePaneCount} tabCount={tabs.length} />
+        <TerminalCloseButton key={activePane?.paneId} pane={activePane} paneCount={activePaneCount} tabCount={tabs.length} />
         {(onToggleExpand || onHide) && (
           <>
             <span className="my-terminal-bar-divider" aria-hidden="true" />
@@ -890,7 +816,6 @@ export function TerminalSelectionQuotePill(): JSX.Element | null {
   const { activePane } = useActiveTerminalSelection()
   const selectionText = useTerminalStore((s) => s.selectionText)
   const activeComposerBridge = useTerminalStore((s) => s.activeComposerBridge)
-  const setSelectionText = useTerminalStore((s) => s.setSelectionText)
 
   const trimmed = selectionText.trim()
   const visible = Boolean(trimmed && activePane && activeComposerBridge && activeComposerBridge.canQuote !== false)
@@ -898,9 +823,13 @@ export function TerminalSelectionQuotePill(): JSX.Element | null {
   const [quoted, setQuoted] = useState(false)
   const timerRef = useRef<number | null>(null)
 
-  useEffect(() => () => {
-    if (timerRef.current !== null) window.clearTimeout(timerRef.current)
-  }, [])
+  useEffect(() => {
+    setQuoted(false)
+    return () => {
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+  }, [selectionText, activeComposerBridge?.id, activePane?.paneId])
 
   if (!presence.mounted) return null
 
@@ -908,19 +837,24 @@ export function TerminalSelectionQuotePill(): JSX.Element | null {
     <button
       type="button"
       data-state={presence.state}
-      className="my-terminal-quote-pill"
+      className="my-terminal-quote-pill my-jump-pill"
+      disabled={!visible}
+      aria-disabled={quoted || !visible}
+      aria-hidden={!visible || undefined}
       onMouseDown={(event) => event.preventDefault()}
       onClick={(event) => {
-        if (!activePane || !activeComposerBridge || !trimmed) return
+        if (!activePane || !activeComposerBridge || !trimmed || timerRef.current !== null) return
+        const current = useTerminalStore.getState()
+        if (current.activeComposerBridge?.id !== activeComposerBridge.id || current.selectionText !== selectionText) return
         const formatted = formatTerminalQuoteBlock(trimmed, activePane)
         if (!formatted) return
         if (activeComposerBridge.insertQuote(formatted, { focusComposer: !event.shiftKey })) {
           setQuoted(true)
-          if (timerRef.current !== null) window.clearTimeout(timerRef.current)
           timerRef.current = window.setTimeout(() => {
             timerRef.current = null
             setQuoted(false)
-            setSelectionText('')
+            const latest = useTerminalStore.getState()
+            if (latest.selectionText === selectionText) latest.setSelectionText(activePane.paneId, '')
           }, 520)
         }
       }}
@@ -1187,7 +1121,7 @@ export function TerminalStageBottomBar(): JSX.Element {
             <ChevronDown size={15} aria-hidden="true" />
           </button>
         </Tooltip>
-        <TerminalCloseButton pane={activePane} paneCount={activePaneCount} tabCount={tabs.length} />
+        <TerminalCloseButton key={activePane?.paneId} pane={activePane} paneCount={activePaneCount} tabCount={tabs.length} />
       </div>
     </header>
   )

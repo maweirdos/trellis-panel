@@ -1,6 +1,6 @@
 import { BookmarkPlus, Eye, Sparkles, X } from 'lucide-react'
 import { useMemo, type JSX } from 'react'
-import { Button } from '@/my/ui'
+import { Button, DisclosureGrid, useRetainedValue } from '@/my/ui'
 import { detectPersonalAssistantIntent, type PersonalAssistantIntent } from '@shared/bot-intent'
 
 interface AssistantIntentHintProps {
@@ -21,52 +21,47 @@ export function AssistantIntentHint({
   dismissedText,
   onExecute,
   onDismiss,
-}: AssistantIntentHintProps): JSX.Element | null {
+}: AssistantIntentHintProps): JSX.Element {
   const trimmed = draftText.trim()
-  const intent = useMemo(() => detectPersonalAssistantIntent(trimmed), [trimmed])
-  if (!intent || dismissedText === trimmed) return null
+  const detected = useMemo(() => detectPersonalAssistantIntent(trimmed), [trimmed])
+  const visible = detected !== null && dismissedText !== trimmed
+  const intent = useRetainedValue(visible ? detected : null)
 
   return (
-    <div
-      role="region"
-      aria-label="CruxBot 快捷动作"
-      className="my-conversation-column mb-1.5"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-layer-2 px-3 py-1.5 text-my-xs text-my-secondary">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5">
-        {intent.kind === 'once_wait' && <Eye size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />}
-        {intent.kind === 'daily_brief' && <Sparkles size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />}
-        {intent.kind === 'remember_habit' && <BookmarkPlus size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />}
-        <span className="truncate">
-          {intent.kind === 'once_wait'
-            ? `可直接为你挂上一次性盯梢：${intent.title}（2 小时有效，出结果自动停）`
-            : intent.kind === 'daily_brief'
-              ? intent.enabled
-                ? '要直接开启每天 08:50 的只读「今日摘要」吗？'
-                : '要直接关闭每日只读「今日摘要」吗？'
-              : `可直接保存为你的本机个人习惯：「${intent.text}」`}
-        </span>
-      </div>
+    <DisclosureGrid open={visible} className="my-conversation-column">
+      {intent && (
+        <div role="region" aria-label="CruxBot 快捷动作" className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-layer-2 px-3 py-1.5 text-my-xs text-my-secondary">
+          <div className="flex min-w-0 flex-1 basis-36 items-center gap-1.5">
+            {intent.kind === 'once_wait' && <Eye size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />}
+            {intent.kind === 'daily_brief' && <Sparkles size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />}
+            {intent.kind === 'remember_habit' && <BookmarkPlus size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />}
+            <span className="line-clamp-2 break-words">
+              {intent.kind === 'once_wait' && `${intent.title} · 单次 · ${intent.ttlMinutes} 分钟`}
+              {intent.kind === 'daily_brief' && '每日摘要 · 只读'}
+              {intent.kind === 'remember_habit' && intent.text}
+            </span>
+          </div>
 
-      <div className="flex shrink-0 items-center gap-1">
-        <Button size="sm" variant="soft" disabled={busy} onClick={() => void onExecute(intent)}>
-          {intent.kind === 'once_wait'
-            ? '立即开始盯梢'
-            : intent.kind === 'daily_brief'
-              ? (intent.enabled ? '开启今日摘要' : '关闭今日摘要')
-              : '记住这条习惯'}
-        </Button>
-        <button
-          type="button"
-          className="my-icon-control"
-          title="忽略此建议"
-          aria-label="忽略此建议"
-          onClick={() => onDismiss(trimmed)}
-        >
-          <X size={13} aria-hidden="true" />
-        </button>
-      </div>
-      </div>
-    </div>
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            <Button size="sm" variant="soft" disabled={busy} onClick={() => void onExecute(intent)}>
+              {intent.kind === 'once_wait'
+                ? '立即开始盯梢'
+                : intent.kind === 'daily_brief'
+                  ? (intent.enabled ? '开启今日摘要' : '关闭今日摘要')
+                  : '保存本机习惯'}
+            </Button>
+            <button
+              type="button"
+              className="my-icon-control"
+              title="忽略此建议"
+              aria-label="忽略此建议"
+              onClick={() => onDismiss(trimmed)}
+            >
+              <X size={13} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      )}
+    </DisclosureGrid>
   )
 }

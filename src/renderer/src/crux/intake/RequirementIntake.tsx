@@ -187,7 +187,7 @@ export function RequirementIntake({
               )}
               <div className="intake-evidence">
                 <button type="button" aria-expanded={evidenceOpen} onClick={() => setEvidenceOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-                  <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${evidenceOpen ? 'rotate-90' : ''}`} />
+                  <ChevronRight size={12} className="my-disclosure-chevron" data-open={evidenceOpen} />
                   <span>查看本轮依据</span>
                 </button>
                 <DisclosureGrid open={evidenceOpen}>

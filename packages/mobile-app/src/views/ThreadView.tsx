@@ -4,7 +4,6 @@ import {
   ArrowLeft,
   ArrowUp,
   Check,
-  ChevronDown,
   ChevronRight,
   Cpu,
   Edit3,
@@ -19,7 +18,7 @@ import {
   Square,
   Wrench,
 } from 'lucide-react'
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX, type RefObject } from 'react'
 import { ApprovalCard, fromRuntimeRequest } from '@mobile/components/ApprovalCard'
 import { BottomSheet } from '@mobile/components/BottomSheet'
 import { MobileMarkdown } from '@mobile/components/MobileMarkdown'
@@ -35,7 +34,18 @@ import {
 import { haptics } from '@mobile/native/bridge'
 import { useMobileStore } from '@mobile/store/mobileStore'
 import type { ConversationProjectedWorkItem } from '@shared/conversation/command-runtime'
-import { Button, DisclosureGrid, EmptyState } from '@workspace/controls/ui'
+import type { MobileThreadCommand } from '@shared/mobile-gateway'
+import { prefersReducedMotion, usePresence } from '@workspace/controls/presence'
+import {
+  Button,
+  DisclosureGrid,
+  EmptyState,
+  ErrorState,
+  LazyStage,
+  ShimmerText,
+  useRetainedValue,
+  useSmoothValue,
+} from '@workspace/controls/ui'
 
 type RuntimeModeChoice = 'approval-required' | 'auto-accept-edits' | 'full-access'
 
@@ -63,116 +73,184 @@ const RUNTIME_MODE_OPTIONS: ReadonlyArray<{
   },
 ]
 
+const WorkLogItems = memo(function WorkLogItems({
+  items,
+  expanded,
+  onToggle,
+}: {
+  items: MobileWorkGroup['items']
+  expanded: Readonly<Record<string, boolean>>
+  onToggle: (id: string) => void
+}): JSX.Element {
+  return (
+    <div className="mobile-worklog-items">
+      {items.map((item) => {
+        const info = describeWorkItem(item)
+        const outputOpen = Boolean(expanded[item.id])
+        return (
+          <div key={item.id} className="mobile-worklog-row">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-medium text-my-primary">{info.title}</span>
+              <span
+                className="mobile-status-pill"
+                data-tone={
+                  info.state === 'running'
+                    ? 'info'
+                    : info.state === 'failed'
+                      ? 'danger'
+                      : info.state === 'done'
+                        ? 'success'
+                        : undefined
+                }
+              >
+                {info.state === 'running'
+                  ? '运行中'
+                  : info.state === 'failed'
+                    ? '失败'
+                    : info.state === 'done'
+                      ? '完成'
+                      : '记录'}
+              </span>
+            </div>
+            {info.detail && (
+              <div className="break-all font-mono text-my-2xs text-my-secondary">
+                {info.detail}
+              </div>
+            )}
+            {info.output && (
+              <div>
+                <button
+                  type="button"
+                  className="mobile-inline-action text-my-xs text-my-info-text"
+                  aria-expanded={outputOpen}
+                  onClick={() => onToggle(item.id)}
+                >
+                  <ChevronRight size={14} className="my-disclosure-chevron" data-open={outputOpen} aria-hidden="true" />
+                  输出详情
+                </button>
+                <DisclosureGrid open={outputOpen} animated={info.output.split('\n', 41).length <= 40}>
+                  <pre className="mobile-worklog-output">{info.output}</pre>
+                </DisclosureGrid>
+              </div>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+})
+
 function WorkLogCard({
   group,
   onOpenDiff,
 }: {
   readonly group: MobileWorkGroup
-  readonly onOpenDiff?: () => void
+  readonly onOpenDiff: () => void
 }): JSX.Element {
   const [open, setOpen] = useState(false)
   const [expandedItemIds, setExpandedItemIds] = useState<Record<string, boolean>>({})
+  const toggleOutput = useCallback((id: string) => {
+    setExpandedItemIds((prev) => ({ ...prev, [id]: !prev[id] }))
+  }, [])
 
   return (
     <div className="mobile-worklog">
-      <button
-        type="button"
-        className="mobile-worklog-trigger"
-        aria-expanded={open}
-        onClick={() => {
-          haptics.impactLight()
-          setOpen((v) => !v)
-        }}
-      >
-        {open ? (
-          <ChevronDown size={15} className="shrink-0 text-my-tertiary" aria-hidden="true" />
-        ) : (
-          <ChevronRight size={15} className="shrink-0 text-my-tertiary" aria-hidden="true" />
-        )}
-        {group.hasRunning ? (
-          <Loader2 size={14} className="shrink-0 animate-spin text-my-info-text" aria-hidden="true" />
-        ) : (
+      <div className="flex items-center">
+        <button
+          type="button"
+          className="mobile-worklog-trigger min-w-0 flex-1"
+          aria-expanded={open}
+          onClick={() => {
+            haptics.impactLight()
+            setOpen((value) => !value)
+          }}
+        >
+          <ChevronRight size={15} data-open={open} className="my-disclosure-chevron text-my-tertiary" aria-hidden="true" />
           <Wrench size={14} className="shrink-0 text-my-tertiary" aria-hidden="true" />
-        )}
-        <span className="min-w-0 flex-1 truncate">{group.summary}</span>
-        {group.changedFileCount > 0 && onOpenDiff && (
-          <span
-            role="button"
-            tabIndex={0}
-            className="mobile-status-pill shrink-0"
-            data-tone="info"
-            onClick={(e) => {
-              e.stopPropagation()
+          <span className="min-w-0 flex-1 truncate">
+            <ShimmerText active={group.hasRunning}>{group.summary}</ShimmerText>
+          </span>
+        </button>
+        {group.changedFileCount > 0 && (
+          <button
+            type="button"
+            className="mobile-inline-action shrink-0 text-my-xs text-my-info-text"
+            onClick={() => {
               haptics.impactLight()
               onOpenDiff()
             }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault()
-                e.stopPropagation()
-                onOpenDiff()
-              }
-            }}
           >
+            <FileDiff size={14} aria-hidden="true" />
             查看 Diff
-          </span>
+          </button>
         )}
-      </button>
+      </div>
 
-      <DisclosureGrid open={open}>
-        <div className="mobile-worklog-items">
-          {group.items.map((item) => {
-            const info = describeWorkItem(item)
-            const outputOpen = Boolean(expandedItemIds[item.id])
-            return (
-              <div key={item.id} className="mobile-worklog-row">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-medium text-my-primary">{info.title}</span>
-                  <span
-                    className="mobile-status-pill"
-                    data-tone={
-                      info.state === 'running'
-                        ? 'info'
-                        : info.state === 'failed'
-                          ? 'danger'
-                          : info.state === 'done'
-                            ? 'success'
-                            : undefined
-                    }
-                  >
-                    {info.state === 'running'
-                      ? '运行中'
-                      : info.state === 'failed'
-                        ? '失败'
-                        : info.state === 'done'
-                          ? '完成'
-                          : '记录'}
-                  </span>
-                </div>
-                {info.detail && (
-                  <div className="break-all font-mono text-my-2xs text-my-secondary">
-                    {info.detail}
-                  </div>
-                )}
-                {info.output && (
-                  <div>
-                    <button
-                      type="button"
-                      className="text-my-2xs text-my-info-text"
-                      onClick={() =>
-                        setExpandedItemIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
-                      }
-                    >
-                      {outputOpen ? '收起输出' : '展开输出详情'}
-                    </button>
-                    {outputOpen && <pre className="mobile-worklog-output mt-1">{info.output}</pre>}
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
+      <DisclosureGrid open={open} animated={group.items.length <= 40}>
+        <WorkLogItems items={group.items} expanded={expandedItemIds} onToggle={toggleOutput} />
       </DisclosureGrid>
+    </div>
+  )
+}
+
+type ScrollIntent = 'following' | 'reading' | 'returning'
+type SheetCommand = Extract<MobileThreadCommand, { type: 'thread.rename' | 'thread.pin' | 'thread.archive' | 'thread.stop' }>
+
+function atBottom(viewport: HTMLDivElement): boolean {
+  return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 2
+}
+
+function ReturnToLatest({
+  viewportRef,
+  visible,
+  returning,
+  onClick,
+  onArrival,
+}: {
+  viewportRef: RefObject<HTMLDivElement | null>
+  visible: boolean
+  returning: boolean
+  onClick: () => void
+  onArrival: () => void
+}): JSX.Element | null {
+  const pill = usePresence(visible && !returning)
+  const progress = useSmoothValue(returning ? 1 : 0, { disabled: !returning })
+  const previous = useRef(0)
+
+  // Animate only this control. Apply each frame's share of the remaining distance
+  // to the live bottom so a growing reply never restarts the spring or jumps at the end.
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current
+    if (!returning || !viewport) {
+      previous.current = 0
+      return
+    }
+    if (progress >= 1 || atBottom(viewport) || prefersReducedMotion()) {
+      onArrival()
+      return
+    }
+    const share = (progress - previous.current) / (1 - previous.current)
+    const remaining = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop
+    viewport.scrollTop += remaining * share
+    previous.current = progress
+  }, [returning, viewportRef, progress, onArrival])
+
+  if (!pill.mounted) return null
+  return (
+    <div
+      className="mobile-latest-anchor my-jump-pill"
+      data-state={pill.state}
+      aria-hidden={pill.state === 'closing' || undefined}
+    >
+      <button
+        type="button"
+        className="mobile-return-latest"
+        disabled={pill.state === 'closing'}
+        onClick={onClick}
+      >
+        <ArrowDown size={14} aria-hidden="true" />
+        <span>回到最新消息</span>
+      </button>
     </div>
   )
 }
@@ -195,10 +273,12 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
   const closeThread = useMobileStore((s) => s.closeThread)
   const setDiffSheetRunId = useMobileStore((s) => s.setDiffSheetRunId)
   const loadEarlierHistory = useMobileStore((s) => s.loadEarlierHistory)
+  const loadThreadDetail = useMobileStore((s) => s.loadThreadDetail)
   const ensureDriverDescriptor = useMobileStore((s) => s.ensureDriverDescriptor)
   const createAndStartThread = useMobileStore((s) => s.createAndStartThread)
   const sendThreadCommand = useMobileStore((s) => s.sendThreadCommand)
   const pushToast = useMobileStore((s) => s.pushToast)
+  const reportFailure = (message: string): void => pushToast('error', message)
 
   const snapshot = detail?.snapshot.thread.id === activeThreadId ? detail.snapshot : undefined
   const thread = snapshot?.thread
@@ -226,11 +306,17 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
   const [actionsRunId, setActionsRunId] = useState<string>()
   const [renameMode, setRenameMode] = useState(false)
   const [renameText, setRenameText] = useState('')
+  const [sheetBusy, setSheetBusy] = useState(false)
+  const [sheetError, setSheetError] = useState<{ title: string; diagnostic: string } | null>(null)
+  const lastSheetError = useRetainedValue(sheetError)
+  const pendingAction = useRef<string | null>(null)
 
   // Scroll tracking
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const timelineRef = useRef<HTMLDivElement | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement | null>(null)
-  const [nearBottom, setNearBottom] = useState(true)
+  const [scrollIntent, setScrollIntent] = useState<ScrollIntent>('following')
+  const [hasContentBelow, setHasContentBelow] = useState(false)
 
   // Keep project default synced
   useEffect(() => {
@@ -270,8 +356,9 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
   // Ensure descriptor for active driver
   useEffect(() => {
     if (!selectedInstanceId) return
+    let current = true
     void ensureDriverDescriptor(selectedInstanceId).then((desc) => {
-      if (!desc) return
+      if (!current || !desc) return
       if (!selectedModel) {
         const def =
           desc.selectedModel ||
@@ -281,6 +368,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
         if (def) setSelectedModel(def)
       }
     })
+    return () => { current = false }
   }, [selectedInstanceId, ensureDriverDescriptor, selectedModel])
 
   // Auto-grow composer textarea cleanly
@@ -325,29 +413,60 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
     latestRun && ((snapshot?.checkpoints?.length ?? 0) > 0 || totalChangedFiles > 0),
   )
 
-  // Auto-scroll to bottom when messages stream and user hasn't scrolled up
-  const lastMsgTextLen = snapshot?.messages.at(-1)?.text.length ?? 0
+  const lastMessage = snapshot?.messages.at(-1)
   const msgCount = snapshot?.messages.length ?? 0
-  useEffect(() => {
-    if (!nearBottom) return
-    const el = scrollRef.current
-    if (!el) return
-    el.scrollTop = el.scrollHeight
-  }, [msgCount, lastMsgTextLen, pendingReqs.length, nearBottom])
+
+  const pinToLatest = useCallback((): void => {
+    const viewport = scrollRef.current
+    if (!viewport) return
+    setScrollIntent('following')
+    viewport.scrollTop = viewport.scrollHeight
+    setHasContentBelow(false)
+  }, [])
 
   const handleScroll = (): void => {
-    const el = scrollRef.current
-    if (!el) return
-    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    setNearBottom(distFromBottom < 80)
+    const viewport = scrollRef.current
+    if (!viewport || scrollIntent === 'returning') return
+    const following = atBottom(viewport)
+    setScrollIntent(following ? 'following' : 'reading')
+    setHasContentBelow(!following)
   }
 
+  const interruptReturn = (): void => {
+    if (scrollIntent === 'returning') setScrollIntent('reading')
+  }
+
+  useLayoutEffect(() => {
+    const viewport = scrollRef.current
+    if (viewport && scrollIntent === 'following') viewport.scrollTop = viewport.scrollHeight
+  }, [msgCount, lastMessage?.text, pendingReqs.length, scrollIntent])
+
+  useLayoutEffect(() => {
+    const viewport = scrollRef.current
+    if (!viewport) return
+    const observer = new ResizeObserver((entries) => {
+      if (scrollIntent === 'following' && entries.some((entry) => entry.target === viewport)) {
+        viewport.scrollTop = viewport.scrollHeight
+      }
+      setHasContentBelow(!atBottom(viewport))
+    })
+    observer.observe(viewport)
+    if (timelineRef.current) observer.observe(timelineRef.current)
+    return () => observer.disconnect()
+  }, [thread?.id, scrollIntent])
+
   const scrollToLatest = (): void => {
-    const el = scrollRef.current
-    if (!el) return
+    const viewport = scrollRef.current
+    if (!viewport) return
     haptics.impactLight()
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-    setNearBottom(true)
+    viewport.focus({ preventScroll: true })
+    const bottom = viewport.scrollHeight - viewport.clientHeight
+    const nearby = bottom - viewport.scrollTop <= viewport.clientHeight * 2
+    if (nearby && !atBottom(viewport) && !prefersReducedMotion()) {
+      setScrollIntent('returning')
+    } else {
+      pinToLatest()
+    }
   }
 
   const activeDescriptor = selectedInstanceId ? driverDescriptors[selectedInstanceId] : undefined
@@ -396,10 +515,10 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
           options: buildOptionPayload(),
         })
         if (createdId) {
-          setDraftText('')
+          setDraftText((current) => current === draftText ? '' : current)
         }
       } else {
-        const ok = await sendThreadCommand(activeThreadId, {
+        const ok = await sendThreadCommand({
           type: 'message.dispatch',
           commandId: randomUuid(),
           threadId: activeThreadId,
@@ -408,11 +527,11 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
           instanceId,
           model,
           options: buildOptionPayload(),
-        })
+        }, reportFailure)
         if (ok) {
           haptics.impactMedium()
-          setDraftText('')
-          setNearBottom(true)
+          setDraftText((current) => current === draftText ? '' : current)
+          pinToLatest()
         }
       }
     } finally {
@@ -420,20 +539,44 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
     }
   }
 
+  const closeActions = (): void => {
+    pendingAction.current = null
+    setSheetBusy(false)
+    setActionsSheetOpen(false)
+  }
+
+  useLayoutEffect(() => () => { pendingAction.current = null }, [activeThreadId])
+
+  const submitSheetAction = async (command: SheetCommand, title: string): Promise<void> => {
+    if (pendingAction.current !== null) return
+    pendingAction.current = command.commandId
+    setSheetBusy(true)
+    setSheetError(null)
+    const ok = await sendThreadCommand(command, (diagnostic) => {
+      if (pendingAction.current === command.commandId) setSheetError({ title, diagnostic })
+    })
+    if (pendingAction.current !== command.commandId) return
+    pendingAction.current = null
+    setSheetBusy(false)
+    if (!ok) return
+    if (command.type === 'thread.rename') haptics.notificationSuccess()
+    setActionsSheetOpen(false)
+    if (command.type === 'thread.archive') closeThread()
+  }
+
   const handleStop = async (force = false): Promise<void> => {
     if (!activeThreadId || !activeRun || activeRun.threadId !== activeThreadId || stopping) return
     if (force && actionsRunId !== activeRun.id) return
     setStopping(true)
     try {
-      if (force) haptics.notificationWarning()
-      else haptics.impactMedium()
-      await sendThreadCommand(activeThreadId, {
-        type: force ? 'thread.stop' : 'run.interrupt',
-        commandId: randomUuid(),
-        threadId: activeThreadId,
-        runId: activeRun.id,
-      })
-      if (force) setActionsSheetOpen(false)
+      const target = { commandId: randomUuid(), threadId: activeThreadId, runId: activeRun.id }
+      if (force) {
+        haptics.notificationWarning()
+        await submitSheetAction({ ...target, type: 'thread.stop' }, '终止运行失败')
+      } else {
+        haptics.impactMedium()
+        await sendThreadCommand({ ...target, type: 'run.interrupt' }, reportFailure)
+      }
     } finally {
       setStopping(false)
     }
@@ -445,14 +588,14 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
     setSelectedModel(modelId)
     setModelSheetOpen(false)
     if (activeThreadId && !composingNewThread) {
-      await sendThreadCommand(activeThreadId, {
+      await sendThreadCommand({
         type: 'provider.switch',
         commandId: randomUuid(),
         threadId: activeThreadId,
         instanceId,
         model: modelId,
         options: buildOptionPayload(),
-      })
+      }, reportFailure)
     }
   }
 
@@ -461,12 +604,12 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
     setDraftRuntimeMode(mode)
     setModeSheetOpen(false)
     if (activeThreadId && !composingNewThread) {
-      await sendThreadCommand(activeThreadId, {
+      await sendThreadCommand({
         type: 'thread.runtime-mode.set',
         commandId: randomUuid(),
         threadId: activeThreadId,
         runtimeMode: mode,
-      })
+      }, reportFailure)
     }
   }
 
@@ -475,12 +618,12 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
     haptics.impactLight()
     setDraftInteractionMode(next)
     if (activeThreadId && !composingNewThread) {
-      await sendThreadCommand(activeThreadId, {
+      await sendThreadCommand({
         type: 'thread.interaction-mode.set',
         commandId: randomUuid(),
         threadId: activeThreadId,
         interactionMode: next,
-      })
+      }, reportFailure)
     }
   }
 
@@ -526,16 +669,25 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
 
   const headerTitle = composingNewThread
     ? '新建对话'
-    : thread?.title || '加载会话…'
+    : thread?.title || (loadingThreadDetail ? '加载会话…' : '会话')
+  const waiting = pendingReqs.length > 0 || activeRun?.status === 'waiting'
+  const showStop = Boolean(activeRun && !draftText.trim())
   let statusLabel = currentModelDisplay
-  if (activeRun) statusLabel = '执行中'
+  if (waiting) statusLabel = '等待确认'
+  else if (activeRun) statusLabel = '执行中'
   else if (pendingReview) statusLabel = '派发待核对'
   else if (queued) statusLabel = snapshot?.queuePaused ? '队列已暂停' : '排队中'
   const headerSubtitle = composingNewThread
-    ? selectedProjectObj
-      ? `${selectedProjectObj.name} · 选择模型并直接发送`
-      : '向桌面工作台发送首条指令'
+    ? selectedProjectObj?.name
     : [detail?.projectName, statusLabel].filter(Boolean).join(' · ')
+
+  const sheetFeedback = (
+    <DisclosureGrid open={Boolean(sheetError)}>
+      {lastSheetError && (
+        <ErrorState layout="compact" title={lastSheetError.title} diagnostic={lastSheetError.diagnostic} />
+      )}
+    </DisclosureGrid>
+  )
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -555,7 +707,11 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
 
         <div className="mobile-topbar-title-group">
           <h1 className="mobile-topbar-title">{headerTitle}</h1>
-          <div className="mobile-topbar-subtitle">{headerSubtitle}</div>
+          {headerSubtitle && (
+            <div className="mobile-topbar-subtitle">
+              <span key={headerSubtitle} className="my-phase-swap">{headerSubtitle}</span>
+            </div>
+          )}
         </div>
 
         {!composingNewThread && hasDiffableRun && latestRun && (
@@ -582,6 +738,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
             aria-label="更多会话操作"
             onClick={() => {
               haptics.impactLight()
+              setSheetError(null)
               setRenameMode(false)
               setRenameText(thread.title)
               setActionsRunId(activeRun?.id)
@@ -595,119 +752,131 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
 
       {/* Scrollable Timeline */}
       <div className="relative flex min-h-0 flex-1 flex-col">
-        <div ref={scrollRef} onScroll={handleScroll} className="mobile-scroll-pane">
-          {composingNewThread ? (
-            <div className="px-4 py-10">
+        <div
+          ref={scrollRef}
+          tabIndex={0}
+          role="region"
+          aria-label="会话消息"
+          onScroll={handleScroll}
+          onPointerDown={interruptReturn}
+          onWheel={interruptReturn}
+          onKeyDown={(event) => {
+            if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
+              interruptReturn()
+            }
+          }}
+          className="mobile-scroll-pane mobile-thread-scroll"
+        >
+          <LazyStage
+            loading={loadingThreadDetail && !snapshot && !composingNewThread}
+            variant="page"
+            layout="flow"
+            animateOnlyAfterLoad
+          >
+            {composingNewThread ? (
+              <div className="px-4 py-10">
+                <EmptyState icon={<Sparkles size={18} aria-hidden="true" />} title="远程启动新任务" />
+              </div>
+            ) : !snapshot && activeThreadId ? (
               <EmptyState
-                icon={<Sparkles size={18} aria-hidden="true" />}
-                title="远程启动新任务"
-                description="在下方选择工程目录、模型与运行权限，发送后桌面端会立即在本地仓库执行。"
+                title="会话加载失败"
+                action={<Button variant="outline" onClick={() => void loadThreadDetail(activeThreadId)}>重试</Button>}
               />
-            </div>
-          ) : loadingThreadDetail && !snapshot ? (
-            <div className="flex items-center justify-center py-16 text-my-sm text-my-tertiary">
-              <Loader2 size={16} className="mr-2 animate-spin" aria-hidden="true" />
-              <span>正在同步会话上下文…</span>
-            </div>
-          ) : (
-            <div className="mobile-timeline-list">
-              {snapshot?.historyCursor && (
-                <div className="flex justify-center">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={loadingEarlierHistory}
-                    onClick={() => void loadEarlierHistory()}
-                  >
-                    {loadingEarlierHistory ? '加载中…' : '加载更早消息'}
-                  </Button>
-                </div>
-              )}
-
-              {timelineBlocks.map((block) => {
-                if (block.kind === 'worklog') {
-                  return (
-                    <WorkLogCard
-                      key={block.id}
-                      group={block.group}
-                      onOpenDiff={() => setDiffSheetRunId(block.group.runId)}
-                    />
-                  )
-                }
-
-                const { msg } = block
-                if (msg.role === 'user') {
-                  return (
-                    <div key={msg.id} className="mobile-msg-user-wrap">
-                      <div className="mobile-msg-user-bubble whitespace-pre-wrap">
-                        {msg.workTaskSourceText || msg.text}
-                      </div>
-                      <div className="mobile-msg-meta">
-                        <span>{formatClockTime(msg.createdAt)}</span>
-                      </div>
-                    </div>
-                  )
-                }
-
-                if (msg.role === 'system') {
-                  return (
-                    <div
-                      key={msg.id}
-                      className="rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2 text-my-xs text-my-secondary"
+            ) : (
+              <div ref={timelineRef} className="mobile-timeline-list">
+                {snapshot?.historyCursor && (
+                  <div className="flex justify-center">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={loadingEarlierHistory}
+                      onClick={() => void loadEarlierHistory()}
                     >
-                      {msg.text}
-                    </div>
-                  )
-                }
-
-                return (
-                  <div key={msg.id} className="flex flex-col gap-1">
-                    <div className="mobile-msg-assistant">
-                      <MobileMarkdown text={msg.text} streaming={msg.streaming} />
-                    </div>
-                    <div className="mobile-msg-meta">
-                      <span>{formatClockTime(msg.updatedAt || msg.createdAt)}</span>
-                      {msg.streaming && <span>生成中…</span>}
-                    </div>
-                  </div>
-                )
-              })}
-
-              {/* Running indicator when active run hasn't emitted assistant text yet */}
-              {activeRun &&
-                (!snapshot?.messages.length ||
-                  snapshot.messages.at(-1)?.role === 'user') && (
-                  <div className="flex items-center gap-2 text-my-xs text-my-secondary">
-                    <Loader2 size={14} className="animate-spin text-my-info-text" aria-hidden="true" />
-                    <span>桌面 Agent 正在思考并准备执行…</span>
+                      {loadingEarlierHistory ? '加载中…' : '加载更早消息'}
+                    </Button>
                   </div>
                 )}
-            </div>
-          )}
+
+                {timelineBlocks.map((block) => {
+                  if (block.kind === 'worklog') {
+                    return (
+                      <WorkLogCard
+                        key={block.id}
+                        group={block.group}
+                        onOpenDiff={() => setDiffSheetRunId(block.group.runId)}
+                      />
+                    )
+                  }
+
+                  const { msg } = block
+                  if (msg.role === 'user') {
+                    return (
+                      <div key={msg.id} className="mobile-msg-user-wrap">
+                        <div className="mobile-msg-user-bubble whitespace-pre-wrap">
+                          {msg.workTaskSourceText || msg.text}
+                        </div>
+                        <div className="mobile-msg-meta">
+                          <span>{formatClockTime(msg.createdAt)}</span>
+                        </div>
+                      </div>
+                    )
+                  }
+
+                  if (msg.role === 'system') {
+                    return (
+                      <div
+                        key={msg.id}
+                        className="rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2 text-my-xs text-my-secondary"
+                      >
+                        {msg.text}
+                      </div>
+                    )
+                  }
+
+                  return (
+                    <div key={msg.id} className="flex flex-col gap-1">
+                      <div className="mobile-msg-assistant">
+                        <MobileMarkdown text={msg.text} streaming={msg.streaming} />
+                      </div>
+                      <div className="mobile-msg-meta">
+                        <span>{formatClockTime(msg.updatedAt || msg.createdAt)}</span>
+                        {msg.streaming && <span>生成中…</span>}
+                      </div>
+                    </div>
+                  )
+                })}
+
+                {activeRun && !waiting &&
+                  (!lastMessage || lastMessage.role === 'user') && (
+                    <div role="status" className="text-my-xs text-my-secondary">
+                      <ShimmerText>正在执行…</ShimmerText>
+                    </div>
+                  )}
+              </div>
+            )}
+          </LazyStage>
         </div>
 
-        {/* Floating return-to-latest pill */}
-        {!composingNewThread && !nearBottom && (
-          <button
-            type="button"
-            className="mobile-return-latest"
-            onClick={scrollToLatest}
-          >
-            <ArrowDown size={14} aria-hidden="true" />
-            <span>回到最新消息</span>
-          </button>
-        )}
+        <ReturnToLatest
+          viewportRef={scrollRef}
+          visible={!composingNewThread && hasContentBelow}
+          returning={scrollIntent === 'returning'}
+          onClick={scrollToLatest}
+          onArrival={pinToLatest}
+        />
       </div>
 
       {/* Docked Pending Approval / User-Input Gate directly above Composer */}
       {!composingNewThread && activeThreadId && pendingReqs.length > 0 && (
-        <div className="flex-none border-t border-my-line bg-my-canvas px-3 pt-2.5">
+        <div
+          key={`${activeThreadId}:${pendingReqs[0].requestId}:${pendingReqs[0].generation}`}
+          className="mobile-approval-dock border-t border-my-line bg-my-canvas px-3 pt-2.5"
+        >
           <ApprovalCard
-            key={`${pendingReqs[0].requestId}:${pendingReqs[0].generation}`}
             item={fromRuntimeRequest(pendingReqs[0], activeThreadId)}
             compact
             onRespondApproval={async ({ threadId, requestId, generation, decision, optionId }) =>
-              sendThreadCommand(threadId, {
+              sendThreadCommand({
                 type: 'runtime-request.respond',
                 commandId: randomUuid(),
                 threadId,
@@ -715,22 +884,22 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                 generation,
                 decision,
                 ...(optionId ? { optionId } : {}),
-              })
+              }, reportFailure)
             }
             onRespondUserInput={async ({ threadId, requestId, generation, answers }) =>
-              sendThreadCommand(threadId, {
+              sendThreadCommand({
                 type: 'runtime-request.respond',
                 commandId: randomUuid(),
                 threadId,
                 requestId,
                 generation,
                 answers,
-              })
+              }, reportFailure)
             }
           />
           {pendingReqs.length > 1 && (
             <div className="mt-1 text-center text-my-2xs text-my-tertiary tabular-nums">
-              还有 {pendingReqs.length - 1} 项审批排队等待处理
+              待处理 {pendingReqs.length - 1} 项
             </div>
           )}
         </div>
@@ -742,14 +911,9 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
           <textarea
             ref={textareaRef}
             rows={1}
-            className="mobile-composer-input"
-            placeholder={
-              composingNewThread
-                ? '描述你要桌面端执行的开发任务…'
-                : activeRun
-                  ? '输入追加说明，或点击右侧停止按钮…'
-                  : '继续输入指令…'
-            }
+            className="mobile-composer-input my-focus-none"
+            aria-label="消息"
+            placeholder={composingNewThread ? '任务内容' : activeRun ? '追加指令' : '消息'}
             value={draftText}
             onChange={(e) => setDraftText(e.target.value)}
             autoCorrect={codeFriendlyInput ? 'off' : 'on'}
@@ -827,36 +991,30 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                 aria-pressed={draftInteractionMode === 'plan'}
                 onClick={() => void handleTogglePlanMode()}
               >
-                <span>{draftInteractionMode === 'plan' ? '规划模式：开' : '规划模式'}</span>
+                <Check size={12} className="mobile-option-check" aria-hidden="true" />
+                <span>规划模式</span>
               </button>
             </div>
 
-            {activeRun && !draftText.trim() ? (
-              <button
-                type="button"
-                className="mobile-composer-send"
-                data-kind="stop"
-                aria-label="停止当前执行"
-                disabled={stopping}
-                onClick={() => void handleStop()}
-              >
-                <Square size={15} aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="mobile-composer-send"
-                aria-label="发送消息"
-                disabled={sending || !draftText.trim()}
-                onClick={() => void handleSend()}
-              >
-                {sending ? (
+            <button
+              type="button"
+              className="mobile-composer-send"
+              data-kind={showStop ? 'stop' : 'send'}
+              aria-label={showStop ? '停止当前执行' : '发送消息'}
+              aria-busy={showStop ? stopping : sending}
+              disabled={showStop ? stopping : sending || !draftText.trim()}
+              onClick={() => showStop ? void handleStop() : void handleSend()}
+            >
+              <span key={showStop ? 'stop' : 'send'} className="my-composer-action-morph">
+                {showStop ? (
+                  <Square size={17} fill="currentColor" aria-hidden="true" />
+                ) : sending ? (
                   <Loader2 size={17} className="animate-spin" aria-hidden="true" />
                 ) : (
-                  <ArrowUp size={18} aria-hidden="true" />
+                  <ArrowUp size={20} aria-hidden="true" />
                 )}
-              </button>
-            )}
+              </span>
+            </button>
           </div>
         </div>
       </div>
@@ -866,7 +1024,6 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
         open={projectSheetOpen}
         onClose={() => setProjectSheetOpen(false)}
         title="选择工作区工程"
-        subtitle="新对话将在所选本地目录中启动"
       >
         <div className="flex flex-col gap-1">
           {projects.map((proj) => {
@@ -876,7 +1033,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                 key={proj.projectId}
                 type="button"
                 className="mobile-sheet-option"
-                data-selected={selected ? 'true' : undefined}
+                aria-pressed={selected}
                 onClick={() => {
                   haptics.impactLight()
                   setNewProjectId(proj.projectId)
@@ -889,7 +1046,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                     {middleTruncate(proj.cwd, 42)}
                   </span>
                 </span>
-                {selected && <Check size={15} className="shrink-0 text-my-primary" aria-hidden="true" />}
+                <Check size={15} className="mobile-option-check" aria-hidden="true" />
               </button>
             )
           })}
@@ -901,7 +1058,6 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
         open={modelSheetOpen}
         onClose={() => setModelSheetOpen(false)}
         title="选择驱动与模型"
-        subtitle="同步桌面端已配置的 Agent 驱动目录"
       >
         <div className="flex flex-col gap-3">
           {drivers.length === 0 ? (
@@ -916,15 +1072,6 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                 <div key={driver.instanceId} className="flex flex-col gap-1">
                   <div className="mobile-section-label">
                     <span>{driver.displayName || driver.driverKind}</span>
-                    {!desc && (
-                      <button
-                        type="button"
-                        className="text-my-info-text"
-                        onClick={() => void ensureDriverDescriptor(driver.instanceId)}
-                      >
-                        加载模型
-                      </button>
-                    )}
                   </div>
                   {desc ? (
                     desc.models.map((model) => {
@@ -934,7 +1081,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                           key={`${driver.instanceId}:${model.id}`}
                           type="button"
                           className="mobile-sheet-option"
-                          data-selected={selected ? 'true' : undefined}
+                          aria-pressed={selected}
                           onClick={() => void handleSelectModel(driver.instanceId, model.id)}
                         >
                           <span className="min-w-0 flex-1">
@@ -945,9 +1092,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                               </span>
                             )}
                           </span>
-                          {selected && (
-                            <Check size={15} className="shrink-0 text-my-primary" aria-hidden="true" />
-                          )}
+                          <Check size={15} className="mobile-option-check" aria-hidden="true" />
                         </button>
                       )
                     })
@@ -957,7 +1102,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                       className="mobile-sheet-option"
                       onClick={() => void ensureDriverDescriptor(driver.instanceId)}
                     >
-                      <span>点击拉取该驱动下的模型列表</span>
+                      <span>加载模型</span>
                     </button>
                   )}
                 </div>
@@ -972,7 +1117,6 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
         open={optionSheetOpen}
         onClose={() => setOptionSheetOpen(false)}
         title="推理与运行参数"
-        subtitle="调整当前模型的推理深度或扩展参数"
       >
         <div className="flex flex-col gap-3">
           {activeOptionEntries.map((opt) => {
@@ -988,16 +1132,14 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                         key={choice.value}
                         type="button"
                         className="mobile-sheet-option"
-                        data-selected={selected ? 'true' : undefined}
+                        aria-pressed={selected}
                         onClick={() => {
                           haptics.impactLight()
                           setSelectedOptions((prev) => ({ ...prev, [opt.id]: choice.value }))
                         }}
                       >
                         <span className="truncate">{choice.label}</span>
-                        {selected && (
-                          <Check size={15} className="shrink-0 text-my-primary" aria-hidden="true" />
-                        )}
+                        <Check size={15} className="mobile-option-check" aria-hidden="true" />
                       </button>
                     )
                   })}
@@ -1013,7 +1155,6 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
         open={modeSheetOpen}
         onClose={() => setModeSheetOpen(false)}
         title="运行权限模式"
-        subtitle="控制 Agent 执行命令与编辑文件时的审批策略"
       >
         <div className="flex flex-col gap-1.5">
           {RUNTIME_MODE_OPTIONS.map((opt) => {
@@ -1023,7 +1164,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                 key={opt.id}
                 type="button"
                 className="mobile-sheet-option"
-                data-selected={selected ? 'true' : undefined}
+                aria-pressed={selected}
                 onClick={() => void handleSelectRuntimeMode(opt.id)}
               >
                 <span className="min-w-0 flex-1">
@@ -1039,7 +1180,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                     {opt.description}
                   </span>
                 </span>
-                {selected && <Check size={15} className="shrink-0 text-my-primary" aria-hidden="true" />}
+                <Check size={15} className="mobile-option-check" aria-hidden="true" />
               </button>
             )
           })}
@@ -1049,7 +1190,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
       {/* Thread Actions BottomSheet */}
       <BottomSheet
         open={actionsSheetOpen}
-        onClose={() => setActionsSheetOpen(false)}
+        onClose={closeActions}
         title="会话管理"
         subtitle={detail?.projectRoot ? middleTruncate(detail.projectRoot, 44) : undefined}
       >
@@ -1057,54 +1198,64 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
           <div className="flex flex-col gap-2">
             {renameMode ? (
               <form
-                className="mobile-card flex flex-col gap-2.5 p-3"
+                className="flex flex-col gap-2.5"
                 onSubmit={async (e) => {
                   e.preventDefault()
                   const nextTitle = renameText.trim()
                   if (!nextTitle) return
-                  const ok = await sendThreadCommand(activeThreadId, {
+                  await submitSheetAction({
                     type: 'thread.rename',
                     commandId: randomUuid(),
                     threadId: activeThreadId,
                     title: nextTitle,
-                  })
-                  if (ok) {
-                    haptics.notificationSuccess()
-                    setRenameMode(false)
-                    setActionsSheetOpen(false)
-                  }
+                  }, '标题保存失败')
                 }}
               >
                 <input
                   type="text"
                   className="my-input w-full"
+                  aria-label="会话标题"
                   value={renameText}
-                  onChange={(e) => setRenameText(e.target.value)}
+                  readOnly={sheetBusy}
+                  onChange={(event) => {
+                    setRenameText(event.target.value)
+                    setSheetError(null)
+                  }}
                   autoFocus
                 />
+                {sheetFeedback}
                 <div className="flex justify-end gap-2">
-                  <Button variant="outline" size="sm" onClick={() => setRenameMode(false)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={sheetBusy}
+                    onClick={() => {
+                      setSheetError(null)
+                      setRenameMode(false)
+                    }}
+                  >
                     取消
                   </Button>
-                  <Button type="submit" variant="primary" size="sm">
-                    保存标题
+                  <Button type="submit" variant="primary" size="sm" disabled={sheetBusy || !renameText.trim()}>
+                    {sheetError ? '重试保存' : '保存标题'}
                   </Button>
                 </div>
               </form>
             ) : (
               <>
+                {sheetFeedback}
                 <button
                   type="button"
                   className="mobile-sheet-option"
+                  disabled={sheetBusy}
                   onClick={async () => {
                     haptics.impactLight()
-                    await sendThreadCommand(activeThreadId, {
+                    await submitSheetAction({
                       type: 'thread.pin',
                       commandId: randomUuid(),
                       threadId: activeThreadId,
                       pinned: !thread.pinnedAt,
-                    })
-                    setActionsSheetOpen(false)
+                    }, '置顶状态更新失败')
                   }}
                 >
                   <span className="flex items-center gap-2">
@@ -1116,7 +1267,11 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                 <button
                   type="button"
                   className="mobile-sheet-option"
-                  onClick={() => setRenameMode(true)}
+                  disabled={sheetBusy}
+                  onClick={() => {
+                    setSheetError(null)
+                    setRenameMode(true)
+                  }}
                 >
                   <span className="flex items-center gap-2">
                     <Edit3 size={15} aria-hidden="true" />
@@ -1128,8 +1283,9 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                   <button
                     type="button"
                     className="mobile-sheet-option"
+                    disabled={sheetBusy}
                     onClick={() => {
-                      setActionsSheetOpen(false)
+                      closeActions()
                       setDiffSheetRunId(latestRun.id)
                     }}
                   >
@@ -1144,7 +1300,7 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                   <button
                     type="button"
                     className="mobile-sheet-option text-my-danger-text"
-                    disabled={stopping}
+                    disabled={sheetBusy || stopping}
                     onClick={() => void handleStop(true)}
                   >
                     <span className="flex items-center gap-2">
@@ -1157,18 +1313,15 @@ export function ThreadView({ keyboardOpen }: ThreadViewProps): JSX.Element {
                 <button
                   type="button"
                   className="mobile-sheet-option"
+                  disabled={sheetBusy}
                   onClick={async () => {
                     haptics.impactMedium()
-                    const ok = await sendThreadCommand(activeThreadId, {
+                    await submitSheetAction({
                       type: 'thread.archive',
                       commandId: randomUuid(),
                       threadId: activeThreadId,
                       archived: !thread.archivedAt,
-                    })
-                    if (ok) {
-                      setActionsSheetOpen(false)
-                      closeThread()
-                    }
+                    }, '归档状态更新失败')
                   }}
                 >
                   <span className="flex items-center gap-2">

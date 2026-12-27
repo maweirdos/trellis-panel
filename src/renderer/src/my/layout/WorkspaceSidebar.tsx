@@ -265,7 +265,7 @@ export function LegacyContextSidebar({ layoutPage }: { layoutPage: Page }): JSX.
           {row('all', '任务', page === 'tasks' && (personalTaskSource === 'team' || view === 'items'), <ListTodo size={16} />, () => { setView('items'); setPage('tasks') })}
           {row('creations', getPageNavigation('creations').title, page === 'creations', <PanelsTopLeft size={16} />, () => setPage('creations'))}
           <div className="my-navigation-group pt-3">
-            <button type="button" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)} className="my-navigation-summary w-full"><span>更多</span><ChevronRight aria-hidden="true" size={14} className={clsx('transition-transform duration-150', moreOpen && 'rotate-90')} /></button>
+            <button type="button" aria-expanded={moreOpen} onClick={() => setMoreOpen((v) => !v)} className="my-navigation-summary w-full"><span>更多</span><ChevronRight aria-hidden="true" size={14} className="my-disclosure-chevron" data-open={moreOpen} /></button>
             <DisclosureGrid open={moreOpen}>
               <div className="my-navigation-children">
                 {row('local-work', '本地工作', false, <ListTodo size={16} />, () => localTasks())}
@@ -273,7 +273,7 @@ export function LegacyContextSidebar({ layoutPage }: { layoutPage: Page }): JSX.
                 {row('jira', 'Jira', page === 'jira', <FolderInput size={16} />, () => setPage('jira'))}
                 {row('tools', '工具', page === 'devtools', <Wrench size={16} />, () => setPage('devtools'))}
                 {savedViews.length > 0 && <div className="my-navigation-group mt-5">
-                  <button type="button" aria-expanded={viewsOpen} onClick={() => setViewsOpen((v) => !v)} className="my-navigation-summary w-full"><span>视图</span><ChevronRight aria-hidden="true" size={14} className={clsx('transition-transform duration-150', viewsOpen && 'rotate-90')} /></button>
+                  <button type="button" aria-expanded={viewsOpen} onClick={() => setViewsOpen((v) => !v)} className="my-navigation-summary w-full"><span>视图</span><ChevronRight aria-hidden="true" size={14} className="my-disclosure-chevron" data-open={viewsOpen} /></button>
                   <DisclosureGrid open={viewsOpen}>
                     <div className="mt-0.5 flex flex-col gap-0.5">
                     {savedViews.map((saved) => <div key={saved.id} className="group/view flex items-center gap-1 rounded-my-base transition-colors hover:bg-my-layer-transparent-hover">
@@ -286,7 +286,7 @@ export function LegacyContextSidebar({ layoutPage }: { layoutPage: Page }): JSX.
                   </DisclosureGrid>
                 </div>}
                 {data.issues.some((issue) => favorites.includes(issue.id)) && <div className="my-navigation-group mt-5">
-                  <button type="button" aria-expanded={favoritesOpen} onClick={() => setFavoritesOpen((v) => !v)} className="my-navigation-summary w-full"><span>收藏</span><ChevronRight aria-hidden="true" size={14} className={clsx('transition-transform duration-150', favoritesOpen && 'rotate-90')} /></button>
+                  <button type="button" aria-expanded={favoritesOpen} onClick={() => setFavoritesOpen((v) => !v)} className="my-navigation-summary w-full"><span>收藏</span><ChevronRight aria-hidden="true" size={14} className="my-disclosure-chevron" data-open={favoritesOpen} /></button>
                   <DisclosureGrid open={favoritesOpen}>
                     <div className="mt-0.5 flex flex-col gap-0.5">
                     {data.issues.filter((issue) => favorites.includes(issue.id)).map((issue) => <div key={issue.id} className="group/favorite flex items-center gap-1 rounded-my-base transition-colors hover:bg-my-layer-transparent-hover">

@@ -32,7 +32,8 @@ import { externalWorkToLaunchSubject } from '@workspace/collaboration/execution/
 import { useCrux } from '@/crux/store'
 import { PriorityIcon } from '@/my/icons'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
-import { Button, CopyMorphIcon, DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, LazyStage, Modal, Tooltip } from '@/my/ui'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
+import { Button, DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, LazyStage, Modal, Tooltip } from '@/my/ui'
 import { useApp } from '@/store'
 import {
   hasExternalWorkApi,
@@ -59,6 +60,7 @@ import {
   ExternalDocPreview,
   ExternalGitLabDiffPanel
 } from './ExternalCompanionPanels'
+import { ExternalCopyButton } from './ExternalCopyButton'
 import { ExternalImageLightbox } from './ExternalImageViewer'
 import { ExternalLinkSummaryCard } from './ExternalLinkCard'
 import {
@@ -361,7 +363,6 @@ export function ExternalWorkDrawer({
   })
   const [thumbErrors, setThumbErrors] = useState<Record<string, string>>({})
   const [lightboxAttachmentId, setLightboxAttachmentId] = useState<string | null>(null)
-  const [copiedAction, setCopiedAction] = useState<string | null>(null)
   const mounted = useRef(true)
   const handledIntentRef = useRef<number | null>(null)
 
@@ -427,7 +428,7 @@ export function ExternalWorkDrawer({
       void loadDetail(false)
     }
     return () => { mounted.current = false }
-  }, [loadDetail, source.scope, summaryItem.ref])
+  }, [loadDetail, source.scope, summaryItem.ref.connectionId, summaryItem.ref.instanceId, summaryItem.ref.providerId, summaryItem.ref.remoteId])
 
   // 共享 Blob 缓存 + 单飞去重拉取前 6 张截图，命中缓存 0ms 瞬开并与全屏灯箱复用同一请求
   useEffect(() => {
@@ -677,6 +678,7 @@ export function ExternalWorkDrawer({
       allowPairWithAgent: true,
       render: ({ onReferenceToAgent }) => (
         <ExternalDocPreview
+          key={doc.url}
           displayKey={activeItem.ref.displayKey}
           doc={doc}
           initialPreview={initialPreview}
@@ -697,6 +699,7 @@ export function ExternalWorkDrawer({
       allowPairWithAgent: true,
       render: ({ onReferenceToAgent }) => (
         <ExternalGitLabDiffPanel
+          key={activity.url}
           displayKey={activeItem.ref.displayKey}
           activity={activity}
           onReferenceToAgent={onReferenceToAgent}
@@ -753,13 +756,6 @@ export function ExternalWorkDrawer({
       openDeliveryTab(action.id)
     }
   }, [detail, onScheduleUndoStart, openDeliveryTab])
-
-  const copyWithFeedback = useCallback((id: string, value: string): void => {
-    void navigator.clipboard.writeText(value).then(() => {
-      setCopiedAction(id)
-      window.setTimeout(() => setCopiedAction((prev) => (prev === id ? null : prev)), 1500)
-    }).catch(() => useApp.getState().pushToast({ kind: 'error', title: '复制失败，请重试' }))
-  }, [])
 
   const handlePostComment = async (bodyOverride?: string): Promise<void> => {
     const body = (bodyOverride ?? commentText).trim()
@@ -983,41 +979,29 @@ export function ExternalWorkDrawer({
         {activeItem.projectName && (
           <span className="min-w-0 truncate text-my-xs text-my-tertiary">{activeItem.projectName}</span>
         )}
-        <Tooltip label={copiedAction === 'key' ? '已复制单号' : `点击复制单号 ${activeItem.ref.displayKey}`} side="bottom">
-          <button
-            type="button"
-            className="ew-header-key-btn"
-            aria-label={`复制单号 ${activeItem.ref.displayKey}`}
-            onClick={() => copyWithFeedback('key', activeItem.ref.displayKey)}
-          >
-            <span className="font-mono text-my-sm">{activeItem.ref.displayKey}</span>
-            <CopyMorphIcon copied={copiedAction === 'key'} size={11} />
-          </button>
-        </Tooltip>
+        <ExternalCopyButton
+          className="ew-header-key-btn flex-row-reverse font-mono text-my-sm"
+          label={`复制单号 ${activeItem.ref.displayKey}`}
+          text={activeItem.ref.displayKey}
+          caption={activeItem.ref.displayKey}
+          size={11}
+        />
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {activeItem.ref.url && (
-            <Tooltip label={copiedAction === 'url' ? '已复制链接' : '复制工单链接'} side="bottom">
-              <button
-                type="button"
-                className="my-icon-control"
-                aria-label="复制工单链接"
-                onClick={() => copyWithFeedback('url', activeItem.ref.url)}
-              >
-                <CopyMorphIcon copied={copiedAction === 'url'} size={14} />
-              </button>
-            </Tooltip>
+            <ExternalCopyButton className="my-icon-control" label="复制工单链接" text={activeItem.ref.url} size={14} />
           )}
           <Tooltip wrap label="刷新远端状态" side="bottom">
             <button
               type="button"
               className="my-icon-control"
               aria-label="刷新远端状态"
-              disabled={refetching}
+              disabled={loading || refetching}
+              aria-busy={loading || refetching}
               onClick={() => void loadDetail(true)}
             >
               <RefreshCw
                 size={14}
-                className={clsx(refetching && 'animate-spin motion-reduce:animate-none')}
+                className={clsx(refetching && 'animate-spin motion-reduce:animate-none [animation-delay:var(--my-motion-loading-delay)]')}
                 aria-hidden="true"
               />
             </button>
@@ -1098,13 +1082,12 @@ export function ExternalWorkDrawer({
 
               <LazyStage layout="flow" loading={loading && !detail} contentClassName="flex flex-col gap-5">
               {error && (
-                <div className="rounded-my-base bg-my-danger-subtle p-4 text-my-sm text-my-danger-text" role="alert">
-                  <p className="font-medium">未能读取工单详情</p>
-                  <p className="mt-1 text-my-xs">{error}</p>
-                  <Button size="sm" variant="outline" className="mt-3" onClick={() => void loadDetail(false)}>
-                    <RefreshCw size={12} />重试加载
-                  </Button>
-                </div>
+                <FeedbackNotice
+                  variant="bar-compact"
+                  title="未能读取工单详情"
+                  description={error}
+                  actions={<Button size="sm" variant="outline" onClick={() => void loadDetail(Boolean(detail))}>重试加载</Button>}
+                />
               )}
 
               {detail && (
@@ -1130,14 +1113,7 @@ export function ExternalWorkDrawer({
                               </p>
                             </div>
                             <div className="ew-gap-notice-actions">
-                              <Button
-                                size="sm"
-                                variant="ghost"
-                                onClick={() => copyWithFeedback(`ask-${idx}`, item.draftReply)}
-                              >
-                                <CopyMorphIcon copied={copiedAction === `ask-${idx}`} size={12} />
-                                <span>{copiedAction === `ask-${idx}` ? '已复制' : '复制话术'}</span>
-                              </Button>
+                              <ExternalCopyButton label="复制话术" caption="复制话术" text={item.draftReply} />
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -1216,7 +1192,7 @@ export function ExternalWorkDrawer({
                                         <span className="ew-gallery-error-label">{compactErr}</span>
                                       </div>
                                     ) : (
-                                      <div className="ew-gallery-placeholder is-loading">
+                                      <div className="ew-gallery-placeholder">
                                         <ImageIcon size={16} className="text-my-icon-tertiary" aria-hidden="true" />
                                       </div>
                                     )}

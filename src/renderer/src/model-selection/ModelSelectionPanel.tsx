@@ -4,19 +4,18 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { createPortal } from 'react-dom'
 import { ToolBrandIcon } from '@/components/ToolBrandIcon'
 import { EffortLook } from '@/components/effort/EffortLook'
-import { EffortAxis, EffortSlider } from '@/components/effort/EffortSlider'
+import { EffortSlider } from '@/components/effort/EffortSlider'
 import { effortToneStyle } from '@/components/effort/effort-catalog'
 import { useCollaborationPlatform } from '@/crux/collaboration-platform-store'
-import { MOTION_POP_EXIT_MS, usePresence } from '@/my/motion'
-import { Dropdown, Tooltip } from '@/my/ui'
+import { MOTION_FAST_MS, MOTION_NORMAL_MS, usePresence } from '@/my/motion'
+import { Dropdown, FavoriteStar, Tooltip } from '@/my/ui'
+import { InteractionScope, useInteractionActive } from '@/utils/interaction-scope'
 import { useEscLayer } from '@/utils/use-esc-layer'
 import { cleanModelDisplayName } from '@shared/model-selection'
 
 const STORAGE_RECENT_KEY = 'my_recent_models'
 const STORAGE_FAVORITES_KEY = 'my_favorite_models'
 const OUTER_EFFORT_WIDTH = 312
-const OUTER_HOVER_OPEN_MS = 160
-const OUTER_HOVER_CLOSE_MS = 220
 
 export interface ModelSelectionOption {
   runtimeId: string
@@ -190,32 +189,27 @@ function TuningControls({
 
 /* ---------------- 共享思考强度滑块区块（弹窗内部与外层快选共用一套外观与交互） ---------------- */
 
-function EffortTuningSection({ tuning, styleAnchorRef, onStyleMenuOpenChange, onDragStateChange, className }: {
+function EffortTuningSection({ tuning, styleAnchorRef, styleMenuRef, onStyleMenuOpenChange, onDragStateChange, className }: {
   tuning: ModelSelectionTuning
-  styleAnchorRef?: RefObject<HTMLElement | null>
+  styleAnchorRef: RefObject<HTMLElement | null>
+  styleMenuRef?: RefObject<HTMLDivElement>
   onStyleMenuOpenChange?: (open: boolean) => void
   onDragStateChange?: (dragging: boolean) => void
   className: string
 }): JSX.Element {
-  const [hover, setHover] = useState<number | null>(null)
-  const [preview, setPreview] = useState<number | null>(null)
-  const selected = Math.max(0, tuning.options.findIndex((option) => option.value === tuning.value))
   return (
     <div className={className}>
       <div className="acp-unified-tuning-dock-title">
         <span className="acp-unified-tuning-label">{tuning.label}</span>
         <Dropdown placement="left" align="right" width={336} gap={8} positionAnchorRef={styleAnchorRef} onOpenChange={onStyleMenuOpenChange}
           className="inline-flex" trigger={({ toggle, open }) => (
-            <Tooltip label="滑块外观" side="top">
-              <button type="button" className="ef-look-trigger" aria-expanded={open} aria-haspopup="menu" aria-label="滑块外观" onClick={toggle}>
-                <Palette size={13} aria-hidden="true" />
-              </button>
-            </Tooltip>
-          )}>{() => <EffortLook />}</Dropdown>
+            <button type="button" className="ef-look-trigger" aria-expanded={open} aria-haspopup="menu" aria-label="滑块外观" title="滑块外观" onClick={toggle}>
+              <Palette size={13} aria-hidden="true" />
+            </button>
+          )}>{() => <div ref={styleMenuRef}><EffortLook /></div>}</Dropdown>
       </div>
       <EffortSlider label={tuning.label} choices={tuning.options} value={tuning.value} active={!tuning.disabled} disabled={tuning.disabled}
-        onSelect={tuning.onChange} onHover={setHover} onPreview={setPreview} onDragStateChange={onDragStateChange} />
-      <EffortAxis choices={tuning.options} lit={preview ?? hover ?? selected} />
+        inlineAxis onSelect={tuning.onChange} onDragStateChange={onDragStateChange} />
     </div>
   )
 }
@@ -233,6 +227,7 @@ function SplitTriggerWithEffortPopover({
   triggerStatusHint,
   descriptionId,
   tuning,
+  tuningKey,
   onToggleModelMenu
 }: {
   modelMenuOpen: boolean
@@ -245,17 +240,20 @@ function SplitTriggerWithEffortPopover({
   triggerStatusHint?: string
   descriptionId: string
   tuning: ModelSelectionTuning
+  tuningKey: string
   onToggleModelMenu: () => void
 }): JSX.Element {
   const pillRef = useRef<HTMLDivElement | null>(null)
   const rightBtnRef = useRef<HTMLButtonElement | null>(null)
   const popoverRef = useRef<HTMLDivElement | null>(null)
+  const styleMenuRef = useRef<HTMLDivElement>(null)
   const openTimerRef = useRef<number | null>(null)
   const closeTimerRef = useRef<number | null>(null)
   const lockedSideRef = useRef<'top' | 'bottom' | null>(null)
   const keyboardOpenedRef = useRef(false)
   const pointerInsideRef = useRef(false)
   const escId = useId()
+  const interactive = useInteractionActive()
 
   const [hoverOpen, setHoverOpen] = useState(false)
   const [pinned, setPinned] = useState(false)
@@ -263,16 +261,8 @@ function SplitTriggerWithEffortPopover({
   const [styleMenuOpen, setStyleMenuOpen] = useState(false)
   const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null)
   const [pos, setPos] = useState<{ top: number; left: number; side: 'top' | 'bottom' } | null>(null)
-  const lastPosRef = useRef<{ top: number; left: number; side: 'top' | 'bottom' } | null>(null)
-  const lastRootRef = useRef<HTMLElement | null>(null)
-
-  const outerOpen = !modelMenuOpen && !disabled && (pinned || hoverOpen || dragging || styleMenuOpen)
-  const presence = usePresence(outerOpen, MOTION_POP_EXIT_MS)
-
-  if (pos) lastPosRef.current = pos
-  if (portalRoot) lastRootRef.current = portalRoot
-  const renderedPos = outerOpen ? pos : lastPosRef.current
-  const renderedRoot = outerOpen ? portalRoot : lastRootRef.current
+  const outerOpen = interactive && !modelMenuOpen && !disabled && (pinned || hoverOpen || dragging || styleMenuOpen)
+  const presence = usePresence(outerOpen)
 
   const clearTimers = useCallback((): void => {
     if (openTimerRef.current !== null) {
@@ -292,16 +282,14 @@ function SplitTriggerWithEffortPopover({
     setHoverOpen(false)
     setDragging(false)
     setStyleMenuOpen(false)
-    if (restoreFocus) {
-      window.requestAnimationFrame(() => rightBtnRef.current?.focus({ preventScroll: true }))
-    }
+    if (restoreFocus) rightBtnRef.current?.focus({ preventScroll: true })
   }, [clearTimers])
 
   useEffect(() => clearTimers, [clearTimers])
 
   useEffect(() => {
-    if (modelMenuOpen || disabled) closeOuter(false)
-  }, [closeOuter, disabled, modelMenuOpen])
+    if (!interactive || modelMenuOpen || disabled) closeOuter(false)
+  }, [closeOuter, disabled, modelMenuOpen, interactive])
 
   useEscLayer(outerOpen, {
     kind: 'modal',
@@ -310,14 +298,17 @@ function SplitTriggerWithEffortPopover({
   })
 
   useLayoutEffect(() => {
+    popoverRef.current?.toggleAttribute('inert', !outerOpen)
     if (!outerOpen) {
-      lockedSideRef.current = null
-      setPos(null)
-      setPortalRoot(null)
+      if (!presence.mounted) {
+        lockedSideRef.current = null
+        setPos(null)
+        setPortalRoot(null)
+      }
       return
     }
     setPortalRoot(pillRef.current?.closest<HTMLElement>('.my-root') ?? null)
-  }, [outerOpen])
+  }, [outerOpen, presence.mounted])
 
   useLayoutEffect(() => {
     if (!outerOpen || !portalRoot) return
@@ -378,29 +369,37 @@ function SplitTriggerWithEffortPopover({
     }
   }, [closeOuter, outerOpen, portalRoot])
 
-  useEffect(() => {
-    if (!outerOpen || !pos || !keyboardOpenedRef.current) return
+  function focusEffort(): void {
     keyboardOpenedRef.current = false
-    const slider = popoverRef.current?.querySelector<HTMLElement>('[role="slider"]')
-    slider?.focus({ preventScroll: true })
+    const slider = popoverRef.current?.querySelector<HTMLElement>('[role="slider"]:not([aria-disabled="true"])')
+    const target = slider ?? popoverRef.current?.querySelector<HTMLElement>('.ef-look-trigger')
+    target?.focus({ preventScroll: true })
+  }
+
+  useLayoutEffect(() => {
+    if (outerOpen && pos && keyboardOpenedRef.current) focusEffort()
   }, [outerOpen, pos])
 
   useEffect(() => {
     if (!outerOpen) return
-    const onDown = (event: PointerEvent): void => {
+    const closeOutside = (event: PointerEvent | FocusEvent): void => {
       const target = event.target
       if (!(target instanceof Node)) return
       if (rightBtnRef.current?.contains(target) || popoverRef.current?.contains(target)) return
-      if (target instanceof Element && target.closest('.ef-popover')) return
+      if (styleMenuRef.current?.closest('.my-menu')?.contains(target)) return
       closeOuter(false)
     }
-    window.addEventListener('pointerdown', onDown, true)
-    return () => window.removeEventListener('pointerdown', onDown, true)
+    window.addEventListener('pointerdown', closeOutside, true)
+    window.addEventListener('focusin', closeOutside)
+    return () => {
+      window.removeEventListener('pointerdown', closeOutside, true)
+      window.removeEventListener('focusin', closeOutside)
+    }
   }, [closeOuter, outerOpen])
 
   const scheduleHoverOpen = (): void => {
     pointerInsideRef.current = true
-    if (modelMenuOpen || disabled) return
+    if (!interactive || modelMenuOpen || disabled) return
     if (closeTimerRef.current !== null) {
       window.clearTimeout(closeTimerRef.current)
       closeTimerRef.current = null
@@ -410,7 +409,7 @@ function SplitTriggerWithEffortPopover({
     openTimerRef.current = window.setTimeout(() => {
       openTimerRef.current = null
       setHoverOpen(true)
-    }, OUTER_HOVER_OPEN_MS)
+    }, MOTION_FAST_MS)
   }
 
   const scheduleHoverClose = (): void => {
@@ -424,7 +423,7 @@ function SplitTriggerWithEffortPopover({
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null
       setHoverOpen(false)
-    }, OUTER_HOVER_CLOSE_MS)
+    }, MOTION_NORMAL_MS)
   }
 
   const cancelHoverClose = (): void => {
@@ -436,8 +435,8 @@ function SplitTriggerWithEffortPopover({
   }
 
   useEffect(() => {
-    if (hoverOpen && !dragging && !pointerInsideRef.current) scheduleHoverClose()
-  }, [dragging])
+    if (hoverOpen && !dragging && !styleMenuOpen && !pointerInsideRef.current) scheduleHoverClose()
+  }, [dragging, styleMenuOpen])
 
   const currentChoice = tuning.options.find((opt) => opt.value === tuning.value) ?? tuning.options[0]
   const shortLabel = currentChoice?.label ?? ''
@@ -492,7 +491,7 @@ function SplitTriggerWithEffortPopover({
           disabled={disabled}
           aria-haspopup="dialog"
           aria-expanded={outerOpen}
-          aria-label={`${tuning.label}：${shortLabel}，点击或悬停调节`}
+          aria-label={`${tuning.label}：${shortLabel}`}
           onClick={(event) => {
             event.stopPropagation()
             clearTimers()
@@ -508,15 +507,15 @@ function SplitTriggerWithEffortPopover({
             }
           }}
           onKeyDown={(event) => {
-            if (event.key === 'ArrowUp' || event.key === 'ArrowDown' || event.key === 'Enter' || event.key === ' ') {
-              if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
-                event.preventDefault()
-                event.stopPropagation()
-              }
-              keyboardOpenedRef.current = true
-              if (modelMenuOpen) onToggleModelMenu()
-              setPinned(true)
-            }
+            if (event.defaultPrevented || event.nativeEvent.isComposing || event.keyCode === 229 ||
+              event.ctrlKey || event.altKey || event.metaKey || !['ArrowUp', 'ArrowDown', 'Enter', ' '].includes(event.key)) return
+            event.preventDefault()
+            event.stopPropagation()
+            clearTimers()
+            if (outerOpen && pos) focusEffort()
+            else keyboardOpenedRef.current = true
+            if (modelMenuOpen) onToggleModelMenu()
+            setPinned(true)
           }}
         >
           <span className="acp-eff-glyph" aria-hidden="true">
@@ -524,7 +523,9 @@ function SplitTriggerWithEffortPopover({
             <i className={glyphLevel >= 2 ? 'on' : undefined} />
             <i className={glyphLevel >= 3 ? 'on' : undefined} />
           </span>
-          <span>{shortLabel}</span>
+          <span className="acp-eff-value" aria-hidden="true">
+            {tuning.options.map(choice => <span key={choice.value} data-current={choice === currentChoice}>{choice.label}</span>)}
+          </span>
           <ChevronDown
             size={10}
             className={`acp-split-trigger-chevron${outerOpen ? ' is-open' : ''}`}
@@ -533,34 +534,39 @@ function SplitTriggerWithEffortPopover({
         </button>
       </div>
 
-      {presence.mounted && renderedRoot && createPortal(
+      {presence.mounted && portalRoot && createPortal(
         <div
           ref={popoverRef}
           role="dialog"
           aria-label={`调节${tuning.label}`}
-          data-placement={renderedPos?.side}
+          data-positioned={Boolean(pos)}
+          data-placement={pos?.side}
           data-align="right"
           data-state={presence.state}
           aria-hidden={presence.state === 'closing' || undefined}
           style={{
-            top: renderedPos?.top ?? -9999,
-            left: renderedPos?.left ?? -9999,
+            top: pos?.top ?? -9999,
+            left: pos?.left ?? -9999,
             width: `min(${OUTER_EFFORT_WIDTH}px, calc(100vw - 16px))`,
-            visibility: renderedPos ? 'visible' : 'hidden'
+            visibility: pos ? 'visible' : 'hidden'
           }}
-          className={`my-menu no-drag fixed acp-outer-effort-popover${renderedPos ? ' my-pop' : ''}`}
+          className="my-menu my-pop no-drag fixed acp-outer-effort-popover"
           onMouseEnter={cancelHoverClose}
           onMouseLeave={scheduleHoverClose}
         >
-          <EffortTuningSection
-            tuning={tuning}
-            styleAnchorRef={popoverRef}
-            onStyleMenuOpenChange={setStyleMenuOpen}
-            onDragStateChange={setDragging}
-            className="acp-outer-effort-body"
-          />
+          <InteractionScope active={outerOpen}>
+            <EffortTuningSection
+              key={tuningKey}
+              tuning={tuning}
+              styleAnchorRef={popoverRef}
+              styleMenuRef={styleMenuRef}
+              onStyleMenuOpenChange={setStyleMenuOpen}
+              onDragStateChange={setDragging}
+              className="acp-outer-effort-body"
+            />
+          </InteractionScope>
         </div>,
-        renderedRoot
+        portalRoot
       )}
     </div>
   )
@@ -639,6 +645,7 @@ export function ModelSelectionPanel({
   const searchInputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const activeTuning = tuning && tuning.options.length > 0 ? tuning : undefined
+  const tuningKey = JSON.stringify([selectedRuntimeId, selectedModelId, activeTuning?.id, activeTuning?.options.map(option => option.value)])
   const secondaryTunings = useMemo(
     () => extraTunings.filter((item) => item.options.length > 0),
     [extraTunings]
@@ -841,6 +848,7 @@ export function ModelSelectionPanel({
               triggerStatusHint={triggerStatusHint}
               descriptionId={descriptionId}
               tuning={activeTuning}
+              tuningKey={tuningKey}
               onToggleModelMenu={handleToggle}
             />
           )
@@ -929,7 +937,7 @@ export function ModelSelectionPanel({
                         disabled={Boolean(option.disabled) && !isStarred}
                         onClick={() => handleToggleFavorite(option)}
                       >
-                        <Star size={13} fill={isStarred ? 'currentColor' : 'none'} aria-hidden="true" />
+                        <FavoriteStar key={key} active={isStarred} size={13} />
                       </button>
                     )}
                     {option.modelId && secondaryTunings.length > 0 && isSelected && (
@@ -1121,6 +1129,7 @@ export function ModelSelectionPanel({
 
             {activeTuning && (
               <EffortTuningSection
+                key={tuningKey}
                 tuning={activeTuning}
                 styleAnchorRef={panelRef}
                 className="acp-unified-tuning-dock"

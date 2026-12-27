@@ -19,6 +19,7 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -30,15 +31,20 @@ import {
 import { api, hasIpc } from '@/api'
 import { confirmDialog } from '@/components/Dialogs'
 import { useCrux } from '@/crux/store'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
-import { MOTION_EXIT_MS, usePresence } from '@/my/motion'
+import { MOTION_DISCLOSURE_MS, usePresence } from '@/my/motion'
 import { useMy } from '@/my/store'
 import {
   Button,
+  DisclosureGrid,
   Dropdown,
   DropdownDivider,
   DropdownHeader,
   DropdownItem,
+  EmptyState,
+  ModalPresence,
+  NumberTicker,
   SearchInput,
   Segmented,
   Tabs,
@@ -57,6 +63,7 @@ import {
   type KbDocumentFormat,
   type KbDocumentStatus,
   type KbIndexProgressEvent,
+  type KbListDocumentsInput,
   type KbRetrievalMode,
   type KbScope,
   type KbSearchHit,
@@ -65,6 +72,7 @@ import {
 import { LazyStage } from '@workspace/controls/PageLoading'
 import { KbDocumentViews } from './KbDocumentViews'
 import {
+  dragPosition,
   KbDragOverlay,
   type KbActiveDrag,
   type KbDropState,
@@ -100,7 +108,35 @@ const FORMAT_FILTER_OPTIONS: readonly KbDocumentFormat[] = [
   'md', 'pdf', 'docx', 'xlsx', 'csv', 'txt', 'code', 'json', 'spec', 'material'
 ]
 const STATUS_FILTER_OPTIONS: readonly KbDocumentStatus[] = ['ready', 'indexing', 'error', 'disabled']
+const EMPTY_DOCUMENTS: KbDocument[] = []
 const EMPTY_LOCAL_FILTERS: KbFilterState = { formats: [] }
+
+function FilterChip({
+  active, label, value, onRemove
+}: {
+  active: boolean
+  label: string
+  value: string
+  onRemove: () => void
+}): JSX.Element | null {
+  const presence = usePresence(active)
+  if (!presence.mounted) return null
+  return (
+    <span className="my-filter-chip kb2-filter-chip" data-state={presence.state} aria-hidden={!active || undefined}>
+      <span className="my-filter-chip-key">{label}</span>
+      <span>{value}</span>
+      <button
+        type="button"
+        className="my-filter-chip-remove"
+        disabled={!active}
+        aria-label={label === '格式' ? `移除格式 ${value}` : '移除状态筛选'}
+        onClick={onRemove}
+      >
+        <X size={11} />
+      </button>
+    </span>
+  )
+}
 
 function isEditableFocus(target: EventTarget | null): boolean {
   return target instanceof HTMLElement && (
@@ -180,7 +216,6 @@ export function KnowledgeWorkspace({
     if (!lockedSpaceId) return
     metaSeqRef.current += 1
     listSeqRef.current += 1
-    searchSeqRef.current += 1
     setLocalSection('kb')
     setLocalSelectedCollectionId(null)
     setLocalFormatTab('all')
@@ -312,9 +347,8 @@ export function KnowledgeWorkspace({
     }
   }, [isLockedSpace, storeClearCheckedDocs])
 
-  const inspectorPresence = usePresence(Boolean(selectedDocId), MOTION_EXIT_MS)
-  const retainedSelectedDocId = useRetainedValue(selectedDocId)
-  const renderedDocId = selectedDocId ?? retainedSelectedDocId
+  const inspectorPresence = usePresence(Boolean(selectedDocId))
+  const renderedSelection = useRetainedValue(selectedDocId ? { documentId: selectedDocId, activeChunkSeq } : null)
 
   const projectRoot = snapshot?.meta.root
   const hasProject = Boolean(projectRoot)
@@ -322,16 +356,25 @@ export function KnowledgeWorkspace({
 
   const [stats, setStats] = useState<KbWorkspaceStats | null>(null)
   const [collections, setCollections] = useState<KbCollection[]>([])
-  const [docs, setDocs] = useState<KbDocument[]>([])
-  const [totalDocs, setTotalDocs] = useState(0)
-  const [searchHits, setSearchHits] = useState<KbSearchHit[] | null>(null)
-  const [loading, setLoading] = useState(false)
+  const [listing, setListing] = useState<{ items: KbDocument[]; total: number } | null>(null)
+  const [listFailed, setListFailed] = useState(false)
+  const [searchResult, setSearchResult] = useState<{ hits: KbSearchHit[] } | 'failed' | null>(null)
+  const [searchRetry, setSearchRetry] = useState(0)
+  const docs = listing?.items ?? EMPTY_DOCUMENTS
+  const totalDocs = listing?.total
+  const query = searchQuery.trim()
+  const searchHits = query && searchResult && searchResult !== 'failed' ? searchResult.hits : null
+  const failed = query ? searchResult === 'failed' : listFailed && !listing
+  const refreshFailed = !query && listFailed && Boolean(listing)
+  const loading = Boolean(kbApi) && !failed && (query ? !searchResult : !listing)
   const [syncingProject, setSyncingProject] = useState(false)
   const [syncingTeam, setSyncingTeam] = useState(false)
   const [batchBusy, setBatchBusy] = useState(false)
   const [progress, setProgress] = useState<KbIndexProgressEvent | null>(null)
   const [inspectorWidth, setInspectorWidth] = useState(460)
   const [draggingOver, setDraggingOver] = useState(false)
+  const dropPresence = usePresence(draggingOver)
+  const pillRef = useRef<HTMLDivElement>(null)
   const [activeDrag, setActiveDrag] = useState<KbActiveDrag | null>(null)
   const [hoveredDropColId, setHoveredDropColId] = useState<string | null>(null)
   const [peekState, setPeekState] = useState<KbPeekState | null>(null)
@@ -345,14 +388,20 @@ export function KnowledgeWorkspace({
   const [captureMode, setCaptureMode] = useState<'note' | 'url'>('note')
   const [captureCollectionId, setCaptureCollectionId] = useState<string | null>(null)
   const [adoptTarget, setAdoptTarget] = useState<{ doc: KbDocument; chunkSeq?: number; note?: string } | null>(null)
-  const [sharePayload, setSharePayload] = useState<{ docs: readonly KbDocument[]; targetCollection?: KbCollection | null } | null>(null)
+  const [sharePayload, setSharePayload] = useState<{
+    owner: symbol
+    docs: readonly KbDocument[]
+    targetCollection: KbCollection | null
+  } | null>(null)
+  const openShare = useCallback((docs: readonly KbDocument[], targetCollection: KbCollection | null): void => {
+    setSharePayload({ owner: Symbol(), docs, targetCollection })
+  }, [])
   const [connectorsOpen, setConnectorsOpen] = useState(false)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const searchWrapRef = useRef<HTMLDivElement>(null)
   const metaSeqRef = useRef(0)
   const listSeqRef = useRef(0)
-  const searchSeqRef = useRef(0)
   const syncedRootRef = useRef<string | null>(null)
   const syncedTeamKeyRef = useRef<string | null>(null)
   const dragDepthRef = useRef(0)
@@ -372,6 +421,7 @@ export function KnowledgeWorkspace({
   } | null>(null)
   const collectionsRef = useRef<readonly KbCollection[]>([])
   const rafMoveRef = useRef<number | null>(null)
+  const cancelDragRef = useRef<(() => void) | null>(null)
 
   collectionsRef.current = collections
   activeDragRef.current = activeDrag
@@ -432,13 +482,25 @@ export function KnowledgeWorkspace({
   }, [isLockedSpace, embeddedInSpace, setSection, setKnowledgeView, selectCollection])
 
   const effectiveSpaceId = lockedSpaceId ?? (scopeFilter === 'team' ? (currentSpaceId ?? undefined) : undefined)
+  const metadataRequest = useMemo(() => ({ scope: scopeFilter, spaceId: effectiveSpaceId }), [scopeFilter, effectiveSpaceId])
+  const currentMetadata = useRef(metadataRequest)
+
+  useLayoutEffect(() => {
+    currentMetadata.current = metadataRequest
+    metaSeqRef.current++
+    setStats(null)
+    setCollections((previous) => previous.filter((collection) =>
+      (metadataRequest.scope === 'all' || collection.scope === metadataRequest.scope) &&
+      (!metadataRequest.spaceId || !collection.spaceId || collection.spaceId === metadataRequest.spaceId)
+    ))
+  }, [metadataRequest])
 
   const refreshMetadata = useCallback(async (): Promise<KbCollection[]> => {
-    if (!kbApi) return []
+    if (!kbApi || currentMetadata.current !== metadataRequest) return []
     const seq = ++metaSeqRef.current
     const [statsRes, colsRes] = await Promise.all([
-      kbApi.getStats({ scope: scopeFilter, spaceId: effectiveSpaceId }),
-      kbApi.listCollections({ scope: scopeFilter, spaceId: effectiveSpaceId, includeEmpty: true })
+      kbApi.getStats(metadataRequest),
+      kbApi.listCollections({ ...metadataRequest, includeEmpty: true })
     ])
     if (seq !== metaSeqRef.current) return []
     if (statsRes.ok) setStats(statsRes.data)
@@ -447,40 +509,48 @@ export function KnowledgeWorkspace({
       return colsRes.data
     }
     return []
-  }, [kbApi, scopeFilter, effectiveSpaceId])
+  }, [kbApi, metadataRequest])
 
-  const refreshDocuments = useCallback(async (): Promise<KbDocument[]> => {
-    if (!kbApi) return []
+  const listRequest = useMemo<KbListDocumentsInput>(() => ({
+    scope: scopeFilter,
+    spaceId: effectiveSpaceId,
+    collectionId: selectedCollectionId ?? undefined,
+    formats: filters.formats.length > 0 ? filters.formats : formatsForTab(formatTab),
+    status: filters.status,
+    tags: filters.tag ? [filters.tag] : undefined,
+    includeDisabled: true,
+    sort: 'updated',
+    limit: 200
+  }), [scopeFilter, effectiveSpaceId, selectedCollectionId, formatTab, filters])
+  const currentList = useRef(listRequest)
+
+  // 换范围时立即撤下旧结果。同一范围的索引刷新保留列表、滚动位置和焦点。
+  useLayoutEffect(() => {
+    currentList.current = listRequest
+    listSeqRef.current++
+    setListing(null)
+    setListFailed(false)
+  }, [listRequest])
+
+  const refreshDocuments = useCallback(async (): Promise<void> => {
+    if (!kbApi || currentList.current !== listRequest) return
     const seq = ++listSeqRef.current
-    setLoading(true)
+    setListFailed(false)
     try {
-      const tabFormats = formatsForTab(formatTab)
-      const combinedFormats = filters.formats.length > 0 ? filters.formats : tabFormats
-      const res = await kbApi.listDocuments({
-        scope: scopeFilter,
-        spaceId: effectiveSpaceId,
-        collectionId: selectedCollectionId ?? undefined,
-        formats: combinedFormats,
-        status: filters.status,
-        tags: filters.tag ? [filters.tag] : undefined,
-        includeDisabled: true,
-        sort: 'updated',
-        limit: 200
-      })
-      if (seq !== listSeqRef.current) return []
-      if (res.ok) {
-        const items = filters.sourceKind
-          ? res.data.items.filter((item) => item.sourceKind === filters.sourceKind)
-          : res.data.items
-        setDocs(items)
-        setTotalDocs(filters.sourceKind ? items.length : res.data.total)
-        return items
+      const res = await kbApi.listDocuments(listRequest)
+      if (seq !== listSeqRef.current) return
+      if (!res.ok) {
+        setListFailed(true)
+        return
       }
-      return []
-    } finally {
-      if (seq === listSeqRef.current) setLoading(false)
+      const items = filters.sourceKind
+        ? res.data.items.filter((item) => item.sourceKind === filters.sourceKind)
+        : res.data.items
+      setListing({ items, total: filters.sourceKind ? items.length : res.data.total })
+    } catch {
+      if (seq === listSeqRef.current) setListFailed(true)
     }
-  }, [kbApi, scopeFilter, effectiveSpaceId, selectedCollectionId, formatTab, filters])
+  }, [kbApi, listRequest, filters.sourceKind])
 
   const refreshAll = useCallback(async (): Promise<void> => {
     peekCacheRef.current.clear()
@@ -503,11 +573,17 @@ export function KnowledgeWorkspace({
     if (rafMoveRef.current !== null) window.cancelAnimationFrame(rafMoveRef.current)
   }, [])
 
-  // 初次进入或切换范围/合集/筛选刷新
+  // 检索测试和文档列表共用范围元数据。切换检索范围只需更新合集和计数。
+  const needsMetadata = section === 'kb' || section === 'hit-test'
+  useEffect(() => {
+    if (needsMetadata) void refreshMetadata()
+  }, [needsMetadata, refreshMetadata])
+
   useEffect(() => {
     if (!kbApi || section !== 'kb') return
-    void refreshAll()
-  }, [kbApi, section, refreshAll])
+    peekCacheRef.current.clear()
+    void refreshDocuments()
+  }, [kbApi, section, refreshDocuments])
 
   // 打开本机项目时静默触发一次项目规范与文档索引同步（仅独立资料空间）
   const handleSyncProject = useCallback(async (silent = false): Promise<void> => {
@@ -631,48 +707,52 @@ export function KnowledgeWorkspace({
     }
   }, [kbApi, lockedSpaceId, refreshAll])
 
-  // 实时混合搜索（防抖 220ms）
+  // 搜索与后台列表刷新独立交接，输入改变时立即撤销旧请求对画面的所有权。
+  useLayoutEffect(() => {
+    setSearchResult(null)
+    if (!query || !kbApi || section !== 'kb') return
+    let current = true
+    const timer = window.setTimeout(() => {
+      void kbApi.search({
+        query,
+        mode: retrievalMode,
+        scope: listRequest.scope,
+        spaceId: listRequest.spaceId,
+        collectionIds: listRequest.collectionId ? [listRequest.collectionId] : undefined,
+        formats: listRequest.formats,
+        status: listRequest.status,
+        tags: listRequest.tags,
+        topK: 24
+      }).then((res) => {
+        if (current) setSearchResult(res.ok ? { hits: res.data.hits } : 'failed')
+      }).catch(() => {
+        if (current) setSearchResult('failed')
+      })
+    }, 220)
+    return () => {
+      current = false
+      window.clearTimeout(timer)
+    }
+  }, [query, retrievalMode, kbApi, section, listRequest, searchRetry])
+
+  const previewItems = useMemo(() => {
+    if (query) return searchHits?.map((hit) => ({ id: hit.documentId, chunk: hit.chunkSeq })) ?? []
+    return docs.map((doc) => ({ id: doc.id, chunk: null }))
+  }, [query, searchHits, docs])
+
+  // 每次进入分栏只自动预览一次，用户主动关闭后允许继续浏览。
+  const splitStarted = useRef(false)
   useEffect(() => {
-    const q = searchQuery.trim()
-    if (!q || !kbApi || section !== 'kb') {
-      setSearchHits(null)
+    if (section !== 'kb' || viewMode !== 'split') {
+      splitStarted.current = false
       return
     }
-    const seq = ++searchSeqRef.current
-    const timer = window.setTimeout(() => {
-      setLoading(true)
-      const tabFormats = formatsForTab(formatTab)
-      const combinedFormats = filters.formats.length > 0 ? filters.formats : tabFormats
-      void kbApi
-        .search({
-          query: q,
-          mode: retrievalMode,
-          scope: scopeFilter,
-          spaceId: effectiveSpaceId,
-          collectionIds: selectedCollectionId ? [selectedCollectionId] : undefined,
-          formats: combinedFormats,
-          status: filters.status,
-          tags: filters.tag ? [filters.tag] : undefined,
-          topK: 24
-        })
-        .then((res) => {
-          if (seq !== searchSeqRef.current) return
-          if (res.ok) setSearchHits(res.data.hits)
-          else setSearchHits([])
-        })
-        .finally(() => {
-          if (seq === searchSeqRef.current) setLoading(false)
-        })
-    }, 220)
-    return () => window.clearTimeout(timer)
-  }, [searchQuery, retrievalMode, kbApi, section, scopeFilter, effectiveSpaceId, selectedCollectionId, formatTab, filters])
-
-  // 分栏模式下默认自动打开第一篇文档，消除空白右侧
-  useEffect(() => {
-    if (section === 'kb' && viewMode === 'split' && !selectedDocId && docs.length > 0) {
-      openDoc(docs[0].id)
-    }
-  }, [section, viewMode, selectedDocId, docs, openDoc])
+    if (splitStarted.current || loading || failed) return
+    const first = previewItems[0]
+    if (!first && !selectedDocId) return
+    splitStarted.current = true
+    if (!selectedDocId) openDoc(first.id, first.chunk)
+  }, [section, viewMode, selectedDocId, loading, failed, previewItems, openDoc])
 
   const defaultTargetCollectionId = useMemo(() => {
     if (selectedCollectionId) {
@@ -782,7 +862,7 @@ export function KnowledgeWorkspace({
       anchorRect: { right: rect.right, top: rect.top, bottom: rect.bottom },
       dropState,
       loading: !cached && Boolean(kbApi),
-      docs: cached ?? []
+      docs: cached ?? null
     })
     if (cached || !kbApi) return
     void kbApi.listDocuments({
@@ -792,8 +872,8 @@ export function KnowledgeWorkspace({
       limit: 5
     }).then((res) => {
       if (seq !== peekSeqRef.current) return
-      const items = res.ok ? res.data.items : []
-      if (res.ok) peekCacheRef.current.set(col.id, items)
+      const items = res.ok ? res.data.items : null
+      if (items) peekCacheRef.current.set(col.id, items)
       setPeekState((prev) => (prev && prev.collection.id === col.id ? { ...prev, loading: false, docs: items } : prev))
     }).catch(() => {
       if (seq !== peekSeqRef.current) return
@@ -803,7 +883,7 @@ export function KnowledgeWorkspace({
 
   const updateHoveredTargetAt = useCallback((clientX: number, clientY: number, isExternal: boolean): void => {
     const el = document.elementFromPoint(clientX, clientY)
-    const inPeek = Boolean(el?.closest('#kb2-peek-popover'))
+    const inPeek = Boolean(el?.closest('[data-kb2-peek-col]'))
     const dropTarget = el?.closest<HTMLElement>('[data-drop-col]') ?? null
     const inStage = Boolean(el?.closest('.kb2-stage')) && !dropTarget && !inPeek
 
@@ -828,7 +908,7 @@ export function KnowledgeWorkspace({
         if (hoveredDropColRef.current === nextColId && activeDragRef.current) {
           openPeekForCollection(nextColId)
         }
-      }, 250)
+      }, MOTION_DISCLOSURE_MS)
     }
   }, [clearPeek, openPeekForCollection])
 
@@ -970,11 +1050,11 @@ export function KnowledgeWorkspace({
     }
     // 权限红线（PRODUCT.md:43）：个人文档拖入团队合集绝不静默共享，必须拉起确认弹窗
     if (targetCol.scope === 'team' && movingDocs.some((item) => item.scope === 'personal')) {
-      setSharePayload({ docs: movingDocs, targetCollection: targetCol })
+      openShare(movingDocs, targetCol)
       return
     }
     await executeMoveWithUndo(movingDocs, targetCol)
-  }, [executeMoveWithUndo, pushToast])
+  }, [executeMoveWithUndo, openShare, pushToast])
 
   // 拖放外部文件导入
   const handleRootDragEnter = useCallback((event: DragEvent<HTMLDivElement>): void => {
@@ -1039,7 +1119,7 @@ export function KnowledgeWorkspace({
       window.cancelAnimationFrame(rafMoveRef.current)
       rafMoveRef.current = null
     }
-    const targetColId = peekStateRef.current?.collection.id ?? hoveredDropColRef.current
+    const targetColId = hoveredDropColRef.current
     const wasActivated = Boolean(pending?.activated)
     const draggingDocs = pending?.docs ?? []
 
@@ -1057,7 +1137,8 @@ export function KnowledgeWorkspace({
   }, [clearPeek, handleMoveDocsToCollection])
 
   const handleStartDocDrag = useCallback((doc: KbDocument, event: ReactPointerEvent<HTMLElement>): void => {
-    if (section !== 'kb' || event.button !== 0) return
+    if (section !== 'kb' || event.button !== 0 || !event.isPrimary) return
+    cancelDragRef.current?.()
     const dragDocs = checkedDocIds.includes(doc.id)
       ? docs.filter((item) => checkedDocIds.includes(item.id))
       : [doc]
@@ -1069,7 +1150,11 @@ export function KnowledgeWorkspace({
       activated: false
     }
 
+    const pointerId = event.pointerId
+    let nextX = event.clientX
+    let nextY = event.clientY
     const onMove = (moveEvent: PointerEvent): void => {
+      if (moveEvent.pointerId !== pointerId) return
       const pending = pointerPendingRef.current
       if (!pending) return
       if (!pending.activated) {
@@ -1082,48 +1167,56 @@ export function KnowledgeWorkspace({
           y: moveEvent.clientY
         })
       }
-      const nextX = moveEvent.clientX
-      const nextY = moveEvent.clientY
+      nextX = moveEvent.clientX
+      nextY = moveEvent.clientY
       if (rafMoveRef.current === null) {
         rafMoveRef.current = window.requestAnimationFrame(() => {
           rafMoveRef.current = null
           if (!pointerPendingRef.current?.activated) return
-          setActiveDrag((prev) => (prev?.kind === 'internal' ? { ...prev, x: nextX, y: nextY } : prev))
+          if (pillRef.current) pillRef.current.style.transform = dragPosition(nextX, nextY)
           updateHoveredTargetAt(nextX, nextY, false)
         })
       }
     }
 
     const cleanup = (): void => {
+      cancelDragRef.current = null
+      window.removeEventListener('blur', cancel)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
       window.removeEventListener('pointercancel', onCancel)
-      window.removeEventListener('keydown', onKey)
     }
 
-    const onUp = (): void => {
+    const onUp = (upEvent: PointerEvent): void => {
+      if (upEvent.pointerId !== pointerId) return
+      if (pointerPendingRef.current?.activated) updateHoveredTargetAt(upEvent.clientX, upEvent.clientY, false)
       cleanup()
       finishPointerDrag(true)
     }
 
-    const onCancel = (): void => {
+    const cancel = (): void => {
       cleanup()
       finishPointerDrag(false)
     }
 
-    const onKey = (keyEvent: KeyboardEvent): void => {
-      if (keyEvent.key === 'Escape') {
-        keyEvent.preventDefault()
-        cleanup()
-        finishPointerDrag(false)
-      }
+    const onCancel = (cancelEvent: PointerEvent): void => {
+      if (cancelEvent.pointerId === pointerId) cancel()
     }
 
+    cancelDragRef.current = cancel
+    window.addEventListener('blur', cancel)
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
     window.addEventListener('pointercancel', onCancel)
-    window.addEventListener('keydown', onKey)
   }, [section, checkedDocIds, docs, updateHoveredTargetAt, finishPointerDrag])
+
+  useLayoutEffect(() => () => cancelDragRef.current?.(), [interactionActive, section, effectiveSpaceId])
+
+  useEscLayer(activeDrag?.kind === 'internal', {
+    kind: 'modal',
+    id: lockedSpaceId ? `kb2-space-drag:${lockedSpaceId}` : 'kb2-drag',
+    onClose: () => cancelDragRef.current?.()
+  })
 
   const shouldSuppressClick = useCallback((): boolean => {
     return Date.now() - didDragAtRef.current < 220
@@ -1170,14 +1263,23 @@ export function KnowledgeWorkspace({
     }
   }
 
+  const closePreview = useCallback((): void => {
+    const root = rootRef.current
+    if (root?.querySelector('.kb2-inspector')?.contains(document.activeElement)) {
+      root.querySelector<HTMLButtonElement>('.kb2-stage button[aria-expanded="true"][data-doc-id]')?.focus({ preventScroll: true })
+    }
+    openDoc(null)
+  }, [openDoc])
+
   // 分层 Escape（抽屉 → 多选 → 搜索），受 InteractionScope 隔离避免隐藏保活槽位抢占
   useEscLayer(
     interactionActive && section === 'kb' && (Boolean(selectedDocId) || checkedDocIds.length > 0 || Boolean(searchQuery)),
     {
-      kind: 'modal',
+      kind: 'preview',
+      retainUntilInactive: true,
       id: lockedSpaceId ? `kb2-space-esc:${lockedSpaceId}` : 'kb2-layered-esc',
       onClose: () => {
-        if (selectedDocId) openDoc(null)
+        if (selectedDocId) closePreview()
         else if (checkedDocIds.length > 0) clearCheckedDocs()
         else if (searchQuery) setSearchQuery('')
       }
@@ -1213,25 +1315,26 @@ export function KnowledgeWorkspace({
       } else if (event.key.toLowerCase() === 'n' && !event.ctrlKey && !event.metaKey && !event.altKey) {
         event.preventDefault()
         void openQuickCapture('note')
-      } else if (event.key === 'ArrowDown' && docs.length > 0) {
+      } else if (!loading && !failed && previewItems.length > 0) {
+        if (event.key === ' ') {
+          if (event.target instanceof Element && event.target.closest('button, a, [role="checkbox"], [role="switch"]')) return
+          event.preventDefault()
+          if (selectedDocId) closePreview()
+          else openDoc(previewItems[0].id, previewItems[0].chunk)
+          return
+        }
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+        if (event.target instanceof Element && event.target.closest('[role="menu"], [role="listbox"], [role="tablist"], [role="separator"]')) return
         event.preventDefault()
-        const idx = selectedDocId ? docs.findIndex((d) => d.id === selectedDocId) : -1
-        const next = docs[(idx + 1) % docs.length]
-        if (next) openDoc(next.id)
-      } else if (event.key === 'ArrowUp' && docs.length > 0) {
-        event.preventDefault()
-        const idx = selectedDocId ? docs.findIndex((d) => d.id === selectedDocId) : 0
-        const prev = docs[(idx - 1 + docs.length) % docs.length]
-        if (prev) openDoc(prev.id)
-      } else if (event.key === ' ' && docs.length > 0) {
-        event.preventDefault()
-        if (selectedDocId) openDoc(null)
-        else openDoc(docs[0].id)
+        const index = previewItems.findIndex((item) => item.id === selectedDocId && (item.chunk === null || item.chunk === activeChunkSeq))
+        const nextIndex = event.key === 'ArrowDown' ? index + 1 : Math.max(0, index) - 1
+        const next = previewItems[(nextIndex + previewItems.length) % previewItems.length]
+        openDoc(next.id, next.chunk)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [interactionActive, section, docs, selectedDocId, openDoc, openQuickCapture, collectionModalOpen, captureOpen, adoptTarget, sharePayload, connectorsOpen])
+  }, [interactionActive, section, previewItems, selectedDocId, activeChunkSeq, loading, failed, openDoc, closePreview, openQuickCapture, collectionModalOpen, captureOpen, adoptTarget, sharePayload, connectorsOpen])
 
   const activeCollection = useMemo(
     () => (selectedCollectionId ? collections.find((c) => c.id === selectedCollectionId) ?? null : null),
@@ -1249,6 +1352,7 @@ export function KnowledgeWorkspace({
   }, [collections, defaultTargetCollectionId, lockedSpaceName])
 
   const activeFilterCount = countActiveFilters(filters)
+  const shownFilters = useRetainedValue(activeFilterCount > 0 ? filters : null)
   const inspectorOpen = Boolean(selectedDocId)
   const orderedDocIds = useMemo(() => docs.map((d) => d.id), [docs])
   const writableCollections = useMemo(() => collections.filter((c) => !c.readonly), [collections])
@@ -1382,10 +1486,10 @@ export function KnowledgeWorkspace({
           <div key="documents" className="my-subview-stage flex min-h-0 min-w-0 flex-1 flex-col">
             <header className="kb2-header">
               {checkedDocIds.length > 0 ? (
-                <div className="kb2-batch-bar">
-                  <span className="kb2-batch-count">{checkedDocIds.length} 已选</span>
+                <div key="batch" className="kb2-batch-bar my-subview-stage">
+                  <span className="kb2-batch-count"><NumberTicker value={checkedDocIds.length} /> 已选</span>
                   <Button size="sm" variant="ghost" disabled={batchBusy} onClick={() => void runBatch('reindex')}>
-                    <RefreshCw size={13} className={clsx(batchBusy && 'animate-spin')} />
+                    <RefreshCw size={13} className={clsx(batchBusy && 'motion-safe:animate-spin')} />
                     重建索引
                   </Button>
                   <Button size="sm" variant="ghost" disabled={batchBusy} onClick={() => void runBatch('enable')}>
@@ -1440,13 +1544,15 @@ export function KnowledgeWorkspace({
                   </Button>
                 </div>
               ) : (
-                <div className="kb2-header-left">
+                <div key="browse" className="kb2-header-left my-subview-stage">
                   {activeCollection ? (
                     <>
                       <h2 className="kb2-header-title">{activeCollection.name}</h2>
-                      <span className="my-chip bg-my-layer-3 text-my-tertiary tabular-nums">
-                        {totalDocs}
-                      </span>
+                      {totalDocs !== undefined && (
+                        <span className="my-chip bg-my-layer-3 text-my-tertiary tabular-nums">
+                          <NumberTicker value={totalDocs} />
+                        </span>
+                      )}
                     </>
                   ) : (
                     <Tabs<KbFormatTab>
@@ -1572,7 +1678,7 @@ export function KnowledgeWorkspace({
                 {progress && (
                   <Tooltip label={progress.message || progress.documentTitle || '索引处理中'}>
                     <span className="kb2-progress-pill" data-tone={progress.phase === 'error' ? 'error' : undefined}>
-                      {progress.phase !== 'error' && <Loader2 size={12} className="animate-spin" />}
+                      {progress.phase !== 'error' && <Loader2 size={12} className="motion-safe:animate-spin" />}
                       <span>
                         {progress.phase === 'error'
                           ? '索引异常'
@@ -1611,116 +1717,135 @@ export function KnowledgeWorkspace({
               </div>
             </header>
 
-            {activeFilterCount > 0 && (
+            <DisclosureGrid open={activeFilterCount > 0} className="shrink-0">
               <div className="my-active-filters-bar">
-                {filters.formats.map((fmt) => (
-                  <span key={fmt} className="my-filter-chip">
-                    <span className="my-filter-chip-key">格式</span>
-                    <span>{kbFormatLabel(fmt)}</span>
-                    <button
-                      type="button"
-                      className="my-filter-chip-remove"
-                      aria-label={`移除格式 ${kbFormatLabel(fmt)}`}
-                      onClick={() => toggleFormatFilter(fmt)}
-                    >
-                      <X size={11} />
-                    </button>
-                  </span>
+                {FORMAT_FILTER_OPTIONS.map((fmt) => (
+                  <FilterChip
+                    key={fmt}
+                    active={Boolean(shownFilters?.formats.includes(fmt))}
+                    label="格式"
+                    value={kbFormatLabel(fmt)}
+                    onRemove={() => toggleFormatFilter(fmt)}
+                  />
                 ))}
-                {filters.status && (
-                  <span className="my-filter-chip">
-                    <span className="my-filter-chip-key">状态</span>
-                    <span>{kbStatusLabel(filters.status)}</span>
-                    <button
-                      type="button"
-                      className="my-filter-chip-remove"
-                      aria-label="移除状态筛选"
-                      onClick={() => setFilters({ status: undefined })}
-                    >
-                      <X size={11} />
-                    </button>
-                  </span>
-                )}
+                {STATUS_FILTER_OPTIONS.map((status) => (
+                  <FilterChip
+                    key={status}
+                    active={shownFilters?.status === status}
+                    label="状态"
+                    value={kbStatusLabel(status)}
+                    onRemove={() => setFilters({ status: undefined })}
+                  />
+                ))}
                 <Button size="sm" variant="ghost" onClick={clearFilters}>清空</Button>
               </div>
-            )}
+            </DisclosureGrid>
 
             <div className="kb2-workspace">
               <div
                 className="kb2-stage"
-                data-split={inspectorOpen || undefined}
+                data-split={inspectorPresence.mounted || undefined}
               >
-                <div className="kb2-stage-scroll my-scrollbar my-fade-scroll">
-                  <div className="kb2-stage-inner">
-                    <KbDocumentViews
-                      docs={docs}
-                      collections={collections}
-                      selectedCollectionId={selectedCollectionId}
-                      scopeFilter={scopeFilter}
-                      searchHits={searchHits}
-                      searchQuery={searchQuery}
-                      viewMode={viewMode === 'split' ? 'list' : viewMode}
-                      loading={loading}
-                      apiReady={Boolean(kbApi)}
-                      hasFilters={activeFilterCount > 0 || formatTab !== 'all' || Boolean(searchQuery.trim())}
-                      selectedDocId={selectedDocId}
-                      checkedDocIds={checkedDocIds}
-                      draggingActive={Boolean(activeDrag)}
-                      draggingDocIds={draggingDocIds}
-                      justLandedIds={justLandedIds}
-                      hoveredDropColId={hoveredDropColId}
-                      resolveDropState={resolveCurrentDropState}
-                      onSelectCollection={(colId) => selectCollection(colId)}
-                      onStartDocDrag={handleStartDocDrag}
-                      shouldSuppressClick={shouldSuppressClick}
-                      onOpenDoc={(docId, chunkSeq) => openDoc(docId, chunkSeq ?? null)}
-                      onToggleCheck={(docId, shiftKey) => toggleCheckDoc(docId, orderedDocIds, shiftKey)}
-                      onCiteDoc={(doc) => handOffKbToAgent({
-                        title: doc.title,
-                        excerpt: doc.excerpt,
-                        relativePath: doc.relativePath
-                      })}
-                      onCiteHit={(hit) => handOffKbToAgent({
-                        title: hit.documentTitle,
-                        excerpt: hit.chunkText || hit.snippet,
-                        relativePath: hit.relativePath,
-                        headingPath: hit.headingPath,
-                        startLine: hit.startLine,
-                        endLine: hit.endLine
-                      })}
-                      onAdoptDoc={(doc) => setAdoptTarget({ doc })}
-                      onShareDoc={(doc) => setSharePayload({ docs: [doc] })}
-                      onToggleEnabled={(doc) => {
-                        if (!kbApi) return
-                        void kbApi.setDocumentEnabled({ documentId: doc.id, enabled: !doc.enabled }).then((res) => {
-                          if (res.ok) void refreshDocuments()
-                        })
-                      }}
-                      onReindexDoc={(doc) => {
-                        if (!kbApi) return
-                        void kbApi.reindexDocument({ documentId: doc.id, force: true }).then((res) => {
-                          if (res.ok) {
-                            pushToast({ kind: 'success', title: '已重新索引' })
-                            void refreshDocuments()
-                          }
-                        })
-                      }}
-                      onDeleteDoc={(doc) => void handleDeleteSingleDoc(doc)}
-                      onRevealDoc={hasIpc && api && Object.hasOwn(api, 'revealInExplorer') && typeof api.revealInExplorer === 'function'
-                        ? (doc) => { if (isLocalFileUri(doc.sourceUri)) void api.revealInExplorer(doc.sourceUri) }
-                        : undefined}
-                      onImport={() => void handleImportFiles()}
-                      onClearFilters={() => {
-                        clearFilters()
-                        setFormatTab('all')
-                        setSearchQuery('')
-                      }}
+                <LazyStage
+                  variant="subview"
+                  loading={loading}
+                  revealKey={query ? 'search' : viewMode}
+                >
+                  {failed ? (
+                    <EmptyState
+                      title={query ? '检索失败' : '文档读取失败'}
+                      action={
+                        <Button size="sm" variant="outline" onClick={() => {
+                          if (query) setSearchRetry((attempt) => attempt + 1)
+                          else void refreshDocuments()
+                        }}>重试</Button>
+                      }
+                    />
+                  ) : (
+                    <div className="kb2-stage-scroll my-scrollbar my-fade-scroll">
+                      <div className="kb2-stage-inner">
+                        <KbDocumentViews
+                          docs={docs}
+                          collections={collections}
+                          selectedCollectionId={selectedCollectionId}
+                          scopeFilter={scopeFilter}
+                          searchHits={searchHits}
+                          searchQuery={searchQuery}
+                          viewMode={viewMode === 'split' ? 'list' : viewMode}
+                          apiReady={Boolean(kbApi)}
+                          hasFilters={activeFilterCount > 0 || formatTab !== 'all' || Boolean(searchQuery.trim())}
+                          selectedDocId={selectedDocId}
+                          activeChunkSeq={activeChunkSeq}
+                          checkedDocIds={checkedDocIds}
+                          draggingActive={Boolean(activeDrag)}
+                          draggingDocIds={draggingDocIds}
+                          justLandedIds={justLandedIds}
+                          hoveredDropColId={hoveredDropColId}
+                          resolveDropState={resolveCurrentDropState}
+                          onSelectCollection={(colId) => selectCollection(colId)}
+                          onStartDocDrag={handleStartDocDrag}
+                          shouldSuppressClick={shouldSuppressClick}
+                          onOpenDoc={(docId, chunkSeq) => openDoc(docId, chunkSeq ?? null)}
+                          onToggleCheck={(docId, shiftKey) => toggleCheckDoc(docId, orderedDocIds, shiftKey)}
+                          onCiteDoc={(doc) => handOffKbToAgent({
+                            title: doc.title,
+                            excerpt: doc.excerpt,
+                            relativePath: doc.relativePath
+                          })}
+                          onCiteHit={(hit) => handOffKbToAgent({
+                            title: hit.documentTitle,
+                            excerpt: hit.chunkText || hit.snippet,
+                            relativePath: hit.relativePath,
+                            headingPath: hit.headingPath,
+                            startLine: hit.startLine,
+                            endLine: hit.endLine
+                          })}
+                          onAdoptDoc={(doc) => setAdoptTarget({ doc })}
+                          onShareDoc={(doc) => openShare([doc], null)}
+                          onToggleEnabled={(doc) => {
+                            if (!kbApi) return
+                            void kbApi.setDocumentEnabled({ documentId: doc.id, enabled: !doc.enabled }).then((res) => {
+                              if (res.ok) void refreshDocuments()
+                            })
+                          }}
+                          onReindexDoc={(doc) => {
+                            if (!kbApi) return
+                            void kbApi.reindexDocument({ documentId: doc.id, force: true }).then((res) => {
+                              if (res.ok) {
+                                pushToast({ kind: 'success', title: '已重新索引' })
+                                void refreshDocuments()
+                              }
+                            })
+                          }}
+                          onDeleteDoc={(doc) => void handleDeleteSingleDoc(doc)}
+                          onRevealDoc={hasIpc && api && Object.hasOwn(api, 'revealInExplorer') && typeof api.revealInExplorer === 'function'
+                            ? (doc) => { if (isLocalFileUri(doc.sourceUri)) void api.revealInExplorer(doc.sourceUri) }
+                            : undefined}
+                          onImport={() => void handleImportFiles()}
+                          onClearFilters={() => {
+                            clearFilters()
+                            setFormatTab('all')
+                            setSearchQuery('')
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </LazyStage>
+
+                <DisclosureGrid open={refreshFailed} className="shrink-0">
+                  <div className="px-3 pb-2">
+                    <FeedbackNotice
+                      variant="bar-compact"
+                      tone="warning"
+                      title="文档列表刷新失败"
+                      actions={<Button size="sm" variant="outline" onClick={() => void refreshDocuments()}>重试</Button>}
                     />
                   </div>
-                </div>
+                </DisclosureGrid>
 
-                {draggingOver && (
-                  <div className="kb2-drop-overlay" aria-live="polite">
+                {dropPresence.mounted && (
+                  <div className="kb2-drop-overlay" data-state={dropPresence.state} aria-hidden={!draggingOver || undefined} aria-live="polite">
                     <Upload size={22} className="text-my-icon-primary" />
                     <span className="my-item-title">导入到「{dropFallbackCollectionName}」</span>
                     <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -1732,22 +1857,21 @@ export function KnowledgeWorkspace({
                 )}
               </div>
 
-              {inspectorPresence.mounted && renderedDocId && (
+              {inspectorPresence.mounted && renderedSelection && (
                 <KbInspectorDrawer
-                  key={renderedDocId}
-                  documentId={renderedDocId}
+                  documentId={renderedSelection.documentId}
                   presenceState={inspectorPresence.state}
-                  activeChunkSeq={activeChunkSeq}
+                  activeChunkSeq={renderedSelection.activeChunkSeq}
                   width={inspectorWidth}
                   onWidthChange={setInspectorWidth}
-                  onClose={() => openDoc(null)}
+                  onClose={closePreview}
                   onUpdated={() => { void refreshAll() }}
                   onDeleted={() => {
                     openDoc(null)
                     void refreshAll()
                   }}
                   onAdoptTask={(doc, chunkSeq, note) => setAdoptTarget({ doc, chunkSeq, note })}
-                  onShareTeam={(doc) => setSharePayload({ docs: [doc] })}
+                  onShareTeam={(doc) => openShare([doc], null)}
                   onJumpToChunk={setActiveChunkSeq}
                 />
               )}
@@ -1759,6 +1883,7 @@ export function KnowledgeWorkspace({
       <KbDragOverlay
         portalRoot={portalRoot}
         activeDrag={activeDrag}
+        pillRef={pillRef}
         peek={peekState}
       />
 
@@ -1795,19 +1920,24 @@ export function KnowledgeWorkspace({
         onAdopted={() => { void refreshDocuments() }}
       />
 
-      <KbShareTeamModal
-        docs={sharePayload?.docs ?? null}
-        targetCollection={sharePayload?.targetCollection ?? null}
-        isTeamConnected={isTeamConnected}
-        onClose={() => setSharePayload(null)}
-        onShared={(updated) => {
-          flashLanded([updated.id])
-          void refreshAll()
-        }}
-        onConfirmLocalMove={async (movingDocs, targetCol, summaryNote) => {
-          await executeMoveWithUndo(movingDocs, targetCol, summaryNote)
-        }}
-      />
+      <ModalPresence value={sharePayload}>
+        {(payload) => (
+          <KbShareTeamModal
+            owner={payload.owner}
+            docs={payload.docs}
+            targetCollection={payload.targetCollection}
+            isTeamConnected={isTeamConnected}
+            onClose={() => setSharePayload((current) => current === payload ? null : current)}
+            onShared={(updated) => {
+              flashLanded([updated.id])
+              void refreshAll()
+            }}
+            onConfirmLocalMove={async (movingDocs, targetCol, summaryNote) => {
+              await executeMoveWithUndo(movingDocs, targetCol, summaryNote)
+            }}
+          />
+        )}
+      </ModalPresence>
 
       <KbConnectorsModal
         open={connectorsOpen}

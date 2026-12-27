@@ -35,6 +35,8 @@ description: Crux 界面、动效与交互的主技能。凡新增或修改任�
 
 流程、模式差异或后果去向难以一眼看懂时，读 [流程表达手册](references/flow-expression.md)。里面有十种流程的静帧、分镜、可复用原语和代码骨架。
 
+为关键动作设计反馈时，先确定同一个对象在操作前后分别在哪里、哪条记录能证明已生效。按 [Crux 场景动效](references/signature-motion.md) 选一个主动作。关联成功可用液态融合，主动移除可用像素消散，执行摘要可用胶囊形变，收藏可用星标弹性。高频浏览保留稳定的文字与点击目标，回看历史直接呈现终态。
+
 ## 3. 做的顺序
 
 1. **静帧先成立。** 停下来的画面完整、主次清楚，才加动效。流程图示另做遮字测试（见流程表达手册）。
@@ -70,6 +72,7 @@ description: Crux 界面、动效与交互的主技能。凡新增或修改任�
 | 流程表达、模式差异、结果预演、替换说明文字 | [flow-expression](references/flow-expression.md) |
 | 样式、控件、主题、密度、布局 | [crux-design-system](references/crux-design-system.md) 和对应 `.trellis/spec/frontend/` |
 | 过渡、流式输出、滚动、拖拽 | [motion-and-reading](references/motion-and-reading.md) |
+| 登录交接、对象关联、附件移除、运行摘要、弹性反馈、磁吸和版本比较 | [Crux 场景动效](references/signature-motion.md) |
 | 弹窗、菜单、抽屉、提示、校验、草稿 | [feedback-and-overlays](references/feedback-and-overlays.md) |
 | 状态建模、焦点、生命周期 | [foundation](references/foundation.md) |
 | 工作台诊断、全局审查、外部参考评估 | [workbench-review](references/workbench-review.md) |

@@ -37,7 +37,10 @@
   background: var(--my-bg-layer-transparent-hover);
   color: var(--my-txt-primary);
 }
-.my-startup-window-controls button:active:not(:disabled) { background: var(--my-bg-layer-transparent-active); }
+.my-startup-window-controls button:active:not(:disabled) {
+  background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
+}
 .my-startup-window-controls button.my-startup-window-close:hover:not(:disabled) {
   background: var(--my-bg-danger-primary);
   color: var(--my-txt-on-color);
@@ -154,7 +157,6 @@
 }
 .my-startup-display > [inert] {
   opacity: 0;
-  transform: scaleY(0);
 }
 .my-startup-picture {
   isolation: isolate;
@@ -184,45 +186,45 @@
   color: var(--my-txt-warning-primary);
 }
 @media (prefers-reduced-motion: no-preference) {
+  .my-startup-backdrop {
+    transition: background-color var(--my-motion-fast) var(--my-ease-out);
+  }
+  .my-root .my-menu.my-startup-recovery,
+  .my-startup-window-controls,
+  .my-startup-splash[data-entrance='true'] .my-startup-wordmark {
+    animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+  }
   .my-startup-display .my-brand-motion[data-state='observe'] .my-brand-eye {
     animation: none;
     transform: var(--startup-gaze, none);
     transition: transform var(--my-motion-fast) var(--my-ease-out);
   }
-  .my-startup-recovery:has(.my-startup-channel:is(:hover, :focus-visible)) .my-startup-signal {
-    transform: translateY(calc(-1 * var(--my-space-4)));
-  }
-  .my-startup-signal { transition: transform var(--my-motion-fast) var(--my-ease-out); }
   .my-startup-display > :is(.my-startup-picture, .my-startup-diagnostics) {
-    transition: transform var(--my-motion-normal) var(--my-ease-out) var(--my-motion-fast),
-      opacity var(--my-dur-micro) var(--my-ease-out) var(--my-motion-fast);
+    transition: opacity var(--my-motion-fast) var(--my-ease-out);
   }
   .my-startup-display > [inert] {
-    transition: transform var(--my-motion-fast) var(--my-ease-exit),
-      opacity var(--my-motion-fast) var(--my-ease-exit);
+    transition: opacity var(--my-motion-exit) var(--my-ease-exit);
   }
   @starting-style {
     .my-startup-display > .my-startup-diagnostics {
       opacity: 0;
-      transform: scaleY(0);
     }
   }
   .my-startup-scanline {
     position: absolute;
     inset-inline: var(--my-space-16);
-    top: 50%;
+    top: 0;
     height: var(--my-space-2);
-    border-radius: var(--my-radius-full);
-    background: linear-gradient(90deg, transparent, var(--my-txt-warning-primary) 25%, var(--my-txt-primary), var(--my-txt-warning-primary) 75%, transparent);
+    background: linear-gradient(90deg, transparent, var(--my-txt-warning-primary), transparent);
     opacity: 0;
     pointer-events: none;
-    animation: my-startup-tune calc(var(--my-motion-fast) + var(--my-motion-normal)) linear;
+    animation: my-startup-tune var(--my-motion-normal) var(--my-ease-standard);
   }
 }
 @keyframes my-startup-tune {
-  0%, 20% { opacity: 0; transform: scaleX(.2); }
-  38%, 44% { opacity: 1; transform: none; }
-  64%, 100% { opacity: 0; transform: scaleX(.5); }
+  from { opacity: 0; transform: scaleX(.2); }
+  40% { opacity: 1; }
+  to { opacity: 0; transform: none; }
 }
 .my-startup-recovery p { margin: 0; }
 .my-startup-recovery-copy {
@@ -372,11 +374,6 @@
 .my-startup-blockers .my-item-description { overflow-wrap: anywhere; }
 .my-startup-app-entry { height: 100%; }
 
-@media (prefers-reduced-motion: no-preference) {
-  :where(.my-startup-splash[data-entrance='true']) .my-startup-wordmark { animation: my-startup-appear calc(var(--my-motion-slow) * 2) var(--my-ease-out) var(--my-motion-normal) both; }
-}
-
-@keyframes my-startup-appear { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .my-startup-overlay { transition: none; }
   .my-startup-window-controls button, .my-startup-toggle, .my-startup-toggle svg:last-child { transition: none; }

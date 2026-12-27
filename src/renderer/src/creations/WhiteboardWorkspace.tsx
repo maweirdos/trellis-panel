@@ -1,6 +1,6 @@
 import './whiteboard-workspace.css'
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { Button, Dropdown, DropdownItem } from '@/my/ui'
+import { Button, DisclosureGrid, Dropdown, DropdownItem, LazyStage, LoadingState } from '@/my/ui'
 import { createEmptyWhiteboard, whiteboardDocumentSchema, type WhiteboardDocument } from '@shared/creation-whiteboard'
 import { whiteboardV2CapabilitiesSchema, whiteboardV2ListSchema, whiteboardV2ViewSchema, type WhiteboardV2Capabilities, type WhiteboardV2List, type WhiteboardV2View } from '@shared/creation-whiteboard-v2'
 import type { CreationCommandReply } from '@shared/creations'
@@ -265,20 +265,21 @@ function WhiteboardSession({ owner, adapter, validOwner }: { owner: WhiteboardWo
   const retained = [...(drafts.get(ownerKey)?.values() ?? [])].filter(hasUnsavedWork)
   return <section className="whiteboard-workspace" aria-label="本机白板工作台">
     <header className="whiteboard-workspace-header">
-      <div><h2>{draft ? (draft.title || '新白板') : '本机白板'}</h2><p className="my-item-description">仅本机个人使用 · 不支持团队分享和任务采用</p></div>
+      <h2>{draft ? (draft.title || '新白板') : '本机白板'}</h2>
       <div className="whiteboard-workspace-actions">{draft ? <Button onClick={back} disabled={busy}>返回列表</Button> : <Button variant="primary" disabled={!capability?.create || busy} onClick={start}>新建白板</Button>}</div>
     </header>
     {error && <div className="whiteboard-workspace-message" role="alert">{error} {!capability && !locked && <Button size="sm" onClick={() => { if (!valid()) return; setError(''); void adapter.api.capabilities({ workspaceKey: owner.workspaceKey }).then((reply) => { if (!valid()) return; if (reply.ok) { const result = whiteboardV2CapabilitiesSchema.safeParse(reply.value); if (result.success) setCapability(result.data); else fail('白板能力信息无效。') } else fail(reply.error, reply.code) }).catch(() => fail('无法检查白板能力，请重试。')) }}>重试</Button>}</div>}
     {notice && <div className="whiteboard-workspace-message" role="status">{notice}</div>}
-    {!capability && !error && <p role="status">正在检查白板能力…</p>}
+    {!capability && !error && <LoadingState delayed layout="inline" label="正在读取白板" />}
     {capability && !capability.read && <p>本机白板尚未开放。</p>}
-    {capability?.read && !draft && <div className="whiteboard-workspace-list">
+    {capability?.read && !draft && <div className="whiteboard-workspace-list my-subview-stage">
       <div className="whiteboard-workspace-list-heading"><h3>白板</h3><Dropdown trigger={({ toggle, open: opened }) => <Button size="sm" aria-expanded={opened} onClick={toggle}>{sort === 'updated' ? '最近更新' : '按名称'}</Button>}>{(close) => <><DropdownItem selected={sort === 'updated'} onClick={() => { setSort('updated'); close() }}>最近更新</DropdownItem><DropdownItem selected={sort === 'name'} onClick={() => { setSort('name'); close() }}>按名称</DropdownItem></>}</Dropdown></div>
       {retained.length > 0 && <div className="whiteboard-workspace-retained"><h4>未完成的工作</h4>{retained.map((item) => <div className="whiteboard-workspace-row" key={item.creationId}><div><div className="my-item-title">{item.title || '未命名白板'}</div><div className="my-item-description">{item.pending ? '操作结果待核对' : item.conflict ? '需要处理冲突' : '未保存'}</div></div><Button size="sm" onClick={() => { if (!valid()) return; if (item.revision !== null && !item.pending && item.revisionId) { void open(item.creationId, { revisionId: list?.items.find((entry) => entry.creationId === item.creationId)?.draftRevisionId ?? item.revisionId, kind: 'draft' }); return } setDraft(item); setView(null); setSelected(''); setError('') }}>继续</Button></div>)}</div>}
-      {busy && !list && <p role="status">正在加载白板…</p>}
-      {list && list.items.length === 0 && <p className="my-item-description">还没有已保存的白板。</p>}
-      {list?.items.map((item) => <div className="whiteboard-workspace-row" key={item.creationId}><div><div className="my-item-title">{item.title}</div><div className="my-item-description">{item.latestPublished ? `固定版本 ${item.latestPublished.number}` : '草稿'} · {new Date(item.updatedAt).toLocaleString()}</div></div><Button size="sm" disabled={busy} onClick={() => void open(item.creationId, { revisionId: item.draftRevisionId, kind: 'draft' })}>打开</Button></div>)}
-      {list?.hasMore && <Button disabled={busy || !list.nextCursor} onClick={() => void loadList(sort, true)}>{busy ? '加载中…' : '加载更多'}</Button>}
+      <LazyStage layout="flow" variant="page" loading={busy && !list} label="正在加载白板" animateOnlyAfterLoad contentClassName="gap-3">
+        {list && list.items.length === 0 && <p className="my-item-description">还没有已保存的白板。</p>}
+        {list?.items.map((item) => <div className="whiteboard-workspace-row" key={item.creationId}><div><div className="my-item-title">{item.title}</div><div className="my-item-description">{item.latestPublished ? `固定版本 ${item.latestPublished.number}` : '草稿'} · {new Date(item.updatedAt).toLocaleString()}</div></div><Button size="sm" disabled={busy} onClick={() => void open(item.creationId, { revisionId: item.draftRevisionId, kind: 'draft' })}>打开</Button></div>)}
+        {list?.hasMore && <Button disabled={busy || !list.nextCursor} onClick={() => void loadList(sort, true)}>{busy ? '加载中…' : '加载更多'}</Button>}
+      </LazyStage>
       {error && <Button size="sm" disabled={busy} onClick={() => void loadList(sort)}>重新加载列表</Button>}
     </div>}
     {draft && <div className="whiteboard-workspace-content">
@@ -289,19 +290,23 @@ function WhiteboardSession({ owner, adapter, validOwner }: { owner: WhiteboardWo
         <div className="whiteboard-workspace-actions">
           {view && <Dropdown trigger={({ toggle, open: opened }) => <Button size="sm" aria-expanded={opened} onClick={toggle}>{view.selected.published ? `版本 ${view.selected.number}` : '草稿'}</Button>}>{(close) => <><DropdownItem selected={!view.selected.published} disabled={!draft.revisionId} onClick={() => { close(); if (draft.revisionId) void open(draft.creationId, { revisionId: draft.revisionId, kind: 'draft' }) }}>草稿</DropdownItem>{view.revisions.map((version) => <DropdownItem key={version.revisionId} selected={version.revisionId === selected} onClick={() => { close(); void open(draft.creationId, { revisionId: version.revisionId, kind: 'published' }) }}>版本 {version.number} · {version.title}</DropdownItem>)}</>}</Dropdown>}
           <Button variant="primary" disabled={!canEdit || !draft.dirty || !draft.title.trim()} onClick={save}>{busy ? '处理中…' : '保存草稿'}</Button>
-          <Button disabled={!canPublish} onClick={() => { if (valid()) { setPublicationTarget(null); setConfirmPublish(true) } }}>发布固定版本</Button>
+          <Button disabled={!canPublish} aria-expanded={confirmPublish} onClick={() => { if (valid()) { setPublicationTarget(null); setConfirmPublish(true) } }}>发布固定版本</Button>
         </div>
       </div>
-      {confirmPublish && <div className="whiteboard-workspace-message" role="group" aria-label="选择本机发布目标">
-        <span>将已保存草稿固定为本机个人版本。</span>
-        <Dropdown disabled={!targets.length || busy} trigger={({ toggle, open: opened }) => <Button size="sm" aria-label="本机发布目标" aria-expanded={opened} onClick={() => { if (valid()) toggle() }}>{publicationTarget ? targetLabel(publicationTarget, targets) : '选择本机目标'}</Button>}>
-          {(close) => <>{targets.map((target) => <DropdownItem key={target.id} selected={publicationTarget?.id === target.id} onClick={() => { if (!valid()) return; chooseTarget(target); close() }}>{targetLabel(target, targets)}</DropdownItem>)}</>}
-        </Dropdown>
-        <Button size="sm" disabled={!canPublish || !publicationTarget} onClick={publish}>确认发布</Button>
-        <Button size="sm" variant="ghost" onClick={() => { if (valid()) { setConfirmPublish(false); setPublicationTarget(null) } }}>取消</Button>
-      </div>}
+      <DisclosureGrid open={confirmPublish}>
+        <div className="whiteboard-workspace-message" role="group" aria-label="选择本机发布目标">
+          <span>将已保存草稿固定为本机个人版本。</span>
+          <Dropdown disabled={!targets.length || busy} trigger={({ toggle, open: opened }) => <Button size="sm" aria-label="本机发布目标" aria-expanded={opened} onClick={() => { if (valid()) toggle() }}>{publicationTarget ? targetLabel(publicationTarget, targets) : '选择本机目标'}</Button>}>
+            {(close) => <>{targets.map((target) => <DropdownItem key={target.id} selected={publicationTarget?.id === target.id} onClick={() => { if (!valid()) return; chooseTarget(target); close() }}>{targetLabel(target, targets)}</DropdownItem>)}</>}
+          </Dropdown>
+          <Button size="sm" disabled={!canPublish || !publicationTarget} onClick={publish}>确认发布</Button>
+          <Button size="sm" variant="ghost" onClick={() => { if (valid()) { setConfirmPublish(false); setPublicationTarget(null) } }}>取消</Button>
+        </div>
+      </DisclosureGrid>
       {!capability?.publish ? <p className="my-item-description">本机固定版本发布尚未开放。</p> : targets.length === 0 && <p className="my-item-description">{view?.summary.spaceId ? '白板原本机目标不可用，无法发布新版本。' : '没有可用的本机发布目标。'}</p>}
-      <WhiteboardEditor key={view?.selected.revisionId ?? draft.creationId} value={view?.selected.published ? parseBody(view.selected.body) : draft.document} readonly={!canEdit} onChange={(document) => { if (canEdit && retain({ ...draft, document, dirty: true })) setNotice('') }} />
+      <div key={view?.selected.revisionId ?? draft.creationId} className="my-subview-stage min-w-0">
+        <WhiteboardEditor value={view?.selected.published ? parseBody(view.selected.body) : draft.document} readonly={!canEdit} onChange={(document) => { if (canEdit && retain({ ...draft, document, dirty: true })) setNotice('') }} />
+      </div>
       {view && <section className="whiteboard-workspace-opinions"><h3>整体意见</h3>
         {view.comments.length === 0 && <p className="my-item-description">此版本暂无意见。</p>}
         {view.comments.map((comment) => <article key={comment.commentId} className="whiteboard-workspace-comment"><div className="my-item-description">{comment.severity === 'required' ? '需处理' : comment.severity === 'question' ? '问题' : '建议'} · {comment.status === 'open' ? '待处理' : comment.status === 'confirmed' ? '已确认' : '已关闭'}</div><p>{comment.body}</p>{comment.replies.map((reply) => <p key={reply.replyId}>{reply.body}</p>)}</article>)}

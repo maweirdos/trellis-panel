@@ -56,7 +56,8 @@ export function useWrite<T>(path: string, schema: z.ZodType<T>, projectId: strin
   const saved = useRef<PreparedCommand<T> | null>(null), lock = useRef(false), alive = useRef(true)
   const [state, setState] = useState({ busy: false, error: '', uncertain: false })
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  return { ...state, async submit(body: Record<string, unknown>): Promise<void> {
+  const uncertainEntry = state.uncertain ? saved.current?.entry : undefined
+  return { ...state, uncertainEntry, async submit(body: Record<string, unknown>): Promise<void> {
     if (lock.current) return
     lock.current = true; setState((old) => ({ ...old, busy: true, error: '' }))
     try {

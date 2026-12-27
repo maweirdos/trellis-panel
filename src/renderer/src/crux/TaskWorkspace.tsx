@@ -1,6 +1,6 @@
 import { clsx } from 'clsx'
 import { AlertTriangle, ArrowRight, Bot, Building2, Calendar, CheckCircle2, ChevronDown, CircleDot, Folder, Inbox, Layers, Play, Plus, RotateCcw, Tag } from 'lucide-react'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type JSX, type KeyboardEvent, type MutableRefObject, type ReactNode } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { AgentActivityMark } from '@/acp/AgentActivityMark'
 import { api, hasIpc } from '@/api'
@@ -10,7 +10,7 @@ import { WorkItemsPage } from '@/my/pages/WorkItemsPage'
 import { IntegrationProductIcon } from '@/my/pages/integrations/IntegrationProductIcon'
 import type { WorkItemActiveFilterChip, WorkItemFilterFacet, WorkItemsSource, WorkItemsStore } from '@/my/pages/work-items/work-items-context'
 import type { GroupBy, Issue, IssueFilterKey, IssueFilters, OrderBy, StateGroup, WorkItemLayout } from '@/my/types'
-import { Button, Dropdown, DropdownItem, EmptyState, LabelPill, NumberTicker, Segmented, ShimmerText, Tabs, useNow } from '@/my/ui'
+import { Button, Dropdown, DropdownItem, EmptyState, LabelPill, LazyStage, NumberTicker, Segmented, ShimmerText, Tabs, useNow } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionGuard } from '@/utils/interaction-scope'
 import type { CruxSnapshot, CruxTask, CruxTaskAction, CruxTaskPatchInput, CruxViewFilter } from '@shared/crux'
@@ -90,84 +90,70 @@ interface MineSourceTabItem {
   readonly count?: number
 }
 
-/** 跨空间任务与外部任务源切换挂载时记忆上一来源页签几何位置，保证 L1 弹簧指示条连续滑移。 */
-let lastMineSourcePill: { activeId: string; x: number; w: number } | null = null
+interface SourceTabOrigin {
+  targetId: string
+  x: number
+  w: number
+  keyboard: boolean
+}
 
 function MineSourceTabs({
   items,
   activeId,
+  origin,
   onSelect
 }: {
   items: readonly MineSourceTabItem[]
   activeId: string
+  origin: MutableRefObject<SourceTabOrigin | null>
   onSelect: (id: string) => void
 }): JSX.Element {
   const trackRef = useRef<HTMLDivElement>(null)
-  const measuredOnce = useRef(false)
-  const [pill, setPill] = useState<{ x: number; w: number; ready: boolean; instant: boolean }>(() =>
-    lastMineSourcePill
-      ? { x: lastMineSourcePill.x, w: lastMineSourcePill.w, ready: true, instant: true }
+  const pillRef = useRef<HTMLSpanElement>(null)
+  const [pill, setPill] = useState(() => {
+    const from = origin.current
+    return from?.targetId === activeId
+      ? { x: from.x, w: from.w, ready: true, instant: true }
       : { x: 0, w: 0, ready: false, instant: true }
-  )
+  })
 
   const itemsSignature = items.map((item) => `${item.id}:${item.label}:${item.count ?? ''}`).join('|')
 
   useLayoutEffect(() => {
     const track = trackRef.current
     if (!track) return
-    let raf1: number | null = null
-    let raf2: number | null = null
-
-    const sync = (instantOverride?: boolean): void => {
-      const selected = track.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
-      if (!selected) {
-        setPill((prev) => (prev.ready ? { ...prev, ready: false } : prev))
-        return
-      }
-      const x = selected.offsetLeft
+    const selected = track.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
+    if (!selected) return
+    const from = origin.current
+    origin.current = null
+    const sync = (resized: boolean): void => {
       const w = selected.offsetWidth
-      const reduced = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
-      if (
-        !measuredOnce.current &&
-        !instantOverride &&
-        !reduced &&
-        lastMineSourcePill &&
-        lastMineSourcePill.activeId !== activeId
-      ) {
-        const from = lastMineSourcePill
-        measuredOnce.current = true
-        lastMineSourcePill = { activeId, x, w }
-        setPill({ x: from.x, w: from.w, ready: true, instant: true })
-        raf1 = requestAnimationFrame(() => {
-          raf1 = null
-          raf2 = requestAnimationFrame(() => {
-            raf2 = null
-            setPill({ x, w, ready: true, instant: false })
-          })
-        })
-        return
-      }
-
-      const instant = instantOverride ?? (reduced || !measuredOnce.current)
-      measuredOnce.current = true
-      lastMineSourcePill = { activeId, x, w }
-      setPill((prev) =>
-        prev.x === x && prev.w === w && prev.ready && prev.instant === instant
-          ? prev
-          : { x, w, ready: true, instant }
-      )
+      if (!w) return
+      const x = selected.offsetLeft
+      setPill((prev) => prev.ready && prev.x === x && prev.w === w
+        ? prev
+        : { x, w, ready: true, instant: resized || !prev.ready })
     }
-
-    sync()
+    sync(false)
+    if (from?.targetId === activeId && from.keyboard && (document.activeElement === document.body || track.contains(document.activeElement))) {
+      selected.focus({ preventScroll: true })
+    }
     const observer = new ResizeObserver(() => sync(true))
     observer.observe(track)
-    return () => {
-      observer.disconnect()
-      if (raf1 !== null) cancelAnimationFrame(raf1)
-      if (raf2 !== null) cancelAnimationFrame(raf2)
+    for (const item of track.querySelectorAll('[role="tab"]')) observer.observe(item)
+    return () => observer.disconnect()
+  }, [activeId, itemsSignature, origin])
+
+  // 两个来源各自挂载页头，切换时只交接当前工作台底托正在显示的位置。
+  const select = (targetId: string, keyboard: boolean): void => {
+    const track = trackRef.current
+    const indicator = pillRef.current
+    if (activeId !== targetId && track && indicator && pill.ready) {
+      const rect = indicator.getBoundingClientRect()
+      origin.current = { targetId, x: rect.left - track.getBoundingClientRect().left, w: rect.width, keyboard }
     }
-  }, [activeId, itemsSignature])
+    onSelect(targetId)
+  }
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (items.length <= 1) return
@@ -180,7 +166,7 @@ function MineSourceTabs({
     else if (event.key === 'End') nextIndex = items.length - 1
     if (nextIndex >= 0 && nextIndex !== currentIndex) {
       event.preventDefault()
-      onSelect(items[nextIndex].id)
+      select(items[nextIndex].id, true)
     }
   }
 
@@ -193,6 +179,7 @@ function MineSourceTabs({
       onKeyDown={handleKeyDown}
     >
       <span
+        ref={pillRef}
         className="my-tabs-indicator"
         data-ready={pill.ready || undefined}
         data-instant={pill.instant || undefined}
@@ -207,7 +194,8 @@ function MineSourceTabs({
             type="button"
             role="tab"
             aria-selected={selected}
-            onClick={() => onSelect(item.id)}
+            tabIndex={selected ? 0 : -1}
+            onClick={(event) => select(item.id, event.detail === 0)}
             className={clsx(
               'my-control my-control-sm gap-1.5 rounded-my-base px-2.5 text-my-sm font-normal select-none',
               selected
@@ -406,6 +394,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   const locationKey = JSON.stringify([sourceIdentity, state.module, scope, scope === 'mine' ? null : currentSpaceId, iterationId, taskIds])
   const [savedLocation] = useState(() => state.taskWorkspaceLocations[locationKey])
   const locationRoot = useRef<HTMLDivElement>(null)
+  const sourceTabOrigin = useRef<SourceTabOrigin | null>(null)
   const [layout, setLayout] = useState<WorkItemLayout>(savedLocation?.layout ?? initialLayout)
   const [groupBy, setGroupBy] = useState<GroupBy>(savedLocation?.groupBy ?? 'state')
   const [orderBy, setOrderBy] = useState<OrderBy>(savedLocation?.orderBy ?? 'priority')
@@ -456,7 +445,9 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
 
   const lastOpenTaskId = useRef<string>()
 
-  if (!snapshot) return <EmptyState title={state.loadError ?? '正在加载任务…'} />
+  if (!snapshot) return state.loadError
+    ? <EmptyState title={state.loadError} />
+    : <LazyStage variant="page" loading label="正在加载任务">{null}</LazyStage>
   const actorId = workspaceContext.actorId ?? (workspaceContext.state === 'local' ? snapshot.members.find((member) => member.role === 'owner')?.id ?? null : null)
   const spaceId = scope === 'mine' ? null : currentSpaceId
   const filterSpaceId = scope === 'mine' ? personalSpaceId : spaceId
@@ -904,6 +895,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
     hasExternalSources ? (
       <MineSourceTabs
         items={mineSourceTabItems}
+        origin={sourceTabOrigin}
         activeId={activeExternalSource ? activeExternalSource.connection.id : 'space'}
         onSelect={(nextId) => {
           if (!ownsSource()) return
@@ -979,7 +971,7 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
               personalStatusScope !== 'open' ? 'my-button-surface text-my-primary' : 'my-button-ghost text-my-secondary'
             )}
           >
-            <span>{PERSONAL_STATUSES.find((item) => item.id === personalStatusScope)?.label ?? '未完成'}</span>
+            <span className="min-w-[4em] text-left">{PERSONAL_STATUSES.find((item) => item.id === personalStatusScope)?.label ?? '未完成'}</span>
             <ChevronDown size={12} className={clsx('shrink-0 text-my-icon-tertiary transition-transform', open && 'rotate-180')} />
           </button>
         )}>
@@ -1064,10 +1056,10 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
               if (ownsSource()) setAttentionFilter((prev) => (prev === 'confirm' ? 'all' : 'confirm'))
             }}
             className={clsx(
-              'my-control my-control-sm shrink-0 rounded-my-base px-2 text-my-xs',
+              'my-control my-control-sm shrink-0 rounded-my-base border px-2 text-my-xs',
               attentionFilter === 'confirm'
-                ? 'border border-my-line-strong bg-my-warning-subtle text-my-warning-text'
-                : 'my-button-ghost text-my-secondary'
+                ? 'border-my-line-strong bg-my-warning-subtle text-my-warning-text'
+                : 'my-button-ghost border-transparent text-my-secondary'
             )}
           >
             <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--my-txt-warning-primary)]" aria-hidden="true" />
@@ -1087,10 +1079,10 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
               if (ownsSource()) setAttentionFilter((prev) => (prev === 'blocked' ? 'all' : 'blocked'))
             }}
             className={clsx(
-              'my-control my-control-sm shrink-0 rounded-my-base px-2 text-my-xs',
+              'my-control my-control-sm shrink-0 rounded-my-base border px-2 text-my-xs',
               attentionFilter === 'blocked'
-                ? 'border border-my-line-strong bg-my-danger-subtle text-my-danger-text'
-                : 'my-button-ghost text-my-secondary'
+                ? 'border-my-line-strong bg-my-danger-subtle text-my-danger-text'
+                : 'my-button-ghost border-transparent text-my-secondary'
             )}
           >
             <AlertTriangle size={11} className="shrink-0 text-my-danger-text" aria-hidden="true" />
@@ -1590,10 +1582,12 @@ function TaskWorkspaceSource({ scope, layout: initialLayout = 'list', iterationI
   }, [])
   if (scope === 'mine' && activeExternalSource) {
     return (
-      <ExternalWorkWorkspace
-        source={activeExternalSource}
-        headerTabsSlot={mineHeaderTabsSlot}
-      />
+      <LazyStage variant="page" label="正在加载任务" animateOnlyAfterLoad>
+        <ExternalWorkWorkspace
+          source={activeExternalSource}
+          headerTabsSlot={mineHeaderTabsSlot}
+        />
+      </LazyStage>
     )
   }
 

@@ -2,10 +2,10 @@ import { useEffect, useSyncExternalStore } from 'react'
 import { api, hasIpc } from '@/api'
 import { projectRootKey } from '@/my/navigation'
 import { useApp } from '@/store'
-import type { ApplicationDefinition, ApplicationFailure, ApplicationResult, ApplicationRun, ApplicationRuntimeEvent, ApplicationSaveInput, ApplicationSummary } from '@shared/app-runtime'
+import type { ApplicationDefinition, ApplicationResult, ApplicationRun, ApplicationRuntimeEvent, ApplicationSaveInput, ApplicationSummary } from '@shared/app-runtime'
 import { beginRunReceipt, finishRunReceipt } from './useApplicationInstances'
 
-export type ApplicationEditor = { kind: 'new'; npm?: boolean } | { kind: 'edit' | 'remove'; definition: ApplicationDefinition }
+export type ApplicationEditor = { kind: 'new'; npm: boolean } | { kind: 'edit' | 'remove'; definition: ApplicationDefinition }
 
 type ApplicationProjection = {
   root: string | null
@@ -16,8 +16,6 @@ type ApplicationProjection = {
   error: string | null
   busy: Record<string, string>
   errors: Record<string, string>
-  editor: ApplicationEditor | null
-  editorFocus: HTMLElement | null
   selectedId: string | null
   dockOpen: boolean
   dockTabs: string[]
@@ -28,7 +26,7 @@ type ApplicationProjection = {
 const listeners = new Set<() => void>()
 let state: ApplicationProjection = {
   root: null, rootKey: null, generation: 0, apps: [], loading: false,
-  error: null, busy: {}, errors: {}, editor: null, editorFocus: null,
+  error: null, busy: {}, errors: {},
   selectedId: null, dockOpen: false, dockTabs: [], dockRuns: {}, dockHeight: null
 }
 let canonicalKey: string | null = null
@@ -70,7 +68,7 @@ function setRoot(root: string | null): void {
   canonicalKey = null
   appVersions.clear()
   request += 1
-  publish({ root, rootKey, generation: state.generation + 1, apps: [], loading: false, error: null, busy: {}, errors: {}, editor: null, editorFocus: null, ...readPreferences(rootKey), dockOpen: false, dockTabs: [], dockRuns: {} })
+  publish({ root, rootKey, generation: state.generation + 1, apps: [], loading: false, error: null, busy: {}, errors: {}, ...readPreferences(rootKey), dockOpen: false, dockTabs: [], dockRuns: {} })
   if (hasIpc && root) void refreshApplications()
 }
 
@@ -111,7 +109,7 @@ function attach(): () => void {
       detachRoot = undefined
       detachEvents = undefined
       // A later same-root mount is a new projection owner, not an old action's recipient.
-      publish({ generation: state.generation + 1, loading: false, busy: {}, editor: null, editorFocus: null, dockOpen: false, dockTabs: [], dockRuns: {} })
+      publish({ generation: state.generation + 1, loading: false, busy: {}, dockOpen: false, dockTabs: [], dockRuns: {} })
     }
   }
 }
@@ -185,18 +183,18 @@ export async function runApplication(app: ApplicationSummary, action: 'start' | 
   })
 }
 
-export async function saveApplication(input: ApplicationSaveInput, generation: number): Promise<ApplicationFailure | null> {
+export async function saveApplication(input: ApplicationSaveInput, generation: number): Promise<ApplicationResult> {
   if (generation !== state.generation) return { ok: false, code: 'E_CONFLICT', error: '项目已切换，请重新打开配置。' }
   const result = await operate(input.config.id, '正在保存', (root) => api.appRuntimeSave(root, input))
   if (!current(generation)) return { ok: false, code: 'E_CONFLICT', error: '项目已切换，请重新打开配置。' }
   if (!result) return { ok: false, code: 'E_IO', error: '配置未保存，请重试。' }
-  return result.ok === true ? null : result
+  return result
 }
 
-export async function removeApplication(definition: ApplicationDefinition): Promise<string | null> {
+export async function removeApplication(definition: ApplicationDefinition, generation: number): Promise<string | null> {
+  if (!current(generation)) return '项目已切换。'
   if (!hasIpc || !state.root || state.busy[definition.id]) return '当前无法删除应用。'
   const root = state.root
-  const generation = state.generation
   publish({ busy: { ...state.busy, [definition.id]: '正在删除' } })
   try {
     const result = await api.appRuntimeRemove(root, definition.id, definition.revision)
@@ -215,12 +213,6 @@ export async function removeApplication(definition: ApplicationDefinition): Prom
     }
   }
 }
-
-export function openApplicationEditor(editor: ApplicationEditor, generation: number, opener?: HTMLElement): void {
-  if (hasIpc && state.root && generation === state.generation) publish({ editor, editorFocus: opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) })
-}
-
-export function closeApplicationEditor(): void { publish({ editor: null, editorFocus: null }) }
 
 export function useApplications(): ApplicationProjection {
   const snapshot = useSyncExternalStore(
@@ -261,10 +253,3 @@ export function setApplicationDockHeight(height: number): void {
   publish({ dockHeight: height })
   writePreferences()
 }
-export async function runConfiguredApplication(id: string, action: 'start' | 'stop' | 'restart', generation: number): Promise<void> {
-  if (generation !== state.generation) return
-  const app = state.apps.find((candidate) => candidate.definition.id === id)
-  if (app) await runApplication(app, action, generation)
-}
-
-export function applicationById(id: string): ApplicationSummary | null { return state.apps.find((app) => app.definition.id === id) ?? null }

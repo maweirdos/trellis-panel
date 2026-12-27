@@ -1,8 +1,8 @@
 import './open-artifact.css'
-import { BarChart3, Clapperboard, FileText, Globe, Layers, LayoutGrid, Palette, Presentation, Table2 } from 'lucide-react'
+import { BarChart3, Check, ChevronRight, Clapperboard, FileText, Globe, Layers, LayoutGrid, Palette, Presentation, Table2 } from 'lucide-react'
 import { useState, type JSX } from 'react'
 import { api } from '@/api'
-import { Button, Modal } from '@/my/ui'
+import { Button, DisclosureGrid, LoadingState, Modal } from '@/my/ui'
 import {
   OPEN_ARTIFACT_TYPE_CATALOG,
   type OpenArtifactBuiltinTypeId,
@@ -50,7 +50,19 @@ export function OpenArtifactCreateModal({
 
   const coreTypes = OPEN_ARTIFACT_TYPE_CATALOG.filter((item) => item.core)
   const extendedTypes = OPEN_ARTIFACT_TYPE_CATALOG.filter((item) => !item.core)
-  const visibleTypes = showExtended ? [...coreTypes, ...extendedTypes] : coreTypes
+  const selectedExtended = extendedTypes.find(item => item.id === selectedType)
+  const typeOption = (item: typeof OPEN_ARTIFACT_TYPE_CATALOG[number]): JSX.Element => {
+    const Icon = ICON_BY_TYPE[item.id]
+    const selected = item.id === selectedType
+    return (
+      <button key={item.id} type="button" role="radio" aria-checked={selected}
+        className="oa-type-card" onClick={() => setSelectedType(item.id)}>
+        <span className="oa-type-icon-tile" aria-hidden="true"><Icon size={15} /></span>
+        <span className="my-item-title">{item.label}</span>
+        <Check size={14} className={`ml-auto shrink-0 ${selected ? 'my-check-draw' : 'invisible'}`} aria-hidden="true" />
+      </button>
+    )
+  }
 
   const submit = async (): Promise<void> => {
     if (!api.openArtifact || submitting) return
@@ -76,14 +88,9 @@ export function OpenArtifactCreateModal({
   }
 
   return (
-    <Modal open placement="center" onClose={onClose} ariaLabel="新建 Open Artifact 产物" width="min(640px, calc(100vw - 32px))">
-      <div className="flex flex-col gap-4 p-6">
-        <div className="flex flex-col gap-1">
-          <h2 className="m-0 text-my-md font-medium text-my-primary">新建交互产物（/artifacts）</h2>
-          <p className="m-0 my-item-description">
-            基于 Open Artifact 本地运行态创建，完整支持实时预览、元素批注与多格式导出。
-          </p>
-        </div>
+    <Modal open placement="center" onClose={onClose} ariaLabel="新建交互产物" width="min(640px, calc(100vw - 32px))">
+      <div className="my-modal-content my-scrollbar flex flex-col gap-4">
+        <h2 className="m-0 text-my-md font-medium text-my-primary">新建交互产物</h2>
 
         <div className="flex flex-col gap-1.5">
           <label htmlFor="oa-create-title" className="pl-0.5 text-my-xs font-medium text-my-secondary">
@@ -109,36 +116,23 @@ export function OpenArtifactCreateModal({
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <span className="pl-0.5 text-my-xs font-medium text-my-secondary">选择产物类型</span>
-            <button
-              type="button"
-              className="text-my-xs text-my-secondary hover:text-my-primary"
-              onClick={() => setShowExtended((prev) => !prev)}
-            >
-              {showExtended ? '收起扩展类型' : `展开全部 ${OPEN_ARTIFACT_TYPE_CATALOG.length} 类工具`}
-            </button>
+            <Button size="sm" variant="ghost" className="shrink-0" aria-expanded={showExtended} onClick={() => setShowExtended(prev => !prev)}>
+              <ChevronRight size={12} className="my-disclosure-chevron" data-open={showExtended} />
+              更多类型
+            </Button>
           </div>
-          <div className="oa-create-grid" role="radiogroup" aria-label="产物类型">
-            {visibleTypes.map((item) => {
-              const Icon = ICON_BY_TYPE[item.id]
-              const selected = item.id === selectedType
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  data-selected={selected ? 'true' : undefined}
-                  className="oa-type-card"
-                  onClick={() => setSelectedType(item.id)}
-                >
-                  <span className="oa-type-icon-tile" aria-hidden="true">
-                    <Icon size={15} />
-                  </span>
-                  <span className="my-item-title">{item.label}</span>
-                  <span className="my-item-description">{item.description}</span>
-                </button>
-              )
-            })}
+          <div role="radiogroup" aria-label="产物类型">
+            <div className="oa-create-grid">
+              {coreTypes.map(typeOption)}
+              {!showExtended && selectedExtended && typeOption(selectedExtended)}
+            </div>
+            <DisclosureGrid open={showExtended}>
+              <div className="oa-create-grid pt-2.5">
+                {extendedTypes.map(item => !showExtended && item === selectedExtended
+                  ? <span key={item.id} aria-hidden="true" />
+                  : typeOption(item))}
+              </div>
+            </DisclosureGrid>
           </div>
         </div>
 
@@ -149,11 +143,12 @@ export function OpenArtifactCreateModal({
         )}
 
         <div className="flex items-center justify-end gap-2 pt-1">
+          {submitting && <LoadingState delayed layout="inline" label="正在创建" />}
           <Button type="button" size="sm" variant="ghost" disabled={submitting} onClick={onClose}>
             取消
           </Button>
           <Button type="button" size="sm" variant="primary" disabled={submitting} onClick={() => void submit()}>
-            {submitting ? '正在创建并启动画布…' : '创建并打开'}
+            创建并打开
           </Button>
         </div>
       </div>

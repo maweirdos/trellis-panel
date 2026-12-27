@@ -17,7 +17,8 @@ import {
 } from 'react'
 import { api, hasIpc } from '@/api'
 import { projectNameFromPath, projectRootKey } from '@/my/navigation'
-import { Button, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, EmptyState, LazyStage, SearchInput, Tooltip } from '@/my/ui'
+import { useInteractionActive } from '@/utils/interaction-scope'
+import { Button, DisclosureGrid, Dropdown, DropdownDivider, DropdownHeader, DropdownItem, EmptyState, LazyStage, SearchInput, Tooltip } from '@/my/ui'
 import type { GitHistoryUncommitted } from '@shared/git-readonly'
 import type { GitWorkspaceSnapshot } from '@shared/git-workspace'
 import type { TaskExecutionChildRepoKind, TaskExecutionRepoInspection } from '@shared/task-execution-session'
@@ -151,6 +152,7 @@ function RepoTreeDropdown({
   }
 
   const normalizedQuery = query.trim().toLowerCase()
+  const showChildren = Boolean(normalizedQuery) || treeExpanded
   const matchesEntry = (entry: RepoTreeEntry): boolean =>
     !normalizedQuery ||
     entry.name.toLowerCase().includes(normalizedQuery) ||
@@ -205,7 +207,7 @@ function RepoTreeDropdown({
       placement="bottom"
       gap={6}
       width={360}
-      onOpenChange={(open) => { if (!open) setQuery('') }}
+      className="my-git-repo-anchor"
       trigger={({ open, toggle }) => (
         <button
           type="button"
@@ -214,7 +216,10 @@ function RepoTreeDropdown({
           aria-expanded={open}
           aria-haspopup="menu"
           title={activeRoot ?? umbrellaRoot ?? undefined}
-          onClick={toggle}
+          onClick={() => {
+            if (!open) setQuery('')
+            toggle()
+          }}
         >
           {isWorktree ? (
             <GitBranch size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
@@ -226,7 +231,7 @@ function RepoTreeDropdown({
           {isWorktree && <span className="my-git-count-pill">工作树</span>}
           <ChevronDown
             size={12}
-            className={clsx('shrink-0 text-my-icon-tertiary transition-transform', open && 'rotate-180')}
+            className={clsx('shrink-0 text-my-icon-tertiary transition-transform duration-fast ease-out', open && 'rotate-180')}
             aria-hidden="true"
           />
         </button>
@@ -259,18 +264,20 @@ function RepoTreeDropdown({
                         isParentSelected && 'is-selected'
                       )}
                       role="treeitem"
-                      aria-expanded={normalizedQuery ? true : treeExpanded}
+                      aria-expanded={showChildren}
                     >
                       <button
                         type="button"
                         className="my-git-repo-tree-toggle"
-                        aria-label={treeExpanded ? '折叠子仓库' : '展开子仓库'}
+                        aria-expanded={showChildren}
+                        aria-label={showChildren ? '折叠子仓库' : '展开子仓库'}
+                        disabled={Boolean(normalizedQuery)}
                         onClick={(e) => {
                           e.stopPropagation()
                           setTreeExpanded((v) => !v)
                         }}
                       >
-                        {normalizedQuery || treeExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        <ChevronRight className="my-git-tree-chevron" size={12} aria-hidden="true" />
                       </button>
                       <button
                         type="button"
@@ -301,12 +308,11 @@ function RepoTreeDropdown({
                     <button
                       type="button"
                       className="my-git-repo-tree-folder"
-                      aria-expanded={normalizedQuery ? true : treeExpanded}
+                      aria-expanded={showChildren}
+                      disabled={Boolean(normalizedQuery)}
                       onClick={() => setTreeExpanded((v) => !v)}
                     >
-                      <span className="my-git-tree-chevron" aria-hidden="true">
-                        {normalizedQuery || treeExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                      </span>
+                      <ChevronRight className="my-git-tree-chevron" size={12} aria-hidden="true" />
                       <Folder size={13} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
                       <span className="min-w-0 flex-1 truncate text-my-xs font-medium text-my-secondary">
                         {umbrellaName ?? '多仓目录'}
@@ -316,7 +322,11 @@ function RepoTreeDropdown({
                   )}
 
                   {/* Indented child repositories */}
-                  {(normalizedQuery || treeExpanded) && filteredChildren.length > 0 && (
+                  <DisclosureGrid
+                    mode="flow"
+                    open={showChildren && filteredChildren.length > 0}
+                    animated={!normalizedQuery && filteredChildren.length <= 40}
+                  >
                     <div className="my-git-repo-tree-children" role="group">
                       {filteredChildren.map((child) => {
                         const selected = activeRoot !== null && projectRootKey(child.path) === projectRootKey(activeRoot)
@@ -350,7 +360,7 @@ function RepoTreeDropdown({
                         )
                       })}
                     </div>
-                  )}
+                  </DisclosureGrid>
                 </div>
                 {(worktrees.length > 0 || spaceRepos.length > 0 || recentRepos.length > 0) && <DropdownDivider />}
               </>
@@ -505,7 +515,7 @@ function GitViewTabs({
   onChange: (next: GitWorkbenchTab) => void
 }): JSX.Element {
   const trackRef = useRef<HTMLDivElement>(null)
-  const measuredOnce = useRef(false)
+  const previousTab = useRef(active)
   const [pill, setPill] = useState<{ x: number; w: number; ready: boolean; instant: boolean }>({
     x: 0,
     w: 0,
@@ -517,8 +527,16 @@ function GitViewTabs({
 
   useLayoutEffect(() => {
     const track = trackRef.current
+    if (active !== previousTab.current && document.activeElement === document.body && track && !track.closest('[hidden], [inert]')) {
+      track.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true })
+    }
+    previousTab.current = active
+  }, [active])
+
+  useLayoutEffect(() => {
+    const track = trackRef.current
     if (!track) return
-    const sync = (instantOverride?: boolean): void => {
+    const sync = (resized = false): void => {
       const selected = track.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')
       if (!selected) {
         setPill((prev) => (prev.ready ? { ...prev, ready: false } : prev))
@@ -526,27 +544,27 @@ function GitViewTabs({
       }
       const x = selected.offsetLeft
       const w = selected.offsetWidth
-      const instant = instantOverride ?? !measuredOnce.current
-      measuredOnce.current = true
       setPill((prev) =>
-        prev.x === x && prev.w === w && prev.ready && prev.instant === instant
+        prev.ready && prev.x === x && prev.w === w
           ? prev
-          : { x, w, ready: true, instant }
+          : { x, w, ready: true, instant: resized || !prev.ready }
       )
     }
     sync()
     const observer = new ResizeObserver(() => sync(true))
     observer.observe(track)
+    for (const tab of track.querySelectorAll('[role="tab"]')) observer.observe(tab)
     return () => observer.disconnect()
   }, [signature])
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || event.key === 'Home' || event.key === 'End') {
-      event.preventDefault()
-      if (event.key === 'Home') onChange('history')
-      else if (event.key === 'End') onChange('workspace')
-      else onChange(active === 'history' ? 'workspace' : 'history')
-    }
+    if (event.altKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing) return
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+    event.preventDefault()
+    const tabs = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+    const first = event.key === 'Home' || (event.key !== 'End' && active === 'workspace')
+    tabs[first ? 0 : 1].focus({ preventScroll: true })
+    onChange(first ? 'history' : 'workspace')
   }
 
   return (
@@ -568,6 +586,7 @@ function GitViewTabs({
         type="button"
         role="tab"
         aria-selected={active === 'history'}
+        tabIndex={active === 'history' ? 0 : -1}
         className={clsx(
           'my-control my-control-sm my-git-view-tab',
           active === 'history' && 'is-active'
@@ -585,6 +604,7 @@ function GitViewTabs({
         type="button"
         role="tab"
         aria-selected={active === 'workspace'}
+        tabIndex={active === 'workspace' ? 0 : -1}
         className={clsx(
           'my-control my-control-sm my-git-view-tab',
           active === 'workspace' && 'is-active'
@@ -619,6 +639,8 @@ export function GitWorkbench({
   onOpenTask,
   onClose
 }: GitWorkbenchProps): JSX.Element {
+  const interactive = useInteractionActive()
+  const shellRef = useRef<HTMLDivElement>(null)
   const [tab, setTab] = useState<GitWorkbenchTab>(initialTab)
   const [headerTrailingHost, setHeaderTrailingHost] = useState<HTMLDivElement | null>(null)
   const [activeRepoPath, setActiveRepoPath] = useState<string | null>(root)
@@ -946,9 +968,10 @@ export function GitWorkbench({
 
   // Non-conflicting IDEA-style keyboard shortcuts while viewing the Git workbench.
   useEffect(() => {
-    if (!effectiveRepoPath || !hasIpc || quickDialog) return
+    if (!interactive || !effectiveRepoPath || !hasIpc || quickDialog) return
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey)) return
+      if (event.defaultPrevented || event.isComposing || event.repeat || !(event.ctrlKey || event.metaKey)) return
+      if (!shellRef.current || shellRef.current.closest('[hidden], [inert]')) return
       const target = event.target as HTMLElement | null
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return
       const key = event.key.toLowerCase()
@@ -965,7 +988,7 @@ export function GitWorkbench({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [effectiveRepoPath, quickDialog])
+  }, [interactive, effectiveRepoPath, quickDialog])
 
   if (!hasIpc) {
     return (
@@ -1010,7 +1033,7 @@ export function GitWorkbench({
   }
 
   return (
-    <div className="my-git-workbench-shell">
+    <div ref={shellRef} className="my-git-workbench-shell">
       <div
         className={clsx(
           'my-git-history-root',
@@ -1082,6 +1105,7 @@ export function GitWorkbench({
         <LazyStage variant="subview" revealKey={tab} className="min-h-0 flex-1">
           {tab === 'history' ? (
             <HistoryView
+              key={activeRepoKey}
               root={effectiveRepoPath}
               mode={mode}
               frameless={frameless}
@@ -1100,6 +1124,7 @@ export function GitWorkbench({
             />
           ) : (
             <WorkspaceView
+              key={activeRepoKey}
               root={effectiveRepoPath}
               mode={mode}
               frameless={frameless}

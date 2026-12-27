@@ -8,6 +8,7 @@ import { useApp } from '@/store'
 import { useInteractionGuard } from '@/utils/interaction-scope'
 import type { CodeTaskActionValue, CodeTaskSummary, ComposerCodeTaskSelection } from '@shared/conversation/code-task-action'
 import type { ComposerTaskSection } from './ComposerAddMenu'
+import { TaskLinkResult } from './TaskLinkResult'
 
 interface CodeTaskActionsInput {
   readonly root: string
@@ -345,7 +346,7 @@ function CodeTaskDialog({
   return <Modal open placement="center" ariaLabel={title} onClose={onClose} width={480}>
     <div className="space-y-4 p-4">
       <h2 className="my-item-title">{title}</h2>
-      {value?.state === 'bound' ? <p role="status">已关联任务 {value.title}</p>
+      {value?.state === 'bound' ? <TaskLinkResult task={value.title} animate />
         : <>
           <Select
             ariaLabel="本地工程任务"
@@ -356,7 +357,6 @@ function CodeTaskDialog({
             emptyContent={listIssue || '当前工程没有可用本地任务。'}
           />
           {truncated && <p className="my-item-description">任务较多，仅显示前 200 个。</p>}
-          {!threadId && <p className="my-item-description">发送首条消息并确认受理后，才会关联所选任务。</p>}
           <Button variant="primary" disabled={busy || Boolean(attempt) || !selected} onClick={submit}>
             {threadId ? '确认关联' : '发送后关联'}
           </Button>

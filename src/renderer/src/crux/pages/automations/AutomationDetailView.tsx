@@ -20,7 +20,7 @@ import { confirmDialog } from '@/components/Dialogs'
 import { openFocusedConversationInHome } from '@/crux/execution/navigation'
 import { statusDisplayName, useCrux } from '@/crux/store'
 import { Field, Select, inputClass, textareaClass } from '@/crux/ui'
-import { Button, DisclosureGrid, Dropdown, DropdownItem, Switch, Tooltip } from '@/my/ui'
+import { Button, DisclosureGrid, Dropdown, DropdownItem, Segmented, Switch, Tooltip } from '@/my/ui'
 import type {
   CruxAgent,
   CruxAutomation,
@@ -459,7 +459,7 @@ export function AutomationDetailView({
   const elapsedMs = liveRun ? Math.max(0, runtime.nowMs - Date.parse(liveRun.startedAt)) : 0
 
   return (
-    <div className="auto-detail-shell">
+    <div className="auto-detail-shell my-stream-reveal">
       {/* 顶部操作条 */}
       <header className="auto-detail-bar">
         <Button variant="ghost" size="sm" onClick={onBack}>
@@ -649,15 +649,14 @@ export function AutomationDetailView({
                 </span>
               </header>
               <div className="auto-section-body space-y-4">
-                <div className="my-segmented my-segmented-sm w-fit" role="tablist" aria-label="触发类型">
+                <Segmented value={draft.triggerKind} size="sm" ariaLabel="触发类型" className="my-scrollbar max-w-full overflow-x-auto whitespace-nowrap">
                   {TRIGGER_KIND_OPTIONS.map((opt) => {
                     const active = draft.triggerKind === opt.value
                     return (
                       <button
                         key={opt.value}
                         type="button"
-                        role="tab"
-                        aria-selected={active}
+                        aria-pressed={active}
                         onClick={() => {
                           patch('triggerKind', opt.value)
                           if (opt.value === 'task_status' && !statuses.some((s) => s.id === draft.triggerValue)) {
@@ -666,13 +665,13 @@ export function AutomationDetailView({
                             patch('triggerValue', '@review')
                           }
                         }}
-                        className={`my-segment ${active ? 'is-active' : ''}`}
+                        className="my-segment my-segment-label"
                       >
                         {opt.label}
                       </button>
                     )
                   })}
-                </div>
+                </Segmented>
 
                 {draft.triggerKind === 'schedule' ? (
                   <ScheduleBuilder
@@ -783,7 +782,7 @@ export function AutomationDetailView({
                 </header>
                 <div className="auto-section-body space-y-4">
                   {/* 工作目录 */}
-                  <div className="space-y-2">
+                  <div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="my-item-title">工作目录</div>
@@ -791,30 +790,28 @@ export function AutomationDetailView({
                           文档梳理选托管工作区；代码检查、跑测试或改仓库选本机项目目录。
                         </div>
                       </div>
-                      <div className="my-segmented my-segmented-sm" role="tablist" aria-label="工作目录模式">
+                      <Segmented value={draft.workspaceMode} size="sm" ariaLabel="工作目录模式">
                         <button
                           type="button"
-                          role="tab"
-                          aria-selected={draft.workspaceMode === 'managed'}
+                          aria-pressed={draft.workspaceMode === 'managed'}
                           onClick={() => patch('workspaceMode', 'managed')}
-                          className={`my-segment ${draft.workspaceMode === 'managed' ? 'is-active' : ''}`}
+                          className="my-segment my-segment-label"
                         >
                           托管工作区
                         </button>
                         <button
                           type="button"
-                          role="tab"
-                          aria-selected={draft.workspaceMode === 'repo'}
+                          aria-pressed={draft.workspaceMode === 'repo'}
                           onClick={() => patch('workspaceMode', 'repo')}
-                          className={`my-segment ${draft.workspaceMode === 'repo' ? 'is-active' : ''}`}
+                          className="my-segment my-segment-label"
                         >
                           本机项目目录
                         </button>
-                      </div>
+                      </Segmented>
                     </div>
 
-                    {draft.workspaceMode === 'repo' && (
-                      <div className="space-y-2">
+                    <DisclosureGrid open={draft.workspaceMode === 'repo'}>
+                      <div className="space-y-2 pt-2">
                         <div className="flex items-center gap-2">
                           <input
                             className={`${inputClass} flex-1 font-mono text-my-xs`}
@@ -846,7 +843,8 @@ export function AutomationDetailView({
                                 type="button"
                                 title={dir}
                                 onClick={() => patch('workingDirectory', dir)}
-                                className={`auto-dir-chip ${draft.workingDirectory === dir ? 'is-selected' : ''}`}
+                                aria-pressed={draft.workingDirectory === dir}
+                                className="auto-dir-chip"
                               >
                                 {basenameOf(dir)}
                               </button>
@@ -854,7 +852,7 @@ export function AutomationDetailView({
                           </div>
                         )}
                       </div>
-                    )}
+                    </DisclosureGrid>
                   </div>
 
                   {/* 引擎与模型 */}
@@ -887,7 +885,7 @@ export function AutomationDetailView({
                               disabled={runtime.enginesLoading}
                               onClick={() => void runtime.refreshEngines(engineQueryCwd, true)}
                             >
-                              <RefreshCw size={13} className={runtime.enginesLoading ? 'animate-spin' : undefined} />
+                              <RefreshCw size={13} className={runtime.enginesLoading ? 'motion-safe:animate-spin' : undefined} />
                             </Button>
                           </Tooltip>
                         </div>
@@ -977,7 +975,7 @@ export function AutomationDetailView({
                   </div>
 
                   {/* 会话策略与超时 */}
-                  <div className="space-y-3 border-t border-my-line pt-3.5">
+                  <div className="border-t border-my-line pt-3.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="my-item-title">会话策略</div>
@@ -985,30 +983,28 @@ export function AutomationDetailView({
                           每次新建会话可避免历史干扰；复用同一会话适合持续日报或周报追踪。
                         </div>
                       </div>
-                      <div className="my-segmented my-segmented-sm" role="tablist" aria-label="会话策略">
+                      <Segmented value={draft.threadMode} size="sm" ariaLabel="会话策略">
                         <button
                           type="button"
-                          role="tab"
-                          aria-selected={draft.threadMode === 'new_thread'}
+                          aria-pressed={draft.threadMode === 'new_thread'}
                           onClick={() => patch('threadMode', 'new_thread')}
-                          className={`my-segment ${draft.threadMode === 'new_thread' ? 'is-active' : ''}`}
+                          className="my-segment my-segment-label"
                         >
                           每次新建会话
                         </button>
                         <button
                           type="button"
-                          role="tab"
-                          aria-selected={draft.threadMode === 'continue'}
+                          aria-pressed={draft.threadMode === 'continue'}
                           onClick={() => patch('threadMode', 'continue')}
-                          className={`my-segment ${draft.threadMode === 'continue' ? 'is-active' : ''}`}
+                          className="my-segment my-segment-label"
                         >
                           复用同一会话
                         </button>
-                      </div>
+                      </Segmented>
                     </div>
 
-                    {existing?.boundThreadId && draft.threadMode === 'continue' && !draft.clearBoundThread && (
-                      <div className="flex items-center justify-between gap-2 rounded-my-base bg-my-layer-3 px-3 py-2 text-my-xs text-my-secondary">
+                    <DisclosureGrid open={Boolean(existing?.boundThreadId && draft.threadMode === 'continue' && !draft.clearBoundThread)}>
+                      <div className="mt-3 flex items-center justify-between gap-2 rounded-my-base bg-my-layer-3 px-3 py-2 text-my-xs text-my-secondary">
                         <span className="truncate">当前已绑定续聊会话，下次运行将继续追加到该线程。</span>
                         <Button
                           size="sm"
@@ -1019,9 +1015,9 @@ export function AutomationDetailView({
                           <span>解绑重开</span>
                         </Button>
                       </div>
-                    )}
+                    </DisclosureGrid>
 
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <Field label="单次超时上限" hint="超时自动中止，防止无人值守卡死">
                         <Select
                           className="w-full"
@@ -1035,8 +1031,8 @@ export function AutomationDetailView({
                       </Field>
                     </div>
 
-                    {isEventTrigger && (
-                      <div className="flex items-center justify-between gap-3">
+                    <DisclosureGrid open={isEventTrigger}>
+                      <div className="mt-3 flex items-center justify-between gap-3">
                         <div>
                           <div className="my-item-title">自动写回任务评论</div>
                           <div className="my-item-description">执行完成后把 Agent 结论摘要回写到触发任务的评论区。</div>
@@ -1047,9 +1043,9 @@ export function AutomationDetailView({
                           onChange={(on) => patch('writeBackTaskComment', on)}
                         />
                       </div>
-                    )}
+                    </DisclosureGrid>
 
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="mt-3 flex items-center justify-between gap-3">
                       <div>
                         <div className="my-item-title">结果推送收件箱</div>
                         <div className="my-item-description">执行完成、失败或超时后在收件箱生成可追溯条目。</div>

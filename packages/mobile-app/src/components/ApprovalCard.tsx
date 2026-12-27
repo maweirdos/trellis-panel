@@ -1,7 +1,7 @@
 import { AlertTriangle, Check, ChevronRight, ShieldAlert, X } from 'lucide-react'
 import { useMemo, useState, type JSX } from 'react'
 import { assessApprovalRisk, formatApprovalPresentation } from '@mobile/lib/approvalRisk'
-import { formatRelativeTime, middleTruncate } from '@mobile/lib/format'
+import { formatRelativeTime } from '@mobile/lib/format'
 import { haptics } from '@mobile/native/bridge'
 import type {
   ConversationRuntimeQuestion,
@@ -202,17 +202,17 @@ export function ApprovalCard({
   const isHighRisk = risk.level === 'high'
 
   return (
-    <div className="mobile-approval-card" data-risk={isHighRisk ? 'high' : 'normal'}>
+    <div className="mobile-approval-card my-decision-enter" data-risk={isHighRisk ? 'high' : 'normal'}>
       {/* Header row with thread link when rendered in cross-project inbox */}
       {!compact && (item.threadTitle || item.projectName) && (
         <div className="flex items-center justify-between gap-2">
           <button
             type="button"
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+            className="mobile-inline-action min-w-0 flex-1 text-left"
             onClick={() => onOpenThread?.(item.threadId)}
           >
             {item.projectName && (
-              <span className="mobile-status-pill shrink-0">{middleTruncate(item.projectName, 18)}</span>
+              <span className="mobile-status-pill max-w-[50%]"><span className="truncate">{item.projectName}</span></span>
             )}
             <span className="truncate text-my-xs text-my-secondary">
               {item.threadTitle || '打开会话'}
@@ -243,12 +243,11 @@ export function ApprovalCard({
             </span>
           </div>
         </div>
-        <span
-          className="mobile-status-pill shrink-0"
-          data-tone={item.kind === 'user-input' ? 'info' : isHighRisk ? 'danger' : 'warning'}
-        >
-          {item.kind === 'user-input' ? '待回复' : isHighRisk ? risk.categoryLabel ?? '高危操作' : '待审批'}
-        </span>
+        {!isHighRisk && (
+          <span className="mobile-status-pill shrink-0" data-tone={item.kind === 'user-input' ? 'info' : 'warning'}>
+            {item.kind === 'user-input' ? '待回复' : '待审批'}
+          </span>
+        )}
       </div>
 
       {/* High-risk warning banner (tinted surface, ZERO colored left border) */}
@@ -296,10 +295,9 @@ export function ApprovalCard({
               {optionLayout.secondaryAllows.map((opt) =>
                 isHighRisk ? (
                   <HoldToConfirmButton
-                    key={`${opt.decision}:${opt.optionId ?? opt.label}`}
+                    key={`${item.requestId}:${opt.decision}:${opt.optionId ?? opt.label}`}
                     variant="outline"
                     disabled={submitting}
-                    holdDurationMs={420}
                     confirmHint="按住 0.4s 确认"
                     onConfirm={() => void submitDecision(opt)}
                   >
@@ -319,9 +317,9 @@ export function ApprovalCard({
 
               {isHighRisk ? (
                 <HoldToConfirmButton
+                  key={item.requestId}
                   variant="danger"
                   disabled={submitting}
-                  holdDurationMs={420}
                   confirmHint="按住 0.4s 放行高危操作"
                   onConfirm={() => void submitDecision(optionLayout.acceptOnce)}
                 >
@@ -340,11 +338,6 @@ export function ApprovalCard({
               )}
             </div>
           </div>
-          {isHighRisk && (
-            <div className="text-right text-my-2xs text-my-tertiary">
-              高危操作需长按 0.4 秒放行，防止单手误触
-            </div>
-          )}
         </div>
       )}
 
@@ -370,7 +363,6 @@ export function ApprovalCard({
                           key={choice.value}
                           type="button"
                           className="mobile-sheet-option border border-my-line"
-                          data-selected={selected ? 'true' : undefined}
                           aria-pressed={selected}
                           onClick={() => {
                             haptics.impactLight()
@@ -392,7 +384,7 @@ export function ApprovalCard({
                               </span>
                             )}
                           </span>
-                          {selected && <Check size={15} className="shrink-0 text-my-primary" aria-hidden="true" />}
+                          <Check size={15} className="mobile-option-check" aria-hidden="true" />
                         </button>
                       )
                     })}

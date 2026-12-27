@@ -75,10 +75,6 @@
   flex-direction: column;
 }
 
-.my-root .conversation-command-list-wrap[data-ready='true'] {
-  transition: height 170ms var(--my-ease-out);
-}
-
 .my-root [data-composer-command-drawer] [data-slot='command-list'] {
   display: block;
   min-height: 0;
@@ -103,29 +99,8 @@
   padding: var(--my-space-6);
 }
 
-/* Sliding highlight pill matching Tabs / Segmented spring feel */
-.my-root .conversation-command-pill {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 0;
-  border-radius: var(--my-control-radius);
+.my-root .conversation-command-list-inner > .my-glide-pill {
   background: color-mix(in oklab, var(--my-txt-primary) 8.5%, transparent);
-  pointer-events: none;
-  opacity: 0;
-  transition:
-    transform 150ms var(--my-ease-spring),
-    width 150ms var(--my-ease-spring),
-    height 150ms var(--my-ease-spring),
-    opacity var(--my-motion-fast) var(--my-ease-out);
-}
-
-.my-root .conversation-command-pill[data-ready='true'] {
-  opacity: 1;
-}
-
-.my-root .conversation-command-pill[data-instant='true'] {
-  transition: opacity var(--my-motion-fast) var(--my-ease-out);
 }
 
 .conversation-command-section {
@@ -345,7 +320,7 @@
 }
 
 .my-root [data-composer-command-tooltip][data-state='closing'] {
-  animation: my-tooltip-out var(--my-dur-micro) var(--my-ease-exit) both;
+  animation: my-tooltip-out var(--my-motion-exit) var(--my-ease-exit) both;
 }
 
 .my-root [data-composer-command-tooltip][data-placed='true'][data-state='open'] {
@@ -358,7 +333,7 @@
   display: flex;
   flex-direction: column;
   gap: var(--my-space-3);
-  animation: my-composer-tooltip-swap 115ms var(--my-ease-out) backwards;
+  animation: my-composer-tooltip-swap var(--my-dur-micro) var(--my-ease-out) backwards;
 }
 
 .conversation-command-tooltip-head {
@@ -404,8 +379,6 @@
     animation: none !important;
   }
 
-  .my-root .conversation-command-list-wrap,
-  .my-root .conversation-command-pill,
   .my-root .conversation-command-icon,
   .my-root [data-composer-command-tooltip],
   .my-root [data-composer-command-drawer] [data-slot='command-item'],

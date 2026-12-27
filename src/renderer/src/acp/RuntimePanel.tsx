@@ -17,16 +17,22 @@ import {
 import { RuntimeConnectionIcon } from './runtime-status'
 import { publishRuntimeInventorySnapshot, useRuntimeInventoryRefresh } from './useRuntimeInventoryRefresh'
 
-function RuntimeInspectDisclosure({ header, open: controlledOpen, onToggle, children }: { header: ReactNode; open?: boolean; onToggle?: () => void; children: ReactNode }): JSX.Element {
+function RuntimeInspectDisclosure({ header, open: controlledOpen, onToggle, animated, children }: {
+  header: ReactNode
+  open?: boolean
+  onToggle?: () => void
+  animated: boolean
+  children: ReactNode
+}): JSX.Element {
   const [localOpen, setLocalOpen] = useState(false)
   const isOpen = controlledOpen !== undefined ? controlledOpen : localOpen
   const toggle = onToggle ?? (() => setLocalOpen((v) => !v))
   return <div className="runtime-engine-inspect">
     <button type="button" className="inline-flex w-fit max-w-full items-center gap-[var(--my-space-6)] py-[var(--my-space-6)] rounded-my-base text-left transition-colors hover:text-my-primary" aria-expanded={isOpen} onClick={toggle}>
       {header}
-      <ChevronDown size={13} className={`shrink-0 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+      <ChevronDown size={13} className={`shrink-0 transition-transform duration-disclosure ease-standard ${isOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
     </button>
-    <DisclosureGrid open={isOpen}>{children}</DisclosureGrid>
+    <DisclosureGrid open={isOpen} animated={animated}>{children}</DisclosureGrid>
   </div>
 }
 
@@ -73,7 +79,7 @@ function withoutCommandId(reason: string, commandId?: string): string {
 
 function RuntimeFeedbackDetails({ commandId }: { commandId?: string }): JSX.Element | null {
   if (!commandId) return null
-  return <RuntimeInspectDisclosure header={<><Terminal size={13} aria-hidden="true" /><span>诊断详情</span></>}>
+  return <RuntimeInspectDisclosure animated header={<><Terminal size={13} aria-hidden="true" /><span>诊断详情</span></>}>
     <dl className="runtime-engine-fields"><div><dt>命令 ID</dt><dd><code>{commandId}</code></dd></div></dl>
   </RuntimeInspectDisclosure>
 }
@@ -500,13 +506,14 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
         const actionButton = (action: RuntimeAction, label: string, variant: 'primary' | 'outline' | 'ghost' = 'outline', setupIntent?: SetupIntent): JSX.Element => {
           const busy = pending === (action === 'refresh' || action === 'node' ? action : `${action}:${id}`)
           const Icon = action === 'setup' ? Download : action === 'test' ? PlugZap : action === 'refresh' ? RefreshCw : action === 'migration' ? ExternalLink : FolderOpen
-          const busyLabel = busy && action === 'setup' ? (setupIntent === 'upgrade' ? '升级中…' : setupIntent === 'reinstall' ? '重装中…' : '安装中…') : label
           return <Button size="sm" variant={variant} aria-busy={busy || undefined} aria-label={`${agent.name} · ${busy ? pendingActionLabel(action, pendingSetupIntent) : label}`} disabled={(controlsDisabled && !busy) || !hasIpc} aria-disabled={busy || undefined} onClick={() => { if (!busy) void run(action, id, setupIntent) }}>
-            {busy ? <Loader2 size={13} className={motionEnabled ? 'animate-spin' : undefined} aria-hidden="true" /> : <Icon size={13} aria-hidden="true" />} {busyLabel}
+            {busy ? <Loader2 size={13} className={motionEnabled ? 'animate-spin' : undefined} aria-hidden="true" /> : <Icon size={13} aria-hidden="true" />} {label}
           </Button>
         }
         const controls = (
-          <div key={`details:${id}`} id={controlsId} className="runtime-engine-controls" hidden={!open} role="region" aria-label={`${agent.name}设置`} ref={element => {
+          <DisclosureGrid key={`details:${id}`} open={open} className="runtime-engine-disclosure"
+            animated={motionEnabled && !(inspections[id]?.diagnostics && diagnostics.length > 40)}>
+          <div id={controlsId} className="runtime-engine-controls" role="region" aria-label={`${agent.name}设置`} ref={element => {
             if (element) detailRefs.current.set(id, element)
             else { rememberRemovedFocus(detailRefs.current.get(id), id); detailRefs.current.delete(id) }
           }}>
@@ -547,15 +554,15 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
               {details.descriptor?.catalogWarning && <p className="my-item-description">{details.descriptor.catalogWarning}</p>}
               {agent.health === 'auth_required' && !agent.openCodeServerConfigured && !details.error && <p className="my-item-description">{runtimeIssue(id, '需要登录')}</p>}
               {!agent.available && (!details.native || id === 'opencode') && agent.setupBlockedReason && <p className="my-item-description break-words">{agent.setupBlockedReason}</p>}
-              {details.refreshError && open && <FeedbackNotice variant="bar" title="刷新失败，当前显示上次的模型目录"
+              {details.refreshError && <FeedbackNotice variant="bar" title="刷新失败，当前显示上次的模型目录"
                 description={runtimeIssue(id, details.refreshError)} diagnostic={details.refreshError} />}
-              {details.error && open && <FeedbackNotice variant="bar" title={details.driver ? '模型目录读取失败' : '对话登记读取失败'}
+              {details.error && <FeedbackNotice variant="bar" title={details.driver ? '模型目录读取失败' : '对话登记读取失败'}
                 description={runtimeIssue(id, details.error)} diagnostic={details.error} />}
             </div>}
-            {unsupported && <RuntimeInspectDisclosure header={<><CircleAlert size={13} aria-hidden="true" /><span>停用说明</span></>}>
+            {unsupported && <RuntimeInspectDisclosure animated header={<><CircleAlert size={13} aria-hidden="true" /><span>停用说明</span></>}>
               <p className="runtime-engine-diagnostics">{agent.setupBlockedReason || '此自定义执行引擎已停用，无法启动或恢复。'}</p>
             </RuntimeInspectDisclosure>}
-            <RuntimeInspectDisclosure open={inspections[id]?.information ?? false} onToggle={() => setInspections(previous => ({ ...previous, [id]: { ...previous[id], information: !previous[id]?.information } }))} header={<><Terminal size={13} aria-hidden="true" /><span>运行信息</span></>}>
+            <RuntimeInspectDisclosure animated open={inspections[id]?.information ?? false} onToggle={() => setInspections(previous => ({ ...previous, [id]: { ...previous[id], information: !previous[id]?.information } }))} header={<><Terminal size={13} aria-hidden="true" /><span>运行信息</span></>}>
               <dl className="runtime-engine-fields">
                 <div><dt>实例</dt><dd><code>{id}</code></dd></div>
                 <div><dt>Node</dt><dd><code>{agent.nodePath ?? '未确认'}</code></dd></div>
@@ -570,10 +577,11 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
                 {agent.checkedAt !== undefined && <div><dt>检测时间</dt><dd>{new Date(agent.checkedAt).toLocaleString()}</dd></div>}
               </dl>
             </RuntimeInspectDisclosure>
-            {diagnostics.length > 0 && <RuntimeInspectDisclosure open={inspections[id]?.diagnostics ?? false} onToggle={() => setInspections(previous => ({ ...previous, [id]: { ...previous[id], diagnostics: !previous[id]?.diagnostics } }))} header={<><CircleAlert size={13} aria-hidden="true" /><span>检测记录</span><span className="runtime-engine-record-count tabular-nums">{diagnostics.length}</span></>}>
+            {diagnostics.length > 0 && <RuntimeInspectDisclosure animated={diagnostics.length <= 40} open={inspections[id]?.diagnostics ?? false} onToggle={() => setInspections(previous => ({ ...previous, [id]: { ...previous[id], diagnostics: !previous[id]?.diagnostics } }))} header={<><CircleAlert size={13} aria-hidden="true" /><span>检测记录</span><span className="runtime-engine-record-count tabular-nums">{diagnostics.length}</span></>}>
               <ul className="runtime-engine-diagnostics">{diagnostics.map((message, diagnosticIndex) => <li key={diagnosticIndex}>{message}</li>)}</ul>
             </RuntimeInspectDisclosure>}
           </div>
+          </DisclosureGrid>
         )
         const entry = (
         <div key={`header:${id}`} className="runtime-engine" data-column={index % columns} data-runtime-id={id} data-expanded={open} data-operating={rowAction || undefined} data-selected={overview && modelRuntimeId === id || undefined} ref={element => {
@@ -581,7 +589,7 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
           else { rememberRemovedFocus(rowRefs.current.get(id), id); rowRefs.current.delete(id) }
         }}>
           <div className="runtime-engine-heading">
-            <button type="button" className="runtime-engine-toggle" aria-expanded={open} aria-controls={controlsId}
+            <button type="button" className="runtime-engine-toggle" aria-expanded={open} aria-controls={open ? controlsId : undefined}
               onClick={() => { if (overview) selectEngine(id); setExpanded((previous) => overview ? { [id]: !open } : { ...previous, [id]: !open }) }}>
               <ToolBrandIcon brand={id === 'pi-acp' ? 'pi' : id} size={overview ? 24 : 32} />
               <span className="runtime-engine-identity">
@@ -593,7 +601,7 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
                 </span>
               </span>
               {!details.native && <RuntimeConnectionIcon agent={agent} decorative />}
-              <ChevronDown size={15} className="runtime-engine-chevron" aria-hidden="true" />
+              <ChevronRight size={15} className="my-disclosure-chevron text-my-tertiary" data-open={open} aria-hidden="true" />
             </button>
             {primaryAction && <div className="runtime-engine-primary" ref={element => {
               if (element) primaryRefs.current.set(id, element)
@@ -699,7 +707,7 @@ export function RuntimePanel({ agents, onChange, isCurrent, runtimeId, heading =
           </div>)}
           </div>
         </div>
-        <div className="runtime-overview-summary">
+        <div className="runtime-overview-summary my-subview-stage" key={modelRuntimeId}>
           <span className="my-item-title">{selectedAgent?.name}</span>
           <span className="my-item-description">{selectedBusy ? <RuntimeActivity label={selectedStatus} animating={motionEnabled} /> : selectedStatus}</span>
         </div>

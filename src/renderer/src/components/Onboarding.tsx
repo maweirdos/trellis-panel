@@ -34,7 +34,7 @@ export function Onboarding(): JSX.Element {
         </button>)}</div> : <div className="py-8 text-center"><FolderOpen size={28} className="mx-auto mb-3 text-my-icon-tertiary" /><p className="text-my-sm text-my-secondary">还没有打开过项目</p><p className="mt-2 text-my-xs text-my-tertiary">选择项目目录后，会在这里保留快捷入口。</p></div>}
         <div className="mt-6 border-t border-my-line pt-4 text-my-xs leading-relaxed text-my-secondary">
           <button type="button" aria-expanded={prepOpen} onClick={() => setPrepOpen((v) => !v)} className="flex cursor-pointer items-center gap-2 text-left text-my-primary transition-colors hover:text-my-primary">
-            <ChevronRight size={14} className={`shrink-0 transition-transform duration-150 ${prepOpen ? 'rotate-90' : ''}`} />本机项目准备
+            <ChevronRight size={14} className="my-disclosure-chevron" data-open={prepOpen} />本机项目准备
           </button>
           <DisclosureGrid open={prepOpen}><p className="mt-3">安装工程工具 <code className="rounded-my-base bg-my-layer-3 px-1 py-0.5 font-mono">{installProjectCli}</code>，在项目目录执行 <code className="rounded-my-base bg-my-layer-3 px-1 py-0.5 font-mono">{projectCli} init</code>。</p></DisclosureGrid>
         </div>

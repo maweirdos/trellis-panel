@@ -13,7 +13,7 @@ function DaemonCommandDisclosure({ commandId }: { commandId: string }): JSX.Elem
   const [open, setOpen] = useState(false)
   return <div className="w-full text-my-xs text-my-tertiary">
     <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left transition-colors hover:text-my-primary">
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
       <span>原命令</span>
     </button>
     <DisclosureGrid open={open}><p className="mt-2 break-all">{commandId}</p></DisclosureGrid>

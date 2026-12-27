@@ -10,13 +10,13 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { Onboarding } from './components/Onboarding'
 import { TitleBar } from './components/TitleBar'
 import { Toasts } from './components/Toasts'
-import { StartupContext, StartupContentCommit } from './daemon/StartupContext'
+import { StartupContext, StartupContentCommit, StartupContentRegion } from './daemon/StartupContext'
 import { ensureDaemonHealthSubscribed, notifyRendererDaemonIssue, shouldSuppressDaemonCascadeError, useDaemonHealth } from './daemon/useDaemonHealth'
 import { installDesktopIntentPrewarmHandlers } from './desktop-prewarm'
 import { ensureBrandCjkFontLoaded, readWindowTheme, UI_PREFERENCES_KEY } from './my/appearance'
 import { MyApp } from './my/layout/MyApp'
 import { preloadPage } from './my/layout/page-registry'
-import { setWindowFocusedState, setWindowMaximizedState, useWindowMotionState } from './my/motion'
+import { setWindowFocusedState, setWindowMaximizedState, usePresence, useWindowMotionState } from './my/motion'
 import { pageRequiresProject, projectRootKey } from './my/navigation'
 import { loadLastNavigationLocation } from './my/navigation-preferences'
 import { useMy } from './my/store'
@@ -27,6 +27,7 @@ import { subscribeProjectSnapshots } from './store/project-snapshot'
 import { useTerminalStore } from './terminal/store'
 import { useTrayWorkspace } from './tray/useTrayWorkspace'
 import { installRendererTidalGovernance } from './utils/memory-hygiene'
+import { InteractionScope } from './utils/interaction-scope'
 import { getReading } from './utils/reading'
 const OnboardingWizard = lazy(() => import('./onboarding/OnboardingWizard').then((module) => ({ default: module.OnboardingWizard })))
 const QuickTodoView = lazy(() => import('./components/QuickTodoView').then((module) => ({ default: module.QuickTodoView })))
@@ -38,7 +39,8 @@ function MainApp(): JSX.Element {
   useTrayWorkspace()
   const snapshot = useApp((s) => s.snapshot)
   const page = useApp((s) => s.page)
-  const viewerTabs = useApp((s) => s.viewerTabs)
+  const viewerOpen = useApp((s) => s.viewerTabs.length > 0)
+  const viewer = usePresence(viewerOpen)
   const showTask = useApp((s) => s.showTask)
   const pushToast = useApp((s) => s.pushToast)
   const inboxAdd = useApp((s) => s.inboxAdd)
@@ -148,7 +150,7 @@ function MainApp(): JSX.Element {
   const bootstrapping = hasIpc && !bootstrapped
 
   return (
-    <div className="flex min-h-0 flex-1">
+    <div className="relative flex min-h-0 flex-1">
       <LazyStage variant="page" loading={bootstrapping} animateOnlyAfterLoad>
         {!bootstrapping && (
           !snapshot && pageRequiresProject(page) && !(page === 'acp' && taskConversation)
@@ -156,7 +158,13 @@ function MainApp(): JSX.Element {
             : <MyApp />
         )}
       </LazyStage>
-      {!bootstrapping && snapshot && viewerTabs.length > 0 && <Suspense fallback={null}><ArtifactViewer projectName={snapshot.meta.name} /></Suspense>}
+      {!bootstrapping && snapshot && viewer.mounted && (
+        <InteractionScope key={snapshot.meta.root} active={viewerOpen}>
+          <Suspense fallback={null}>
+            <ArtifactViewer projectName={snapshot.meta.name} state={viewer.state} />
+          </Suspense>
+        </InteractionScope>
+      )}
     </div>
   )
 }
@@ -416,9 +424,14 @@ function AppWindow(): JSX.Element {
         <Toasts />
         <DialogHost />
         <Suspense fallback={null}><DaemonSettingsDialog /></Suspense>
-        <Modal open={onboardingOpen} fullScreen ariaLabel="首次设置" onClose={() => undefined}>
-          <LazyStage variant="page"><OnboardingWizard storageUnavailable={onboardingStorageUnavailable} onDefer={() => setOnboardingOpen(false)} onFinish={finishOnboarding} /></LazyStage>
-        </Modal>
+        <StartupContentRegion identity="onboarding" active={onboardingOpen}>
+          <Modal open={onboardingOpen} fullScreen ariaLabel="首次设置" onClose={() => undefined}>
+            <LazyStage variant="page">
+              <OnboardingWizard storageUnavailable={onboardingStorageUnavailable} onDefer={() => setOnboardingOpen(false)} onFinish={finishOnboarding} />
+              <StartupContentCommit active={onboardingOpen} />
+            </LazyStage>
+          </Modal>
+        </StartupContentRegion>
       </div>
     </ErrorBoundary>
   )

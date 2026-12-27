@@ -227,6 +227,13 @@
   --my-motion-disclosure: 230ms;
   --my-motion-clamp: 280ms;
   --my-motion-slow: 320ms;
+  --my-motion-feedback: 420ms;
+  --my-motion-sweep: 1550ms;
+  --my-motion-attention: 1800ms;
+  --my-motion-shimmer: 1900ms;
+  --my-motion-signal: 2200ms;
+  --my-motion-preview-short: 2800ms;
+  --my-motion-preview: 3800ms;
   --my-motion-loading-delay: 140ms;
   --my-motion-hold-confirm: 420ms;
   --my-control-press-scale: 1;

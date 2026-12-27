@@ -1,6 +1,6 @@
-import { AlertTriangle, ChevronDown, ChevronRight, RefreshCw, Sparkles } from 'lucide-react'
+import { AlertTriangle, ChevronRight, RefreshCw, Sparkles } from 'lucide-react'
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { Button, DisclosureGrid } from '@/my/ui'
+import { Button, DisclosureGrid, NumberTicker, useRetainedValue } from '@/my/ui'
 import type { BotBriefItem, BotDailyBrief } from '@shared/bot-domain'
 
 interface DailyBriefCardProps {
@@ -32,7 +32,8 @@ export function DailyBriefCard({
   const [openDetailIds, setOpenDetailIds] = useState<ReadonlySet<string>>(() => new Set())
   const [undoItem, setUndoItem] = useState<{ id: string; title: string } | null>(null)
   const undoTimerRef = useRef<number | null>(null)
-  const undoHoverRef = useRef(false)
+  const undoRef = useRef<HTMLDivElement>(null)
+  const retainedUndo = useRetainedValue(undoItem)
 
   useEffect(() => () => {
     if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current)
@@ -41,11 +42,14 @@ export function DailyBriefCard({
   if (!brief) return null
   const hasCrashReconcile = brief.items.some(item => item.kind === 'crash_reconcile')
   if (!brief.enabled && !hasCrashReconcile && !undoItem) return null
+  const hasDetails = brief.items.length > 0 || Boolean(brief.degradedNotice)
+  const showItems = expanded && hasDetails
 
   const scheduleUndoHide = (): void => {
     if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current)
     undoTimerRef.current = window.setTimeout(() => {
-      if (!undoHoverRef.current) setUndoItem(null)
+      undoTimerRef.current = null
+      if (!undoRef.current?.matches(':hover, :focus-within')) setUndoItem(null)
     }, 5000)
   }
 
@@ -59,6 +63,7 @@ export function DailyBriefCard({
   const handleUndo = async (): Promise<void> => {
     if (!undoItem) return
     const targetId = undoItem.id
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current)
     setUndoItem(null)
     await onDismiss(targetId, true)
   }
@@ -91,13 +96,12 @@ export function DailyBriefCard({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            aria-expanded={expanded}
+            aria-expanded={hasDetails ? showItems : undefined}
+            disabled={!hasDetails}
             onClick={() => setExpanded(prev => !prev)}
-            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-my-base px-1 py-0.5 text-left text-my-sm text-my-primary hover:bg-my-layer-transparent-hover"
+            className="flex min-w-0 flex-1 items-center gap-1.5 rounded-my-base px-1 py-0.5 text-left text-my-sm text-my-primary transition-colors duration-fast ease-out enabled:hover:bg-my-layer-transparent-hover enabled:active:bg-my-layer-transparent-active enabled:active:duration-press motion-reduce:transition-none"
           >
-            {expanded
-              ? <ChevronDown size={14} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />
-              : <ChevronRight size={14} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />}
+            <ChevronRight size={14} className="my-disclosure-chevron text-my-icon-secondary" data-open={showItems} aria-hidden="true" visibility={hasDetails ? 'visible' : 'hidden'} />
             {hasCrashReconcile
               ? <AlertTriangle size={14} className="shrink-0 text-my-warning-text" aria-hidden="true" />
               : <Sparkles size={14} className="shrink-0 text-my-icon-secondary" aria-hidden="true" />}
@@ -105,7 +109,7 @@ export function DailyBriefCard({
               {brief.enabled ? '今日摘要（只读）' : '状态待核对（只读）'}
             </span>
             <span className="shrink-0 text-my-xs text-my-tertiary tabular-nums">
-              {brief.items.length > 0 ? `${brief.items.length} 项` : '暂无异常'}
+              <NumberTicker value={brief.items.length} /> 项
             </span>
           </button>
           <Button
@@ -120,61 +124,56 @@ export function DailyBriefCard({
           </Button>
         </div>
 
-        <DisclosureGrid open={expanded}>
-          <div className="mt-2 space-y-2 border-t border-my-line pt-2">
-            {brief.items.length === 0 ? (
-              <p className="py-1 text-my-xs text-my-secondary">
-                当前没有待核对、打回或阻塞中的本地任务，可以安心提问或继续手头工作。
-              </p>
-            ) : (
-              brief.items.map(item => (
-                <div
-                  key={item.id}
-                  className="flex flex-wrap items-start justify-between gap-2 rounded-my-base border border-my-line bg-my-layer-2 px-3 py-2"
-                >
-                  <div className="min-w-0 flex-1 space-y-0.5">
-                    <p className="my-item-title truncate">{item.title}</p>
-                    <p className="my-item-description line-clamp-2">{item.summary}</p>
-                    {item.detail && (
-                      <DisclosureGrid open={openDetailIds.has(item.id)}>
-                        <p className="mt-1 whitespace-pre-wrap rounded-my-base border border-my-line bg-my-panel-header px-2.5 py-1.5 text-my-xs text-my-secondary">
-                          {item.detail}
-                        </p>
-                      </DisclosureGrid>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {item.detail && (
-                      <Button size="sm" variant="ghost" onClick={() => toggleItemDetail(item.id)}>
-                        {openDetailIds.has(item.id) ? '收起' : '详情'}
-                      </Button>
-                    )}
-                    {item.threadId && onSelectThread && (
-                      <Button size="sm" variant="ghost" onClick={() => onSelectThread(item.threadId!)}>
-                        查看对话
-                      </Button>
-                    )}
-                    {item.suggestedDraft && (
-                      <Button
-                        size="sm"
-                        variant="surface"
-                        onClick={() => onFillDraft(item.suggestedDraft!)}
-                      >
-                        填入草稿
-                      </Button>
-                    )}
+        <DisclosureGrid open={showItems} animated={brief.items.length <= 40}>
+          <div className="my-scrollbar mt-2 max-h-[35vh] space-y-2 overflow-y-auto overscroll-contain border-t border-my-line pt-2">
+            {brief.items.map(item => (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-start justify-between gap-2 rounded-my-base border border-my-line bg-my-layer-2 px-3 py-2"
+              >
+                <div className="min-w-0 flex-1 basis-40 space-y-0.5">
+                  <p className="my-item-title truncate" title={item.title}>{item.title}</p>
+                  <p className="my-item-description line-clamp-2 break-words">{item.summary}</p>
+                  {item.detail && (
+                    <DisclosureGrid open={openDetailIds.has(item.id)}>
+                      <p className="mt-1 whitespace-pre-wrap break-words rounded-my-base border border-my-line bg-my-panel-header px-2.5 py-1.5 text-my-xs text-my-secondary">
+                        {item.detail}
+                      </p>
+                    </DisclosureGrid>
+                  )}
+                </div>
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+                  {item.detail && (
+                    <Button size="sm" variant="ghost" aria-expanded={openDetailIds.has(item.id)} onClick={() => toggleItemDetail(item.id)}>
+                      <ChevronRight size={12} className="my-disclosure-chevron" data-open={openDetailIds.has(item.id)} aria-hidden="true" />
+                      详情
+                    </Button>
+                  )}
+                  {item.threadId && onSelectThread && (
+                    <Button size="sm" variant="ghost" onClick={() => onSelectThread(item.threadId!)}>
+                      查看对话
+                    </Button>
+                  )}
+                  {item.suggestedDraft && (
                     <Button
                       size="sm"
-                      variant="ghost"
-                      disabled={busy}
-                      onClick={() => void handleDismiss(item)}
+                      variant="surface"
+                      onClick={() => onFillDraft(item.suggestedDraft!)}
                     >
-                      忽略
+                      填入草稿
                     </Button>
-                  </div>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void handleDismiss(item)}
+                  >
+                    忽略
+                  </Button>
                 </div>
-              ))
-            )}
+              </div>
+            ))}
 
             {brief.degradedNotice && (
               <p className="text-my-xs text-my-tertiary">{brief.degradedNotice}</p>
@@ -182,22 +181,19 @@ export function DailyBriefCard({
           </div>
         </DisclosureGrid>
 
-        {undoItem && (
+        <DisclosureGrid open={Boolean(undoItem)}>
           <div
-            role="status"
-            onMouseEnter={() => { undoHoverRef.current = true }}
-            onMouseLeave={() => {
-              undoHoverRef.current = false
-              scheduleUndoHide()
-            }}
+            ref={undoRef}
+            onBlur={scheduleUndoHide}
+            onMouseLeave={scheduleUndoHide}
             className="mt-2 flex items-center justify-between gap-2 rounded-my-base border border-my-line bg-my-layer-2 px-3 py-1.5 text-my-xs text-my-secondary"
           >
-            <span className="truncate">已忽略「{undoItem.title}」</span>
+            <span className="truncate" role="status">已忽略「{retainedUndo?.title}」</span>
             <Button size="sm" variant="ghost" disabled={busy} onClick={() => void handleUndo()}>
               撤销
             </Button>
           </div>
-        )}
+        </DisclosureGrid>
       </div>
     </section>
   )

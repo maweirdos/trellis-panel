@@ -7,7 +7,7 @@ function AppSnapshotDisclosure({ children }: { children: JSX.Element }): JSX.Ele
   const [open, setOpen] = useState(false)
   return <div className="mt-2">
     <button type="button" className="inline-flex items-center gap-1 text-my-secondary transition-colors hover:text-my-primary" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-      <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${open ? 'rotate-90' : ''}`} />
+      <ChevronRight size={12} className="my-disclosure-chevron" data-open={open} />
       <span>启动快照</span>
     </button>
     <DisclosureGrid open={open}>{children}</DisclosureGrid>

@@ -4,8 +4,6 @@ import {
   FolderOpen,
   ExternalLink,
   SquarePen,
-  Circle,
-  CircleCheck,
   FileText,
   GitCompare,
   Save,
@@ -18,30 +16,32 @@ import {
   ArrowDownLeft,
   Plus,
   Settings2,
-  Copy,
   Maximize2,
   Paperclip,
   ArrowLeft,
   PanelRightOpen,
 } from 'lucide-react'
-import React, { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import { api, hasIpc } from '@/api'
+import { ArtifactCopyButton } from '@/components/ArtifactCopyButton'
 import { confirmDialog } from '@/components/Dialogs'
 import { Select } from '@/components/Select'
 import { PriorityBadge, StatusBadge, JiraChip } from '@/components/badges'
 import { developmentPanelPosition, saveDevelopmentPanelPosition } from '@/crux/development/context'
 import { PageContent, PageLayout } from '@/my/layout/PageLayout'
 import { WorkItemIntegrations } from '@/my/pages/integrations/WorkItemIntegrations'
-import { Button, Checkbox } from '@/my/ui'
+import { Button, Checkbox, DisclosureGrid, ModalPresence, NumberTicker, Segmented, ShimmerText, SummaryDisclosure, useRetainedValue } from '@/my/ui'
+import { usePresence } from '@/my/motion'
 import { ObservationPanel } from '@/observation/ObservationPanel'
 import { DocumentReader } from '@/reader/DocumentReader'
 import { TASK_MATERIAL_GROUPS, taskMaterialGroup, type TaskMaterialGroup } from '@/reader/task-materials'
 import { useApp } from '@/store'
 import { fmtBytes, parseSubtask, taskDateLabel } from '@/utils/format'
 import { useEscLayer } from '@/utils/use-esc-layer'
+import { useInteractionGuard, useInteractionSignal } from '@/utils/interaction-scope'
+import { usePointerResize } from '@/utils/use-pointer-resize'
 import type { FileEntry, GitLabTaskStatus, TaskGitInfo, TaskInfo, TaskPatch } from '@shared/types'
 import { relativePathUnderRoot } from '@workspace/reader/reader-paths'
-import { readingSessionKey } from '@workspace/reader/reading-session'
 import { DiffModal } from './DiffModal'
 
 function Row({ label, modified, children }: { label: string; modified?: boolean; children: React.ReactNode }): JSX.Element {
@@ -88,69 +88,45 @@ function docLabels(names: string[]): Map<string, string> {
   )
 }
 
-/** 抽屉内嵌文档阅读器（S0 G2 第三片）：正文走共享 DocumentReader（同一加载/错误/版本契约），
- * 头部保留复制/放大既有能力，并新增「展开为完整工作区」入口（AC1）。 */
+/** 预览和完整工作区共用阅读会话，复制由当前展示版本独占。 */
 const DocPane = React.memo(function DocPane({
   file,
   taskRef,
-  onOpenInViewer,
-  onExpand,
   presentation
 }: {
   file: FileEntry
-  taskRef: string | null
-  onOpenInViewer: () => void
-  onExpand: () => void
+  taskRef: string
   presentation: 'preview' | 'workspace'
 }): JSX.Element {
   const projectRoot = useApp((s) => s.snapshot?.meta.root ?? '')
+  const openArtifact = useApp((s) => s.openArtifact)
   const relativePath = relativePathUnderRoot(projectRoot, file.path)
-  // 复制按钮取展示版全文（阅读会话状态机是三入口共同的正文事实源）
-  const sessionKey = relativePath !== null && taskRef !== null
-    ? readingSessionKey({ workspaceId: projectRoot, taskRef }, relativePath)
-    : null
-  const displayedText = useApp((s) => (sessionKey !== null ? s.readingSessions[sessionKey]?.displayed?.text : undefined))
-  const isMd = /\.(md|markdown)$/i.test(file.name)
-  const [copied, setCopied] = useState(false)
-  const copy = async (): Promise<void> => {
-    await api.copyToClipboard(displayedText ?? '')
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
+  const viewer = (
+    <Button variant="ghost" size="sm" onClick={() => openArtifact(file, true)} title="在产物查看器中打开（固定标签）">
+      <ArrowUpRight size={12} /> 打开产物
+    </Button>
+  )
+
   return (
     <div data-task-document={file.path}>
-      <div className="mb-4 flex items-center gap-2 rounded-my-base border border-my-line bg-my-layer-1 px-3 py-1.5">
-        <FileText size={12} className={clsx('shrink-0', isMd ? 'text-my-icon-accent' : 'text-my-icon-tertiary')} />
-        <span className="min-w-0 flex-1 truncate font-mono text-my-xs text-my-tertiary" title={file.path}>
-          {file.name} · {fmtBytes(file.size)}
-        </span>
-        <Button variant="ghost" size="sm" onClick={() => void copy()} title="复制全文">
-          <Copy size={11} /> {copied ? '已复制' : '复制'}
-        </Button>
-        {presentation === 'preview' && (
-          <Button variant="ghost" size="sm" onClick={onExpand} title="展开为完整任务工作区（保留返回位置）">
-            <Maximize2 size={11} /> 展开
-          </Button>
-        )}
-        <Button variant="ghost" size="sm" onClick={onOpenInViewer} title="在产物查看器中打开（固定标签）">
-          <ArrowUpRight size={11} /> 放大
-        </Button>
-      </div>
       {relativePath !== null ? (
         <DocumentReader
           workspaceId={projectRoot}
-          taskRef={taskRef ?? undefined}
+          taskRef={taskRef}
           relativePath={relativePath}
           variant={presentation === 'workspace' ? 'full' : 'compact'}
+          headerExtra={viewer}
         />
       ) : (
-        <div className="rounded-my-base border border-my-line bg-my-layer-1 px-3 py-2 text-my-sm text-my-tertiary">
-          该文件不在当前项目内，使用普通读取打开；不提供版本比较与变更提示。
+        <div className="flex items-center gap-2 text-my-sm text-my-secondary">
+          <span>文件在当前项目外</span>
+          {viewer}
         </div>
       )}
     </div>
   )
 })
+
 
 function FieldRow({
   field,
@@ -172,17 +148,31 @@ function FieldRow({
   display?: (v: string) => string
 }): JSX.Element {
   const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState(value)
+  const [draft, setDraft] = useState('')
+  const trigger = useRef<HTMLButtonElement>(null)
+  const restoreFocus = useRef(false)
   const shown = pendingValue ?? value
   const modified = pendingValue !== undefined && pendingValue !== null && pendingValue !== value
 
-  useEffect(() => {
-    if (!editing) setDraft(shown)
-  }, [shown, editing])
+  useLayoutEffect(() => {
+    if (editing || !restoreFocus.current) return
+    restoreFocus.current = false
+    trigger.current?.focus({ preventScroll: true })
+  }, [editing])
 
-  const done = (): void => {
-    if (draft !== shown) onChange(field, draft)
+  const finish = (next?: string): void => {
+    if (next !== undefined && next !== shown) onChange(field, next)
+    restoreFocus.current = true
     setEditing(false)
+  }
+
+  const handleKey = (event: React.KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>): void => {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return
+    const confirm = event.key === 'Enter' && (!multiline || event.ctrlKey || event.metaKey)
+    if (!confirm && event.key !== 'Escape') return
+    event.preventDefault()
+    event.stopPropagation()
+    finish(confirm ? draft : undefined)
   }
 
   return (
@@ -193,11 +183,7 @@ function FieldRow({
             <Select
               autoFocus
               value={draft}
-              onChange={(value) => {
-                setDraft(value)
-                onChange(field, value)
-                setEditing(false)
-              }}
+              onChange={finish}
               onBlur={() => setEditing(false)}
               className="h-8 w-full"
               ariaLabel={label}
@@ -207,6 +193,8 @@ function FieldRow({
             <textarea
               autoFocus
               rows={3}
+              aria-label={label}
+              onKeyDown={handleKey}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               className="my-input min-h-[72px] resize-y px-2.5 py-1.5 text-my-sm"
@@ -214,21 +202,19 @@ function FieldRow({
           ) : (
             <input
               autoFocus
+              aria-label={label}
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') done()
-                if (e.key === 'Escape') setEditing(false)
-              }}
+              onKeyDown={handleKey}
               className="my-input h-8 px-2.5 py-0 text-my-sm"
             />
           )}
           {!options && (
             <div className="flex gap-1.5">
-              <Button variant="primary" size="sm" onClick={done}>
+              <Button variant="soft" size="sm" onClick={() => finish(draft)}>
                 确认
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
+              <Button variant="ghost" size="sm" onClick={() => finish()}>
                 取消
               </Button>
             </div>
@@ -243,8 +229,11 @@ function FieldRow({
             )}
           </span>
           <button
-            onClick={() => setEditing(true)}
-            className="mt-0.5 shrink-0 text-my-icon-placeholder transition-colors hover:text-my-icon-accent"
+            ref={trigger}
+            type="button"
+            aria-label={`编辑${label}`}
+            onClick={() => { setDraft(shown); setEditing(true) }}
+            className="my-icon-control shrink-0"
             title="编辑"
           >
             <SquarePen size={12} />
@@ -255,138 +244,131 @@ function FieldRow({
   )
 }
 
-/* D1/PF-11：接续与交接——把"这次怎么继续"集中放回原任务：真实材料清单、
- * 已知读取问题、可选携带 PRD、生命周期命令提示。确定性生成（不依赖 LLM）、
- * 只含索引与元信息、不含凭据；复制出去的内容以文本为准。 */
 const HANDOFF_INTENTS = ['只核对与阅读，不开始实施', '继续该任务的实施'] as const
+type HandoffResult = Awaited<ReturnType<typeof api.taskHandoffBuild>>
 
-function HandoffSection({ dirName, status }: { dirName: string; status: string | null }): JSX.Element {
-  const pushToast = useApp((s) => s.pushToast)
+function HandoffSection({ dirName, status }: { dirName: string; status: string }): JSX.Element {
   const [intent, setIntent] = useState<string>(HANDOFF_INTENTS[0])
   const [includePrd, setIncludePrd] = useState(false)
-  const [result, setResult] = useState<{
-    text: string
-    issues: string[]
-    files: string[]
-    gitLines: string[]
-    checkFiles: string[]
-    uncheckedSubtasks: string[]
-    openQuestions: string[]
-  } | null>(null)
+  const [result, setResult] = useState<HandoffResult | null>(null)
   const [building, setBuilding] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const receipt = useRetainedValue(result)
+  const signal = useInteractionSignal()
 
+  const invalidate = (): void => {
+    setResult(null)
+    setFailed(false)
+  }
   const build = async (): Promise<void> => {
+    if (building) return
+    invalidate()
     setBuilding(true)
     try {
       const res = await api.taskHandoffBuild(dirName, intent, includePrd)
-      if (res.ok) {
-        setResult({
-          text: res.text,
-          issues: res.issues,
-          files: res.files,
-          gitLines: res.gitLines ?? [],
-          checkFiles: res.checkFiles ?? [],
-          uncheckedSubtasks: res.uncheckedSubtasks ?? [],
-          openQuestions: res.openQuestions ?? []
-        })
-      } else {
-        setResult(null)
-        pushToast({ kind: 'error', title: '交接材料生成失败', body: res.error ?? '未知错误' })
-      }
+      if (signal?.aborted) return
+      if (res.ok) setResult(res)
+      else setFailed(true)
+    } catch {
+      if (!signal?.aborted) setFailed(true)
     } finally {
       setBuilding(false)
     }
   }
 
-  const statusHint = ((): string => {
-    const cmd = (sub: string): string => `python .trellis/scripts/task.py ${sub} ${dirName}`
-    switch ((status ?? '').toLowerCase()) {
-      case '': return '任务尚未开始——需要进入开发时运行 ' + cmd('start')
-      case 'planning': return '进入开发请运行 ' + cmd('start') + '（会置为 in_progress 并设为当前任务）'
-      case 'in_progress': return '本轮告一段落可运行 task.py finish 清除当前任务指针（finish 不修改任务状态）'
-      case 'review': return '评审通过后按项目流程归档：' + cmd('archive')
-      case 'completed': case 'done': return '归档请运行 ' + cmd('archive')
-      default: return '状态变化请走项目工作流（task.py / AI 会话），面板不直接改写生命周期'
-    }
-  })()
+  const commands: Record<string, string> = {
+    '': `start ${dirName}`,
+    planning: `start ${dirName}`,
+    in_progress: 'finish',
+    review: `archive ${dirName}`,
+    completed: `archive ${dirName}`,
+    done: `archive ${dirName}`
+  }
+  const stage = status.toLowerCase()
+  const command = Object.hasOwn(commands, stage) ? commands[stage] : null
+  const rows = receipt ? receipt.files.length + receipt.gitLines.length + receipt.openQuestions.length : 0
 
   return (
     <div className="py-3">
-      <div className="mb-1.5 flex items-center gap-1.5 text-my-xs text-my-tertiary">
-        <ArrowUpRight size={12} /> 接续与交接
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <span className="my-item-title">接续与交接</span>
+        {command && (
+          <SummaryDisclosure summary="工作流命令" className="min-w-0 text-my-xs text-my-secondary">
+            <code className="break-all">python .trellis/scripts/task.py {command}</code>
+          </SummaryDisclosure>
+        )}
       </div>
-      <p className="my-item-description mb-2 px-1">{statusHint}</p>
-      <div className="flex flex-wrap items-center gap-2 px-1">
+      <div className="flex flex-wrap items-center gap-2">
         <Select
           value={intent}
-          onChange={setIntent}
+          disabled={building}
+          onChange={value => { setIntent(value); invalidate() }}
           className="max-w-52"
           size="sm"
           ariaLabel="交接意图"
           options={HANDOFF_INTENTS.map((item) => ({ value: item, label: item }))}
         />
         <label className="flex items-center gap-1.5 text-my-xs text-my-secondary">
-          <Checkbox checked={includePrd} onChange={setIncludePrd} />
-          携带 PRD 原文（内容将离开本机）
+          <Checkbox checked={includePrd} disabled={building} onChange={value => { setIncludePrd(value); invalidate() }} />
+          携带 PRD 原文（分享时一并发送）
         </label>
-        <Button size="sm" variant="outline" onClick={() => void build()} disabled={building}>
-          {building ? <RefreshCw size={12} className="animate-spin" /> : <FileText size={12} />} 生成交接材料
+        <Button size="sm" variant="outline" onClick={() => void build()} aria-busy={building} aria-disabled={building}>
+          <FileText size={12} />
+          <ShimmerText active={building}>{failed ? '重试生成' : '生成交接材料'}</ShimmerText>
         </Button>
       </div>
-      {result && (
-        <div className="mt-2 px-1">
-          {result.issues.length > 0 && (
-            <p className="mb-1.5 rounded-my-base border border-my-line-warning bg-my-warning-subtle px-2 py-1.5 text-my-xs leading-4 text-my-warning-text">
-              已知读取问题：{result.issues.join('；')}
-            </p>
-          )}
-          {result.gitLines.length > 0 && (
-            <div className="mb-1.5 rounded-my-base border border-my-line bg-my-layer-1 px-2 py-1.5">
-              <p className="mb-0.5 text-my-xs font-medium text-my-tertiary">本次变化（Git · 归属以 git 为准）</p>
-              {result.gitLines.map((l, i) => (
-                <p key={i} className="truncate font-mono text-my-2xs leading-4 text-my-secondary" title={l}>· {l}</p>
-              ))}
+      {failed && <p role="alert" className="mt-1 text-my-xs text-my-danger-text">交接材料生成失败，请重试</p>}
+      <DisclosureGrid open={result !== null} animated={rows <= 40} innerClassName="pt-2">
+        {receipt && (
+          <div className="space-y-2 text-my-xs text-my-secondary">
+            {receipt.issues.length > 0 && (
+              <p className="break-words text-my-warning-text">{receipt.issues.join('；')}</p>
+            )}
+            {receipt.gitLines.length > 0 && (
+              <div>
+                <p className="my-item-title mb-1">Git 变更</p>
+                {receipt.gitLines.map((line, index) => (
+                  <p key={index} className="truncate font-mono text-my-2xs leading-4" title={line}>{line}</p>
+                ))}
+              </div>
+            )}
+            <p className="break-words">检查记录 · {receipt.checkFiles.join('、') || '无'} · 未完成子任务 {receipt.uncheckedSubtasks.length}</p>
+            {receipt.openQuestions.length > 0 && (
+              <div>
+                <p className="mb-1 font-medium text-my-warning-text">待确认 · {receipt.openQuestions.length}</p>
+                {receipt.openQuestions.map((question, index) => (
+                  <p key={index} className="break-words leading-5">{question}</p>
+                ))}
+              </div>
+            )}
+            <div>
+              <p className="my-item-title mb-1">阅读清单 · {receipt.files.length}</p>
+              <ul className="space-y-0.5">
+                {receipt.files.map(file => <li key={file} className="truncate font-mono text-my-2xs" title={file}>{file}</li>)}
+              </ul>
             </div>
-          )}
-          <div className="mb-1.5 rounded-my-base border border-my-line bg-my-layer-1 px-2 py-1.5">
-            <p className="mb-0.5 text-my-xs font-medium text-my-tertiary">检查与未完成项</p>
-            <p className="text-my-2xs leading-4 text-my-secondary">
-              检查记录：{result.checkFiles.length > 0 ? result.checkFiles.join('、') : '未发现检查记录文件'}
-              {result.uncheckedSubtasks.length > 0 ? ` · 未完成子任务 ${result.uncheckedSubtasks.length} 项` : ' · 未完成子任务：无'}
-            </p>
+            <div className="flex items-center justify-between gap-2 border-t border-my-line pt-2">
+              <span className="my-item-title">完整交接材料</span>
+              <ArtifactCopyButton label="复制完整交接材料" ownerKey={dirName} text={receipt.text} isCurrent={() => result === receipt} />
+            </div>
           </div>
-          {result.openQuestions.length > 0 && (
-            <div className="mb-1.5 rounded-my-base border border-my-line-warning bg-my-warning-subtle px-2 py-1.5">
-              <p className="mb-0.5 text-my-xs font-medium text-my-warning-text">待确认问题（来自 prd.md，{result.openQuestions.length} 项）</p>
-              {result.openQuestions.map((q, i) => (
-                <p key={i} className="truncate text-my-2xs leading-4 text-my-warning-text" title={q}>· {q}</p>
-              ))}
-            </div>
-          )}
-          <p className="mb-1 text-my-xs text-my-tertiary">阅读清单（实际存在 {result.files.length} 个文件）</p>
-          <ul className="mb-1.5 space-y-0.5">
-            {result.files.map((f) => (
-              <li key={f} className="truncate font-mono text-my-2xs text-my-secondary">· {f}</li>
-            ))}
-          </ul>
-          <Button size="sm" variant="ghost" onClick={() => { void api.copyToClipboard(result.text); pushToast({ kind: 'success', title: '交接材料已复制' }) }}>
-            <Copy size={12} /> 复制完整交接材料
-          </Button>
-        </div>
-      )}
+        )}
+      </DisclosureGrid>
     </div>
   )
 }
 
-export function TaskDetail({ presentation = 'preview' }: { presentation?: 'preview' | 'workspace' }): JSX.Element | null {
+
+export function TaskDetail({ presentation, openTaskDir, archived }: {
+  presentation: 'preview' | 'workspace'
+  openTaskDir: string
+  archived: boolean
+}): JSX.Element | null {
   const snapshot = useApp((s) => s.snapshot)
   const settings = useApp((s) => s.settings)
-  const openTaskDir = useApp((s) => s.openTaskDir)
-  const archived = useApp((s) => s.openTaskArchived)
   const showTask = useApp((s) => s.showTask)
   const pushToast = useApp((s) => s.pushToast)
   const inboxRemove = useApp((s) => s.inboxRemove)
-  const openArtifact = useApp((s) => s.openArtifact)
   const materialTarget = useApp((s) => s.taskMaterialTarget)
   const workspace = presentation === 'workspace'
 
@@ -396,6 +378,16 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
   const [contextOpen, setContextOpen] = useState(() => developmentPanelPosition(snapshot?.meta.root, openTaskDir)?.contextOpen ?? false)
   const [pending, setPending] = useState<TaskPatch>(() => developmentPanelPosition(snapshot?.meta.root, openTaskDir)?.pending ?? {})
   const [showDiff, setShowDiff] = useState(() => developmentPanelPosition(snapshot?.meta.root, openTaskDir)?.showDiff ?? false)
+  const savingRef = useRef(false)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const canInteract = useInteractionGuard()
+  const signal = useInteractionSignal()
+
+  const contextPresence = usePresence(contextOpen)
+  const pendingCount = Object.keys(pending).length
+  const actionsPresence = usePresence(pendingCount > 0)
+  const visibleCount = useRetainedValue(pendingCount || null)
   const [git, setGit] = useState<TaskGitInfo | null>(null)
   const [gitLoading, setGitLoading] = useState(false)
   const [newBranch, setNewBranch] = useState('')
@@ -413,7 +405,7 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
   const [openedMtime, setOpenedMtime] = useState<number | undefined>(undefined)
 
   /* ----- drawer interactions: Esc 关闭走全局 Esc 层（preview；编辑字段时不抢），左缘拖拽调宽 ----- */
-  useEscLayer(openTaskDir !== null, {
+  useEscLayer(true, {
     kind: 'preview',
     // A consumed layer must register again on preview/workspace transition.
     id: `task-detail-${presentation}`,
@@ -442,30 +434,6 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
       archived,
       scrollTop: pageScroll?.scrollTop ?? 0
     })
-  }
-
-  const onStartResize = (e: React.MouseEvent): void => {
-    e.preventDefault()
-    document.body.style.cursor = 'ew-resize'
-    const onMove = (moveEv: MouseEvent): void => {
-      const min = activeDocRef.current ? 520 : 360
-      const w = Math.min(1600, Math.max(min, window.innerWidth - moveEv.clientX))
-      setWidths((s) => (activeDocRef.current ? { ...s, doc: w } : { ...s, field: w }))
-    }
-    const onUp = (): void => {
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-      document.body.style.cursor = ''
-      setWidths((s) => {
-        localStorage.setItem(
-          activeDocRef.current ? 'crux.drawerDocWidth' : 'crux.drawerWidth',
-          String(activeDocRef.current ? s.doc : s.field)
-        )
-        return s
-      })
-    }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
   }
 
   useEffect(() => {
@@ -530,9 +498,27 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
     useApp.getState().setTaskMaterialTarget(null)
   }, [materialTarget, docs])
   /** 当前生效宽度：读文档宽幅 / 改字段窄幅（拖拽手柄各自记忆） */
-  const width = activeDoc ? widths.doc : widths.field
-  const activeDocRef = useRef(activeDoc)
-  activeDocRef.current = activeDoc
+  const widthMode = activeDoc ? 'doc' : 'field'
+  const width = widths[widthMode]
+  const resizeHandle = useRef<HTMLDivElement>(null)
+  const displayedWidth = (): number => resizeHandle.current?.parentElement?.offsetWidth ?? width
+  const minimum = activeDoc ? 520 : 360
+  const maximum = activeDoc ? 1600 : 1400
+  const widthKey = activeDoc ? 'crux.drawerDocWidth' : 'crux.drawerWidth'
+  const clampWidth = (value: number): number => Math.round(Math.max(minimum, Math.min(maximum, value)))
+  const setWidth = (value: number): void => {
+    const next = clampWidth(value)
+    setWidths(current => current[widthMode] === next ? current : { ...current, [widthMode]: next })
+  }
+  const { bindings, resizing } = usePointerResize({
+    axis: 'x',
+    direction: -1,
+    enabled: !workspace,
+    owner: widthMode,
+    getValue: displayedWidth,
+    onChange: setWidth,
+    onCancel: () => setWidth(width)
+  })
 
   /* ----- GitLab connector: MR + pipeline status for the task branch ----- */
   const gitlabEnabled = settings?.gitlab?.enabled && !!settings?.gitlab?.baseUrl && !!settings?.gitlab?.project
@@ -550,9 +536,9 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
   const r = task.record
   const jiraKey = typeof r?.meta?.jiraKey === 'string' ? (r.meta.jiraKey as string) : null
   const jiraUrl = typeof r?.meta?.jiraUrl === 'string' ? (r.meta.jiraUrl as string) : null
-  const pendingCount = Object.keys(pending).length
 
   const setField = (field: string, v: string): void => {
+    setSaveError(null)
     setPending((p) => {
       const next = { ...p, [field]: v } as TaskPatch
       const oldVal = r ? (r as unknown as Record<string, unknown>)[field] : undefined
@@ -564,49 +550,75 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
   }
 
   const saveAll = async (): Promise<void> => {
-    if (!pendingCount) return
-    const res = await api.updateTask(task.path, pending, openedMtime)
-    if (res.ok) {
-      pushToast({ kind: 'success', title: '任务已保存', body: `${pendingCount} 处修改已写入 task.json` })
-      setPending({})
+    if (!pendingCount || savingRef.current || !canInteract()) return
+    savingRef.current = true
+    setSaving(true)
+    setSaveError(null)
+    try {
+      const res = await api.updateTask(task.path, pending, openedMtime)
+      if (signal?.aborted || !canInteract()) return
+      if (res.conflict) await useApp.getState().refresh()
+      if (signal?.aborted || !canInteract()) return
+      const latest = useApp.getState().snapshot
+      if (latest?.meta.root !== snapshot?.meta.root || latest?.projectGeneration !== snapshot?.projectGeneration) return
+      const current = (archived ? latest?.archived : latest?.tasks)?.find(item => item.path === task.path)
+      if (!current) return
+      if (res.conflict) {
+        setOpenedMtime(current.taskJsonMtime)
+        setSaveError('任务已更改，请核对修改后重试')
+        setShowDiff(true)
+        return
+      }
+      if (!res.ok) {
+        setSaveError('保存失败，请重试')
+        return
+      }
+      setOpenedMtime(current.taskJsonMtime)
+      // 只移除这次确实写入的字段。请求期间继续编辑的内容仍属于当前草稿。
+      setPending(draft => Object.fromEntries(Object.entries(draft).filter(([field, value]) =>
+        res.ignored?.includes(field) || value !== pending[field as keyof TaskPatch]
+      )))
+      if (res.ignored?.length) {
+        setSaveError('部分字段未写入，请核对修改')
+        return
+      }
       setShowDiff(false)
-      setOpenedMtime(snapshot?.tasks.find((t) => t.dirName === task.dirName)?.taskJsonMtime)
-    } else if (res.conflict) {
-      // 冲突不清空暂存：刷新基线后保留用户编辑，重新预览即可再次保存
-      pushToast({
-        kind: 'warn',
-        title: '保存冲突',
-        body: 'task.json 已被外部修改。已刷新最新内容，你的暂存修改已保留——请重新预览确认后再保存。'
-      })
-      await useApp.getState().refresh()
-      setOpenedMtime(useApp.getState().snapshot?.tasks.find((t) => t.dirName === task.dirName)?.taskJsonMtime)
-    } else {
-      pushToast({ kind: 'error', title: '保存失败', body: res.error })
+      pushToast({ kind: 'success', title: '任务已保存', body: task.dirName })
+    } catch {
+      if (!signal?.aborted && canInteract()) setSaveError('保存结果待核对，请刷新任务')
+    } finally {
+      savingRef.current = false
+      setSaving(false)
     }
   }
 
-  const toggleSubtask = async (idx: number): Promise<void> => {
+  const toggleSubtask = (index: number, checked: boolean): void => {
     if (!r) return
-    // base on pending edits when present so checkbox edits never clash with staged field edits
-    const base = pending.subtasks ?? r.subtasks
-    const next = base.map((s, i) => {
-      if (i !== idx) return s
-      const { done, text } = parseSubtask(s)
-      return `[${done ? ' ' : 'x'}] ${text}`
+    setSaveError(null)
+    setPending(draft => {
+      const subtasks = [...(draft.subtasks ?? r.subtasks)]
+      const original = r.subtasks[index]
+      if (original === undefined) return draft
+      subtasks[index] = checked === parseSubtask(original).done ? original : original.replace(/\[[ xX]\]/, checked ? '[x]' : '[ ]')
+      const next: TaskPatch = { ...draft, subtasks }
+      if (subtasks.length === r.subtasks.length && subtasks.every((item, i) => item === r.subtasks[i])) delete next.subtasks
+      return next
     })
-    setPending((p) => ({ ...p, subtasks: next }))
   }
+
 
   const deleteTodo = async (): Promise<void> => {
     if (r?.status !== 'planning') return
     const confirmed = await confirmDialog({
       title: `确定删除待办“${r?.title ?? task.dirName}”吗？`,
-      message: '只会删除本地 待办，不会删除 Jira 问题。',
+      message: '删除本地待办，保留 Jira 问题。',
       danger: true
-    })
-    if (!confirmed) return
+    }, signal)
+    if (!confirmed || signal?.aborted || !canInteract()) return
     const res = await api.deleteTask(task.path, task.taskJsonMtime)
+    if (signal?.aborted || !canInteract()) return
     if (res.ok) {
+
       inboxRemove(task.dirName)
       showTask(null)
       pushToast({ kind: 'success', title: '待办已删除', body: task.dirName })
@@ -621,14 +633,41 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
   return (
     <PageLayout variant="full"
       data-task-detail-presentation={presentation}
-      className={clsx('relative flex h-full min-w-0 shrink-0 flex-col', pendingCount > 0 && 'my-page-with-bottom-actions', workspace ? 'w-full bg-my-surface-1' : 'animate-slide-in bg-my-canvas')}
+      className={clsx('relative flex h-full min-w-0 shrink-0 flex-col', actionsPresence.mounted && 'my-page-with-bottom-actions', workspace ? 'w-full bg-my-surface-1' : 'bg-my-canvas')}
       style={workspace ? undefined : { width, maxWidth: '100%' }}
     >
       {/* 左缘拖拽调宽手柄 */}
       {!workspace && <div
-        onMouseDown={onStartResize}
-        className="absolute inset-y-0 left-0 z-30 w-1.5 cursor-ew-resize transition-colors hover:bg-my-line-strong"
-        title="拖拽调整宽度"
+        ref={resizeHandle}
+        {...bindings}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="任务预览宽度"
+        aria-valuemin={minimum}
+        aria-valuemax={maximum}
+        aria-valuenow={width}
+        tabIndex={0}
+        className={clsx(
+          'absolute inset-y-0 left-0 z-30 w-1.5 touch-none cursor-ew-resize transition-colors hover:bg-my-line-strong focus-visible:bg-my-line-strong',
+          resizing && 'bg-my-line-strong'
+        )}
+        onPointerUp={event => {
+          const commit = event.currentTarget.hasPointerCapture(event.pointerId)
+          bindings.onPointerUp(event)
+          if (commit) localStorage.setItem(widthKey, String(width))
+        }}
+        onKeyDown={event => {
+          if (event.altKey || event.ctrlKey || event.metaKey || event.nativeEvent.isComposing || resizing) return
+          const step = event.shiftKey ? 40 : 10
+          const current = displayedWidth()
+          const next = event.key === 'ArrowLeft' ? current + step : event.key === 'ArrowRight' ? current - step
+            : event.key === 'Home' ? minimum : event.key === 'End' ? maximum : null
+          if (next === null) return
+          event.preventDefault()
+          event.stopPropagation()
+          setWidth(next)
+          localStorage.setItem(widthKey, String(clampWidth(next)))
+        }}
       />}
       <div className="my-page-toolbar-row items-start">
         {workspace && (
@@ -665,13 +704,17 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
       </div>
 
       <div className="shrink-0 border-b border-my-line bg-my-layer-1 px-3 py-2">
-        <div className="my-scrollbar mb-2 flex items-center gap-1 overflow-x-auto" aria-label="材料浏览分组">
-          {TASK_MATERIAL_GROUPS.map((group) => (
-            <button key={group.id} type="button" aria-pressed={materialGroup === group.id} onClick={() => setMaterialGroup(group.id)} className={clsx('my-control my-control-sm shrink-0', materialGroup === group.id ? 'bg-my-layer-2 font-medium text-my-primary' : 'text-my-secondary hover:bg-my-layer-1-hover')}>
-              {group.label}
-            </button>
-          ))}
+        <div className="my-scrollbar mb-2 overflow-x-auto">
+          <Segmented size="sm" value={materialGroup} ariaLabel="材料浏览分组">
+            {TASK_MATERIAL_GROUPS.map((group) => (
+              <button key={group.id} type="button" aria-pressed={materialGroup === group.id}
+                onClick={() => setMaterialGroup(group.id)} className="my-segment my-segment-label shrink-0 whitespace-nowrap">
+                {group.label}
+              </button>
+            ))}
+          </Segmented>
         </div>
+
         <div className="my-scrollbar flex max-h-24 flex-wrap items-center gap-1 overflow-y-auto" aria-label="任务材料">
           {visibleDocs.map((d) => {
             const on = activeDoc?.path === d.path
@@ -684,7 +727,7 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
                 data-development-material={d.path}
                 aria-current={on ? 'page' : undefined}
                 onClick={() => setSel(d.path)}
-                title={d.name}
+                title={`${d.name} · ${fmtBytes(d.size)}`}
                 className={clsx(
                   'flex items-center gap-1 rounded-my-base border px-2 py-1 text-my-xs transition-colors',
                   on
@@ -697,8 +740,10 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
               </button>
             )
           })}
-          {visibleDocs.length === 0 && <span className="px-1 text-my-xs text-my-secondary">该分组暂无材料；分组只便于查找，不代表阶段完成。</span>}
+          {visibleDocs.length === 0 && <span className="px-1 text-my-xs text-my-secondary">暂无材料</span>}
           <button
+            type="button"
+            aria-pressed={showInfo}
             onClick={() => setSel('info')}
             className={clsx(
               'flex items-center gap-1 rounded-my-base border px-2 py-1 text-my-xs transition-colors',
@@ -717,21 +762,19 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
         </div>
       </div>
 
-      <div className="my-scrollbar min-h-0 flex-1 overflow-y-auto">
+      <div className="my-scrollbar min-h-0 flex-1 scroll-pb-[var(--my-page-bottom-inset)] overflow-y-auto">
         <PageContent variant={workspace ? 'centered' : 'full'}>
         {activeDoc && (
           <DocPane
             key={activeDoc.path}
             file={activeDoc}
             taskRef={task.dirName}
-            onOpenInViewer={() => openArtifact(activeDoc, true)}
-            onExpand={expandToWorkspace}
             presentation={presentation}
           />
         )}
 
         {showInfo && (
-          <div className="space-y-1 divide-y divide-my-line">
+          <div className="my-subview-stage space-y-1 divide-y divide-my-line">
             {task.parseError && (
               <div className="mb-2 rounded-my-base border border-my-line-danger bg-my-danger-subtle px-3 py-2 text-my-xs text-my-danger-text">
                 task.json 解析失败：{task.parseError}
@@ -770,18 +813,13 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
                   <div className="py-1.5">
                     <div className="mb-1.5 text-my-xs text-my-tertiary">子任务</div>
                     <div className="space-y-1">
-                      {r.subtasks.map((s, i) => {
+                      {(pending.subtasks ?? r.subtasks).map((s, i) => {
                         const { done, text, isCheckable } = parseSubtask(s)
                         return (
                           <div key={i} className="flex items-start gap-2 text-my-xs text-my-primary">
                             {isCheckable ? (
-                              <button onClick={() => void toggleSubtask(i)} className="mt-0.5 shrink-0">
-                                {done ? (
-                                  <CircleCheck size={13} className="text-my-icon-accent" />
-                                ) : (
-                                  <Circle size={13} className="text-my-icon-tertiary transition-colors hover:text-my-icon-secondary" />
-                                )}
-                              </button>
+                              <Checkbox checked={done} onChange={value => toggleSubtask(i, value)} ariaLabel={text} />
+
                             ) : null}
                             <span className={clsx(done && 'text-my-tertiary line-through')}>{text}</span>
                           </div>
@@ -791,18 +829,26 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
                   </div>
                 )}
 
-                <div className="grid grid-cols-2 gap-x-4 py-1.5 text-my-xs leading-5 text-my-secondary">
-                  <span>创建者</span><span className="text-right text-my-primary">{r.creator || '—'}</span>
-                  <span>创建时间</span><span className="text-right font-mono text-my-primary">{r.createdAt || '—'}</span>
-                  <span>完成时间</span><span className="text-right font-mono text-my-primary">{r.completedAt ?? '—'}</span>
-                  <span>基础分支</span><span className="text-right font-mono text-my-primary">{r.base_branch ?? '—'}</span>
-                  <span>任务类型</span><span className="text-right text-my-primary">{r.dev_type ?? '—'}</span>
-                  <span>范围 / 包</span><span className="text-right text-my-primary">{[r.scope, r.package].filter(Boolean).join(' / ') || '—'}</span>
-                  <span>提交</span><span className="truncate text-right font-mono text-my-primary">{r.commit ?? '—'}</span>
-                  <span>工作树</span><span className="truncate text-right font-mono text-my-primary">{r.worktree_path ?? '—'}</span>
-                  <span>父任务</span><span className="truncate text-right font-mono text-my-primary">{r.parent ?? '—'}</span>
-                  <span>子任务(引用)</span><span className="truncate text-right font-mono text-my-primary">{r.children.length ? r.children.join(', ') : '—'}</span>
-                </div>
+                <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-1 py-2 text-my-xs leading-5 text-my-secondary">
+                  {[
+                    ['创建者', r.creator],
+                    ['创建时间', r.createdAt],
+                    ['完成时间', r.completedAt],
+                    ['基础分支', r.base_branch],
+                    ['任务类型', r.dev_type],
+                    ['范围 / 包', [r.scope, r.package].filter(Boolean).join(' / ')],
+                    ['提交', r.commit],
+                    ['工作树', r.worktree_path],
+                    ['父任务', r.parent],
+                    ['关联子任务', r.children.join('、')]
+                  ].map(([label, value]) => value && (
+                    <React.Fragment key={label}>
+                      <dt>{label}</dt>
+                      <dd className="break-words text-right tabular-nums text-my-primary">{value}</dd>
+                    </React.Fragment>
+                  ))}
+                </dl>
+
 
                 {r.relatedFiles.length > 0 && (
                   <div className="py-1.5">
@@ -1048,14 +1094,21 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
             )}
 
             {/* D1：接续与交接（生命周期命令提示 + 确定性交接包） */}
-            {r && <HandoffSection dirName={task.dirName} status={r.status ?? null} />}
+            {r && <HandoffSection dirName={task.dirName} status={r.status} />}
           </div>
         )}
         </PageContent>
       </div>
 
-      {contextOpen && (
-        <aside id="task-context-panel" aria-label="任务上下文" className="my-scrollbar absolute inset-y-0 right-0 z-30 w-[min(340px,100%)] overflow-y-auto border-l border-my-line-strong bg-my-layer-1 p-4 shadow-[var(--my-shadow-overlay-200)]">
+      {contextPresence.mounted && (
+        <aside
+          id="task-context-panel"
+          aria-label="任务上下文"
+          data-state={contextPresence.state}
+          aria-hidden={!contextOpen || undefined}
+          ref={element => element?.toggleAttribute('inert', !contextOpen)}
+          className="my-task-context my-scrollbar absolute inset-y-0 right-0 z-30 w-[min(340px,100%)] overflow-y-auto border-l border-my-line-strong bg-my-layer-1 p-4 shadow-[var(--my-shadow-overlay-200)]"
+        >
           <div className="mb-4 flex items-center justify-between">
             <h3 className="my-item-title">任务上下文</h3>
             <Button variant="ghost" size="sm" onClick={() => setContextOpen(false)} title="收起上下文"><X size={14} /></Button>
@@ -1073,38 +1126,48 @@ export function TaskDetail({ presentation = 'preview' }: { presentation?: 'previ
           </div>
           {hasIpc && snapshot ? (
             <ObservationPanel workspaceId={snapshot.meta.root} taskRef={r?.id ? `task:${r.id}` : `dir:${relativePathUnderRoot(snapshot.meta.root, task.path) ?? `.trellis/tasks/${task.dirName}`}`} variant="compact" />
-          ) : <p className="my-item-description">当前没有本机项目连接，无法读取真实上下文回执。</p>}
+          ) : <p className="my-item-description">本机项目未连接</p>}
         </aside>
       )}
 
       {/* 待保存修改 footer */}
-      {pendingCount > 0 && (
-        <div className="absolute inset-x-0 bottom-0 z-10 flex animate-fade-in items-center gap-2 border-t border-my-line bg-my-layer-2 px-4 py-2.5">
-          <span className="text-my-xs text-my-warning-text">
-            {pendingCount} 处待保存修改
-          </span>
-          <div className="ml-auto flex gap-1.5">
-            <Button variant="ghost" size="sm" onClick={() => setPending({})} title="放弃全部修改">
+      {actionsPresence.mounted && visibleCount !== undefined && (
+        <div
+          className="my-pending-actions absolute inset-x-0 bottom-0 z-10 flex items-center gap-2 border-t border-my-line bg-my-layer-2 px-4 py-2.5"
+          data-state={actionsPresence.state}
+          aria-hidden={!pendingCount || undefined}
+          ref={element => element?.toggleAttribute('inert', !pendingCount)}
+        >
+          {saveError && !showDiff
+            ? <span role="alert" className="min-w-0 text-my-xs text-my-danger-text">{saveError}</span>
+            : <span className="text-my-xs text-my-warning-text">
+                <NumberTicker value={visibleCount} /> 处待保存修改
+              </span>}
+          <div className="ml-auto flex shrink-0 gap-1.5">
+            <Button variant="ghost" size="sm" disabled={saving} onClick={() => { setSaveError(null); setPending({}) }} title="放弃全部修改">
               <RotateCcw size={12} /> 放弃
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setShowDiff(true)}>
+            <Button variant="outline" size="sm" disabled={saving} onClick={() => setShowDiff(true)}>
               <GitCompare size={12} /> 预览
             </Button>
-            <Button variant="primary" size="sm" onClick={() => void saveAll()}>
+            <Button variant="primary" size="sm" aria-busy={saving} aria-disabled={saving} className={saving ? 'my-work-running-sweep' : undefined} onClick={() => void saveAll()}>
               <Save size={12} /> 保存
             </Button>
+
           </div>
         </div>
       )}
 
-      {showDiff && (
-        <DiffModal
+      <ModalPresence value={showDiff && pendingCount > 0 && pending}>
+        {changes => <DiffModal
           task={task}
-          pending={pending}
+          pending={changes}
+          saving={saving}
+          error={saveError}
           onCancel={() => setShowDiff(false)}
           onSave={() => void saveAll()}
-        />
-      )}
+        />}
+      </ModalPresence>
     </PageLayout>
   )
 }

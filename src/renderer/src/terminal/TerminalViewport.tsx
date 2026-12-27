@@ -222,7 +222,7 @@ export function TerminalViewport({
 
     const selectionDisposable = terminal.onSelectionChange(() => {
       if (!focusedRef.current) return
-      useTerminalStore.getState().setSelectionText(terminal.getSelection())
+      useTerminalStore.getState().setSelectionText(pane.paneId, terminal.getSelection())
     })
 
     const buildSearchOptions = (

@@ -6,7 +6,7 @@
  * - 文字已完整显示在控件上时不重复提示。
  * - `.my-root` 之外没有主题上下文，保留系统提示。
  */
-import { MOTION_TOOLTIP_EXIT_MS, prefersReducedMotion } from './controls/presence'
+import { MOTION_EXIT_MS, prefersReducedMotion } from './controls/presence'
 
 const FIRST_DELAY_MS = 400
 const WARM_WINDOW_MS = 450
@@ -62,7 +62,7 @@ export function installTitleTooltips(): () => void {
     tip = null
     closedAt = Date.now()
     closing.dataset.state = 'closing'
-    window.setTimeout(() => closing.remove(), prefersReducedMotion() ? 0 : MOTION_TOOLTIP_EXIT_MS)
+    window.setTimeout(() => closing.remove(), prefersReducedMotion() ? 0 : MOTION_EXIT_MS)
   }
 
   const place = (): void => {

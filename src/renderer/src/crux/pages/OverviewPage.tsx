@@ -7,7 +7,7 @@ import { matchDetectedRuntime, useLocalExecutionSlot } from '@/crux/local-execut
 import { isTriagePending, spaceTasks, statusOf, useCrux } from '@/crux/store'
 import { formatCollaborationTime, PageHeader, selectSnapshotCount, StatusBadge } from '@/crux/ui'
 import { GUIDE_ANCHORS, guideAnchorProps } from '@/my/guides/anchors'
-import { Button, EmptyState } from '@/my/ui'
+import { Button, EmptyState, ModalPresence, NumberTicker } from '@/my/ui'
 import { AGENT_PRESENCE_META, computeAgentPresenceFromSessions, TASK_EXECUTION_INTENT_META, type AgentPresenceState } from '@shared/task-execution-session'
 import type { AcpAgentStatus } from '@shared/types'
 import { FlowIcon } from '@workspace/collaboration/icons'
@@ -51,7 +51,11 @@ export function OverviewPage(): JSX.Element | null {
             </div>
           }
         />
-        {creatingSpace && canManage && <SpaceEditor onClose={() => setCreatingSpace(false)} />}
+        {canManage && (
+          <ModalPresence value={creatingSpace}>
+            {() => <SpaceEditor open onClose={() => setCreatingSpace(false)} />}
+          </ModalPresence>
+        )}
       </div>
     )
   }
@@ -189,7 +193,9 @@ export function OverviewPage(): JSX.Element | null {
               <FlowIcon name={card.icon} size={15} />
               <span className="truncate">{card.label}</span>
             </span>
-            <strong className="collab-stat text-my-xl font-medium tabular-nums text-my-primary">{card.value}</strong>
+            <strong className="collab-stat text-my-xl font-medium tabular-nums text-my-primary">
+              <NumberTicker value={card.value} />
+            </strong>
             <span className="truncate text-my-xs text-my-tertiary">{card.detail}</span>
           </button>
         ))}
@@ -227,7 +233,8 @@ export function OverviewPage(): JSX.Element | null {
                     <div
                       key={seg.key}
                       title={`${seg.label}：${seg.count} 项（${Math.round(pct)}%）`}
-                      style={{ width: `${pct}%`, minWidth: '4px', backgroundColor: seg.color }}
+                      className="min-w-1 basis-0 motion-safe:transition-[flex-grow] duration-slow ease-spring"
+                      style={{ flexGrow: seg.count, backgroundColor: seg.color }}
                     />
                   )
                 })}
@@ -255,9 +262,7 @@ export function OverviewPage(): JSX.Element | null {
               })}
             </div>
           </>
-        ) : (
-          <p className="text-my-xs text-my-tertiary">当前空间暂无可统计任务，创建任务后将自动呈现状态占比。</p>
-        )}
+        ) : null}
       </section>
 
       <div className="grid min-h-0 gap-4 lg:grid-cols-3">

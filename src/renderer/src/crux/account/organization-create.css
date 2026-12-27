@@ -1,23 +1,5 @@
 /* 团队账号、组织工作区与空间向导双栏聚焦工作台（全量消费 my-tokens.css 语义令牌，零位偏移校验 + 语义微彩图标 + 实时可视化预览） */
 
-@keyframes account-spin {
-  to { transform: rotate(360deg); }
-}
-
-@keyframes account-dot-pulse {
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 1; }
-}
-
-@keyframes account-avatar-pop {
-  from { opacity: 0.72; transform: scale(0.92); }
-  to { opacity: 1; transform: none; }
-}
-
-.account-spinner {
-  animation: account-spin 0.85s linear infinite;
-}
-
 .my-root .account-flow {
   display: flex;
   align-items: center;
@@ -131,7 +113,6 @@
 .account-step-pill[data-state='current'] {
   background: var(--my-bg-navigation-selected);
   color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
 }
 
 .account-step-pill[data-state='complete'] {
@@ -267,24 +248,6 @@
   color: var(--my-txt-primary);
 }
 
-.account-feature-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--my-space-8);
-  margin: 0;
-  padding: var(--my-space-2) var(--my-space-2) 0;
-  list-style: none;
-}
-
-.account-feature-item {
-  display: flex;
-  align-items: center;
-  gap: var(--my-space-8);
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-xs);
-  line-height: var(--my-line-ui);
-}
-
 /* 共享圆形用户插画头像容器与单字母组织徽标 */
 
 .account-avatar-disc {
@@ -315,7 +278,16 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
-  animation: account-avatar-pop var(--my-motion-fast) var(--my-ease-spring-subtle) backwards;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .account-flow .my-control[aria-busy='true'] > .my-brand-loader {
+    animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) var(--my-motion-loading-delay) backwards;
+  }
+
+  .account-preview-identity-hero .account-avatar-disc > img {
+    animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+  }
 }
 
 .account-org-emblem {
@@ -403,6 +375,8 @@
 }
 
 .account-mini-key {
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: var(--my-space-2) var(--my-space-6);
   border-radius: var(--my-radius-base);
   background: var(--my-bg-panel);
@@ -415,13 +389,6 @@
 .account-mini-role {
   color: var(--my-txt-tertiary);
   font-size: var(--my-text-2xs);
-}
-
-.account-mini-task-title {
-  margin: 0;
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-xs);
-  line-height: var(--my-line-ui);
 }
 
 .account-mini-workspace {
@@ -644,7 +611,6 @@
   border-color: var(--my-border-subtle);
   background: var(--my-bg-panel);
   color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
   box-shadow: var(--my-shadow-raised-100);
 }
 
@@ -681,8 +647,11 @@
   color: var(--my-txt-primary);
 }
 
-.account-rail-link:active:not(:disabled) {
+.account-flow :is(.account-rail-link, .account-rail-account-item, .account-shuffle-chip,
+  .account-service-trigger, .account-local-exit, .account-input-toggle, .account-auth-invite-toggle,
+  .account-saved-shortcut-main, .account-saved-shortcut-more, .account-actor-pill):active:enabled {
   background: var(--my-bg-layer-transparent-active);
+  transition-duration: var(--my-motion-press);
 }
 
 .account-rail-link:disabled {
@@ -738,8 +707,8 @@
 }
 
 .account-status-dot {
-  width: var(--my-space-7);
-  height: var(--my-space-7);
+  width: var(--my-space-8);
+  height: var(--my-space-8);
   flex: 0 0 auto;
   border-radius: var(--my-radius-round);
   background: var(--my-txt-tertiary);
@@ -747,15 +716,6 @@
 
 .account-status-dot.is-ready {
   background: var(--my-bg-success-primary);
-}
-
-.account-status-dot.is-checking {
-  background: var(--my-txt-secondary);
-  animation: account-dot-pulse 1.2s ease-in-out infinite;
-}
-
-.account-status-dot.is-error {
-  background: var(--my-bg-danger-primary);
 }
 
 .account-local-exit {
@@ -815,8 +775,13 @@
   gap: var(--my-space-6);
 }
 
-.account-stage {
+.account-entry {
+  --my-lazy-stage-bg: var(--my-bg-canvas);
+}
+
+.my-root .account-stage {
   display: flex;
+  flex-direction: row;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -933,7 +898,6 @@
 
 .my-root .my-segmented.account-mode-segmented .my-segment.account-mode-segment[aria-pressed='true'] {
   color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
 }
 
 .my-root .my-segmented.account-mode-segmented .my-segment.account-mode-segment:disabled {
@@ -1045,8 +1009,10 @@
 .account-disclosure-field {
   display: flex;
   flex-direction: column;
-  gap: var(--my-space-12);
-  padding-top: var(--my-space-12);
+}
+
+.account-disclosure-field > .account-field {
+  margin-top: var(--my-space-12);
 }
 
 .account-field-head {
@@ -1129,23 +1095,6 @@
   pointer-events: none;
 }
 
-.account-quiet-hint {
-  margin: 0;
-  color: var(--my-txt-tertiary);
-  font-size: var(--my-text-xs);
-  line-height: var(--my-line-ui);
-}
-
-.account-quiet-status {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--my-space-8);
-  margin: 0;
-  padding: var(--my-space-12) 0;
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-sm);
-}
-
 /* 反馈横幅（无彩色左侧竖线，遵循 DESIGN.md） */
 
 .account-alert {
@@ -1160,19 +1109,6 @@
   font-size: var(--my-text-xs);
   line-height: var(--my-line-ui);
   overflow-wrap: anywhere;
-}
-
-.account-status-banner {
-  display: flex;
-  align-items: center;
-  gap: var(--my-space-8);
-  padding: var(--my-space-10) var(--my-space-12);
-  border: 1px solid var(--my-border-subtle);
-  border-radius: var(--my-radius-base);
-  background: var(--my-bg-panel);
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-xs);
-  line-height: var(--my-line-ui);
 }
 
 .account-sso-note {
@@ -1300,11 +1236,10 @@
 
 .account-workspace-arrow {
   color: var(--my-txt-icon-tertiary);
-  transition: transform var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
 }
 
-.account-workspace-tile-main:hover:not(:disabled) .account-workspace-arrow {
-  transform: translateX(2px);
+.account-workspace-tile-main:is(:hover, :focus-visible):enabled .account-workspace-arrow {
   color: var(--my-txt-icon-primary);
 }
 
@@ -1402,7 +1337,6 @@
   border-color: var(--my-border-strong-1);
   background: var(--my-bg-navigation-selected);
   color: var(--my-txt-primary);
-  font-weight: var(--my-weight-medium);
 }
 
 .account-badge {
@@ -1494,31 +1428,11 @@
   gap: var(--my-space-8);
 }
 
-.account-choice-recommend {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--my-chip-height);
-  padding: 0 var(--my-space-8);
-  border-radius: var(--my-radius-full);
-  background: var(--my-bg-success-subtle);
-  color: var(--my-txt-success-primary);
-  font-size: var(--my-text-2xs);
-  font-weight: var(--my-weight-medium);
-}
-
 .account-choice-title {
   color: var(--my-txt-primary);
   font-size: var(--my-text-md);
   font-weight: var(--my-weight-medium);
   line-height: var(--my-line-heading);
-}
-
-.account-choice-desc {
-  flex: 1 1 auto;
-  margin: 0;
-  color: var(--my-txt-secondary);
-  font-size: var(--my-text-xs);
-  line-height: var(--my-line-ui);
 }
 
 .account-choice-cta {
@@ -1533,11 +1447,10 @@
 
 .account-choice-cta > svg {
   color: var(--my-txt-icon-secondary);
-  transition: transform var(--my-motion-fast) var(--my-ease-out), color var(--my-motion-fast) var(--my-ease-out);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
 }
 
-.account-choice-card:hover:not(:disabled) .account-choice-cta > svg {
-  transform: translateX(2px);
+.account-choice-card:is(:hover, :focus-visible):enabled .account-choice-cta > svg {
   color: var(--my-txt-icon-primary);
 }
 
@@ -2404,7 +2317,7 @@
     padding: var(--my-space-10) var(--my-space-16);
   }
 
-  .account-stage {
+  .my-root .account-stage {
     padding: var(--my-space-12) var(--my-space-16) var(--my-space-24);
   }
 
@@ -2467,11 +2380,6 @@
   .account-mini-nav-item,
   .account-mini-board-card {
     transition: none !important;
-  }
-
-  .account-avatar-disc > img,
-  .account-status-dot.is-checking {
-    animation: none !important;
   }
 
   .account-workspace-tile:active:not(:disabled),

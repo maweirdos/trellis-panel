@@ -33,6 +33,7 @@ export interface KbRequestContext {
   signal?: AbortSignal
   timeoutMs?: number
   maxRequestBytes?: number
+  onAccessDenied: (status: 401 | 403) => void
   notifyDenied?: boolean
 }
 
@@ -166,6 +167,10 @@ async function kbRequest<T>(
       await response.body?.cancel().catch(() => {})
       throw new ApiError('OWNER_CHANGED', '登录账号已变更，请刷新后重试')
     }
+    if (ctx.notifyDenied !== false && !ctx.signal?.aborted && (response.status === 401 || response.status === 403)) {
+      // A rejected read invalidates the view even when the error body cannot be parsed.
+      ctx.onAccessDenied(response.status)
+    }
     if (response.ok && !sessionVerified(response.headers)) {
       await response.body?.cancel().catch(() => {})
       throw new ApiError('SESSION_PROOF_UNAVAILABLE', '团队服务未完成账号隔离核对', response.status)
@@ -222,17 +227,11 @@ async function kbRequest<T>(
       if (code === 'SESSION_CHANGED') {
         authEvents.dispatchEvent(new Event('external-session-changed'))
       }
-      if (ctx.notifyDenied !== false && !ctx.signal?.aborted && [401, 403].includes(response.status)) {
-        authEvents.dispatchEvent(new CustomEvent('denied', { detail: response.status }))
-      }
       throw new ApiError(code, message, response.status, mutating && response.status >= 500)
     }
 
     if (!response.ok) {
       const message = isRecord(raw) && typeof raw.error === 'string' ? raw.error : `请求失败 (${response.status})`
-      if (ctx.notifyDenied !== false && !ctx.signal?.aborted && [401, 403].includes(response.status)) {
-        authEvents.dispatchEvent(new CustomEvent('denied', { detail: response.status }))
-      }
       throw new ApiError(
         response.status === 404 ? 'NOT_FOUND' : 'REQUEST_FAILED',
         message,

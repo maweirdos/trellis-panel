@@ -1,7 +1,8 @@
 import { CameraOff } from 'lucide-react'
 import { useEffect, useRef, useState, type JSX } from 'react'
 import { canScanWebCameraQr, haptics } from '@mobile/native/bridge'
-import { Button } from '@workspace/controls/ui'
+import { usePresence } from '@workspace/controls/presence'
+import { Button, PageLoading } from '@workspace/controls/ui'
 import { BottomSheet } from './BottomSheet'
 
 interface QrScannerSheetProps {
@@ -14,6 +15,7 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
+  const loading = usePresence(starting && open)
   const onDetectedRef = useRef(onDetected)
   onDetectedRef.current = onDetected
 
@@ -24,7 +26,7 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
       return
     }
     if (!canScanWebCameraQr()) {
-      setError('当前浏览器不支持原生摄像头扫码，请使用系统相机直接扫码打开，或粘贴配对链接。')
+      setError('相机不可用，请粘贴配对链接')
       return
     }
 
@@ -32,6 +34,13 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
     let stream: MediaStream | null = null
     let frameId: number | null = null
     let lastTick = 0
+
+    const stop = (): void => {
+      cancelled = true
+      if (frameId !== null) window.cancelAnimationFrame(frameId)
+      stream?.getTracks().forEach((track) => track.stop())
+      stream = null
+    }
 
     const start = async (): Promise<void> => {
       setStarting(true)
@@ -42,38 +51,49 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
           audio: false,
         })
         if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop())
+          stop()
           return
         }
         const video = videoRef.current
-        if (!video) return
+        if (!video) {
+          stop()
+          setStarting(false)
+          setError('相机预览不可用，请重新扫码')
+          return
+        }
         video.srcObject = stream
         await video.play()
+        if (cancelled) return
         setStarting(false)
 
         const DetectorCtor = window.BarcodeDetector
         if (!DetectorCtor) {
-          setError('无法初始化二维码识别器，请返回粘贴配对链接。')
+          stop()
+          setError('扫码不可用，请粘贴配对链接')
           return
         }
         const detector = new DetectorCtor({ formats: ['qr_code'] })
 
-        const scanFrame = (now: number): void => {
+        const scanFrame = async (now: number): Promise<void> => {
           if (cancelled) return
           if (now - lastTick >= 220 && video.readyState >= 2) {
             lastTick = now
-            void detector
-              .detect(video)
-              .then((codes) => {
-                if (cancelled) return
-                const value = codes.find((item) => item.rawValue?.trim())?.rawValue?.trim()
-                if (value) {
-                  cancelled = true
-                  haptics.notificationSuccess()
-                  onDetectedRef.current(value)
-                }
-              })
-              .catch(() => undefined)
+            try {
+              const codes = await detector.detect(video)
+              if (cancelled) return
+              const value = codes.find((item) => item.rawValue?.trim())?.rawValue?.trim()
+              if (value) {
+                stop()
+                haptics.notificationSuccess()
+                onDetectedRef.current(value)
+                return
+              }
+            } catch {
+              if (cancelled) return
+              stop()
+              setError('扫码失败，请重试或粘贴配对链接')
+              return
+            }
           }
           frameId = window.requestAnimationFrame(scanFrame)
         }
@@ -81,20 +101,15 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
       } catch {
         if (!cancelled) {
           setStarting(false)
-          setError('无法打开摄像头（可能缺少权限或非 HTTPS 环境）。请改用手机系统相机扫码，或粘贴配对链接。')
+          stop()
+          setError('无法打开相机，请检查权限或粘贴配对链接')
         }
       }
     }
 
     void start()
 
-    return () => {
-      cancelled = true
-      if (frameId !== null) window.cancelAnimationFrame(frameId)
-      if (stream) {
-        stream.getTracks().forEach((t) => t.stop())
-      }
-    }
+    return stop
   }, [open])
 
   return (
@@ -102,7 +117,6 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
       open={open}
       onClose={onClose}
       title="扫描桌面端配对二维码"
-      subtitle="将取景框对准 Crux 桌面设置中的二维码"
     >
       <div className="flex flex-col gap-3">
         {error ? (
@@ -121,16 +135,17 @@ export function QrScannerSheet({ open, onClose, onDetected }: QrScannerSheetProp
               muted
               className="aspect-square w-full object-cover"
             />
-            {starting && (
-              <div className="absolute inset-0 flex items-center justify-center bg-my-shell text-my-sm text-my-secondary">
-                正在打开摄像头…
+            {loading.mounted && (
+              <div
+                className="my-lazy-stage-loading"
+                data-state={loading.state === 'closing' ? 'exiting' : 'open'}
+                aria-hidden={loading.state === 'closing' || undefined}
+              >
+                <PageLoading label="正在打开相机" />
               </div>
             )}
           </div>
         )}
-        <div className="text-center text-my-xs text-my-tertiary">
-          提示：在 iOS / Android 上也可以直接使用系统自带相机扫码，自动跳转打开移动端控制台。
-        </div>
       </div>
     </BottomSheet>
   )

@@ -428,3 +428,21 @@
     transition: none;
   }
 }
+
+.my-root .integration-sync-step {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--my-space-4);
+  color: var(--my-txt-tertiary);
+  transition: color var(--my-motion-fast) var(--my-ease-out);
+}
+
+.my-root .integration-sync-step[aria-current='step'] {
+  color: var(--my-txt-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .my-root .integration-sync-step {
+    transition: none;
+  }
+}

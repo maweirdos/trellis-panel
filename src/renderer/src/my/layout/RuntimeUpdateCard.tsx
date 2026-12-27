@@ -20,259 +20,12 @@ import {
 } from '@/acp/useAgentUpdateCenter'
 import { hasIpc } from '@/api'
 import { ToolBrandIcon } from '@/components/ToolBrandIcon'
-import { MOTION_PAGE_MS, MOTION_POP_EXIT_MS, prefersReducedMotion, usePresence } from '@/my/motion'
+import { MOTION_PAGE_MS, usePresence } from '@/my/motion'
+import { observeBrandMotion } from '@/my/brand/motion-visibility'
 import { Dropdown, DropdownDivider, DropdownHeader, DropdownItem, useGlideHighlight } from '@/my/ui'
 import { useApp } from '@/store'
 import { useInteractionActive } from '@/utils/interaction-scope'
 import { useEscLayer } from '@/utils/use-esc-layer'
-
-interface RgbColor {
-  r: number
-  g: number
-  b: number
-}
-
-function parseHexColor(raw: string): RgbColor | null {
-  const value = raw.trim()
-  const hex = value.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i)
-  if (hex) {
-    const digits = hex[1]
-    if (digits.length === 3) {
-      return {
-        r: parseInt(digits[0] + digits[0], 16),
-        g: parseInt(digits[1] + digits[1], 16),
-        b: parseInt(digits[2] + digits[2], 16),
-      }
-    }
-    return {
-      r: parseInt(digits.slice(0, 2), 16),
-      g: parseInt(digits.slice(2, 4), 16),
-      b: parseInt(digits.slice(4, 6), 16),
-    }
-  }
-  const rgb = value.match(/^rgba?\(\s*(\d+)\s*[,\s]\s*(\d+)\s*[,\s]\s*(\d+)/i)
-  if (rgb) {
-    return { r: Number(rgb[1]), g: Number(rgb[2]), b: Number(rgb[3]) }
-  }
-  return null
-}
-
-function readWavePalette(canvas: HTMLCanvasElement): {
-  base: RgbColor
-  lip: RgbColor
-  isLight: boolean
-} {
-  const host = canvas.closest('.my-root') ?? document.documentElement
-  const theme = host.getAttribute('data-my-theme') ?? 'light'
-  const styles = getComputedStyle(host)
-  const base = parseHexColor(styles.getPropertyValue('--my-bg-info-primary')) ?? { r: 64, g: 146, b: 224 }
-  const lip = parseHexColor(styles.getPropertyValue('--my-txt-info-primary')) ?? base
-  return { base, lip, isLight: theme === 'light' }
-}
-
-function rgba(color: RgbColor, alpha: number): string {
-  return `rgba(${color.r}, ${color.g}, ${color.b}, ${alpha.toFixed(3)})`
-}
-
-/** 垂直中线有机柔光波涛（零斜面、零死白描边；ratio=1 时自动淹没至右边界之外 100% 填满整卡）。 */
-function OceanWaveCanvas({
-  fillRatio,
-  state
-}: {
-  fillRatio: number
-  state: 'running' | 'succeeded'
-}): JSX.Element {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const targetRatioRef = useRef(fillRatio)
-  const displayRatioRef = useRef(state === 'succeeded' ? 1 : Math.max(0.1, fillRatio))
-  const stateRef = useRef(state)
-  const [fading, setFading] = useState(false)
-  const reduced = prefersReducedMotion()
-
-  targetRatioRef.current = state === 'succeeded' ? 1 : fillRatio
-  stateRef.current = state
-
-  useEffect(() => {
-    if (state !== 'succeeded') {
-      setFading(false)
-      return
-    }
-    if (!reduced) return
-    const timer = window.setTimeout(() => setFading(true), 240)
-    return () => window.clearTimeout(timer)
-  }, [state, reduced])
-
-  useEffect(() => {
-    const canvas = canvasRef.current
-    if (!canvas) return
-    let rafId = 0
-    let disposed = false
-    let lastTs = performance.now()
-    let fullReachedAt: number | null = stateRef.current === 'succeeded' && displayRatioRef.current >= 0.996
-      ? lastTs
-      : null
-    let fadeTriggered = false
-    let palette = readWavePalette(canvas)
-    let lastThemeCheck = lastTs
-
-    const drawFrame = (now: number): void => {
-      if (disposed) return
-      const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000))
-      lastTs = now
-
-      if (now - lastThemeCheck > 400) {
-        palette = readWavePalette(canvas)
-        lastThemeCheck = now
-      }
-
-      const target = Math.max(0.08, Math.min(1, targetRatioRef.current))
-      const lerpSpeed = stateRef.current === 'succeeded' ? 12 : 6.5
-      if (reduced) {
-        displayRatioRef.current = target
-      } else {
-        displayRatioRef.current += (target - displayRatioRef.current) * Math.min(1, dt * lerpSpeed)
-        if (Math.abs(target - displayRatioRef.current) < 0.002) displayRatioRef.current = target
-      }
-
-      if (stateRef.current === 'succeeded') {
-        if (displayRatioRef.current >= 0.996 && fullReachedAt === null) {
-          fullReachedAt = now
-        }
-        if (!reduced && !fadeTriggered && fullReachedAt !== null && now - fullReachedAt >= 220) {
-          fadeTriggered = true
-          setFading(true)
-        }
-      } else {
-        fullReachedAt = null
-        fadeTriggered = false
-      }
-
-      const rect = canvas.getBoundingClientRect()
-      if (rect.width > 0 && rect.height > 0) {
-        const dpr = Math.min(window.devicePixelRatio || 1, 2)
-        const pw = Math.round(rect.width * dpr)
-        const ph = Math.round(rect.height * dpr)
-        if (canvas.width !== pw || canvas.height !== ph) {
-          canvas.width = pw
-          canvas.height = ph
-        }
-        const ctx = canvas.getContext('2d')
-        if (ctx) {
-          ctx.save()
-          ctx.scale(dpr, dpr)
-          const W = rect.width
-          const H = rect.height
-          ctx.clearRect(0, 0, W, H)
-
-          const ratio = displayRatioRef.current
-          const t = reduced ? 0.6 : now / 1000
-          const mainAmp = 3.6
-          const backAmp = 3.1
-          const backOffset = 3.2
-          const overscan = mainAmp + backOffset + 8
-          // 当 ratio 接近 1（满格）时把波浪中线平滑推进到 W + overscan，确保波谷彻底越过卡片右边缘 100% 填满
-          const fullBlend = Math.max(0, Math.min(1, (ratio - 0.92) / 0.08))
-          const baseX = W * ratio + fullBlend * overscan
-          const edgeAmpScale = 1 - fullBlend * 0.85
-          const effMainAmp = mainAmp * edgeAmpScale
-          const effBackAmp = backAmp * edgeAmpScale
-
-          const { base, lip, isLight } = palette
-          const steps = 40
-
-          const buildPoints = (centerX: number, amp: number, cycles: number, phase: number, altPhase: number): Array<[number, number]> => {
-            const pts: Array<[number, number]> = []
-            for (let i = 0; i <= steps; i++) {
-              const ny = i / steps
-              const y = ny * H
-              const w1 = Math.sin(ny * Math.PI * 2 * cycles - phase) * (amp * 0.72)
-              const w2 = Math.sin(ny * Math.PI * 2 * (cycles * 0.62) + altPhase) * (amp * 0.36)
-              pts.push([centerX + w1 + w2, y])
-            }
-            return pts
-          }
-
-          const traceFill = (pts: ReadonlyArray<[number, number]>): void => {
-            ctx.beginPath()
-            ctx.moveTo(0, 0)
-            for (const [x, y] of pts) ctx.lineTo(x, y)
-            ctx.lineTo(0, H)
-            ctx.closePath()
-          }
-
-          // 层 1：半透明柔雾远浪
-          const backPts = buildPoints(
-            baseX + backOffset * (1 - fullBlend * 0.5),
-            effBackAmp,
-            0.88,
-            t * 1.05 + 2.2,
-            t * 0.65 + 0.9
-          )
-          traceFill(backPts)
-          const backGrad = ctx.createLinearGradient(0, 0, Math.max(24, baseX + backOffset + effBackAmp + 4), 0)
-          backGrad.addColorStop(0, rgba(base, isLight ? 0.015 : 0.04))
-          backGrad.addColorStop(1, rgba(base, isLight ? 0.062 : 0.13))
-          ctx.fillStyle = backGrad
-          ctx.fill()
-
-          // 层 2：通透主浪体（100% 垂直中线推进）
-          const mainPts = buildPoints(baseX, effMainAmp, 1.0, t * 1.55, t * 0.85 + 1.4)
-          traceFill(mainPts)
-          const mainGrad = ctx.createLinearGradient(0, 0, Math.max(24, baseX + effMainAmp + 4), 0)
-          mainGrad.addColorStop(0, rgba(base, isLight ? 0.032 : 0.15))
-          mainGrad.addColorStop(0.68, rgba(base, isLight ? 0.072 : 0.23))
-          mainGrad.addColorStop(1, rgba(base, isLight ? 0.125 : 0.32))
-          ctx.fillStyle = mainGrad
-          ctx.fill()
-
-          // 层 3：前缘内侧 16px 极柔水光渐亮（零死白硬描边，满格后自然淡隐）
-          if (fullBlend < 0.98) {
-            ctx.save()
-            traceFill(mainPts)
-            ctx.clip()
-            ctx.globalAlpha = 1 - fullBlend
-            const lipGrad = ctx.createLinearGradient(Math.max(0, baseX - 18), 0, baseX + effMainAmp + 2, 0)
-            lipGrad.addColorStop(0, rgba(lip, 0))
-            lipGrad.addColorStop(1, rgba(lip, isLight ? 0.11 : 0.18))
-            ctx.fillStyle = lipGrad
-            ctx.fillRect(Math.max(0, baseX - 20), 0, effMainAmp + 26, H)
-            ctx.restore()
-          }
-
-          ctx.restore()
-        }
-      }
-
-      // 满格填满并淡出结束后主动停帧，零后台 GPU/CPU 占用
-      const fadeDone = fullReachedAt !== null && now - fullReachedAt > 820
-      if (!reduced && !fadeDone) {
-        rafId = window.requestAnimationFrame(drawFrame)
-      }
-    }
-
-    drawFrame(performance.now())
-    return () => {
-      disposed = true
-      if (rafId) window.cancelAnimationFrame(rafId)
-    }
-  }, [reduced, reduced ? fillRatio : 0, state === 'running' ? 'running' : 'done'])
-
-  return (
-    <canvas
-      ref={canvasRef}
-      aria-hidden="true"
-      className={clsx('my-runtime-update-wave-canvas', fading && 'is-fading')}
-    />
-  )
-}
-
-function formatRunningSubtitle(task: AgentUpdateTaskEntry): string {
-  if (task.phase === 'installing' && task.commandSummary) return task.commandSummary
-  if (task.commandSummary && (task.phase === 'verifying' || task.phase === 'refreshing')) {
-    return task.phaseLabel
-  }
-  return task.commandSummary ?? task.detail ?? task.phaseLabel
-}
 
 function formatFailureSummary(task: AgentUpdateTaskEntry): string | null {
   const raw = task.error ?? task.phaseLabel
@@ -331,21 +84,25 @@ function UpdateTaskCard({ task, onOpenRuntime }: UpdateTaskCardProps): JSX.Eleme
     }
   }, [task.targetId, isSucceeded, hovered, focused])
 
-  const subtitle = isRunning
-    ? formatRunningSubtitle(task)
-    : isSucceeded
-      ? formatVersionTransition(task.currentVersion, task.targetVersion)
-      : formatFailureSummary(task) ?? '点击查看失败详情'
+  const card = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (isRunning && card.current) return observeBrandMotion(card.current)
+  }, [isRunning])
+
+  const unknown = isFailed && task.outcome === 'unknown'
   const title = isRunning
     ? `正在更新 ${task.name}`
     : isSucceeded
       ? `${task.name} 已更新`
-      : `${task.name} 更新失败`
+      : unknown ? `${task.name} 更新待核对` : `${task.name} 更新失败`
+  const subtitle = isRunning
+    ? task.phaseLabel
+    : isSucceeded
+      ? formatVersionTransition(task.currentVersion, task.targetVersion)
+      : unknown ? '核对更新记录' : formatFailureSummary(task) ?? '查看诊断'
   const tooltipText = isRunning
-    ? [task.phaseLabel, task.commandSummary, '点击前往 Runtime 中心查看实时日志'].filter(Boolean).join('\n')
-    : isFailed
-      ? [task.error ?? task.phaseLabel, '点击前往 Runtime 中心查看完整诊断'].filter(Boolean).join('\n')
-      : `${title}（${subtitle}）`
+    ? [task.phaseLabel, task.commandSummary].filter(Boolean).join('\n')
+    : isFailed ? task.error ?? task.phaseLabel : `${title}（${subtitle}）`
 
   return (
     <div
@@ -358,18 +115,13 @@ function UpdateTaskCard({ task, onOpenRuntime }: UpdateTaskCardProps): JSX.Eleme
       }}
     >
       <div
-        className="my-runtime-update-card"
-        data-state={task.state}
+        ref={card}
+        className={clsx('my-runtime-update-card', isRunning && 'my-work-running-sweep')}
+        data-state={unknown ? 'unknown' : task.state}
         role={isFailed ? 'alert' : 'status'}
         aria-live={isFailed ? 'assertive' : 'polite'}
         aria-label={`${title}，${subtitle}`}
       >
-        {(isRunning || isSucceeded) && (
-          <OceanWaveCanvas
-            fillRatio={task.fillRatio}
-            state={isSucceeded ? 'succeeded' : 'running'}
-          />
-        )}
         {isSucceeded && <span className="my-runtime-update-done-flash" aria-hidden="true" />}
 
         <button
@@ -380,35 +132,33 @@ function UpdateTaskCard({ task, onOpenRuntime }: UpdateTaskCardProps): JSX.Eleme
         >
           <span className="my-runtime-update-icon" aria-hidden="true">
             <ToolBrandIcon brand={task.brand} size={20} />
-            {isFailed && <span className="my-runtime-update-fail-dot" />}
+            {isFailed && !unknown && <span className="my-runtime-update-fail-dot" />}
           </span>
           <span className="my-runtime-update-copy">
             <span className="my-runtime-update-title-row">
               <span className="my-runtime-update-title">{title}</span>
             </span>
-            <span className="my-runtime-update-subtitle">{subtitle}</span>
+            <span key={task.phase} className="my-runtime-update-subtitle my-phase-swap">{subtitle}</span>
           </span>
         </button>
 
         {isSucceeded && (
           <div className="my-runtime-update-actions">
             <span className="my-runtime-update-status-mark" aria-hidden="true">
-              <Check size={11} strokeWidth={2.6} />
+              <Check className="my-check-draw" size={11} strokeWidth={2.6} />
             </span>
           </div>
         )}
 
-        {isFailed && (
+        {isFailed && !unknown && (
           <div className="my-runtime-update-actions">
-            {task.outcome !== 'unknown' && (
-              <button
-                type="button"
-                className="my-runtime-update-cta is-secondary"
-                onClick={() => retryAgentUpdate(task)}
-              >
-                重试
-              </button>
-            )}
+            <button
+              type="button"
+              className="my-runtime-update-cta is-secondary"
+              onClick={() => retryAgentUpdate(task)}
+            >
+              重试
+            </button>
           </div>
         )}
       </div>
@@ -593,11 +343,11 @@ function isRunningItem(item: UpdateItem): boolean {
 }
 
 function isFailedItem(item: UpdateItem): boolean {
-  return item.kind === 'task' && item.task.state === 'failed'
+  return resolveRowState(item) === 'failed'
 }
 
 function retryableTasks(items: readonly UpdateItem[]): AgentUpdateTaskEntry[] {
-  return items.flatMap((item) => item.kind === 'task' && item.task.state === 'failed' && item.task.outcome !== 'unknown' ? [item.task] : [])
+  return items.flatMap((item) => item.kind === 'task' && isFailedItem(item) ? [item.task] : [])
 }
 
 function UpdateRowDetail({ item }: { item: UpdateItem }): JSX.Element {
@@ -703,7 +453,7 @@ function UpdateRows({ items, onOpenRuntime }: UpdateRowsProps): JSX.Element {
             >
               <span className="my-runtime-update-icon" aria-hidden="true">
                 <ToolBrandIcon brand={item.brand} size={22} />
-                {isFailedItem(item) && <span className="my-runtime-update-fail-dot" />}
+                {state === 'failed' && <span className="my-runtime-update-fail-dot" />}
               </span>
               <span className="my-runtime-update-copy">
                 <span className="my-runtime-update-title">{item.name}</span>
@@ -735,9 +485,15 @@ function summarizeUpdates(items: readonly UpdateItem[], batch: AgentUpdateCenter
     }
   }
   const failed = items.filter(isFailedItem).length
+  const unknown = items.filter(item => resolveRowState(item) === 'unknown').length
   const pending = items.filter((item) => item.kind !== 'task').length
-  if (pending > 0) return { title: `${pending} 个更新`, detail: failed > 0 ? `${failed} 个失败` : undefined, failed: failed > 0 }
-  if (failed > 0) return { title: `${failed} 个更新失败` }
+  const review = unknown > 0 ? `${unknown} 个待核对` : undefined
+  if (pending > 0) {
+    const detail = [failed > 0 && `${failed} 个失败`, review].filter(Boolean).join(' · ')
+    return { title: `${pending} 个更新`, detail, failed: failed > 0 }
+  }
+  if (failed > 0) return { title: `${failed} 个更新失败`, detail: review }
+  if (unknown > 0) return { title: `${unknown} 个更新待核对` }
   return { title: `${items.length} 个已更新` }
 }
 
@@ -804,7 +560,7 @@ function UpdateGroupCard({ items, batch }: UpdateGroupCardProps): JSX.Element {
   const [position, setPosition] = useState<PanelPosition | null>(null)
   const [portalRoot, setPortalRoot] = useState<HTMLElement | null>(null)
   const activeOpen = open && interactive && items.length > 1
-  const presence = usePresence(activeOpen, MOTION_POP_EXIT_MS)
+  const presence = usePresence(activeOpen)
   const cardRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
@@ -917,7 +673,7 @@ function UpdateGroupCard({ items, batch }: UpdateGroupCardProps): JSX.Element {
           className="my-runtime-update-main"
           aria-haspopup="dialog"
           aria-expanded={activeOpen}
-          aria-label={`${summary.title}：${items.map((item) => item.name).join('、')}`}
+          aria-label={`${[summary.title, summary.detail].filter(Boolean).join('，')}：${items.map((item) => item.name).join('、')}`}
           onClick={(event) => {
             if (items.length === 1) {
               openRuntimeConsole(items[0].runtimeId)
@@ -1053,6 +809,7 @@ export function RuntimeUpdateRailButton({ active }: RuntimeUpdateRailButtonProps
 
   const running = items.some(isRunningItem)
   const summary = summarizeUpdates(items, center.batch)
+  const label = [summary.title, summary.detail].filter(Boolean).join('，')
 
   return (
     <Dropdown
@@ -1063,8 +820,8 @@ export function RuntimeUpdateRailButton({ active }: RuntimeUpdateRailButtonProps
       trigger={({ open, toggle }) => (
         <button
           type="button"
-          aria-label={summary.title}
-          title={summary.title}
+          aria-label={label}
+          title={label}
           aria-haspopup="dialog"
           aria-expanded={open}
           data-running={running ? 'true' : undefined}

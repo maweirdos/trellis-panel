@@ -1,7 +1,5 @@
 import './mobile-remote-settings.css'
 import {
-  Check,
-  Copy,
   ExternalLink,
   LoaderCircle,
   QrCode,
@@ -16,12 +14,15 @@ import { Select } from '@/components/Select'
 import { FeedbackNotice } from '@/my/FeedbackNotice'
 import {
   Button,
+  CopyMorphIcon,
+  DisclosureGrid,
   HoldToConfirmButton,
+  KnockIndicator,
   SecretPeek,
-  SignalMeter,
   Switch,
 } from '@/my/ui'
 import { useApp } from '@/store'
+import { useInteractionActive } from '@/utils/interaction-scope'
 import { useCopyFeedback } from '@/utils/use-copy-feedback'
 import type {
   MobileDevicePlatform,
@@ -180,6 +181,22 @@ function PairingQrImage({ url }: { readonly url: string }): JSX.Element {
   )
 }
 
+function GatewaySignal(): JSX.Element {
+  const active = useInteractionActive()
+  const ref = useRef<HTMLSpanElement>(null)
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const element = ref.current
+    if (!element || !active) return
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [active])
+  return <span ref={ref} className="inline-flex" aria-hidden="true">
+    <KnockIndicator active={active && visible} mode="online" tone="success" />
+  </span>
+}
+
 function EndpointRow({
   endpoint,
   onOpenExternal,
@@ -188,7 +205,7 @@ function EndpointRow({
   readonly onOpenExternal: (url: string) => void
 }): JSX.Element {
   const copy = useCopyFeedback(endpoint.url)
-  const copyLabel = copy.status === 'copied' ? '已复制' : copy.status === 'error' ? '重试复制' : '复制'
+  const copyLabel = copy.status === 'copied' ? '已复制' : copy.status === 'error' ? '重试复制' : '复制地址'
   return (
     <li className="mobile-endpoint-row">
       <span className="mobile-endpoint-badge" data-preferred={endpoint.preferred || undefined}>
@@ -203,11 +220,12 @@ function EndpointRow({
           size="sm"
           variant="ghost"
           aria-label={`复制${endpoint.label}地址`}
-          disabled={copy.status === 'copying'}
+          aria-busy={copy.status === 'copying'}
+          aria-disabled={copy.status === 'copying'}
           onClick={() => void copy.copy(endpoint.url)}
         >
-          {copy.status === 'copied' ? <Check size={13} aria-hidden="true" /> : <Copy size={13} aria-hidden="true" />}
-          <span>{copyLabel}</span>
+          <CopyMorphIcon size={13} copied={copy.status === 'copied'} error={copy.status === 'error'} />
+          <span className="min-w-[4em]" role="status">{copyLabel}</span>
         </Button>
         <button
           type="button"
@@ -240,7 +258,7 @@ function PendingApprovalCard({
 }): JSX.Element {
   const ttl = formatRemainingMs(request.expiresAt, nowMs)
   return (
-    <div className="mobile-pending-card" role="group" aria-label={`待批准配对请求：${request.deviceName}`}>
+    <div className="mobile-pending-card my-decision-enter" role="group" aria-label={`待批准配对请求：${request.deviceName}`}>
       <div className="mobile-pending-copy">
         <div className="mobile-pending-head">
           <ShieldAlert size={15} className="mobile-pending-icon" aria-hidden="true" />
@@ -276,7 +294,7 @@ export function MobileRemoteSettings(): JSX.Element {
   const customUrlInputId = useId()
 
   const [status, setStatus] = useState<MobileGatewayStatus | null>(null)
-  const [devices, setDevices] = useState<readonly MobilePairedDevice[]>([])
+  const [devices, setDevices] = useState<readonly MobilePairedDevice[] | null>(null)
   const [loading, setLoading] = useState(Boolean(bridge))
   const [loadError, setLoadError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -285,6 +303,9 @@ export function MobileRemoteSettings(): JSX.Element {
   const [portDraft, setPortDraft] = useState(String(DEFAULT_MOBILE_GATEWAY_PORT))
   const [customUrlDraft, setCustomUrlDraft] = useState('')
   const [networkValidationError, setNetworkValidationError] = useState<string | null>(null)
+  const validationId = useId()
+  const portRef = useRef<HTMLInputElement>(null)
+  const endpointRef = useRef<HTMLInputElement>(null)
   const draftDirtyRef = useRef(false)
 
   const [pending, setPending] = useState<Record<string, boolean>>({})
@@ -326,7 +347,7 @@ export function MobileRemoteSettings(): JSX.Element {
       if (devicesResult.ok) {
         setDevices(devicesResult.data.devices)
       } else if (statusResult.ok) {
-        setActionError(devicesResult.error)
+        setLoadError(devicesResult.error)
       }
     } catch (error) {
       if (mountedRef.current) setLoadError(error instanceof Error ? error.message : String(error))
@@ -359,12 +380,12 @@ export function MobileRemoteSettings(): JSX.Element {
   )
 
   useEffect(() => {
-    if (!hasCountdownTarget && devices.length === 0) return
+    if (!hasCountdownTarget && !devices?.length) return
     setNowMs(Date.now())
     const intervalMs = hasCountdownTarget ? 1_000 : 30_000
     const timer = window.setInterval(() => setNowMs(Date.now()), intervalMs)
     return () => window.clearInterval(timer)
-  }, [hasCountdownTarget, devices.length])
+  }, [hasCountdownTarget, devices?.length])
 
   const perform = useCallback(async (key: string, task: () => Promise<void>): Promise<void> => {
     if (actionLocks.current.has(key)) return
@@ -467,11 +488,13 @@ export function MobileRemoteSettings(): JSX.Element {
     const parsedPort = parsePortInput(portDraft)
     if (!parsedPort.ok) {
       setNetworkValidationError(parsedPort.error)
+      portRef.current?.focus()
       return
     }
     const parsedUrl = validateCustomEndpoint(customUrlDraft)
     if (!parsedUrl.ok) {
       setNetworkValidationError(parsedUrl.error)
+      endpointRef.current?.focus()
       return
     }
     setNetworkValidationError(null)
@@ -518,7 +541,7 @@ export function MobileRemoteSettings(): JSX.Element {
       const result = await bridge.revokeDevice(device.deviceId)
       if (!result.ok) throw new Error(result.error)
       if (!mountedRef.current) return
-      setDevices((current) => current.filter((item) => item.deviceId !== device.deviceId))
+      setDevices((current) => current && current.filter((item) => item.deviceId !== device.deviceId))
       void bridge.getStatus().then((next) => {
         if (mountedRef.current && next.ok) setStatus(next.data)
       }).catch(() => undefined)
@@ -552,7 +575,7 @@ export function MobileRemoteSettings(): JSX.Element {
       <div className="preferences-page">
         <PreferenceSection id="mobile-gateway-unavailable" title="远程网关">
           <p className="my-item-description py-4">
-            当前为浏览器预览模式或桌面版本未启用移动操控桥接，请在桌面端打开后配置。
+            移动操控不可用
           </p>
         </PreferenceSection>
       </div>
@@ -572,7 +595,7 @@ export function MobileRemoteSettings(): JSX.Element {
           title="未能读取移动操控状态"
           description={loadError}
           actions={
-            <Button size="sm" variant="outline" disabled={loading} onClick={() => void loadAll(true)}>
+            <Button size="sm" variant="outline" disabled={loading} onClick={() => void loadAll(false)}>
               重试
             </Button>
           }
@@ -596,6 +619,7 @@ export function MobileRemoteSettings(): JSX.Element {
             size="sm"
             variant="ghost"
             disabled={loading}
+            aria-busy={loading}
             aria-label="刷新远程网关状态"
             onClick={() => void loadAll(false)}
           >
@@ -604,10 +628,7 @@ export function MobileRemoteSettings(): JSX.Element {
           </Button>
         }
       >
-        <PreferenceRow
-          label="开启移动操控"
-          hint="在本地后台开启移动远程网关，支持局域网或私网手机扫码操控当前桌面对话与审批。"
-        >
+        <PreferenceRow label="开启移动操控" hint="已配对设备可访问桌面对话并处理审批。">
           <Switch
             label="开启移动操控"
             checked={status?.enabled ?? false}
@@ -637,19 +658,10 @@ export function MobileRemoteSettings(): JSX.Element {
           {status ? (
             status.running ? (
               <span role="status" className="mobile-status-inline">
-                <span
-                  className={connectedCount > 0 ? 'mobile-status-dot is-pulsing' : 'mobile-status-dot'}
-                  data-tone={connectedCount > 0 ? 'success' : 'muted'}
-                  aria-hidden="true"
-                />
+                {connectedCount > 0 ? <GatewaySignal /> : <span className="mobile-status-dot" aria-hidden="true" />}
                 <span>
                   运行中 · 端口 {status.port} · {connectedCount} 台设备在线
                 </span>
-                <SignalMeter
-                  level={connectedCount > 0 ? 3 : 2}
-                  tone={connectedCount > 0 ? 'success' : 'neutral'}
-                  label={connectedCount > 0 ? `已有 ${connectedCount} 台移动设备在线` : '网关监听中，等待设备连接'}
-                />
               </span>
             ) : status.enabled ? (
               <span role="status" className="mobile-status-inline" data-tone="danger">
@@ -670,7 +682,6 @@ export function MobileRemoteSettings(): JSX.Element {
         <PreferenceRow
           label="监听范围"
           htmlFor={bindSelectId}
-          hint="局域网与私网模式可供同 Wi-Fi 或 Tailscale 手机直连；仅本机模式适合自建反向代理。"
         >
           <Select
             id={bindSelectId}
@@ -688,10 +699,11 @@ export function MobileRemoteSettings(): JSX.Element {
         <PreferenceRow
           label="服务端口"
           htmlFor={portInputId}
-          hint="范围 1024–65535，默认 39610。"
         >
           <input
             id={portInputId}
+            ref={portRef}
+            aria-errormessage={networkValidationError ? validationId : undefined}
             type="text"
             inputMode="numeric"
             className="my-input font-mono tabular-nums"
@@ -708,10 +720,11 @@ export function MobileRemoteSettings(): JSX.Element {
         <PreferenceRow
           label="自定义隧道 / 远程地址"
           htmlFor={customUrlInputId}
-          hint="可选：填写 Cloudflare Tunnel、Tailscale Serve 或反向代理地址，自动加入扫码配对链接。"
         >
           <input
             id={customUrlInputId}
+            ref={endpointRef}
+            aria-errormessage={networkValidationError ? validationId : undefined}
             type="url"
             className="my-input font-mono"
             value={customUrlDraft}
@@ -724,10 +737,10 @@ export function MobileRemoteSettings(): JSX.Element {
           />
         </PreferenceRow>
 
-        {(isNetworkDirty || networkValidationError) && (
+        <DisclosureGrid open={isNetworkDirty || Boolean(networkValidationError)}>
           <div className="preference-actions">
             {networkValidationError && (
-              <p role="alert" className="mobile-field-error mr-auto">
+              <p id={validationId} role="alert" className="mobile-field-error mr-auto">
                 {networkValidationError}
               </p>
             )}
@@ -751,12 +764,11 @@ export function MobileRemoteSettings(): JSX.Element {
               {pending['save-network'] ? '保存中…' : '保存配置'}
             </Button>
           </div>
-        )}
+        </DisclosureGrid>
 
         {status?.running && status.endpoints.length > 0 && (
           <PreferenceRow
             label="可访问地址"
-            hint="同一局域网、Tailscale 节点或自定义隧道下的手机可直接打开。"
             detail={
               <ul className="mobile-endpoint-list" aria-label="可访问地址列表">
                 {status.endpoints.map((endpoint) => (
@@ -793,7 +805,7 @@ export function MobileRemoteSettings(): JSX.Element {
                 className={pending['pair-create'] ? 'animate-spin motion-reduce:animate-none' : undefined}
                 aria-hidden="true"
               />
-              <span>{pending['pair-create'] ? '生成中…' : '刷新配对码'}</span>
+              <span>{activeSession ? '刷新配对码' : '生成配对码'}</span>
             </Button>
           }
         >
@@ -820,27 +832,15 @@ export function MobileRemoteSettings(): JSX.Element {
               ) : (
                 <div className="mobile-qr-placeholder">
                   <QrCode size={22} aria-hidden="true" />
-                  <span>{sessionTtl?.expired ? '当前二维码已过期' : '点击右上角生成配对码'}</span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={pending['pair-create']}
-                    onClick={() => void createPairing()}
-                  >
-                    生成配对码
-                  </Button>
+                  <span role="status">{pending['pair-create'] ? '生成中…' : sessionTtl?.expired ? '配对码已过期' : '暂无配对码'}</span>
                 </div>
               )}
             </div>
 
             <div className="mobile-pairing-copy">
-              <p className="mobile-pairing-guide">
-                iOS / Android 手机扫码即可直接在浏览器使用，或在 crux 移动 App 中扫码配对。配对凭据仅在有效期内单次生效。
-              </p>
-
               {activeSession && (
                 <>
-                  <div className="mobile-pairing-code-card">
+                  <div key={activeSession.sessionId} className="mobile-pairing-code-card my-subview-stage">
                     <div>
                       <span className="mobile-pairing-code-label">6 位配对验证码</span>
                       <span className="mobile-pairing-code-digits" aria-label={`配对验证码 ${activeSession.shortCode}`}>
@@ -864,10 +864,7 @@ export function MobileRemoteSettings(): JSX.Element {
             </div>
           </div>
 
-          <PreferenceRow
-            label="新设备接入需本机确认"
-            hint="开启后，手机扫码还需在此页面核对 6 位验证码并点击批准后才能建立连接。"
-          >
+          <PreferenceRow label="新设备接入需本机确认">
             <Switch
               label="新设备接入需本机确认"
               checked={status.requirePairingApproval}
@@ -878,10 +875,10 @@ export function MobileRemoteSettings(): JSX.Element {
         </PreferenceSection>
       )}
 
-      {devices.length === 0 ? (
-        <p className="preference-empty">
-          {loading ? '正在读取已配对设备…' : '暂无已配对的移动设备。'}
-        </p>
+      {!devices ? (
+        loading && <p role="status" className="preference-empty">正在读取已配对设备…</p>
+      ) : devices.length === 0 ? (
+        <p className="preference-empty">暂无已配对设备</p>
       ) : (
         <PreferenceSection
           id="mobile-remote-devices"

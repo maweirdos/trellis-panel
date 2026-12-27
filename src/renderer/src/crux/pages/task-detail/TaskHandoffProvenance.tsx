@@ -45,7 +45,7 @@ export function TaskHandoffProvenance({ task, source: parentSource }: {
     </div>
     {body !== null && <div>
       <button type="button" aria-expanded={materialOpen} onClick={() => setMaterialOpen((v) => !v)} className="inline-flex cursor-pointer items-center gap-1 text-left text-my-xs text-my-secondary transition-colors hover:text-my-primary">
-        <ChevronRight size={12} className={`shrink-0 transition-transform duration-150 ${materialOpen ? 'rotate-90' : ''}`} />
+        <ChevronRight size={12} className="my-disclosure-chevron" data-open={materialOpen} />
         <span>{openedMaterial}{!original && ' · 固定需求版本'}</span>
       </button>
       <DisclosureGrid open={materialOpen}>

@@ -1,8 +1,6 @@
 import { clsx } from 'clsx'
 import {
-  Check,
   ChevronDown,
-  Copy,
   Link2,
   MessageSquarePlus,
   RefreshCw,
@@ -11,7 +9,7 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type JSX } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import {
@@ -44,7 +42,9 @@ import {
   Button,
   Dropdown,
   DropdownItem,
+  CopyMorphIcon,
   EmptyState,
+  LazyStage,
   Segmented,
   SummaryDisclosure,
   Switch,
@@ -52,6 +52,8 @@ import {
   Tooltip
 } from '@workspace/controls/ui'
 import { useCopyFeedback } from '@workspace/controls/use-copy-feedback'
+import { InteractionScope } from '@workspace/controls/interaction-scope'
+import type { PresenceState } from '@workspace/controls/presence'
 import { useEscLayer } from '@workspace/controls/use-esc-layer'
 import {
   formatBytes,
@@ -64,16 +66,16 @@ import {
 } from './kb-helpers'
 
 export type DrawerTarget =
-  | { kind: 'kb'; documentId: string; highlightChunkSeq?: number }
+  | { kind: 'kb'; documentId: string; highlightChunkSeq?: number; revision: number }
   | { kind: 'material'; materialId: string; version: number }
 
 export interface KbReaderDrawerProps {
+  state: PresenceState
   target: DrawerTarget
   project: TeamProject
   session: TeamSession
   scopeKey: string
   ctx: KbRequestContext
-  refreshNonce?: number
   latestMaterialVersion?: TeamMaterialVersion
   onSelectMaterialVersion: (materialId: string, version: number) => void
   onPublishNextVersion: (doc: TeamPublishedDocument) => void
@@ -84,42 +86,77 @@ export interface KbReaderDrawerProps {
 }
 
 export function KbReaderDrawer(props: KbReaderDrawerProps): JSX.Element {
-  useEscLayer(true, {
+  const panel = useRef<HTMLElement>(null)
+  const returnFocus = useRef<HTMLElement | null>(null)
+  const open = props.state === 'open'
+  useLayoutEffect(() => {
+    const element = panel.current
+    if (!element) return
+    element.inert = !open
+    if (!open) return
+    const active = document.activeElement
+    // Keep the originating row when a version changes or a background refresh updates the target.
+    if (active instanceof HTMLElement && !element.contains(active) &&
+      (!returnFocus.current || active.closest('.tw-kb-content'))) {
+      returnFocus.current = active
+      element.focus({ preventScroll: true })
+    }
+  }, [open, props.target])
+
+  useLayoutEffect(() => {
+    const element = panel.current
+    if (!open || !element) return
+    return () => {
+      const trigger = returnFocus.current
+      queueMicrotask(() => {
+        if (element.isConnected && !element.inert) return
+        if (trigger?.isConnected && !trigger.closest('[inert]') &&
+          (document.activeElement === document.body || element.contains(document.activeElement))) {
+          trigger.focus({ preventScroll: true })
+        }
+      })
+    }
+  }, [open])
+  useEscLayer(open, {
     kind: 'preview',
     id: 'team-web-kb-reader-drawer',
     deferWhenInputFocused: true,
     onClose: props.onClose
   })
 
-  if (props.target.kind === 'kb') {
-    return (
-      <KbDocDrawerBody
-        key={props.target.documentId}
-        documentId={props.target.documentId}
-        highlightChunkSeq={props.target.highlightChunkSeq}
-        ctx={props.ctx}
-        refreshNonce={props.refreshNonce ?? 0}
-        onDocUpdated={props.onDocUpdated}
-        onDeleteDoc={props.onDeleteDoc}
-        onAdoptTask={props.onAdoptTask}
-        onClose={props.onClose}
-      />
-    )
-  }
-
+  const target = props.target
   return (
-    <MaterialDrawerBody
-      key={`${props.target.materialId}:${props.target.version}`}
-      materialId={props.target.materialId}
-      version={props.target.version}
-      project={props.project}
-      session={props.session}
-      scopeKey={props.scopeKey}
-      latestMaterialVersion={props.latestMaterialVersion}
-      onSelectVersion={props.onSelectMaterialVersion}
-      onPublishNextVersion={props.onPublishNextVersion}
-      onClose={props.onClose}
-    />
+    <aside ref={panel} className="tw-kb-drawer" data-state={props.state} tabIndex={-1}
+      aria-hidden={!open || undefined} aria-label={target.kind === 'kb' ? '文档阅读器' : '固定版本阅读器'}>
+      <InteractionScope active={open}>
+        {target.kind === 'kb' ? (
+          <KbDocDrawerBody
+            key={target.documentId}
+            documentId={target.documentId}
+            highlightChunkSeq={target.highlightChunkSeq}
+            ctx={props.ctx}
+            refreshNonce={target.revision}
+            onDocUpdated={props.onDocUpdated}
+            onDeleteDoc={props.onDeleteDoc}
+            onAdoptTask={props.onAdoptTask}
+            onClose={props.onClose}
+          />
+        ) : (
+          <MaterialDrawerBody
+            key={`${target.materialId}:${target.version}`}
+            materialId={target.materialId}
+            version={target.version}
+            project={props.project}
+            session={props.session}
+            scopeKey={props.scopeKey}
+            latestMaterialVersion={props.latestMaterialVersion}
+            onSelectVersion={props.onSelectMaterialVersion}
+            onPublishNextVersion={props.onPublishNextVersion}
+            onClose={props.onClose}
+          />
+        )}
+      </InteractionScope>
+    </aside>
   )
 }
 
@@ -158,6 +195,9 @@ function KbDocDrawerBody({
   const [reindexing, setReindexing] = useState(false)
   const [toggling, setToggling] = useState(false)
   const copyHash = useCopyFeedback(doc?.contentHash ?? '')
+  const dirty = Boolean(doc && (draftTitle !== doc.title || draftContent !== doc.content))
+  const editing = useRef(false)
+  useLayoutEffect(() => { editing.current = dirty }, [dirty])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -172,6 +212,15 @@ function KbDocDrawerBody({
     ])
       .then(([docRes, chunkRes]) => {
         if (!live) return
+        // A collection move must preserve an in-progress draft and its original save precondition.
+        if (editing.current) {
+          setDoc((current) => current && {
+            ...current,
+            collectionId: docRes.document.collectionId,
+            linkedTaskIds: docRes.document.linkedTaskIds
+          })
+          return
+        }
         setDoc(docRes.document)
         setDraftTitle(docRes.document.title)
         setDraftContent(docRes.document.content)
@@ -193,8 +242,6 @@ function KbDocDrawerBody({
   useEffect(() => {
     if (highlightChunkSeq !== undefined) setTab('chunks')
   }, [highlightChunkSeq])
-
-  const dirty = Boolean(doc && (draftTitle !== doc.title || draftContent !== doc.content))
 
   const handleSave = async (): Promise<void> => {
     if (!doc || saving || !dirty) return
@@ -262,7 +309,7 @@ function KbDocDrawerBody({
   )
 
   return (
-    <aside className="tw-kb-drawer" aria-label="文档阅读器">
+    <>
       <div className="tw-kb-drawer-head">
         <span className="tw-kb-drawer-title">{doc?.title ?? '文档'}</span>
         <div className="flex shrink-0 items-center gap-1">
@@ -313,16 +360,15 @@ function KbDocDrawerBody({
         )}
       </div>
 
-      <div className="tw-kb-drawer-body my-scrollbar">
+      <LazyStage variant="page" loading={loading && !doc} revealKey={tab === 'content' ? editMode : tab}
+        label="正在读取文档" contentClassName="tw-kb-drawer-body my-scrollbar">
         {error && (
           <p role="alert" className="mb-3 text-my-xs text-my-danger-text">
             {error}
           </p>
         )}
 
-        {loading && !doc ? (
-          <EmptyState size="compact" title="读取中…" />
-        ) : !doc ? (
+        {!doc ? (
           <EmptyState size="compact" title="无法读取文档" />
         ) : tab === 'content' ? (
           editMode === 'edit' && doc.editable ? (
@@ -460,11 +506,7 @@ function KbDocDrawerBody({
                     aria-label="复制摘要"
                     onClick={() => void copyHash.copy(doc.contentHash)}
                   >
-                    {copyHash.status === 'copied' ? (
-                      <Check size={12} className="text-my-success-text" aria-hidden="true" />
-                    ) : (
-                      <Copy size={12} aria-hidden="true" />
-                    )}
+                    <CopyMorphIcon copied={copyHash.status === 'copied'} size={12} />
                   </button>
                 </span>
               </div>
@@ -521,8 +563,8 @@ function KbDocDrawerBody({
             </div>
           </div>
         )}
-      </div>
-    </aside>
+      </LazyStage>
+    </>
   )
 }
 
@@ -659,7 +701,7 @@ function MaterialDrawerBody({
   const hasNewer = Boolean(latestMaterialVersion && doc && latestMaterialVersion.version > doc.material.version)
 
   return (
-    <aside className="tw-kb-drawer" aria-label="固定版本阅读器">
+    <>
       <div className="tw-kb-drawer-head">
         <span className="tw-kb-drawer-title">{doc?.material.title ?? '固定版本'}</span>
         <div className="flex shrink-0 items-center gap-1.5">
@@ -741,7 +783,8 @@ function MaterialDrawerBody({
         )}
       </div>
 
-      <div className="tw-kb-drawer-body my-scrollbar">
+      <LazyStage variant="page" loading={docQuery.loading && !doc} revealKey={tab === 'content' && rawQuoteMode ? 'source' : tab}
+        label="正在核验固定版本" contentClassName="tw-kb-drawer-body my-scrollbar">
         {docQuery.error && (
           <p role="alert" className="mb-3 text-my-xs text-my-danger-text">
             {docQuery.error}
@@ -764,7 +807,7 @@ function MaterialDrawerBody({
         )}
 
         {!doc ? (
-          <EmptyState size="compact" title={docQuery.loading ? '核验中…' : '暂无内容'} />
+          <EmptyState size="compact" title="暂无内容" />
         ) : tab === 'content' ? (
           rawQuoteMode ? (
             <div className="space-y-2.5">
@@ -934,11 +977,7 @@ function MaterialDrawerBody({
                     aria-label="复制摘要"
                     onClick={() => void copyDigest.copy(doc.material.bodyDigest)}
                   >
-                    {copyDigest.status === 'copied' ? (
-                      <Check size={12} className="text-my-success-text" aria-hidden="true" />
-                    ) : (
-                      <Copy size={12} aria-hidden="true" />
-                    )}
+                    <CopyMorphIcon copied={copyDigest.status === 'copied'} size={12} />
                   </button>
                 </span>
               </div>
@@ -975,7 +1014,7 @@ function MaterialDrawerBody({
             </SummaryDisclosure>
           </div>
         )}
-      </div>
-    </aside>
+      </LazyStage>
+    </>
   )
 }

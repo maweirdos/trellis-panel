@@ -25,6 +25,10 @@
   }
 }
 
+.my-root .my-subview-stage {
+  animation: my-fade-enter var(--my-motion-fast) var(--my-ease-out) backwards;
+}
+
 /* ---------------- 1b. 懒加载舞台（PageLoading 延迟柔显、柔和退场与内容入场定焦） ---------------- */
 
 /* 延迟柔显的 PageLoading：140ms 内就绪则完全不露转圈，消除短加载闪烁 */
@@ -126,8 +130,7 @@
 }
 
 .my-root .my-page-loading-indicator {
-  opacity: 0;
-  animation: my-loading-reveal var(--my-motion-normal) var(--my-ease-out) var(--my-motion-loading-delay) forwards;
+  animation: my-loading-reveal var(--my-motion-normal) var(--my-ease-out) var(--my-motion-loading-delay) backwards;
 }
 
 .my-root .my-lazy-stage {
@@ -206,91 +209,73 @@
 
 /* ---------------- 2. 弹窗 / 下拉菜单 / 工具提示 双态进退场 ---------------- */
 
-@keyframes my-backdrop-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+/* 用同一棵 Portal 接续反向过渡，定位完成前保持初始姿态。 */
+.my-root .my-modal-backdrop {
+  transition: opacity var(--my-motion-fast) var(--my-ease-out);
 }
 
-@keyframes my-backdrop-out {
-  from { opacity: 1; }
-  to { opacity: 0; }
+.my-root .my-modal-panel {
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    transform var(--my-motion-normal) var(--my-ease-spring);
 }
 
-@keyframes my-modal-center-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, var(--my-motion-shift-md), 0) scale(var(--my-motion-modal-scale));
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
+.my-root .my-modal-panel[data-placement='top'] {
+  transition-duration: var(--my-motion-fast), var(--my-motion-page);
 }
 
-@keyframes my-modal-center-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, var(--my-motion-shift-xs), 0) scale(0.978);
-  }
+.my-root .my-pop,
+.my-root .my-tooltip {
+  transition:
+    opacity var(--my-motion-fast) var(--my-ease-out),
+    transform var(--my-motion-fast) var(--my-ease-spring);
 }
 
-@keyframes my-modal-top-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, calc(var(--my-motion-shift-md) * -0.8), 0) scale(0.982);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes my-modal-top-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, calc(var(--my-motion-shift-sm) * -1), 0) scale(0.986);
-  }
-}
-
-.my-root .my-modal-backdrop[data-state='open'] {
-  animation: my-backdrop-in var(--my-motion-fast) var(--my-ease-out) both;
-}
-
-.my-root .my-modal-backdrop[data-state='closing'] {
+.my-root :is(.my-modal-backdrop, .my-modal-panel, .my-tooltip, .my-pop)[data-state='closing'] {
   pointer-events: none;
-  animation: my-backdrop-out var(--my-motion-exit) var(--my-ease-exit) both;
+  opacity: 0;
+  transition-duration: var(--my-motion-exit);
+  transition-timing-function: var(--my-ease-exit);
 }
 
-.my-root .my-modal-panel[data-placement='center'][data-state='open'] {
-  animation: my-modal-center-in var(--my-motion-normal) var(--my-ease-spring) backwards;
+.my-root .my-modal-panel:not(.my-modal-fullscreen-panel)[data-state='closing'] {
+  transform: translateY(var(--my-motion-shift-xs)) scale(var(--my-motion-pop-scale));
 }
 
-.my-root .my-modal-panel[data-placement='center'][data-state='closing'] {
-  animation: my-modal-center-out var(--my-motion-exit) var(--my-ease-exit) both;
+.my-root .my-modal-panel:not(.my-modal-fullscreen-panel)[data-placement='top'][data-state='closing'] {
+  transform: translateY(calc(-1 * var(--my-motion-shift-sm))) scale(var(--my-motion-tooltip-scale));
 }
 
-.my-root .my-modal-panel[data-placement='top'][data-state='open'] {
-  animation: my-modal-top-in var(--my-motion-page) var(--my-ease-spring) backwards;
+.my-root .my-pop:is([data-state='closing'], [data-positioned='false']) {
+  opacity: 0;
+  transform: translate(var(--my-pop-offset-x), var(--my-pop-offset-y)) scale(var(--my-motion-pop-scale));
 }
 
-.my-root .my-modal-panel[data-placement='top'][data-state='closing'] {
-  animation: my-modal-top-out var(--my-motion-exit) var(--my-ease-exit) both;
+.my-root .my-tooltip:is([data-state='closing'], [data-positioned='false']) {
+  opacity: 0;
+  transform: translateY(var(--my-tooltip-offset-y)) scale(var(--my-motion-tooltip-scale));
 }
 
-.my-root .my-modal-fullscreen-panel[data-state='open'] {
-  animation: my-backdrop-in var(--my-motion-fast) var(--my-ease-out) both;
-}
+@starting-style {
+  .my-root :is(.my-modal-backdrop, .my-modal-panel, .my-pop, .my-tooltip) {
+    opacity: 0;
+  }
 
-.my-root .my-modal-fullscreen-panel[data-state='closing'] {
-  animation: my-backdrop-out var(--my-motion-exit) var(--my-ease-exit) both;
+  .my-root .my-modal-panel:not(.my-modal-fullscreen-panel)[data-placement='center'] {
+    transform: translateY(var(--my-motion-shift-md)) scale(var(--my-motion-modal-scale));
+  }
+
+  .my-root .my-modal-panel:not(.my-modal-fullscreen-panel)[data-placement='top'] {
+    transform: translateY(calc(-1 * var(--my-motion-shift-md))) scale(var(--my-motion-pop-scale));
+  }
+
+  .my-root .my-pop {
+    transform: translate(var(--my-pop-offset-x), var(--my-pop-offset-y)) scale(var(--my-motion-pop-scale));
+  }
+
+  .my-root .my-tooltip {
+    transform: translateY(var(--my-tooltip-offset-y)) scale(var(--my-motion-tooltip-scale));
+  }
 }
 
 @keyframes my-pop-in {
@@ -340,7 +325,6 @@
 .my-root .my-pop {
   --my-pop-offset-x: 0px;
   --my-pop-offset-y: calc(var(--my-motion-shift-sm) * -1);
-  animation: my-pop-in var(--my-motion-fast) var(--my-ease-spring) backwards;
   transform-origin: top left;
 }
 
@@ -370,25 +354,12 @@
   transform-origin: left bottom;
 }
 
-.my-root .my-pop[data-state='closing'] {
-  pointer-events: none;
-  animation: my-pop-out var(--my-motion-exit) var(--my-ease-exit) both;
-}
-
 .my-root .my-tooltip[data-side='top'] {
   --my-tooltip-offset-y: var(--my-motion-shift-xs);
 }
 
 .my-root .my-tooltip[data-side='bottom'] {
   --my-tooltip-offset-y: calc(var(--my-motion-shift-xs) * -1);
-}
-
-.my-root .my-tooltip[data-state='open'] {
-  animation: my-tooltip-in var(--my-motion-fast) var(--my-ease-spring) backwards;
-}
-
-.my-root .my-tooltip[data-state='closing'] {
-  animation: my-tooltip-out var(--my-dur-micro) var(--my-ease-exit) both;
 }
 
 /* ---------------- 3. 折叠展开原语（flow 文档流 0fr↔1fr / reveal 虚拟列表防抖入场） ---------------- */
@@ -400,7 +371,7 @@
   min-width: 0;
   opacity: 0;
   transition:
-    grid-template-rows var(--my-disclosure-duration, var(--my-motion-disclosure)) var(--my-ease-standard),
+    grid-template-rows var(--my-motion-disclosure) var(--my-ease-standard),
     opacity var(--my-motion-fast) var(--my-ease-standard);
 }
 
@@ -409,28 +380,31 @@
   opacity: 1;
 }
 
-.my-root .my-disclosure[data-animated='false'] {
-  transition: none;
-}
-
 .my-root .my-disclosure-inner {
   min-height: 0;
   min-width: 0;
   overflow: hidden;
   transform: translateY(calc(-1 * var(--my-motion-shift-xs)));
-  transition: transform var(--my-disclosure-duration, var(--my-motion-disclosure)) var(--my-ease-standard);
+  transition: transform var(--my-motion-disclosure) var(--my-ease-standard);
 }
 
 .my-root .my-disclosure[data-open='true'] > .my-disclosure-inner {
   transform: none;
 }
 
-.my-root .my-disclosure[data-animated='false'] > .my-disclosure-inner {
-  transition: none;
-}
-
 .my-root .my-disclosure[data-open='true'][data-settled='true'] > .my-disclosure-inner {
   overflow: visible;
+}
+
+@starting-style {
+  .my-root .my-disclosure[data-open='true']:not([data-settled]) {
+    grid-template-rows: 0fr;
+    opacity: 0;
+  }
+
+  .my-root .my-disclosure[data-open='true']:not([data-settled]) > .my-disclosure-inner {
+    transform: translateY(calc(-1 * var(--my-motion-shift-xs)));
+  }
 }
 
 @keyframes my-disclosure-reveal-in {
@@ -452,7 +426,7 @@
 
 .my-root .my-disclosure-reveal[data-animated='true'] > .my-disclosure-reveal-inner {
   min-width: 0;
-  animation: my-disclosure-reveal-in var(--my-motion-disclosure) var(--my-ease-standard) backwards;
+  animation: my-disclosure-reveal-in var(--my-motion-reveal) var(--my-ease-standard) backwards;
 }
 
 .my-root .my-disclosure-reveal-inner {
@@ -619,7 +593,19 @@
 }
 
 .my-root .my-star-pop {
-  animation: my-check-pop 220ms var(--my-ease-spring-subtle) backwards;
+  animation: my-check-pop var(--my-motion-normal) var(--my-ease-spring-subtle) backwards;
+}
+
+@keyframes my-star-settle {
+  0% { transform: scale(0.92, 0.78) rotate(-8deg); }
+  48% { transform: scale(1.08, 1.12) rotate(3deg); }
+  76% { transform: scale(1.02, 0.97); }
+  100% { transform: none; }
+}
+
+.my-root svg[data-new-favorite] {
+  transform-origin: center;
+  animation: my-star-settle var(--my-motion-slow) var(--my-ease-out) backwards;
 }
 
 .my-root .my-segmented[data-sliding='true'] {
@@ -679,7 +665,7 @@
 }
 
 .my-root .my-diff-accept-flash {
-  animation: my-diff-flash 420ms var(--my-ease-out);
+  animation: my-diff-flash var(--my-motion-feedback) var(--my-ease-out);
 }
 
 .my-root .my-hover-actions {
@@ -695,6 +681,10 @@
   opacity: 1;
   pointer-events: auto;
   transform: translate3d(0, -50%, 0);
+}
+
+.my-root .my-checkbox-mark {
+  pointer-events: none;
 }
 
 .my-root .my-checkbox-mark path {
@@ -760,6 +750,7 @@
 }
 
 .my-root .my-shimmer-text {
+  display: inline-block;
   background: linear-gradient(
     90deg,
     var(--my-txt-tertiary) 0%,
@@ -771,8 +762,9 @@
   background-size: 240% 100%;
   -webkit-background-clip: text;
   background-clip: text;
+  -webkit-text-fill-color: transparent;
   color: transparent;
-  animation: my-shimmer-text-sweep 1.9s linear infinite;
+  animation: my-shimmer-text-sweep var(--my-motion-shimmer) linear infinite;
 }
 
 .my-root .my-phase-swap {
@@ -804,11 +796,11 @@
     color-mix(in oklab, var(--my-txt-primary) 5%, transparent) 50%,
     transparent 100%
   );
-  animation: my-work-sweep 1.55s var(--my-ease-standard) infinite;
+  animation: my-work-sweep var(--my-motion-sweep) var(--my-ease-standard) infinite;
 }
 
 .my-root .my-work-done-flash {
-  animation: my-diff-flash 420ms var(--my-ease-out);
+  animation: my-diff-flash var(--my-motion-feedback) var(--my-ease-out);
 }
 
 .my-root .my-check-draw path,
@@ -875,7 +867,7 @@
     color-mix(in oklab, var(--my-bg-canvas) 62%, transparent) 50%,
     transparent 85%
   );
-  animation: my-skeleton-wave 1.55s var(--my-ease-standard) infinite;
+  animation: my-skeleton-wave var(--my-motion-sweep) var(--my-ease-standard) infinite;
 }
 
 .my-root .my-skeleton-block {
@@ -906,35 +898,34 @@
   animation: my-stream-reveal var(--my-motion-fast) var(--my-ease-out) backwards;
 }
 
-@keyframes my-jump-pill-in {
-  from {
-    opacity: 0;
-    transform: translate3d(0, var(--my-motion-shift-sm), 0) scale(var(--my-motion-pop-scale));
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-@keyframes my-jump-pill-out {
-  from {
-    opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
-  }
-  to {
-    opacity: 0;
-    transform: translate3d(0, var(--my-motion-shift-xs), 0) scale(0.975);
-  }
-}
-
-.my-root .my-jump-pill[data-state='open'] {
-  animation: my-jump-pill-in var(--my-motion-normal) var(--my-ease-spring) backwards;
-}
-
 .my-root .my-jump-pill[data-state='closing'] {
   pointer-events: none;
-  animation: my-jump-pill-out var(--my-motion-exit) var(--my-ease-exit) both;
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .my-root .my-jump-pill {
+    transition:
+      opacity var(--my-motion-normal) var(--my-ease-spring),
+      transform var(--my-motion-normal) var(--my-ease-spring),
+      color var(--my-motion-fast) var(--my-ease-out),
+      background-color var(--my-motion-fast) var(--my-ease-out),
+      border-color var(--my-motion-fast) var(--my-ease-out),
+      box-shadow var(--my-motion-fast) var(--my-ease-out);
+  }
+
+  .my-root .my-jump-pill[data-state='closing'] {
+    transform: translateY(var(--my-motion-shift-xs));
+    transition-duration: var(--my-motion-exit);
+    transition-timing-function: var(--my-ease-exit);
+  }
+
+  @starting-style {
+    .my-root .my-jump-pill[data-state='open'] {
+      opacity: 0;
+      transform: translateY(var(--my-motion-shift-sm));
+    }
+  }
 }
 
 /* 6.6 多步执行计划进度条 & 顺流点亮连线 */
@@ -1240,11 +1231,11 @@
   border-radius: var(--my-radius-round);
   border: 1.5px solid currentColor;
   pointer-events: none;
-  animation: my-signal-ripple 2.2s var(--my-ease-out) infinite;
+  animation: my-signal-ripple var(--my-motion-signal) var(--my-ease-out) infinite;
 }
 
 .my-root .my-signal-pulse[data-pulse='reconnecting']::after {
-  animation-duration: 1.1s;
+  animation-duration: calc(var(--my-motion-signal) / 2);
 }
 
 /* 6.14 交互式极简矢量空状态（默认文件夹纸页微探出） */
@@ -1325,20 +1316,20 @@
   background: color-mix(in oklab, var(--my-txt-danger-primary) 22%, transparent);
 }
 
-.my-root .my-hold-confirm-btn.is-pressing .my-hold-confirm-fill {
+.my-root :is(.my-hold-confirm-btn, .my-menu-item-hold).is-pressing .my-hold-confirm-fill {
   transform: scaleX(1);
-  transition: transform var(--my-hold-duration, var(--my-motion-hold-confirm)) linear;
+  transition: transform var(--my-motion-hold-confirm) linear;
 }
 
 .my-root .my-hold-confirm-btn.is-committed .my-hold-confirm-fill {
   transform: scaleX(1);
-  background: color-mix(in oklab, var(--my-txt-success-primary) 22%, transparent);
   transition: none;
 }
 
 /* ---------------- 7. 减少动态效果共享守卫 ---------------- */
 
 @media (prefers-reduced-motion: reduce) {
+  .my-root .my-subview-stage,
   .my-root .my-page-loading-indicator,
   .my-root .my-lazy-stage-loading,
   .my-root .my-lazy-stage-content,
@@ -1350,6 +1341,7 @@
   .my-root .my-disclosure-reveal-inner,
   .my-root .my-checkbox-mark path,
   .my-root .my-star-pop,
+  .my-root svg[data-new-favorite],
   .my-root .my-diff-accept-flash,
   .my-root .my-shimmer-text,
   .my-root .my-phase-swap,
@@ -1376,6 +1368,7 @@
     background: none;
     -webkit-background-clip: border-box;
     background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
     color: var(--my-txt-secondary);
   }
 
@@ -1389,6 +1382,10 @@
     opacity: 1;
   }
 
+  .my-root .my-modal-backdrop,
+  .my-root .my-modal-panel,
+  .my-root .my-pop,
+  .my-root .my-tooltip,
   .my-root .my-tabs-indicator,
   .my-root .my-segmented-indicator,
   .my-root .my-disclosure,

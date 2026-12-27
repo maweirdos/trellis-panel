@@ -71,6 +71,7 @@ export interface KbV2UiState {
   checkedDocIds: string[]
   lastCheckedDocId: string | null
   recentQueries: string[]
+  pendingShares: ReadonlyMap<string, symbol>
   pendingSpecPath: string | null
 
   setSection: (section: KbSection) => void
@@ -90,6 +91,8 @@ export interface KbV2UiState {
   clearCheckedDocs: () => void
   pushRecentQuery: (query: string) => void
   removeRecentQuery: (query: string) => void
+  beginShare: (owner: symbol, keys: readonly string[]) => boolean
+  endShare: (owner: symbol) => void
   setPendingSpecPath: (path: string | null) => void
 }
 
@@ -109,6 +112,7 @@ export const useKbV2Ui = create<KbV2UiState>((set, get) => ({
   checkedDocIds: [],
   lastCheckedDocId: null,
   recentQueries: loadRecentQueries(),
+  pendingShares: new Map(),
   pendingSpecPath: null,
 
   setSection: (section) => set({ section }),
@@ -166,6 +170,22 @@ export const useKbV2Ui = create<KbV2UiState>((set, get) => ({
     const next = get().recentQueries.filter((item) => item !== query)
     saveRecentQueries(next)
     set({ recentQueries: next })
+  },
+  // 共享请求跨弹窗存活。整批先占用目标，避免重叠批次只提交一部分。
+  beginShare: (owner, keys) => {
+    const pending = get().pendingShares
+    if (keys.some((key) => pending.has(key))) return false
+    const next = new Map(pending)
+    for (const key of keys) next.set(key, owner)
+    set({ pendingShares: next })
+    return true
+  },
+  endShare: (owner) => {
+    const next = new Map(get().pendingShares)
+    for (const [key, value] of next) {
+      if (value === owner) next.delete(key)
+    }
+    set({ pendingShares: next })
   },
   setPendingSpecPath: (pendingSpecPath) => set({ pendingSpecPath })
 }))

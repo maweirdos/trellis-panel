@@ -1,4 +1,4 @@
-import { FolderOpen, X } from 'lucide-react'
+import { FolderOpen, Power, RefreshCw, X } from 'lucide-react'
 import { lazy, useCallback, useEffect, useRef, useState, type JSX } from 'react'
 import { ProviderEcosystemPanel } from '@/acp/ProviderEcosystemPanel'
 import { api, hasIpc } from '@/api'
@@ -6,6 +6,7 @@ import { EffortLook } from '@/components/effort/EffortLook'
 import { EditorBridgeSettings } from '@/crux/EditorBridge'
 import { DaemonSettings } from '@/daemon/DaemonSettings'
 import { AppearancePreferences, ThemePreferences } from '@/my/AppearancePreferences'
+import { FeedbackNotice } from '@/my/FeedbackNotice'
 import type { SettingsView } from '@/my/navigation'
 import { useMy } from '@/my/store'
 import { Button, EmptyState, LazyStage, Switch } from '@/my/ui'
@@ -36,7 +37,7 @@ export function SettingsPage(): JSX.Element {
     return () => media.removeEventListener('change', update)
   }, [settingsView, previewTheme, setTheme])
   const settings = useApp((s) => s.settings)
-  const [loadingSettings, setLoadingSettings] = useState(false)
+  const [loadingSettings, setLoadingSettings] = useState(hasIpc && !settings && typeof api?.getSettings === 'function')
   const [settingsLoadError, setSettingsLoadError] = useState<string | null>(null)
   const mountedRef = useRef(true)
   const autoRecoveredRef = useRef(false)
@@ -81,7 +82,6 @@ export function SettingsPage(): JSX.Element {
       layout="flow"
       loading={waitingForSettings}
       label="正在加载设置"
-      hint="正在从桌面端读取当前配置"
       animateOnlyAfterLoad
     >
       {settings ? (
@@ -94,18 +94,16 @@ export function SettingsPage(): JSX.Element {
               <AppearancePreferences />
             </PreferenceSection>
             <PreferenceSection id="preferences-effort-fader" title="思考强度滑块">
-          <PreferenceRow label="外观" detail={<EffortLook role="radio" />}>{null}</PreferenceRow>
-        </PreferenceSection>
+              <PreferenceRow label="外观" detail={<EffortLook role="radio" />}>{null}</PreferenceRow>
+            </PreferenceSection>
           </>}
           {hasIpc ? (
-            <EmptyState
+            <FeedbackNotice
               title="设置加载失败"
-              description={settingsLoadError ?? '未能读取桌面端配置，请重试。'}
-              action={<Button variant="outline" onClick={() => void reloadSettings()}>重新加载</Button>}
+              description={settingsLoadError}
+              actions={<Button variant="outline" onClick={() => void reloadSettings()}>重新加载</Button>}
             />
-          ) : (
-            <EmptyState title="当前为浏览器预览模式" description="打开桌面应用后可查看和修改其余设置。" />
-          )}
+          ) : settingsView !== 'appearance' && <EmptyState title="浏览器预览模式" />}
         </div>
       )}
     </LazyStage>
@@ -199,15 +197,15 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
       </>}
 
       {view === 'preferences' && <PreferenceSection id="preferences-desktop" title="启动与窗口">
-        <PreferenceRow label="开机自动启动" hint="登录系统后自动打开应用。">
+        <PreferenceRow label="开机自动启动">
           <Switch label="开机自动启动" checked={settings.desktop.autoStart} disabled={pending['desktop-autostart']}
             onChange={(autoStart) => void perform('desktop-autostart', () => saveSettings({ desktop: { ...settings.desktop, autoStart } }))} />
         </PreferenceRow>
-        <PreferenceRow label="自动检查更新" hint="发现新版本时提醒。">
+        <PreferenceRow label="自动检查更新">
           <Switch label="自动检查更新" checked={settings.desktop.autoUpdate} disabled={pending['desktop-updates']}
             onChange={(autoUpdate) => void perform('desktop-updates', () => saveSettings({ desktop: { ...settings.desktop, autoUpdate } }))} />
         </PreferenceRow>
-        <PreferenceRow label="资源管理器右键菜单" hint="仅打包版 Windows 支持。">
+        <PreferenceRow label="资源管理器右键菜单">
           <Switch label="资源管理器右键：用 crux 阅读" checked={settings.desktop.explorerContextMenu ?? false}
             disabled={pending['desktop-explorer']} onChange={(enabled) => void perform('desktop-explorer', async () => {
               const result = await api.desktopSetExplorerMenu(enabled)
@@ -234,10 +232,10 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
 
       {view === 'daemon' && <>
         <DaemonSettings />
-        <PreferenceSection id="daemon-recovery" title="会话恢复">
-          <PreferenceRow label="重启后自动继续对话" hint="应用退出、更新或异常重启后，自动接着运行未完成的对话回合。">
+        <PreferenceSection id="daemon-recovery" title="重启时的会话恢复">
+          <PreferenceRow label="自动继续未完成的对话">
             <Switch
-              label="重启后自动继续对话"
+              label="自动继续未完成的对话"
               checked={settings.desktop.continueThreadsAfterRestart ?? true}
               disabled={pending['desktop-restart-continue']}
               onChange={(continueThreadsAfterRestart) =>
@@ -253,10 +251,8 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
       {view === 'network' && <PreferenceSection id="preferences-services" title="本地服务">
         <PreferenceRow label="Web 看板">
           <span role="status" className="text-my-secondary">{mcpInfo ? mcpInfo.running ? `运行中 · 端口 ${mcpInfo.port}` : '已停止' : '状态未确认'}</span>
-          <Button size="sm" variant="outline" disabled={pending.web} aria-label={mcpInfo?.running ? '停止 Web 看板服务' : '启动 Web 看板服务'}
-            onClick={() => void perform('web', () => toggleMcp(!(mcpInfo?.running ?? false)))}>
-            {pending.web ? '处理中…' : mcpInfo?.running ? '停止' : '启动'}
-          </Button>
+          <ServiceAction name="Web 看板服务" pending={pending.web} running={Boolean(mcpInfo?.running)}
+            onToggle={enabled => void perform('web', () => toggleMcp(enabled))} />
           {mcpInfo?.webBoardUrl && <Button size="sm" variant="ghost" onClick={() => {
             const url = mcpInfo.webBoardUrl
             if (url) void api.openExternal(url)
@@ -276,15 +272,13 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
           <Switch label="启用 Web 看板页面" checked={settings.httpApi.webBoard} disabled={pending['web-page']}
             onChange={(webBoard) => void perform('web-page', () => saveSettings({ httpApi: { ...settings.httpApi, webBoard } }))} />
         </PreferenceRow>
-        <PreferenceRow label="本地接入协议（TPAP）" hint="仅监听 127.0.0.1，使用 Bearer Token 鉴权。">
+        <PreferenceRow label="本地接入协议（TPAP）">
           <span role="status" className="text-my-secondary">{accessInfo ? accessInfo.running ? `运行中 · 端口 ${accessInfo.port}` : '已停止' : '状态未确认'}</span>
-          <Button size="sm" variant="outline" disabled={pending.access} aria-label={settings.access?.enabled ? '停止 TPAP 接入服务' : '启动 TPAP 接入服务'}
-            onClick={() => void perform('access', () => toggleAccess(!(settings.access?.enabled ?? false)))}>
-            {pending.access ? '处理中…' : settings.access?.enabled ? '停止' : '启动'}
-          </Button>
+          <ServiceAction name="TPAP 接入服务" pending={pending.access} running={Boolean(settings.access?.enabled)}
+            onToggle={enabled => void perform('access', () => toggleAccess(enabled))} />
           <Button size="sm" variant="ghost" aria-label="刷新 TPAP 状态" disabled={pending['access-status']} onClick={() => void perform('access-status', async () => setAccessInfo(await api.accessStatus()))}>刷新状态</Button>
         </PreferenceRow>
-        <PreferenceRow label="crux-cli 命令" hint="供 Agent 管理已批准的本地应用，并向 crux 发送任务事件。">
+        <PreferenceRow label="crux-cli 命令">
           <Button size="sm" variant="outline" disabled={pending['install-crux-cli'] || !hasIpc}
             onClick={() => void perform('install-crux-cli', async () => {
               const result = await api.installCruxCli()
@@ -311,11 +305,11 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
       {view === 'network' && hasIpc && <EditorBridgeSettings key={String(accessInfo?.running)} />}
 
       {view === 'network' && <PreferenceSection id="preferences-network" title="网络代理">
-        <PreferenceRow label="出网代理" hint="用于应用内 AI 与 WeKnora 请求。">
+        <PreferenceRow label="出网代理">
           <Switch label="启用出网代理" checked={settings.proxy?.enabled ?? false} disabled={pending.proxy}
             onChange={(enabled) => void perform('proxy', () => saveSettings({ proxy: { enabled, url: settings.proxy?.url ?? '' } }))} />
         </PreferenceRow>
-        <PreferenceRow label="代理地址" htmlFor="preferences-proxy-url" hint="支持 http:// 和 socks5://。">
+        <PreferenceRow label="代理地址" htmlFor="preferences-proxy-url">
           <input id="preferences-proxy-url" value={settings.proxy?.url ?? ''} className="my-input font-mono" placeholder="http://127.0.0.1:7890"
             onChange={(event) => void saveSettings({ proxy: { enabled: settings.proxy?.enabled ?? false, url: event.target.value } }).catch((error: unknown) => pushToast({ kind: 'error', title: '代理地址保存失败', body: String(error) }))} />
         </PreferenceRow>
@@ -341,5 +335,25 @@ function SettingsPageBody({ settings, view }: { settings: Settings; view: Settin
         <PreferenceRow label="开源许可"><span className="text-my-secondary">{appLicense}</span></PreferenceRow>
       </PreferenceSection>}
     </div>
+  )
+}
+
+function ServiceAction({ name, pending, running, onToggle }: {
+  name: string
+  pending: boolean
+  running: boolean
+  onToggle: (enabled: boolean) => void
+}): JSX.Element {
+  const action = running ? '停止' : '启动'
+  return (
+    <Button size="sm" variant="outline" aria-disabled={pending} aria-busy={pending}
+      aria-label={`${action} ${name}`}
+      onKeyDown={event => {
+        if (event.key === 'Enter' && event.repeat) event.preventDefault()
+      }}
+      onClick={() => { if (!pending) onToggle(!running) }}>
+      {pending ? <RefreshCw size={13} className="motion-safe:animate-spin" aria-hidden="true" /> : <Power size={13} aria-hidden="true" />}
+      {action}
+    </Button>
   )
 }
